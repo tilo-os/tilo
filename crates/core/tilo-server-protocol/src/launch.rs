@@ -53,8 +53,8 @@ pub enum LaunchError {
     /// The package the program ran from is not the release the workspace installed.
     #[error("the program is not the version of the app this workspace installed")]
     Package,
-    /// The entry is a path outside the package, or no file of it.
-    #[error("the program runs a file that is not inside its package")]
+    /// The entry is a path outside the package and the interpreter's bundle, or no file of either.
+    #[error("the program runs a file that is not inside its package or its interpreter's bundle")]
     Entry,
     /// The interpreter is none the system image ships.
     #[error("the program runs under an interpreter this system does not ship")]
@@ -79,8 +79,10 @@ pub struct Installed<'a> {
     /// The content hash of the release the workspace installed for the app; `None` where it
     /// installed none.
     pub package: Option<[u8; 32]>,
-    /// Whether the installed package holds a file at a path.
-    pub holds: &'a dyn Fn(&str) -> bool,
+    /// Whether the installed package — or the interpreter `runtime`, where the statement names
+    /// one — holds a file at a path: a program an entrypoint's runtime runs is that bundle's own
+    /// file, not the package's.
+    pub holds: &'a dyn Fn(&str, Option<&ShippedRuntime>) -> bool,
     /// The interpreters the system image ships.
     pub runtimes: &'a [ShippedRuntime],
     /// The live delegation of the app's connection: its holder and the connection it names.
@@ -124,8 +126,9 @@ pub fn sign_launch_now(
 /// the call came on the open line the statement names, that the statement is for this workspace
 /// and app, that a live delegation names its holder and
 /// connection, that the signing device is the holder's and reaches the workspace, that the
-/// package is the installed release, that the entry is a file inside it and that the
-/// interpreter is one the image ships (none for a native program).
+/// package is the installed release, that the interpreter is one the image ships (none for a
+/// native program), and that the entry is a file inside the package — or, for a program its
+/// entrypoint's runtime runs, inside that interpreter's bundle.
 ///
 /// # Errors
 ///
@@ -178,15 +181,19 @@ pub fn verify_launch(
     if Some(statement.package) != installed.package {
         return Err(LaunchError::Package);
     }
-    if !entry_stays_inside(&statement.entry) || !(installed.holds)(&statement.entry) {
-        return Err(LaunchError::Entry);
-    }
     if statement
         .runtime
         .as_ref()
         .is_some_and(|runtime| !installed.runtimes.contains(runtime))
     {
         return Err(LaunchError::Runtime);
+    }
+    // The runtime a statement names is one the image ships by now, so the entry is held by a
+    // signed bundle: a program an entrypoint's runtime runs is that bundle's own file.
+    if !entry_stays_inside(&statement.entry)
+        || !(installed.holds)(&statement.entry, statement.runtime.as_ref())
+    {
+        return Err(LaunchError::Entry);
     }
     Ok(cert)
 }
@@ -259,7 +266,7 @@ mod tests {
                 workspace: WORKSPACE,
                 app: APP,
                 package: Some(PACKAGE),
-                holds: &|entry| entry == "bridge/main.js",
+                holds: &|entry, _runtime| entry == "bridge/main.js",
                 runtimes: &runtimes,
                 delegation: Some((holder, CONNECTION)),
                 line: Some(LINE),
@@ -329,6 +336,53 @@ mod tests {
             assert_eq!(check(&forged, &holder), Err(LaunchError::Signature), "a statement changed after signing");
         }
 
+        phase a_runtimes_own_program_is_a_file_inside_its_bundle;
+        {
+            let (root, _) = UserIdentity::generate("Ada", 1);
+            let holder = hex::encode(root.verifying_key().to_bytes());
+            let key = SigningKey::from_bytes(&[7; 32]);
+            let cert = cert_of(&root, &key);
+            // A tilolang app's process is the runtime's own binary, not a file the package carries.
+            let tilolang = ShippedRuntime {
+                path: "/usr/lib/tilo/runtimes/tilolang/0.1.0+tilolang".into(),
+                sha256: [11; 32],
+            };
+            let signed = resigned(
+                |s| {
+                    s.entry = "bin/tilolang-process".into();
+                    s.runtime = Some(tilolang.clone());
+                },
+                &holder,
+                (&cert, &key),
+            );
+            let runtimes = [bun(), tilolang.clone()];
+            let verify = |in_runtime: bool| {
+                let holds = |entry: &str, runtime: Option<&ShippedRuntime>| {
+                    in_runtime && entry == "bin/tilolang-process" && runtime == Some(&tilolang)
+                };
+                verify_launch(
+                    &signed,
+                    &Installed {
+                        workspace: WORKSPACE,
+                        app: APP,
+                        package: Some(PACKAGE),
+                        holds: &holds,
+                        runtimes: &runtimes,
+                        delegation: Some((holder.as_str(), CONNECTION)),
+                        line: Some(LINE),
+                    },
+                    &RevocationList::new(),
+                    NOW,
+                )
+            };
+            assert!(verify(true).is_ok(), "the runtime's own binary is held by its bundle");
+            assert_eq!(
+                verify(false),
+                Err(LaunchError::Entry),
+                "a file neither the package nor its runtime holds"
+            );
+        }
+
         phase another_devices_key_cannot_attest_for_the_holder;
         {
             let (ada, _) = UserIdentity::generate("Ada", 1);
@@ -369,7 +423,7 @@ mod tests {
                         workspace: WORKSPACE,
                         app: APP,
                         package: Some(PACKAGE),
-                        holds: &|_| true,
+                        holds: &|_, _| true,
                         runtimes: &runtimes,
                         delegation: Some((holder.as_str(), CONNECTION)),
                         line,
@@ -398,7 +452,7 @@ mod tests {
                     workspace: WORKSPACE,
                     app: APP,
                     package: Some(PACKAGE),
-                    holds: &|_| true,
+                    holds: &|_, _| true,
                     runtimes: &runtimes,
                     delegation: None,
                     line: Some(LINE),

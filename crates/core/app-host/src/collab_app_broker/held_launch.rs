@@ -21,8 +21,15 @@ pub trait LaunchSources: Send + Sync {
     /// none.
     fn installed_package(&self, workspace: &str, app: &str) -> Option<[u8; 32]>;
     /// Whether this device's installed copy of `app` with content hash `package` holds a file at
-    /// `entry`.
-    fn holds(&self, app: &str, package: &[u8; 32], entry: &str) -> bool;
+    /// `entry`, or — where the statement names one — the interpreter `runtime` it accepts does: a
+    /// program an entrypoint's runtime runs is that bundle's own file, never the package's.
+    fn holds(
+        &self,
+        app: &str,
+        package: &[u8; 32],
+        entry: &str,
+        runtime: Option<&ShippedRuntime>,
+    ) -> bool;
     /// The interpreters a connection program may run under here.
     fn runtimes(&self) -> Vec<ShippedRuntime>;
     /// The lines this device handed the programs it started.
@@ -94,8 +101,10 @@ impl AppBrokerState {
                 workspace,
                 app: app.as_str(),
                 package,
-                holds: &|entry| {
-                    package.is_some_and(|package| sources.holds(app.as_str(), &package, entry))
+                holds: &|entry, runtime| {
+                    package.is_some_and(|package| {
+                        sources.holds(app.as_str(), &package, entry, runtime)
+                    })
                 },
                 runtimes: &runtimes,
                 delegation: delegated.then_some((holder, connection.as_str())),

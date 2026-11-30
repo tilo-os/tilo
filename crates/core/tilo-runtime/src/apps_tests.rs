@@ -3179,3 +3179,118 @@ fn only_an_app_the_interpreter_lays_out_is_one_whose_page_presses_the_device_att
         "not installed here"
     );
 }
+
+/// A runtime bundle `version` at `<root>/runtimes/<version>`, signed by `identity`, carrying the
+/// tilolang runtime's own binary `bin/tilolang-process` beside the loader a bundle needs.
+#[cfg(unix)]
+fn tilolang_bundle(root: &Path, version: &str, identity: &runtime_bundle::Identity) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let work = root.join(format!("bundle-work-{version}"));
+    let host = work.join("host");
+    let loader = runtime_bundle::host_minimal_paths_for(std::env::consts::ARCH).unwrap()[0]
+        .trim_start_matches('/');
+    std::fs::create_dir_all(host.join(loader).parent().unwrap()).unwrap();
+    std::fs::write(host.join(loader), [1; 64]).unwrap();
+    let binary = work.join(launcher::manifest::TILOLANG_BIN.trim_start_matches("bin/"));
+    std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+    std::fs::write(&binary, [2; 64]).unwrap();
+    let mut mode = std::fs::metadata(&binary).unwrap().permissions();
+    mode.set_mode(0o755);
+    std::fs::set_permissions(&binary, mode).unwrap();
+    let key = work.join("identity.json");
+    std::fs::write(&key, identity.to_json_bytes()).unwrap();
+    let out = root.join("runtimes").join(version);
+    runtime_bundle::build_bundle_with(
+        &out,
+        version,
+        &runtime_bundle::BuildOptions {
+            from: Some(&host),
+            arch: Some(std::env::consts::ARCH),
+            identity: Some(&key),
+            extra_libs: &[],
+            extra_bins: &[binary],
+        },
+    )
+    .unwrap();
+    out
+}
+
+// A tilolang app's connection program is the runtime's own binary, which a launch runs from the
+// runtime bundle (`bin/tilolang-process`), never a file of the package: what the device attests is
+// the bundle's file, with the bundle as the interpreter. A package's own program is still a file
+// inside the package, and one that is not is refused.
+#[cfg(unix)]
+#[test]
+fn a_tilolang_apps_connection_program_is_the_runtimes_own_binary() {
+    use tilo_workspace_service::work::HostConnections as _;
+    const TL: &str = "so.tilo.tilolang.connection";
+    const OUTSIDE: &str = "so.tilo.outside.program";
+    const VERSION: &str = "0.1.0+tilolang";
+    let (_temp, root) = canonical_temp();
+    let mut store = Store::new(&root);
+    store.install(
+        TL,
+        &format!(
+            "[package]\nid = \"{TL}\"\nversion = \"0.1.0\"\nkind = \"app\"\n\
+             runtime = \"tilo-runtime/2026.07\"\noptional-runtimes = [\"tilolang/{VERSION}\"]\n\n\
+             [publisher]\nidentity = \"ed25519:{}\"\nsignature = \"\"\n\n\
+             [sandbox]\nnamespaces = [\"user\"]\nseccomp = \"tilo-default\"\nlandlock = \"strict\"\n\n\
+             [sandbox.net]\nmode = \"allowlist\"\nhosts = [\"gateway.example\"]\n\n\
+             [entrypoint]\nbin = \"bin/tilolang-process\"\ntype = \"gui\"\nruntime = \"tilolang/{VERSION}\"\n\
+             connection = true\n",
+            "00".repeat(32)
+        ),
+        &[("app.wasm", b"module")],
+    );
+    // A package program that is no file inside its package.
+    store.install(
+        OUTSIDE,
+        &manifest(OUTSIDE, "gui", "").replace("bin = \"probe\"", "bin = \"../outside\""),
+        &[("probe", b"binary")],
+    );
+    let identity = runtime_bundle::Identity::generate();
+    let listed = root.join("runtime-publishers.txt");
+    std::fs::write(&listed, format!("{}\n", identity.public_key_hex())).unwrap();
+    let bundle = tilolang_bundle(&root, VERSION, &identity);
+    let mut environment = tilo_test_env::ScopedEnv::new();
+    environment
+        .set(runtime_bundle::RUNTIME_DIR_ENV, root.join("runtimes"))
+        .set(launcher::dev_env::TRUSTED_PUBLISHERS_FILE_ENV, &listed);
+    let apps = apps(&store, &root, Vec::new());
+    apps.sign_launches_with(super::attested::test_signer());
+    assert_eq!(
+        apps.connections()
+            .into_iter()
+            .map(|(app, _)| app)
+            .collect::<Vec<String>>(),
+        [TL.to_owned()],
+        "the tilolang app is the one that keeps a connection"
+    );
+
+    let installed = apps.installed_app(TL).unwrap();
+    let launch = apps
+        .attest_holder_launch(&installed, WORKSPACE, HOLDER)
+        .expect("its connection program is the runtime's, which is installed and signed");
+    assert_eq!(
+        launch.statement().entry,
+        launcher::manifest::TILOLANG_BIN,
+        "the program is the runtime bundle's binary, not a file the package carries"
+    );
+    assert_eq!(
+        launch
+            .statement()
+            .runtime
+            .as_ref()
+            .map(|runtime| runtime.path.as_str()),
+        bundle.to_str(),
+        "the tilolang bundle is the interpreter it is attested under"
+    );
+
+    let refused = apps
+        .attest_holder_launch(&apps.installed_app(OUTSIDE).unwrap(), WORKSPACE, HOLDER)
+        .expect_err("a package program outside its package is not attested");
+    assert!(
+        refused.contains("not a file inside its package"),
+        "{refused}"
+    );
+}

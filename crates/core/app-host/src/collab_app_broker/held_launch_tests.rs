@@ -29,10 +29,13 @@ fn bun() -> ShippedRuntime {
 }
 
 /// What the test's device holds: the release the workspace installed, the files of its copy of
-/// it, the interpreters it accepts and the lines it handed.
+/// it, the interpreters it accepts with the files each holds, and the lines it handed.
 struct Device {
     installed: Mutex<Option<[u8; 32]>>,
     files: Mutex<Vec<&'static str>>,
+    runtimes: Mutex<Vec<ShippedRuntime>>,
+    /// Each bundle's files the device holds, by the bundle's path.
+    runtime_files: Mutex<Vec<(&'static str, &'static str)>>,
     lines: Lines,
 }
 
@@ -43,12 +46,27 @@ impl LaunchSources for Device {
             .flatten()
     }
 
-    fn holds(&self, app: &str, package: &[u8; 32], entry: &str) -> bool {
-        app == APP && *package == PACKAGE && self.files.lock().unwrap().contains(&entry)
+    fn holds(
+        &self,
+        app: &str,
+        package: &[u8; 32],
+        entry: &str,
+        runtime: Option<&ShippedRuntime>,
+    ) -> bool {
+        app == APP
+            && *package == PACKAGE
+            && (self.files.lock().unwrap().contains(&entry)
+                || runtime.is_some_and(|runtime| {
+                    self.runtime_files
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|(bundle, file)| *bundle == runtime.path && *file == entry)
+                }))
     }
 
     fn runtimes(&self) -> Vec<ShippedRuntime> {
-        vec![bun()]
+        self.runtimes.lock().unwrap().clone()
     }
 
     fn lines(&self) -> &Lines {
@@ -103,6 +121,8 @@ fn held() -> Held {
     let device = Arc::new(Device {
         installed: Mutex::new(Some(PACKAGE)),
         files: Mutex::new(vec!["main.js"]),
+        runtimes: Mutex::new(vec![bun()]),
+        runtime_files: Mutex::new(Vec::new()),
         lines: Lines::default(),
     });
     state.check_launches_with(Arc::clone(&device) as Arc<dyn LaunchSources>);
@@ -270,6 +290,29 @@ tilo_test_env::scenario! {
             let (program, _line) = held.started(|statement| statement.entry = entry.into());
             refused(held.call(&program), "not inside its package");
         }
+    }
+
+    phase a_runtimes_own_program_is_held_by_its_bundle;
+    {
+        // A tilolang app's process is its runtime's own binary: the package carries no such file,
+        // the interpreter's bundle does, and the statement names that interpreter.
+        let held = held();
+        const BUNDLE: &str = "/usr/lib/tilo/runtimes/tilolang/0.1.0+tilolang";
+        let tilolang = ShippedRuntime { path: BUNDLE.into(), sha256: [11; 32] };
+        held.device.runtimes.lock().unwrap().push(tilolang.clone());
+        held.device.runtime_files.lock().unwrap().push((BUNDLE, "bin/tilolang-process"));
+        let (program, _line) = held.started(|statement| {
+            statement.entry = "bin/tilolang-process".into();
+            statement.runtime = Some(tilolang);
+        });
+        assert_eq!(held.call(&program), None, "the runtime's own binary is held by its bundle");
+
+        // A file the named interpreter does not hold is no program it runs.
+        let (program, _line) = held.started(|statement| {
+            statement.entry = "bin/other".into();
+            statement.runtime = Some(ShippedRuntime { path: BUNDLE.into(), sha256: [11; 32] });
+        });
+        refused(held.call(&program), "not inside its package");
     }
 
     phase another_interpreter_is_refused;

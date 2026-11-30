@@ -31,12 +31,13 @@ impl Apps {
 
     /// What this device attests about the program of `app_id`'s connection it starts in
     /// `workspace` for `holder`: the installed package whose signed record it verified, the file
-    /// inside it that the program runs, the interpreter bundle a launch runs it under, and a line
-    /// opened for this launch alone, which closes when the launch ends ([`super::Launched::forget`]).
+    /// the program runs, the interpreter bundle a launch runs it under, and a line opened for this
+    /// launch alone, which closes when the launch ends ([`super::Launched::forget`]).
     ///
     /// # Errors
-    /// The package does not verify, its entry is no file inside it, its interpreter is not one a
-    /// runtime publisher the system lists signed, or this device cannot sign yet.
+    /// The package does not verify, its entry is no file inside the package or the runtime bundle
+    /// the entrypoint's binary lives in, its interpreter is not one a runtime publisher the system
+    /// lists signed, or this device cannot sign yet.
     pub(super) fn attest_holder_launch(
         &self,
         app: &InstalledApp,
@@ -54,32 +55,43 @@ impl Apps {
             .entrypoint
             .as_ref()
             .ok_or_else(|| refuse("its package names no program".to_owned()))?;
-        // A program a runtime runs is its script, or the module the runtime loads; any other is
-        // the package's own binary.
-        let entry = match (&entrypoint.runtime, &entrypoint.script) {
-            (Some(_), Some(script)) => script,
-            _ => &entrypoint.bin,
+        // The runtime bundle its entrypoint names, found and verified as a launch finds it: a
+        // tilolang app's own process runs this bundle's binary, not a file of the package.
+        let runtime = match &entrypoint.runtime {
+            None => None,
+            Some(raw) => {
+                let dir = launcher::run::runtime_bundle_dir(raw)
+                    .ok_or_else(|| refuse(format!("its interpreter {raw} is not installed")))?;
+                let accepted = accepted_runtime(&dir).ok_or_else(|| {
+                    refuse(format!(
+                        "its interpreter {raw} is not installed, or no runtime publisher this \
+                         system lists signed it"
+                    ))
+                })?;
+                Some((dir, accepted))
+            }
         };
-        let entry = entry_inside(&app.payload_root, entry).ok_or_else(|| {
+        // The file the program runs, and the root it must be a file inside: a runtime runs the
+        // script its entrypoint names, the package's file; an entrypoint that names a runtime and
+        // no script runs that runtime's own binary, which a launch takes from the runtime bundle
+        // ([`launcher::sandbox::entry_root_for`]), never from the package; any other runs the
+        // package's own binary.
+        let (entry, root, place) = match (&runtime, &entrypoint.script) {
+            (Some(_), Some(script)) => (script.as_path(), app.payload_root.as_path(), "package"),
+            (Some((dir, _)), None) => (entrypoint.bin.as_path(), dir.as_path(), "runtime bundle"),
+            (None, _) => (
+                entrypoint.bin.as_path(),
+                app.payload_root.as_path(),
+                "package",
+            ),
+        };
+        let entry = entry_inside(root, entry).ok_or_else(|| {
             refuse(format!(
-                "its program {} is not a file inside its package",
+                "its program {} is not a file inside its {place}",
                 entry.display()
             ))
         })?;
-        let runtime = match &entrypoint.runtime {
-            None => None,
-            Some(raw) => Some(
-                launcher::run::runtime_bundle_dir(raw)
-                    .as_deref()
-                    .and_then(accepted_runtime)
-                    .ok_or_else(|| {
-                        refuse(format!(
-                            "its interpreter {raw} is not installed, or no runtime publisher this \
-                             system lists signed it"
-                        ))
-                    })?,
-            ),
-        };
+        let runtime = runtime.map(|(_, accepted)| accepted);
         let signs = self
             .signs_launches
             .get()
@@ -232,7 +244,13 @@ impl tilo_app_host::LaunchSources for DeviceSources {
         hex::decode(&running.release.package).ok()?.try_into().ok()
     }
 
-    fn holds(&self, app: &str, package: &[u8; 32], entry: &str) -> bool {
+    fn holds(
+        &self,
+        app: &str,
+        package: &[u8; 32],
+        entry: &str,
+        runtime: Option<&ShippedRuntime>,
+    ) -> bool {
         let package = hex::encode(package);
         self.apps
             .catalog
@@ -242,7 +260,12 @@ impl tilo_app_host::LaunchSources for DeviceSources {
             .flatten()
             .find(|installed| installed.id == app && installed.package_id_hex == package)
             .is_some_and(|installed| {
+                // A program the package carries is a file inside its payload; a runtime's own
+                // program is a file inside the bundle the entrypoint names.
                 entry_inside(&installed.payload_root, Path::new(entry)).is_some()
+                    || runtime.is_some_and(|runtime| {
+                        entry_inside(Path::new(&runtime.path), Path::new(entry)).is_some()
+                    })
             })
     }
 
