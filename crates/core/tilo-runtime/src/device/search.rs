@@ -455,8 +455,7 @@ impl Beside for Installed {
             let found = tokio::task::spawn_blocking(move || {
                 let mut found = apps_named(&apps, &workspace, &needle);
                 found.extend(
-                    tilo_desktop_search::providers::settings::Settings::new(workspace.as_str())
-                        .found(&needle),
+                    settings_store::search::Settings::new(workspace.as_str()).found(&needle),
                 );
                 found
             })

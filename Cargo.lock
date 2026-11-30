@@ -17766,11 +17766,11 @@ dependencies = [
  "jiff 0.2.37",
  "serde",
  "serde_json",
+ "tilo-clock",
  "tilo-failure",
  "tilo-paths",
  "tilo-resource",
  "tilo-test-env",
- "tilolang-lex",
  "workspace-hack",
 ]
 
@@ -20202,7 +20202,6 @@ dependencies = [
  "tilo-crypto",
  "tilo-delivery-protocol",
  "tilo-desktop-model",
- "tilo-desktop-search",
  "tilo-device-identity",
  "tilo-dialogs",
  "tilo-endpoint-reachability",
@@ -21182,6 +21181,7 @@ dependencies = [
  "tilo-clock",
  "tilo-control",
  "tilo-files",
+ "tilo-fleet-catalogue",
  "tilo-formats",
  "tilo-lock",
  "tilo-member-types",
@@ -21189,8 +21189,11 @@ dependencies = [
  "tilo-platform-caps",
  "tilo-process",
  "tilo-resource",
+ "tilo-search",
  "tilo-settings-model",
  "tilo-test-env",
+ "tilo-ui-base",
+ "tilo-workspace-records",
  "tracing",
  "workspace-hack",
 ]
@@ -23561,6 +23564,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tilo-clock",
  "workspace-hack",
 ]
 

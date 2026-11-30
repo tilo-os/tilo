@@ -1,5 +1,5 @@
 //! Calendar literals: a date `2026-10-24`, a month `2026-08`, an instant `2026-10-21T09:30:00Z`
-//! and a wall-clock time of no zone, checked as the lexer reads one.
+//! and a wall-clock time of no zone, checked as the language reads one.
 
 pub fn check_date(text: &str) -> Result<(), String> {
     let b = text.as_bytes();

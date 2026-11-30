@@ -90,6 +90,7 @@ pub mod power;
 pub mod presence;
 pub mod published;
 pub mod relay;
+pub mod search;
 pub mod search_history;
 pub mod shell_views;
 pub mod sign_in_comforts;

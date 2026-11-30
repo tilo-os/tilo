@@ -665,31 +665,9 @@ pub fn starting_point_rank(package_id: &str) -> i32 {
     }
 }
 
-/// Top of every provider's ranker-derived score.
-pub const MAX_PROVIDER_SCORE: i32 = 100;
-
-/// One searchable field and its weight, as the shared ranker takes it.
-pub type RankField<'a> = (&'a str, tilo_ui_base::text_match::FieldWeight);
-
-/// A field rank on the provider scale.
-#[must_use]
-pub fn provider_score(rank: i32) -> i32 {
-    let perfect = super::MatchTier::Prefix.percent();
-    rank.clamp(0, perfect)
-        .saturating_mul(MAX_PROVIDER_SCORE)
-        .checked_div(perfect)
-        .unwrap_or(MAX_PROVIDER_SCORE)
-}
-
-/// The shared ranker's rank of `fields` for `needle`, on the provider scale.
-pub fn rank_fields(needle: &str, fields: &[RankField<'_>]) -> Option<i32> {
-    tilo_ui_base::text_match::ListIndex::default()
-        .ranks(needle, [fields.iter().copied()])
-        .into_iter()
-        .next()
-        .flatten()
-        .map(provider_score)
-}
+/// Top of every provider's ranker-derived score, and its field ranking, on the scale the
+/// merging surface reads.
+pub use tilo_search::{MAX_PROVIDER_SCORE, RankField, provider_score, rank_fields};
 
 /// Provider-independent lexical fit used at the global merge boundary. A provider still
 /// contributes domain knowledge through its normalized score, but an exact visible title

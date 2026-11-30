@@ -40,6 +40,7 @@ pub mod fold;
 mod highlight;
 mod index;
 mod list;
+mod provider;
 mod query;
 mod tokenizer;
 mod typo;
@@ -53,6 +54,7 @@ pub use fold::{fold, fold_char};
 pub use highlight::{excerpt, excerpt_around, locate};
 pub use index::{BodyPiece, BodySource, Document, Hit, Hits, Page, SearchIndex, Signals};
 pub use list::ListIndex;
+pub use provider::{MAX_PROVIDER_SCORE, RankField, provider_score, rank_fields};
 pub use query::{MIN_ALIAS_SCALARS, MIN_INFIX_SCALARS, Matching, matches_inside_words};
 /// The engine's error, for callers opening a [`DiskIndex`].
 pub use tantivy::TantivyError;

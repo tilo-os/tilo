@@ -8,6 +8,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// The calendar and duration spellings a typed day, moment or length of time is checked against:
+/// the language's literals and a window's typed fields read a date and a length one way.
+pub mod calendar;
+pub mod duration;
+
 /// The clock under one module path: the types under `std::time`'s names, for signatures that
 /// need one, and every reading, made through [`now`] and [`wall`]. The UI toolkit and the process
 /// services name the clock through this module and never `std::time`, so a process whose clock

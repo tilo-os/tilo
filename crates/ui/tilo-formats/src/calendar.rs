@@ -42,7 +42,7 @@ pub fn calendar_span(text: &str) -> Option<(i64, i64)> {
             Some((days_from_civil(y, m, 1), days_from_civil(ny, nm, 1)))
         }
         [_, _, _] => {
-            tilolang_lex::calendar::check_date(text).ok()?;
+            tilo_clock::calendar::check_date(text).ok()?;
             let (y, m, d) = (num(parts[0])?, num(parts[1])?, num(parts[2])?);
             let start = days_from_civil(y, m, d);
             Some((start, start + 1))
@@ -53,7 +53,7 @@ pub fn calendar_span(text: &str) -> Option<(i64, i64)> {
 
 #[must_use]
 pub fn instant(text: &str) -> Option<i64> {
-    tilolang_lex::calendar::check_time(text).ok()?;
+    tilo_clock::calendar::check_time(text).ok()?;
     let num = |r: std::ops::Range<usize>| -> Option<i64> { text.get(r)?.parse().ok() };
     let days = days_from_civil(num(0..4)?, num(5..7)?, num(8..10)?);
     Some(days * 86_400 + num(11..13)? * 3600 + num(14..16)? * 60 + num(17..19)?)

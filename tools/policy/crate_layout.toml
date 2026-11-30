@@ -28,6 +28,7 @@ core = [
     "package-actions -> app-cli",
     "package-actions -> tilo-control",
     "package-actions -> tilo-formats",
+    "package-actions -> tilo-history",  # the installer asks its question in the person's language from an app's Fluent catalogue, read by the SDK's one catalogue reader
     "package-actions -> tilo-os-search",
     "package-actions -> tilo-settings-store",
     "package-actions -> tilolang",

@@ -21,10 +21,12 @@
               walks one byte, and a line that is not the language is a diagnostic"
 )]
 
-pub mod calendar;
 pub mod diag;
-pub mod duration;
 pub mod lexer;
+
+/// The calendar and duration spellings a literal is checked against, read here as the compiler
+/// and a window's typed fields read them.
+pub use tilo_clock::{calendar, duration};
 
 pub use diag::{Diagnostic, Span};
 pub use lexer::RefLit;

@@ -1,72 +1,24 @@
-//! Settings' pages and the settings on them, found while Settings is
-//! closed.
+//! Settings' pages and the settings on them, as a palette source.
 //!
-//! Each page is one row, found by its name, by what it holds and by the
-//! words people use for it in any language Tilo speaks ("wlan" on an English
-//! desktop finds Network). A setting people look for by name ("keyboard
-//! layout", "tap to click") is a row of its own, offered where it matches
-//! better than its page. Both come from the one index Settings' own sidebar
-//! reads ([`settings_store::index`]). A page's row runs the `open-pane` of the
-//! page's own row of Settings, and a setting's runs Settings' `show-setting`,
-//! told which setting it is: an action Settings publishes, at the address it
-//! publishes it on, with the app launched first when it is closed.
-//!
-//! What a setting is set to is not this source's: a setting its section's
-//! own verb changes where it stands (its field's setter) is that action,
-//! found through [`crate::providers::Published`], and left out here
-//! ([`Settings::changing_in_place`]).
+//! The rows come from Settings' own index, read once in `settings_store::search` so the palette
+//! and the device's search find the same pages and settings: here they are shown as the palette's
+//! [`Hit`]s, each drawing its page's picture. A row runs the `open-pane` of the page's own row of
+//! Settings, or Settings' `show-setting`, told which setting it is, as the action Settings
+//! publishes at the address it publishes it on, with the app launched first when it is closed.
 
-use fleet_catalogue::parameters::settings::{open_pane, show_setting};
-use settings_store::index;
-use tilo_ui_base::text_match::FieldWeight;
-use ui::search::system::{ResourceKind, provider_score};
+use ui::search::system::ResourceKind;
 
 use crate::model::{Hit, InvokeTarget, Source, Target};
 
-pub use ui::shell::SETTINGS_APP;
-/// The resource Settings' package publishes to programs (`tl:<app>`): where
-/// the actions that open one of its panes are published.
-const SETTINGS_RESOURCE: &str = "tl:so.tilo.settings";
-/// The id this source offers its rows under.
-const PROVIDER: &str = "settings-pages";
-/// The id of a page's row, before its slug.
-const PAGE_ROW: &str = "page:";
-/// The anchor of a page of Settings, by its slug.
-const PAGE_ANCHOR: &str = "settings.section:";
-/// The anchor of one setting, by its id.
-const SETTING_ANCHOR: &str = "settings.setting:";
-/// Settings' action that shows a page; [`open_pane`] is the parameter its declaration names the
-/// slug by.
-const OPEN_PANE_ACTION: &str = "open_pane";
-/// Settings' action that shows a setting; [`show_setting`] is the parameter naming it.
-const SHOW_SETTING_ACTION: &str = "show_setting";
-
-/// Settings the desktop offers as quick actions under the same name
-/// ("Wi-Fi", "Volume"): typing the name does the thing there, so a row
-/// opening Settings would only outrank it.
-const QUICK_ACTION_SETTINGS: &[&str] = &[
-    "network.wifi",
-    "network.airplane",
-    "bluetooth.enabled",
-    "sound.volume",
-    "sound.mute",
-    "display.brightness",
-    "notifications.dnd",
-];
-
-/// The index's copy, in the desktop's language: every window offers the same
-/// settings, so these words ride along in its language instead of deciding it.
-static CATALOG: tilo_ui_base::i18n::EmbeddedCatalog = {
-    let catalog = tilo_ui_base::i18n::EmbeddedCatalog::new("en-US", index::CATALOGUES)
-        .with_system_locale()
-        .as_shared();
-    #[cfg(test)]
-    let catalog = catalog.with_pinned_locale("en-US");
-    catalog
+pub use settings_store::search::{
+    OPEN_PANE_ACTION, SETTINGS_APP, SETTINGS_RESOURCE, SHOW_SETTING_ACTION,
 };
+use settings_store::search;
 
-fn t(key: &str) -> String {
-    CATALOG.t(key)
+/// The kind Settings' rows are grouped under, in the desktop's language.
+#[must_use]
+pub fn settings_kind() -> ResourceKind {
+    ResourceKind::Custom(crate::i18n::t("search-kind-settings"))
 }
 
 /// The picture of each page: the one Settings' sidebar shows beside it.
@@ -103,37 +55,18 @@ fn page_icon(slug: &str) -> Option<tilo_ui_base::icons::Icon> {
     })
 }
 
-/// The kind Settings' rows are grouped under, in the desktop's language.
-#[must_use]
-pub fn settings_kind() -> ResourceKind {
-    ResourceKind::Custom(crate::i18n::t("search-kind-settings"))
-}
-
-struct Row {
-    id: String,
-    title: String,
-    facts: Vec<String>,
-    anchor: String,
-    /// The page it is on.
-    slug: &'static str,
-    /// The row of its page, for a setting.
-    page: Option<usize>,
-}
-
-/// Settings' pages, then the settings on them.
+/// Settings' pages and settings, over the one set of rows the settings store reads.
 pub struct Settings {
-    /// The workspace Settings opens in.
-    workspace: String,
-    rows: Vec<Row>,
-    fields: Vec<Vec<(String, FieldWeight)>>,
-    ranker: tilo_ui_base::text_match::ListIndex,
+    inner: search::Settings,
 }
 
 impl Settings {
     /// The pages and settings, opening Settings in `workspace`.
     #[must_use]
     pub fn new(workspace: impl Into<String>) -> Self {
-        Self::changing_in_place(workspace, &|_| false)
+        Self {
+            inner: search::Settings::new(workspace),
+        }
     }
 
     /// Settings' pages in `workspace`, leaving out the settings `published` changes in place: the
@@ -147,17 +80,9 @@ impl Settings {
         workspace: impl Into<String>,
         published: &[tilo_actions::ActionDescriptor],
     ) -> Self {
-        let in_place: Vec<&str> = published
-            .iter()
-            .filter_map(|action| {
-                index::changed_by(
-                    action.address.resource.as_str(),
-                    action.address.action.as_str(),
-                )
-            })
-            .map(|setting| setting.id)
-            .collect();
-        Self::changing_in_place(workspace, &|id| in_place.contains(&id))
+        Self {
+            inner: search::Settings::of_published(workspace, published),
+        }
     }
 
     /// [`Self::new`], leaving out the settings `in_place` names by id: those
@@ -169,172 +94,37 @@ impl Settings {
         workspace: impl Into<String>,
         in_place: &dyn Fn(&str) -> bool,
     ) -> Self {
-        let mut rows = Vec::new();
-        let mut fields = Vec::new();
-        // A page Settings has not here (a device's hardware, on the web)
-        // is not offered, nor any setting on it.
-        for page in index::PAGES.iter().filter(|page| page.here()) {
-            let title = t(&page.title_key());
-            let subtitle = t(&page.subtitle_key());
-            let mut found = vec![
-                (title.to_lowercase(), FieldWeight::TITLE),
-                (subtitle.to_lowercase(), FieldWeight::SUBTITLE),
-            ];
-            found.extend(
-                index::names_in_every_locale(&page.title_key())
-                    .into_iter()
-                    .chain(index::words_in_every_locale(&page.words_key()))
-                    .map(|word| (word, FieldWeight::KEYWORD)),
-            );
-            fields.push(found);
-            rows.push(Row {
-                id: format!("{PAGE_ROW}{}", page.slug),
-                title,
-                facts: vec![subtitle],
-                anchor: format!("{PAGE_ANCHOR}{}", page.slug),
-                slug: page.slug,
-                page: None,
-            });
-        }
-        for setting in index::SETTINGS {
-            if QUICK_ACTION_SETTINGS.contains(&setting.id) || in_place(setting.id) {
-                continue;
-            }
-            let Some((at, page)) = index::PAGES
-                .iter()
-                .enumerate()
-                .find(|(_, page)| page.slug == setting.page && page.here())
-            else {
-                continue;
-            };
-            let name = t(&setting.name_key());
-            let page_title = t(&page.title_key());
-            // A setting named as its page is ("Bluetooth") is found as the
-            // page.
-            if name.to_lowercase() == page_title.to_lowercase() {
-                continue;
-            }
-            // A setting's name ranks as a word for its page does:
-            // "touchpad" finds the page before the touchpad's speed, and
-            // "touchpad speed" finds the speed.
-            let mut found = vec![(name.to_lowercase(), FieldWeight::KEYWORD)];
-            found.extend(
-                setting
-                    .search_words()
-                    .into_iter()
-                    .map(|word| (word, FieldWeight::KEYWORD)),
-            );
-            fields.push(found);
-            rows.push(Row {
-                id: format!("setting:{}", setting.id),
-                title: name,
-                facts: vec![page_title],
-                anchor: format!("{SETTING_ANCHOR}{}", setting.id),
-                slug: page.slug,
-                page: Some(at),
-            });
-        }
         Self {
-            workspace: workspace.into(),
-            rows,
-            fields,
-            ranker: tilo_ui_base::text_match::ListIndex::default(),
-        }
-    }
-
-    fn hit(&self, row: &Row, score: i32) -> Hit {
-        Hit {
-            row: None,
-            preview: None,
-            faces: Vec::new(),
-            outcome: None,
-            kind: settings_kind(),
-            provider: self.id().into(),
-            id: row.id.clone(),
-            title: row.title.clone(),
-            subtitle: None,
-            facts: row.facts.clone(),
-            score,
-            icon: page_icon(row.slug),
-            target: Target::Invoke(Box::new(opening(&self.workspace, &row.anchor))),
+            inner: search::Settings::changing_in_place(workspace, in_place),
         }
     }
 }
 
-/// The action of Settings that shows `anchor`, run in `workspace`: a page is a
-/// row of Settings' own (`settings.section:<slug>`), which its `open_pane`
-/// shows, told the slug, and a setting is shown by Settings' `show_setting`,
-/// told which setting it is. An anchor neither names opens Settings at it. Each
-/// argument is named by the parameter Settings' committed surface declares, not
-/// by a name typed here.
+/// The action of Settings that shows `anchor`, run in `workspace`: a page is a row of Settings'
+/// own (`settings.section:<slug>`), which its `open_pane` shows, told the slug, and a setting is
+/// shown by Settings' `show_setting`, told which setting it is. An anchor neither names opens
+/// Settings at it. Each argument is named by the parameter Settings' committed surface declares,
+/// not by a name typed here.
 #[must_use]
 pub fn opening(workspace: &str, anchor: &str) -> InvokeTarget {
-    if let Some(slug) = anchor.strip_prefix(PAGE_ANCHOR) {
-        return InvokeTarget::action(SETTINGS_APP, workspace, SETTINGS_RESOURCE, OPEN_PANE_ACTION)
-            .with_argument(&open_pane::PAGE, slug);
-    }
-    if let Some(setting) = anchor.strip_prefix(SETTING_ANCHOR) {
-        return InvokeTarget::action(
+    let opened = search::opening(anchor);
+    match (opened.action, opened.parameter) {
+        (Some(action), Some((param, value))) => {
+            InvokeTarget::action(SETTINGS_APP, workspace, opened.resource, action)
+                .with_argument(param, value)
+        }
+        _ => InvokeTarget::open(
             SETTINGS_APP,
             workspace,
-            SETTINGS_RESOURCE,
-            SHOW_SETTING_ACTION,
-        )
-        .with_argument(&show_setting::SETTING, setting);
-    }
-    InvokeTarget::open(SETTINGS_APP, workspace, SETTINGS_RESOURCE, anchor)
-}
-
-/// The section of the person's settings the row `hit` shows, where it is a page of Settings that
-/// shows one ([`index::Page::section`]): what a caller that lists resources reads the page as,
-/// while the row itself opens Settings at it.
-#[must_use]
-pub fn shown(hit: &Hit) -> Option<String> {
-    if hit.provider != PROVIDER {
-        return None;
-    }
-    index::page(hit.id.strip_prefix(PAGE_ROW)?)?.section()
-}
-
-impl Settings {
-    /// The pages and settings `needle` finds, as the device's search answers a caller who
-    /// addresses what it found: each by Settings' action that shows it, best first.
-    #[must_use]
-    pub fn found(&self, needle: &str) -> Vec<tilo_workspace_records::search::Found> {
-        let mut hits = self.query(needle);
-        hits.sort_by_key(|hit| std::cmp::Reverse(hit.score));
-        hits.into_iter()
-            .filter_map(|hit| {
-                let shows = shown(&hit);
-                let Target::Invoke(invoke) = hit.target else {
-                    return None;
-                };
-                Some(tilo_workspace_records::search::Found {
-                    resource: invoke.address.resource.as_str().to_owned(),
-                    kind: tilo_workspace_records::search::FOUND_SETTINGS.to_owned(),
-                    label: hit.title,
-                    open: Some(invoke.address.action.clone()),
-                    arguments: invoke.arguments,
-                    shows,
-                    app: Some(invoke.app),
-                    workspace: Some(invoke.workspace),
-                    subtitle: hit.facts.into_iter().next(),
-                    // Back on the ranking's own scale, from the provider's.
-                    rank: Some(
-                        hit.score
-                            .saturating_mul(ui::search::MatchTier::Prefix.percent())
-                            / ui::search::system::MAX_PROVIDER_SCORE,
-                    ),
-                    ..tilo_workspace_records::search::Found::default()
-                })
-            })
-            .collect()
+            opened.resource,
+            opened.anchor.unwrap_or(anchor),
+        ),
     }
 }
 
 impl Source for Settings {
     fn id(&self) -> &'static str {
-        PROVIDER
+        "settings-pages"
     }
 
     fn name(&self) -> String {
@@ -345,36 +135,23 @@ impl Source for Settings {
     /// where it matches better than its page: "battery" is the Power page,
     /// "charge limit" the setting on it.
     fn query(&self, needle: &str) -> Vec<Hit> {
-        let needle = needle.trim();
-        if needle.is_empty() {
-            return Vec::new();
-        }
-        let ranks = self.ranker.ranks(
-            needle,
-            self.fields
-                .iter()
-                .map(|row| row.iter().map(|(text, weight)| (text.as_str(), *weight))),
-        );
-        self.rows
-            .iter()
-            .zip(&ranks)
-            .filter_map(|(row, rank)| {
-                let rank = (*rank)?;
-                // A setting its page names better is the page's to show; one the query names as
-                // well as its page is listed under it ("microphone" is the Sound page and its
-                // Input device both), never hidden behind it.
-                let page_rank = row.page.and_then(|page| ranks.get(page).copied().flatten());
-                if page_rank.is_some_and(|page| page > rank) {
-                    return None;
-                }
-                let score = provider_score(rank);
-                // A page leads a setting that matches as well.
-                let score = if row.page.is_some() {
-                    score.saturating_sub(1)
-                } else {
-                    score
-                };
-                Some(self.hit(row, score))
+        self.inner
+            .matches(needle)
+            .into_iter()
+            .map(|found| Hit {
+                row: None,
+                preview: None,
+                faces: Vec::new(),
+                outcome: None,
+                kind: settings_kind(),
+                provider: self.id().into(),
+                id: found.id.to_owned(),
+                title: found.title.to_owned(),
+                subtitle: None,
+                facts: found.facts.to_vec(),
+                score: found.score,
+                icon: page_icon(found.slug),
+                target: Target::Invoke(Box::new(opening(self.inner.workspace(), found.anchor))),
             })
             .collect()
     }
@@ -383,6 +160,8 @@ impl Source for Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_catalogue::parameters::settings::{open_pane, show_setting};
+    use settings_store::index;
 
     /// The notification switch Settings publishes is offered as the action "Notification
     /// banners", with every language's word for it as a keyword. A query finds it by a word

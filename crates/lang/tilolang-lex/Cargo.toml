@@ -13,6 +13,9 @@ homepage.workspace = true
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The calendar and duration spellings a literal is checked against, shared with a window's typed
+# fields.
+tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
 
 [lints]
 workspace = true

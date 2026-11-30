@@ -41,6 +41,12 @@ tilo-resource = { version = "0.1.0", path = "../../core/tilo-resource", optional
 tilo-formats = { version = "0.1.0", path = "../../ui/tilo-formats" }
 tilo-app-id = { version = "0.1.0", path = "../../core/tilo-app-id" }
 settings-model = { package = "tilo-settings-model", version = "0.1.0", path = "../../sdk/settings-model" }
+# Settings' pages and the settings on them, found by what they are called while Settings is
+# closed: the rows a palette and the device's search both read.
+tilo-search = { path = "../../platform/search" }
+tilo-workspace-records = { path = "../../core/workspace-records" }
+tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
+fleet-catalogue = { package = "tilo-fleet-catalogue", version = "0.1.0", path = "../../core/fleet-catalogue" }
 
 [features]
 # Directory watches: the identity and dictionary directories.

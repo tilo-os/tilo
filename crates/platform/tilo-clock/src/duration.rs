@@ -1,4 +1,4 @@
-//! Lengths of time, as a literal writes them (`7d`, `5m`).
+//! Lengths of time, as a literal writes them (`7d`, `5m`), and the words for what a person types as one.
 
 /// The units a duration is written in, and how many seconds each is.
 pub const UNITS: &[(&str, i64)] = &[

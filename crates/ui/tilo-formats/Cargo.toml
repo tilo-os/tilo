@@ -24,8 +24,9 @@ tilo-failure = { version = "0.1.0", path = "../../platform/tilo-failure" }
 serde.workspace = true
 serde_json.workspace = true
 jiff.workspace = true
-# The days, moments and units of time a typed date or length is checked against are the lexer's.
-tilolang-lex = { version = "0.1.0", path = "../../lang/tilolang-lex" }
+# The days, moments and units of time a typed date or length is checked against, and the language's
+# literals with them.
+tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
 # The language a locale names, which a typed day is read in.
 tilo-paths = { version = "0.1.0", path = "../../platform/tilo-paths" }
 # The styles are resource fields (`locale` in the settings, feature `model`), so they keep the

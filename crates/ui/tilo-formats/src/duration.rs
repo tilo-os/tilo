@@ -23,7 +23,7 @@
 
 // The units are the lexer's: which suffix makes a number a duration is what it reads, and the seconds each is
 // worth is what turns the literal into a value.
-pub use tilolang_lex::duration::UNITS;
+pub use tilo_clock::duration::UNITS;
 
 /// The seconds `amount` of `unit` make; `None` for a unit that is none of [`UNITS`] or an amount too large.
 #[must_use]

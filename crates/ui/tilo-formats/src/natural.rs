@@ -432,7 +432,7 @@ fn phrase_at(texts: &[&str], i: usize, today: i64, led: bool, lang: Language) ->
         };
         return day(today + n * per, 3);
     }
-    if first.len() == 10 && tilolang_lex::calendar::check_date(first).is_ok() {
+    if first.len() == 10 && tilo_clock::calendar::check_date(first).is_ok() {
         let mut parts = first.split('-').map(str::parse::<i64>);
         let (Some(Ok(y)), Some(Ok(m)), Some(Ok(d))) = (parts.next(), parts.next(), parts.next())
         else {
