@@ -821,10 +821,6 @@ send-to-message-placeholder = Nachricht schreiben
 send-to-report-placeholder = Was ist schiefgelaufen?
 send-to-send = Senden
 
-    [one] 1 Bild wurde übersprungen: die Festplatte war zu langsam
-   *[other] { $count } Bilder wurden übersprungen: die Festplatte war zu langsam
-}
-
 ## Block editor
 block-a11y-formula-source = Quelltext-Editor
 block-a11y-formula-visual = Visueller Editor
