@@ -1583,12 +1583,11 @@ impl Core {
         }
         // A person's own press, attested where it was made, or their yes on the system's confirm
         // to the call as it was shown: what the app's code calls on the way runs under it, as an
-        // answer they gave runs on. A call the dispatch delivered as the
-        // person with neither was admitted for itself alone, so what its code goes on to call
-        // that asks still asks.
+        // answer they gave runs on. The app a press rides is the means of the person's act, not
+        // another invoker: a call the dispatch delivered as the person with neither was admitted
+        // for itself alone, so what its code goes on to call that asks still asks.
         let person = admitted
             && matches!(admission, Admission::Pressed { .. } | Admission::Approved)
-            && app.is_none()
             && invoker
                 .member_id()
                 .is_some_and(crate::ids::MemberId::is_person);
