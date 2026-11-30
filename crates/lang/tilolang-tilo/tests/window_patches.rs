@@ -1,0 +1,315 @@
+//! What a window is sent brings the tree it holds to its app's: a patch names a node the
+//! window's tree has, and once the window took a batch its tree stands as the app's. Worth
+//! holding when a page's shell showed "This couldn't be shown": one batch named a node the
+//! window's tree did not have, so the window stopped taking its app's views.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use tilo_render_protocol::patch::local::{End, pair};
+use tilo_render_protocol::patch::{self as ui, Level, Node, ToUi, Transport as _};
+use tilolang_runtime::{Actor, Value};
+use tilolang_tilo::background::Waker;
+use tilolang_tilo::host::{Host, RootView};
+use tilolang_tilo::instance::{Config, Instance, Mode, Platform};
+
+const APP: &str = "t.window";
+
+/// A desk whose view calls another view: in a branch of a field, and as the row of a list. A
+/// change to either is a fragment the tree gains or loses where it stood.
+const SOURCE: &str = r#"app t.window "Window"
+
+type Card {
+    title: Text
+}
+
+type Desk {
+    open: Bool = false
+    count: Int = 0
+    first: Card
+    cards: Collection<Card>
+}
+
+root Desk
+
+default view desk for Desk
+
+view sheet(c: Card) {
+    section(c.title) {
+        text(c.title)
+    }
+}
+
+view desk(d: Desk) {
+    page {
+        // Read, and drawn the same either way: a change to it runs the view again where the
+        // tree it draws stands as it was.
+        if d.count < 0 {
+            text("counted below")
+        }
+        if d.open {
+            sheet(d.first)
+        } else {
+            text("closed")
+        }
+        list(d.cards) { c ->
+            sheet(c)
+        }
+    }
+}
+
+action open_it(d: Desk) {
+    d.open = true
+}
+
+action close_it(d: Desk) {
+    d.open = false
+}
+
+action count_on(d: Desk) {
+    d.count = d.count + 1
+}
+
+action add(d: Desk, title: Text) -> Card {
+    return d.cards.insert(Card(title: title))
+}
+
+action retitle(c: Card, title: Text) {
+    c.title = title
+}
+
+action drop_first(d: Desk) {
+    if let first = d.cards.first() {
+        d.cards.remove(first)
+    }
+}
+"#;
+
+struct Loaded(String);
+
+impl Platform for Loaded {
+    fn load(&self, host: &Host) -> u64 {
+        host.load_builtin(SOURCE, &self.0).unwrap();
+        0
+    }
+
+    fn phrase(&self, id: &str, _args: &[(String, String)]) -> String {
+        id.to_owned()
+    }
+
+    fn now(&self) -> String {
+        "2026-11-30T12:00:00Z".to_owned()
+    }
+
+    fn waker(&self) -> Waker {
+        Arc::new(|| {})
+    }
+}
+
+fn ids() -> String {
+    tilolang::compile_package_with(
+        SOURCE,
+        &tilolang::IdsLock::new(),
+        &[],
+        &mut tilolang::SeededEntropy(7),
+    )
+    .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"))
+    .ids
+    .to_text()
+}
+
+fn ada() -> Actor {
+    Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"))
+}
+
+/// The app's window and the app, connected to each other.
+fn opened() -> (Instance, End) {
+    let (app_end, window_end) = pair();
+    let mut instance = Instance::new(
+        Config {
+            app: APP.to_owned(),
+            me: "ada".into(),
+            mode: Mode::Live,
+            device: None,
+            store: tilolang_tilo::resources::ResourceStore::in_memory(),
+            root: RootView::default(),
+            sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
+            link_home: None,
+        },
+        Rc::new(Loaded(ids())),
+        Rc::new(tilolang_tilo::names::Installed),
+        Box::new(app_end),
+    );
+    instance.sync();
+    (instance, window_end)
+}
+
+/// The window's tree as its app's batches change it, and what refused one.
+#[derive(Default)]
+struct Window {
+    root: Option<Node>,
+    detail: Option<Node>,
+    refused: Vec<String>,
+}
+
+impl Window {
+    /// Take what the app sent since the last call.
+    fn take(&mut self, window: &mut End) {
+        let mut messages = Vec::new();
+        while let Some(batch) = window.recv().expect("the window reads its batches") {
+            messages.extend(ui::decode_batch::<ToUi>(&batch).expect("a batch of the app's"));
+        }
+        for message in messages {
+            match message {
+                ToUi::Open { level, tree, .. } => match level {
+                    Level::Root => self.root = Some(tree),
+                    Level::Detail => self.detail = Some(tree),
+                },
+                ToUi::Patch { level, patches } => {
+                    let tree = match level {
+                        Level::Root => self.root.as_mut(),
+                        Level::Detail => self.detail.as_mut(),
+                    };
+                    let Some(tree) = tree else {
+                        self.refused
+                            .push(format!("a {level:?} patch before its tree"));
+                        continue;
+                    };
+                    for patch in patches {
+                        let printed = format!("{patch:?}");
+                        if let Err(error) = patch.apply(tree) {
+                            self.refused.push(format!("{printed}: {error}"));
+                        }
+                    }
+                }
+                ToUi::Close => self.detail = None,
+                _ => {}
+            }
+        }
+    }
+
+    /// What the app says its tree stands as, whole.
+    fn truth(instance: &Instance) -> Option<Node> {
+        instance
+            .shown_now()
+            .into_iter()
+            .find_map(|message| match message {
+                ToUi::Open {
+                    level: Level::Root,
+                    tree,
+                    ..
+                } => Some(tree),
+                _ => None,
+            })
+    }
+}
+
+/// A change the person made, sent to the app, and what the window took of it, checked.
+fn changed(instance: &mut Instance, window: &mut End, held: &mut Window, what: &str) {
+    instance.sync();
+    held.take(window);
+    assert!(
+        held.refused.is_empty(),
+        "{what}: the window refused {:?}",
+        held.refused
+    );
+    assert_eq!(
+        held.root,
+        Window::truth(instance),
+        "{what}: the window's tree stands as the app's, and these differ"
+    );
+}
+
+/// Whether `name`'s action ran: its id from the package's metadata, on the desk.
+fn act(instance: &Instance, name: &str, args: Vec<Value>) {
+    let host = instance.host().expect("the window runs a host");
+    let id = host
+        .package(APP)
+        .expect("the app's package")
+        .meta
+        .action_named(name)
+        .expect("the app declares the action")
+        .id
+        .clone();
+    host.runtime()
+        .invoke_action(&ada(), (id.as_str(), args))
+        .unwrap_or_else(|refusal| panic!("`{name}` runs: {refusal}"));
+}
+
+/// The desk's own record: the root resource of the app's root type.
+fn desk(instance: &Instance) -> Value {
+    let host = instance.host().expect("the window runs a host");
+    let meta = &host.package(APP).expect("the app's package").meta;
+    let ty = meta
+        .types
+        .iter()
+        .find(|ty| ty.name == "Desk")
+        .expect("the desk's type")
+        .id
+        .clone();
+    let root = host.root_resource(APP, &ty).expect("the desk's record");
+    Value::resource(&root)
+}
+
+#[test]
+fn every_change_a_view_makes_stands_in_the_window_as_the_app_draws_it() {
+    let (mut instance, mut window) = opened();
+    let mut held = Window::default();
+    let desk = desk(&instance);
+    changed(&mut instance, &mut window, &mut held, "the first tree");
+
+    // A view call in a branch of a field, gained and lost where it stood.
+    act(&instance, "open_it", vec![desk.clone()]);
+    changed(
+        &mut instance,
+        &mut window,
+        &mut held,
+        "the branch's call appears",
+    );
+    act(&instance, "close_it", vec![desk.clone()]);
+    changed(
+        &mut instance,
+        &mut window,
+        &mut held,
+        "the branch's call goes",
+    );
+
+    // The rows of a list: one added, its title changed, the first taken out.
+    act(&instance, "add", vec![desk.clone(), Value::text("one")]);
+    changed(&mut instance, &mut window, &mut held, "a row is added");
+    act(&instance, "drop_first", vec![desk.clone()]);
+    changed(&mut instance, &mut window, &mut held, "a row is removed");
+    act(&instance, "add", vec![desk, Value::text("two")]);
+    changed(
+        &mut instance,
+        &mut window,
+        &mut held,
+        "a row is added again",
+    );
+}
+
+/// The same view, drawn again from readings that draw it the same, is one tree: a window shows
+/// it and rebuilds nothing of it.
+#[test]
+fn the_same_readings_draw_the_same_tree_twice() {
+    let (mut instance, mut window) = opened();
+    let mut held = Window::default();
+    let desk = desk(&instance);
+    changed(&mut instance, &mut window, &mut held, "the first tree");
+    let first = held.root.clone().expect("the desk's tree");
+
+    // A field the view reads, whose change draws it the same: the view runs again, and the
+    // tree it builds is the tree it built.
+    act(&instance, "count_on", vec![desk]);
+    changed(
+        &mut instance,
+        &mut window,
+        &mut held,
+        "a reading that draws it the same",
+    );
+    let again = held.root.clone().expect("the desk's tree");
+    assert_eq!(
+        again, first,
+        "the same readings draw the same tree, and this one drew two"
+    );
+}
