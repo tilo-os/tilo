@@ -1558,14 +1558,6 @@ struct SomeoneReading {
     key: String,
     #[serde(default)]
     name: String,
-    #[serde(default)]
-    agent: bool,
-    #[serde(default)]
-    bot: bool,
-    #[serde(default)]
-    automatic: bool,
-    #[serde(default)]
-    call: String,
 }
 
 fn people_reading(session: &Session) -> PeopleReading {

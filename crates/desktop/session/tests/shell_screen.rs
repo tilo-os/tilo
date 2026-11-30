@@ -155,17 +155,6 @@ fn the_shell_is_the_screen_and_its_layout_follows_the_published_actions() {
     );
 }
 
-/// The name of the workspace in front, as the shell holds it.
-fn active_workspace(session: &Session) -> String {
-    session
-        .handle()
-        .read(|tree| {
-            tree.active_workspace()
-                .map(|workspace| workspace.name.clone())
-        })
-        .expect("a workspace is in front")
-}
-
 /// A note that holds no reaction opens its page in the shell: the field the note was made
 /// without reads as the empty map its strip draws, in the view the shell composes over the app's
 /// reading as the app's own window draws it, so the shell refuses nothing of it.
@@ -188,9 +177,6 @@ const SHELL_RESOURCE: &str = "desktop:shell";
 fn here(session: &Session) -> String {
     crate::common::shell_here(session)
 }
-
-/// The overview's heading: the overview's own, which no other view of the shell shows.
-const OVERVIEW: &str = "Overview";
 
 /// The name the shell shows a window placed under `title` by: the session resolves it once — the
 /// window's own title and its app's name — and every surface that names a window takes it from

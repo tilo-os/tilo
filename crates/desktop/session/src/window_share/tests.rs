@@ -40,7 +40,7 @@ use serde_json::Value;
 use tilo_action_policy::Role;
 use tilo_actions::ResourceSpec;
 use tilo_color_pipeline::hdr_display::DisplayCapabilities;
-use tilo_compositor::{Compositor, InputEvent, OutputConfig, Selection};
+use tilo_compositor::{Compositor, OutputConfig, Selection};
 
 use tilo_session_core::desktop::verbs::CHROME_RESOURCE;
 
@@ -75,7 +75,7 @@ use wayland_protocols_misc::zwp_input_method_v2::client::{
 };
 
 use super::SHARES_RESOURCE;
-use super::peer::{PeerRead, PeerSurfaces, PeerViews as _, StreamState};
+use super::peer::{PeerRead, PeerSurfaces, PeerViews as _};
 use crate::sync::Cmd;
 use crate::sync::{Client, OwnPresence};
 use crate::{Options, Session};

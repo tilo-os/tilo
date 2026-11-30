@@ -4,9 +4,6 @@
 use super::*;
 use tilo_device_surfaces::workspace_settings::{self as settings, WorkspaceSettings};
 
-/// Who sits here, as the session acts for them.
-const PERSON: &str = "person";
-
 /// The workspace in front, which the session has taken as the person's own,
 /// with `members` already in it.
 fn own_workspace(session: &Session, members: &[&str]) {
@@ -296,9 +293,6 @@ fn workspace_settings_assigns_a_custom_role_and_uses_it_for_document_access() {
     });
 }
 
-/// What a grant's raw path starts with, which a row a person reads never shows.
-const WORKSPACE_WORD: &str = "workspace ";
-
 /// This device's Settings offer one model the agents may plan with.
 fn settings_offer_a_model() {
     let profile = "local".to_owned();
@@ -354,19 +348,6 @@ fn session_on_its_daemon() -> Session {
     session.step(Duration::from_millis(1)).unwrap();
     wait_for_the_daemons_workspace(&mut session);
     session
-}
-
-/// An app that opens `kind` here.
-fn opens(package_id: &str, name: &str, kind: &str) -> desktop_policy::AppCandidate {
-    desktop_policy::AppCandidate {
-        package_id: package_id.to_owned(),
-        display_name: name.to_owned(),
-        resources: std::iter::once(
-            desktop_policy::ResourceKind::parse(kind).expect("a kind of file or link"),
-        )
-        .collect(),
-        secondary: false,
-    }
 }
 
 /// Leaving from the General tab takes the workspace off this device's shell,
