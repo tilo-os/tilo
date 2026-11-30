@@ -275,7 +275,10 @@ pub async fn unlock(runner: &Real, device: &Path) -> Result<()> {
     // waits for the network it just started; with none, it still asks over what there is.
     if brought_up.is_some() {
         let reach = network::settle(Duration::from_secs(60)).await;
-        say(&format!("the network gave this machine {}", reach.describe()));
+        say(&format!(
+            "the network gave this machine {}",
+            reach.describe()
+        ));
     }
     say("asking your other devices to unlock this disk");
     let attestation = material.attestation.clone().map(|key| AttestationSource {

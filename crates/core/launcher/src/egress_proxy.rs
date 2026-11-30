@@ -2098,7 +2098,10 @@ mod tests {
             "2a00:1450:4001::200e",
         ];
         for address in public {
-            assert!(is_public(address.parse().unwrap(), false), "{address} is public");
+            assert!(
+                is_public(address.parse().unwrap(), false),
+                "{address} is public"
+            );
         }
         for loopback in ["127.0.0.1", "::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1"] {
             assert!(

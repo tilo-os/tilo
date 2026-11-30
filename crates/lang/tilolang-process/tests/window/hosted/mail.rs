@@ -3597,10 +3597,16 @@ fn a_draft_discarded_from_the_mailbox_leaves_no_composer_and_chooses_no_other() 
     let sent: Vec<(String, bool)> = session
         .asks
         .iter()
-        .map(|kept| (kept.request.target.address.action.clone(), kept.request.asks))
+        .map(|kept| {
+            (
+                kept.request.target.address.action.clone(),
+                kept.request.asks,
+            )
+        })
         .collect();
     assert!(
-        sent.iter().any(|(action, asks)| action == "discard" && *asks),
+        sent.iter()
+            .any(|(action, asks)| action == "discard" && *asks),
         "the press sends the call it asks for their yes: {sent:?}"
     );
     assert_eq!(session.allow_asked(), 1, "throwing a draft away asks first");
