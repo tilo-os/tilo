@@ -187,7 +187,9 @@
           {
             "must": {
               "see": [
-                "Remove world clock"
+                {
+                  "doing": "remove_world_clock"
+                }
               ]
             }
           }

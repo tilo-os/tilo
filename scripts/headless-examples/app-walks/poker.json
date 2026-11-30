@@ -49,7 +49,9 @@
         {
           "must": {
             "see": [
-              "You",
+              {
+                "prefix": "You,"
+              },
               "Leave the table",
               "Waiting for a second player to sit down"
             ],
