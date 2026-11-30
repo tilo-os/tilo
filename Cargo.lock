@@ -10201,6 +10201,7 @@ dependencies = [
  "tilo-control",
  "tilo-files",
  "tilo-formats",
+ "tilo-history",
  "tilo-machine",
  "tilo-os-search",
  "tilo-package-store",

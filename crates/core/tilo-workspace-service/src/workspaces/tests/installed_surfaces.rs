@@ -120,3 +120,144 @@ async fn an_install_that_names_no_surface_runs_the_packages_types() {
         "the surface's bytes are kept, so a store opened now declares the app's types"
     );
 }
+
+/// The workspace's install of `bytes`, a package of `app` that `key` signed, as `app install
+/// FILE` asks it, whatever the person answered about its publisher: the file handed over and an
+/// ordinary install of it. Its refusal's reason when it is refused.
+async fn install_file(
+    workspaces: &crate::workspaces::Workspaces,
+    workspace: &str,
+    app: &str,
+    key: &ed25519_dalek::SigningKey,
+    (bytes, id): &(Vec<u8>, tilo_app_package::PackageId),
+) -> Result<(), String> {
+    let file = workspaces
+        .keep_app_file(workspace, bytes)
+        .expect("the workspace's host keeps the package file");
+    let release = json!({
+        "app": app,
+        "version": "0.1.0",
+        "package": hex::encode(id.0),
+        "publisher": hex::encode(key.verifying_key().to_bytes()),
+        "file": file,
+    });
+    let request = fixtures::request(workspace, "install-app", release);
+    let caller = fixtures::caller(workspaces.device_cert()).in_workspace(workspace);
+    let receipt = workspaces
+        .providers()
+        .invoke(&caller, request)
+        .expect("the device answers its workspace's install")
+        .await
+        .expect("the install answers")
+        .map_err(|refused| refused.said())?;
+    match receipt.status {
+        ReceiptStatus::Completed { .. } => Ok(()),
+        ReceiptStatus::Rejected { error } => Err(error.said()),
+        other => panic!("the install settles: {other:?}"),
+    }
+}
+
+/// A package file signed by a key nobody vouches for, installed as `app install FILE --yes`
+/// installs it, is an ordinary app: the workspace gives it its own records, so it saves them by
+/// itself, and nothing of another app's. A file another key signed is another app under the
+/// same name, and never replaces it; the refusal names both keys and what to do.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_self_signed_file_keeps_its_own_records_and_only_its_key_updates_it() {
+    use tilo_action_policy::{Answer, Authority, Context, TreePath, roles};
+    let state = tempfile::tempdir().expect("a state directory");
+    let (serving, _device, created, _invitation) =
+        fixtures::shared(state.path(), "Handed a file", 62).await;
+    let workspace = created.workspace.as_str().to_owned();
+    let workspaces = serving.workspaces().clone();
+    let app = "test.handed";
+    let surface = |version: u32| {
+        collab_types::surface::canonical(&json!({
+            "format": 2,
+            "resources": [{
+                "kind": "tl.test.handed.Note",
+                "label": "Note",
+                "version": version,
+                "fields": [{ "path": "text", "type": "any" }],
+                "verbs": [{ "id": "type", "kind": "undoable" }],
+            }],
+        }))
+    };
+    let maker = ed25519_dalek::SigningKey::from_bytes(&[21; 32]);
+    install_file(
+        &workspaces,
+        &workspace,
+        app,
+        &maker,
+        &package(app, &maker, surface(1).as_bytes()),
+    )
+    .await
+    .expect("the workspace installs a self-signed file");
+
+    let running = workspaces
+        .app_versions(&workspace)
+        .await
+        .expect("the versions the workspace runs read")
+        .into_iter()
+        .find(|installed| installed.release.app == app)
+        .expect("the version is recorded");
+    assert!(!running.release.dev, "a handed file is no development build");
+    let policy = workspaces
+        .policy_of(&workspace)
+        .await
+        .expect("the workspace's policy is held here");
+    let now = Context::at_time(tilo_clock::wall());
+    assert!(
+        roles::app_keeps_its_records(&policy, app, &now),
+        "the app saves its own records by itself"
+    );
+    let acting = tilo_member_types::Acting::by_app(app);
+    let by_itself = Authority::of_acting(&acting, &policy, &[]);
+    let another = TreePath::workspace(&workspace).app("so.tilo.notes");
+    assert_ne!(
+        by_itself
+            .decide(&another, tilo_action_types::ActionKind::Undoable, &now)
+            .answer,
+        Answer::Allow,
+        "it writes nothing of another app's"
+    );
+
+    // Another key signs a package of the same app: refused, saying both keys and what to do.
+    let stranger = ed25519_dalek::SigningKey::from_bytes(&[22; 32]);
+    let refused = install_file(
+        &workspaces,
+        &workspace,
+        app,
+        &stranger,
+        &package(app, &stranger, surface(1).as_bytes()),
+    )
+    .await
+    .expect_err("another key's file never replaces the app");
+    let short = |key: &ed25519_dalek::SigningKey| {
+        tilo_app_package::trust::short_fingerprint(&hex::encode(key.verifying_key().to_bytes()))
+    };
+    assert!(
+        refused.contains(&short(&stranger))
+            && refused.contains(&short(&maker))
+            && refused.contains("uninstall"),
+        "{refused}"
+    );
+    let kept = workspaces
+        .app_versions(&workspace)
+        .await
+        .expect("the versions the workspace runs read")
+        .into_iter()
+        .find(|installed| installed.release.app == app)
+        .expect("the app still runs");
+    assert_eq!(kept.release.package, running.release.package);
+
+    // Its own key's next build updates it.
+    install_file(
+        &workspaces,
+        &workspace,
+        app,
+        &maker,
+        &package(app, &maker, surface(2).as_bytes()),
+    )
+    .await
+    .expect("the same key's update installs");
+}

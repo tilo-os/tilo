@@ -178,16 +178,14 @@ pub fn make(asked: Change) -> Result<Report, String> {
         Change::Install { dry_run: true, .. } => not_offline("an install"),
         Change::Install {
             file,
-            trust,
             pinned,
             ..
-        } => install_file(Path::new(&file.source), trust.allow_self_signed, pinned).map(said),
+        } => install_file(Path::new(&file.source), pinned).map(said),
         Change::Update { dry_run: true, .. } => not_offline("an update"),
         Change::Update {
             file: Some(file),
-            trust,
             ..
-        } => install_file(Path::new(&file.source), trust.allow_self_signed, false).map(said),
+        } => install_file(Path::new(&file.source), false).map(said),
         Change::Update {
             app: Some(app),
             version,

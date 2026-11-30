@@ -1002,7 +1002,7 @@ fn change(change: &Change, update: bool, local: Option<&[u8]>) -> Result<String,
                     "This package could not be read on this device. Review it again.".to_owned(),
                 );
             };
-            app_cli::device::install_package(bytes, "the reviewed package", false, false)
+            app_cli::device::install_package(bytes, "the reviewed package", false)
                 .map(|_| "Package installed. Open it from its app details.".to_owned())
         }
         "flatpak" => {

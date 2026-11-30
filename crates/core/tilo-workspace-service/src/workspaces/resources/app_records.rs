@@ -14,6 +14,9 @@ use super::super::Workspaces;
 const TAKEN_BACK: &str = "app-records-taken-back";
 /// The message a refused write of an app no member installed in the workspace is said in.
 const NOT_INSTALLED: &str = "app-records-not-installed";
+/// The message a refused write of a development build is said in: installing one gives it
+/// nothing, so it never kept its records.
+const DEV_BUILD: &str = "app-records-dev-build";
 
 /// Whether `stamp` names `app` itself as the one who made the write: the app acting by itself,
 /// with no person at it.
@@ -90,21 +93,22 @@ impl Workspaces {
         let Ok(state) = self.workspace(workspace).await else {
             return error;
         };
-        let installed = {
+        let running = {
             let hosted = state.lock().await;
             hosted
                 .peer()
                 .governance()
                 .app_version(app)
-                .is_some_and(|installed| installed.release.pending.is_none())
+                .filter(|installed| installed.release.pending.is_none())
+        };
+        let said = match running {
+            None => NOT_INSTALLED,
+            Some(installed) if installed.release.dev => DEV_BUILD,
+            Some(_) => TAKEN_BACK,
         };
         let mut args = tilo_history::FluentArgs::new();
         args.set("app", app_name(app));
-        crate::i18n::message(
-            None,
-            if installed { TAKEN_BACK } else { NOT_INSTALLED },
-            &args,
-        )
+        crate::i18n::message(None, said, &args)
     }
 }
 
@@ -113,12 +117,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_refusal_names_the_app_and_how_to_give_it_back() {
+    fn the_refusal_names_the_app_and_what_gives_it_back() {
         let mut args = tilo_history::FluentArgs::new();
         args.set("app", app_name("so.tilo.clocks"));
         let said = crate::i18n::message(None, TAKEN_BACK, &args);
         assert!(said.contains("Clocks"), "{said}");
-        assert!(said.contains("Installing"), "{said}");
+        assert!(said.contains("owner"), "it says who gives it back: {said}");
+        assert!(!said.contains("carry on"), "{said}");
+        let dev = crate::i18n::message(None, DEV_BUILD, &args);
+        assert!(
+            dev.contains("development build") && dev.contains("package file"),
+            "{dev}"
+        );
+        assert_ne!(crate::i18n::message(Some("de-DE"), DEV_BUILD, &args), dev);
         let german = crate::i18n::message(Some("de-DE"), TAKEN_BACK, &args);
         assert_ne!(german, said, "the message is translated");
         assert!(german.contains("Clocks"), "{german}");

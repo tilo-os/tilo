@@ -36,6 +36,7 @@ pub(crate) struct Daemon {
     _env: ScopedEnv,
     stop: Arc<AtomicBool>,
     accepting: Option<std::thread::JoinHandle<()>>,
+    state: Arc<State>,
 }
 
 /// What the daemon keeps between calls: the store it changes, the content callers put first, and
@@ -48,6 +49,8 @@ struct State {
     next_put: AtomicU64,
     /// The releases each app ran, oldest first, as the workspace's record keeps them.
     history: Mutex<BTreeMap<String, Vec<Value>>>,
+    /// Every install the workspace was asked for, with its arguments as they came.
+    asked: Mutex<Vec<Value>>,
 }
 
 impl Daemon {
@@ -85,6 +88,7 @@ impl Daemon {
             puts: Mutex::new(BTreeMap::new()),
             next_put: AtomicU64::new(1),
             history: Mutex::new(BTreeMap::new()),
+            asked: Mutex::new(Vec::new()),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let accepting = {
@@ -111,7 +115,13 @@ impl Daemon {
             _env: env,
             stop,
             accepting: Some(accepting),
+            state,
         }
+    }
+
+    /// Every install the workspace was asked for so far, with the arguments it was asked with.
+    pub(crate) fn asked_installs(&self) -> Vec<Value> {
+        self.state.asked.lock().expect("asked").clone()
     }
 }
 
@@ -352,6 +362,7 @@ fn do_action(state: &Arc<State>, path: &str, args: &Value) -> Result<Value, Stri
 /// else the package the configured registries offer for the root and publisher the workspace
 /// recorded, after the runtimes it runs on.
 fn install(state: &Arc<State>, args: &Value) -> Result<Value, String> {
+    state.asked.lock().expect("asked").push(args.clone());
     let text = |name: &str| {
         args.get(name)
             .and_then(Value::as_str)

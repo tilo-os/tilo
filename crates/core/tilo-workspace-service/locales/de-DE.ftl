@@ -52,7 +52,9 @@ workspace-not-listed-body = Er ist auf deinem Server, und deine anderen Geräte 
 # Said in an app's window when the workspace refuses what the app wrote by itself
 # (a trigger, an update of its records) because a member took back the
 # permission installing it gave: it keeps nothing until that is given back.
-app-records-taken-back = { $app } kann seine Einträge in diesem Arbeitsbereich nicht mehr führen und hat angehalten: Wer es installiert hat, erreicht sie nicht mehr. Installiere { $app } erneut, damit es weitermacht.
+app-records-taken-back = { $app } hat angehalten: Es darf in diesem Arbeitsbereich keine eigenen Einträge mehr führen. Jemand hat diese Berechtigung zurückgenommen, oder wer es installiert hat, erreicht diese Einträge nicht mehr. Ein Eigentümer dieses Arbeitsbereichs kann sie zurückgeben, indem er { $app } installiert.
+app-records-dev-build = { $app } ist hier ein Entwicklungs-Build, und ein Entwicklungs-Build führt keine eigenen Einträge. Installiere { $app } aus seiner Paketdatei, um sie zu behalten.
+app-install-other-publisher = Dieses { $app } ist mit einem anderen Schlüssel ({ $key }) signiert als das hier installierte { $app } ({ $installed }), es ist also eine andere App mit demselben Namen. Um es stattdessen zu verwenden, deinstalliere zuerst { $app }.
 app-records-not-installed = { $app } ist in diesem Arbeitsbereich nicht installiert und kann hier keine Einträge führen. Installiere { $app } im Arbeitsbereich, um es zu nutzen.
 
 # Said where an app opens when the workspace runs no version of it and opening it could not

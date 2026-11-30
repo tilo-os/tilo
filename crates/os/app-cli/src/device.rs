@@ -59,14 +59,17 @@ pub const CHANGE_WAIT_MS: u64 = 30 * 60 * 1000;
 const PUT_CHUNK: usize = 512 * 1024;
 
 /// The workspace's install of the package file at `file`, put first: the version it is, bound
-/// to its package root, its publisher and its surface, `dev` for a developer's own build, kept
-/// at that version when `pinned`.
+/// to its package root, its publisher and its surface, kept at that version when `pinned`.
+///
+/// A file a person was handed installs as an ordinary package, whoever signed it: the sandbox
+/// and the surface it signed bound it, and it keeps only its own records. Only a `tilolang run`
+/// swap installs a development build, through the device's own path.
 ///
 /// # Errors
 /// The file is no signed package, the daemon could not be reached, or the workspace refused.
-pub fn install_file(file: &Path, dev: bool, pinned: bool) -> Result<Value, String> {
+pub fn install_file(file: &Path, pinned: bool) -> Result<Value, String> {
     let bytes = std::fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
-    install_package(&bytes, &file.display().to_string(), dev, pinned)
+    install_package(&bytes, &file.display().to_string(), pinned)
 }
 
 /// The workspace's install of a package whose bytes are already in hand, as
@@ -78,7 +81,7 @@ pub fn install_file(file: &Path, dev: bool, pinned: bool) -> Result<Value, Strin
 /// # Errors
 /// The bytes are no signed package, the daemon could not be reached, or the
 /// workspace refused.
-pub fn install_package(bytes: &[u8], name: &str, dev: bool, pinned: bool) -> Result<Value, String> {
+pub fn install_package(bytes: &[u8], name: &str, pinned: bool) -> Result<Value, String> {
     let tapp = tilo_app_package::tapp::read(bytes, &mut tilo_app_package::blobs::DiscardBlobs)
         .map_err(|error| format!("{name}: {error}"))?;
     if tapp.meta.root.signature.is_none() {
@@ -98,7 +101,6 @@ pub fn install_package(bytes: &[u8], name: &str, dev: bool, pinned: bool) -> Res
             "package": hex::encode(tapp.meta.id.0),
             "publisher": hex::encode(tapp.meta.root.publisher_identity),
             "file": hash,
-            "dev": dev,
         }),
     )?;
     if pinned {

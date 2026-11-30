@@ -76,6 +76,10 @@ impl HostedWorkspace {
 #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
 const NOT_ADDED: &str = "app-import-not-added";
 
+/// What the workspace says when a package file another key signed would replace the version it
+/// runs.
+const OTHER_PUBLISHER: &str = "app-install-other-publisher";
+
 /// The arguments of the workspace's own install of `release`, leaving a version it already runs
 /// alone ([`IF_ABSENT`]): the one install an app gets before it runs in a workspace, whoever asks
 /// it, from an open, a session's own apps or the import of what an app kept on a device.
@@ -580,6 +584,13 @@ impl Workspaces {
         running: Option<InstalledApp>,
     ) -> Result<AppRelease, ActionCallError> {
         let refused = |error: &dyn std::fmt::Display| ActionCallError::refused(error.to_string());
+        // The key the version the workspace runs was signed with: a package file another key
+        // signed is another app under the same name.
+        let installed_key = running
+            .as_ref()
+            .map(|running| &running.release)
+            .filter(|release| release.pending.is_none() && !release.publisher.is_empty())
+            .map(|release| release.publisher.clone());
         if let Some(kept) = running.filter(|running| running.release.pinned) {
             return Err(refused(&format!(
                 "the workspace keeps version {} of this app: unpin it first",
@@ -609,6 +620,32 @@ impl Workspaces {
             ),
         };
         let file = args.text("file")?.map(str::to_owned);
+        let dev = args.flag("dev")?;
+        // A file someone was handed updates the app only when the key that signed the installed
+        // version signed it too: anyone can sign a package naming any app. A registry's offer
+        // (no file) answers for its own key changes, and a developer's `tilolang run` swap is
+        // their own build, said so in every window.
+        if file.is_some()
+            && !dev
+            && let Some(installed) = installed_key
+            && !installed.eq_ignore_ascii_case(&publisher)
+        {
+            let mut words = tilo_history::FluentArgs::new();
+            words.set(
+                "app",
+                tilo_actions::field_type::label_of(app.rsplit('.').next().unwrap_or(app)),
+            );
+            words.set("key", tilo_app_package::trust::short_fingerprint(&publisher));
+            words.set(
+                "installed",
+                tilo_app_package::trust::short_fingerprint(&installed),
+            );
+            return Err(refused(&crate::i18n::message(
+                None,
+                OTHER_PUBLISHER,
+                &words,
+            )));
+        }
         // Members fetch the file from this host: it must be here first.
         if file
             .as_ref()
@@ -651,7 +688,7 @@ impl Workspaces {
             package,
             publisher,
             file,
-            dev: args.flag("dev")?,
+            dev,
             payload,
             ..AppRelease::default()
         })

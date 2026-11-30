@@ -48,6 +48,8 @@ registry-types = { package = "tilo-registry-types", path = "../registry-types" }
 app-cli = { path = "../../os/app-cli" }
 runtime-portal = { package = "tilo-runtime-portal", path = "../runtime-portal", default-features = false }
 tilo-clock = { path = "../../platform/tilo-clock" }
+# The words `app` asks with, in the person's language.
+tilo-history = { path = "../../sdk/tilo-history" }
 # Flatpak is driven through its command line, whose output and deadline are bounded.
 bounded-command = { package = "tilo-bounded-command", path = "../../platform/bounded-command" }
 tilo-paths.workspace = true

@@ -51,8 +51,16 @@ workspace-not-listed-body = It is on your server, and your other devices will no
 
 # Said in an app's window when the workspace refuses what the app wrote by itself
 # (a trigger, an update of its records) because a member took back the
-# permission installing it gave: it keeps nothing until that is given back.
-app-records-taken-back = { $app } can't keep its records in this workspace any more, so it stopped: whoever installed it can't reach them now. Installing { $app } again lets it carry on.
+# permission installing it gave, or whoever installed it can't reach its records
+# now: it keeps nothing until an owner installs it again.
+app-records-taken-back = { $app } stopped: it may no longer keep its own records in this workspace. Someone took that permission back, or whoever installed it can't reach those records now. An owner of this workspace can give it back by installing { $app }.
+# Said in the window of a development build (one a developer runs with `tilolang run`) when
+# it writes its records by itself: a development build is never given its own records.
+app-records-dev-build = { $app } is a development build here, and a development build keeps no records of its own. Install { $app } from its package file to keep them.
+# Said when a package file would replace an app the workspace runs but another key signed it:
+# whoever holds that key made a different app under the same name. $key and $installed are
+# the short fingerprints of the file's key and of the installed app's key.
+app-install-other-publisher = This { $app } is signed with another key ({ $key }) than the { $app } installed here ({ $installed }), so it is a different app with the same name. To use it instead, uninstall { $app } first.
 app-records-not-installed = { $app } isn't installed in this workspace, so it can't keep records here. Install { $app } in the workspace to use it.
 
 # Said where an app opens when the workspace runs no version of it and opening it could not

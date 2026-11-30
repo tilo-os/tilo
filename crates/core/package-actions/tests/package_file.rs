@@ -65,17 +65,19 @@ fn a_package_file_installs_by_the_app_hosts_rule() {
     // The workspace trusts nobody and revokes nobody: a self-signed file is unverified.
     env.set("TILO_WORKSPACE_TRUST", r#"{"attestors":[],"revoked":[]}"#);
     env.set("TILO_INSTALL_BIN", tilo_test_env::package_binary!("app"));
-    let _daemon = Daemon::start(&apps);
+    let daemon = Daemon::start(&apps);
     let first = write_tapp(home.path(), "1.4.0");
     let second = write_tapp(home.path(), "1.5.0");
     let publisher = hex::encode(test_publisher().public_key_bytes());
 
-    // Self-signed, nobody to ask: refused, naming the publisher.
+    let fingerprint = tilo_app_package::trust::short_fingerprint(&publisher);
+
+    // Self-signed, nobody to ask: refused, naming the publisher by its key's fingerprint.
     let refused = app(&["install", &first]);
     assert!(!refused.status.success(), "{}", text(&refused));
     let said = text(&refused);
     assert!(
-        said.contains("unverified publisher") && said.contains(&publisher),
+        said.contains("unverified publisher") && said.contains(&fingerprint),
         "the refusal names the publisher as unverified: {said}"
     );
     assert!(said.contains("--yes"), "and says how to go ahead: {said}");
@@ -87,11 +89,23 @@ fn a_package_file_installs_by_the_app_hosts_rule() {
         app_cli::installed_version(ID).unwrap().as_deref(),
         Some("1.4.0")
     );
+    // `--yes` answered the question and nothing more: the workspace was asked for an ordinary
+    // install of the file, bound to its publisher, the same install `--require-publisher` asks.
+    let asked = daemon.asked_installs();
+    let yes = asked.last().expect("the workspace was asked to install it");
+    assert_eq!(yes["publisher"], publisher.as_str(), "{yes}");
+    assert!(yes["file"].is_string(), "the file is handed over: {yes}");
+    assert_ne!(yes["dev"], true, "a handed file is no development build: {yes}");
 
     let removed = app(&["remove", ID]);
     assert!(removed.status.success(), "{}", text(&removed));
     let expected = app(&["install", &first, "--require-publisher", &publisher]);
     assert!(expected.status.success(), "{}", text(&expected));
+    let required = daemon.asked_installs().pop().expect("the workspace was asked again");
+    assert_eq!(
+        required, *yes,
+        "`--yes` and `--require-publisher` ask the workspace for the same install"
+    );
 
     // `update --from` takes the same rule, and the file must be this app.
     let refused = app(&["update", "package-file-e2e", "--from", &second]);

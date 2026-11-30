@@ -20,7 +20,8 @@ use clap::Args;
 #[derive(Debug, Args, Clone, Default)]
 pub struct FileTrust {
     /// Install a package file from an unverified publisher without asking.
-    /// Needed where there is no terminal to ask on.
+    /// Needed where there is no terminal to ask on. It installs as an
+    /// ordinary app all the same, given only what its package asks for.
     #[arg(long, short = 'y', alias = "allow-self-signed")]
     pub yes: bool,
     /// Accept a package file only if this publisher (64 hex characters)
@@ -135,44 +136,78 @@ fn check(path: &Path, trust: &FileTrust) -> Result<Verdict, String> {
         .map_err(|error| format!("the installer's verdict was unreadable: {error}"))
 }
 
-/// The one sentence naming an unverified publisher.
-pub fn unverified_sentence(verdict: &Verdict) -> String {
-    format!(
-        "{} {} is from an unverified publisher (ed25519:{}): nobody you trust vouches for it",
-        verdict.name, verdict.version, verdict.publisher
+/// The words of the install question, in the person's language: the catalogue beside this
+/// crate, English where a translation lacks a message.
+fn words(key: &str, args: &[(&str, &str)]) -> String {
+    use tilo_history::Messages as _;
+    const SOURCE: &str = include_str!("../../../locales/en-US.ftl");
+    const TRANSLATIONS: &[(&str, &str)] = &[("de-DE", include_str!("../../../locales/de-DE.ftl"))];
+    let shipped = ["en-US", "de-DE"];
+    let preference = settings_store::appearance::preferred_language();
+    let locale = tilo_history::window_language(preference.as_deref(), &shipped);
+    let mut sources = Vec::new();
+    if let Some((_, translated)) = TRANSLATIONS.iter().find(|(tag, _)| *tag == locale) {
+        sources.push(*translated);
+    }
+    sources.push(SOURCE);
+    let mut fluent = tilo_history::FluentArgs::new();
+    for (name, value) in args {
+        fluent.set(*name, *value);
+    }
+    tilo_history::Catalogue::new(&locale, &sources)
+        .format(key, &fluent)
+        .unwrap_or_else(|| key.to_owned())
+}
+
+/// What the question says of an unverified publisher: who the file is, and the short
+/// fingerprint of the key that signed it, which a person compares with the one its maker gave.
+fn unverified_sentence(verdict: &Verdict) -> String {
+    let key = tilo_app_package::trust::short_fingerprint(&verdict.publisher);
+    words(
+        "install-unverified",
+        &[
+            ("app", &verdict.name),
+            ("version", &verdict.version),
+            ("key", &key),
+        ],
     )
 }
 
-/// Whether an unverified package may go ahead: `--yes`, or a yes typed at
-/// the prompt. Without a terminal and without `--yes`, no.
-fn accepted(verdict: &Verdict, trust: &FileTrust) -> Result<bool, String> {
-    if verdict.verified() {
-        return Ok(false);
-    }
-    if trust.yes {
-        return Ok(true);
+/// Whether an unverified package may go ahead: `--yes`, or a yes typed at the prompt. Without a
+/// terminal and without `--yes`, no. Either way it installs as an ordinary app: `--yes` answers
+/// this one question and gives it nothing more.
+fn accepted(verdict: &Verdict, trust: &FileTrust) -> Result<(), String> {
+    if verdict.verified() || trust.yes {
+        return Ok(());
     }
     let sentence = unverified_sentence(verdict);
     if let Some(attestor) = &trust.require_attestor {
         // An attestor was demanded; asking would quietly drop the demand.
-        return Err(format!(
-            "{sentence}, and {attestor} did not vouch for it; pass --yes to install it anyway"
-        ));
+        let more = words("install-unverified-attestor", &[("attestor", attestor)]);
+        return Err(format!("{sentence} {more}"));
     }
     if !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal()) {
-        return Err(format!("{sentence}; pass --yes to install it anyway"));
+        return Err(format!(
+            "{sentence} {}",
+            words("install-unverified-pass-yes", &[])
+        ));
     }
-    eprint!("{sentence}.\nInstall it anyway? [y/N] ");
+    eprint!(
+        "{sentence}\n{}\n{} ",
+        words("install-unverified-ordinary", &[]),
+        words("install-unverified-ask", &[])
+    );
     let _ = std::io::stderr().flush();
     let mut answer = String::new();
     std::io::stdin()
         .lock()
         .read_line(&mut answer)
         .map_err(|error| format!("could not read the answer: {error}"))?;
-    if matches!(answer.trim(), "y" | "Y" | "yes" | "Yes" | "YES") {
-        Ok(true)
+    let answer = answer.trim().to_lowercase();
+    if matches!(answer.as_str(), "y" | "yes" | "j" | "ja") {
+        Ok(())
     } else {
-        Err("not installed".to_owned())
+        Err(words("install-unverified-declined", &[]))
     }
 }
 
@@ -192,14 +227,14 @@ pub fn apply(
     on_progress: &mut dyn FnMut(DownloadProgress),
 ) -> ExitCode {
     match prepare(source, change, trust, on_progress) {
-        Ok((file, verdict, accepted)) => {
+        Ok((file, verdict)) => {
             // The runtimes the package names travel with it, the same way an install from the
             // Store brings them: a file is no reason to land an app this computer cannot run.
             let runtime = app_cli::install::tapp_manifest(&file.path).and_then(|manifest| {
                 app_cli::install::ensure_runtimes(&verdict.id, &manifest, None, on_progress)
             });
             match runtime {
-                Ok(()) => run_installer(&file.path, accepted),
+                Ok(()) => run_installer(&file.path),
                 Err(error) => {
                     eprintln!("app: {}", error.user_message());
                     ExitCode::FAILURE
@@ -218,7 +253,7 @@ fn prepare(
     change: &Change<'_>,
     trust: &FileTrust,
     on_progress: &mut dyn FnMut(DownloadProgress),
-) -> Result<(Source, Verdict, bool), String> {
+) -> Result<(Source, Verdict), String> {
     let file = fetch(source, on_progress)?;
     let verdict = check(&file.path, trust)?;
     if let Change::Update(id) = change
@@ -226,13 +261,13 @@ fn prepare(
     {
         return Err(format!("{source} is {}, not {id}", verdict.id));
     }
-    let accepted = accepted(&verdict, trust)?;
-    Ok((file, verdict, accepted))
+    accepted(&verdict, trust)?;
+    Ok((file, verdict))
 }
 
-/// Install the package file at `path` in the workspace (`accepted` a self-signed one): an update
-/// is the same install over the version the workspace runs, which the workspace refuses while
-/// it keeps that version.
-fn run_installer(path: &Path, accepted: bool) -> ExitCode {
-    crate::store_verbs::answered(app_cli::device::install_file(path, accepted, false))
+/// Install the package file at `path` in the workspace, as an ordinary app whoever signed it: an
+/// update is the same install over the version the workspace runs, which the workspace refuses
+/// while it keeps that version, or when another key signed the file.
+fn run_installer(path: &Path) -> ExitCode {
+    crate::store_verbs::answered(app_cli::device::install_file(path, false))
 }

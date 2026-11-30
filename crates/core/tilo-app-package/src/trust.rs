@@ -382,3 +382,30 @@ mod tests {
         }
     }
 }
+
+/// A publisher key as a person compares it by eye: its first 16 hex digits, in four groups of
+/// four (`ab12 cd34 ef56 7890`). Two keys that read the same here are, in practice, one key;
+/// verifying always compares the whole key.
+#[must_use]
+pub fn short_fingerprint(publisher_hex: &str) -> String {
+    let digits: Vec<char> = publisher_hex
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .map(|digit| digit.to_ascii_lowercase())
+        .take(16)
+        .collect();
+    digits
+        .chunks(4)
+        .map(|group| group.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    #[test]
+    fn a_key_reads_as_four_groups_of_its_first_digits() {
+        let key = format!("AB12cd34ef567890{}", "0".repeat(48));
+        assert_eq!(super::short_fingerprint(&key), "ab12 cd34 ef56 7890");
+    }
+}
