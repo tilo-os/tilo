@@ -307,6 +307,54 @@ pub trait MachineIdentity {
     fn renew(&self) -> io::Result<()>;
 }
 
+/// The daemon's sealed group state on a copied disk: the groups the source device was admitted
+/// to, sealed under the vault its device key derives. That is the source device's membership,
+/// which no re-seal makes a copy's: the re-key drops it, and the daemon joins its person's groups
+/// fresh as the device it is now.
+#[derive(Debug)]
+pub struct DeviceGroups {
+    dir: PathBuf,
+}
+
+impl DeviceGroups {
+    /// The group state of the daemon whose device directory is `device_dir`
+    /// ([`crate::login::daemon::profile_device_dir`]): its key service keeps it in `own/groups`
+    /// below that directory.
+    #[must_use]
+    pub fn of_device(device_dir: &Path) -> Self {
+        Self {
+            dir: device_dir.join("own").join("groups"),
+        }
+    }
+
+    /// The directory the state is kept in.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+}
+
+impl SealedStore for DeviceGroups {
+    fn name(&self) -> String {
+        format!("the device's group state in {}", self.dir.display())
+    }
+
+    fn reseal(&self, _: &[SigningKey], _: &SigningKey) -> Result<Resealed, String> {
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Resealed::Absent);
+            }
+            Err(error) => return Err(format!("{}: {error}", self.dir.display())),
+        };
+        for entry in entries {
+            let path = entry.map_err(|error| error.to_string())?.path();
+            fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+        Ok(Resealed::Reset)
+    }
+}
+
 /// A step of a re-key, as [`Branch::after`] is told about it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {

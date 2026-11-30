@@ -1368,14 +1368,19 @@ impl Person {
         );
         let source_machine = Machine::parse("4c4c4544-0042-3510-8048-b4c04f4d3232").unwrap();
         let branch_machine = Machine::parse("8a1f02d6-91c4-4f0e-9b9a-2d1f5c3e7a10").unwrap();
-        let boot = |paths: &IdentityPaths, machine: &Machine| {
+        let boot = |home: &Path, paths: &IdentityPaths, machine: &Machine| {
+            // The daemon's group state is the source device's membership, sealed under the vault
+            // its key derives: the boot drops it from a copy, which joins the person's groups as
+            // itself. Nothing else the copy holds sealed to its source's key is opened: it enters
+            // as a new device does, and keeps what it is let into sealed to its own key.
+            let groups = branch::DeviceGroups::of_device(
+                &tilo_device_identity::login::daemon::profile_device_dir(home),
+            );
             branch::settle(
                 paths,
                 Some(machine),
                 &Branch {
-                    // Nothing the copy holds sealed to its source's key is opened: it enters as
-                    // a new device does, and keeps what it is let into sealed to its own key.
-                    stores: vec![],
+                    stores: vec![&groups],
                     machine: None,
                     now_ns: tilo_clock::unix_now_ns(),
                     after: &|_| Ok(()),
@@ -1386,7 +1391,7 @@ impl Person {
         // The source's first boot on this build records its machine, and it is that machine
         // from then on: a disk may be copied more than once.
         assert!(matches!(
-            boot(&source.identity(), &source_machine),
+            boot(source.directory(), &source.identity(), &source_machine),
             Settled::Recorded | Settled::Same
         ));
 
@@ -1395,7 +1400,7 @@ impl Person {
         drop_carried_root(home.path());
 
         let paths = IdentityPaths::under(home.path().join("identity"));
-        let Settled::Branched(branched) = boot(&paths, &branch_machine) else {
+        let Settled::Branched(branched) = boot(home.path(), &paths, &branch_machine) else {
             panic!("the copy did not re-key");
         };
         // The copy holds no root: its certificate waits for the person.

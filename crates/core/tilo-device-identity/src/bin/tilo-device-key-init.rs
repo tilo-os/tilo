@@ -124,8 +124,8 @@ mod branch {
     use getrandom::rand_core::Rng as _;
     use getrandom::{SysRng, rand_core::UnwrapErr};
     use tilo_device_identity::branch::{
-        self, Branch, Certification, Machine, MachineIdentity, PRODUCT_UUID, Resealed, SealedStore,
-        Settled, SigningKey,
+        self, Branch, Certification, DeviceGroups, Machine, MachineIdentity, PRODUCT_UUID,
+        Resealed, SealedStore, Settled, SigningKey,
     };
     use tilo_device_identity::login::daemon::profile_device_dir;
     use tilo_device_identity::persist::IdentityPaths;
@@ -147,9 +147,7 @@ mod branch {
             people.iter().map(|person| PersonVault { person }).collect();
         // The daemon's own group state, which a copy holds as the source device's membership:
         // dropped here, so the daemon joins its person's groups fresh as itself.
-        let groups = DeviceGroups {
-            dir: profile_device_dir(Path::new(DAEMON_SYSTEM_PROFILE)).join("own/groups"),
-        };
+        let groups = DeviceGroups::of_device(&profile_device_dir(Path::new(DAEMON_SYSTEM_PROFILE)));
         let names = MachineNames {
             machine_id: PathBuf::from(MACHINE_ID),
             ssh: PathBuf::from(SSH_DIR),
@@ -297,35 +295,6 @@ mod branch {
         }
     }
 
-    /// The daemon's sealed group state: the groups the copied device was admitted to, sealed
-    /// under the vault its device key derives. That is the source device's membership, which no
-    /// re-seal makes a clone's: it is dropped, and the daemon joins the person's groups fresh.
-    struct DeviceGroups {
-        dir: PathBuf,
-    }
-
-    impl SealedStore for DeviceGroups {
-        fn name(&self) -> String {
-            format!("the device's group state in {}", self.dir.display())
-        }
-
-        fn reseal(&self, _: &[SigningKey], _: &SigningKey) -> Result<Resealed, String> {
-            let entries = match std::fs::read_dir(&self.dir) {
-                Ok(entries) => entries,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    return Ok(Resealed::Absent);
-                }
-                Err(error) => return Err(format!("{}: {error}", self.dir.display())),
-            };
-            for entry in entries {
-                let path = entry.map_err(|error| error.to_string())?.path();
-                std::fs::remove_file(&path)
-                    .map_err(|error| format!("{}: {error}", path.display()))?;
-            }
-            Ok(Resealed::Reset)
-        }
-    }
-
     /// The machine-wide names a copied disk shares with its source.
     struct MachineNames {
         machine_id: PathBuf,
@@ -461,12 +430,10 @@ mod branch {
             record_machine(&paths, &Machine::parse(SOURCE).unwrap()).unwrap();
 
             let clone_dir = dir.path().join("clone");
-            let groups = DeviceGroups {
-                dir: clone_dir.join("own/groups"),
-            };
-            std::fs::create_dir_all(&groups.dir).unwrap();
+            let groups = DeviceGroups::of_device(&clone_dir);
+            std::fs::create_dir_all(groups.dir()).unwrap();
             for name in ["1.peer", "1.scope", "reader-groups.json"] {
-                std::fs::write(groups.dir.join(name), "sealed").unwrap();
+                std::fs::write(groups.dir().join(name), "sealed").unwrap();
             }
             std::fs::create_dir_all(clone_dir.join("own/service")).unwrap();
             std::fs::write(clone_dir.join("own/service/replica"), "documents").unwrap();
@@ -494,7 +461,7 @@ mod branch {
             assert_eq!(branched.stores, vec![(groups.name(), Resealed::Reset)]);
             // None of the groups the source was a member of, nor its leaf's state, is left.
             assert_eq!(
-                std::fs::read_dir(&groups.dir).unwrap().count(),
+                std::fs::read_dir(groups.dir()).unwrap().count(),
                 0,
                 "the copied device's group state stayed"
             );
@@ -511,9 +478,7 @@ mod branch {
             assert!(source_dir.join("own/groups/1.peer").exists());
 
             // A device with no group state has none to drop.
-            let absent = DeviceGroups {
-                dir: dir.path().join("absent"),
-            };
+            let absent = DeviceGroups::of_device(&dir.path().join("absent"));
             assert_eq!(absent.reseal(&[], &source).unwrap(), Resealed::Absent);
         }
 
@@ -521,7 +486,9 @@ mod branch {
         /// of the daemon's.
         #[test]
         fn the_branch_unit_may_write_exactly_the_daemons_group_state() {
-            let dir = profile_device_dir(Path::new(DAEMON_SYSTEM_PROFILE)).join("own/groups");
+            let groups =
+                DeviceGroups::of_device(&profile_device_dir(Path::new(DAEMON_SYSTEM_PROFILE)));
+            let dir = groups.dir();
             let unit = include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../../os/usr/lib/systemd/system/tilo-device-branch.service"
