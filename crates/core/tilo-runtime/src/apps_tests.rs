@@ -2421,12 +2421,22 @@ fn a_daemon_with_no_session_starts_an_apps_origin_connector_and_refuses_one_it_m
         .unwrap();
     assert!(connector.wait().unwrap().success());
     let asked = std::fs::read_to_string(&asked).unwrap();
+    // The launcher's own arguments stand before the `--` that hands the app its argv: the origin
+    // is one of them, so the launcher reads it to sandbox the connector for that origin and names
+    // it to the process in the variable the contract uses. After the `--` it would reach the app
+    // as an argument the process refuses.
+    let (launcher_args, app_args) = asked.split_once(" -- ").unwrap_or((&asked, ""));
     assert!(
         asked.starts_with("run ")
-            && asked.contains(&format!("--app-id {VIEWER}"))
-            && asked.contains(&format!("--workspace-id {WORKSPACE}"))
-            && asked.contains("--tilolang-connector imap"),
+            && launcher_args.contains(&format!("--app-id {VIEWER}"))
+            && launcher_args.contains(&format!("--workspace-id {WORKSPACE}"))
+            && launcher_args.contains("--tilolang-connector imap"),
         "the launcher starts the app's connector for its origin: {asked}"
+    );
+    assert!(
+        !app_args.contains("--tilolang-connector"),
+        "the app reads its origin from the environment the contract names, not from its \
+         arguments: {asked}"
     );
     assert!(
         !asked.contains("--wayland-socket"),

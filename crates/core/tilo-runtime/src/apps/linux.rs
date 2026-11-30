@@ -112,7 +112,7 @@ fn spawn(
     (shows, open): (super::Shows, Option<&str>),
     runs: &super::Runs,
 ) -> Result<Launch, String> {
-    let (mut command, launcher, grants) = command(apps, app, workspace, sockets, original)?;
+    let (mut command, launcher, grants) = command(apps, app, workspace, sockets, original, None)?;
     // What this device's timing diagnostics ask of the app: each flag in the launch's
     // environment, and removed where it is measured with none, so the daemon's own never
     // reaches it. The app host is handed the command's environment, so one place covers both
@@ -595,7 +595,8 @@ pub(super) fn connector(
     original: &super::original::OriginalLaunch,
     (origin, socket): (&str, std::os::fd::BorrowedFd<'_>),
 ) -> Result<(Launch, std::io::PipeReader), String> {
-    let (mut command, launcher, grants) = command(apps, app, workspace, sockets, original)?;
+    let (mut command, launcher, grants) =
+        command(apps, app, workspace, sockets, original, Some(origin))?;
     let host = apps.app_host.as_deref();
     if host.is_none()
         && let Some(grants) = &grants
@@ -603,8 +604,8 @@ pub(super) fn connector(
         command.arg("--capabilities").arg(grants);
     }
     // A connector draws nothing, opens nothing and reads no record: no display goes with it, and
-    // it keeps none of the app's records, so no collaboration connection either.
-    command.arg("--tilolang-connector").arg(origin);
+    // it keeps none of the app's records, so no collaboration connection either. Its origin went
+    // in [`command`]'s launcher arguments, where the launcher reads it.
     let handing = host.map(|_| Handing::for_launch(app, workspace, sockets, false));
     for name in handing.iter().flat_map(Handing::names) {
         command.arg("--handed-service").arg(name);
@@ -629,12 +630,19 @@ pub(super) fn connector(
 /// The launcher's command for `app` in `workspace`, as installed, with the profile's services,
 /// the launcher it runs, and the file of the person's grants for it, which the caller hands on
 /// (`--capabilities`): a window or a connector adds its own.
+/// The launcher's command for `app` in `workspace`, as installed, with the profile's services,
+/// the launcher it runs, and the file of the person's grants for it, which the caller hands on
+/// (`--capabilities`): a window or a connector adds its own. A connector launch names its origin
+/// here, in the launcher's own arguments: the launcher reads it to give the process the sandbox
+/// its manifest declares for that origin, and names it to the process in the variable the origin
+/// contract uses ([`runtime_portal::origin_connector::ORIGIN_ENV`]).
 fn command(
     apps: &Apps,
     app: &InstalledApp,
     workspace: &str,
     sockets: &Sockets,
     original: &super::original::OriginalLaunch,
+    connector: Option<&str>,
 ) -> Result<(Command, PathBuf, Option<PathBuf>), String> {
     let launcher = resolve_launcher(&apps.launcher_candidates)?;
     let runtime_dir = service_directory(sockets)
@@ -647,6 +655,7 @@ fn command(
             workspace_id: Some(workspace.to_owned()),
             app_id: Some(app.app_id.as_str().to_owned()),
             expected_package_hash: Some(original.package_hash.clone()),
+            tilolang_connector: connector.map(str::to_owned),
             ..launcher::command::RunArgs::default()
         }
         .to_argv(),
