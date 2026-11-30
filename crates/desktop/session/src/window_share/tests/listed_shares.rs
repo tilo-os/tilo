@@ -12,8 +12,10 @@ use crate::daemon_fixture::TestDaemon;
 use tilo_desktop_model::window_share::shares_window;
 
 /// The device `daemon` serves, kept under `root` as a computer keeps its own: the key a session
-/// started there signs with and the certificate its person's root gave it.
-fn provisioned(root: &Path, daemon: &TestDaemon) {
+/// started there signs with and the certificate its person's root gave it. The key is taken here
+/// as the device's daemon takes it, which is how a session in this process reads its identity, and
+/// the take the caller keeps alive for the test.
+fn provisioned(root: &Path, daemon: &TestDaemon) -> tilo_device_identity::persist::DeviceKeyLock {
     let paths = tilo_device_identity::IdentityPaths::under(root);
     paths
         .ensure_directories()
@@ -31,6 +33,7 @@ fn provisioned(root: &Path, daemon: &TestDaemon) {
         &certificate,
     )
     .expect("the device's certificate");
+    tilo_device_identity::persist::take_device_key(&paths).expect("this process takes the key")
 }
 
 /// The session of the device whose key is `key`, keeping its shell under `state` and its
@@ -167,8 +170,8 @@ fn a_window_a_second_device_shares_reaches_the_first_through_the_workspaces_memb
         tempfile::tempdir().expect("the first device's identity"),
         tempfile::tempdir().expect("the second device's identity"),
     );
-    provisioned(first_root.path(), &first);
-    provisioned(second_root.path(), &second);
+    let _first_key = provisioned(first_root.path(), &first);
+    let _second_key = provisioned(second_root.path(), &second);
     let (first_state, second_state) = (
         tempfile::tempdir().expect("the first device's state"),
         tempfile::tempdir().expect("the second device's state"),
