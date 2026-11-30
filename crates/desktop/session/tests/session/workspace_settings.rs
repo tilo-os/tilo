@@ -686,3 +686,301 @@ fn workspace_settings_reads_an_agents_admission_into_chats_record() {
 fn shown_review(session: &Session) -> settings::AgentReview {
     agents_shown(session).review.expect("the review is up")
 }
+/// The Agents tab shows an agent's answers, changes one, returns them to what its admission says,
+/// chooses its model and takes the agent out of the workspace.
+#[test]
+fn workspace_settings_answers_for_an_agent_and_takes_it_out() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (_device, mut session) = session_keeping_workspaces();
+    // The settings are the running session's, installed for everything in its process.
+    settings_offer_a_model();
+    session.step(Duration::from_millis(1)).unwrap();
+    // Nothing of Notes is open or held here: an installed app is answered for before an agent
+    // ever reaches for it.
+    own_workspace(&session, &[]);
+    open_on(&mut session, "agents");
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::AddAgent {
+            name: "helper".to_owned(),
+            model: String::new(),
+        },
+    );
+    // The tab's write is the device daemon's to make: the row shows once the record is written.
+    crate::common::until(&mut session, "the agent's row", |session| {
+        agents_shown(session)
+            .agents
+            .iter()
+            .any(|agent| agent.key == "helper")
+    });
+    let row = listed_agent(&session, "helper");
+    assert_eq!(
+        row.name, "helper",
+        "the row names the agent the record keeps"
+    );
+    assert_eq!(
+        row.status, "Added by you",
+        "the row says who added it, in one line"
+    );
+    // The workspace carries this computer's linked choice, so an agent with none of its own
+    // plans with the workspace's default.
+    assert_eq!(row.model, "Model: Sonnet from Anthropic");
+    // This computer's choice reaches the workspace's models, which the review offers: the
+    // device's daemon follows the settings it saved and links the choice into its workspace.
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::ReviewAgent {
+            agent: "helper".to_owned(),
+        },
+    );
+    crate::common::until(
+        &mut session,
+        "the workspace offers this computer's model",
+        |session| {
+            agents_shown(session).review.is_some_and(|review| {
+                review.models.is_some_and(|models| {
+                    models
+                        .choices
+                        .iter()
+                        .any(|choice| choice.key == "local/sonnet")
+                })
+            })
+        },
+    );
+    let review = shown_review(&session);
+    assert!(
+        review
+            .apps
+            .iter()
+            .any(|row| row.scope == "app:so.tilo.notes"),
+        "the review lists the installed app though no window of it is open: {review:?}"
+    );
+    // An agent never carries out an outside effect unasked: that line offers no Allow.
+    let notes = listed_app(&session, "app:so.tilo.notes");
+    let choices = |kind: &str| {
+        notes
+            .kinds
+            .iter()
+            .find(|line| line.kind == kind)
+            .map(|line| {
+                line.choices
+                    .iter()
+                    .map(|choice| choice.key.clone())
+                    .collect::<Vec<_>>()
+            })
+    };
+    assert_eq!(
+        choices("change"),
+        Some(vec![
+            "allow".to_owned(),
+            "ask".to_owned(),
+            "deny".to_owned()
+        ]),
+        "{notes:?}"
+    );
+    assert_eq!(
+        choices("outside"),
+        Some(vec!["ask".to_owned(), "deny".to_owned()]),
+        "{notes:?}"
+    );
+    assert_eq!(
+        notes.kinds[2].caption, None,
+        "an app's own name says what reaching outside it means"
+    );
+    // The person's own account rows say what their outside effects are, which their names do
+    // not, and the review's line says what an app's outside effects may be given.
+    let workspaces = listed_app(
+        &session,
+        &format!("app:{}", tilo_action_policy::agent_answers::ACCOUNT_APP),
+    );
+    assert_eq!(workspaces.label, "Your workspaces");
+    assert_eq!(
+        workspaces.kinds[2].caption.as_deref(),
+        Some("Creating, branching, entering and deleting your workspaces.")
+    );
+    // The row that serves the workspace's people wears the people's mark, not another
+    // window.
+    let members = listed_app(
+        &session,
+        &format!("app:{}", tilo_action_policy::agent_answers::WORKSPACE_APP),
+    );
+    assert_eq!(members.label, "Members and settings");
+    assert_eq!(members.icon, tilo_ui_base::icons::Icon::Users.name());
+    assert_eq!(
+        review.note,
+        "In apps, outside effects ask you first or are denied; in your own account you may allow them."
+    );
+    // Notes' changes answer Ask first.
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::SetAgentAnswer {
+            agent: "helper".to_owned(),
+            scope: "app:so.tilo.notes".to_owned(),
+            kind: "change".to_owned(),
+            answer: "ask".to_owned(),
+        },
+    );
+    // The answer is a grant the workspace keeps: the review shows it once the workspace landed
+    // it, and the tab redraws on the workspace's grants changing.
+    crate::common::until(&mut session, "the review shows the answer", |session| {
+        changes_answer(session, "so.tilo.notes") == ("ask".to_owned(), true)
+    });
+    assert_eq!(
+        changes_answer(&session, "so.tilo.notes"),
+        ("ask".to_owned(), true),
+        "the review shows the person's answer, and that it was set here"
+    );
+    let answers = answers_of(&session, "helper");
+    assert_eq!(
+        answers.len(),
+        1,
+        "the answer is a grant of the workspace's on the agent: {answers:?}"
+    );
+    assert!(
+        answers[0].node.to_string().ends_with("/app:so.tilo.notes")
+            && answers[0].answer == tilo_action_policy::Answer::Ask,
+        "{answers:?}"
+    );
+
+    // change its agents, and the review says it chose.
+    // review says it chose.
+    assert!(
+        review
+            .models
+            .as_ref()
+            .is_some_and(|models| models.can_choose),
+        "a member who may change the workspace's agents chooses the model"
+    );
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::SetAgentModel {
+            agent: "helper".to_owned(),
+            model: "local/sonnet".to_owned(),
+        },
+    );
+    crate::common::until(
+        &mut session,
+        "the review shows the model it chose",
+        |session| {
+            shown_review(session)
+                .models
+                .is_some_and(|models| models.summary == "Sonnet from Anthropic")
+        },
+    );
+    let chosen = shown_review(&session)
+        .models
+        .expect("the review offers models");
+    assert_eq!(chosen.summary, "Sonnet from Anthropic");
+
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::ResetAgentApp {
+            agent: "helper".to_owned(),
+            scope: "app:so.tilo.notes".to_owned(),
+        },
+    );
+    crate::common::until(&mut session, "the workspace drops the answer", |session| {
+        changes_answer(session, "so.tilo.notes") == ("allow".to_owned(), false)
+            && answers_of(session, "helper").is_empty()
+    });
+    assert_eq!(
+        changes_answer(&session, "so.tilo.notes"),
+        ("allow".to_owned(), false),
+        "the app follows the admission again, whose cap admits changes in it"
+    );
+    assert!(
+        answers_of(&session, "helper").is_empty(),
+        "the workspace keeps no answer for it again"
+    );
+
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::RemoveAgent {
+            agent: "helper".to_owned(),
+        },
+    );
+    crate::common::until(
+        &mut session,
+        "the agent leaves the list and the workspace",
+        |session| {
+            let listed = agents_shown(session).agents.is_empty();
+            let held = session.handle().read(|tree| {
+                tree.active_workspace()
+                    .unwrap()
+                    .policy
+                    .agent_members_at(tilo_clock::unix_now())
+                    .is_empty()
+            });
+            listed && held
+        },
+    );
+    let after = agents_shown(&session);
+    assert!(after.review.is_none(), "retiring ends the review");
+    assert!(after.agents.is_empty(), "the sheet lists no agent again");
+}
+
+/// A member sets what the workspace's agent may spend a day from its review: the record keeps
+/// the limit, and the row counts the day against it.
+#[test]
+fn workspace_settings_sets_what_an_agent_may_spend_a_day() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = session_on_its_daemon();
+    // The settings are the running session's, installed for everything in its process.
+    settings_offer_a_model();
+    session.step(Duration::from_millis(1)).unwrap();
+    own_workspace(&session, &[]);
+    let workspace = front_workspace(&session);
+    open_on(&mut session, "agents");
+    make_agent(&mut session, "Analyst");
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::ReviewAgent {
+            agent: "analyst".to_owned(),
+        },
+    );
+    let limit = shown_review(&session).limit.expect("the day's limit");
+    assert_eq!(limit.summary, "No limit", "nobody set a day yet");
+    assert_eq!(limit.today, "$0 today");
+    assert!(
+        limit.can_choose,
+        "the person here may change the workspace's agents"
+    );
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::SetAgentSpendLimit {
+            agent: "analyst".to_owned(),
+            dollars: "5".to_owned(),
+        },
+    );
+    crate::common::until(
+        &mut session,
+        "the review shows the day's limit",
+        |session| {
+            shown_review(session)
+                .limit
+                .is_some_and(|limit| limit.summary == "$5 a day")
+        },
+    );
+    let limit = shown_review(&session).limit.expect("the day's limit");
+    assert_eq!(limit.summary, "$5 a day", "the limit is the record's now");
+    assert_eq!(limit.today, "$0 today");
+    ask(&mut session, &WorkspaceSettingsEffect::EndReview);
+    let row = listed_agent(&session, "analyst");
+    assert_eq!(
+        row.spend, "$0 of $5 today",
+        "the row counts the day against what the workspace allows"
+    );
+    let held = held_agents(&mut session, &workspace, |held| {
+        held.is_some_and(|agents| {
+            agents
+                .iter()
+                .any(|(id, _, _, _, limit, _)| id == "analyst" && *limit == Some(5_000_000))
+        })
+    });
+    assert!(
+        matches!(&held, Ok(Some(agents)) if agents
+            .iter()
+            .any(|(id, _, _, _, limit, _)| id == "analyst" && *limit == Some(5_000_000))),
+        "Chat's record keeps the day's limit: {held:?}"
+    );
+}
