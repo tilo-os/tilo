@@ -96,6 +96,8 @@ mod refusal_shots;
 
 #[path = "hosted/chat.rs"]
 mod chat;
+#[path = "hosted/emoji.rs"]
+mod emoji;
 
 #[path = "hosted/api.rs"]
 mod api;

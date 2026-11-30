@@ -2367,6 +2367,15 @@ fn open_instance(
             )),
         );
     }
+    // A control the toolkit draws asks for files the way the app's own `file.choose` does: with
+    // the person's chooser the session opened for this instance (the emoji picker's add tile,
+    // a picture a control takes). A process its session handed none keeps the toolkit's refusal.
+    #[cfg(feature = "app-launch")]
+    if let Some(chooser) = &kept.chooser {
+        tilo_process_services::process::install_default(
+            tilo_process_services::process::current().with_files(Arc::clone(chooser)),
+        );
+    }
     let in_scope = scope.enter();
     let used = used_apps(spec, bundle, store);
     let personal = PersonalDocument::open(&spec.app, &spec.person, store);

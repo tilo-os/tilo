@@ -563,4 +563,47 @@ mod tests {
         let dot = read.get("dot").expect("the other window reads the emoji");
         assert_eq!(&*dot.image, png().as_slice());
     }
+
+    /// A 4x4 red square: a picture a person would choose for an emoji.
+    const RED_SQUARE: [u8; 75] = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x08, 0x06, 0x00, 0x00, 0x00, 0xa9,
+        0xf1, 0x9e, 0x7e, 0x00, 0x00, 0x00, 0x12, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xb8,
+        0xa3, 0xa1, 0xf1, 0x1f, 0x19, 0x33, 0x90, 0x2e, 0x00, 0x00, 0x98, 0x98, 0x22, 0xb1, 0x7e,
+        0xf0, 0x7c, 0x15, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    /// The picker's Add tile, pressed in a window, asks the process's chooser for a picture; the
+    /// picture the person chooses becomes the workspace's emoji, named after its file, with the
+    /// window's next frame.
+    #[test]
+    fn the_add_tile_asks_the_chooser_and_adds_the_picture_chosen() {
+        let (services, chooser) = tilo_process_services::process::ProcessServices::recording();
+        let _process = tilo_process_services::process::enter(&services);
+        chooser.respond_to_open_file(tilo_process_services::portal::OpenFileOutcome::Opened(
+            tilo_process_services::portal::OpenedFile::from_bytes(
+                RED_SQUARE.to_vec(),
+                "dot.png",
+                std::path::PathBuf::from("dot.png"),
+            ),
+        ));
+        let window = tilo_process_services::wake::WakeScope::new();
+        let _in_window = window.enter();
+        let records = WorkspaceResources::in_workspace(
+            ui_app::resource::ResourceOwners::in_memory(),
+            "00000000-0000-4000-8000-0000000000aa".into(),
+            tilo_ui_base::permissions::MemberId::person("alice"),
+        );
+        let source = register(&window.handle(), records, None, "so.tilo.notes");
+
+        // What the Add tile's press calls: the window's registered source.
+        tilo_ui_base::workspace_emoji::current()
+            .expect("the window offers the workspace's emoji")
+            .choose_and_add();
+        assert_eq!(chooser.pick_requests().len(), 1, "the chooser is asked once");
+        source.settle();
+
+        assert!(source.emoji().get("dot").is_some(), "the picture is the emoji :dot:");
+        assert_eq!(source.last_added().1, Some(Adding::Added("dot".into())));
+    }
 }
