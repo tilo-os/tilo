@@ -659,7 +659,9 @@ run 'tilolang check --write-ids <dir>' on each and commit again"
       tl_lock_dir=$(mktemp -d)
       GIT_INDEX_FILE="$full_index" bash "$root/tools/hooks/staged_package.sh" "$d" "$tl_lock_dir"
       for c in "${tl_candidates[@]}"; do
-        if tl_lock_out=$(cd "$tl_lock_dir" && "$c" check --write-ids "$d" 2>&1); then
+        # The package's own directory is the staged copy, and the packages it reads are the
+        # tree's: a `use` is resolved from `apps/tl` as the whole tree lays it out.
+        if tl_lock_out=$(cd "$tl_lock_dir" && "$c" check --write-ids "$d" --path "$root/apps/tl" 2>&1); then
           tl_lock_why=""
           break
         fi
