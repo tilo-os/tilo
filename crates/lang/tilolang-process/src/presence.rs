@@ -107,9 +107,11 @@ impl Presence {
                     self.for_window
                         .push(Shown::Interaction((**interaction).clone()));
                 }
-            } else {
+            } else if word.member != self.me {
                 // The window draws the rest as a window with a connection of its own does:
-                // another member's caret in the field it shows them in.
+                // another member's caret in the field it shows them in. The person's own pointer
+                // and caret, from this window or another of theirs, are never drawn as someone
+                // here.
                 self.for_window.push(Shown::Presence(word.clone()));
             }
             self.heard
@@ -435,6 +437,22 @@ mod tests {
         };
         assert_eq!(interaction.resource.id, "channel-1");
         assert!(sent(&mut presence).is_empty(), "each is sent once");
+    }
+
+    /// Bo's own pointer, heard back from the live session, never reaches Bo's window as someone
+    /// here, so it carries no name tag; Ada's pointer does.
+    #[test]
+    fn the_persons_own_pointer_never_reaches_their_window_and_anothers_does() {
+        let mut presence = Presence::new(APP, "bo");
+        let pointer = PresencePayload::Pointer { x: 10.0, y: 20.0 };
+        heard(&mut presence, "bo", &pointer);
+        assert!(sent(&mut presence).is_empty(), "Bo's own pointer is not someone here");
+        heard(&mut presence, "ada", &pointer);
+        let heard = sent(&mut presence);
+        let [Shown::Presence(word)] = heard.as_slice() else {
+            panic!("Ada's pointer alone: {heard:?}");
+        };
+        assert_eq!(word.member, MemberId::person("ada"));
     }
 
     /// Ada says where she works in a document, and Bo's window reads it as the system reports
