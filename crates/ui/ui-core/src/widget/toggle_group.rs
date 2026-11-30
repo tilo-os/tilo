@@ -1163,6 +1163,8 @@ struct StripMetrics {
     picker_pad: f64,
     picker_gap: f64,
     picker_icon: f64,
+    /// The smallest a control may stand and stay a press: the theme's measure.
+    min_target: f64,
 }
 
 impl StripMetrics {
@@ -1183,6 +1185,7 @@ impl StripMetrics {
             picker_pad: f64::from(theme.tokens.spacing.s2),
             picker_gap: f64::from(theme.tokens.spacing.s1),
             picker_icon: super::picker_face::LOCATION_ICON_PX,
+            min_target: f64::from(theme.tokens.metrics.min_pointer_target),
         }
     }
 
@@ -2316,10 +2319,11 @@ impl Widget for ToggleGroup {
         };
         // A strip with no room for its words folds into its own picker, and stands in the
         // picker's width rather than in the room it was offered: the row that holds it then makes
-        // place for what it paints. A strip with room keeps its words.
+        // place for what it paints, and a picker never shrinks under the smallest press a
+        // control may take. A strip with room keeps its words.
         let standing =
             if !self.fill && f64::from(fitted) + 0.5 < f64::from(intrinsic) && self.can_fold() {
-                f32_of_f64(f64::from(fitted).min(self.folded_width()))
+                f32_of_f64(self.folded_width().max(self.metrics.min_target))
             } else {
                 fitted
             };

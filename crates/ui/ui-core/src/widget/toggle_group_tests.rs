@@ -178,3 +178,45 @@ fn a_strip_shows_the_pointer_over_its_segments() {
         "nothing over the strip's end"
     );
 }
+
+/// A strip with no room for its words folds into its picker, and stands at the picker's own
+/// width — never in the few pixels a crowded row offers it — so its press stays a press the
+/// person can hit.
+#[test]
+fn a_folded_strip_keeps_its_picker_width_in_a_crowded_row() {
+    let theme = Theme::dark();
+    let minimum = f32_of_f64(f64::from(theme.tokens.metrics.min_pointer_target));
+    let mut g = ToggleGroup::new(
+        vec![
+            Segment::new("Shelf"),
+            Segment::new("Settings"),
+            Segment::new("Found online"),
+        ],
+        0,
+    );
+    let mut text = TextRenderer::new();
+    let measured = g.measure(
+        taffy::Size {
+            width: None,
+            height: None,
+        },
+        taffy::Size {
+            width: taffy::AvailableSpace::Definite(20.0),
+            height: taffy::AvailableSpace::Definite(48.0),
+        },
+        &mut text,
+    );
+    assert!(
+        g.can_fold(),
+        "a strip of three words folds when they do not fit"
+    );
+    assert!(
+        measured.width >= minimum,
+        "the folded picker stands {} wide, under the {minimum} point target",
+        measured.width
+    );
+    assert!(
+        measured.width > 20.5,
+        "the folded picker took the crowded row's room instead of its own width"
+    );
+}
