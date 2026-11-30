@@ -2445,7 +2445,8 @@ mod tests {
     /// A service that cannot be reached says so in the page's one content
     /// gutter: the notice stands as far under its column's header row as the
     /// list under it stands below the notice, in every app and at every
-    /// width.
+    /// width. A notice draws a card of its own inside the page, so the
+    /// distance is the page's gutter and the card's sibling gap together.
     #[test]
     fn a_service_notice_keeps_one_gutter_over_and_under_it() {
         tilo_app_window::i18n::ensure();
@@ -2504,7 +2505,9 @@ mod tests {
                 .expect("the list under the notice stands");
             (notice.rect[1] - top, below)
         };
-        let gutter = f64::from(tilo_ui_base::Theme::light().tokens.spacing.rhythm.group);
+        // The page's content gutter and the gap a notice keeps around its own card.
+        let tokens = tilo_ui_base::Theme::light().tokens.spacing.rhythm;
+        let gutter = f64::from(tokens.group) + f64::from(tokens.sibling);
         // Each app is built once, and staged from that build at both sizes.
         let apps = [
             (
