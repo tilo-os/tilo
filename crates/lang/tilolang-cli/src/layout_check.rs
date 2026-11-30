@@ -32,7 +32,7 @@ use reach::{
     back_chip, destinations, reachable, sidebar_toggle, surface_presses, tappable_row, unchosen_row,
 };
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Finding {
     pub kind: Kind,
     /// The app's short name (`notes` for `so.tilo.notes`).
@@ -133,6 +133,21 @@ pub struct Options {
     /// keys and pointer rest reach only the windows it stages, and a name no scenario has is
     /// refused.
     pub scenario: Option<String>,
+    /// Lay out the one scenario the file at this path declares, and read none of its package's
+    /// other scenario files: the check of a scenario, whose inputs are the scenario and the code
+    /// it stands on. The package it belongs to is the only app laid out.
+    pub scenario_file: Option<PathBuf>,
+    /// Lay out no view a scenario did not show. A run that checks one scenario of an app skips
+    /// them: which views no scenario reaches is a question about every scenario of the app, which
+    /// [`Options::merge`] answers once over all of their reports.
+    pub no_opens: bool,
+    /// Merge the reports the runs of an app's scenarios wrote under this directory into the
+    /// report of the whole app: their findings and the views they laid out, and the views no
+    /// scenario reached opened here once, so a whole-tree verdict still reads every view.
+    pub merge: Option<PathBuf>,
+    /// Write the report to this file as JSON too, for a run that merges it: the log keeps the
+    /// text.
+    pub report_json: Option<PathBuf>,
     /// View states every window is staged at, as the app's own code names them (`place=Task.today`, a
     /// filter of the type the state queries; `side=Side.right`, a case of its enum): the place a
     /// window stands on before anyone picks, for a shot of a state that is not the declaration's
@@ -171,6 +186,10 @@ impl Default for Options {
             themes: Vec::new(),
             root: None,
             scenario: None,
+            scenario_file: None,
+            no_opens: false,
+            merge: None,
+            report_json: None,
             states: Vec::new(),
             presses: Vec::new(),
             keys: Vec::new(),
@@ -231,7 +250,7 @@ fn family_slug(family: &str) -> String {
 /// A view no layout showed a node of: the app and view
 /// (`app › view`), and whether any view of any app called
 /// it.
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Unreached {
     /// `app › view`.
     pub view: String,
@@ -246,7 +265,7 @@ impl std::fmt::Display for Unreached {
     }
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Report {
     pub findings: Vec<Finding>,
     pub stale: Vec<String>,
@@ -258,6 +277,18 @@ pub struct Report {
     /// frames laid out, the layout nodes built and the text shaped outside the cache.
     pub work: Work,
     pub elapsed_ms: u64,
+    /// The views the layouts showed, by the app that defines them: a run that checks one scenario
+    /// of an app hands them to the run that merges the scenarios' reports, which decides from all
+    /// of them which views no scenario reaches.
+    #[serde(default)]
+    pub shown: Vec<ShownView>,
+}
+
+/// A view a layout showed: the app that defines it (its id) and its name.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ShownView {
+    pub app: String,
+    pub view: String,
 }
 
 impl Report {
@@ -295,6 +326,11 @@ pub fn check(options: &Options) -> Result<Report, String> {
         return Err(format!("no scenario is named `{only}`"));
     }
     let scenes = scenes_of(&apps, options.scenario.as_deref());
+    // A run that checks one scenario of an app is narrowed even when it names no scenario: the
+    // one its file declares. The views no layout showed and the allow-list's stale lines are then
+    // questions about the whole app, which the run merging its scenarios' reports answers.
+    let narrowed =
+        options.scenario.is_some() || options.scenario_file.is_some() || options.no_opens;
     let mut planned = Vec::with_capacity(scenes.len().saturating_mul(3));
     for scene in &scenes {
         planned.extend(scene.units());
@@ -302,8 +338,15 @@ pub fn check(options: &Options) -> Result<Report, String> {
     let mut phase = run(&apps, &planned, options)?;
     // The views nothing showed yet, opened on the scenario whose resources they take, with what
     // every scene before it showed: the scenes of one app decide in order, as the check ran them
-    // one after another, while the apps decide at the same time.
-    let (mut opened, shown) = run_opens(&apps, &scenes, &phase, options)?;
+    // one after another, while the apps decide at the same time. A check of one scenario skips
+    // this: the run merging the scenarios' reports opens those views once for all of them.
+    let (mut opened, shown) = if options.no_opens {
+        let held: Vec<Found> = scenes.iter().map(|_| Found::default()).collect();
+        let shown = shown_of(&apps, &scenes, &phase, &held);
+        (held, shown)
+    } else {
+        run_opens(&apps, &scenes, &phase, options)?
+    };
     // A dump is read as a page of one layout after another: the units ran at the same time, and
     // their pages are printed where the work stands, in the order the check would have done it
     // alone.
@@ -318,7 +361,7 @@ pub fn check(options: &Options) -> Result<Report, String> {
         .collect();
     // A run narrowed to one scenario shows few views by design: the views no layout showed are
     // not a verdict there.
-    let unreached = if options.scenario.is_some() {
+    let unreached = if narrowed {
         Vec::new()
     } else {
         unreached_views(&apps, &shown)
@@ -331,7 +374,7 @@ pub fn check(options: &Options) -> Result<Report, String> {
     }
     // A run narrowed to one scenario judges that scene's findings, not the allow-list: the lines
     // the other scenes would show are not stale there.
-    let stale = if options.scenario.is_some() {
+    let stale = if narrowed {
         Vec::new()
     } else {
         allow.difference(&seen).cloned().collect()
@@ -343,7 +386,20 @@ pub fn check(options: &Options) -> Result<Report, String> {
         layouts,
         work,
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        shown: shown_views(&shown),
     })
+}
+
+/// The views `shown` holds, one entry each, in app and view order.
+fn shown_views(shown: &[Shown]) -> Vec<ShownView> {
+    shown
+        .iter()
+        .flatten()
+        .map(|(app, view)| ShownView {
+            app: app.clone(),
+            view: view.clone(),
+        })
+        .collect()
 }
 
 /// Every app `options` names, and the findings the allow-list holds.
@@ -375,8 +431,41 @@ fn open(options: &Options) -> Result<(Vec<App>, BTreeSet<String>), String> {
     let apps: Vec<App> = options
         .dirs
         .iter()
-        .map(|dir| App::read(dir, &options.search, options.root.as_deref()))
+        .map(|dir| {
+            App::read(
+                dir,
+                &options.search,
+                options.root.as_deref(),
+                options.scenario_file.as_deref(),
+            )
+        })
         .collect::<Result<_, String>>()?;
+    if let Some(file) = options.scenario_file.as_deref() {
+        if options.dirs.len() != 1 {
+            return Err(format!(
+                "--scenario-file {}: name the one app whose scenario it declares",
+                file.display()
+            ));
+        }
+        let named = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".scenario.tl"));
+        if !named {
+            return Err(format!(
+                "--scenario-file {}: a scenario's file is named `*.scenario.tl`",
+                file.display()
+            ));
+        }
+        if let Some(app) = apps.first()
+            && app.meta.scenarios.is_empty()
+        {
+            return Err(format!(
+                "--scenario-file {}: no scenario is declared in it",
+                file.display()
+            ));
+        }
+    }
     Ok((apps, allow))
 }
 
@@ -682,10 +771,15 @@ struct App {
 }
 
 impl App {
-    fn read(dir: &Path, search: &[PathBuf], root: Option<&str>) -> Result<Self, String> {
+    fn read(
+        dir: &Path,
+        search: &[PathBuf],
+        root: Option<&str>,
+        scenario_file: Option<&Path>,
+    ) -> Result<Self, String> {
         let mut search = search.to_vec();
         search.extend(dir.parent().map(Path::to_path_buf));
-        let (built, platform) = build(dir, &search)?;
+        let (built, platform) = build(dir, &search, scenario_file)?;
         let sources = source::SourceMap::new(&built);
         let meta = built.last().ok_or("no package")?.compiled.meta.clone();
         let short = meta.app.rsplit('.').next().unwrap_or(&meta.app).to_owned();
@@ -951,6 +1045,7 @@ fn merge(into: &mut BTreeMap<Identity, Finding>, found: BTreeMap<Identity, Findi
 fn build(
     dir: &Path,
     search: &[PathBuf],
+    scenario_file: Option<&Path>,
 ) -> Result<
     (
         Vec<tilolang::source::BuiltPackage>,
@@ -958,7 +1053,24 @@ fn build(
     ),
     String,
 > {
-    crate::compile(dir, search, &mut tilolang::OsEntropy::default()).map_err(|e| e.to_string())
+    let Some(chosen) = scenario_file else {
+        return crate::compile(dir, search, &mut tilolang::OsEntropy::default())
+            .map_err(|e| e.to_string());
+    };
+    let chosen = std::fs::canonicalize(chosen)
+        .map_err(|e| format!("--scenario-file {}: {e}", chosen.display()))?;
+    // The package reads every `.tl` file in it, so a scenario's file is all that separates a run
+    // of one scenario from its neighbours': every other `*.scenario.tl` of every package the run
+    // compiles is left unread.
+    let keep = |_package: &Path, file: &Path| -> bool {
+        let scenario = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".scenario.tl"));
+        !scenario || std::fs::canonicalize(file).is_ok_and(|path| path == chosen)
+    };
+    crate::compile_where(dir, search, &keep, &mut tilolang::OsEntropy::default())
+        .map_err(|e| e.to_string())
 }
 
 /// The stack a worker lays a window out on: a window's tree is as deep as the documents it shows,
@@ -1130,6 +1242,224 @@ fn opens_together(
         Some(failure) => Err(failure),
         None => Ok(()),
     }
+}
+
+/// The views the layouts of `phase` and `opened` showed, by app.
+fn shown_of(apps: &[App], scenes: &[Scene], phase: &[Found], opened: &[Found]) -> Vec<Shown> {
+    let mut shown: Vec<Shown> = vec![Shown::new(); apps.len()];
+    for (index, scene) in scenes.iter().enumerate() {
+        let Some(held) = shown.get_mut(scene.app) else {
+            continue;
+        };
+        let [scenario, press, push] = scene_units(phase, index);
+        for found in [scenario, press, push].into_iter().flatten() {
+            held.extend(found.shown.iter().cloned());
+        }
+        if let Some(found) = opened.get(index) {
+            held.extend(found.shown.iter().cloned());
+        }
+    }
+    shown
+}
+
+/// The whole app's report from the reports the runs of each scenario wrote under
+/// `options.merge`: their findings and the views they laid out, and the views no scenario
+/// reached opened here once, on the scenario whose resources they take, so the verdict reads
+/// every view of every app.
+pub fn merge_reports(options: &Options) -> Result<Report, String> {
+    let started = std::time::Instant::now();
+    let _machine = machine_lock()?;
+    let (apps, allow) = open(options)?;
+    let dir = options
+        .merge
+        .as_deref()
+        .ok_or("--merge names the directory the runs wrote their reports under")?;
+    let reports = read_reports(dir)?;
+    let seen: Shown = reports
+        .iter()
+        .flat_map(|report| &report.shown)
+        .map(|view| (view.app.clone(), view.view.clone()))
+        .collect();
+    let scenes = scenes_of(&apps, None);
+    let (opened, shown) = run_coverage(&apps, &scenes, &seen, options)?;
+    for found in &opened {
+        eprint!("{}", found.dump);
+    }
+    let mut layouts: usize = 0;
+    let mut work = Work::default();
+    let mut gathered: Vec<BTreeMap<Identity, Finding>> = vec![BTreeMap::new(); apps.len()];
+    let mut short: BTreeMap<&str, usize> = BTreeMap::new();
+    for (index, app) in apps.iter().enumerate() {
+        short.insert(app.short.as_str(), index);
+    }
+    for report in &reports {
+        layouts = layouts.saturating_add(report.layouts);
+        work.add(report.work);
+        for finding in &report.findings {
+            let Some(&index) = short.get(finding.app.as_str()) else {
+                return Err(format!(
+                    "--merge: a report names the app {:?}, which is not among the apps checked",
+                    finding.app
+                ));
+            };
+            let identity = (
+                finding.kind,
+                finding.app.clone(),
+                finding.view.clone(),
+                finding.node.clone(),
+                finding.widget.clone(),
+            );
+            let Some(held) = gathered.get_mut(index) else {
+                continue;
+            };
+            merge(held, BTreeMap::from([(identity, finding.clone())]));
+        }
+    }
+    for (scene, found) in scenes.iter().zip(&opened) {
+        let Some(held) = gathered.get_mut(scene.app) else {
+            continue;
+        };
+        layouts = layouts.saturating_add(found.layouts);
+        work.add(found.work);
+        merge(held, found.gathered.clone());
+    }
+    let mut findings: Vec<Finding> = gathered
+        .into_iter()
+        .flat_map(BTreeMap::into_values)
+        .collect();
+    let unreached = unreached_views(&apps, &shown);
+    let mut seen_ids = BTreeSet::new();
+    for finding in &mut findings {
+        finding.id = finding.id();
+        finding.allowed = allow.contains(&finding.id);
+        seen_ids.insert(finding.id.clone());
+    }
+    let stale = allow.difference(&seen_ids).cloned().collect();
+    Ok(Report {
+        findings,
+        stale,
+        unreached,
+        layouts,
+        work,
+        elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        shown: shown_views(&shown),
+    })
+}
+
+/// The reports the runs of the scenarios wrote under `dir`, one per scenario directory
+/// (`<app>/<scenario>/report.json`), in path order.
+fn read_reports(dir: &Path) -> Result<Vec<Report>, String> {
+    let mut paths = Vec::new();
+    let apps = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for app in apps {
+        let app = app.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+        if !app.is_dir() {
+            continue;
+        }
+        let scenarios = std::fs::read_dir(&app).map_err(|e| format!("{}: {e}", app.display()))?;
+        for scenario in scenarios {
+            let path = scenario
+                .map_err(|e| format!("{}: {e}", app.display()))?
+                .path()
+                .join("report.json");
+            if path.is_file() {
+                paths.push(path);
+            }
+        }
+    }
+    if paths.is_empty() {
+        return Err(format!(
+            "{}: no scenario report under it; the runs that check the scenarios run first",
+            dir.display()
+        ));
+    }
+    paths.sort();
+    paths
+        .iter()
+        .map(|path| {
+            let text =
+                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+        })
+        .collect()
+}
+
+/// The views the scenarios' reports did not show, opened on the scenario whose resources they
+/// take, with what every layout before them showed: the coverage a run of every scenario in one
+/// pass has, read once over the reports of the runs that checked them one by one.
+fn run_coverage(
+    apps: &[App],
+    scenes: &[Scene],
+    seen: &Shown,
+    options: &Options,
+) -> Result<(Vec<Found>, Vec<Shown>), String> {
+    let mut per_app: Vec<Vec<usize>> = vec![Vec::new(); apps.len()];
+    for (index, scene) in scenes.iter().enumerate() {
+        if let Some(held) = per_app.get_mut(scene.app) {
+            held.push(index);
+        }
+    }
+    let results: Vec<Mutex<Option<Result<Opened, String>>>> =
+        per_app.iter().map(|_| Mutex::new(None)).collect();
+    let busy: Vec<usize> = per_app
+        .iter()
+        .enumerate()
+        .filter(|(_, indices)| !indices.is_empty())
+        .map(|(app, _)| app)
+        .collect();
+    let chain = |app: usize| -> Result<Opened, String> {
+        let Some(indices) = per_app.get(app) else {
+            return Ok(Vec::new());
+        };
+        let mut worker = Worker {
+            apps,
+            options,
+            text: tilo_ui_base::TextRenderer::new(),
+            loaded: None,
+        };
+        let mut shown = seen.clone();
+        let mut opened = Vec::new();
+        for &index in indices {
+            let Some(scene) = scenes.get(index) else {
+                continue;
+            };
+            let before = shown.clone();
+            let found = if scene.needs_opens(apps, &before) {
+                let unit = scene.opens(&before);
+                let found = worker
+                    .check(&unit)
+                    .map_err(|why| format!("{}: {why}", unit.named(apps)))?;
+                shown.extend(found.shown.iter().cloned());
+                found
+            } else {
+                Found::default()
+            };
+            opened.push((index, found));
+        }
+        Ok(opened)
+    };
+    opens_together(&busy, &results, &chain)?;
+    let mut opened: Vec<Found> = (0..scenes.len()).map(|_| Found::default()).collect();
+    let mut shown: Vec<Shown> = vec![Shown::new(); apps.len()];
+    for (app, result) in results.into_iter().enumerate() {
+        let Some(entries) = result.into_inner().unwrap_or_else(PoisonError::into_inner) else {
+            continue;
+        };
+        let Some(held) = shown.get_mut(app) else {
+            continue;
+        };
+        for (index, found) in entries? {
+            held.extend(found.shown.iter().cloned());
+            if let Some(entry) = opened.get_mut(index) {
+                *entry = found;
+            }
+        }
+    }
+    // What the scenarios showed is what their coverage is laid over.
+    for held in &mut shown {
+        held.extend(seen.iter().cloned());
+    }
+    Ok((opened, shown))
 }
 
 /// What opening the views of one scene found, under the index of the scene it was staged on.
@@ -2733,7 +3063,8 @@ mod screen_root {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../tools/layout-check/tests/layout_check/screen");
         let search = vec![dir.parent().expect("tests/layout_check").to_path_buf()];
-        let (built, platform) = super::build(&dir, &search).expect("the screen fixture compiles");
+        let (built, platform) =
+            super::build(&dir, &search, None).expect("the screen fixture compiles");
         let app = built.last().expect("the fixture").compiled.meta.app.clone();
         assert_eq!(app, SCREEN, "the fixture's app id");
         Rc::new(stage::Packages::new(
@@ -2837,7 +3168,8 @@ mod board_list {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../tools/layout-check/tests/layout_check/board");
         let search = vec![dir.parent().expect("tests/layout_check").to_path_buf()];
-        let (built, platform) = super::build(&dir, &search).expect("the board fixture compiles");
+        let (built, platform) =
+            super::build(&dir, &search, None).expect("the board fixture compiles");
         let app = built.last().expect("the fixture").compiled.meta.app.clone();
         assert_eq!(app, BOARD, "the fixture's app id");
         Rc::new(stage::Packages::new(

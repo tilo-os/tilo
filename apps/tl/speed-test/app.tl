@@ -564,35 +564,3 @@ fn size_of(n: Int) -> Text {
         "{n / 1000} KB"
     } else if n < 1000000000 { "{n / 1000000} MB" } else { "{n / 1000000000} GB" }
 }
-
-/// Three runs of one connection, the newest measure on the dial.
-// ---------------------------------------------------------------- what people meet
-scenario "three measurements of one connection" {
-    record(speed_test, 14.1, 2.2, 584.6, 109.3, "Cloudflare at LHR", "Laptop")
-    record(speed_test, 12.4, 1.8, 618.2, 112.9, "Cloudflare at LHR", "Laptop")
-    record(speed_test, 11.8, 1.6, 642.7, 118.4, "Cloudflare at LHR", "Laptop")
-    speed_test.runs.insert(
-        Run(phase: "complete", live: 118.4, bytes: 12000000, server: "Cloudflare at LHR"),
-    )
-}
-
-/// A test measuring its download, as a person watches the dial.
-scenario "a test measuring its download" {
-    speed_test.runs.insert(Run(phase: "download", live: 386.4, server: "Cloudflare at LHR"))
-    speed_test.next_poll = .none
-}
-
-/// A slow connection: what makes even the newest podcast stutter.
-scenario "a slow connection" {
-    record(speed_test, 120.0, 20.0, 9.4, 1.2, "Cloudflare at FRA", "Old laptop")
-    speed_test.runs.insert(
-        Run(phase: "complete", live: 1.2, bytes: 12000000, server: "Cloudflare at FRA"),
-    )
-}
-
-/// A test that stopped: the server would not answer.
-scenario "a test that could not reach the server" {
-    speed_test.runs.insert(
-        Run(phase: "error", error: "Could not reach the test server: connection refused"),
-    )
-}

@@ -38,7 +38,7 @@ pub struct PlaceShown {
 
 /// What laying a window out cost, in the toolkit's own units rather than in time: frames laid out,
 /// layout nodes built, and text shaped that the renderer's cache did not hold.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Work {
     /// Frames the toolkit laid out (a layout is one, plus one per change the app answered it with).
     pub frames: u64,
@@ -691,7 +691,7 @@ mod tests {
             .join(name);
         let search = vec![dir.parent().expect("apps/tl").to_path_buf()];
         let (built, platform) =
-            crate::layout_check::build(&dir, &search).expect("the app compiles");
+            crate::layout_check::build(&dir, &search, None).expect("the app compiles");
         Rc::new(Packages::new(
             Rc::new(built.into_iter().map(|b| b.compiled).collect()),
             platform,

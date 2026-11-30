@@ -86,7 +86,7 @@ fn shell(name: &str) -> Host {
     host
 }
 
-/// The scenarios this test stages, in the shape `apps/tl/shell/scenarios.tl` writes them: the
+/// The scenarios this test stages, in the shape the shell's scenario files write them: the
 /// records stand in as the workspace's listing, and `question` draws each card, which is the
 /// shell's own view. The list here asks for every waiting call, not only the invoker's, so a
 /// staged record names no person.

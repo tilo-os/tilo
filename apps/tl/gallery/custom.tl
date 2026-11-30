@@ -423,8 +423,3 @@ fn week_bars(xs: List<Float>, hovered: Option<Int>) -> List<ui.Shape> {
     )
     [bars, days, figure].flat_map(s -> s)
 }
-
-/// The custom components, each at a reading of its own.
-scenario "custom" {
-    root Gallery
-}

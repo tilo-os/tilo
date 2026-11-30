@@ -1451,37 +1451,3 @@ fn next_step(step: Text) -> Text {
 fn step_index(step: Text) -> Int {
     if step == "what" { 0 } else if step == "where" { 1 } else if step == "often" { 2 } else { 3 }
 }
-
-// ---------------------------------------------------------------------------
-// Captures
-// ---------------------------------------------------------------------------
-/// The app before any backup is set up.
-scenario "nothing set up yet" {
-}
-
-/// The setup sheet, on what is backed up.
-scenario "choosing what to back up" {
-    let b = root Backups
-    b.setting_up = true
-    b.step = "what"
-}
-
-/// The setup sheet, on where the backup is kept.
-scenario "setting up a backup" {
-    let b = root Backups
-    b.setting_up = true
-    b.step = "where"
-    b.draft_name = "Studio"
-    b.draft_folder = "Tilo backups/Studio"
-}
-
-/// The setup sheet, on how long runs are kept.
-scenario "how long runs are kept" {
-    let b = root Backups
-    b.setting_up = true
-    b.step = "long"
-    b.draft_hourly = 48
-    b.draft_daily = 14
-    b.draft_weekly = 8
-    b.draft_monthly = 24
-}

@@ -188,11 +188,6 @@ view shell_parts(g: Gallery) {
     }
 }
 
-/// The shell group, with three apps pinned to the dock.
-scenario "shell parts" {
-    root Gallery
-}
-
 /// Note the item moved, in the window's last answer.
 action mark_moved(last: Text, moved: Pinned, at: Int) {
     last = "Moved {moved.title} to {at}"

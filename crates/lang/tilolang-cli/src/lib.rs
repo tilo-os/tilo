@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use tilo_app_package::pack::SigningIdentity;
 
-pub use tilolang_tilo::platform::{compile, compile_for};
+pub use tilolang_tilo::platform::{compile, compile_for, compile_where};
 
 /// Run in a checkout, the tool compiles against the checkout's standard library, as it does
 /// against the packages beside the one it builds: an edit of it takes effect without rebuilding

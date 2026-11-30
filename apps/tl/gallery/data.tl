@@ -266,13 +266,6 @@ view data(g: Gallery) {
     }
 }
 
-/// The data group, over a release a team is working on.
-scenario "data" {
-    let g = root Gallery
-    invoke(note_change(g, "Rewrote the summary"), by: person("Ada"), at: 2026-06-30T08:42Z)
-    invoke(note_change(g, "Added the screenshots"), by: agent("Scout"), at: 2026-06-30T09:05Z)
-}
-
 /// Note a change to the document, made by whoever asks for it.
 action note_change(g: Gallery, summary: Text) {
     g.data_changes.insert(Change(title: summary, summary: summary))

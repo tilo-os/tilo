@@ -23,7 +23,27 @@ mod cases {
         "\n",
         include_str!("../../../../apps/tl/chip-design/views_graph.tl"),
         "\n",
-        include_str!("../../../../apps/tl/chip-design/scenarios.tl")
+        include_str!(
+            "../../../../apps/tl/chip-design/0001-nothing-in-this-project-yet.scenario.tl"
+        ),
+        "\n",
+        include_str!("../../../../apps/tl/chip-design/0002-the-operator-graph.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/chip-design/0003-connecting-two-operators.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/chip-design/0004-a-storage-report.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/chip-design/0005-a-checkpoint-verification.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/chip-design/0006-a-cpu-operator-receipt.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/chip-design/0007-a-research-mapping.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/chip-design/0008-a-q4k-superblock.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/chip-design/0009-an-evidence-flow.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/chip-design/0010-an-architecture-study.scenario.tl"),
     );
     const REPORT: &str =
         include_str!("../../../engines/tilo-chip-design-engine/fixtures/storage-report.json");

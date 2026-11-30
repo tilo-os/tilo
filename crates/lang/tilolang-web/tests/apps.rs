@@ -309,7 +309,7 @@ fn the_shells_canvas_stands_its_places_where_the_layout_puts_them() {
 #[test]
 fn an_edit_that_breaks_a_file_is_reported_in_that_file() {
     let mut files = app_files();
-    let scenarios = "apps/tl/tasks/scenarios.tl";
+    let scenarios = "apps/tl/tasks/0003-today.scenario.tl";
     let text = files.get_mut(scenarios).expect("tasks has scenarios");
     text.push_str("\nscenario \"broken\" { let x = no_such_thing }\n");
     let answer: Json = serde_json::from_str(&tilolang_web::compile_package(
@@ -322,7 +322,7 @@ fn an_edit_that_breaks_a_file_is_reported_in_that_file() {
     assert!(
         diagnostics.iter().any(|d| d["file"]
             .as_str()
-            .is_some_and(|f| f.ends_with("scenarios.tl"))
+            .is_some_and(|f| f.ends_with("0003-today.scenario.tl"))
             && d["line"].as_u64().is_some_and(|line| line > 1)),
         "{diagnostics:?}"
     );

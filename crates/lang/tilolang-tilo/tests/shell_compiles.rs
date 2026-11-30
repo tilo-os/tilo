@@ -9,8 +9,9 @@ fn the_shell_compiles_over_the_session_s_declared_actions() {
         .unwrap_or_else(|why| panic!("the shell does not compile:\n{why}"));
 }
 
-/// Every file of the shell's package ships with the session, its scenarios and the presets they
-/// stage aside: a view written in a file the session leaves out is one no session can draw.
+/// Every file of the shell's package ships with the session, its scenarios aside (each in a
+/// `*.scenario.tl` file of its own, and the helpers they call in `scenarios.tl`): a view written
+/// in a file the session leaves out is one no session can draw.
 #[test]
 fn the_session_runs_every_file_of_the_shell_package() {
     let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/shell");
@@ -28,7 +29,7 @@ fn the_session_runs_every_file_of_the_shell_package() {
                 .extension()
                 .is_some_and(|extension| extension == "tl")
                 && name != "scenarios.tl"
-                && name != "presets.tl"
+                && !name.ends_with(".scenario.tl")
         })
         .collect();
     on_disk.sort();

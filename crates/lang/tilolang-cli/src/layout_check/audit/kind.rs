@@ -1,7 +1,9 @@
 //! The kinds of thing a laid-out window can be wrong about, and how each is named in a
 //! report.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
     /// Content reaches past the box it is in, and is cut off or spills over what is next to it.

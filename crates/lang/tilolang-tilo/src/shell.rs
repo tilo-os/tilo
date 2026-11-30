@@ -27,10 +27,10 @@ pub const ORIGIN: &str = "session";
 
 /// Every file of the shell's package (`apps/tl/shell`) the session runs, by the name the
 /// package knows it by: a package is a directory of `.tl` files, in path order (the package's
-/// compiler reads them so), and each new one is listed here to ship. Its scenarios
-/// (`scenarios.tl`) and the presets they stage (`presets.tl`), which stand the shell over other
-/// apps' records for its shots and tests, are fixtures: the session never runs them, so it
-/// compiles the shell without them and needs no other app's package to do so.
+/// compiler reads them so), and each new one is listed here to ship. Its scenarios (each in a
+/// `*.scenario.tl` file of its own, with the helpers they call in `scenarios.tl`), which stand
+/// the shell over other apps' records for its shots and tests, are fixtures: the session never
+/// runs them, so it compiles the shell without them and needs no other app's package to do so.
 pub const SHELL_FILES: &[(&str, &str)] = &[
     ("app.tl", include_str!("../../../../apps/tl/shell/app.tl")),
     (
@@ -174,8 +174,8 @@ const SHELL_IDS: &str = include_str!("../../../../apps/tl/shell/app.ids");
 /// Every file of the shell package this build ships, by the name the package knows it by
 /// (`app.tl`, `strips.tl`, …) and its source: the same copy [`compile`] compiles, so
 /// "make it mine" copies exactly the style a person is looking at (`shell.md` §6). Its
-/// scenarios (`scenarios.tl`) and their presets (`presets.tl`) are not here: they are fixtures,
-/// never part of the package a session runs.
+/// scenarios (each in a `*.scenario.tl` file, with their helpers in `scenarios.tl`) are not
+/// here: they are fixtures, never part of the package a session runs.
 #[must_use]
 pub const fn sources() -> &'static [(&'static str, &'static str)] {
     SHELL_FILES

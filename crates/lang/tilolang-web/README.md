@@ -66,7 +66,7 @@ also compiles against. To edit an app, change its entry in the object and call a
 type Package = { dir, app, title, wasmBytes, scenarios: string[], roots: string[] }
 type Diagnostic = {
   code: string, message: string,
-  file?: string,            // e.g. "apps/tl/tasks/scenarios.tl"
+  file?: string,            // e.g. "apps/tl/tasks/0003-today.scenario.tl"
   line: number, col: number,  // 1-based
   start: number, end: number, // UTF-8 byte offsets in that file
   from?: number, to?: number  // the same span in UTF-16 units, for an editor

@@ -380,3 +380,8 @@ run = "python3 tools/policy/check_repository_layout.py"
 name = "codemap"
 label = "Code map is current"
 run = "python3 tools/docs/codemap.py --check"
+
+[[step]]
+name = "layout-scenarios"
+label = "The layout check's scenarios match the apps"
+run = "python3 tools/layout-check/scenarios.py --check"

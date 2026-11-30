@@ -635,14 +635,3 @@ action note_item(last: Text, x: Item) {
 view board_item_row(x: Item) {
     row(x.title)
 }
-
-/// The basics, with a note the person looking wrote.
-scenario "basics" {
-    let g = root Gallery
-    g.basics_note = "Written from the text input."
-}
-
-/// Every group filled, as the gallery's first start fills it.
-scenario "every family" {
-    root Gallery
-}

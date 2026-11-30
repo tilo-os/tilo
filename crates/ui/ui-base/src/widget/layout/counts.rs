@@ -6,7 +6,7 @@
 use std::cell::Cell;
 
 /// What the layout solver did on this thread since the counts were last taken ([`take`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LayoutCounts {
     /// Tree solves: every [`crate::widget::compute_widget_layout`] call, the probes a manual region
     /// measures its children with included.

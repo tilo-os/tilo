@@ -81,7 +81,16 @@ impl PackageSource {
     }
 
     pub fn read_dir(dir: &Path) -> Result<Self, String> {
+        Self::read_dir_where(dir, &|_| true)
+    }
+
+    /// [`Self::read_dir`], reading only the files `keep` names: a run that checks part of a
+    /// package (one of its scenarios) reads nothing of the parts it is not checking, so what it
+    /// read is what that part depends on. The catalogues and the assets are the package's own and
+    /// are read either way.
+    pub fn read_dir_where(dir: &Path, keep: &dyn Fn(&Path) -> bool) -> Result<Self, String> {
         let files = source_paths(dir)?;
+        let files: Vec<PathBuf> = files.into_iter().filter(|path| keep(path)).collect();
         if files.is_empty() {
             return Err(format!(
                 "{}: no .{EXTENSION} files; a package is a directory of .{EXTENSION} files",
@@ -321,8 +330,24 @@ pub fn dependency_order_with(
     search: &[PathBuf],
     provided: &[String],
 ) -> Result<Vec<PathBuf>, String> {
+    dependency_order_where(root, search, provided, &|_, _| true)
+}
+
+/// [`dependency_order_with`], where `keep` names the files of each package to read: a run that
+/// checks one of a package's scenarios resolves imports from the rest of the package and none of
+/// its other scenario files, so it reads no scenario it does not check.
+///
+/// # Errors
+/// As [`dependency_order_with`].
+pub fn dependency_order_where(
+    root: &Path,
+    search: &[PathBuf],
+    provided: &[String],
+    keep: &dyn Fn(&Path, &Path) -> bool,
+) -> Result<Vec<PathBuf>, String> {
+    let read = |dir: &Path| PackageSource::read_dir_where(dir, &|file| keep(dir, file));
     let search = &search_of(root, search);
-    let mut packages = vec![(root.to_path_buf(), PackageSource::read_dir(root)?)];
+    let mut packages = vec![(root.to_path_buf(), read(root)?)];
     for entry in search {
         let candidates: Vec<PathBuf> = if source_paths(entry).is_ok_and(|p| !p.is_empty()) {
             vec![entry.clone()]
@@ -338,7 +363,7 @@ pub fn dependency_order_with(
         };
         for dir in candidates {
             if !packages.iter().any(|(known, _)| *known == dir) && !same_dir(&dir, root) {
-                let source = PackageSource::read_dir(&dir)?;
+                let source = read(&dir)?;
                 packages.push((dir, source));
             }
         }
@@ -511,6 +536,32 @@ pub fn compile_package_for(
 #[must_use]
 pub fn apps_of(published: &[PackageMeta]) -> Vec<String> {
     published.iter().map(|meta| meta.app.clone()).collect()
+}
+
+/// [`compile_package_for`], where `keep` names the files of each package to read: a run that
+/// checks one of a package's scenarios reads the rest of the package and none of its other
+/// scenario files, so an edit to a scenario reruns the check of that scenario alone.
+pub fn compile_package_where(
+    root: &Path,
+    search: &[PathBuf],
+    published: &[PackageMeta],
+    compile_as: &[(String, String)],
+    rng: &mut dyn Entropy,
+    keep: &dyn Fn(&Path, &Path) -> bool,
+) -> Result<Vec<BuiltPackage>, BuildError> {
+    let dirs = dependency_order_where(root, search, &apps_of(published), keep)
+        .map_err(BuildError::Read)?;
+    compile_in_order_as(
+        dirs.iter().map(|dir| {
+            let source = PackageSource::read_dir_where(dir, &|file| keep(dir, file))
+                .map_err(BuildError::Read)?;
+            let ids = read_ids(dir).map_err(BuildError::Read)?;
+            Ok((dir.clone(), source, ids))
+        }),
+        published,
+        compile_as,
+        rng,
+    )
 }
 
 /// Compiles the packages in `dirs` in order, each against `extra` (already built modules' metadata) and

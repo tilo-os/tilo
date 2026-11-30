@@ -112,15 +112,17 @@ fn type_into(part: &mut ShellPart, text: &str) {
     }
 }
 
-/// The shell's package files the session does not run: its scenarios (`scenarios.tl`) and the
-/// presets those stage (`presets.tl`), which stand the shell over other apps' records for its
-/// shots and the layout check. The session compiles the shell without them and needs no other
-/// app's package to do so.
-const FIXTURES: [&str; 2] = ["presets.tl", "scenarios.tl"];
+/// Whether the shell package file `name` is a fixture the session does not run: a scenario each
+/// layout check stages (`*.scenario.tl`) or the helpers they call (`scenarios.tl`), which stand
+/// the shell over other apps' records for its shots and the layout check. The session compiles
+/// the shell without them and needs no other app's package to do so.
+fn fixture(name: &str) -> bool {
+    name == "scenarios.tl" || name.ends_with(".scenario.tl")
+}
 
 /// The shell the session ships is every file of the package the session runs: a file added to
 /// `apps/tl/shell` and not listed here would compile in `tilolang check` and fail only in the
-/// session. [`FIXTURES`] are the files it does not ship: the harness the session runs nothing
+/// session. [`fixture`] names the files it does not ship: the harness the session runs nothing
 /// of (`SHELL_FILES`).
 #[test]
 fn the_shell_ships_every_file_of_its_package() {
@@ -131,7 +133,7 @@ fn the_shell_ships_every_file_of_its_package() {
         .iter()
         .filter_map(|path| path.file_name())
         .map(|name| name.to_string_lossy().into_owned())
-        .filter(|name| !FIXTURES.contains(&name.as_str()))
+        .filter(|name| !fixture(name))
         .collect();
     let shipped: Vec<String> = SHELL_FILES
         .iter()
@@ -164,8 +166,13 @@ fn the_fixtures_are_the_only_files_the_session_leaves_out() {
         })
         .cloned()
         .collect();
+    let fixtures: Vec<String> = on_disk
+        .iter()
+        .filter(|name| fixture(name))
+        .cloned()
+        .collect();
     assert_eq!(
-        left_out, FIXTURES,
+        left_out, fixtures,
         "the session compiles the shell without its fixtures, and without nothing else"
     );
 }

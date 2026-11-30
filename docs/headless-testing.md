@@ -426,62 +426,74 @@ Assert on the record, not the widget: the body the store holds, the history entr
 sizes from 320x568 to 3440x1440, at display and text scales, and reports overflow, clipped text,
 overlaps, hit targets below the minimum, pages that scroll sideways and the rest of
 `docs/designs/app-language/layout.md`, each at the view's node in the source. It takes the
-machine for the run, so it is a t check and never runs on a workstation:
+machine for a whole pass, so it is a t check and never runs on a workstation:
 
 ```bash
-t test layout-check                    # every standard size, every app
+t test layout-check                    # every scenario of every app, each its own check
 ```
 
-One job lays every view out once; the sizes are 320x568 and 390x844 (a phone's) and 1280x800 (a
-laptop's), and each keeps its own frames and shots. What the run finds is
-the check's verdict: a finding the allow-list
-(`tools/layout-check/tests/layout_check/allowed`) does not name fails it, as does an
-allow-list line whose finding no longer shows or a view no scenario reaches. The job's log
-(`t log layout-check`) lists every finding with its app, view, node and source line.
+Every scenario is a check of its own, named `layout-check/<app>/<scenario>`: the entries
+`tools/layout-check/scenarios.toml` lists, which `tools/layout-check/scenarios.py` writes from
+the `scenario "..."` declarations the apps make. A check reads that scenario's file, its app's
+package and the shared toolkit, and no other scenario of the app, so an edit to one scenario
+reruns that check and the rest come from the cache. The sizes are 320x568 and 390x844 (a phone's)
+and 1280x800 (a laptop's), and each keeps its own frames and shots.
 
-A run takes inputs, which are part of its key and show in its result
-(`layout-check [app=apps/tl/chat]`): `app` lays out one package of `apps/tl` instead of
-every one, `size` reports one size instead of all three, `shots=true` writes the window at each
-reported size as a PNG, `press` presses a control by the words it carries before each window is
-read, and `dump=true` prints every frame laid out rather than only the frames a finding came
-from. Iterating on one app, name it: a run over every app takes the machine and the job's `used`
-figures say what it cost.
+The check of one scenario is not the whole app's verdict: a finding the allow-list
+(`tools/layout-check/tests/layout_check/allowed`) does not name fails it, but the allow-list
+lines no longer named and the views no scenario reaches are `layout-check/report`'s to judge. It
+reads every scenario's report, lays out the views no scenario showed once, and reports the whole
+tree as one pass used to; it runs whenever the checks it needs ran.
 
 ```bash
-t test layout-check --input app=apps/tl/tasks --input size=390x844
-t test layout-check --input app=apps/tl/tasks --input size=390x844 \
+t test layout-check/shell/an-afternoon-of-work   # one scenario
+t test 'layout-check/shell/*'                    # one app's scenarios (quoted: t expands the glob)
+t test layout-check                              # every app, and the report over them
+t log layout-check/shell/an-afternoon-of-work    # one check's log
+```
+
+A scenario's check takes the whole-tree run's inputs, which are part of its key and show in its
+result: `size` reports one size instead of all three (`--input size=390x844`), `shots=true`
+writes the window at each reported size as a PNG, `press` presses a control by the words it
+carries before each window is read, and `dump=true` prints every frame laid out rather than only
+the frames a finding came from.
+
+```bash
+t test layout-check/tasks/a-busy-week --input size=390x844
+t test layout-check/tasks/a-busy-week --input size=390x844 \
     --input press="Mark Buy oat milk and eggs done"
-t test layout-check --input app=apps/tl/tasks --input size=390x844 --input shots=true \
+t test layout-check/tasks/a-busy-week --input size=390x844 --input shots=true \
     --input press="Mark Buy oat milk and eggs done" --input dump=true
 ```
 
-A narrowed run still fails on a finding the allow-list does not name, but it does not judge
-allow-list lines or views it never laid out: strict's whole-tree verdict is the run that names no
-app and no press. A key or a staged view state has no input yet: use the CLI's `--key` and `--state` flags over the
+A key or a staged view state has no input yet: use the CLI's `--key` and `--state` flags over the
 apps you are looking at.
 
-A run keeps its outputs, which `t outputs` fetches:
+A check keeps its outputs, which `t outputs` fetches:
 
 ```bash
-t outputs layout-check --to ~/layout-shots
+t outputs layout-check/shell/an-afternoon-of-work --to ~/layout-shots
 ```
 
-That writes `~/layout-shots/target/layout-check/`, which holds `report.txt` (the report the
-job's log prints: every finding with its app, view, node and source line, the allow-list lines
-that no longer show and the views no layout reached, then the counts) and `dump.txt` (the
-toolkit's inspection of the layouts a finding was read from at each size: each widget's box, clip
-and semantics; `dump=true` writes every frame instead). A run that asked for the pictures
-(`shots=true`) also keeps one directory per size holding one PNG per window per theme
-(`<app>-<view>-<theme>.png`, light and dark; about nine hundred for the tl apps), as each
+That writes `~/layout-shots/target/layout-check/shell/an-afternoon-of-work/`, which holds
+`report.txt` (the report the check's log prints: every finding with its app, view, node and
+source line, then the counts), `dump.txt` (the toolkit's inspection of the layouts a finding was
+read from at each size: each widget's box, clip and semantics; `dump=true` writes every frame
+instead) and `report.json` (the same report for `layout-check/report`, which merges the
+scenarios'). A check that asked for the pictures (`shots=true`) also keeps one directory per size
+holding one PNG per window per theme (`<app>-<view>-<theme>.png`, light and dark), as each
 scenario leaves the window: rasterising every window is nine tenths of what a run costs, so the
 verdict's run takes none. `t outputs` starts the run for this state if none ran, so the shot is
 always of the code as it stands here; a run with inputs is fetched by its id, which
 `t test --detach` prints:
 
 ```bash
-t test layout-check --input app=apps/tl/tasks --input size=390x844 --input shots=true --detach
-t outputs layout-check --run <run> --to ~/layout-shots
+t test layout-check/shell/an-afternoon-of-work --input shots=true --detach
+t outputs layout-check/shell/an-afternoon-of-work --run <run> --to ~/layout-shots
 ```
+
+`layout-check/report`'s own outputs hold the merged report (`report.txt`, `report.json` and
+`dump.txt` of the views it opened).
 
 ## Screenshots of every app
 

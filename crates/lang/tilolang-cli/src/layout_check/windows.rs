@@ -12,7 +12,7 @@ use ui::kurbo::Rect;
 fn packages() -> (String, Rc<stage::Packages>) {
     let shell = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/shell");
     let search = vec![shell.parent().expect("apps/tl").to_path_buf()];
-    let (built, platform) = super::build(&shell, &search).expect("the shell compiles");
+    let (built, platform) = super::build(&shell, &search, None).expect("the shell compiles");
     let app = built.last().expect("the shell").compiled.meta.app.clone();
     let packages = Rc::new(stage::Packages::new(
         Rc::new(built.into_iter().map(|b| b.compiled).collect()),
@@ -27,7 +27,7 @@ fn app_packages(name: &str) -> Rc<stage::Packages> {
         .join("../../../apps/tl")
         .join(name);
     let search = vec![dir.parent().expect("apps/tl").to_path_buf()];
-    let (built, platform) = super::build(&dir, &search).expect("the app compiles");
+    let (built, platform) = super::build(&dir, &search, None).expect("the app compiles");
     Rc::new(stage::Packages::new(
         Rc::new(built.into_iter().map(|b| b.compiled).collect()),
         platform,

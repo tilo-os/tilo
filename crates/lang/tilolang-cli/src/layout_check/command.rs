@@ -6,18 +6,19 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use super::{Dump, Options, check, render};
+use super::{Dump, Options, check, merge_reports, render};
 
 /// What the layout check takes and does, as `--help` prints it.
 pub const USAGE: &str = "\
-  tilo-layout-check [DIR]... [--search DIR]... [--allow FILE] [--strict] [--json] [--root NAME] [--scenario NAME] [--state NAME=VALUE]... [--key KEY]... [--hover X,Y]... [--press LABEL]... [--dump|--dump-findings WxH [--shots DIR] {--theme NAME}... [--bar-at-rest] [--shot-height H]]... [--locale TAG]
+  tilo-layout-check [DIR]... [--search DIR]... [--allow FILE] [--strict] [--json] [--report-json FILE] [--root NAME] [--scenario NAME] [--scenario-file FILE] [--no-opens] [--merge DIR] [--state NAME=VALUE]... [--key KEY]... [--hover X,Y]... [--press LABEL]... [--dump|--dump-findings WxH [--shots DIR] {--theme NAME}... [--bar-at-rest] [--shot-height H]]... [--locale TAG]
       lay out every view of each app headlessly, staged from each of its scenarios, at window
       sizes from 320x568 to 3440x1440, display scales 1 and 2 and text scales 1 and 1.5, and
       report overflow, clipped text, overlapping siblings, hit targets below the minimum and
       pages that scroll sideways, each at its view's node in the source. Exits 1 on a finding
       the allow-list (one finding id per line) does not name; --strict exits 1 on an allow-list
       line whose finding no longer shows and on a view no layout showed, too; --json prints the
-      report as JSON;
+      report as JSON; --report-json writes it there as JSON too, which a run that merges the
+      scenarios' reports reads;
       --dump prints each layout at that window size as the check reads it (boxes, clips and
       semantics of every widget) to stderr, for a run narrowed to the views it reads;
       --dump-findings prints only the layouts a finding was read from, which is what a check over
@@ -37,6 +38,17 @@ pub const USAGE: &str = "\
       pointer rest reaching only the windows it stages (a scenario's name as its app writes it,
       such as the overview); a name no
       scenario has is refused.
+      --scenario-file lays out the one scenario the named file declares, and reads none of its
+      package's other scenario files: the check of one scenario, whose inputs are that scenario
+      and the code it stands on. Its verdict is its own finding, never the whole app's: what no
+      scenario reaches and what the allow-list no longer names are the merged report's to say.
+      --no-opens lays out no view a scenario did not show: a check of one scenario leaves the
+      views no scenario reaches to the run that merges the scenarios' reports.
+      --merge DIR reads the reports the runs of the scenarios wrote under DIR (one
+      `<app>/<scenario>/report.json` each), lays out the views no scenario showed once, and
+      reports the whole app as one run over every scenario would: their findings together, the
+      allow-list lines no longer named and the views no scenario reaches. The app directories
+      name the packages the reports' apps are read from.
       --state stages a view state at a value the app's own code names (`place=Task.today`, a
       filter; `side=Side.right`, a case of its enum) before any window opens: the place a
       window stands on when nobody has picked one, as a scenario that laid it out would.
@@ -66,13 +78,31 @@ pub fn run(args: &[String]) -> ExitCode {
     if options.dirs.is_empty() {
         options.dirs.push(PathBuf::from("."));
     }
-    let report = match check(&options) {
+    let report = match if options.merge.is_some() {
+        merge_reports(&options)
+    } else {
+        check(&options)
+    } {
         Ok(report) => report,
         Err(error) => {
             eprintln!("tilo-layout-check: {error}");
             return ExitCode::from(2);
         }
     };
+    if let Some(path) = options.report_json.as_deref() {
+        match serde_json::to_string_pretty(&report) {
+            Ok(text) => {
+                if let Err(error) = std::fs::write(path, text + "\n") {
+                    eprintln!("tilo-layout-check: {}: {error}", path.display());
+                    return ExitCode::from(2);
+                }
+            }
+            Err(error) => {
+                eprintln!("tilo-layout-check: {error}");
+                return ExitCode::from(2);
+            }
+        }
+    }
     if json {
         match serde_json::to_string_pretty(&report) {
             Ok(text) => println!("{text}"),
@@ -118,6 +148,13 @@ fn parse(args: &[String]) -> Result<(Options, bool, bool), String> {
             "--theme" => options.themes.push(value(&mut iter, arg)?),
             "--root" => options.root = Some(value(&mut iter, arg)?),
             "--scenario" => options.scenario = Some(value(&mut iter, arg)?),
+            "--scenario-file" => {
+                options.scenario_file = Some(value(&mut iter, arg)?.into());
+                options.no_opens = true;
+            }
+            "--no-opens" => options.no_opens = true,
+            "--merge" => options.merge = Some(value(&mut iter, arg)?.into()),
+            "--report-json" => options.report_json = Some(value(&mut iter, arg)?.into()),
             "--state" => options.states.push(value(&mut iter, arg)?),
             "--key" => options.keys.push(value(&mut iter, arg)?),
             "--hover" => options.hovers.push(value(&mut iter, arg)?),
@@ -182,6 +219,51 @@ mod tests {
         assert!(
             parse(&["--scenario".to_owned()]).is_err(),
             "a name is needed"
+        );
+    }
+
+    #[test]
+    fn a_scenario_file_is_one_check_of_a_scenario() {
+        let (options, json, strict) = parse(&[
+            "apps/tl/tasks".to_owned(),
+            "--scenario-file".to_owned(),
+            "apps/tl/tasks/0001-a-busy-week.scenario.tl".to_owned(),
+            "--report-json".to_owned(),
+            "report.json".to_owned(),
+        ])
+        .expect("a scenario's file parses");
+        assert!(!json && !strict);
+        assert_eq!(
+            options.scenario_file.as_deref(),
+            Some(std::path::Path::new(
+                "apps/tl/tasks/0001-a-busy-week.scenario.tl"
+            ))
+        );
+        assert!(
+            options.no_opens,
+            "one scenario opens no view it did not show"
+        );
+        assert_eq!(
+            options.report_json.as_deref(),
+            Some(std::path::Path::new("report.json"))
+        );
+    }
+
+    #[test]
+    fn merging_names_the_directory_of_reports() {
+        let (options, _, _) = parse(&[
+            "apps/tl".to_owned(),
+            "--merge".to_owned(),
+            "target/layout-check".to_owned(),
+        ])
+        .expect("a merge parses");
+        assert_eq!(
+            options.merge.as_deref(),
+            Some(std::path::Path::new("target/layout-check"))
+        );
+        assert!(
+            parse(&["--merge".to_owned()]).is_err(),
+            "a directory is needed"
         );
     }
 }

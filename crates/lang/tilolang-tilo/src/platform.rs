@@ -1092,6 +1092,21 @@ pub fn compile_for(
     Ok((built, published))
 }
 
+/// [`compile_for`], where `keep` names the files of each package to read: a run that checks one
+/// of a package's scenarios reads none of its other scenario files, so the run's inputs are the
+/// scenario it checks and the code it stands on.
+pub fn compile_where(
+    dir: &Path,
+    search: &[PathBuf],
+    keep: &dyn Fn(&Path, &Path) -> bool,
+    rng: &mut dyn tilolang::ids::Entropy,
+) -> Result<(Vec<tilolang::source::BuiltPackage>, Vec<PackageMeta>), tilolang::source::BuildError> {
+    let published = published_packages(&tilolang::source::search_of(dir, search))
+        .map_err(tilolang::source::BuildError::Read)?;
+    let built = tilolang::source::compile_package_where(dir, search, &published, &[], rng, keep)?;
+    Ok((built, published))
+}
+
 #[cfg(test)]
 #[allow(
     clippy::unwrap_used,

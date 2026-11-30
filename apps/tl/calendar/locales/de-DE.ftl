@@ -1016,6 +1016,8 @@ d-54cnby6r = Kalenderkonten
 
 d-nd2mftjh = Window
     .w-calendar-accounts = Kalenderkonten
+    .w-nobody-holds-this-connection = Niemand hält diese Verbindung
+    .w-reconnect = Erneut verbinden
     .w-calendar = Kalender
     .w-new-event = Neuer Termin
     .w-keyboard-shortcuts = Tastenkürzel
