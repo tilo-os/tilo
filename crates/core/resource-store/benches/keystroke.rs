@@ -46,7 +46,11 @@ impl Paragraph {
         let marks = (0..MARKS)
             .map(|n| {
                 let start = n * step;
-                (start, start + step / 2, if n % 2 == 0 { "strong" } else { "em" })
+                (
+                    start,
+                    start + step / 2,
+                    if n % 2 == 0 { "strong" } else { "em" },
+                )
             })
             .collect();
         Self { text, marks }
@@ -113,6 +117,7 @@ fn keystrokes(count: usize, repeats: usize) -> Duration {
                 parent: None,
                 order: None,
                 fields: BTreeMap::new(),
+                read: None,
             },
             &Stamp::default(),
         )
@@ -137,7 +142,9 @@ fn keystrokes(count: usize, repeats: usize) -> Duration {
 
 fn main() {
     let one = keystrokes(1, 200);
-    println!("one paragraph ({CHARS} characters, {MARKS} marks): {one:?} a keystroke (median of 200)");
+    println!(
+        "one paragraph ({CHARS} characters, {MARKS} marks): {one:?} a keystroke (median of 200)"
+    );
     let document = keystrokes(200, 30);
     println!("200 such paragraphs: {document:?} a keystroke (median of 30)");
 }

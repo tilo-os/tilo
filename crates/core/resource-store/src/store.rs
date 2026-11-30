@@ -1376,9 +1376,9 @@ impl Store {
         let held = self.index.get(kind, id).map(|held| held.doc.clone());
         // What its writer read of it is of the document it stays in: one it is new to or moves
         // into takes it whole.
-        if !held
+        if held
             .as_ref()
-            .is_some_and(|doc| self.index.readers(doc) == Some(resource.readers.as_str()))
+            .is_none_or(|doc| self.index.readers(doc) != Some(resource.readers.as_str()))
         {
             resource.read = None;
         }
@@ -2633,12 +2633,18 @@ impl Store {
         let Some((doc_id, heads)) = self.content_heads(kind, id) else {
             return before;
         };
-        let mut merged = self.merged.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut merged = self
+            .merged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (at, edit) in edits.iter().enumerate() {
             let collab_types::store::wire::Edit::Merge { field, .. } = edit else {
                 continue;
             };
-            let earlier = edits.iter().take(at).any(|other| edit_field(other) == field);
+            let earlier = edits
+                .iter()
+                .take(at)
+                .any(|other| edit_field(other) == field);
             let Some(kept) = merged
                 .0
                 .iter()
@@ -2668,7 +2674,10 @@ impl Store {
         let Some((doc_id, heads)) = self.content_heads(kind, id) else {
             return;
         };
-        let mut merged = self.merged.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut merged = self
+            .merged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for edit in edits {
             let field = edit_field(&edit).to_owned();
             merged

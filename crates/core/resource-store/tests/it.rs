@@ -5392,17 +5392,19 @@ mod store {
         let placed = |written: &[Written]| -> BTreeSet<String> {
             written.iter().map(|write| write.readers.clone()).collect()
         };
+        let resource =
+            |readers: &str, parent: Option<&str>, order: Option<&str>, title: &str| Resource {
+                readers: readers.to_owned(),
+                parent: parent.map(str::to_owned),
+                order: order.map(str::to_owned),
+                fields: fields(title, "open"),
+                read: None,
+            };
         let channel = put(
             &mut store,
             CHANNEL,
             "c1",
-            Resource {
-                readers: MEMBERS.to_owned(),
-                parent: None,
-                order: None,
-                fields: fields("design", "open"),
-                read: None,
-            },
+            resource(MEMBERS, None, None, "design"),
         )
         .unwrap();
         assert_eq!(placed(&channel), BTreeSet::from([MEMBERS.to_owned()]));
@@ -5411,13 +5413,7 @@ mod store {
             &mut store,
             REPORT,
             "r1",
-            Resource {
-                readers: String::new(),
-                parent: Some("c1".to_owned()),
-                order: Some("a".to_owned()),
-                fields: fields("spam", "open"),
-                read: None,
-            },
+            resource("", Some("c1"), Some("a"), "spam"),
         )
         .unwrap();
         assert_eq!(
@@ -5430,13 +5426,7 @@ mod store {
             &mut store,
             NOTE,
             "n1",
-            Resource {
-                readers: String::new(),
-                parent: Some("r1".to_owned()),
-                order: Some("a".to_owned()),
-                fields: fields("seen it", "open"),
-                read: None,
-            },
+            resource("", Some("r1"), Some("a"), "seen it"),
         )
         .unwrap();
         assert_eq!(
@@ -5449,13 +5439,7 @@ mod store {
             &mut store,
             REPORT,
             "r2",
-            Resource {
-                readers: MEMBERS.to_owned(),
-                parent: Some("c1".to_owned()),
-                order: Some("b".to_owned()),
-                fields: fields("named", "open"),
-                read: None,
-            },
+            resource(MEMBERS, Some("c1"), Some("b"), "named"),
         );
         assert!(
             named.is_err(),
@@ -5845,6 +5829,7 @@ mod store {
             parent: None,
             order: None,
             fields: fields(title, "open"),
+            read: None,
         };
         for command in [
             Command::Put {
