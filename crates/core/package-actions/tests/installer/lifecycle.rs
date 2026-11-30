@@ -793,6 +793,33 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase an_app_naming_a_runtime_release_installs_on_this_devices_build_of_it;
+    // A package built with no exact runtime named (`tilolang build`'s default) names the language
+    // runtime's release, `tilolang/<version>+tilolang.<key>`. A device holds that release as the
+    // build linked against its Tilo runtime, `<release>.<digest>`: the app installs on it, as its
+    // launch runs on it, and is refused while no build of the release is here.
+    {
+        let env = Env::new();
+        let release = "tilolang/0.1.0+tilolang.f88949b91e7281be";
+        let app = env.tapp_requiring_runtime("1.0.0", b"one", release);
+        let (ok, out, err) = env.cmd(&["install", app.to_str().unwrap()]);
+        assert!(!ok, "no build of the release is here: {out}{err}");
+        assert!(err.contains(&format!("pins runtime `{release}`")), "{err}");
+
+        let build = env
+            .xdg_data()
+            .join("tilo-apps/runtimes")
+            .join("0.1.0+tilolang.f88949b91e7281be.aba8e845381a4ca0");
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::write(build.join("bundle.toml"), b"").unwrap();
+        let (ok, out, err) = env.cmd(&["install", app.to_str().unwrap()]);
+        assert!(ok, "the release's build here runs it: {out}{err}");
+        assert_eq!(
+            std::fs::read(env.payload_root().join("bin/app")).unwrap(),
+            b"one"
+        );
+    }
+
     phase selected_runtime_inventory_uses_the_real_catalog_and_xdg_bundle_path;
     {
         let env = Env::new();

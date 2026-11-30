@@ -748,17 +748,13 @@ fn runtime_present(raw: &str, version: &str) -> bool {
     runtime_bundle::carried(raw).is_some() || runtime_bundle_present(version)
 }
 
-/// Whether runtime build `version` is installed for this user or in the image.
+/// Whether runtime `version` is installed for this user or in the image: that build, or for a
+/// package that names a release rather than an exact build, this device's build of it, the one
+/// its launch runs ([`runtime_bundle::installed_build`]).
 #[must_use]
 pub fn runtime_bundle_present(version: &str) -> bool {
-    if version.is_empty() {
-        return false;
-    }
-    runtime_bundle::default_bundle_path(version)
-        .ok()
-        .into_iter()
-        .chain([runtime_bundle::system_bundle_path(version)])
-        .any(|p| p.join(runtime_bundle::BUNDLE_MANIFEST_FILENAME).exists())
+    !version.is_empty()
+        && runtime_bundle::installed_build(version, &runtime_bundle::bundle_roots()).is_some()
 }
 
 fn runtime_status(checked: &Checked) -> Result<Option<(String, bool)>, Error> {
