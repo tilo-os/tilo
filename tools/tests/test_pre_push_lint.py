@@ -1751,7 +1751,7 @@ class AppGateTests(unittest.TestCase):
                          ["app-lints/tl/settings"])
 
     def test_a_rust_app_or_a_crate_names_nothing(self):
-        self.assertEqual(self.names("apps/discord/surface.json", "crates/core/tilo-actions/src/lib.rs"), [])
+        self.assertEqual(self.names("crates/desktop/phone/src/launch.rs", "crates/core/tilo-actions/src/lib.rs"), [])
 
     def test_a_host_kept_package_names_the_apps_that_use_it(self):
         # The file is named for the package it publishes, and an app's `use` line is what says
@@ -1761,7 +1761,7 @@ class AppGateTests(unittest.TestCase):
         self.assertEqual(
             self.names("crates/core/workspace-records/accounts-package.json"),
             [f"app-lints/tl/{app}" for app in
-             ("backups", "calendar", "files", "mail", "messages", "migrate", "settings")])
+             ("backups", "calendar", "discord", "files", "mail", "messages", "migrate", "settings")])
 
     def test_a_host_kept_package_no_app_uses_names_nothing(self):
         self.assertEqual(self.names("crates/core/workspace-records/search-surface.json"), [])
@@ -1868,7 +1868,7 @@ class SurfaceGateTests(unittest.TestCase):
                          ["app-surfaces", "sdk-policy"])
 
     def test_a_surface_file_names_them(self):
-        self.assertEqual(self.names({"app-surfaces"}, "apps/discord/surface.json"),
+        self.assertEqual(self.names({"app-surfaces"}, "os/tests/fixtures/poker/surface.json"),
                          ["app-surfaces"])
 
     def test_a_crate_change_outside_a_surface_does_not_name_the_surfaces_gate(self):

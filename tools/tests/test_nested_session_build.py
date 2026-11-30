@@ -164,8 +164,7 @@ class NestedSessionBuildTests(unittest.TestCase):
             thin.mkdir()
             for name, text in (("runtime-engines", "libtilo_x_engine.so\n"),
                                ("libtilo_x_engine.so", "engine\n"), ("tilolang-process", "rt\n"),
-                               ("libstd-0123.so", "std\n"), ("libruntime_dylib.so", "dylib\n"),
-                               ("discord", "the app\n")):
+                               ("libstd-0123.so", "std\n"), ("libruntime_dylib.so", "dylib\n")):
                 (thin / name).write_text(text)
             given = {"env-runtime": "env-runtime.tapp", "chromium/chromium": "tilo-chromium-host",
                      "fonts": "Inter.ttf"}
@@ -176,7 +175,7 @@ class NestedSessionBuildTests(unittest.TestCase):
             environment = dict(os.environ)
             environment.update({
                 "PATH": f"{bin_dir}:{environment['PATH']}", "T_RUN_ID": "a-run",
-                "TILO_NESTED_APPS": "files discord", "TILO_NESTED_PIECES": str(pieces),
+                "TILO_NESTED_APPS": "files", "TILO_NESTED_PIECES": str(pieces),
                 "CARGO_TARGET_DIR": str(work / "target"), "TILO_TILOLANG_RUNTIME": str(thin),
                 "TILO_ENV_RUNTIME": str(work / "env-runtime"),
                 "TILO_CHROMIUM_ENGINE": str(work / "chromium"),
@@ -192,23 +191,12 @@ class NestedSessionBuildTests(unittest.TestCase):
             self.assertEqual((out / "bin" / "tilolang").read_text(), "#!/bin/sh\n# cli\n")
             self.assertEqual((out / "bin" / "mail-stand-in").read_text(), "#!/bin/sh\n# examples\n")
             self.assertEqual((out / "thin-app" / "libstd-0123.so").read_text(), "std\n")
-            # The Rust app the session installs comes with the runtime it links, built there.
-            self.assertEqual((out / "thin-app" / "discord").read_text(), "the app\n")
+            # A tilolang app installs no program of its own: the runtime it runs on is all the
+            # session takes from the runtime's build.
+            self.assertFalse((out / "thin-app" / "files").exists())
             self.assertTrue((out / "env-runtime" / "env-runtime.tapp").is_file())
             # A t job records no tree: its key says which tree made it.
             self.assertFalse((out / ".tilo-build-provenance").exists())
-
-            # A runtime built without the app: the job compiles nothing, and says which check
-            # builds it.
-            (thin / "discord").unlink()
-            refused = subprocess.run(
-                ["bash", "dist/dev/nested-session-build.sh", str(out)],
-                cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
-            )
-            self.assertEqual(refused.returncode, 1, refused.stderr)
-            said = refused.stdout + refused.stderr
-            self.assertIn("carries no build of discord", said)
-            self.assertIn("tilolang-runtime check", said)
 
     def test_a_piece_copies_its_programs_out_under_the_names_the_session_runs(self):
         with tempfile.TemporaryDirectory() as directory:

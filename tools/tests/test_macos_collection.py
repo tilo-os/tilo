@@ -28,7 +28,6 @@ class CommandTests(unittest.TestCase):
             self.assertTrue(app['manifest_sha256'])
         # An app that runs elsewhere is reported with its reason, never dropped.
         excluded = {entry['name']: entry['reason'] for entry in plan['excluded']}
-        self.assertIn('discord', excluded)
         self.assertIn('tl-discord', excluded)
         self.assertIn('bun', excluded['tl-discord'])
         self.assertTrue(all(excluded.values()))

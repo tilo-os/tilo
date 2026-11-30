@@ -248,8 +248,21 @@ def engines() -> list[str]:
     return names
 
 
+def runtimes() -> list[str]:
+    """Every runtime bundle's binary (crates/lang/*/tilo-runtime.toml: the tilolang runtime, which
+    every tilolang app's entrypoint executes): a program that maps the runtime as an app does,
+    joined to the thin graph as build-thin-apps.sh joins it."""
+    names = []
+    for manifest in sorted(ROOT.glob("crates/lang/*/tilo-runtime.toml")):
+        match = re.search(r'^name = "([^"]+)"', (manifest.parent / "Cargo.toml").read_text(), re.M)
+        if match:
+            names.append(match.group(1))
+    return names
+
+
 def collection() -> tuple[list[str], list[str]]:
-    """The default collection's packages and the features its thin build turns on."""
+    """The programs that map the runtime: the default collection's native apps and the runtime
+    bundles every tilolang app runs on, with the features their thin build turns on."""
     result = subprocess.run(
         [sys.executable, "tools/apps/app_release.py", "--collection", "default"],
         cwd=ROOT,
@@ -260,9 +273,9 @@ def collection() -> tuple[list[str], list[str]]:
     if result.returncode != 0:
         raise RuntimeError(f"tools/apps/app_release.py failed:\n{result.stderr}")
     plan = json.loads(result.stdout)
-    packages = list(plan["packages"])
+    packages = list(plan["packages"]) + [name for name in runtimes() if name not in plan["packages"]]
     if not packages:
-        raise RuntimeError("the default collection has no packages")
+        raise RuntimeError("no app and no runtime bundle maps the runtime")
     return packages, [f"{package}/thin" for package in packages]
 
 
@@ -384,7 +397,8 @@ def violations(tree: str, apps: list[str], target: str,
         used |= reached(edges, app, through_runtime=False)
     for name in sorted(runtime - used):
         found.append(
-            f"{RUNTIME} carries {name} for {target}, but no default-collection app reaches it: "
+            f"{RUNTIME} carries {name} for {target}, but no default-collection app or runtime bundle "
+            "reaches it: "
             "every app process would map it for nothing"
         )
     return found

@@ -743,7 +743,8 @@ RUN --mount=type=secret,id=publisher_identity \
       && language_runtimes="$(python3 -I -c 'import json,sys; plan=json.load(open(sys.argv[1])); print(" ".join(sorted({r.split("/", 1)[0] for r in plan.get("runtimes", [])} - {"tilo-runtime", "tilolang"})))' /out/app-plan.json 2>/dev/null || true)" \
       && for runtime in $language_runtimes; do \
            . /build/tools/apps/runtime_packages.sh \
-           && PACK_RUNTIME_KEEP_FULL=1 runtime_package_build "$runtime" \
+           && PACK_RUNTIME_KEEP_FULL=1 TILO_SDK_TYPESCRIPT=/out/sdk/typescript \
+                runtime_package_build "$runtime" \
                 /out/tilo-runtime-bundle /out /out/runtime-bundle-identity.json \
                 /out/language-runtimes 0.1.0 >/dev/null \
            && mkdir -p "/out/language-runtime-packages/$runtime" \

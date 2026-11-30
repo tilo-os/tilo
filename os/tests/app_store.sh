@@ -41,9 +41,15 @@ for f in "$CONTAINERFILE" "$PACK" "$REPO/Cargo.toml"; do
   [ -r "$f" ] || { bad "missing $f"; exit 1; }
 done
 
+# The native apps under apps/: every app the image ships may be a tilolang package
+# (apps/tl), and then the checks of a native app's manifest and crate below hold for none.
+shopt -s nullglob
 manifests=("$REPO"/apps/*/tilo-app.toml)
-[ -e "${manifests[0]}" ] || { bad "no apps/*/tilo-app.toml found"; exit 1; }
+shopt -u nullglob
 
+if [ "${#manifests[@]}" -eq 0 ]; then
+  ok "no native app under apps/: every app the image packs is a tilolang package"
+else
 # --- 1. the baked runtime version is the one the apps ask for ----------------
 baked="$(sed -n 's/^ARG RUNTIME_RELEASE=\(.*\)$/\1/p' "$CONTAINERFILE" | head -1)"
 if [ -z "$baked" ]; then
@@ -122,6 +128,7 @@ for m in "${manifests[@]}"; do
     || { bad "$(basename "$dir") does not make runtime-dylib an optional dependency"; thin_bad=1; }
 done
 [ "$thin_bad" = 1 ] || ok "all ${#manifests[@]} apps opt into one ABI-matched shared runtime"
+fi
 
 # Cargo may compile two instances of the same dependency when their feature
 # sets differ across a Rust dylib boundary. That links, but the mangled crate
@@ -269,7 +276,11 @@ else
   carrier="$(sed -n '/^fn runtime_present(/,/^}/p' "$INSTALLER")"
   present="$(sed -n '/^pub fn runtime_bundle_present(/,/^}/p' "$INSTALLER")"
   satisfy="$(sed -n '/^fn satisfy_runtime(/,/^}/p' "$INSTALLER")"
-  if printf '%s' "$present" | grep -q 'system_bundle_path' \
+  # The roots the installer looks for a runtime's build in: the device's store, then the image's.
+  roots="$(sed -n '/^pub fn bundle_roots(/,/^}/p' "$BUNDLE_LIB")"
+  if { printf '%s' "$present" | grep -q 'system_bundle_path' \
+       || { printf '%s' "$present" | grep -q 'bundle_roots()' \
+            && printf '%s' "$roots" | grep -q 'system_bundle_path'; }; } \
      && printf '%s' "$carrier" | grep -q 'runtime_bundle_present' \
      && printf '%s' "$status" | grep -q 'runtime_present' \
      && printf '%s' "$satisfy" | grep -q 'runtime_status'; then
@@ -316,7 +327,8 @@ fi
 # /usr/lib/systemd/user/tilo-<name>.service, enabled directly or through a
 # shipped socket activation unit, whose ExecStart
 # runs a binary the image installs on the socket the launcher looks at.
-required="$(grep -rh '^[a-z_-]* *= *"required@' "${manifests[@]}" \
+required=""
+[ "${#manifests[@]}" -eq 0 ] || required="$(grep -h '^[a-z_-]* *= *"required@' "${manifests[@]}" \
               | sed 's/^\([a-z_-]*\) *=.*/\1/' | sort -u)"
 if [ -z "$required" ]; then
   ok "no app declares a required sandbox service"

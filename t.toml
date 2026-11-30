@@ -2023,6 +2023,13 @@ cargo build --locked -p tilo-runtime-bundle -p tilo-app-package-cli \
     -p tilo-sdk-node-native -p tilo-sdk-python-native -p tilo-automerge-isolate
 identity=$work/publisher.json
 "$bin/tilo-runtime-bundle" key generate --out "$identity"
+# The bun runtime bundles the SDK's client, written against the API `tilo sdk gen` writes: a
+# copy of the tree's TypeScript SDK takes the types sdk-gen wrote.
+sdk=$work/sdk
+mkdir -p "$sdk/typescript"
+tar -C sdk/typescript --exclude=node_modules -cf - . | tar -C "$sdk/typescript" -xf -
+bash tools/ci/sdk-gen.sh place "$sdk"
+export TILO_SDK_TYPESCRIPT=$sdk/typescript
 # The packages are fixtures for the launcher's tests: a throwaway publisher, a version of no
 # release, and the full archive kept so it can be unpacked.
 export PACK_RUNTIME_KEEP_FULL=1
