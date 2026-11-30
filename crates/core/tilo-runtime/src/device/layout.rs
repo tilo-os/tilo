@@ -301,8 +301,9 @@ impl DeviceLayouts {
             records: &[],
         };
         let view = self.view_record(workspace, person);
-        let written = tilo_desktop_model::layout::apply_to_document(layout, &view, action, &applying, now())
-            .map_err(|why| why.to_string())?;
+        let written =
+            tilo_desktop_model::layout::apply_to_document(layout, &view, action, &applying, now())
+                .map_err(|why| why.to_string())?;
         if let Some(change) = written.layout {
             self.write(workspace, &change)?;
         }
@@ -387,8 +388,9 @@ impl DeviceLayouts {
         let message =
             |doc: &automerge::AutoCommit| person_view::pressed_change_message(person, press, doc);
         let view = self.view_record(workspace, person);
-        let Some(changes) = tilo_desktop_model::layout::written_view(&view, &desktop.tree, place, &message, now())
-            .map_err(|why| why.to_string())?
+        let Some(changes) =
+            tilo_desktop_model::layout::written_view(&view, &desktop.tree, place, &message, now())
+                .map_err(|why| why.to_string())?
         else {
             return Ok(());
         };
@@ -754,7 +756,7 @@ fn run(
             // A window comes forward on its person's own word: a press they signed, or a call of
             // theirs that no app makes for them. An app's own call, a press nobody signed among
             // them, moves nobody's front window.
-            match caller.signed_press() {
+            let brought = match caller.signed_press() {
                 Some(press) => layouts.activate_pressed(workspace, &person, place, press),
                 None if caller.acting().app.is_some() => {
                     Err("a window comes forward only on a press its person signed".to_owned())
@@ -764,8 +766,19 @@ fn run(
                     &person,
                     &tilo_desktop_model::layout::LayoutAction::Activate { place },
                 ),
+            };
+            // A press that brings nothing forward leaves the screen as it was: the refusal is
+            // what says why, for whoever looks into a press that did nothing.
+            if let Err(refusal) = &brought {
+                tracing::warn!(
+                    actor = ?caller.acting(),
+                    action = "activate",
+                    window = place,
+                    %refusal,
+                    "the layout refused to bring a window forward"
+                );
             }
-            .map(|()| None)
+            brought.map(|()| None)
         }
     }
 }
