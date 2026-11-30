@@ -142,7 +142,9 @@ fn every_kind_of_broken_layout_is_caught_at_the_view_that_breaks_it() {
             | Kind::RepeatedGroupTitle
             | Kind::HuggingRow
             | Kind::ClippedPill
-            | Kind::RepeatedDayFact => "(no view)",
+            | Kind::RepeatedDayFact
+            // Every window in this fixture comes to rest, so no scenario is left unsettled.
+            | Kind::Unsettled => "(no view)",
         };
         assert_eq!(
             finding.view,
