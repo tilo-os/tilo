@@ -1,7 +1,7 @@
 //! The Assistant app, as a person meets it: it asks for a model while the workspace has none,
-//! makes the workspace's assistant on its own, and then is the conversation with it, the direct
-//! conversation Chat keeps. An answer stands with the steps its turn took, read from the
-//! system's dispatch as the window reads them.
+//! makes the workspace's assistant when the person presses for it, and then is the conversation
+//! with it, the direct conversation Chat keeps. An answer stands with the steps its turn took,
+//! read from the system's dispatch as the window reads them.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -334,15 +334,15 @@ fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     assert_shows(&mut open, "Choose the AI your assistant uses");
     assert_shows(&mut open, "Sign in with ChatGPT");
 
-    // A model kept in Settings' store: the window makes the assistant a moment later, with
-    // nothing to press.
+    // A model set up in Settings: the window offers to make the assistant, and makes nothing
+    // until the person presses for it.
     models(&ada, true);
     open.poll_patches().expect("the model reaches the window");
-    assert_shows(&mut open, "Setting up your assistant");
+    assert_shows(&mut open, "Your assistant is almost ready");
     let sent = Sent::new();
     ada.host.runtime().set_foreign_invoker(sent.clone());
-    let timer = key_of(&open, "ui.Timer");
-    open.fire(&timer, "tick").expect("the moment comes");
+    let set_up = key_of(&open, "ui.EmptyState");
+    open.fire(&set_up, "act").expect("the person presses");
     open.poll_patches().expect("the window asks");
     let made = sent.last_args("create-agent");
     assert!(
@@ -428,5 +428,44 @@ fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     assert_eq!(
         handed.and_then(|arguments| arguments.get("resource").cloned()),
         Some(json!(MILK)),
+    );
+}
+
+/// What a person presses in the Assistant's window is published where they press it: its root
+/// keeps no field, so nothing is ever written to make it, and its window is still the resource
+/// whose actions (making the assistant) the dispatch finds the person's press of there.
+#[test]
+fn the_window_of_a_root_that_keeps_nothing_publishes_its_actions() {
+    use tilolang_tilo::publish::{PlanRequest, Planner, Publications};
+
+    struct Refusing;
+    impl Planner for Refusing {
+        fn plan(&self, _: &PlanRequest<'_>) -> Result<tilolang_tilo::action::DynAction, String> {
+            Err("nothing runs while this test publishes".into())
+        }
+    }
+
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    let root = ada.host.root_of(ASSISTANT_APP).expect("the app's root");
+    let shown = tilolang_tilo::naming::resource_id(ASSISTANT_APP, &root.doc);
+    let planner: Arc<dyn Planner> = Arc::new(Refusing);
+    let mut published = Publications::new(&ada.host);
+    let reached = published.reached(&ada.host, &planner, ASSISTANT_APP, &[shown]);
+    let window = reached
+        .iter()
+        .find(|resource| resource.id.as_str().ends_with(root.doc.as_str()))
+        .unwrap_or_else(|| {
+            let ids: Vec<&str> = reached
+                .iter()
+                .map(|resource| resource.id.as_str())
+                .collect();
+            panic!("the window's root is published: {ids:?}")
+        });
+    assert!(
+        window
+            .actions
+            .iter()
+            .any(|offered| offered.action_type().id == "make_assistant"),
+        "the window offers to make the assistant"
     );
 }

@@ -1355,8 +1355,20 @@ impl Reader<'_> {
 
     /// The document `doc` published on its own, without its items, and where it is.
     fn document_alone(&self, doc: &str) -> Option<(ResourceRef, ResourceSpec)> {
-        let ty = self.store.type_of_id(doc)?;
-        let name = self.store.kinds().get(&ty)?.name.clone();
+        let (ty, name) = if let Some(ty) = self.store.type_of_id(doc) {
+            let name = self.store.kinds().get(&ty)?.name.clone();
+            (ty, name)
+        } else {
+            let meta = self.types.meta();
+            let ty = unwritten_root(meta, doc)?;
+            let name = meta
+                .types
+                .iter()
+                .find(|declared| declared.id == ty)?
+                .name
+                .clone();
+            (ty, name)
+        };
         let at = ResourceRef::root(doc, ty);
         let label = self.label(&at, &name);
         let tree = publish_resource(self.types, &name, doc, &label);
@@ -1941,8 +1953,14 @@ impl Publications {
         planner: &Arc<dyn Planner>,
         doc: &str,
     ) -> Option<Arc<ActionTypes>> {
-        let ty = host.store().type_of_id(doc)?;
-        let app = host.store().kinds().get(&ty)?.app.clone();
+        let (ty, app) = if let Some(ty) = host.store().type_of_id(doc) {
+            let app = host.store().kinds().get(&ty)?.app.clone();
+            (ty, app)
+        } else {
+            host.find_in_packages(|package| {
+                unwritten_root(&package.meta, doc).map(|ty| (ty, package.meta.app.clone()))
+            })?
+        };
         let types = self.types_of(host, &app, planner)?;
         types
             .meta()
@@ -2618,6 +2636,19 @@ pub fn publish_package(meta: &Meta, planner: &Arc<dyn Planner>, words: &dyn Word
         resource = resource.with_action(spec);
     }
     resource
+}
+
+/// The type of `doc` when it is the document of one of `meta`'s shared roots whose type keeps
+/// nothing (`root-<type id>`, a window onto other apps' records, as Assistant is): the store never
+/// holds it, as nothing is written to make it ([`crate::host::Host::root_resource`]), yet a window
+/// of it is where a person presses its actions, so it is published all the same.
+fn unwritten_root(meta: &Meta, doc: &str) -> Option<String> {
+    let ty = doc.strip_prefix("root-")?;
+    meta.shared_roots().any(|root| root == ty).then_some(())?;
+    meta.types
+        .iter()
+        .any(|declared| declared.id == ty && declared.fields.is_empty())
+        .then(|| ty.to_owned())
 }
 
 /// The document the app's root of `ty` stands at (`root-<type id>`), when `ty` is one of its roots
