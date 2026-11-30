@@ -1591,6 +1591,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "ShellCall::Started.pid" = "#1 u32"
 "ShellCall::Started.process" = "#2 u32"
 "ShellCall::Started.ticket" = "#0 u64"
+"ShellCall::Started.window" = "#3 Option<u64>"
 "ShellCall::Vault" = "#8 tuple(VaultCall)"
 "ShellCall::Vouch" = "#9 tuple(Vouch)"
 "ShellCall::Workspaces" = "#1 unit"

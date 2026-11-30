@@ -1263,7 +1263,9 @@ fn a_source_switched_off_from_search_leaves_search_and_stays_off() {
     );
     search_for(&mut session, "disable settings search");
     assert!(titled(&session, "Disable Settings search").is_some());
-    search_for(&mut session, "keyboard layout");
+    // The page's own name, which its group leads the card by: the settings it holds can fill the
+    // card under a longer query, and a page cut short is not a source still switched off.
+    search_for(&mut session, "keyboard");
     assert!(
         titled(&session, "Keyboard").is_some(),
         "the source is back: {:?}",
