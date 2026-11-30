@@ -21,10 +21,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tilo_compositor::{InputEvent, OutputConfig};
-use tilo_session::{Options, Session};
+use tilo_compositor::InputEvent;
+use tilo_session::{AppSocket, Options, Session};
 
-use crate::common::{HEIGHT, WIDTH, on_screen, until};
+use crate::common::{HEIGHT, on_screen, until};
 use crate::session::{TestClient, mapped};
 
 /// One display's refresh.
@@ -42,18 +42,21 @@ const SLACK: f64 = 2.0;
 /// A headless session on this device's own state: the tilolang shell as the whole screen, drawn
 /// from this build (it is the session's own package), with one window of Notes on the strip the
 /// shell opens on. The window is a client of the session's compositor, as a person's app is, so
-/// the room its frame is given is the room the chrome leaves it.
+/// the room its frame is given is the room the chrome leaves it. The session has no identity, so
+/// it stands on the blank page a shell starts on: one workspace with one strip, no daemon.
 fn session() -> (Session, TestClient) {
     let root = crate::common::private_home();
-    let mut session = Session::headless(
-        Options {
-            services: vec![Box::new(settings_sections::service::SettingsService::new())],
-            state: Some(root.path().join("state")),
-            ..crate::common::api_options(root.path())
-        },
-        &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
-    )
-    .expect("a session");
+    let mut session = crate::common::headless(Options {
+        person: crate::common::PERSON.to_owned(),
+        collab: false,
+        services: vec![Box::new(settings_sections::service::SettingsService::new())],
+        state: Some(root.path().join("state")),
+        asks: Some(crate::common::person_asked()),
+        app_socket: AppSocket::At(root.path().join("app_wire.sock")),
+        agent_socket: Some(root.path().join("agent.sock")),
+        api_socket: Some(root.path().join("api.sock")),
+        ..Options::default()
+    });
     // One window on the strip the shell opens on, as the person's app opens it, and the desktop's
     // chrome: its bar lists the window in front's commands and its dock rides the foot.
     let client = mapped(&mut session, "so.tilo.notes");

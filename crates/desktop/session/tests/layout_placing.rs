@@ -121,9 +121,14 @@ fn options() -> Options {
 }
 
 /// A session on this computer, as its daemon's shell: the layout it shows is a workspace's, and
-/// what the layout does to it is that workspace's layout.
+/// what the layout does to it is that workspace's layout, so it waits until the daemon holds the
+/// workspace it shows before a test asks it for anything.
 fn session() -> Session {
-    DEVICE.with(|device| device.session_with(options()))
+    let mut session = DEVICE.with(|device| device.session_with(options()));
+    crate::common::wait_for(&mut session, "the workspace a device holds", |session| {
+        session.workspace_in_front()
+    });
+    session
 }
 
 /// The person at this device: the daemon's person, whose session it starts.

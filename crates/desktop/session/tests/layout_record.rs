@@ -60,10 +60,15 @@ fn another_computer() -> Session {
 }
 
 /// A session on this computer that keeps its state in `state` when it is given, else in this
-/// computer's own.
+/// computer's own, once its workspace's record has reached it: a layout is written against the
+/// workspace's governance, which the daemon answers a look or more after the session shows it.
 fn session_in(state: Option<std::path::PathBuf>) -> Session {
     let state = state.unwrap_or_else(|| STATE.with(|state| state.path().to_path_buf()));
-    DEVICE.with(|device| device.session(&state))
+    let mut session = DEVICE.with(|device| device.session(&state));
+    crate::common::wait_for(&mut session, "the workspace a device holds", |session| {
+        session.workspace_in_front()
+    });
+    session
 }
 
 fn step(session: &mut Session) {
@@ -513,8 +518,14 @@ fn a_float_is_in_the_workspaces_layout_so_the_next_start_shows_it() {
     };
 
     let mut next = session_in(Some(state.path().to_path_buf()));
-    step(&mut next);
-    let back = strip_reading_of(&next, window);
+    // The layout is the workspace's record, read off the loop: the float the last session wrote
+    // reaches this one a look or more after it shows the workspace.
+    let held = crate::common::wait_for(
+        &mut next,
+        "the float the workspace's layout kept",
+        |session| strip_of(session, window),
+    );
+    let back = strip_at(&next, held).expect("the strip is in the record");
     assert!(back.floating, "the next start shows it floating");
     let place = float_of(&next, window).expect("the record keeps where it floats");
     assert_eq!(place.corner, tilo_desktop_model::FloatCorner::TopLeft);
@@ -757,16 +768,24 @@ fn a_launch_that_left_no_window_is_gone_after_a_restart() {
     };
 
     let mut next = session_in(Some(state.path().to_path_buf()));
-    step(&mut next);
-    let tabs: Vec<u64> = next.handle().read(|tree| {
-        tree.workspaces
-            .iter()
-            .flat_map(|workspace| &workspace.strips)
-            .flat_map(|strip| &strip.window_groups)
-            .flat_map(|group| &group.tabs)
-            .map(|tab| tab.id)
-            .collect()
-    });
+    // The layout is the workspace's record, read off the loop: the window the last session left
+    // reaches this one a look or more after it shows the workspace.
+    let tabs: Vec<u64> = crate::common::wait_for(
+        &mut next,
+        "the window the workspace's layout kept",
+        |session| {
+            let tabs: Vec<u64> = session.handle().read(|tree| {
+                tree.workspaces
+                    .iter()
+                    .flat_map(|workspace| &workspace.strips)
+                    .flat_map(|strip| &strip.window_groups)
+                    .flat_map(|group| &group.tabs)
+                    .map(|tab| tab.id)
+                    .collect()
+            });
+            tabs.contains(&window).then_some(tabs)
+        },
+    );
     assert!(
         !tabs.contains(&place),
         "the place no window came for is not on the layout again: {tabs:?}"
@@ -1148,13 +1167,26 @@ fn maximizing_a_window_is_one_step_and_undone() {
 /// A session on a device whose salt is the top of an id's high bits: every place, strip and row
 /// here is above `i64::MAX` , so no id fits the integer an id-shaped verb would take.
 fn salted_session() -> Session {
-    crate::common::headless(Options {
+    let session = crate::common::headless(Options {
         person: ADA.to_owned(),
         state: None,
         collab: false,
         salt: 0x8000,
         ..Options::default()
-    })
+    });
+    // A session that reaches no daemon holds no workspace, and this one only drives the layout's
+    // own ids: it stands the shell on the workspace and strip a shell starts on, under the same
+    // salted ids it mints with.
+    let mut minter = tilo_desktop_model::IdMinter::new(0x8000);
+    session
+        .handle()
+        .replace_tree(tilo_session_core::desktop::seed_tree(
+            &mut minter,
+            tilo_desktop_model::WorkspaceId::new(),
+            "",
+            Vec::new(),
+        ));
+    session
 }
 
 // Every arranging press names the place, strip or row it presses, so on a device whose ids do not
