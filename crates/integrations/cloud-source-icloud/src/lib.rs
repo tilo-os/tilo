@@ -45,6 +45,9 @@ pub mod auth;
 #[cfg(feature = "fake-server")]
 pub mod fake;
 pub mod http;
+/// Apple's SRP-6a sign-in (`idmsa`) as the app's account-credentials client and
+/// this crate's test servers speak it.
+pub mod srp;
 mod upload;
 
 use api::{DriveItem, split_id};

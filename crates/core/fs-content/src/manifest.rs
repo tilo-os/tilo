@@ -222,11 +222,6 @@ impl Manifest {
         (index as u64).saturating_add(2)
     }
 
-    pub fn chunk_of_child(&self, offset: u64) -> Option<usize> {
-        let index = usize::try_from(offset.checked_sub(2)?).ok()?;
-        (index < self.chunks.len()).then_some(index)
-    }
-
     pub fn encode(&self) -> Vec<u8> {
         let n = self.chunks.len();
         let length_entries = n.div_ceil(LENGTHS_PER_ENTRY);
@@ -434,9 +429,6 @@ mod tests {
         let hit: Vec<(usize, u64)> = m.overlapping(12..31).map(|(i, s, _)| (i, s)).collect();
         assert_eq!(hit, vec![(1, 10), (2, 30)]);
         assert_eq!(Manifest::child_offset(0), 2);
-        assert_eq!(m.chunk_of_child(4), Some(2));
-        assert_eq!(m.chunk_of_child(1), None);
-        assert_eq!(m.chunk_of_child(5), None);
     }
 
     #[test]

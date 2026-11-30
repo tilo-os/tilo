@@ -8,10 +8,10 @@ use crate::operations::FsUpdate;
 use crate::operations::{ConflictPolicy, FsJob, FsOperation};
 use crate::workspace_server::WorkspaceFileBackend;
 use crate::{
-    DirectoryGrant, DirectoryPage, EntryName, FsError, FsSession, GrantedEntry, Metadata,
-    NativeFileAccess, OpenMode, PageCursor,
+    DirectoryGrant, DirectoryPage, FsError, FsSession, GrantedEntry, NativeFileAccess, PageCursor,
 };
 use std::sync::{Arc, Mutex};
+use tilo_fs_client::{EntryName, Metadata, OpenMode};
 
 /// Opaque native directory ownership; cannot be recovered from a selected file.
 pub struct DirectoryCapability {
@@ -292,7 +292,7 @@ impl WorkspaceDirectoryBackend for DirectoryCapability {
             .lookup(&self.root, name)
             .map_err(|e| e.to_string())?;
         let stat = self.session.entry_stat(&entry).map_err(|e| e.to_string())?;
-        if stat.metadata.kind != crate::EntryKind::File || stat.identity != expected {
+        if stat.metadata.kind != tilo_fs_client::EntryKind::File || stat.identity != expected {
             return Err("metadata pin identity/type differs".into());
         }
         Ok(Arc::new(MetadataPin {
@@ -467,7 +467,7 @@ impl crate::workspace_server::WorkspaceBackend for DirectoryWorkspaceBackend {
         self.0.check().map_err(|e| e.to_string())?;
         Ok(Some(self.0.clone()))
     }
-    fn list(&self, _: &str) -> Result<Vec<crate::DirEntry>, String> {
+    fn list(&self, _: &str) -> Result<Vec<tilo_fs_client::DirEntry>, String> {
         Err("raw directory capability required".into())
     }
     fn stat(&self, _: &str) -> Result<Metadata, String> {

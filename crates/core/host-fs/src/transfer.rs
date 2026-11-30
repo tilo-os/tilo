@@ -89,7 +89,7 @@ impl From<String> for Failure {
     }
 }
 
-pub trait TransferObserver {
+pub(crate) trait TransferObserver {
     /// Open a leaf of a retained source directory. A host may implement its
     /// platform's nonblocking open without putting platform flags in the app.
     fn open_source(
@@ -200,7 +200,13 @@ impl TransferObserver for () {}
 
 /// Copy `source` into `dest_dir` under its own name, or the first free
 /// numbered one; with `remove_source`, move it.
-pub fn transfer(
+pub fn transfer(source: &Path, dest_dir: &Path, remove_source: bool) -> Result<PathBuf, Failure> {
+    transfer_observed(source, dest_dir, remove_source, &mut ())
+}
+
+/// [`transfer`] with an observer watching and admitting each step; the
+/// crate's tests drive cancellation, admission and crash points through it.
+pub(crate) fn transfer_observed(
     source: &Path,
     dest_dir: &Path,
     remove_source: bool,
@@ -215,7 +221,7 @@ pub fn transfer(
 ///
 /// # Errors
 /// As [`transfer`].
-pub fn transfer_named(
+fn transfer_named(
     source: &Path,
     dest_dir: &Path,
     name: &OsStr,
@@ -255,81 +261,6 @@ pub fn transfer_named(
         return Err(staging.refuse(error));
     }
     finish(source, dest_dir, &names, remove_source, staging, observer)
-}
-
-/// Write `bytes` to `dest_dir` under `name`, or the first free numbered one.
-///
-/// # Errors
-/// Refuses invalid names, collisions on every numbered name, and I/O
-/// failures; a failure leaves nothing under a real name.
-pub fn transfer_bytes(
-    bytes: &[u8],
-    dest_dir: &Path,
-    name: &OsStr,
-    observer: &mut impl TransferObserver,
-) -> Result<PathBuf, Failure> {
-    let names = admit_name(dest_dir, name)?;
-    let staging = Staging::create(dest_dir)?;
-    if let Err(error) = staging.stage_bytes(bytes, observer) {
-        return Err(staging.refuse(error));
-    }
-    if let Err(error) = staging.sync() {
-        return Err(staging.refuse(error));
-    }
-    match publish::publish_numbered(&staging.payload(), dest_dir, &names, observer) {
-        Ok(destination) => {
-            staging.finish_success();
-            Ok(destination)
-        }
-        Err(error) => Err(staging.refuse(error)),
-    }
-}
-
-/// Receive `bytes` into the folder held open as `receiving` under `name`, or
-/// its first free numbered name. `display` is that folder as a person sees it.
-///
-/// # Errors
-/// As [`transfer_bytes`]: a failure leaves nothing under a real name.
-#[cfg(unix)]
-pub fn receive_bytes(
-    receiving: &std::fs::File,
-    display: &Path,
-    name: &OsStr,
-    bytes: &[u8],
-    observer: &mut impl TransferObserver,
-) -> Result<OsString, Failure> {
-    let mut staging = Staging::in_folder(receiving, display)?;
-    if let Err(error) = staging.stage_bytes(bytes, observer) {
-        return Err(staging.refuse(error));
-    }
-    if let Err(error) = staging.sync() {
-        return Err(staging.refuse(error));
-    }
-    staging.publish_payload(name, observer)
-}
-
-/// Receive the file or folder at `source` into the folder held open as
-/// `receiving` under `name`, or its first free numbered name. The source is
-/// left where it is.
-///
-/// # Errors
-/// As [`receive_bytes`], and when the source cannot be read.
-#[cfg(unix)]
-pub fn receive_file(
-    receiving: &std::fs::File,
-    display: &Path,
-    name: &OsStr,
-    source: &Path,
-    observer: &mut impl TransferObserver,
-) -> Result<OsString, Failure> {
-    let mut staging = Staging::in_folder(receiving, display)?;
-    if let Err(error) = staging.stage_payload(source, observer) {
-        return Err(staging.refuse(error));
-    }
-    if let Err(error) = staging.sync() {
-        return Err(staging.refuse(error));
-    }
-    staging.publish_payload(name, observer)
 }
 
 /// Whether `name` may be received into `dest_dir`: one leaf, and a

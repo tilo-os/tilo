@@ -136,11 +136,7 @@ pub const SALT_LEN: usize = 16;
 const MAX_SALT_LEN: usize = 64;
 
 /// Derive a 256-bit key from a password with Argon2id v1.3.
-///
-/// # Errors
-///
-/// [`Error::PasswordParams`] for out-of-range parameters or salts.
-pub fn derive_password_key(
+fn derive_password_key(
     password: &[u8],
     salt: &[u8],
     params: PasswordParams,

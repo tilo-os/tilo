@@ -36,7 +36,7 @@ impl ChunkStats {
 
 /// Normalised (level 1) `FastCDC` cut points for one tier.
 #[derive(Clone, Copy, Debug)]
-pub struct Cutter {
+struct Cutter {
     min: usize,
     avg: usize,
     max: usize,
@@ -46,7 +46,7 @@ pub struct Cutter {
 
 impl Cutter {
     /// The cutter of a chunked tier; `None` for tiers that are one chunk.
-    pub fn for_tier(tier: ChunkTier) -> Option<Self> {
+    fn for_tier(tier: ChunkTier) -> Option<Self> {
         let (min, avg, max) = tier.cdc_params()?;
         let bits = v2020::logarithm2(avg);
         let normalization = Normalization::Level1.bits();
@@ -61,13 +61,13 @@ impl Cutter {
         })
     }
 
-    pub const fn max(&self) -> usize {
+    const fn max(&self) -> usize {
         self.max
     }
 
     /// Length of the chunk starting at `data[0]`. `data` must hold at least
     /// [`Self::max`] bytes unless it ends at the end of the body.
-    pub fn cut(&self, data: &[u8]) -> usize {
+    fn cut(&self, data: &[u8]) -> usize {
         let window = data.get(..self.max.min(data.len())).unwrap_or(data);
         let (_, len) = v2020::cut(
             window,
@@ -236,7 +236,7 @@ pub fn build(data: &[u8], previous_tier: Option<ChunkTier>) -> (Manifest, ChunkS
 
 /// Chunks `data` with the parameters of `tier`, regardless of its size.
 /// For measuring tiers against each other; records use [`build`].
-pub fn build_in_tier(data: &[u8], tier: ChunkTier) -> (Manifest, ChunkStats) {
+fn build_in_tier(data: &[u8], tier: ChunkTier) -> (Manifest, ChunkStats) {
     rebuild_in(tier, None, data, &[])
 }
 

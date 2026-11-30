@@ -83,18 +83,14 @@ fn uid() -> u32 {
 
 /// The device's daemon the store asks to seal, open and check proofs with
 /// the device key, which no other process reads: this computer's own, the
-/// one this account reaches (`tilo_device_identity::login::daemon::sockets`).
-///
-/// A build with developer overrides names the daemon by the identity root
-/// `TILO_IDENTITY_ROOT` says, where a development account's daemon keeps its
-/// private test identity. It only chooses the daemon: nothing here reads or
-/// makes a key.
+/// one this account reaches (`tilo_device_identity::login::daemon::sockets`),
+/// at the one identity root every program of the account reads
+/// ([`tilo_device_identity::persist::collaboration_identity_root`]). It only
+/// chooses the daemon: nothing here reads or makes a key.
 fn device_daemon() -> Result<DeviceActions, String> {
-    #[cfg(any(debug_assertions, feature = "dev-overrides"))]
-    if let Some(root) = std::env::var_os("TILO_IDENTITY_ROOT").filter(|root| !root.is_empty()) {
-        return DeviceActions::here(IdentityPaths::under(root));
-    }
-    DeviceActions::here(IdentityPaths::default_system())
+    DeviceActions::here(IdentityPaths::under(
+        tilo_device_identity::persist::collaboration_identity_root(),
+    ))
 }
 
 async fn serve() -> Result<(), String> {

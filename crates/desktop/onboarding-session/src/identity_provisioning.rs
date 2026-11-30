@@ -10,37 +10,6 @@ use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::fs;
 
-/// Resolve the user-owned device-identity root used by a Tilo Desktop session
-/// installed on another Linux distribution.
-///
-/// XDG's data directory is the portable contract across Ubuntu, Fedora, Arch
-/// and other hosts. Relative values are rejected: turning one into an
-/// identity path using the compositor's working directory would make key
-/// placement depend on the display manager.
-pub fn host_identity_root(
-    xdg_data_home: Option<std::ffi::OsString>,
-    home: Option<std::ffi::OsString>,
-) -> io::Result<PathBuf> {
-    let base = if let Some(value) = xdg_data_home.filter(|value| !value.is_empty()) {
-        PathBuf::from(value)
-    } else {
-        let home = home.filter(|value| !value.is_empty()).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                "neither XDG_DATA_HOME nor HOME is set for this login",
-            )
-        })?;
-        PathBuf::from(home).join(".local/share")
-    };
-    if !base.is_absolute() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "the host session data directory must be absolute",
-        ));
-    }
-    Ok(base.join("tilo"))
-}
-
 /// Paths shared by the host Files service and its native clients.
 fn host_files_environment(
     home: Option<std::ffi::OsString>,
@@ -91,10 +60,7 @@ fn host_files_environment(
     reason = "called from `main` before the warm-up thread or any other thread is spawned; the variable must be inherited by launcher and broker children"
 )]
 pub fn configure_host_identity_root() -> io::Result<PathBuf> {
-    let root = match std::env::var_os("TILO_IDENTITY_ROOT").filter(|value| !value.is_empty()) {
-        Some(root) => PathBuf::from(root),
-        None => host_identity_root(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))?,
-    };
+    let root = tilo_device_identity::persist::collaboration_identity_root();
     if !root.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -364,26 +330,7 @@ mod tests {
     }
 
     tilo_test_env::scenario! {
-        fn the_host_identity_root_and_files_paths_follow_the_session_environment;
-
-        phase host_identity_root_uses_the_xdg_data_contract;
-        {
-            assert_eq!(
-                host_identity_root(Some("/home/alice/.data".into()), Some("/ignored".into())).unwrap(),
-                PathBuf::from("/home/alice/.data/tilo")
-            );
-            assert_eq!(
-                host_identity_root(None, Some("/home/alice".into())).unwrap(),
-                PathBuf::from("/home/alice/.local/share/tilo")
-            );
-        }
-
-        phase host_identity_root_never_depends_on_the_working_directory;
-        {
-            assert!(host_identity_root(Some("relative".into()), Some("/home/alice".into())).is_err());
-            assert!(host_identity_root(None, Some("relative".into())).is_err());
-            assert!(host_identity_root(None, None).is_err());
-        }
+        fn the_host_files_paths_follow_the_session_environment;
 
         phase host_files_paths_match_the_user_service;
         {

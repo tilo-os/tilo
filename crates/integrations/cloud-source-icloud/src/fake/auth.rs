@@ -2,11 +2,11 @@
 //! `tilo-crypto`'s test server, so a wrong password fails the proof exactly
 //! as Apple's would.
 
+use crate::srp::{ELEMENT_LEN, server};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
 use test_http::{Reply, Request};
-use tilo_crypto::srp_apple::{ELEMENT_LEN, server};
 
 use super::{
     APPLE_ID, DEVICE_CODE, PHONE_ID, SMS_CODE, SignInState, State, has_web_session, json_reply,

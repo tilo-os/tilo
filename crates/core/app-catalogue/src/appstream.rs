@@ -22,7 +22,7 @@ pub const SYSTEM_INSTALLATION: &str = "/var/lib/flatpak";
 
 /// One cached `AppStream` file.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AppstreamSource {
+pub(crate) struct AppstreamSource {
     pub remote: String,
     pub installation: Installation,
     /// `appstream.xml.gz`, or `appstream.xml` where Flatpak left it plain.
@@ -33,14 +33,14 @@ pub struct AppstreamSource {
 
 /// The person's installation's directory.
 #[must_use]
-pub fn user_installation() -> Option<PathBuf> {
+fn user_installation() -> Option<PathBuf> {
     tilo_paths::data_dir().map(|dir| dir.join("flatpak"))
 }
 
 /// The Flathub `AppStream` files cached on this device: the person's installation first, so its copy
 /// wins when both have Flathub.
 #[must_use]
-pub fn cached_sources() -> Vec<AppstreamSource> {
+fn cached_sources() -> Vec<AppstreamSource> {
     let mut sources = Vec::new();
     if let Some(user) = user_installation() {
         sources.extend(sources_in(&user, Installation::User));
@@ -55,7 +55,7 @@ pub fn cached_sources() -> Vec<AppstreamSource> {
 /// The Flathub `AppStream` file of the Flatpak installation at `root`, for this machine's
 /// architecture, when Flatpak has cached one.
 #[must_use]
-pub fn sources_in(root: &Path, installation: Installation) -> Vec<AppstreamSource> {
+fn sources_in(root: &Path, installation: Installation) -> Vec<AppstreamSource> {
     let active = root
         .join("appstream")
         .join(FLATHUB_REMOTE)
@@ -94,7 +94,7 @@ pub fn cache_directories() -> Vec<PathBuf> {
 /// A value that changes whenever Flatpak replaces a cached `AppStream` file, so a reader knows to
 /// read it again. Only `stat`s.
 #[must_use]
-pub fn cache_stamp(sources: &[AppstreamSource]) -> u64 {
+pub(crate) fn cache_stamp(sources: &[AppstreamSource]) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for source in sources {
@@ -120,7 +120,7 @@ pub fn load_cached(locale: &str) -> Vec<CatalogueEntry> {
 /// [`load_cached`] over the given sources; a source that cannot be read is skipped, and the others
 /// still answer.
 #[must_use]
-pub fn load_all(sources: &[AppstreamSource], locale: &str) -> Vec<CatalogueEntry> {
+pub(crate) fn load_all(sources: &[AppstreamSource], locale: &str) -> Vec<CatalogueEntry> {
     let mut seen = HashSet::new();
     let mut entries = Vec::new();
     for source in sources {
@@ -132,7 +132,7 @@ pub fn load_all(sources: &[AppstreamSource], locale: &str) -> Vec<CatalogueEntry
 }
 
 /// The apps of one cached `AppStream` file.
-pub fn load(source: &AppstreamSource, locale: &str) -> Result<Vec<CatalogueEntry>, String> {
+pub(crate) fn load(source: &AppstreamSource, locale: &str) -> Result<Vec<CatalogueEntry>, String> {
     let file = std::fs::File::open(&source.file).map_err(|error| error.to_string())?;
     let compressed = source
         .file

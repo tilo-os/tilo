@@ -15,11 +15,11 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use runtime_fs::blobs::BlobScope;
 use tilo_actions::offload::{OffloadRequest, Offloaded, content_inputs};
 use tilo_actions::remote::{InvokeArgument, InvokeRequest, application_action_target};
 use tilo_actions::{ActionAddress, InvocationId};
 use tilo_clock::unix_now_ns;
+use tilo_fs_client::blobs::BlobScope;
 use tilo_peer_state::actions::{ActionService, NoActions};
 use tilo_peer_state::direct::Replica;
 use tilo_peer_state::join::{Role, decode_and_verify_invitation};

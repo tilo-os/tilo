@@ -10,7 +10,7 @@
 //! The service reports each mount's health to the daemon, which keeps it in the
 //! workspace's accounts that every member's Settings reads.
 //!
-//! It serves its mounts' control (`runtime_fs::cloud`) on two sockets, each mode 0600
+//! It serves its mounts' control (`tilo_fs_client::cloud`) on two sockets, each mode 0600
 //! in its own 0700 directory: the account socket lists mounts with their health and
 //! capabilities, syncs, pauses and resumes; the file socket also asks a mount for a
 //! file's revisions, to restore a revision or for a share link. Each request travels
@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 use accounts::{Account, AccountId, SyncHealth};
 use cloud_source::{Credential, CredentialSource};
-use runtime_fs::cloud::{
+use tilo_fs_client::cloud::{
     CLOUD_FRAMING, CloudCapabilities, CloudMount, CloudRequest, CloudResponse, CloudSocket,
     MountHealth,
 };
@@ -682,7 +682,7 @@ fn browse(
     account: &Account,
     credentials: Arc<dyn CredentialSource>,
     folder: Option<String>,
-) -> Result<Vec<runtime_fs::cloud::CloudEntry>, String> {
+) -> Result<Vec<tilo_fs_client::cloud::CloudEntry>, String> {
     let source = open_source(account, credentials)?;
     let id = folder.map_or_else(|| source.root(), cloud_source::ItemId::new);
     let mut items = source.list(&id).map_err(|error| error.to_string())?;
@@ -696,7 +696,7 @@ fn browse(
 }
 
 /// One provider item, as browsing names it.
-fn entry_of(item: &cloud_source::Item) -> runtime_fs::cloud::CloudEntry {
+fn entry_of(item: &cloud_source::Item) -> tilo_fs_client::cloud::CloudEntry {
     let (folder, exported_as) = match &item.kind {
         cloud_source::ItemKind::Folder => (true, None),
         cloud_source::ItemKind::Native(document) => (
@@ -708,7 +708,7 @@ fn entry_of(item: &cloud_source::Item) -> runtime_fs::cloud::CloudEntry {
         ),
         cloud_source::ItemKind::File => (false, None),
     };
-    runtime_fs::cloud::CloudEntry {
+    tilo_fs_client::cloud::CloudEntry {
         id: item.id.as_str().to_owned(),
         name: item.name.clone(),
         folder,

@@ -65,7 +65,7 @@ pub enum LaunchError {
     Io(#[from] std::io::Error),
     #[error(
         "manifest declares runtime `{runtime}` but no bundle was found at any of: {paths:?}. \
-         Install it with `tilo-install runtime install --version <v> --from-host`, \
+         Install it with `app runtime install --version <v> --from-host`, \
          or pass --allow-missing-runtime to fall back to --minimal-libs / no runtime binds."
     )]
     RuntimeBundleMissing {
@@ -398,8 +398,8 @@ fn validate_open_uri(manifest: &ManifestView, opts: &LaunchOptions) -> Result<()
 /// The interface versions `manifest` speaks that `provided` does not serve.
 fn interfaces_unmet(
     manifest: &ManifestView,
-    provided: Option<&tilo_app_package::interfaces::ProvidedInterfaces>,
-) -> Vec<tilo_app_package::interfaces::Unmet> {
+    provided: Option<&registry_types::interfaces::ProvidedInterfaces>,
+) -> Vec<registry_types::interfaces::Unmet> {
     let Some(provided) = provided else {
         return Vec::new();
     };
@@ -408,7 +408,7 @@ fn interfaces_unmet(
         .services
         .iter()
         .map(
-            |(name, req)| tilo_app_package::interfaces::InterfaceRequirement {
+            |(name, req)| registry_types::interfaces::InterfaceRequirement {
                 name: name.clone(),
                 version: req.version,
             },
@@ -426,7 +426,7 @@ fn validate_interfaces(manifest: &ManifestView) -> Result<(), LaunchError> {
     }
     Err(LaunchError::InterfacesUnmet {
         package: manifest.package_id.clone(),
-        unmet: tilo_app_package::interfaces::describe_unmet(&unmet),
+        unmet: registry_types::interfaces::describe_unmet(&unmet),
     })
 }
 

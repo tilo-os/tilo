@@ -1,10 +1,9 @@
 #![cfg(unix)]
 use runtime_fs::directory_backend::{DirectoryStat, JobUpdate};
-use runtime_fs::directory_client::{DirectoryClient, NativeJobClient};
 use runtime_fs::operations::ItemState;
 use runtime_fs::recovery::{OperationId, OperationOwner, OperationState};
 use runtime_fs::{
-    EntryName, FileHandle, FsOwner, FsRight, NativeGrantAuthority, OpenMode,
+    FsOwner, FsRight, NativeGrantAuthority,
     directory::DirectoryCapability,
     workspace_server::{WorkspaceBackend, serve_workspace_connected},
 };
@@ -17,6 +16,8 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use tilo_fs_client::directory_client::{DirectoryClient, NativeJobClient};
+use tilo_fs_client::{EntryName, FileHandle, OpenMode};
 struct Backend(Arc<DirectoryCapability>);
 impl WorkspaceBackend for Backend {
     fn directory(
@@ -256,11 +257,11 @@ async fn directory_rpc_keeps_native_names_rights_and_actual_durable_job_outcomes
     )
     .unwrap();
     let connection =
-        runtime_fs::connection::Connection::connect("directory-server-client", client_stream)
+        tilo_fs_client::connection::Connection::connect("directory-server-client", client_stream)
             .unwrap();
-    let sdk = runtime_fs::FsClient::from_object(runtime_fs::connection::Object::root(Arc::clone(
-        &connection,
-    )));
+    let sdk = runtime_fs::FsClient::from_object(tilo_fs_client::connection::Object::root(
+        Arc::clone(&connection),
+    ));
     let directory = sdk.directory().await.unwrap();
     assert_listing(&directory, &raw).await;
     let sdk_directory = sdk.directory().await.unwrap();
@@ -272,8 +273,8 @@ async fn directory_rpc_keeps_native_names_rights_and_actual_durable_job_outcomes
     assert_eq!(sdk_file.read_at(0, 8).await.unwrap(), b"original");
     let file = assert_write(&directory, &entry, observed.identity).await;
     assert!(
-        runtime_fs::connection::Object::root(Arc::clone(&connection))
-            .call(runtime_fs::wire::FsRequest::OpenDirectory {
+        tilo_fs_client::connection::Object::root(Arc::clone(&connection))
+            .call(tilo_fs_client::wire::FsRequest::OpenDirectory {
                 name: b"..".to_vec(),
             })
             .await

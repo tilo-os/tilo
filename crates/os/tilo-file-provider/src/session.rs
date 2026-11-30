@@ -1,6 +1,5 @@
 //! One connection to the runtime's workspace, owned by a thread of its own.
 
-use runtime_fs::{EntryKind, FsClient, Metadata, OpenMode};
 use runtime_portal::NotAvailable;
 use serde::Serialize;
 use serde_json::Value;
@@ -10,6 +9,7 @@ use std::{
     sync::mpsc,
     thread::JoinHandle,
 };
+use tilo_fs_client::{EntryKind, FsClient, Metadata, OpenMode};
 
 pub enum Request {
     List(String),
@@ -109,7 +109,7 @@ async fn answer(connection: &mut Option<FsClient>, socket: &Path, request: &Requ
         let fs = match connection {
             Some(fs) => fs.clone(),
             None => connection
-                .insert(runtime_fs::connect(socket).map_err(|error| error.to_string())?)
+                .insert(tilo_fs_client::connect(socket).map_err(|error| error.to_string())?)
                 .clone(),
         };
         match run(&fs, request).await {
@@ -170,7 +170,7 @@ async fn run(fs: &FsClient, request: &Request) -> Result<Value, Failure> {
                 .map_err(|error| Failure::Local(error.to_string()))?;
             let mut size = 0_u64;
             loop {
-                let chunk = file.read_at(size, runtime_fs::MAX_READ_CHUNK).await?;
+                let chunk = file.read_at(size, tilo_fs_client::MAX_READ_CHUNK).await?;
                 if chunk.is_empty() {
                     break;
                 }

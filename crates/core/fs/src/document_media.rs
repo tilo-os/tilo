@@ -44,9 +44,9 @@ use bytes::Bytes;
 use futures_util::{Stream, StreamExt as _};
 use iroh_blobs::Hash;
 use iroh_blobs::api::blobs::BlobStatus;
-use runtime_fs::blobs::{
-    BlobBackend, BlobChunks, BlobError, BlobFuture, BlobRef, BlobScope, MAX_BLOB_BYTES, PublicRead,
-    ReadOutcome,
+use runtime_fs::blobs::{BlobBackend, BlobChunks, BlobFuture};
+use tilo_fs_client::blobs::{
+    BlobError, BlobRef, BlobScope, MAX_BLOB_BYTES, PublicRead, ReadOutcome,
 };
 
 use crate::public_content::PublicContent;
@@ -320,7 +320,7 @@ impl DocumentMedia {
 }
 
 fn parse_hash(hex: &str) -> Option<Hash> {
-    runtime_fs::blobs::valid_hash(hex)
+    tilo_fs_client::blobs::valid_hash(hex)
         .then(|| hex.parse::<Hash>().ok())
         .flatten()
 }

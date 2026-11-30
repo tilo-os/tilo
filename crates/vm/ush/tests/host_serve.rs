@@ -29,14 +29,9 @@ fn identities(root: &Path, owner: [u8; 32], signed_in: [u8; 32]) -> tilo_test_en
         serde_json::json!({
             "display_name": "Me",
             "avatar_color": [0, 0, 0],
-            "threshold_identity": {
-                "single_device": true,
-                "group_public_key": signed_in.to_vec(),
-                "threshold": 1,
-                "total_shares": 1,
-                "share_index": 1,
-                "secret_bytes": []
-            },
+            "single_device": true,
+            "group_public_key": signed_in.to_vec(),
+            "secret_bytes": [],
             "created_at": "now",
             "schema_version": 1
         })

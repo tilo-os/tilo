@@ -12,8 +12,8 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use runtime_fs::blobs::BlobScope;
 use tilo_fs::document_media::DocumentMedia;
+use tilo_fs_client::blobs::BlobScope;
 
 /// What a [`WorkspaceMedia`] call answers, later.
 pub type MediaFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

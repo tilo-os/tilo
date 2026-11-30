@@ -83,7 +83,7 @@ impl std::error::Error for FsError {
 pub struct FsEntry {
     pub name: EntryName,
     pub grant: GrantedEntry,
-    pub metadata: crate::Metadata,
+    pub metadata: tilo_fs_client::Metadata,
 }
 
 #[derive(Clone, Debug)]

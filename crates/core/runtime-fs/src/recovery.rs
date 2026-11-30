@@ -2,7 +2,7 @@
 //! never grants; recovery always requires newly supplied live authority.
 use crate::native::{NativeLocator, io_error, lock};
 use crate::operations::{FsJob, ItemOutcome, ItemState};
-use crate::{DirectoryGrant, EntryName, FsError, FsOwner, FsSession};
+use crate::{DirectoryGrant, FsError, FsOwner, FsSession};
 use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
 use std::os::unix::ffi::OsStringExt;
@@ -12,6 +12,7 @@ use std::{
     io::Read,
     sync::{Arc, Mutex},
 };
+use tilo_fs_client::EntryName;
 
 const MAX_REPORTS: usize = 4096;
 const MAX_REPORT_BYTES: usize = 64 * 1024;

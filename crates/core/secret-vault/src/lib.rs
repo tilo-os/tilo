@@ -171,49 +171,6 @@ impl VaultFormat {
         }
     }
 
-    pub fn load_or_create_system_key_in(
-        &self,
-        vault_exists: bool,
-        store: &SecretStore,
-    ) -> Option<VaultKey> {
-        self.system_only_key(vault_exists, store)
-    }
-
-    fn system_only_key(&self, vault_exists: bool, store: &SecretStore) -> Option<VaultKey> {
-        match self.lookup_system_key(store) {
-            Ok(Some(key)) => return Some(key),
-            Ok(None) if vault_exists => {
-                tracing::warn!(
-                    vault = self.name,
-                    "existing vault key is missing; refusing replacement"
-                );
-                return None;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(vault = self.name, %error, "secret store lookup failed");
-                return None;
-            }
-        }
-        let key = VaultKey::generate().ok()?;
-        if let Err(error) = self.store_system_key(store, &key) {
-            tracing::warn!(vault = self.name, %error, "secret store key creation failed");
-            return None;
-        }
-        match self.lookup_system_key(store) {
-            Ok(Some(stored)) if stored == key => Some(key),
-            _ => {
-                tracing::warn!(
-                    vault = self.name,
-                    "the secret store did not return the key after storing it"
-                );
-                None
-            }
-        }
-    }
-
-    /// The `application` and `purpose` attributes naming this format's key, else
-    /// the format's name.
     fn system_item(&self) -> (&'static str, &'static str) {
         let attribute = |name: &str| {
             self.secret_service_attributes
@@ -370,7 +327,7 @@ impl VaultFormat {
 /// synchronously (the browser's store is async-only, which this crate's
 /// blocking API cannot use).
 #[cfg(not(windows))]
-pub fn system_store_available() -> bool {
+fn system_store_available() -> bool {
     tilo_secrets::available(tilo_secrets::Feature::Blocking)
         && SecretStore::for_app("Tilo").probe_blocking().is_ok()
 }

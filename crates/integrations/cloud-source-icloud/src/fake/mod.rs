@@ -24,8 +24,8 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
+use crate::srp::{ELEMENT_LEN, server::ServerSession};
 use test_http::{Reply, Request, Responder};
-use tilo_crypto::srp_apple::{ELEMENT_LEN, server::ServerSession};
 use url::Url;
 use zeroize::Zeroizing;
 

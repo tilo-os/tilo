@@ -14,13 +14,9 @@
 
 use std::env;
 use std::ffi::CString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use cli_shim::{Sidecar, missing_sidecar_message, sidecar_path_for};
-
-/// System install path for the launcher, overridable by the sidecar's `launcher = ...` field so tests
-/// can point at a target/debug/tilo-launcher without root-installing.
-const DEFAULT_LAUNCHER_PATH: &str = "/usr/libexec/tilo/tilo-launcher";
 
 fn main() -> ! {
     // Diverges: either execs the launcher (never returns) or exits through the error path.
@@ -32,10 +28,12 @@ fn main() -> ! {
         die(&missing_sidecar_message(&exe, &e));
     });
 
+    // The sidecar's `launcher = ...` field points at a target/debug launcher without
+    // root-installing; otherwise it is the one lookup every launcher caller makes.
     let launcher = sidecar
         .launcher
         .clone()
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_LAUNCHER_PATH));
+        .unwrap_or_else(tilo_paths::launcher_binary);
     let mut passthrough: Vec<String> = env::args().skip(1).collect();
 
     // The `--` separator matters: everything after it is opaque user args forwarded verbatim, and
@@ -101,7 +99,7 @@ fn die(msg: &str) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn sidecars_sit_beside_the_shim_and_default_to_the_rpm_launcher() {
@@ -116,10 +114,8 @@ mod tests {
         assert_eq!(s.command, "notes");
         assert!(s.launcher.is_none());
         // A user-installed shim with no override uses the RPM's launcher path.
-        let launcher = s
-            .launcher
-            .unwrap_or_else(|| PathBuf::from(DEFAULT_LAUNCHER_PATH));
-        assert_eq!(launcher, PathBuf::from("/usr/libexec/tilo/tilo-launcher"));
+        let launcher = s.launcher.unwrap_or_else(tilo_paths::launcher_binary);
+        assert_eq!(launcher, tilo_paths::launcher_binary());
 
         let text = format!("{PLAIN}launcher   = \"/tmp/target/debug/tilo-launcher\"\n");
         let s: Sidecar = toml::from_str(&text).expect("decode");

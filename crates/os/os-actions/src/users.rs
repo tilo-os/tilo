@@ -161,7 +161,7 @@ pub fn automatic_login(username: &str) -> Result<bool, String> {
 /// `password` is zeroized in place before returning, whatever the outcome.
 pub fn set_password(username: &str, password: &mut [u8]) -> Result<(), String> {
     validate_username(username)?;
-    let hash = Zeroizing::new(tilo_crypto::hash_account_password(password)?);
+    let hash = Zeroizing::new(crate::hash_account_password(password)?);
     block(call_user(username, "SetPassword", &(hash.as_str(), "")))
 }
 

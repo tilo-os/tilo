@@ -3,13 +3,14 @@ use runtime_fs::selected_file::SelectedFileBackend;
 use runtime_fs::workspace_server::{
     WorkspaceBackend, WorkspaceFileBackend, serve_workspace_connected,
 };
-use runtime_fs::{FsOwner, FsRight, NativeGrantAuthority, OpenMode};
+use runtime_fs::{FsOwner, FsRight, NativeGrantAuthority};
 use std::{os::unix::net::UnixStream, sync::Arc};
+use tilo_fs_client::OpenMode;
 
 fn client(stream: UnixStream) -> runtime_fs::FsClient {
     let connection =
-        runtime_fs::connection::Connection::connect("file-server-client", stream).unwrap();
-    runtime_fs::FsClient::from_object(runtime_fs::connection::Object::root(connection))
+        tilo_fs_client::connection::Connection::connect("file-server-client", stream).unwrap();
+    runtime_fs::FsClient::from_object(tilo_fs_client::connection::Object::root(connection))
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn selected_file_private_wire_revokes_existing_handle_and_has_no_sibling_access() {
@@ -527,8 +528,10 @@ async fn existing_read_write_and_atomic_append_use_live_exact_inode_ownership() 
     )
     .unwrap();
     let connection =
-        runtime_fs::connection::Connection::connect("selected-file-client", client_stream).unwrap();
-    let fs = runtime_fs::FsClient::from_object(runtime_fs::connection::Object::root(connection));
+        tilo_fs_client::connection::Connection::connect("selected-file-client", client_stream)
+            .unwrap();
+    let fs =
+        runtime_fs::FsClient::from_object(tilo_fs_client::connection::Object::root(connection));
     {
         let rw = fs.open("file", OpenMode::ReadWriteExisting).await.unwrap();
         assert_eq!(rw.metadata().await.unwrap().size, bytes.len() as u64);

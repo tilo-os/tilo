@@ -19,7 +19,7 @@ use tilo_fs_client::connection::{Capabilities, ServeObject, serve_connected};
 use tilo_fs_client::wire::{FsReply, FsRequest, NativeEntryStatus};
 use tokio::sync::oneshot;
 
-use crate::{DirEntry, EntryKind, MAX_READ_CHUNK, Metadata, OpenMode};
+use tilo_fs_client::{DirEntry, EntryKind, MAX_READ_CHUNK, Metadata, OpenMode};
 
 pub(crate) const MAX_BACKEND_CALLS: usize = 8;
 
@@ -560,7 +560,7 @@ impl ServeObject for File {
                     };
                     let length = u32::try_from(bytes.len())
                         .map_err(|_| "append exceeds byte bound".to_string())?;
-                    if length > crate::MAX_WRITE_CHUNK {
+                    if length > tilo_fs_client::MAX_WRITE_CHUNK {
                         return Err("append exceeds byte bound".into());
                     }
                     let permit = self.server.admit_call()?;

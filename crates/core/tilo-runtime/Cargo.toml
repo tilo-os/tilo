@@ -125,6 +125,7 @@ fleet-catalogue = { package = "tilo-fleet-catalogue", version = "0.1.0", path = 
 # Existing certified Join encoder; no new wire schema or credential.
 runtime-collab = { package = "tilo-runtime-collab", path = "../runtime-collab", default-features = false }
 runtime-fs = { package = "tilo-runtime-fs", path = "../runtime-fs" }
+tilo-fs-client = { path = "../tilo-fs-client" }
 tilo-identity-client = { path = "../tilo-identity-client" }
 serde.workspace = true
 serde_json.workspace = true
@@ -356,7 +357,6 @@ zip.workspace = true
 clap.workspace = true
 test-http = { package = "tilo-test-http", path = "../../../tools/test-http" }
 tilo-surface-compile = { path = "../tilo-surface-compile" }
-tilo-fs-client = { path = "../tilo-fs-client" }
 tilo-thumbnail = { path = "../../engines/thumbnail" }
 install-plan = { path = "../../os/install-plan" }
 tilo-web-search = { path = "../../integrations/tilo-web-search", features = ["fixture-servers"] }

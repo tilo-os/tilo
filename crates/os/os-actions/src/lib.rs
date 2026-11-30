@@ -37,6 +37,7 @@ pub mod network;
 pub mod network_settings;
 pub mod network_wake;
 pub mod orientation;
+mod password;
 pub mod peripheral_forwarding;
 pub mod power;
 pub mod privacy;
@@ -102,6 +103,7 @@ pub use network::{
 pub use orientation::{
     AccelSample, DeviceOrientation, OrientationTracker, RotationControl, has_accelerometer,
 };
+pub use password::hash_account_password;
 pub use peripheral_forwarding::{
     AUTHORIZATION_TTL, ForwardedGamepadEvent, ForwardedPeripheralBroker,
     ForwardedPeripheralIdentity, GamepadAxis, GamepadButton, PeripheralAuditEvent,

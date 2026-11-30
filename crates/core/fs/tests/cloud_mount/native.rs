@@ -171,7 +171,7 @@ tilo_test_env::scenario! {
             GDrive,
             fake::{FakeDrive, SOURCE_TOKEN},
         };
-        use runtime_fs::cloud::{FileDescription, FileReply, FileRequest};
+        use tilo_fs_client::cloud::{FileDescription, FileReply, FileRequest};
 
         let server = FakeDrive::start();
         let folder = server.put_native(

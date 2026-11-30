@@ -11,11 +11,11 @@
 use runtime_fs::operations::{ConflictPolicy, FsJob, FsOperation, FsUpdate, ItemState};
 use runtime_fs::recovery::{OperationOwner, OperationState};
 use runtime_fs::{
-    DirectoryGrant, EntryName, FsError, FsOwner, FsRight, FsSession, GrantedEntry,
-    NativeGrantAuthority,
+    DirectoryGrant, FsError, FsOwner, FsRight, FsSession, GrantedEntry, NativeGrantAuthority,
 };
 use std::{fs, sync::Arc, time::Instant};
 use tempfile::TempDir;
+use tilo_fs_client::EntryName;
 #[cfg(target_os = "macos")]
 use tilo_test_env::SpawnUnderEnvLock as _;
 

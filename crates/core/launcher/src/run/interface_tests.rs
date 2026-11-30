@@ -2,7 +2,7 @@
 //! refused, with what the system serves and how to remove the app.
 
 use super::*;
-use tilo_app_package::interfaces::ProvidedInterfaces;
+use registry_types::interfaces::ProvidedInterfaces;
 
 #[test]
 fn a_build_speaking_another_interface_version_is_refused() {
@@ -27,7 +27,7 @@ fn a_build_speaking_another_interface_version_is_refused() {
 
     let message = LaunchError::InterfacesUnmet {
         package: "so.tilo.settings".into(),
-        unmet: tilo_app_package::interfaces::describe_unmet(&unmet),
+        unmet: registry_types::interfaces::describe_unmet(&unmet),
     }
     .to_string();
     assert!(message.contains("system@2 (this system provides system@1)"));
@@ -65,7 +65,7 @@ fn an_app_pinned_before_the_served_runtime_range_is_refused() {
     assert_eq!(unmet.len(), 1);
     let message = LaunchError::InterfacesUnmet {
         package: "so.tilo.notes".into(),
-        unmet: tilo_app_package::interfaces::describe_unmet(&unmet),
+        unmet: registry_types::interfaces::describe_unmet(&unmet),
     }
     .to_string();
     let served = if oldest < current {

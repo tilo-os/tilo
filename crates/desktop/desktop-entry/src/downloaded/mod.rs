@@ -1118,7 +1118,7 @@ pub fn is_program(path: &Path) -> bool {
 /// files it needs must not be moved alone.
 pub fn move_into(program: &Path, folder: &Path) -> Result<PathBuf, Failure> {
     std::fs::create_dir_all(folder)?;
-    match host_fs::transfer::transfer(program, folder, true, &mut ()) {
+    match host_fs::transfer::transfer(program, folder, true) {
         // It is already in the folder it belongs in: there is nothing to move.
         Err(Failure::AlreadyHere) => Ok(program.to_path_buf()),
         moved => moved,

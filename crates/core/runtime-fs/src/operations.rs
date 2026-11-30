@@ -4,7 +4,7 @@ use crate::native::{NativeIdentity, io_error, lock};
 use crate::recovery::{
     Fingerprint, OperationId, OperationOwner, RecoveryId, RecoveryKind, Step, ensure_recovery,
 };
-use crate::{DirectoryGrant, EntryName, FsError, FsRight, FsSession, GrantedEntry};
+use crate::{DirectoryGrant, FsError, FsRight, FsSession, GrantedEntry};
 use cap_std::fs::{Dir, File, MetadataExt};
 use std::{
     collections::VecDeque,
@@ -16,6 +16,7 @@ use std::{
     },
     thread::JoinHandle,
 };
+use tilo_fs_client::EntryName;
 
 const JOB_QUEUE_CAPACITY: usize = 32;
 const MAX_ITEMS: usize = 256;

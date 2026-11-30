@@ -372,7 +372,7 @@ async fn turning_prefetch_off_forgets_the_kept_history() {
     );
     kept.unwrap();
     policies
-        .set(runtime_fs::storage::CachePolicy {
+        .set(tilo_fs_client::storage::CachePolicy {
             prefetch: false,
             budget_bytes: None,
         })

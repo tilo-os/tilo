@@ -1738,7 +1738,7 @@ impl PackageCache {
                  Tilo does not provide: {}",
                 release.app,
                 release.version,
-                tilo_app_package::interfaces::describe_unmet(&unmet)
+                registry_types::interfaces::describe_unmet(&unmet)
             ));
         }
         for runtime in app_cli::install::named_runtimes(manifest) {
@@ -2096,8 +2096,8 @@ mod tests {
         // A program the person's shell handed over after their yes still installs: it is not
         // refused at the admission, and the change is its own to make.
         let handed = Caller::local_person(String::from("person"))
-            .from_program("tilo-install")
-            .handed_by_seat(3, "tilo-install");
+            .from_program("app")
+            .handed_by_seat(3, "app");
         let answer = cache
             .invoke(&handed, request())
             .wait_timeout(std::time::Duration::from_secs(10))

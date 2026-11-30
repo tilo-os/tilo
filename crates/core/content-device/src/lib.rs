@@ -18,7 +18,6 @@ mod public;
 #[cfg(not(target_arch = "wasm32"))]
 pub use device::DeviceBackend;
 #[cfg(not(target_arch = "wasm32"))]
-pub use device::SessionBackend;
 #[cfg(not(target_arch = "wasm32"))]
 pub use public::PublicCopy;
 

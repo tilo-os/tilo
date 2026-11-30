@@ -1,12 +1,12 @@
 //! `app-cli` — what software this machine can open but has not installed yet, and how to get it.
 //!
-//! The desktop's applications list is what `tilo-install` already has; this crate is the other half:
+//! The desktop's applications list is what the package installer has; this crate is the other half:
 //! what the configured registries describe, minus what is installed. `main` builds `app`, and the
 //! compositor runs it rather than linking this crate, since listing means HTTP and installing means
 //! HTTP plus verification plus extraction.
 //!
 //! This crate never decides whether bytes are safe to extract: [`install::install`] downloads to a
-//! staging file and hands the path to `tilo-install`, which checks the publisher signature
+//! staging file and hands the path to the installer, which checks the publisher signature
 //! fail-closed first, and never passes `--allow-self-signed`. Only a package file a person installs
 //! by hand may come from an unverified publisher, and only after they said yes.
 
@@ -392,7 +392,7 @@ fn preferred_locale() -> String {
     settings_store::appearance::preferred_language().unwrap_or_else(|| "en".into())
 }
 
-/// The package ids `tilo-install` has already installed here, read
+/// The package ids the installer has already installed here, read
 /// through the launcher's registry reader (same file, same
 /// `TILO_APPS_DATA_DIR` override) so the two can't disagree about what's present.
 pub fn installed_ids() -> Vec<String> {

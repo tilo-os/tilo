@@ -23,9 +23,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use runtime_fs::connection::{Capabilities, Connection, Object, ServeObject, serve_connected};
-use runtime_fs::wire::{FsReply, FsRequest};
-use runtime_fs::{DirEntry, EntryKind, FsClient, Metadata, OpenMode};
+use tilo_fs_client::connection::{Capabilities, Connection, Object, ServeObject, serve_connected};
+use tilo_fs_client::wire::{FsReply, FsRequest};
+use tilo_fs_client::{DirEntry, EntryKind, FsClient, Metadata, OpenMode};
 
 type Store = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 
@@ -85,7 +85,9 @@ impl ServeObject for FakeFile {
                     u32::try_from(bytes.len()).expect("write size fits u32"),
                 ))))
             }
-            FsRequest::Flush => ready(Ok(FsReply::Ack(runtime_fs::wire::NativeEntryStatus::Ok))),
+            FsRequest::Flush => ready(Ok(FsReply::Ack(
+                tilo_fs_client::wire::NativeEntryStatus::Ok,
+            ))),
             FsRequest::HandleMetadata => {
                 let size = self
                     .store
@@ -161,12 +163,14 @@ impl ServeObject for FakeFs {
                 };
                 ready(Ok(FsReply::Metadata(Some(metadata(bytes.len() as u64)))))
             }
-            FsRequest::Mkdir { .. } => {
-                ready(Ok(FsReply::Ack(runtime_fs::wire::NativeEntryStatus::Ok)))
-            }
+            FsRequest::Mkdir { .. } => ready(Ok(FsReply::Ack(
+                tilo_fs_client::wire::NativeEntryStatus::Ok,
+            ))),
             FsRequest::Remove { path } => {
                 self.store.lock().expect("store").remove(&normalise(&path));
-                ready(Ok(FsReply::Ack(runtime_fs::wire::NativeEntryStatus::Ok)))
+                ready(Ok(FsReply::Ack(
+                    tilo_fs_client::wire::NativeEntryStatus::Ok,
+                )))
             }
             _ => ready(Err("unexpected workspace request".into())),
         }

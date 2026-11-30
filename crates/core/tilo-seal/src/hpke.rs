@@ -158,21 +158,6 @@ pub fn open_bytes(
     open(recipient, label, aad, &SealedBox::from_bytes(sealed)?)
 }
 
-/// Seal the same plaintext separately to each recipient (per-device
-/// envelopes). Every box uses a fresh ephemeral key; boxes are returned in
-/// recipient order, paired with the key they are addressed to.
-pub fn seal_for_each<'a>(
-    recipients: impl IntoIterator<Item = &'a PublicKey>,
-    label: Label,
-    aad: &[u8],
-    plaintext: &[u8],
-) -> Result<Vec<(PublicKey, SealedBox)>> {
-    recipients
-        .into_iter()
-        .map(|recipient| seal(recipient, label, aad, plaintext).map(|sealed| (*recipient, sealed)))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,56 +210,6 @@ mod tests {
         }
         {
             assert!(seal(&PublicKey::from_bytes([0; 32]), Label::KeyWrap, b"", b"x").is_err());
-        }
-        {
-            let keys: Vec<SecretKey> = (0..3).map(|_| SecretKey::generate().unwrap()).collect();
-            let publics: Vec<PublicKey> = keys.iter().map(|k| k.public_key().unwrap()).collect();
-            let boxes =
-                seal_for_each(&publics, Label::DeviceFabricSecret, b"ws", b"secret").unwrap();
-            assert_eq!(boxes.len(), 3);
-            for (key, (public, sealed)) in keys.iter().zip(&boxes) {
-                assert_eq!(*public, key.public_key().unwrap());
-                assert_eq!(
-                    open(key, Label::DeviceFabricSecret, b"ws", sealed)
-                        .unwrap()
-                        .as_slice(),
-                    b"secret"
-                );
-            }
-            assert!(open(&keys[0], Label::DeviceFabricSecret, b"ws", &boxes[1].1).is_err());
-        }
-        // Phase `open_matches_rfc9180_test_vector`.
-        // RFC 9180 appendix A.2.1 (base mode, X25519, HKDF-SHA256,
-        // ChaCha20-Poly1305), sequence number 0.
-        {
-            let sk_r =
-                hex::decode("8057991eef8f1f1af18f4a9491d16a1ce333f695d4db8e38da75975c4478e0fb")
-                    .unwrap();
-            let enc =
-                hex::decode("1afa08d3dec047a643885163f1180476fa7ddb54c6a8029ea33f95796bf2ac4a")
-                    .unwrap();
-            let info = hex::decode("4f6465206f6e2061204772656369616e2055726e").unwrap();
-            let aad = hex::decode("436f756e742d30").unwrap();
-            let ct = hex::decode(
-                "1c5250d8034ec2b784ba2cfd69dbdb8af406cfe3ff938e131f0def8c8b60b4db21993c62ce81883d2dd1b51a28",
-            )
-            .unwrap();
-            let pt = suite()
-                .open(
-                    &enc,
-                    &HpkePrivateKey::new(sk_r),
-                    &info,
-                    &aad,
-                    &ct,
-                    None,
-                    None,
-                    None,
-                )
-                .unwrap();
-            assert_eq!(
-                hex::encode(pt),
-                "4265617574792069732074727574682c20747275746820626561757479"
-            );
         }
     }
 }

@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 use tilo_user_identity::{
     DeviceCapabilities, DeviceCert, device_cert_signing_digest, verify_device_cert,
 };
@@ -16,23 +15,6 @@ use crate::{BootId, SealedSiblingHalf, SlotId};
 
 /// Auto-approvals one device may publish: one per device of the person.
 pub const MAX_AUTO_APPROVALS: usize = 64;
-
-/// Why what a device publishes about disk unlock is not acceptable.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-pub enum PublishedError {
-    /// More than its bound.
-    #[error("what a device says of itself exceeds its bound")]
-    TooLarge,
-    /// Written by another device than the one whose entry keeps it.
-    #[error("a value was authored by a different device")]
-    ForeignAuthorship,
-    /// One thing said twice.
-    #[error("a device says one thing twice")]
-    DuplicateItem,
-    /// An enrolment or setting that does not verify.
-    #[error("invalid disk-unlock enrolment or setting")]
-    InvalidUnlockEnrolment,
-}
 
 /// Enrolments one device may publish (one per LUKS slot it unlocks this way).
 pub const MAX_UNLOCK_ENROLMENTS: usize = 8;
@@ -68,14 +50,14 @@ impl UnlockEnrolment {
     ///
     /// # Errors
     ///
-    /// [`PublishedError::InvalidUnlockEnrolment`] otherwise.
-    pub fn validate(&self, owner: &[u8; 32]) -> Result<(), PublishedError> {
+    /// A message saying which part is invalid, otherwise.
+    pub fn validate(&self, owner: &[u8; 32]) -> Result<(), &'static str> {
         if &self.kept_by != owner
             || verify_device_cert(&self.cert).is_err()
             || self.cert.capabilities != DeviceCapabilities::nothing()
             || self.sealed_half.sealed.len() > 256
         {
-            return Err(PublishedError::InvalidUnlockEnrolment);
+            return Err("invalid disk-unlock enrolment or setting");
         }
         Ok(())
     }
@@ -172,8 +154,8 @@ impl AutoApproval {
     ///
     /// # Errors
     ///
-    /// [`PublishedError::InvalidUnlockEnrolment`] otherwise.
-    pub fn validate(&self) -> Result<(), PublishedError> {
+    /// A message saying which part is invalid, otherwise.
+    pub fn validate(&self) -> Result<(), &'static str> {
         let valid = self.accepted_boot_chains.len() <= MAX_ACCEPTED_BOOT_CHAINS
             && <[u8; 64]>::try_from(self.signature.as_slice())
                 .ok()
@@ -186,7 +168,7 @@ impl AutoApproval {
         if valid {
             Ok(())
         } else {
-            Err(PublishedError::InvalidUnlockEnrolment)
+            Err("invalid disk-unlock enrolment or setting")
         }
     }
 }
@@ -235,10 +217,10 @@ impl UnlockDecisionEntry {
     ///
     /// # Errors
     ///
-    /// [`PublishedError::ForeignAuthorship`] otherwise.
-    pub fn validate(&self, owner: &[u8; 32]) -> Result<(), PublishedError> {
+    /// A message saying who authored it, otherwise.
+    pub fn validate(&self, owner: &[u8; 32]) -> Result<(), &'static str> {
         if owner != &self.decided_by || self.valid_until_ns <= self.decided_at_ns {
-            return Err(PublishedError::ForeignAuthorship);
+            return Err("a value was authored by a different device");
         }
         Ok(())
     }
@@ -277,32 +259,32 @@ impl UnlockFabricState {
     /// # Errors
     ///
     /// The first way it is not.
-    pub fn validate(&self, owner: &[u8; 32]) -> Result<(), PublishedError> {
+    pub fn validate(&self, owner: &[u8; 32]) -> Result<(), &'static str> {
         if self.enrolments.len() > MAX_UNLOCK_ENROLMENTS
             || self.auto_approvals.len() > MAX_AUTO_APPROVALS
             || self.decisions.len() > MAX_UNLOCK_DECISIONS
         {
-            return Err(PublishedError::TooLarge);
+            return Err("what a device says of itself exceeds its bound");
         }
         let mut slots = BTreeSet::new();
         for enrolment in &self.enrolments {
             enrolment.validate(owner)?;
             if !slots.insert(enrolment.slot) {
-                return Err(PublishedError::DuplicateItem);
+                return Err("a device says one thing twice");
             }
         }
         let mut devices = BTreeSet::new();
         for approval in &self.auto_approvals {
             approval.validate()?;
             if !devices.insert(approval.device_public_key) {
-                return Err(PublishedError::DuplicateItem);
+                return Err("a device says one thing twice");
             }
         }
         let mut answered = BTreeSet::new();
         for decision in &self.decisions {
             decision.validate(owner)?;
             if !answered.insert(decision.key()) {
-                return Err(PublishedError::DuplicateItem);
+                return Err("a device says one thing twice");
             }
         }
         Ok(())

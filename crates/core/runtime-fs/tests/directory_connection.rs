@@ -1,14 +1,16 @@
 #![cfg(unix)]
 use runtime_fs::{
-    EntryName, FsOwner, FsRight, NativeGrantAuthority, OpenMode,
-    directory::DirectoryWorkspaceBackend,
-    directory_connection::{DirectoryConnection, ROOT_DIRECTORY},
+    FsOwner, FsRight, NativeGrantAuthority, directory::DirectoryWorkspaceBackend,
     workspace_server::serve_workspace_connected,
 };
 use std::{
     fs::File,
     os::unix::{fs::MetadataExt, net::UnixStream},
     sync::Arc,
+};
+use tilo_fs_client::{
+    EntryName, OpenMode,
+    directory_connection::{DirectoryConnection, ROOT_DIRECTORY},
 };
 tilo_test_env::scenario! {
     fn connected_directories;

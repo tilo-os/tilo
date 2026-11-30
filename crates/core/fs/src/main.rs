@@ -329,8 +329,8 @@ async fn run_command(cli: Cli) -> Result<()> {
             control_socket,
             file_socket,
         } => {
-            let control_socket = control_socket.or_else(runtime_fs::cloud::default_socket);
-            let file_socket = file_socket.or_else(runtime_fs::cloud::default_files_socket);
+            let control_socket = control_socket.or_else(tilo_fs_client::cloud::default_socket);
+            let file_socket = file_socket.or_else(tilo_fs_client::cloud::default_files_socket);
             let executable = match fs_binary {
                 Some(path) => path,
                 None => std::env::current_exe()?,
@@ -396,11 +396,14 @@ async fn run_command(cli: Cli) -> Result<()> {
             };
             let changed = tokio::task::spawn_blocking(move || -> Result<u32> {
                 let mut stream = stream;
-                runtime_fs::blobs::write_handoff(
+                tilo_fs_client::blobs::write_handoff(
                     &mut stream,
-                    &runtime_fs::blobs::BlobActor::Session,
+                    &tilo_fs_client::blobs::BlobActor::Session,
                 )?;
-                Ok(runtime_fs::blobs::BlobClient::from_session_stream(stream)?.refresh_public()?)
+                Ok(
+                    tilo_fs_client::blobs::BlobClient::from_session_stream(stream)?
+                        .refresh_public()?,
+                )
             })
             .await??;
             println!("{changed} public copies changed");

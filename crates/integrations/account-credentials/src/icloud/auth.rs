@@ -8,7 +8,7 @@
 //!
 //! 1. [`Authenticator::sign_in`] runs the SRP-6a exchange against
 //!    `idmsa.apple.com` (`/authorize/signin`, `/federate`, `/signin/init`,
-//!    `/signin/complete`) through [`tilo_crypto::srp_apple`]. The password
+//!    `/signin/complete`) through [`cloud_source_icloud::srp`]. The password
 //!    never leaves the device. A still valid trust token from an earlier
 //!    sign-in skips 2FA.
 //! 2. When Apple wants a second factor (HTTP 409) the result is
@@ -48,7 +48,7 @@ use zeroize::Zeroizing;
 
 use cloud_source_icloud::auth::{AccountInfo, AuthError, Endpoints, StoredSession};
 use cloud_source_icloud::http::{self, Cookies, ICLOUD_ORIGIN, secret};
-use tilo_crypto::srp_apple;
+use cloud_source_icloud::srp as srp_apple;
 
 /// A trusted phone number that can receive a code.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -300,7 +300,7 @@ pub(crate) fn set_session_workspaces(workspaces: Vec<String>) {
 
 /// Content of the several workspaces a session's process draws: a read asks each scope in
 /// turn, and an address one served is read through that scope from then on.
-pub struct SessionBackend {
+struct SessionBackend {
     scopes: Vec<DeviceBackend>,
     cache: Arc<Mutex<Cache>>,
     held: Mutex<BTreeMap<String, usize>>,

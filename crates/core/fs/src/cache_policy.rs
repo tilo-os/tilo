@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
-use runtime_fs::storage::{CachePolicy, MIN_CACHE_BUDGET_BYTES};
 use serde::{Deserialize, Serialize};
+use tilo_fs_client::storage::{CachePolicy, MIN_CACHE_BUDGET_BYTES};
 
 use crate::smart::Heuristics;
 use crate::store::area::FileArea;

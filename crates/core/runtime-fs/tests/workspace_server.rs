@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use runtime_fs::workspace_server::{WorkspaceBackend, serve_workspace};
-use runtime_fs::{DirEntry, EntryKind, Metadata, OpenMode};
+use tilo_fs_client::{DirEntry, EntryKind, Metadata, OpenMode};
 
 struct Files(BTreeMap<&'static str, &'static [u8]>);
 

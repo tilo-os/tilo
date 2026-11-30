@@ -1,4 +1,4 @@
-use runtime_fs::blobs::{BlobActor, BlobClient, MAX_READ_CHUNK, write_handoff};
+use tilo_fs_client::blobs::{BlobActor, BlobClient, MAX_READ_CHUNK, write_handoff};
 use tilo_test_env::SpawnUnderEnvLock as _;
 
 use super::*;
@@ -364,7 +364,7 @@ fn content_put_through_one_workspaces_scope_is_unavailable_through_another_works
         serve_socket(&socket, media).unwrap()
     };
     let session = BlobClient::connect_session(&socket).unwrap();
-    let content = pattern(runtime_fs::blobs::MAX_PUT_CHUNK + 4321);
+    let content = pattern(tilo_fs_client::blobs::MAX_PUT_CHUNK + 4321);
     let mut upload = session
         .scope("workspace-a", "tilo.content")
         .unwrap()
@@ -714,7 +714,7 @@ fn device_backend_rejects_oversize_without_buffering() {
     ));
     let limit = usize::try_from(MAX_BLOB_BYTES).unwrap();
     assert!(
-        reader.pulled <= limit + runtime_fs::blobs::MAX_PUT_CHUNK,
+        reader.pulled <= limit + tilo_fs_client::blobs::MAX_PUT_CHUNK,
         "pulled {} bytes for a {limit}-byte limit",
         reader.pulled
     );

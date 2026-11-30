@@ -1,8 +1,8 @@
 use super::*;
 use runtime_fs::workspace_server::{WorkspaceBackend, WorkspaceServer, serve_workspace};
-use runtime_fs::{DirEntry, EntryKind, Metadata};
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
+use tilo_fs_client::{DirEntry, EntryKind, Metadata};
 
 struct Workspace;
 

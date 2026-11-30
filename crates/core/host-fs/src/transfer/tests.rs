@@ -127,7 +127,7 @@ fn clipboard_recursive_copy_refuses_replaced_destination_descendant() {
             })),
             ..Default::default()
         };
-        let result = transfer(&source, &destination, false, &mut observer);
+        let result = transfer_observed(&source, &destination, false, &mut observer);
         drop(observer);
         assert!(
             replaced,
@@ -184,7 +184,7 @@ fn clipboard_cut_lost_restoration_authority_retains_complete_recovery() {
             })),
             ..Default::default()
         };
-        let error = transfer(&source, &destination, true, &mut observer)
+        let error = transfer_observed(&source, &destination, true, &mut observer)
             .unwrap_err()
             .to_string();
         assert!(
@@ -233,7 +233,7 @@ fn clipboard_worker_unwind_after_cut_deletion_retains_complete_recovery() {
     };
     assert!(
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            transfer(&source, &destination, true, &mut observer)
+            transfer_observed(&source, &destination, true, &mut observer)
         }))
         .is_err()
     );
@@ -262,7 +262,7 @@ fn clipboard_cancel_before_deletion_restores_exact_source_identity() {
         before_source_remove: Some(Box::new(|_| Err(std::io::Error::other("cancelled")))),
         ..Default::default()
     };
-    let error = transfer(&source, &destination, true, &mut observer)
+    let error = transfer_observed(&source, &destination, true, &mut observer)
         .unwrap_err()
         .to_string();
     assert!(error.contains("cancelled"));
@@ -297,7 +297,7 @@ fn clipboard_receipt_refusal_keeps_cut_source_and_cleans_staging() {
         })),
         ..Default::default()
     };
-    let error = transfer(&source, &destination, true, &mut observer)
+    let error = transfer_observed(&source, &destination, true, &mut observer)
         .unwrap_err()
         .to_string();
     assert!(error.contains("receipt unavailable"));
@@ -321,7 +321,7 @@ fn clipboard_quarantine_refusal_restores_original_without_publication() {
         })),
         ..Default::default()
     };
-    let error = transfer(&source, &destination, true, &mut observer)
+    let error = transfer_observed(&source, &destination, true, &mut observer)
         .unwrap_err()
         .to_string();
     assert!(error.contains("source grant revoked"));
@@ -353,7 +353,7 @@ fn clipboard_source_replacement_is_restored_without_deleting_either_file() {
         })),
         ..Default::default()
     };
-    let error = transfer(&source, &destination, true, &mut observer)
+    let error = transfer_observed(&source, &destination, true, &mut observer)
         .unwrap_err()
         .to_string();
     assert!(error.contains("identity changed"));
@@ -412,11 +412,11 @@ fn copies_and_moves_never_overwrite_or_leave_staging() {
         let destdir = d.path().join("dest");
         fs::create_dir(&destdir).unwrap();
 
-        let copied = transfer(&src, &destdir, false, &mut ()).unwrap();
+        let copied = transfer_observed(&src, &destdir, false, &mut ()).unwrap();
         assert!(copied.join("inner.txt").exists());
         assert_eq!(fs::read(copied.join("inner.txt")).unwrap(), b"hello");
         assert!(src.join("inner.txt").exists());
-        let copied2 = transfer(&src, &destdir, false, &mut ()).unwrap();
+        let copied2 = transfer_observed(&src, &destdir, false, &mut ()).unwrap();
         assert_eq!(copied2.file_name().unwrap().to_string_lossy(), "dir 2");
         assert_no_transfer_staging(&destdir);
     }
@@ -427,7 +427,7 @@ fn copies_and_moves_never_overwrite_or_leave_staging() {
         fs::write(&f, b"x").unwrap();
         let destdir = d.path().join("dest");
         fs::create_dir(&destdir).unwrap();
-        let moved = transfer(&f, &destdir, true, &mut ()).unwrap();
+        let moved = transfer_observed(&f, &destdir, true, &mut ()).unwrap();
         assert!(moved.exists());
         assert!(!f.exists());
         assert_eq!(moved.parent().unwrap(), destdir);
@@ -452,13 +452,13 @@ fn copies_and_moves_never_overwrite_or_leave_staging() {
             .unwrap();
         }
         assert!(matches!(
-            transfer(&source, &destination, false, &mut ()),
+            transfer_observed(&source, &destination, false, &mut ()),
             Err(Failure::NamesExhausted { .. })
         ));
         assert_eq!(fs::read(&source).unwrap(), b"selected bytes");
         assert_eq!(fs::read(&occupied).unwrap(), b"existing bytes");
         assert!(matches!(
-            transfer(&source, &destination, true, &mut ()),
+            transfer_observed(&source, &destination, true, &mut ()),
             Err(Failure::NamesExhausted { .. })
         ));
         assert_eq!(fs::read(&source).unwrap(), b"selected bytes");
@@ -477,7 +477,7 @@ fn copies_and_moves_never_overwrite_or_leave_staging() {
 
         for remove_source in [false, true] {
             assert!(matches!(
-                transfer(&source, &nested_destination, remove_source, &mut ()),
+                transfer_observed(&source, &nested_destination, remove_source, &mut ()),
                 Err(Failure::IntoItself)
             ));
         }
@@ -494,7 +494,7 @@ fn copies_and_moves_never_overwrite_or_leave_staging() {
         let source = root.join("here.txt");
         fs::write(&source, b"x").unwrap();
         assert!(matches!(
-            transfer(&source, root, true, &mut ()),
+            transfer_observed(&source, root, true, &mut ()),
             Err(Failure::AlreadyHere)
         ));
         assert!(source.exists());
@@ -529,7 +529,7 @@ fn copies_and_moves_publish_atomically_under_races() {
                 ..Default::default()
             };
             let transferred =
-                transfer(&source, &destination, remove_source, &mut observer).unwrap();
+                transfer_observed(&source, &destination, remove_source, &mut observer).unwrap();
             drop(observer);
 
             assert!(raced, "the test forced the post-selection collision");
@@ -562,7 +562,7 @@ fn copies_and_moves_publish_atomically_under_races() {
             })),
             ..Default::default()
         };
-        let moved = transfer(&source, &destination, true, &mut observer).unwrap();
+        let moved = transfer_observed(&source, &destination, true, &mut observer).unwrap();
         drop(observer);
 
         assert_eq!(moved, destination.join("report 2.txt"));
@@ -600,7 +600,7 @@ fn copies_and_moves_publish_atomically_under_races() {
             })),
             ..Default::default()
         };
-        let copied = transfer(&source, &destination, false, &mut observer).unwrap();
+        let copied = transfer_observed(&source, &destination, false, &mut observer).unwrap();
         drop(observer);
 
         assert_eq!(copied, destination.join("project 2"));
@@ -646,7 +646,7 @@ fn copies_and_moves_publish_atomically_under_races() {
             })),
             ..Default::default()
         };
-        let result = transfer(&source, &destination, false, &mut observer);
+        let result = transfer_observed(&source, &destination, false, &mut observer);
 
         assert!(result.is_err());
         assert!(source.join("first.txt").exists());
@@ -675,7 +675,7 @@ fn copies_and_moves_publish_atomically_under_races() {
             })),
             ..Default::default()
         };
-        let result = transfer(&source, &destination, true, &mut observer);
+        let result = transfer_observed(&source, &destination, true, &mut observer);
 
         assert!(result.is_err());
         assert_eq!(fs::read(source.join("first.txt")).unwrap(), b"first bytes");
@@ -687,7 +687,7 @@ fn copies_and_moves_publish_atomically_under_races() {
         assert_no_transfer_staging(&destination);
         assert_no_source_quarantine(directory.path());
 
-        let retried = transfer(&source, &destination, true, &mut ()).unwrap();
+        let retried = transfer_observed(&source, &destination, true, &mut ()).unwrap();
         assert_eq!(retried, destination.join("project"));
         assert_eq!(fs::read(retried.join("first.txt")).unwrap(), b"first bytes");
         assert_eq!(
@@ -732,7 +732,7 @@ fn symlinks_and_metadata_failures_are_handled_without_following_links() {
             })),
             ..Default::default()
         };
-        let result = transfer(&source, &destination, false, &mut observer);
+        let result = transfer_observed(&source, &destination, false, &mut observer);
 
         assert!(result.is_err());
         assert_eq!(fs::read(&outside).unwrap(), b"outside secret");
@@ -770,7 +770,7 @@ fn symlinks_and_metadata_failures_are_handled_without_following_links() {
             })),
             ..Default::default()
         };
-        let result = transfer(&source, &destination, false, &mut observer);
+        let result = transfer_observed(&source, &destination, false, &mut observer);
 
         assert!(result.is_err());
         assert_eq!(
@@ -795,7 +795,7 @@ fn symlinks_and_metadata_failures_are_handled_without_following_links() {
         symlink("/etc/passwd", source.join("outside-link")).unwrap();
         symlink("missing-target", source.join("dangling-link")).unwrap();
 
-        let copied = transfer(&source, &destination, false, &mut ()).unwrap();
+        let copied = transfer_observed(&source, &destination, false, &mut ()).unwrap();
         let outside = copied.join("outside-link");
         let dangling = copied.join("dangling-link");
         assert!(
@@ -828,7 +828,7 @@ fn symlinks_and_metadata_failures_are_handled_without_following_links() {
         fs::write(&source, b"selected bytes").unwrap();
         symlink("destination", &destination).unwrap();
         for remove_source in [false, true] {
-            match transfer(&source, &destination, remove_source, &mut ()) {
+            match transfer_observed(&source, &destination, remove_source, &mut ()) {
                 Err(Failure::Inspect { error, .. }) => {
                     assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
                 }
@@ -864,7 +864,8 @@ fn symlinks_and_metadata_failures_are_handled_without_following_links() {
                     (occupied.clone(), destination.join("report 2.txt"))
                 };
                 symlink(&outside, &link).unwrap();
-                let result = transfer(&source, &destination, move_source, &mut ()).unwrap();
+                let result =
+                    transfer_observed(&source, &destination, move_source, &mut ()).unwrap();
                 assert_eq!(result, expected);
                 assert_eq!(fs::read(&result).unwrap(), b"selected bytes");
                 assert_eq!(fs::read_link(&link).unwrap(), outside);
@@ -882,140 +883,4 @@ fn symlinks_and_metadata_failures_are_handled_without_following_links() {
             }
         }
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn received_bytes_take_the_first_free_name_and_leave_no_staging() {
-    let d = tmp();
-    let destination = d.path().join("dest");
-    fs::create_dir(&destination).unwrap();
-    fs::write(destination.join("report.txt"), b"existing").unwrap();
-    let receiving = std::fs::File::open(&destination).unwrap();
-
-    let first = receive_bytes(
-        &receiving,
-        &destination,
-        "report.txt".as_ref(),
-        b"one",
-        &mut (),
-    )
-    .unwrap();
-    let second = receive_bytes(
-        &receiving,
-        &destination,
-        "report.txt".as_ref(),
-        b"two",
-        &mut (),
-    )
-    .unwrap();
-    assert_eq!(first, "report 2.txt");
-    assert_eq!(second, "report 3.txt");
-    assert_eq!(
-        fs::read(destination.join("report.txt")).unwrap(),
-        b"existing"
-    );
-    assert_eq!(fs::read(destination.join(first)).unwrap(), b"one");
-    assert_eq!(fs::read(destination.join(second)).unwrap(), b"two");
-    assert_no_transfer_staging(&destination);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_receive_that_cannot_publish_leaves_nothing_under_a_real_name() {
-    let d = tmp();
-    let destination = d.path().join("dest");
-    fs::create_dir(&destination).unwrap();
-    let source = d.path().join("report.txt");
-    fs::write(&source, b"received bytes").unwrap();
-    let receiving = std::fs::File::open(&destination).unwrap();
-
-    let mut refusing = TestTransferObserver {
-        before_publish: Some(Box::new(|_| {
-            Err(std::io::Error::other("the receive stopped before its name"))
-        })),
-        ..TestTransferObserver::default()
-    };
-    assert!(
-        receive_file(
-            &receiving,
-            &destination,
-            "report.txt".as_ref(),
-            &source,
-            &mut refusing
-        )
-        .is_err()
-    );
-    assert!(
-        fs::read_dir(&destination).unwrap().next().is_none(),
-        "a partly received item never appears under a real name"
-    );
-    assert_no_transfer_staging(&destination);
-
-    assert!(
-        receive_bytes(
-            &receiving,
-            &destination,
-            "report.txt".as_ref(),
-            b"received bytes",
-            &mut refusing
-        )
-        .is_err()
-    );
-    assert!(fs::read_dir(&destination).unwrap().next().is_none());
-    assert_no_transfer_staging(&destination);
-    assert_eq!(fs::read(&source).unwrap(), b"received bytes");
-}
-
-#[cfg(unix)]
-#[test]
-fn a_received_folder_publishes_its_whole_staged_tree() {
-    let d = tmp();
-    let destination = d.path().join("dest");
-    fs::create_dir(&destination).unwrap();
-    let receiving = std::fs::File::open(&destination).unwrap();
-
-    let mut staging = Staging::in_folder(&receiving, &destination).unwrap();
-    staging
-        .create_directory(Path::new("nested"))
-        .expect("the staged tree takes folders");
-    staging
-        .create_file(Path::new("nested/report.txt"))
-        .and_then(|mut file| std::io::Write::write_all(&mut file, b"received"))
-        .unwrap();
-    staging.sync().unwrap();
-    let receiving_folder = receiving.try_clone().unwrap();
-    let published = staging.publish_tree("folder".as_ref(), &mut ()).unwrap();
-    assert_eq!(published, "folder");
-    assert_eq!(
-        fs::read(destination.join(published).join("nested/report.txt")).unwrap(),
-        b"received"
-    );
-    assert_no_transfer_staging(&destination);
-
-    let mut again = Staging::in_folder(&receiving_folder, &destination).unwrap();
-    again.create_directory(Path::new("")).unwrap();
-    again.sync().unwrap();
-    assert_eq!(
-        again.publish_tree("folder".as_ref(), &mut ()).unwrap(),
-        "folder 2"
-    );
-    assert_no_transfer_staging(&destination);
-    receiving_folder.sync_all().unwrap();
-}
-
-#[test]
-fn bytes_received_through_a_path_number_like_a_copy() {
-    let d = tmp();
-    let destination = d.path().join("dest");
-    fs::create_dir(&destination).unwrap();
-    fs::write(destination.join("shot.png"), b"existing").unwrap();
-
-    let first = transfer_bytes(b"one", &destination, "shot.png".as_ref(), &mut ()).unwrap();
-    let second = transfer_bytes(b"two", &destination, "shot.png".as_ref(), &mut ()).unwrap();
-    assert_eq!(first.file_name().unwrap(), "shot 2.png");
-    assert_eq!(second.file_name().unwrap(), "shot 3.png");
-    assert_eq!(fs::read(destination.join("shot.png")).unwrap(), b"existing");
-    assert_eq!(fs::read(&first).unwrap(), b"one");
-    assert_no_transfer_staging(&destination);
 }

@@ -265,7 +265,7 @@ impl SrpClient {
     }
 }
 
-#[cfg(feature = "srp-test-server")]
+#[cfg(feature = "fake-server")]
 pub mod server {
     use super::{
         ELEMENT_LEN, Element, Proofs, SHORT_EXPONENT_BITS, SrpError, U256, U2048, Zeroizing,
@@ -418,7 +418,7 @@ mod tests {
     ];
 
     /// Known answers recorded from the `num-bigint` implementation this
-    /// module replaced (cloud-source-icloud's `auth::srp`): `a = [0x11; 32]`,
+    /// module replaced (cloud-source-icloud's original `auth::srp`): `a = [0x11; 32]`,
     /// password `correct horse`, salt `[0x22; 16]`, 1000 iterations, and the
     /// `B` a server with `b = [0x33; 32]` sends for that password. Apple
     /// checks `M1` byte for byte, so these must never change.
@@ -439,7 +439,7 @@ mod tests {
 
     /// The test server sends the recorded `B` for the recorded `b`, and
     /// expects the recorded proofs.
-    #[cfg(feature = "srp-test-server")]
+    #[cfg(feature = "fake-server")]
     #[test]
     fn the_test_server_reproduces_the_known_answers() {
         for answer in KNOWN_ANSWERS {
@@ -454,7 +454,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "srp-test-server")]
+    #[cfg(feature = "fake-server")]
     #[test]
     fn client_and_server_agree_on_the_proof() {
         let salt = b"0123456789abcdef";
@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(proofs, expected);
     }
 
-    #[cfg(feature = "srp-test-server")]
+    #[cfg(feature = "fake-server")]
     #[test]
     fn a_wrong_password_yields_a_different_proof() {
         let salt = b"salt";

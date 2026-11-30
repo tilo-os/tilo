@@ -192,7 +192,7 @@ fn into_workspace(source: &Path, root: &Path) -> Result<PathBuf, Refusal> {
         folder: folder.clone(),
         error: error.to_string(),
     })?;
-    host_fs::transfer::transfer(source, &folder, false, &mut ()).map_err(|failure| match failure {
+    host_fs::transfer::transfer(source, &folder, false).map_err(|failure| match failure {
         Failure::NoSourceName => Refusal::NoFileName {
             path: source.to_path_buf(),
         },

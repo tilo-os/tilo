@@ -1,23 +1,7 @@
 //! Narrow cryptographic operations needed by privileged OS tooling.
 
-use sha_crypt::{PasswordHasher, ShaCrypt};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
-
-#[cfg(feature = "pcr-prediction")]
-mod pcr_prediction;
-#[cfg(feature = "pcr-prediction")]
-pub use pcr_prediction::verify_pcr_prediction;
-#[cfg(feature = "release-bundle")]
-mod release_bundle;
-#[cfg(feature = "release-bundle")]
-pub use release_bundle::{ReleaseTrust, VerifiedRelease, verify_release_bundle};
-#[cfg(feature = "srp")]
-pub mod srp_apple;
-#[cfg(feature = "tls-fixture")]
-mod tls_fixture;
-#[cfg(feature = "tls-fixture")]
-pub use tls_fixture::{TlsFixture, generate_tls_fixture};
 
 /// Display metadata extracted from a bounded X.509 certificate.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,38 +79,16 @@ fn sign_rsa_pkcs1_ring(
     Ok(signature)
 }
 
-/// Create a salted SHA-512-crypt record accepted by Linux account tooling.
-///
-/// The caller's buffer is scrubbed on every return path.
-pub fn hash_account_password(password: &mut [u8]) -> Result<String, String> {
-    if password.len() < 10 || password.len() > 1024 || password.contains(&b'\n') {
-        password.zeroize();
-        return Err("password must contain 10–1024 bytes and no newline".into());
-    }
-
-    // `PasswordHasher::hash_password` generates 16 random bytes, which this
-    // crate serializes as a 22-character salt. Linux crypt(5) limits SHA-crypt
-    // salts to 16 characters. Twelve random bytes encode to exactly that limit
-    // while retaining 96 bits of entropy.
-    let mut salt = [0_u8; 12];
-    if let Err(error) = getrandom::fill(&mut salt) {
-        salt.zeroize();
-        password.zeroize();
-        return Err(format!("cannot generate account password salt: {error}"));
-    }
-    let result = ShaCrypt::default()
-        .hash_password_with_salt(password, &salt)
-        .map(|hash| hash.to_string())
-        .map_err(|error| format!("cannot hash account password: {error}"));
-    salt.zeroize();
-    password.zeroize();
-    result
-}
-
 /// Decode exactly one PEM or DER certificate, returning its DER bytes and the
 /// parsed structure. PEM input must hold a single `CERTIFICATE` block followed
 /// by nothing but whitespace.
-fn decode_single_certificate(bytes: &[u8]) -> Result<(Vec<u8>, x509_cert::Certificate), String> {
+///
+/// # Errors
+///
+/// A message when the input holds no single certificate.
+pub fn decode_single_certificate(
+    bytes: &[u8],
+) -> Result<(Vec<u8>, x509_cert::Certificate), String> {
     use der::Decode;
 
     let der = if bytes.starts_with(b"-----BEGIN") {
@@ -1550,88 +1512,10 @@ pub fn efi_signature_count(image: &[u8]) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sha_crypt::{PasswordHashRef, PasswordVerifier};
-
-    #[test]
-    fn account_hash_is_compatible_and_scrubs_input() {
-        let original = b"correct horse battery staple";
-        let mut password = original.to_vec();
-        let hash = hash_account_password(&mut password).expect("hash password");
-
-        assert!(hash.starts_with("$6$"));
-        assert!(password.iter().all(|byte| *byte == 0));
-        let fields: Vec<_> = hash.split('$').collect();
-        assert_eq!(fields.len(), 5);
-        assert_eq!(fields[2], "rounds=5000");
-        assert_eq!(fields[3].len(), 16);
-        assert_eq!(fields[4].len(), 86);
-        let parsed = PasswordHashRef::new(&hash).expect("parse generated hash");
-        ShaCrypt::default()
-            .verify_password(original, parsed)
-            .expect("verify generated hash");
-    }
-
-    #[test]
-    fn invalid_input_is_also_scrubbed() {
-        let mut password = b"short".to_vec();
-        assert!(hash_account_password(&mut password).is_err());
-        assert!(password.iter().all(|byte| *byte == 0));
-    }
 
     #[test]
     fn rejects_non_certificates() {
         assert!(inspect_certificate(b"not a certificate").is_err());
-    }
-
-    #[cfg(feature = "tls-fixture")]
-    #[test]
-    fn certificate_inspection_reports_subject_expiry_and_bounds_pem_input() {
-        use base64::{Engine as _, engine::general_purpose::STANDARD};
-
-        let fixture = generate_tls_fixture("127.0.0.1".parse().unwrap(), &[]).expect("TLS fixture");
-        let pem = fixture.ca_certificate_pem.as_str();
-        let info = inspect_certificate(pem.as_bytes()).expect("inspect CA certificate");
-        assert_eq!(info.subject, "CN=Tilo Disposable Registry CA");
-        let (month, rest) = info.expires.split_once(' ').expect("month");
-        assert_eq!(month.len(), 3, "{}", info.expires);
-        assert!(rest.ends_with(" +00:00"), "{}", info.expires);
-        assert_eq!(info.sha256_fingerprint.len(), 32 * 3 - 1);
-
-        let der = certificate_der(pem.as_bytes()).expect("certificate DER");
-        let digest = certificate_sha256(pem.as_bytes()).expect("PEM digest");
-        assert_eq!(certificate_sha256(&der), Ok(digest.clone()));
-        assert_eq!(
-            info.sha256_fingerprint.replace(':', "").to_lowercase(),
-            digest
-        );
-
-        let body = STANDARD.encode(&der);
-        let rewrapped = format!(
-            "-----BEGIN CERTIFICATE-----\r\n{}\r\n-----END CERTIFICATE-----\r\n\r\n  \n",
-            body.as_bytes()
-                .chunks(76)
-                .map(|line| std::str::from_utf8(line).unwrap())
-                .collect::<Vec<_>>()
-                .join("\r\n")
-        );
-        assert_eq!(
-            certificate_sha256(rewrapped.as_bytes()),
-            Ok(digest),
-            "line width and trailing whitespace are not part of the certificate"
-        );
-
-        let bundle = format!("{pem}{pem}");
-        assert!(inspect_certificate(bundle.as_bytes()).is_err());
-        assert!(certificate_sha256(format!("{pem}trailing").as_bytes()).is_err());
-        let relabeled = pem.replace("CERTIFICATE", "PUBLIC KEY");
-        assert!(certificate_sha256(relabeled.as_bytes()).is_err());
-        let mut trailing_der = der.clone();
-        trailing_der.push(0);
-        assert_eq!(
-            certificate_sha256(&trailing_der),
-            Err("certificate contains trailing DER data".into())
-        );
-        assert!(certificate_sha256(&der[..der.len() - 1]).is_err());
     }
 
     #[test]

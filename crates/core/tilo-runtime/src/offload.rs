@@ -43,7 +43,7 @@ use tilo_workspace_service::work::Job;
 // route keeps outputs in, in the same scope the apps' own content is
 // addressed in, and hands it to [`turn_offload`] beside the devices it asks.
 pub use media::{MediaFuture, WorkspaceMedia};
-pub use runtime_fs::blobs::BlobScope;
+pub use tilo_fs_client::blobs::BlobScope;
 
 mod media;
 

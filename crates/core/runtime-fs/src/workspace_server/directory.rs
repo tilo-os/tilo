@@ -1,12 +1,12 @@
 //! Raw-name directory capabilities on the connected service.
 use super::{Arc, File, FileSource, Server, checked};
-use crate::EntryName;
 use crate::directory_backend::{
     JobUpdate, WorkspaceDirectoryBackend, WorkspaceJobBackend, WorkspaceMetadataBackend,
 };
 use std::future::Future;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::pin::Pin;
+use tilo_fs_client::EntryName;
 use tilo_fs_client::connection::{Capabilities, ServeObject};
 use tilo_fs_client::wire::{FsReply, FsRequest, OpenedFile};
 
@@ -156,7 +156,7 @@ impl ServeObject for Directory {
                             let pin = backend.pin_metadata(&selected, expected)?;
                             let stat = pin.metadata()?;
                             if stat.identity != expected
-                                || stat.metadata.kind != crate::EntryKind::File
+                                || stat.metadata.kind != tilo_fs_client::EntryKind::File
                             {
                                 return Err("metadata pin identity/type differs".into());
                             }

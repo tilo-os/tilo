@@ -27,10 +27,10 @@ use cloud_source::{
     Change, ChangeFeed, CloudSource, Cursor, Error, Item, ItemId, ItemKind, Notify, Revision,
     UploadTarget,
 };
-use runtime_fs::cloud::{
+use serde::{Deserialize, Serialize};
+use tilo_fs_client::cloud::{
     CloudCapabilities, FileDescription, FileReply, FileRequest, FileRevision, MountHealth,
 };
-use serde::{Deserialize, Serialize};
 
 use crate::store::area::{AreaKey, Residency, hash_file};
 use crate::store::{FileArea, Retention};

@@ -274,7 +274,6 @@ members = [
     "crates/core/app-registry",
     "crates/vm/oci-images",
     "crates/core/cli-shim",
-    "crates/core/install",
     "crates/core/launcher",
     "crates/core/launcher-macos",
     "crates/core/launcher-windows",
@@ -1694,7 +1693,7 @@ debug-assertions = true
 [profile.demo.package.launcher]
 debug-assertions = true
 
-# ...and a demo-profile `app` at their own `tilo-install` build.
+# ...and a demo-profile `app` at their own package store, as `tilo-install` had.
 [profile.demo.package.app-cli]
 debug-assertions = true
 

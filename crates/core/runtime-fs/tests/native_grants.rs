@@ -2,10 +2,7 @@
 
 mod support;
 
-use runtime_fs::{
-    DirectoryGrant, EntryKind, EntryName, FileGrant, FsError, FsRight, GrantedEntry,
-    MAX_READ_CHUNK, NativeGrantAuthority,
-};
+use runtime_fs::{DirectoryGrant, FileGrant, FsError, FsRight, GrantedEntry, NativeGrantAuthority};
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -15,6 +12,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use support::{MOUNT_A, MOUNT_B, admit, bind, files_owner, granted_root};
+use tilo_fs_client::{EntryKind, EntryName, MAX_READ_CHUNK};
 
 fn name(value: &str) -> EntryName {
     EntryName::new(value.into()).unwrap()

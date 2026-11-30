@@ -1,4 +1,6 @@
 [package]
+# tests/*.rs are modules of tests/it.rs, not separate binaries
+autotests = false
 name = "package-actions"
 version = "0.1.0"
 edition = "2024"
@@ -6,14 +8,42 @@ publish.workspace = true
 license.workspace = true
 description = "The changes a device makes to its package cache: its daemon's published actions, the apps its workspaces name, and an OS image build's offline store, through one implementation."
 
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+[[bin]]
+name = "app"
+path = "src/bin/app/main.rs"
+
+[features]
+# Honour the developer-only environment overrides (`package_store::dev_env`)
+# in a release build: the session's system store and publisher list, by which
+# a developer session installs its own builds. Shipped images never enable it.
+dev-overrides = ["package-store/dev-overrides", "app-cli/dev-overrides"]
+
 [dependencies]
 tilo-actions = { path = "../actions" }
+tilo-action-line = { version = "0.1.0", path = "../action-line" }
+# The `app` command line's own surface: the catalogue, the registry client and
+# the platform names its verbs speak of.
+clap.workspace = true
+clap_complete.workspace = true
+hex.workspace = true
+base64.workspace = true
+blake3.workspace = true
+settings-store = { package = "tilo-settings-store", path = "../../desktop/settings" }
+tilo-control = { path = "../../desktop/control-cli" }
+launcher = { path = "../launcher" }
+tilo-formats = { path = "../../ui/tilo-formats" }
+tilo-files = { version = "0.1.0", path = "../../platform/tilo-files" }
 tilo-server-protocol = { path = "../tilo-server-protocol" }
 tilo-app-package = { path = "../tilo-app-package" }
 package-store = { package = "tilo-package-store", path = "../package-store", features = ["store"] }
 runtime-bundle = { package = "tilo-runtime-bundle", path = "../runtime-bundle" }
 # Payload blobs a thin package does not carry, from a registry server.
 app-registry = { package = "tilo-app-registry", path = "../app-registry" }
+registry-types = { package = "tilo-registry-types", path = "../registry-types" }
 # An update resolves the registries' offer as `app update` does.
 app-cli = { path = "../../os/app-cli" }
 runtime-portal = { package = "tilo-runtime-portal", path = "../runtime-portal", default-features = false }
@@ -26,6 +56,16 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+ed25519-dalek = { workspace = true, features = ["rand_core"] }
+getrandom.workspace = true
+toml.workspace = true
+test-http = { package = "tilo-test-http", path = "../../../tools/test-http" }
+tilo-test-env = { path = "../../../tools/test-env" }
+tilolang = { path = "../../lang/tilolang" }
+tilolang-tilo = { path = "../../lang/tilolang-tilo" }
+tilo-machine.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 workspace-hack = { version = "0.1" }

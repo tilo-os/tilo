@@ -15,7 +15,7 @@
 //! tells it to unmount.
 //!
 //! The same pipe carries the control the service serves on its socket
-//! (`runtime_fs::cloud`): sync now, pause, resume and file requests
+//! (`tilo_fs_client::cloud`): sync now, pause, resume and file requests
 //! (revisions, restore, share link). The mount answers a file request with
 //! a [`REPLY_PREFIX`] line; neither direction carries a credential beside
 //! the [`ToMount::Credential`] line itself.
@@ -25,8 +25,8 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cloud_source::{Credential, CredentialSource, Error};
-use runtime_fs::cloud::{CloudCapabilities, FileReply, FileRequest};
 use serde::{Deserialize, Serialize};
+use tilo_fs_client::cloud::{CloudCapabilities, FileReply, FileRequest};
 use zeroize::Zeroizing;
 
 use super::providers::MountSpec;

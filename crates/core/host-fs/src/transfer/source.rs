@@ -18,7 +18,7 @@ pub(crate) fn quarantine(
 ) -> io::Result<std::path::PathBuf> {
     for _ in 0..32 {
         let hidden = quarantine_path(source)?;
-        match quarantine_at(source, &hidden, observer) {
+        match quarantine_with(source, &hidden, observer) {
             Ok(hidden) => return Ok(hidden),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
@@ -41,7 +41,11 @@ pub fn quarantine_path(source: &Path) -> io::Result<std::path::PathBuf> {
 
 /// [`quarantine`] to the hidden name `hidden`, which the caller chose and
 /// wrote down before any destructive step.
-pub fn quarantine_at(
+pub fn quarantine_at(source: &Path, hidden: &Path) -> io::Result<std::path::PathBuf> {
+    quarantine_with(source, hidden, &mut ())
+}
+
+pub(crate) fn quarantine_with(
     source: &Path,
     hidden: &Path,
     observer: &mut impl TransferObserver,
@@ -59,7 +63,11 @@ pub fn quarantine_at(
 /// Put a hidden source back where it was: under its name, or beside a name
 /// something took again meanwhile, so neither is lost. A source that is no
 /// longer hidden is nothing to put back.
-pub fn restore_source(
+pub fn restore_source(hidden: &Path, source: &Path) -> Result<(), Failure> {
+    restore_with(hidden, source, &mut ())
+}
+
+pub(crate) fn restore_with(
     hidden: &Path,
     source: &Path,
     observer: &mut impl TransferObserver,
@@ -114,7 +122,7 @@ pub(crate) fn rollback_quarantined_source(
     observer: &mut impl TransferObserver,
     original_error: String,
 ) -> Failure {
-    match restore_source(hidden, source, observer) {
+    match restore_with(hidden, source, observer) {
         Ok(()) => staging.refuse(original_error),
         Err(error) => {
             let mut kept = staging;

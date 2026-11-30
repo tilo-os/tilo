@@ -18,6 +18,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use tilo_action_types::Lifetime;
+use tilo_device_identity::persist::{IdentityPaths, collaboration_identity_root};
+use tilo_device_identity::persist::{IdentityPaths, collaboration_identity_root};
 
 /// How long the person allows the Host target on this device, as the session last handed it. Their
 /// answer lives in their own store with their other device answers; nothing of it is written here,
@@ -150,8 +152,8 @@ pub trait DeviceOwnership {
 }
 
 /// The device owner and the signed-in person, from the files provisioning
-/// and sign-in write: the owner's root key at
-/// `$TILO_IDENTITY_ROOT|/var/lib/tilo` + `/user-identity/pubkey.bin`, and the
+/// and sign-in write: the owner's root key at the one identity root's
+/// `user-identity/pubkey.bin` ([`collaboration_identity_root`]), and the
 /// session's active identity record in `$XDG_CONFIG_HOME/tilo/identity`.
 /// Anything missing or unreadable answers "not the owner".
 #[derive(Debug, Clone)]
@@ -162,11 +164,9 @@ pub struct SessionOwnership {
 
 impl SessionOwnership {
     pub fn discover() -> Self {
-        let root = std::env::var_os("TILO_IDENTITY_ROOT")
-            .filter(|value| !value.is_empty())
-            .map_or_else(|| PathBuf::from("/var/lib/tilo"), PathBuf::from);
+        let paths = IdentityPaths::under(collaboration_identity_root());
         Self {
-            owner_key: root.join("user-identity/pubkey.bin"),
+            owner_key: paths.user_pubkey,
             identity_dir: tilo_paths::xdg::config_home()
                 .filter(|dir| dir.is_absolute())
                 .map(|config| config.join("tilo/identity")),
@@ -183,12 +183,8 @@ impl SessionOwnership {
 
     fn signed_in(&self) -> Option<[u8; 32]> {
         #[derive(serde::Deserialize)]
-        struct Threshold {
-            group_public_key: [u8; 32],
-        }
-        #[derive(serde::Deserialize)]
         struct Record {
-            threshold_identity: Threshold,
+            group_public_key: [u8; 32],
         }
         let dir = self.identity_dir.as_ref()?;
         let id = std::fs::read_to_string(dir.join("active"))
@@ -206,7 +202,7 @@ impl SessionOwnership {
             .unwrap_or_else(|| "primary".to_owned());
         let bytes = std::fs::read(dir.join(format!("{id}.json"))).ok()?;
         let record: Record = serde_json::from_slice(&bytes).ok()?;
-        Some(record.threshold_identity.group_public_key)
+        Some(record.group_public_key)
     }
 }
 
@@ -455,14 +451,9 @@ mod tests {
                 serde_json::json!({
                     "display_name": "Me",
                     "avatar_color": [0, 0, 0],
-                    "threshold_identity": {
-                        "single_device": true,
-                        "group_public_key": vec![key; 32],
-                        "threshold": 1,
-                        "total_shares": 1,
-                        "share_index": 1,
-                        "secret_bytes": []
-                    },
+                    "single_device": true,
+                    "group_public_key": vec![key; 32],
+                    "secret_bytes": [],
                     "created_at": "now",
                     "schema_version": 1
                 })

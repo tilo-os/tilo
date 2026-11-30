@@ -190,7 +190,7 @@ fn parse_bundle(bytes: &[u8]) -> Result<Bundle, String> {
     let certificate = base64(string(top, "cert")?, "the bundle's certificate")?;
     Ok(Bundle {
         signature: base64(string(top, "base64Signature")?, "the bundle's signature")?,
-        certificate: crate::certificate_der(&certificate)?,
+        certificate: tilo_crypto::certificate_der(&certificate)?,
         set: base64(
             string(rekor, "SignedEntryTimestamp")?,
             "the signed entry timestamp",
@@ -264,7 +264,7 @@ fn verify_body(bundle: &Bundle, input: &[u8]) -> Result<(), String> {
         field(&["spec", "signature", "publicKey", "content"])?,
         "the logged certificate",
     )?;
-    if crate::certificate_der(&logged)? != bundle.certificate {
+    if tilo_crypto::certificate_der(&logged)? != bundle.certificate {
         return Err("the log entry holds another certificate".into());
     }
     Ok(())
@@ -498,7 +498,7 @@ pub fn verify_release_bundle(
     let bundle = parse_bundle(bundle)?;
     verify_set(rekor_public_key_pem, &bundle)?;
     verify_body(&bundle, input)?;
-    let root = crate::decode_single_certificate(root_certificate)
+    let root = tilo_crypto::decode_single_certificate(root_certificate)
         .map_err(|error| format!("root: {error}"))?
         .1;
     let leaf = x509_cert::Certificate::from_der(&bundle.certificate)

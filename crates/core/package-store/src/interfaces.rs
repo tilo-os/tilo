@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use registry_types::interfaces::{InterfaceRequirement, ProvidedInterfaces, Unmet};
 use tilo_app_package::Manifest;
-use tilo_app_package::interfaces::{InterfaceRequirement, ProvidedInterfaces, Unmet};
 
 use crate::dev_env::dev_override;
 
@@ -63,7 +63,7 @@ pub fn parse_interfaces(raw: &str) -> Result<ProvidedInterfaces, String> {
         InterfaceRequirement::new(name, *version).map_err(|error| error.to_string())?;
     }
     for service in &provided.runtime.services {
-        if !tilo_app_package::interfaces::valid_interface_name(service) {
+        if !registry_types::interfaces::valid_interface_name(service) {
             return Err(format!("runtime service {service:?} is not a service name"));
         }
         if provided.interfaces.contains_key(service) {
@@ -75,12 +75,12 @@ pub fn parse_interfaces(raw: &str) -> Result<ProvidedInterfaces, String> {
     if !provided.runtime.services.is_empty()
         && !provided
             .interfaces
-            .contains_key(tilo_app_package::interfaces::RUNTIME_INTERFACE)
+            .contains_key(registry_types::interfaces::RUNTIME_INTERFACE)
     {
         return Err("runtime services are listed but the runtime interface is not".into());
     }
     if let Some(oldest) = provided.runtime.oldest {
-        let current = provided.version(tilo_app_package::interfaces::RUNTIME_INTERFACE);
+        let current = provided.version(registry_types::interfaces::RUNTIME_INTERFACE);
         if oldest == 0 || current.is_none_or(|current| oldest > current) {
             return Err(format!(
                 "the runtime interface's oldest served version {oldest} is not a version this \
@@ -221,7 +221,7 @@ system = "required@2"
                 runtime_moved[0].to_string(),
                 "collab@1 (this system provides collab@2)"
             );
-            assert!(tilo_app_package::interfaces::package_is_behind(
+            assert!(registry_types::interfaces::package_is_behind(
                 &runtime_moved
             ));
             assert!(unmet(None, &manifest).is_empty());
@@ -324,7 +324,7 @@ system = "required@2"
             assert_eq!(format.requirement, format!("package@{newer}"));
             assert_eq!(
                 format.behind(),
-                tilo_app_package::interfaces::Behind::System
+                registry_types::interfaces::Behind::System
             );
         }
     }

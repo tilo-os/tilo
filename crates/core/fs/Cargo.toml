@@ -26,7 +26,7 @@ default = ["filesystem", "tree-sync"]
 # External licensed simulator; never enabled by ordinary filesystem tests.
 rystic-tests = ["filesystem"]
 # The document-media capability over the content store, without the mount.
-document-media = ["dep:runtime-fs", "dep:tilo-net", "dep:serde_json", "dep:fs-protocol", "dep:thiserror", "dep:tilo-content", "dep:tilo-seal"]
+document-media = ["dep:runtime-fs", "dep:tilo-fs-client", "dep:tilo-net", "dep:serde_json", "dep:fs-protocol", "dep:thiserror", "dep:tilo-content", "dep:tilo-seal"]
 # Keeping a workspace's tree records converged with a peer's, over that peer's own document
 # reads and writes (the CLI's folder, a server's member copy).
 tree-sync = ["filesystem", "dep:tilo-server-protocol"]
@@ -155,6 +155,7 @@ tilo-nm = { version = "0.1.0", path = "../../os/tilo-nm", optional = true }
 # How much room the disk under the cache has left, on every host, for the same policy.
 host-fs = { version = "0.1.0", path = "../host-fs", optional = true }
 runtime-fs = { package = "tilo-runtime-fs", version = "0.1.0", path = "../runtime-fs", optional = true }
+tilo-fs-client = { version = "0.1.0", path = "../tilo-fs-client", optional = true }
 tilo-net = { version = "0.1.0", path = "../../platform/tilo-net", optional = true }
 libc = { workspace = true, optional = true }
 rustix = { workspace = true, features = ["fs", "mount", "param", "process", "thread"], optional = true }

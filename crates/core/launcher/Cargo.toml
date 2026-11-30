@@ -81,6 +81,8 @@ runtime-bundle = { package = "tilo-runtime-bundle", path = "../runtime-bundle" }
 # The canonical manifest schema and its one decoder (`view`), so the
 # sandbox reads exactly what the registry and the installer read.
 tilo-app-package = { path = "../tilo-app-package" }
+# The interfaces an image serves and a package names, beside the package reader.
+registry-types = { package = "tilo-registry-types", path = "../registry-types" }
 # The publisher keys the workspace refuses, read through the desktop's action API.
 tilo-control = { path = "../../desktop/control-cli" }
 # Which packages are installed and where: the one registry, read-only, and

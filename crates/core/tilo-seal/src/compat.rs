@@ -91,10 +91,8 @@ pub fn chromium_windows_plaintext(
 
 /// Encrypt `plaintext` as Windows `OSCrypt` does one value under `nonce`, without its `v10`
 /// prefix: what writes a sample browser profile for tests and proofs, never Tilo's own ownership.
-///
-/// # Errors
-/// [`Error::Seal`] when the cipher refuses.
-pub fn chromium_windows_ciphertext(
+#[cfg(test)]
+fn chromium_windows_ciphertext(
     key: &[u8; CHROMIUM_WINDOWS_KEY_LEN],
     nonce: &[u8; CHROMIUM_WINDOWS_NONCE_LEN],
     plaintext: &[u8],

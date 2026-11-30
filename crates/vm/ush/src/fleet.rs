@@ -36,9 +36,8 @@ impl UserFleet {
     }
 
     pub fn from_env() -> Self {
-        let identity = std::env::var_os("TILO_IDENTITY_ROOT")
-            .filter(|root| !root.is_empty())
-            .map_or_else(IdentityPaths::default_system, IdentityPaths::under);
+        let identity =
+            IdentityPaths::under(tilo_device_identity::persist::collaboration_identity_root());
         let identity_dir = tilo_paths::xdg::config_home()
             .filter(|dir| dir.is_absolute())
             .map(|config| config.join("tilo").join("identity"));

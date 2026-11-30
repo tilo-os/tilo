@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, anyhow};
 use iroh_blobs::Hash;
-use runtime_fs::storage::{
+use tilo_fs_client::storage::{
     CacheFreed, EvictionReport, EvictionSelection, ResidencySplit, ResidencySummary,
     STORAGE_FRAMING, StorageAggregate, StorageRequest, StorageResponse, SyncStorageSnapshot,
     SyncedFileState, WorkspaceResidency,
@@ -144,7 +144,10 @@ impl StorageAuthority {
 
     /// The policy in force, after replacing it with `set` if given. A smaller budget
     /// evicts at once, so it runs off the async workers.
-    async fn cache_policy(&self, set: Option<runtime_fs::storage::CachePolicy>) -> StorageResponse {
+    async fn cache_policy(
+        &self,
+        set: Option<tilo_fs_client::storage::CachePolicy>,
+    ) -> StorageResponse {
         let Some(policies) = self.cache_policy.clone() else {
             return StorageResponse::Error("this mount keeps no cache policy".into());
         };
@@ -893,7 +896,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_cache_policy_is_set_and_read_through_the_socket() {
-        use runtime_fs::storage::{CachePolicy, MIN_CACHE_BUDGET_BYTES, StorageClient};
+        use tilo_fs_client::storage::{CachePolicy, MIN_CACHE_BUDGET_BYTES, StorageClient};
         let dir = tempfile::tempdir().unwrap();
         let hydrator = Arc::new(Hydrator::new(
             Arc::new(crate::store::ContentStore::memory()),
@@ -946,7 +949,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_file_is_kept_offline_and_released_through_the_socket() {
-        use runtime_fs::storage::StorageClient;
+        use tilo_fs_client::storage::StorageClient;
         let dir = tempfile::tempdir().unwrap();
         let namespace = Arc::new(Mutex::new(Namespace::new("storage").unwrap()));
         namespace

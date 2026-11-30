@@ -9,6 +9,15 @@ use std::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
+#[path = "../../../os/os-actions/src/password.rs"]
+mod password;
+#[cfg(feature = "pcr-prediction")]
+mod pcr_prediction;
+#[cfg(feature = "release-bundle")]
+mod release_bundle;
+#[cfg(feature = "tls-fixture")]
+mod tls_fixture;
+
 // ARM release UKIs include the kernel, initrd and board DTB. The Lenovo 83ED
 // image already reaches 273,856,512 bytes before signing, so the verifier and
 // broker output checks must accept more than 256 MiB.
@@ -656,7 +665,7 @@ fn hash_password_command(mut args: impl Iterator<Item = std::ffi::OsString>) -> 
     if password.last() == Some(&b'\n') {
         password.pop();
     }
-    let result = tilo_crypto::hash_account_password(&mut password);
+    let result = password::hash_account_password(&mut password);
     password.zeroize();
     println!("{}", result?);
     Ok(())
@@ -721,23 +730,15 @@ fn generate_tls_fixture_command(
         .ok_or("server IP must be valid UTF-8")?
         .parse()
         .map_err(|_| "server IP is invalid")?;
-    let fixture = tilo_crypto::generate_tls_fixture(ip, &names)?;
-    write_new(
-        &ca_certificate,
-        fixture.ca_certificate_pem.as_bytes(),
-        0o644,
-    )?;
-    if let Err(error) = write_new(
-        &server_key,
-        fixture.server_private_key_pem.as_bytes(),
-        0o600,
-    ) {
+    let fixture = tls_fixture::generate_tls_fixture(ip, &names)?;
+    write_new(&ca_certificate, fixture.ca_certificate.as_bytes(), 0o644)?;
+    if let Err(error) = write_new(&server_key, fixture.server_private_key.as_bytes(), 0o600) {
         let _ = fs::remove_file(&ca_certificate);
         return Err(error);
     }
     if let Err(error) = write_new(
         &server_certificate,
-        fixture.server_certificate_pem.as_bytes(),
+        fixture.server_certificate.as_bytes(),
         0o644,
     ) {
         let _ = fs::remove_file(&server_key);
@@ -853,7 +854,7 @@ fn verify_pcr_prediction_command(
         .ok_or("GENERATION must be a decimal number")?;
     let key = read_text_bounded(&key, MAX_CERTIFICATE_BYTES, "public key")?;
     let prediction = read_bounded(&prediction, MAX_SIGNATURE_BYTES, "prediction")?;
-    tilo_crypto::verify_pcr_prediction(&key, &prediction, generation)
+    pcr_prediction::verify_pcr_prediction(&key, &prediction, generation)
 }
 
 fn verify_p256_sha256_command(
@@ -888,11 +889,11 @@ fn verify_release_bundle_command(
     let root = read_bounded(&root, MAX_CERTIFICATE_BYTES, "root certificate")?;
     let rekor = read_text_bounded(&rekor, MAX_CERTIFICATE_BYTES, "Rekor public key")?;
     let trust = read_text_bounded(&trust, MAX_CERTIFICATE_BYTES, "release trust")?;
-    let trust = tilo_crypto::ReleaseTrust::parse(&trust)?;
+    let trust = release_bundle::ReleaseTrust::parse(&trust)?;
     let message = read_bounded(&input, MAX_OTHER_SIGNED_INPUT_BYTES, "signed input")?;
     let bundle = read_bounded(&bundle, MAX_SIGNATURE_BYTES, "bundle")?;
     let verified =
-        tilo_crypto::verify_release_bundle(&root, &rekor, &trust, &purpose, &message, &bundle)?;
+        release_bundle::verify_release_bundle(&root, &rekor, &trust, &purpose, &message, &bundle)?;
     println!(
         "verified: logged at {} as entry {}",
         verified.integrated_time, verified.log_index
@@ -972,6 +973,60 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "tls-fixture")]
+    #[test]
+    fn certificate_inspection_reports_subject_expiry_and_bounds_pem_input() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let fixture = tls_fixture::generate_tls_fixture("127.0.0.1".parse().unwrap(), &[])
+            .expect("TLS fixture");
+        let pem = fixture.ca_certificate.as_str();
+        let info =
+            tilo_crypto::inspect_certificate(pem.as_bytes()).expect("inspect CA certificate");
+        assert_eq!(info.subject, "CN=Tilo Disposable Registry CA");
+        let (month, rest) = info.expires.split_once(' ').expect("month");
+        assert_eq!(month.len(), 3, "{}", info.expires);
+        assert!(rest.ends_with(" +00:00"), "{}", info.expires);
+        assert_eq!(info.sha256_fingerprint.len(), 32 * 3 - 1);
+
+        let der = tilo_crypto::certificate_der(pem.as_bytes()).expect("certificate DER");
+        let digest = tilo_crypto::certificate_sha256(pem.as_bytes()).expect("PEM digest");
+        assert_eq!(tilo_crypto::certificate_sha256(&der), Ok(digest.clone()));
+        assert_eq!(
+            info.sha256_fingerprint.replace(':', "").to_lowercase(),
+            digest
+        );
+
+        let body = STANDARD.encode(&der);
+        let rewrapped = format!(
+            "-----BEGIN CERTIFICATE-----\r\n{}\r\n-----END CERTIFICATE-----\r\n\r\n  \n",
+            body.as_bytes()
+                .chunks(76)
+                .map(|line| std::str::from_utf8(line).unwrap())
+                .collect::<Vec<_>>()
+                .join("\r\n")
+        );
+        assert_eq!(
+            tilo_crypto::certificate_sha256(rewrapped.as_bytes()),
+            Ok(digest),
+            "line width and trailing whitespace are not part of the certificate"
+        );
+
+        let bundle = format!("{pem}{pem}");
+        assert!(tilo_crypto::inspect_certificate(bundle.as_bytes()).is_err());
+        assert!(tilo_crypto::certificate_sha256(format!("{pem}trailing").as_bytes()).is_err());
+        let relabeled = pem.replace("CERTIFICATE", "PUBLIC KEY");
+        assert!(tilo_crypto::certificate_sha256(relabeled.as_bytes()).is_err());
+        let mut trailing_der = der.clone();
+        trailing_der.push(0);
+        assert_eq!(
+            tilo_crypto::certificate_sha256(&trailing_der),
+            Err("certificate contains trailing DER data".into())
+        );
+        assert!(tilo_crypto::certificate_sha256(&der[..der.len() - 1]).is_err());
+    }
+
     use std::ffi::OsString;
     use std::os::unix::fs::{PermissionsExt, symlink};
 

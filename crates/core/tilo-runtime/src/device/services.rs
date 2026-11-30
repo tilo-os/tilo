@@ -3634,7 +3634,7 @@ impl Daemon {
         // what one of them answers is kept here, where the session's next read finds it.
         if let Some(content) = workspaces.record_content_service() {
             media.fetch_content_through(Arc::new(
-                move |scope: &runtime_fs::blobs::BlobScope, hash: &str| {
+                move |scope: &tilo_fs_client::blobs::BlobScope, hash: &str| {
                     content.want(
                         &tilo_workspace_service::content::CrdtRoute::app(
                             scope.app(),
@@ -3648,7 +3648,7 @@ impl Daemon {
         // A session holds no workspace's keys: the parts it keeps are sealed here, under the
         // members' secret of their workspace, so the same bytes kept twice are one item.
         let keys = workspaces.keys();
-        media.seal_content_with(Arc::new(move |scope: &runtime_fs::blobs::BlobScope| {
+        media.seal_content_with(Arc::new(move |scope: &tilo_fs_client::blobs::BlobScope| {
             let workspace = scope.workspace().parse().ok()?;
             match keys.get()?.access(workspace).0 {
                 tilo_workspace_keys::KeyAccess::Ready(keys) => keys.document_content_secret().ok(),

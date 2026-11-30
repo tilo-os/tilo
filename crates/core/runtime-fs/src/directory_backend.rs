@@ -1,9 +1,9 @@
 //! Typed backend boundary shared by native grant owners and guarded RPC relays.
 //! These objects never encode credentials, groups, native grants or root claims.
 use crate::workspace_server::WorkspaceFileBackend;
-use crate::{EntryName, OpenMode};
 use std::sync::Arc;
 pub use tilo_fs_client::directory_types::*;
+use tilo_fs_client::{EntryName, OpenMode};
 
 pub trait WorkspaceDirectoryBackend: Send + Sync + 'static {
     fn sync_directory(&self) -> Result<(), String> {

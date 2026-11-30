@@ -17,9 +17,9 @@ use crate::grants::{
     DirectoryGrant, DirectoryPage, EntryName, FileGrant, FsEntry, FsError, FsOwner, FsRight,
     GrantedEntry, PageCursor,
 };
-use crate::{EntryKind, MAX_READ_CHUNK, MAX_WRITE_CHUNK, Metadata};
 use cap_std::fs::{Dir, File, MetadataExt};
 use rustix::fs::OFlags;
+use tilo_fs_client::{EntryKind, MAX_READ_CHUNK, MAX_WRITE_CHUNK, Metadata};
 
 pub(crate) use tilo_fs_client::directory_types::mode_bits;
 

@@ -3,14 +3,14 @@
 use zeroize::Zeroize;
 
 pub struct TlsFixture {
-    pub ca_certificate_pem: String,
-    pub server_private_key_pem: String,
-    pub server_certificate_pem: String,
+    pub ca_certificate: String,
+    pub server_private_key: String,
+    pub server_certificate: String,
 }
 
 impl Drop for TlsFixture {
     fn drop(&mut self) {
-        self.server_private_key_pem.zeroize();
+        self.server_private_key.zeroize();
     }
 }
 
@@ -76,9 +76,9 @@ pub fn generate_tls_fixture(
         .signed_by(&server_key, &issuer)
         .map_err(|error| format!("cannot sign TLS server certificate: {error}"))?;
     Ok(TlsFixture {
-        ca_certificate_pem: ca_certificate.pem(),
-        server_private_key_pem: server_key.serialize_pem(),
-        server_certificate_pem: server_certificate.pem(),
+        ca_certificate: ca_certificate.pem(),
+        server_private_key: server_key.serialize_pem(),
+        server_certificate: server_certificate.pem(),
     })
 }
 
@@ -111,14 +111,14 @@ mod tests {
         }
 
         let fixture = generate_tls_fixture("127.0.0.1".parse().unwrap(), &[]).expect("TLS fixture");
-        assert!(fixture.server_private_key_pem.contains("PRIVATE KEY"));
+        assert!(fixture.server_private_key.contains("PRIVATE KEY"));
 
-        let ca = Certificate::from_pem(fixture.ca_certificate_pem.as_bytes()).unwrap();
+        let ca = Certificate::from_pem(fixture.ca_certificate.as_bytes()).unwrap();
         let ca_constraints: BasicConstraints =
             extension(&ca, const_oid::db::rfc5280::ID_CE_BASIC_CONSTRAINTS).unwrap();
         assert!(ca_constraints.ca);
 
-        let server = Certificate::from_pem(fixture.server_certificate_pem.as_bytes()).unwrap();
+        let server = Certificate::from_pem(fixture.server_certificate.as_bytes()).unwrap();
         let ca_key_id: SubjectKeyIdentifier =
             extension(&ca, const_oid::db::rfc5280::ID_CE_SUBJECT_KEY_IDENTIFIER)
                 .expect("CA subject key identifier");
@@ -154,7 +154,7 @@ mod tests {
         // A stand-in for a service answers for the service's own names, and for its address.
         let names = ["discord.com".to_owned(), "*.discord.media".to_owned()];
         let fixture = generate_tls_fixture("11.0.0.2".parse().unwrap(), &names).unwrap();
-        let server = Certificate::from_pem(fixture.server_certificate_pem.as_bytes()).unwrap();
+        let server = Certificate::from_pem(fixture.server_certificate.as_bytes()).unwrap();
         let san: SubjectAltName =
             extension(&server, const_oid::db::rfc5280::ID_CE_SUBJECT_ALT_NAME).unwrap();
         let dns: Vec<&str> = san

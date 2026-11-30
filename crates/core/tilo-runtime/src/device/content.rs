@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use runtime_fs::blobs::{BlobClient, BlobError, ReadOutcome};
+use tilo_fs_client::blobs::{BlobClient, BlobError, ReadOutcome};
 use tilo_lock::MutexRecover as _;
 
 use neighbour_wire::content::PIECE_PATIENCE_MS;

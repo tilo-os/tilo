@@ -43,7 +43,7 @@ pub struct ServiceSockets<'a> {
 /// its process-local store.
 #[cfg(unix)]
 pub(crate) fn connect_blobs(path: &Path, app_id: &str, workspace: &str) -> Option<Stream> {
-    use runtime_fs::blobs::{BlobActor, BlobScope, write_handoff};
+    use tilo_fs_client::blobs::{BlobActor, BlobScope, write_handoff};
 
     let scope = BlobScope::new(workspace, app_id).ok()?;
     let mut stream = tilo_files::native::socket::connect(path).ok()?;

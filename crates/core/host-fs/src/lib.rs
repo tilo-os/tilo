@@ -7,7 +7,6 @@ pub mod attributes;
 pub mod names;
 mod private_dir;
 mod rename;
-mod retained_object;
 mod space;
 /// Crash-safe copies and moves into a folder, shared by every caller that
 /// moves files there.
@@ -19,7 +18,6 @@ pub use private_dir::{create_private_dir, mark_private};
 pub use rename::rename_noreplace;
 #[cfg(unix)]
 pub use rename::rename_noreplace_at;
-pub use retained_object::{ObservedObject, RetainedObject};
 pub use space::{Space, space};
 
 use std::fs::Metadata;
@@ -58,26 +56,6 @@ pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     }
 }
 
-/// Whether `path` and `dir` live on one filesystem, so moving `path` into
-/// `dir` is a rename rather than a copy. When either cannot be read, assume
-/// they do: the move itself then says why.
-#[must_use]
-pub fn same_filesystem(path: &Path, dir: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        match (std::fs::symlink_metadata(path), std::fs::metadata(dir)) {
-            (Ok(file), Ok(directory)) => file.dev() == directory.dev(),
-            _ => true,
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (path, dir);
-        true
-    }
-}
-
 pub const HAS_SYMLINKS: bool = cfg!(unix);
 
 /// Create a symbolic link at `link` pointing to `target`.
@@ -104,11 +82,7 @@ pub fn symlink(target: &Path, link: &Path) -> io::Result<()> {
 
 /// Create a symlink containing `target` beneath an already-open directory.
 /// The target is data, including absolute paths; it is never opened.
-pub fn symlink_at(
-    target: &Path,
-    directory: &std::fs::File,
-    name: &std::ffi::OsStr,
-) -> io::Result<()> {
+fn symlink_at(target: &Path, directory: &std::fs::File, name: &std::ffi::OsStr) -> io::Result<()> {
     let path = Path::new(name);
     if path.components().count() != 1
         || !matches!(

@@ -5,7 +5,10 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-pub use tilo_fs_client::blobs::*;
+use tilo_fs_client::blobs::{
+    BlobActor, BlobError, BlobRef, BlobScope, MAX_BLOB_BYTES, MAX_PUT_CHUNK, MAX_READ_CHUNK,
+    PublicRead, ReadOutcome, UPLOAD_PIECE, UPLOAD_PIECES_IN_FLIGHT, read_handoff, valid_hash,
+};
 use tilo_fs_client::connection::{Capabilities, ServeObject, serve_connected};
 use tilo_fs_client::wire::{FsReply, FsRequest};
 

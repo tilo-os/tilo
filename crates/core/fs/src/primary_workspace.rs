@@ -34,7 +34,7 @@ fn existing_person(paths: &IdentityPaths) -> Result<[u8; 32]> {
         certified.user_public_key() == person,
         "existing identity projection is inconsistent"
     );
-    let revocations = tilo_fs::load_revocation_list(paths)?;
+    let revocations = tilo_device_identity::read_revocations(paths)?;
     ensure!(
         !revocations.refuses_at(certified.cert(), tilo_clock::unix_now_ns()),
         "existing device is revoked"
@@ -60,11 +60,10 @@ fn paths(env: &dyn Fn(&str) -> Option<OsString>) -> Result<Paths> {
     let var = |name: &str| env(name).filter(|value| !value.is_empty());
     let base =
         |name: &str, fallback: &str| var(name).map_or_else(|| home.join(fallback), PathBuf::from);
-    let data_home = base("XDG_DATA_HOME", ".local/share");
     let runtime_dir = PathBuf::from(runtime_dir);
     let paths = Paths {
         state: base("XDG_STATE_HOME", ".local/state").join("tilo/files"),
-        identity: var("TILO_IDENTITY_ROOT").map_or_else(|| data_home.join("tilo"), PathBuf::from),
+        identity: persist::collaboration_identity_root(),
         config: base("XDG_CONFIG_HOME", ".config").join("tilo"),
         runtime: runtime_dir.join("tilo/files-workspace"),
         identity_socket: runtime_dir.join("tilo/services/identity.sock"),
@@ -267,6 +266,7 @@ mod tests {
             .set("HOME", &home)
             .set("XDG_STATE_HOME", home.join("state"))
             .set("XDG_RUNTIME_DIR", &runtime)
+            .set("TILO_IDENTITY_ROOT", home.join("certified"))
             .set("TILO_RUNTIME_PROFILE", home.join("daemon"));
         // The daemon listens where the identity's clients dial it: its profile's own sockets.
         let daemon = FakeDaemon::start(
@@ -280,7 +280,6 @@ mod tests {
         let env = |name: &str| match name {
             "HOME" => Some(home.clone().into_os_string()),
             "XDG_RUNTIME_DIR" => Some(runtime.clone().into_os_string()),
-            "TILO_IDENTITY_ROOT" => Some(home.join("certified").into_os_string()),
             _ => None,
         };
         let args = PrimaryArgs { dry_run: true };

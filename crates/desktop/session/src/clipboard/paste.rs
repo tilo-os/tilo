@@ -604,7 +604,7 @@ fn hide_source(
     let Some((source, held)) = hiding else {
         return true;
     };
-    if let Err(error) = quarantine_at(&source, &held, &mut ()) {
+    if let Err(error) = quarantine_at(&source, &held) {
         best_effort("making a hidden source survive a crash", &source, || {
             sync_parent(&source)
         });
@@ -841,7 +841,7 @@ fn put_back(item: &Item) -> Result<(), String> {
     let Some(held) = &item.held else {
         return Ok(());
     };
-    restore_source(held, &item.source, &mut ()).map_err(|error| error.to_string())
+    restore_source(held, &item.source).map_err(|error| error.to_string())
 }
 
 /// Take a finished item's hidden source away.

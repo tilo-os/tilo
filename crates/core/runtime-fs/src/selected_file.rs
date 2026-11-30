@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use crate::workspace_server::{WorkspaceBackend, WorkspaceFileBackend};
-use crate::{DirEntry, EntryKind, FileGrant, FsSession, GrantedEntry, Metadata, OpenMode};
+use crate::{FileGrant, FsSession, GrantedEntry};
+use tilo_fs_client::{DirEntry, EntryKind, Metadata, OpenMode};
 
 pub use tilo_fs_client::SELECTED_FILE;
 

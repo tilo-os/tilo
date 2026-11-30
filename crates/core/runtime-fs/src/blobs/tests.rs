@@ -2,6 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use runtime_portal::NotAvailable;
+use tilo_fs_client::blobs::{
+    BLOB_HANDOFF_MAGIC, BlobClient, MAX_PUT_CHUNK, MAX_READ_CHUNK, write_handoff,
+};
 use tilo_fs_client::connection::{Capabilities, Connection, Object, ServeObject};
 use tilo_fs_client::wire::FsReply;
 

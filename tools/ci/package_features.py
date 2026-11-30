@@ -50,7 +50,6 @@ NATIVE_TEST_FEATURES = {
     "tilo-settings-store": ("watch",),
     "tilo-files": ("json",),
     "tilo-dav": ("test-support",),
-    "tilo-crypto": ("srp-test-server",),
     "tilo-resource": ("test-support",),
     # Its net-moved bytes are the default; the Automerge pairing on top of them
     # (`FakeDocumentNet`) is a feature, so a package that wants only the

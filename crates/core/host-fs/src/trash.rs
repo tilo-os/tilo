@@ -147,7 +147,7 @@ pub fn trash_dir() -> Option<PathBuf> {
 /// separate from a confined app's private-data Trash; callers can present
 /// both without redirecting legacy operations into another namespace.
 #[must_use]
-pub fn user_trash_dir() -> Option<PathBuf> {
+fn user_trash_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
         None
@@ -210,9 +210,4 @@ pub fn purge(entries: &[PathBuf]) -> Result<usize, String> {
         let _ = entries;
         Err("Trash purge is unavailable on this host".into())
     }
-}
-
-#[must_use]
-pub fn is_trash_dir(path: &Path) -> bool {
-    trash_dir().is_some_and(|t| path == t)
 }

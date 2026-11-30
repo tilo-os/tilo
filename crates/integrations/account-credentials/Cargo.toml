@@ -62,7 +62,6 @@ store = [
     "dep:cloud-source-onedrive",
     "dep:cloud-source-dropbox",
     "dep:cloud-source-icloud",
-    "dep:tilo-crypto",
     "dep:base64",
     "dep:uuid",
 ]
@@ -89,10 +88,11 @@ tilo-workspace-records = { path = "../../core/workspace-records", optional = tru
 cloud-source-gdrive = { package = "tilo-cloud-source-gdrive", path = "../cloud-source-gdrive", optional = true }
 cloud-source-onedrive = { package = "tilo-cloud-source-onedrive", path = "../cloud-source-onedrive", optional = true }
 cloud-source-dropbox = { package = "tilo-cloud-source-dropbox", path = "../cloud-source-dropbox", optional = true }
+# iCloud's web sign-in (`icloud::auth`): its provider crate carries Apple's
+# SRP-6a, base64 on the wire and a frame id per sign-in.
+# iCloud's web sign-in (`icloud::auth`): its provider crate carries Apple's
+# SRP-6a, base64 on the wire and a frame id per sign-in.
 cloud-source-icloud = { package = "tilo-cloud-source-icloud", path = "../cloud-source-icloud", optional = true }
-# iCloud's web sign-in (`icloud::auth`): Apple's SRP-6a from the crypto
-# crate, base64 on the wire and a frame id per sign-in.
-tilo-crypto = { path = "../../core/tilo-crypto", default-features = false, features = ["srp"], optional = true }
 base64 = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 

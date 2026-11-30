@@ -1104,7 +1104,7 @@ mod image_interface_tests {
                 unmet.is_empty(),
                 "{} requires {}",
                 path.display(),
-                tilo_app_package::interfaces::describe_unmet(&unmet)
+                registry_types::interfaces::describe_unmet(&unmet)
             );
             checked += 1;
         }

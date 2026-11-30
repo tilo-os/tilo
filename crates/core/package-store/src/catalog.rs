@@ -6,8 +6,8 @@ use std::sync::OnceLock;
 
 use thiserror::Error;
 
+use registry_types::interfaces::{ProvidedInterfaces, Unmet};
 use tilo_app_package::PackageId;
-use tilo_app_package::interfaces::{ProvidedInterfaces, Unmet};
 
 use crate::layout::{self, Layout};
 use crate::registry::{InstalledPackage, Registry, RegistryError};

@@ -9,8 +9,6 @@ use std::path::{Component, Path, PathBuf};
 
 use cap_fs_ext::{DirExt as _, FollowSymlinks, OpenOptionsFollowExt as _};
 
-#[cfg(unix)]
-use super::publish::{self, Names};
 use super::{Failure, TransferObserver, copy};
 
 pub(crate) const STAGING_PREFIX: &str = ".tilo-transfer-";
@@ -28,14 +26,6 @@ pub(crate) const PAYLOAD: &str = "payload";
 pub struct Staging {
     receiving: File,
     receiving_dir: cap_std::fs::Dir,
-    #[cfg_attr(
-        not(unix),
-        expect(
-            dead_code,
-            reason = "only a Unix publish names the folder in what it says"
-        )
-    )]
-    receiving_display: PathBuf,
     container: PathBuf,
     name: OsString,
     directory: cap_std::fs::Dir,
@@ -57,15 +47,6 @@ impl Staging {
         Self::allocate(receiving, receiving_dir, destination)
     }
 
-    /// Make a private staging folder in the receiving folder held open as
-    /// `receiving`, as a person sees it at `display`.
-    #[cfg(unix)]
-    pub fn in_folder(receiving: &File, display: &Path) -> io::Result<Self> {
-        let receiving = receiving.try_clone()?;
-        let receiving_dir = cap_std::fs::Dir::from_std_file(receiving.try_clone()?);
-        Self::allocate(receiving, receiving_dir, display)
-    }
-
     fn allocate(
         receiving: File,
         receiving_dir: cap_std::fs::Dir,
@@ -85,7 +66,6 @@ impl Staging {
                     Ok(directory) => {
                         return Ok(Self {
                             container: display.join(&name),
-                            receiving_display: display.to_path_buf(),
                             receiving,
                             receiving_dir,
                             name,
@@ -135,7 +115,6 @@ impl Staging {
             receiving,
             receiving_dir,
             container: path.to_path_buf(),
-            receiving_display: destination.to_path_buf(),
             name,
             directory,
             keep: false,
@@ -216,20 +195,6 @@ impl Staging {
         Ok(current)
     }
 
-    /// Write `bytes` into this folder as its one payload, owner-only.
-    pub(crate) fn stage_bytes(
-        &self,
-        bytes: &[u8],
-        observer: &mut impl TransferObserver,
-    ) -> io::Result<()> {
-        use std::io::Write as _;
-
-        let mut output = self.create_file(Path::new(PAYLOAD))?;
-        let chosen = observer.destination_permissions(output.metadata()?.permissions());
-        output.set_permissions(chosen)?;
-        output.write_all(bytes)
-    }
-
     /// Copy the tree at `source` into this folder as its one payload.
     ///
     /// # Errors
@@ -244,7 +209,7 @@ impl Staging {
 
     /// Copy the tree at `source` to `name` in this folder. Nothing is flushed
     /// here: [`Self::sync`] commits the whole batch at once.
-    pub fn stage(
+    pub(crate) fn stage(
         &self,
         source: &Path,
         name: &Path,
@@ -262,54 +227,6 @@ impl Staging {
         #[cfg(not(unix))]
         super::sync_directory(&self.container)?;
         Ok(())
-    }
-
-    /// Publish the staged payload under `name`, or its first free numbered
-    /// name, in the receiving folder.
-    ///
-    /// # Errors
-    /// As [`super::transfer`]: never a replacement, and says when no name is
-    /// free.
-    #[cfg(unix)]
-    pub fn publish_payload(
-        &mut self,
-        name: &OsStr,
-        observer: &mut impl TransferObserver,
-    ) -> Result<OsString, Failure> {
-        publish::publish_numbered_at(
-            OsStr::new(PAYLOAD),
-            &self.directory,
-            &self.receiving_dir,
-            &self.receiving,
-            &self.receiving_display,
-            &Names::new(name),
-            observer,
-        )
-    }
-
-    /// Publish the staging folder itself under `name`, or its first free
-    /// numbered name, in the receiving folder: a received folder keeps its
-    /// staged tree exactly as it was made.
-    ///
-    /// # Errors
-    /// As [`Self::publish_payload`].
-    #[cfg(unix)]
-    pub fn publish_tree(
-        &mut self,
-        name: &OsStr,
-        observer: &mut impl TransferObserver,
-    ) -> Result<OsString, Failure> {
-        let published = publish::publish_numbered_at(
-            &self.name,
-            &self.receiving_dir,
-            &self.receiving_dir,
-            &self.receiving,
-            &self.receiving_display,
-            &Names::new(name),
-            observer,
-        )?;
-        self.keep = true;
-        Ok(published)
     }
 
     /// Keep the folder and what is in it, whatever happens to this handle: a

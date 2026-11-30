@@ -10,7 +10,7 @@ use std::{
 };
 
 /// What fetches content this device does not keep, when a session asks for it.
-pub type FetchContent = Arc<dyn Fn(&runtime_fs::blobs::BlobScope, &str) + Send + Sync>;
+pub type FetchContent = Arc<dyn Fn(&tilo_fs_client::blobs::BlobScope, &str) + Send + Sync>;
 
 /// Create the profile's private directories and answer the environment its
 /// services start with. This does not mutate process-global state: the native
@@ -190,7 +190,7 @@ pub fn read_media(
     app_id: &str,
     hash: &str,
 ) -> io::Result<Option<Vec<u8>>> {
-    use runtime_fs::blobs::{BlobClient, ReadOutcome};
+    use tilo_fs_client::blobs::{BlobClient, ReadOutcome};
     let session = BlobClient::connect_session(blob_socket).map_err(io::Error::other)?;
     let scoped = session.scope(workspace, app_id).map_err(io::Error::other)?;
     match scoped.read_all(hash).map_err(io::Error::other)? {

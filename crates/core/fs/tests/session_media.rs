@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use runtime_fs::blobs::{BlobActor, BlobClient, BlobScope, ReadOutcome, write_handoff};
+use tilo_fs_client::blobs::{BlobActor, BlobClient, BlobScope, ReadOutcome, write_handoff};
 use tilo_test_env::SpawnUnderEnvLock as _;
 
 fn fs_binary() -> PathBuf {

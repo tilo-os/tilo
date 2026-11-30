@@ -3,40 +3,17 @@
 //! daemon is the key's one writer — so it asks that daemon which device this computer is
 //! ([`device_public_key`]) and checks the certificate names it. Nothing here reads a key file.
 
-use std::path::PathBuf;
-
 use thiserror::Error;
 use tilo_device_identity::login::daemon::{DeviceActions, DeviceRefusal};
 use tilo_device_identity::{IdentityPaths, PersistError};
-use tilo_user_identity::{DeviceCert, DeviceCertError, RevocationList, verify_device_cert_at};
+use tilo_user_identity::{DeviceCert, DeviceCertError, verify_device_cert_at};
 
-/// Overrides the identity root (`/var/lib/tilo`); tests point it at a tempdir.
-pub const IDENTITY_ROOT_ENV: &str = "TILO_IDENTITY_ROOT";
-
-#[must_use]
-pub fn revocation_list_path(paths: &IdentityPaths) -> PathBuf {
-    tilo_device_identity::revocations_path(paths)
-}
-
-/// Load the signed revocations this device verified, for peer admission.
-///
-/// A missing list means no revocation has been learned yet; any other read, decode
-/// or signature failure aborts collaborative networking rather than treating corrupt
-/// trust state as empty.
-pub fn load_revocation_list(
-    paths: &IdentityPaths,
-) -> Result<RevocationList, tilo_device_identity::RevocationsError> {
-    tilo_device_identity::read_revocations(paths)
-}
-
-/// Where this computer's device certificate lives, [`IdentityPaths::default_system`] unless
-/// [`IDENTITY_ROOT_ENV`] overrides it.
+/// Where this computer's device certificate and key live: under the one identity root
+/// every program of the account reads
+/// ([`tilo_device_identity::persist::collaboration_identity_root`]).
 #[must_use]
 pub fn identity_paths() -> IdentityPaths {
-    match std::env::var(IDENTITY_ROOT_ENV) {
-        Ok(root) if !root.is_empty() => IdentityPaths::under(PathBuf::from(root)),
-        _ => IdentityPaths::default_system(),
-    }
+    IdentityPaths::under(tilo_device_identity::persist::collaboration_identity_root())
 }
 
 /// The device's Ed25519 public key, as this computer's daemon answers it ([`DeviceActions`]).
@@ -484,7 +461,7 @@ mod tests {
             let cert = signed_cert(device_public(), NOW_NS - 1, None);
             put_cert(&paths, &cert);
             let mut env = tilo_test_env::ScopedEnv::new();
-            env.set(IDENTITY_ROOT_ENV, &root);
+            env.set("TILO_IDENTITY_ROOT", &root);
 
             let selected = identity_paths();
             assert_eq!(
@@ -496,13 +473,14 @@ mod tests {
             assert_eq!(certified.cert(), &cert);
         }
 
-        phase no_override_is_the_systems_identity;
+        phase no_override_is_the_one_identity_root;
         {
             let mut env = tilo_test_env::ScopedEnv::new();
-            env.remove(IDENTITY_ROOT_ENV);
+            env.remove("TILO_IDENTITY_ROOT");
             assert_eq!(
                 identity_paths().device_dir,
-                IdentityPaths::default_system().device_dir
+                IdentityPaths::under(tilo_device_identity::persist::collaboration_identity_root())
+                    .device_dir
             );
         }
     }

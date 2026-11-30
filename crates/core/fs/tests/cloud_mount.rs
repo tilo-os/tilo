@@ -18,14 +18,14 @@ use cloud_source_dav::DavSource;
 use cloud_source_dav::fake::{FakeDav, PASSWORD, USER};
 use cloud_source_sftp::fake::{FakeSftp, PASSWORD as SFTP_PASSWORD, USER as SFTP_USER};
 use cloud_source_sftp::{SftpConfig, SftpSource};
-use runtime_fs::cloud::{
-    CloudClient, CloudMount, CloudRequest, CloudResponse, CloudSocket, FileReply, FileRequest,
-    MountHealth,
-};
 use tilo_fs::cloud::credential::{MountReply, ToMount, line};
 use tilo_fs::cloud::service::dispatch;
 use tilo_fs::cloud::volume::{DEFAULT_IDLE_POLL_MAX, ROOT_INO};
 use tilo_fs::cloud::{CloudService, CloudVolume, InProcessLauncher, ServiceConfig, VolumeConfig};
+use tilo_fs_client::cloud::{
+    CloudClient, CloudMount, CloudRequest, CloudResponse, CloudSocket, FileReply, FileRequest,
+    MountHealth,
+};
 
 fn credential() -> Credential {
     Credential::Basic {
@@ -1335,8 +1335,8 @@ tilo_test_env::scenario! {
         server.put("a.txt", b"a");
         let mut account = serve(&server);
         let runtime = tempfile::tempdir().unwrap();
-        let socket = runtime_fs::cloud::socket_in(runtime.path());
-        let files_socket = runtime_fs::cloud::files_socket_in(runtime.path());
+        let socket = tilo_fs_client::cloud::socket_in(runtime.path());
+        let files_socket = tilo_fs_client::cloud::files_socket_in(runtime.path());
         account
             .service
             .serve_control(&socket, CloudSocket::Accounts)

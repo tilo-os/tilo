@@ -1385,7 +1385,7 @@ impl Ceremony {
         }
         let mut joined = JoinedDevice::default();
         if let Some(paths) = self.session.identity_paths()
-            && let Ok(profile) = tilo_identity_client::load_metadata_from_path(&identity.path)
+            && let Ok(profile) = tilo_identity::store::load_metadata_from_path(&identity.path)
             && hex::encode(profile.group_public_key) == identity.fingerprint
             && let Ok(cert) =
                 read_device_cert(&paths.device_cert_for_user(&profile.group_public_key))

@@ -42,7 +42,7 @@ pub fn verify_pcr_prediction(
     let mut message = field("approved_policy")?;
     let signature = field("signature")?;
     message.extend_from_slice(&generation.to_be_bytes());
-    crate::verify_rsa_sha256(public_key_pem, &message, &signature)
+    tilo_crypto::verify_rsa_sha256(public_key_pem, &message, &signature)
 }
 
 #[cfg(test)]
@@ -50,12 +50,12 @@ mod tests {
     use super::*;
 
     fn signed(generation: u64, edit: impl FnOnce(&mut serde_json::Value)) -> (String, Vec<u8>) {
-        let authority = crate::generate_tpm_authority_key().expect("RSA authority");
+        let authority = tilo_crypto::generate_tpm_authority_key().expect("RSA authority");
         let approved: Vec<u8> = (0..32).collect();
         let mut message = approved.clone();
         message.extend_from_slice(&generation.to_be_bytes());
-        let signature =
-            crate::sign_rsa_sha256(authority.private_key_pem(), &message).expect("sign policy");
+        let signature = tilo_crypto::sign_rsa_sha256(authority.private_key_pem(), &message)
+            .expect("sign policy");
         let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
         let mut prediction = serde_json::json!({
             "generation": generation, "pcr_bank": "sha256", "pcrs": [11],

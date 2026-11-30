@@ -49,7 +49,7 @@ impl ImageModel {
         person: &str,
     ) -> Result<Self, String> {
         let search = search.ok_or_else(|| "the device's search is not served yet".to_owned())?;
-        let client = runtime_fs::blobs::BlobClient::connect_session(blob_socket)
+        let client = tilo_fs_client::blobs::BlobClient::connect_session(blob_socket)
             .map_err(|error| format!("the blob service did not answer: {error}"))?;
         let store = tilo_content::ContentStore::from_backend(Arc::new(
             tilo_content_device::DeviceBackend::new(client),

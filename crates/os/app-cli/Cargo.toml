@@ -11,10 +11,6 @@ description = "What software this machine can open but has not installed yet, an
 name = "app_cli"
 path = "src/lib.rs"
 
-[[bin]]
-name = "app"
-path = "src/main.rs"
-
 [features]
 # Honour the developer-only environment overrides (`package_store::dev_env`)
 # in a release build. Debug builds always honour them; shipped images never
@@ -28,8 +24,6 @@ tilo-advisory-lock = { path = "../../platform/advisory-lock" }
 tilo-files = { path = "../../platform/tilo-files" }
 # A change from a terminal goes over the daemon's action wire, as far as its own person's calls.
 tilo-actions = { path = "../../core/actions" }
-# `tilo-install check` is run with a bounded deadline and bounded output.
-bounded-command = { package = "tilo-bounded-command", path = "../../platform/bounded-command" }
 tilo-formats = { path = "../../ui/tilo-formats" }
 # The person's interface language, for the catalogue's localized names: the
 # same one answer every surface resolves its language from.
@@ -81,23 +75,14 @@ rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
 ed25519-dalek = { workspace = true, features = ["rand_core"] }
+getrandom.workspace = true
 tempfile.workspace = true
+toml.workspace = true
 tilo-test-env = { path = "../../../tools/test-env" }
 # The tests confine a checkpoint write with the launcher's Landlock plan and
 # resolve an installed app's service binds the way a launch does. The library
 # reads manifests through tilo-app-package and never links the launcher.
 launcher = { path = "../../core/launcher" }
-# A test's daemon installs the way the device's does, through the same changes
-# the cache's actions make.
-package-actions = { path = "../../core/package-actions" }
-# A tilolang package built against a standard library the device lacks installs with the
-# runtime that carries it, and opens on it.
-tilolang = { path = "../../lang/tilolang" }
-tilolang-tilo = { path = "../../lang/tilolang-tilo" }
-
-[[test]]
-name = "it"
-path = "tests/it.rs"
 
 [lints]
 workspace = true

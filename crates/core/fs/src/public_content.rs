@@ -17,8 +17,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use runtime_fs::blobs::{BlobError, BlobFuture, PublicRead, ReadOutcome};
+use runtime_fs::blobs::BlobFuture;
 use serde::{Deserialize, Serialize};
+use tilo_fs_client::blobs::{BlobError, PublicRead, ReadOutcome};
 use tilo_lock::MutexRecover as _;
 
 use crate::store::area::{AreaKey, FileArea};

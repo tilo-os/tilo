@@ -11,9 +11,7 @@ use tilo_app_package::{ExternalSigner, SigningIdentity};
 use tilo_device_identity::IdentityPaths;
 
 pub fn device_identity() -> anyhow::Result<SigningIdentity> {
-    let paths = std::env::var_os("TILO_IDENTITY_ROOT")
-        .filter(|v| !v.is_empty())
-        .map_or_else(IdentityPaths::default_system, IdentityPaths::under);
+    let paths = IdentityPaths::under(tilo_device_identity::persist::collaboration_identity_root());
     let actions = tilo_device_identity::login::daemon::DeviceActions::here(paths)
         .map_err(anyhow::Error::msg)?;
     let key = actions.device_key()?;
