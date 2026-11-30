@@ -68,9 +68,18 @@ pub const DAEMON_SYSTEM_PROFILE: &str = "/var/lib/tilo/state";
 /// computer's own, on a computer whose daemon is the system's (`system`): the system unit names its
 /// own profile, and is the computer's; any other profile is served apart, as one account's (a
 /// test's, a VM host's, a stack's), even on Tilo OS.
+///
+/// The system profile alone says so too: root keeps it outside every person's home, and a machine
+/// that starts the daemon itself — no systemd unit to read, and an endpoint it is about to bind —
+/// hands it that profile to say the same thing. Reading only the unit and the endpoint left such a
+/// daemon serving the computer's profile as one account's, so the account that made the computer's
+/// person was recorded for no one and every action only that person's root signs waited for a
+/// device of theirs that this one is.
 #[must_use]
 pub fn serves_the_computer(system: bool, named: Option<&std::path::Path>) -> bool {
-    system && named.is_none_or(|profile| profile == std::path::Path::new(DAEMON_SYSTEM_PROFILE))
+    let system_profile = std::path::Path::new(DAEMON_SYSTEM_PROFILE);
+    named.is_some_and(|profile| profile == system_profile)
+        || system && named.is_none_or(|profile| profile == system_profile)
 }
 
 /// Whether this computer's daemon is the system's: Tilo OS runs it from boot as its own
@@ -263,6 +272,27 @@ mod tests {
         assert_eq!(Reach::named(Some(&value(""))), Reach::Owned);
         assert_eq!(Reach::named(Some(&value("owned"))), Reach::Owned);
         assert_eq!(Reach::named(Some(&value("something else"))), Reach::Owned);
+    }
+
+    /// The system profile is the computer's whatever the unit and the endpoint say: a machine
+    /// that starts its daemon itself hands it that profile, and it is the computer's daemon.
+    #[test]
+    fn a_daemon_serving_the_system_profile_is_the_computers() {
+        let system = Some(std::path::Path::new(DAEMON_SYSTEM_PROFILE));
+        assert!(serves_the_computer(false, system));
+        assert!(serves_the_computer(true, system));
+        assert!(
+            serves_the_computer(true, None),
+            "the unit's daemon names no other profile"
+        );
+        assert!(
+            !serves_the_computer(false, None),
+            "no unit, no endpoint: one account's"
+        );
+        assert!(
+            !serves_the_computer(true, Some(std::path::Path::new("/tmp/a-stack"))),
+            "a profile served apart is one account's, even on Tilo OS"
+        );
     }
 
     #[test]
