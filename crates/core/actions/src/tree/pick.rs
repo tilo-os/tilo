@@ -96,11 +96,11 @@ pub fn pick_action<'a>(
     let id = |action: &ActionDescriptor| action.address.action.clone();
     if let Some(found) = actions
         .iter()
-        .find(|action| id(action).eq_ignore_ascii_case(name))
+        .find(|action| same_words(&id(action), name))
         .or_else(|| {
             actions
                 .iter()
-                .find(|action| action.action_label.eq_ignore_ascii_case(name))
+                .find(|action| same_words(&action.action_label, name))
         })
     {
         return Ok(found);
@@ -144,13 +144,27 @@ pub fn only_by_id<'a>(
         .then_some((path.as_str(), first))
 }
 
+/// Whether `a` and `b` are the same words, whatever their case and whichever of `-`, `_` or a
+/// space joins them: a native verb is `new-page` and a tilolang action `new_note`, and an agent
+/// asked for either writes both.
+fn same_words(a: &str, b: &str) -> bool {
+    let word = |c: char| {
+        if matches!(c, '-' | ' ') {
+            '_'
+        } else {
+            c.to_ascii_lowercase()
+        }
+    };
+    a.len() == b.len() && a.chars().map(word).eq(b.chars().map(word))
+}
+
 /// How well `name` names `action`: its id, its label, the start of its id,
 /// or not at all.
 pub fn action_rank(name: &str, action: &ActionDescriptor) -> Option<u8> {
-    if action.address.action.eq_ignore_ascii_case(name) {
+    if same_words(&action.address.action, name) {
         return Some(0);
     }
-    if action.action_label.eq_ignore_ascii_case(name) {
+    if same_words(&action.action_label, name) {
         return Some(1);
     }
     action
@@ -202,7 +216,14 @@ pub fn reads_action(actions: &[ActionDescriptor]) -> Option<ActionDescriptor> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Node, TypeNames, pick};
+    use super::{Node, TypeNames, pick, same_words};
+
+    #[test]
+    fn an_action_is_named_by_its_words_whichever_joins_them() {
+        assert!(same_words("new_note", "new-note"));
+        assert!(same_words("New note", "new_note"));
+        assert!(!same_words("new_note", "new_notes"));
+    }
 
     fn page(id: &str, label: &str, parent: &str, ordinal: usize) -> Node {
         Node {

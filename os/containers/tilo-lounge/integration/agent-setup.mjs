@@ -481,15 +481,16 @@ const call = async (name, args) => {
 await ask('initialize', {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'check-second', version: '1'}});
 otherAgent.stdin.write(`${JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'})}\n`);
 const noteTitle = 'Hello from the second agent';
-await call('tilo_do', {path: 'tasks#open'});
-await call('tilo_do', {path: 'tasks#create', args: {title: noteTitle}});
+// What `tilo login` tells every agent to do first, as it says it.
+await call('tilo_do', {path: 'notes#open'});
+await call('tilo_do', {path: 'notes#new-note', args: {title: noteTitle}});
 // The first agent still acts after the second did: it lists the notes, the
 // second agent's among them.
 const firstAnswer = new Promise(resolve => {
   let seen = '';
   mcp.stdout.on('data', chunk => { seen += chunk; if (seen.includes('"id":3')) resolve(seen); });
 });
-mcp.stdin.write(`${JSON.stringify({jsonrpc: '2.0', id: 3, method: 'tools/call', params: {name: 'tilo_ls', arguments: {path: 'tasks/tasks.issues'}}})}\n`);
+mcp.stdin.write(`${JSON.stringify({jsonrpc: '2.0', id: 3, method: 'tools/call', params: {name: 'tilo_ls', arguments: {path: 'notes'}}})}\n`);
 const firstSaid = await Promise.race([firstAnswer, sleep(stepLimit(4)).then(() => 'no answer')]);
 report.firstAfterSecond = firstSaid.slice(-600);
 if (!firstSaid.includes(noteTitle)) await fail(`the first agent no longer reads the workspace after the second acted: ${firstSaid.slice(-600)}`);
