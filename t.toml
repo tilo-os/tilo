@@ -4111,13 +4111,17 @@ name = "chromium-blocker"
 # it, so it is built on its own here and `chromium-engine` reads the library: a dependant is keyed
 # by what its need output, not by what the need read, so a head that moved a manifest builds the
 # library again (seconds) and the engine not at all while its bytes stay the same.
+# Its build is named to t (`cargo`), so it starts on a kept thin-app build and main's warm run keeps one:
+# a cold one is over a thousand compiles, half an hour on a loaded node.
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "build --locked -p tilo-chromium-blocker --profile thin-app"
 run = '''set -euo pipefail
 cargo build --locked -p tilo-chromium-blocker --profile thin-app
 rm -rf /target/chromium-blocker && mkdir -p /target/chromium-blocker
 cp "$CARGO_TARGET_DIR/thin-app/libtilo_chromium_blocker.a" /target/chromium-blocker/
 '''
 outputs = ["/target/chromium-blocker/**"]
+on = ["warm"]
 requires = ["arch=x86_64"]
 timeout_secs = 1800
 default = false
