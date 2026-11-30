@@ -481,6 +481,11 @@ action show_page(d: Document, p: Page, width: Int) (icon: .image, label: "Draw a
         return
     }
     if d.pictures.any(x -> x.page == p and x.width == wanted) {
+        // A picture at this width already says the page draws: why an earlier look failed
+        // no longer stands.
+        if d.trouble != "" {
+            d.trouble = ""
+        }
         return
     }
     match pdf.picture(file_of(d, p), p.source_page, wanted) {
@@ -490,6 +495,11 @@ action show_page(d: Document, p: Page, width: Int) (icon: .image, label: "Draw a
                 kept.url = file.url
             } else {
                 d.pictures.insert(Picture(page: p, width: wanted, url: file.url))
+            }
+            // The page drew, so a page whose record arrived after a failed look now shows: the
+            // invariant that every view of a resource shows its change.
+            if d.trouble != "" {
+                d.trouble = ""
             }
         }
         .err(why) => {

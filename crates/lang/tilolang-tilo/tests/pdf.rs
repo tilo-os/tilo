@@ -5,6 +5,8 @@
 #[cfg(test)]
 mod cases {
 
+    use std::cell::Cell;
+
     use crate::common::*;
     use tilolang_runtime::{InvokeOutcome, PdfHost, ResourceRef, Runtime, Space, UiNode, Value};
 
@@ -130,6 +132,52 @@ mod cases {
         }
     }
 
+    /// An engine whose first look at a page cannot draw it, as a reader sees a page record whose
+    /// fields have not arrived yet: the engine says the page is not there, and draws it once it
+    /// is asked again.
+    struct LatePage(Cell<bool>);
+
+    impl PdfHost for LatePage {
+        fn pages(&self, bytes: &[u8]) -> Result<String, String> {
+            Engine.pages(bytes)
+        }
+
+        fn outline(&self, bytes: &[u8]) -> Result<String, String> {
+            Engine.outline(bytes)
+        }
+
+        fn text(&self, bytes: &[u8], page: i64) -> Result<String, String> {
+            Engine.text(bytes, page)
+        }
+
+        fn links(&self, bytes: &[u8], page: i64) -> Result<String, String> {
+            Engine.links(bytes, page)
+        }
+
+        fn fields(&self, bytes: &[u8]) -> Result<String, String> {
+            Engine.fields(bytes)
+        }
+
+        fn markup(&self, bytes: &[u8]) -> Result<String, String> {
+            Engine.markup(bytes)
+        }
+
+        fn picture(&self, bytes: &[u8], page: i64, width: i64) -> Result<Vec<u8>, String> {
+            if self.0.replace(true) {
+                return Engine.picture(bytes, page, width);
+            }
+            Err(format!("the document has no page {page}"))
+        }
+
+        fn import(&self, bytes: &[u8]) -> Result<String, String> {
+            Engine.import(bytes)
+        }
+
+        fn save(&self, sources: &[&[u8]], request: &str) -> Result<Vec<u8>, String> {
+            Engine.save(sources, request)
+        }
+    }
+
     /// The address a content store names `bytes` by.
     fn digest_of(bytes: &[u8]) -> String {
         blake3::hash(bytes).to_hex().to_string()
@@ -145,9 +193,13 @@ mod cases {
 
     impl Reader {
         fn new() -> Self {
+            Self::with_pdf(Engine)
+        }
+
+        fn with_pdf(pdf: impl PdfHost + 'static) -> Self {
             let authority = TestAuthority::new();
             let rt = Runtime::new(ResourceStore::in_memory(), authority.clone()).unwrap();
-            rt.set_pdf(Engine);
+            rt.set_pdf(pdf);
             let device = Files::default();
             rt.set_blobs(device.clone());
             let clipboard = Clipboard::default();
@@ -604,6 +656,52 @@ mod cases {
                     .ends_with(&digest_of(b""))
             );
             assert_eq!(reader.count(&doc, "marks"), 0);
+        }
+    }
+
+    tilo_test_env::scenario! {
+        fn e2e_pdf_3;
+
+        phase a_page_that_could_not_be_drawn_is_drawn_once_its_record_arrives;
+        // A window can read a page record before its fields arrived (one instance writes the
+        // page, another shows it): the first look says why, and the look after the record is
+        // whole draws the page and takes the reason away.
+        {
+            let reader = Reader::with_pdf(LatePage(Cell::new(false)));
+            let doc = reader.open();
+            let first = reader.page(&doc, 0);
+            reader.call(
+                "show_page",
+                vec![
+                    Value::resource(&doc),
+                    Value::resource(&first),
+                    Value::Int(900),
+                ],
+            );
+            assert_eq!(
+                reader.text(&doc, "trouble"),
+                "the document has no page 1",
+                "a page that could not be drawn says why"
+            );
+            assert_eq!(reader.count(&doc, "pictures"), 0);
+            reader.call(
+                "show_page",
+                vec![
+                    Value::resource(&doc),
+                    Value::resource(&first),
+                    Value::Int(900),
+                ],
+            );
+            assert_eq!(
+                reader.text(&doc, "trouble"),
+                "",
+                "the reason stands no more once the page drew"
+            );
+            assert_eq!(
+                reader.count(&doc, "pictures"),
+                1,
+                "the page the record now holds is drawn"
+            );
         }
     }
 
