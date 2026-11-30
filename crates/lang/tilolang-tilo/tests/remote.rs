@@ -806,6 +806,78 @@ mod cases {
         assert!(desk.sessions().is_empty());
         assert!(desk.items(&desk.root, "connections").is_empty());
     }
+
+    phase a_tilo_device_opens_its_view_and_never_streams;
+    {
+        let desk = Desk::new();
+        // Another of the person's Tilo devices is named by its endpoint id and signs in as
+        // itself; it has no port and keeps no secret.
+        let studio = desk.add(&[
+            ("name", Value::text("Studio")),
+            ("host", Value::text("studio.local")),
+            ("kind", desk.case("ConnectionKind", "tilo")),
+        ]);
+        assert_eq!(desk.field(&studio, "port"), Value::Int(0));
+        assert_eq!(
+            desk.field(&studio, "auth"),
+            desk.case("AuthMethod", "device_identity")
+        );
+        // A name that is no endpoint id is refused in the device's own words.
+        let refused = desk.refused(
+            "add_connection",
+            &[
+                ("r", Value::resource(&desk.root)),
+                ("name", Value::text("Bench")),
+                ("host", Value::text("bench local")),
+                ("kind", desk.case("ConnectionKind", "tilo")),
+            ],
+        );
+        assert!(
+            refused.contains("exact endpoint id"),
+            "a device is named by its endpoint id: {refused}"
+        );
+        // Opening the device shows its resource view, from what the system says of it, and
+        // streams nothing: a Tilo device's screen never crosses devices.
+        let shown = page(&desk, &studio);
+        assert!(
+            desk.device.streams.borrow().is_empty(),
+            "no stream is opened for a Tilo device"
+        );
+        assert!(
+            shows(&shown, "Studio"),
+            "the device's name reads: {}",
+            dump(shown.tree())
+        );
+        assert!(
+            shows(&shown, "On your network"),
+            "and where it is: {}",
+            dump(shown.tree())
+        );
+        // Its screen never crosses: the page stands from what the system says of the device,
+        // and no stream is opened for it.
+        assert!(
+            shows(&shown, "Screens"),
+            "and what it shows of itself: {}",
+            dump(shown.tree())
+        );
+        // A device that is not one of the person's says so in words: roles never reach it.
+        let stranger = desk.add(&[
+            ("name", Value::text("Stranger")),
+            ("host", Value::text("not-mine")),
+            ("kind", desk.case("ConnectionKind", "tilo")),
+        ]);
+        let shown = page(&desk, &stranger);
+        assert!(
+            shows(&shown, "isn't one of yours"),
+            "a device the person holds no access to is refused: {}",
+            dump(shown.tree())
+        );
+        assert!(
+            shows(&shown, "roles never reach a device"),
+            "and says why: {}",
+            dump(shown.tree())
+        );
+    }
     }
 
     // ------------------------------------------------------------ real servers

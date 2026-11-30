@@ -1502,6 +1502,131 @@ mod cases {
                 s.labels()
             );
         }
+
+    phase deleting_a_branch_always_confirms_and_once;
+    {
+        let s = Site::new();
+        let dispatch = Dispatch::new();
+        s.rt.set_foreign_invoker(dispatch.clone());
+        s.open(REPO);
+        s.call(
+            "create_branch",
+            vec![Value::resource(&s.root), Value::text("topic")],
+        );
+        s.call("checkout_branch", vec![Value::resource(&s.root), Value::text("main")]);
+        s.call("switch_carrying", vec![Value::resource(&s.root)]);
+        let branches = s.view_window("branches");
+        let delete = of_kind(branches.tree(), "ui.Button")
+            .into_iter()
+            .find(|b| b.props.get("label") == Some(&Value::text("Delete")))
+            .expect("the branch that is not checked out has a Delete button")
+            .key
+            .clone();
+        let press = |shift| {
+            let held = tilolang_runtime::Held {
+                shift,
+                ..tilolang_runtime::Held::default()
+            };
+            branches.fire_held(&delete, "press", None, None, held).unwrap()
+        };
+        // The repository on the device changes, which undo cannot take back: Delete asks,
+        // Shift held or not, and nothing is deleted before the yes.
+        for shift in [false, true] {
+            let tilolang_runtime::InvokeOutcome::Asked(_) = press(shift) else {
+                panic!("a press of Delete confirms it first, Shift held: {shift}");
+            };
+            assert_eq!(dispatch.asked().0, s.app.action("delete_branch"));
+        }
+        assert!(s.engine.asked_with("delete_branch").is_empty(), "nothing is deleted yet");
+        let id = s.app.action("delete_branch");
+        let out = s
+            .rt
+            .invoke_approved_through(
+                &me(),
+                None,
+                (id.as_str(), vec![Value::resource(&s.root), Value::text("topic")]),
+                None,
+            )
+            .unwrap();
+        assert!(matches!(out, tilolang_runtime::InvokeOutcome::Done(_)), "{out:?}");
+        assert_eq!(s.engine.asked_with("delete_branch").len(), 1, "it goes on the yes");
+
+        // The branch row's Delete key calls the delete: the press confirms once, there,
+        // Shift held or not.
+        s.call(
+            "create_branch",
+            vec![Value::resource(&s.root), Value::text("topic")],
+        );
+        s.call("checkout_branch", vec![Value::resource(&s.root), Value::text("main")]);
+        s.call("switch_carrying", vec![Value::resource(&s.root)]);
+        let branches = s.view_window("branches");
+        let row = of_kind(branches.tree(), "ui.ListItem")
+            .into_iter()
+            .find(|item| item.props.get("value") == Some(&Value::text("topic")))
+            .expect("the branch is a row")
+            .key
+            .clone();
+        let asked = dispatch.len();
+        let held = tilolang_runtime::Held {
+            shift: true,
+            ..tilolang_runtime::Held::default()
+        };
+        let tilolang_runtime::InvokeOutcome::Waits { run, .. } = branches
+            .fire_held(&row, "shortcut", Some(&Value::text("Delete")), None, held)
+            .unwrap()
+        else {
+            panic!("the Delete key waits for the yes to the delete it calls");
+        };
+        assert_eq!(dispatch.len(), asked + 1, "the press asks once");
+        assert_eq!(dispatch.asked().0, s.app.action("delete_branch"));
+        assert_eq!(s.engine.asked_with("delete_branch").len(), 1, "nothing more is deleted yet");
+        let out = dispatch.allow(&s.rt, &run);
+        assert!(matches!(out, tilolang_runtime::RunOutcome::Done(_)), "{out:?}");
+        assert_eq!(s.engine.asked_with("delete_branch").len(), 2);
+        assert_eq!(dispatch.len(), asked + 1, "and asks nothing more");
+    }
+
+    phase pushing_leaves_the_system_so_it_always_confirms;
+    {
+        let s = Site::new();
+        let dispatch = Dispatch::new();
+        s.rt.set_foreign_invoker(dispatch.clone());
+        s.open(REPO);
+        let window = s.window();
+        let push = of_kind(window.tree(), "ui.Button")
+            .into_iter()
+            .find(|b| b.props.get("label") == Some(&Value::text("Push")))
+            .expect("the window offers Push")
+            .key
+            .clone();
+        // What a push sends, everyone who reads the remote has: it asks, Shift held or not,
+        // and nothing goes before the yes.
+        for shift in [false, true] {
+            let held = tilolang_runtime::Held {
+                shift,
+                ..tilolang_runtime::Held::default()
+            };
+            let tilolang_runtime::InvokeOutcome::Asked(_) =
+                window.fire_held(&push, "press", None, None, held).unwrap()
+            else {
+                panic!("a press of Push confirms it first, Shift held: {shift}");
+            };
+            assert_eq!(dispatch.asked().0, s.app.action("push"));
+        }
+        assert!(s.engine.asked_with("push").is_empty(), "nothing is pushed before the yes");
+        let id = s.app.action("push");
+        let out = s
+            .rt
+            .invoke_approved_through(
+                &me(),
+                None,
+                (id.as_str(), vec![Value::resource(&s.root), Value::text("")]),
+                None,
+            )
+            .unwrap();
+        assert!(matches!(out, tilolang_runtime::InvokeOutcome::Done(_)), "{out:?}");
+        assert_eq!(s.engine.asked_with("push").len(), 1, "it goes on the yes");
+    }
     }
 
     /// Every node under `node`, depth first.

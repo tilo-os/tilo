@@ -763,5 +763,105 @@ mod cases {
                 "the first subscription is the one thing to do: the reading pane says nothing"
             );
         }
+
+    phase the_window_shows_its_places_rows_and_the_article_in_the_reading_chosen;
+    {
+        let feeds = Feeds::new();
+        feeds.subscribe(GUARDIAN);
+        feeds.subscribe(CAPSULE);
+        feeds.refresh();
+        let window = feeds.feeds_window();
+        let places: Vec<String> = of_kind(window.tree(), "ui.NavItem")
+            .into_iter()
+            .map(|item| text(item, "label"))
+            .collect();
+        assert!(places.contains(&"All articles".to_owned()), "{places:?}");
+        assert!(places.contains(&"Unread".to_owned()), "{places:?}");
+        assert!(
+            places.contains(&"The Guardian: World".to_owned()),
+            "{places:?}"
+        );
+
+        // The reading pane reads the first article of the place until a person chooses one:
+        // the pane says something from the start, and the list keeps its room beside it.
+        assert!(
+            of_kind(window.tree(), "ui.Button").into_iter().any(|button| {
+                matches!(
+                    button.props.get("label"),
+                    Some(Value::Text(label)) if label == "Mark as read" || label == "Mark as unread"
+                )
+            }),
+            "the window's reading pane reads the first article: {}",
+            dump(window.tree())
+        );
+
+        // A folder's row and a subscription's row each offer what is done to them, on the
+        // row itself.
+        feeds.call(
+            "new_folder",
+            &[
+                ("lib", Value::resource(&feeds.lib)),
+                ("name", Value::text("Reading")),
+            ],
+        );
+        let window = feeds.feeds_window();
+        let menu_of = |label: &str| -> Vec<String> {
+            let row = of_kind(window.tree(), "ui.NavItem")
+                .into_iter()
+                .find(|item| item.props.get("label") == Some(&Value::text(label)))
+                .unwrap_or_else(|| panic!("the row called {label}"))
+                .clone();
+            row.of_kind("ui.MenuItem")
+                .into_iter()
+                .map(|item| text(item, "label"))
+                .collect()
+        };
+        assert_eq!(menu_of("Reading"), ["Rename", "Delete folder"]);
+        assert_eq!(
+            menu_of("The Guardian: World"),
+            ["Mark all as read", "Rename", "Move to folder", "Unsubscribe"]
+        );
+
+        // A subscription just added is read and shown, so the window stands on it.
+        let rows = of_kind(window.tree(), "ui.ListItem")
+            .into_iter()
+            .map(row_item)
+            .count();
+        assert_eq!(rows, 1, "the capsule's own article, in the place it opened");
+
+        feeds.call(
+            "show_place",
+            &[
+                ("reader", Value::resource(&feeds.reader())),
+                ("place", Value::text("all")),
+            ],
+        );
+        let all = feeds.feeds_window();
+        let rows = of_kind(all.tree(), "ui.ListItem")
+            .into_iter()
+            .map(row_item)
+            .count();
+        assert_eq!(rows, 3, "two articles and the capsule's");
+
+        // Marking a subscription read from its row reads what it holds, wherever the person
+        // is reading.
+        let guardian = feeds.feed(GUARDIAN);
+        feeds.call(
+            "mark_read",
+            &[
+                ("lib", Value::resource(&feeds.lib)),
+                (
+                    "place",
+                    Value::text(format!("feed:{}", guardian.id_string())),
+                ),
+            ],
+        );
+        assert_eq!(
+            feeds.field(&feeds.article("A quiet morning"), "read"),
+            json!(true)
+        );
+        the_article_reads_in_the_chosen_size_face_and_paper(&feeds);
+        a_search_hit_and_a_tag_name_their_place(&feeds);
+    }
     }
 }

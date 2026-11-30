@@ -104,8 +104,9 @@ mod cases {
 
     tilo_test_env::scenario! {
         fn the_cleanup_asks_is_declined_or_is_trusted;
-        // How many removals ran is read from the list's history, which the device's store holds
-        // per item it removed, so the phase that counts them there is not here yet.
+        // How many removals ran is read from the list's history. The device's store records a
+        // removal on the item it took away and names no change of the document it was taken
+        // from, so the phase that counts them there is not here yet.
 
         phase a_declined_removal_leaves_the_item_and_ends_the_run;
         {
@@ -132,6 +133,35 @@ mod cases {
             assert_eq!(w.titles(), ["b"]);
             assert_eq!(w.dispatch.len(), 0, "no call needed a person");
         }
+
+    phase the_action_asks_for_each_foreign_removal_and_replays_without_repeating_work;
+    {
+        let w = world();
+        w.add("a", true);
+        w.add("b", false);
+        w.add("c", true);
+
+        let InvokeOutcome::Waits { run, .. } = w.start() else {
+            panic!("a foreign action from an untrusted package asks");
+        };
+        assert_eq!(w.dispatch.asked().0, w.todo.action("remove"));
+        assert_eq!(w.titles(), ["a", "b", "c"], "asking changes nothing");
+
+        let RunOutcome::Waits { .. } = w.dispatch.allow(&w.rt, &run) else {
+            panic!("the second finished item asks too");
+        };
+        assert_eq!(w.titles(), ["b", "c"], "the first removal ran once");
+        assert_eq!(w.removes(), 1);
+
+        let out = w.dispatch.allow(&w.rt, &run);
+        assert_eq!(out, RunOutcome::Done(Value::Int(2)));
+        assert_eq!(w.titles(), ["b"]);
+        assert_eq!(
+            w.removes(),
+            2,
+            "replays answered from the journal never ran an action again"
+        );
+    }
 
     }
 

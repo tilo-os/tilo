@@ -2991,5 +2991,134 @@ mod ported {
             );
         }
 
+    phase a_layer_is_painted_with_a_saved_medium;
+    {
+        let c = Canvas::new();
+        let art = c.new_artwork("Oil");
+        let log = Rc::new(RefCell::new(Vec::new()));
+        c.rt.set_canvas(Drawing::recording(log.clone()));
+        let medium = returned_ref(c.call(
+            "save_medium",
+            vec![
+                Value::resource(&art),
+                Value::text("studio-oil"),
+                Value::text("Studio oil"),
+                Value::text("oil"),
+                Value::text("Loose and glossy"),
+                Value::text("linen"),
+            ],
+        ));
+        assert_eq!(c.text(&medium, "label"), "Studio oil");
+        assert_eq!(c.text(&medium, "key"), "studio-oil");
+        match c.rt.read(&art, "media").unwrap() {
+            Value::List(rows) => assert_eq!(rows.len(), 1, "the medium is saved in the artwork"),
+            other => panic!("media, not {other:?}"),
+        }
+        let layer = c.layers(&art).first().cloned().expect("a layer");
+        c.call(
+            "set_medium",
+            vec![
+                Value::resource(&art),
+                Value::resource(&layer),
+                Value::text("studio-oil"),
+            ],
+        );
+        assert_eq!(c.text(&layer, "medium"), "studio-oil");
+        let stroke = returned_ref(c.call(
+            "add_stroke",
+            vec![
+                Value::resource(&art),
+                Value::some(Value::resource(&layer)),
+                Value::List(vec![
+                    Value::Float(1.0),
+                    Value::Float(2.0),
+                    Value::Float(1.0),
+                ]),
+                Value::Float(6.0),
+                Value::text("#1d1b19"),
+                Value::text("round"),
+            ],
+        ));
+        c.call(
+            "wet_mark",
+            vec![Value::resource(&stroke), Value::Bool(true)],
+        );
+        assert!(c.flag(&stroke, "wet"));
+        c.call("draw_look", vec![Value::resource(&art), Value::Int(128)]);
+        let seen = log.borrow().first().cloned().expect("the engine was asked");
+        for field in [
+            "\"medium\":\"studio-oil\"",
+            "\"wet\":true",
+            "\"medium_id\":\"studio-oil\"",
+            "\"engine\":\"oil\"",
+        ] {
+            assert!(seen.contains(field), "the engine reads {field}: {seen}");
+        }
+    }
+
+    phase the_window_offers_its_sizes_shortcuts_and_help;
+    {
+        let c = Canvas::new();
+        let mut library = c
+            .rt
+            .open_view(&me(), &c.app.view("library"), vec![Value::resource(&c.root)])
+            .unwrap();
+        library.set_lazy_rows(false).unwrap();
+        of_kind(library.tree(), "ui.Button")
+            .into_iter()
+            .find(|node| text_prop(node, "label") == "New artwork")
+            .unwrap_or_else(|| panic!("the library offers a new artwork: {}", dump(library.tree())));
+        let start = of_kind(library.tree(), "ui.MenuButton")
+            .into_iter()
+            .find(|node| text_prop(node, "label") == "Start from")
+            .unwrap_or_else(|| {
+                panic!("the library offers a size to start from: {}", dump(library.tree()))
+            });
+        let sizes: Vec<String> = of_kind(start, "ui.MenuItem")
+            .into_iter()
+            .map(|node| text_prop(node, "label"))
+            .collect();
+        for size in [
+            "Screen, 1920 × 1080",
+            "A4, 2480 × 3508",
+            "Letter, 2550 × 3300",
+            "Poster, 3600 × 5400",
+            "Sprite, 32 × 32",
+        ] {
+            assert!(sizes.iter().any(|s| s == size), "the presets offer {size}: {sizes:?}");
+        }
+        let art = c.new_artwork("Keys");
+        let mut view = c.window(&art);
+        let keys = |view: &ViewInstance| {
+            let mut held = Vec::new();
+            for node in of_kind(view.tree(), "ui.Button") {
+                if let Some(Value::List(keys)) = node.props.get("keys") {
+                    held.extend(keys.iter().filter_map(|k| k.as_text().map(str::to_owned)));
+                }
+            }
+            for node in of_kind(view.tree(), "ui.MenuItem") {
+                if let Some(Value::Text(key)) = node.props.get("key") {
+                    held.push(key.clone());
+                }
+            }
+            held
+        };
+        let held = keys(&view);
+        for key in ["b", "i", "[", "]", "Shift+1", "Shift+0", "?"] {
+            assert!(held.iter().any(|k| k == key), "the window answers {key}: {held:?}");
+        }
+        // The help sheet names them.
+        let help = of_kind(view.tree(), "ui.Button")
+            .into_iter()
+            .find(|node| text_prop(node, "label") == "Keyboard shortcuts")
+            .expect("the window offers its keyboard reference")
+            .key
+            .clone();
+        view.fire(&help, "press").unwrap();
+        view.poll_patches().unwrap();
+        let shown = of_kind(view.tree(), "ui.KeyHint").len();
+        assert!(shown >= 20, "the reference lists the keys: {shown}");
+    }
+
     }
 }
