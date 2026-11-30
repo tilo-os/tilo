@@ -362,9 +362,12 @@ impl JoinedChannel {
             if let Some(record) = record {
                 context = context.on_record(record).of_kind(resource_type);
             }
+            if founding {
+                context = context.refusing_founding(founding_refusal);
+            }
             // A change or a read the caller may not make is refused for that, whether or not a
             // store is here.
-            context.decide(&command).await.map_err(|refusal| {
+            let decided = context.decide(command).await.map_err(|refusal| {
                 BrokerError::failed(match refusal {
                     tilo_actions::remote::ActionCallError::Refused { reason }
                     | tilo_actions::remote::ActionCallError::Unavailable { reason } => reason,
@@ -374,18 +377,18 @@ impl JoinedChannel {
             let Some(service) = service else {
                 // A host that keeps no store keeps no record either; every record a workspace
                 // keeps is sealed, and nothing here can read one.
-                if matches!(command, collab_types::store::wire::Command::RecordSealed) {
+                if matches!(
+                    decided.command(),
+                    collab_types::store::wire::Command::RecordSealed
+                ) {
                     return Ok(collab_types::store::wire::Reply::Sealed { sealed: true });
                 }
                 return Err(BrokerError::failed(
                     "this device keeps no store for apps' resources".into(),
                 ));
             };
-            if founding {
-                context = context.refusing_founding(founding_refusal);
-            }
-            let changes = command.writes() && context.record().is_some();
-            let answer = service.command(&context, command);
+            let changes = decided.command().writes() && decided.context().record().is_some();
+            let answer = service.command(decided);
             let result = if changes {
                 super::record_changes::telling_record_changed(state, writer, answer, route).await
             } else {

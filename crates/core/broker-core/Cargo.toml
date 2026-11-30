@@ -6,6 +6,10 @@ license.workspace = true
 publish.workspace = true
 description = "The action broker's session-facing half on every host: what a step is taken by, the steps a host serves, the receipts a caller reads, and the route an app's traffic is addressed on."
 
+[features]
+# What a test asks a store with below the decision: a `DeviceSelf` the daemon did not make.
+test-support = []
+
 [dependencies]
 tilo-action-types.workspace = true
 tilo-member-types.workspace = true

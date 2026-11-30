@@ -643,7 +643,10 @@ async fn the_server_that_keeps_the_workspace_runs_a_members_agent_she_approved()
     let deadline = tilo_test_env::hang_deadline();
     let (reply_id, reply) = loop {
         let page = adas
-            .resource_command(&context, Command::Query(Query::of(MESSAGE, 50)))
+            .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+                context.clone(),
+                Command::Query(Query::of(MESSAGE, 50)),
+            ))
             .await
             .unwrap();
         let collab_types::store::wire::Reply::Page(page) = page else {
@@ -668,13 +671,13 @@ async fn the_server_that_keeps_the_workspace_runs_a_members_agent_she_approved()
         "{reply:?}"
     );
     let versions = adas
-        .resource_command(
-            &context,
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
             Command::Versions {
                 kind: MESSAGE.into(),
                 id: reply_id,
             },
-        )
+        ))
         .await
         .unwrap();
     let collab_types::store::wire::Reply::Versions(versions) = versions else {

@@ -651,7 +651,7 @@ impl tilo_workspace_service::workspaces::app_invocations::AppInvocations for App
     ) -> tilo_workspace_service::workspaces::app_invocations::StoreReading<'a> {
         Box::pin(async move {
             let invalid = |reason: String| ActionCallError::InvalidRequest { reason };
-            let decided = self.reading_caller(caller, &address.workspace)?;
+            let reader = self.reading_caller(caller, &address.workspace)?;
             let command: collab_types::store::wire::Command = serde_json::from_value(read)
                 .map_err(|error| invalid(format!("not a store command: {error}")))?;
             // A reader reads: what it changes goes through the app's actions, decided there.
@@ -665,15 +665,22 @@ impl tilo_workspace_service::workspaces::app_invocations::AppInvocations for App
                     .ok_or_else(|| ActionCallError::Unavailable {
                         reason: tilo_actions::remote::RESOURCE_READS_UNAVAILABLE.into(),
                     })?;
-            let context = crate::services::ResourceRequestContext::authenticated(
+            // The device's one reader decides the read for the caller, at the record it names, as
+            // it decides an app's own: a read of a record's changes nobody decided is refused.
+            let mut context = crate::services::ResourceRequestContext::authenticated(
                 address.app.clone(),
                 &address.workspace,
-                decided,
-            );
+                reader.clone(),
+            )
+            .decided_at(address.clone());
+            if let Some(reads) = self.records() {
+                context = context.deciding_with(reads, reader);
+            }
+            let decided = context.decide(command).await?;
             // The store answers under the workspace's async lock, and a store on another device answers
             // over its link: the read waits for both without holding the thread that asked.
             let reply = resources
-                .command(&context, command)
+                .command(decided)
                 .await
                 .map_err(|reason| ActionCallError::Unavailable { reason })?;
             serde_json::to_value(reply).map_err(|error| invalid(error.to_string()))

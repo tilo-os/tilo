@@ -137,7 +137,10 @@ pub(super) async fn chat_writes(
     )
     .serving(vec![(invocation, by.clone())]);
     workspaces
-        .resource_command(&context, Command::Batch(commands))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            Command::Batch(commands),
+        ))
         .await
         .map(drop)
 }
@@ -460,7 +463,10 @@ async fn a_member_makes_their_own_agent_and_it_answers_their_mention() {
     let deadline = tilo_test_env::hang_deadline();
     let (reply_id, reply) = loop {
         let page = beas
-            .resource_command(&context, Command::Query(Query::of(MESSAGE, 50)))
+            .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+                context.clone(),
+                Command::Query(Query::of(MESSAGE, 50)),
+            ))
             .await
             .unwrap();
         let collab_types::store::wire::Reply::Page(page) = page else {
@@ -486,13 +492,13 @@ async fn a_member_makes_their_own_agent_and_it_answers_their_mention() {
         "{reply:?}"
     );
     let versions = beas
-        .resource_command(
-            &context,
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
             Command::Versions {
                 kind: MESSAGE.into(),
                 id: reply_id.clone(),
             },
-        )
+        ))
         .await
         .unwrap();
     let collab_types::store::wire::Reply::Versions(versions) = versions else {
@@ -625,8 +631,13 @@ async fn an_agent_added_to_someone_elses_conversation_stays_its_persons() {
         kind: MESSAGE.to_owned(),
         id: "m-ada".to_owned(),
     };
-    let collab_types::store::wire::Reply::Content(Some(message)) =
-        adas.resource_command(&context, content).await.unwrap()
+    let collab_types::store::wire::Reply::Content(Some(message)) = adas
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            content,
+        ))
+        .await
+        .unwrap()
     else {
         panic!("Ada's message is kept");
     };

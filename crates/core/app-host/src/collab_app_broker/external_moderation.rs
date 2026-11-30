@@ -85,13 +85,19 @@ impl Context {
             .resources
             .as_ref()
             .ok_or("external moderation record owner unavailable")?;
+        let itself = state
+            .services
+            .device_itself
+            .as_ref()
+            .ok_or("external moderation record owner unavailable")?;
         let route = self.document.route();
         let certificate = self.document.certificate();
         let caller =
             Caller::authenticated(certificate.user_public_key, certificate.device_public_key)
                 .in_workspace(route.cluster_id.clone())
                 .through_app(route.app_id.clone());
-        let mut context = ResourceRequestContext::authenticated(
+        let mut context = ResourceRequestContext::for_the_device_itself(
+            itself,
             route.app_id.clone(),
             route.cluster_id.clone(),
             caller,
@@ -109,9 +115,13 @@ impl Context {
                 after: Vec::new(),
                 from,
             };
+            // The device checks what the app's record contains before it acts on the app's
+            // request: its own read, not one the app asked for, and nothing of it reaches the app.
+            let decided =
+                crate::services::Decided::by_the_device_itself(itself, context.clone(), command);
             let reply = self
                 .runtime
-                .block_on(service.command(&context, command))
+                .block_on(service.command(decided))
                 .map_err(|error| {
                     format!("external moderation committed report unavailable: {error}")
                 })?;

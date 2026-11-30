@@ -202,6 +202,7 @@ fn windows_in(
     let reply = server
         .runtime
         .block_on(server.workspaces().own_resource_command(
+            &tilo_app_host::services::DeviceSelf::for_tests(),
             workspace,
             PHONE,
             Command::Count {

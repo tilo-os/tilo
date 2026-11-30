@@ -101,6 +101,20 @@ pub(crate) struct ServiceWorkspaces {
     /// them as it ends.
     #[cfg(target_os = "linux")]
     jobs: OnceLock<std::sync::Weak<super::jobs::DeviceJobs>>,
+    /// What lets the device read and write its own records as itself, which the daemon made as
+    /// it started ([`device_itself`]): handed only to the shell's own resource commands, the
+    /// device's own runtimes, and its check of an app's record before it acts on the app's
+    /// request.
+    itself: Arc<tilo_broker_core::services::DeviceSelf>,
+}
+
+/// The daemon's one [`tilo_broker_core::services::DeviceSelf`]: made as its first part opens the
+/// device's workspaces, and the same one for every part after it in this process.
+fn device_itself() -> Arc<tilo_broker_core::services::DeviceSelf> {
+    static MADE: OnceLock<Arc<tilo_broker_core::services::DeviceSelf>> = OnceLock::new();
+    Arc::clone(
+        MADE.get_or_init(tilo_broker_core::services::DeviceSelf::made_once_as_the_daemon_starts),
+    )
 }
 
 impl ServiceWorkspaces {
@@ -220,7 +234,14 @@ impl ServiceWorkspaces {
             confined: OnceLock::new(),
             #[cfg(target_os = "linux")]
             jobs: OnceLock::new(),
+            itself: device_itself(),
         }
+    }
+
+    /// What lets the device's own runtimes and its shell read and write its records as itself
+    /// ([`tilo_broker_core::services::DeviceSelf`]).
+    pub(crate) const fn device_itself(&self) -> &Arc<tilo_broker_core::services::DeviceSelf> {
+        &self.itself
     }
 
     /// The one workspace this device's certificate confines it to (a workspace's VM), when it

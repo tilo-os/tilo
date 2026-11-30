@@ -108,7 +108,13 @@ pub(crate) mod testing {
         tilo_rt::app()
             .block_on(async move {
                 workspaces
-                    .own_resource_command(&workspace, &app, command, Vec::new())
+                    .own_resource_command(
+                        &tilo_broker_core::services::DeviceSelf::for_tests(),
+                        &workspace,
+                        &app,
+                        command,
+                        Vec::new(),
+                    )
                     .await
             })
             .expect("the runtime runs")

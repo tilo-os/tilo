@@ -143,7 +143,10 @@ where
     };
     match request.target.address.action.as_str() {
         TERMINAL_RECORDS => records(
-            asked.workspaces.copies().clone(),
+            (
+                asked.workspaces.copies().clone(),
+                Arc::clone(asked.workspaces.device_itself()),
+            ),
             invocation,
             workspace,
             args,
@@ -154,7 +157,7 @@ where
 
 /// Carry out the record command `args` names on Terminal's documents in `workspace`.
 fn records(
-    copies: Workspaces,
+    (copies, itself): (Workspaces, Arc<tilo_broker_core::services::DeviceSelf>),
     invocation: InvocationId,
     workspace: &str,
     args: &Map<String, Value>,
@@ -199,6 +202,7 @@ fn records(
         // A first write can wait for this device's keys of the workspace.
         let update = match copies
             .own_kind_command(
+                &itself,
                 &workspace,
                 (TERMINAL, Some(ENVIRONMENT)),
                 command,

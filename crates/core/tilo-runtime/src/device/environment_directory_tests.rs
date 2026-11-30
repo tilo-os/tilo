@@ -144,7 +144,10 @@ fn an_app_makes_changes_and_lists_environments() {
 
     // What a view reads is the same record: the machine's reading carries the environment the
     // app made, renamed, with its grant.
-    let reading = Readings::of(daemon.workspaces().clone());
+    let reading = Readings::of(
+        daemon.workspaces().clone(),
+        tilo_broker_core::services::DeviceSelf::for_tests(),
+    );
     let workspace = caller
         .workspace()
         .expect("the connection is in a workspace")
@@ -636,6 +639,7 @@ fn carried_records(workspaces: &Workspaces, args: &Value) -> Result<Value, Strin
     let reply = tilo_rt::app()
         .handle()
         .block_on(workspaces.own_kind_command(
+            &tilo_broker_core::services::DeviceSelf::for_tests(),
             workspace,
             (tilo_app_id::apps::TERMINAL, Some(ENVIRONMENT)),
             command,

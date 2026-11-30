@@ -202,10 +202,10 @@ async fn answered_by_store(
                 .and_then(|broker| broker.founding_refusal(app, kind)),
         );
     }
-    context.decide(&command).await?;
     let changes = command.writes() && record.is_some();
+    let decided = context.decide(command).await?;
     let reply = workspaces
-        .resource_command(&context, command)
+        .resource_command(decided)
         .await
         .map_err(|reason| ActionCallError::Refused { reason })?;
     // Every window open on the record asks for what it lacks of it.

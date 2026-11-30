@@ -430,6 +430,7 @@ impl TestDaemon {
                 standing,
                 published: Some(shell_published),
                 workspaces: workspaces.clone(),
+                device_itself: tilo_broker_core::services::DeviceSelf::for_tests(),
                 identity: None,
                 api: None,
                 live: None,

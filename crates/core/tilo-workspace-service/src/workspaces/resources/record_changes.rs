@@ -1522,15 +1522,15 @@ mod tests {
         .on_record(record)
         .of_kind(Some(kind.to_owned()));
         workspaces
-            .resource_command(
-                &context,
+            .resource_command(tilo_broker_core::services::Decided::by_the_test_device(
+                context.clone(),
                 Command::RecordChange {
                     record: Some(record.to_owned()),
                     changes: Bytes(changes),
                     more: false,
                     commit: None,
                 },
-            )
+            ))
             .await
     }
 
@@ -1571,15 +1571,15 @@ mod tests {
         .on_record(record)
         .of_kind(Some(kind.to_owned()));
         workspaces
-            .resource_command(
-                &context,
+            .resource_command(tilo_broker_core::services::Decided::by_the_test_device(
+                context.clone(),
                 Command::RecordChange {
                     record: Some(record.to_owned()),
                     changes: Bytes(changes),
                     more: false,
                     commit: action.cloned(),
                 },
-            )
+            ))
             .await
     }
 
@@ -3386,7 +3386,12 @@ mod tests {
         let context =
             ResourceRequestContext::authenticated(app, workspace, caller_of(workspaces, workspace))
                 .of_app_process();
-        workspaces.resource_command(&context, command).await
+        workspaces
+            .resource_command(tilo_broker_core::services::Decided::by_the_test_device(
+                context.clone(),
+                command,
+            ))
+            .await
     }
 
     /// The app's own process writes a person's state of it as itself, for them: the app is the
@@ -4615,7 +4620,8 @@ mod tests {
                 context = context.of_app_process();
             }
             let Err(changed) = context
-                .decide(&change("note"))
+                .clone()
+                .decide(change("note"))
                 .await
                 .map_err(|e| e.to_string())
             else {
@@ -4627,7 +4633,8 @@ mod tests {
                 "the refusal says what the grant does not allow: {changed}"
             );
             let Err(read_back) = context
-                .decide(&read("note"))
+                .clone()
+                .decide(read("note"))
                 .await
                 .map_err(|e| e.to_string())
             else {
@@ -4650,13 +4657,13 @@ mod tests {
             .on_record("note");
         assert!(
             matches!(
-                undecided.decide(&change("note")).await,
+                undecided.clone().decide(change("note")).await,
                 Err(tilo_actions::remote::ActionCallError::Unavailable { .. })
             ),
             "a change nobody decided is not made"
         );
         assert!(
-            undecided.decide(&read("note")).await.is_err(),
+            undecided.decide(read("note")).await.is_err(),
             "nor a read nobody decided"
         );
     }

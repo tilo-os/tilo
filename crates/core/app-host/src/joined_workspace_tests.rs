@@ -61,6 +61,7 @@ async fn shell_on_a_joined_workspace(
                 standing: Arc::new(NoStanding),
                 published: None,
                 workspaces: member.workspaces().clone(),
+                device_itself: crate::services::DeviceSelf::for_tests(),
                 identity: None,
                 api: None,
                 live: None,

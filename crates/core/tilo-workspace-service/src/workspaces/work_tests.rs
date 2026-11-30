@@ -1143,6 +1143,7 @@ async fn a_migration_runs_once_across_devices_and_once_more_after_a_takeover() {
         async move {
             let reply = workspaces
                 .own_resource_command(
+                    &tilo_broker_core::services::DeviceSelf::for_tests(),
                     &workspace,
                     app,
                     Command::Turn {
@@ -1206,6 +1207,7 @@ async fn a_migration_runs_once_across_devices_and_once_more_after_a_takeover() {
     // An app places only its own actions.
     let refused = workspaces
         .own_resource_command(
+            &tilo_broker_core::services::DeviceSelf::for_tests(),
             &workspace,
             "so.tilo.lang.desk",
             Command::Turn {

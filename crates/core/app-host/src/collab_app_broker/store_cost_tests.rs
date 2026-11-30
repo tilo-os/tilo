@@ -198,7 +198,12 @@ async fn a_retire_away_from_the_workspace_host_is_answered_while_its_keys_are_fo
     };
     tilo_test_env::within("the member copy holds the earlier build's record", async {
         loop {
-            let read = services.command(&context, get()).await;
+            let read = services
+                .command(crate::services::Decided::by_the_test_device(
+                    context.clone(),
+                    get(),
+                ))
+                .await;
             if matches!(
                 read,
                 Ok(collab_types::store::wire::Reply::Resource(Some(_)))
@@ -224,7 +229,10 @@ async fn a_retire_away_from_the_workspace_host_is_answered_while_its_keys_are_fo
     let began = std::time::Instant::now();
     let answered = tokio::time::timeout(
         std::time::Duration::from_secs(3),
-        services.command(&context, asked()),
+        services.command(crate::services::Decided::by_the_test_device(
+            context.clone(),
+            asked(),
+        )),
     )
     .await
     .expect("the retire is answered while the app still waits")
@@ -248,7 +256,10 @@ async fn a_retire_away_from_the_workspace_host_is_answered_while_its_keys_are_fo
     .await;
     let again = tokio::time::timeout(
         std::time::Duration::from_secs(1),
-        services.command(&context, asked()),
+        services.command(crate::services::Decided::by_the_test_device(
+            context.clone(),
+            asked(),
+        )),
     )
     .await
     .expect("the app asks again without waiting for the first to land")
@@ -264,7 +275,13 @@ async fn a_retire_away_from_the_workspace_host_is_answered_while_its_keys_are_fo
     keys.let_openings_go();
     tilo_test_env::within("the retire lands behind the app's ask", async {
         loop {
-            match services.command(&context, asked()).await {
+            match services
+                .command(crate::services::Decided::by_the_test_device(
+                    context.clone(),
+                    asked(),
+                ))
+                .await
+            {
                 Ok(collab_types::store::wire::Reply::Retire { waiting: false, .. }) => return,
                 Ok(_) => {}
                 Err(why) => panic!("the retire was refused: {why}"),

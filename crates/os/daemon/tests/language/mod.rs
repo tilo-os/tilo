@@ -444,7 +444,10 @@ pub(crate) async fn write(
         Command::Batch(commands)
     };
     workspaces
-        .resource_command(&context, command)
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            command,
+        ))
         .await
         .unwrap();
 }

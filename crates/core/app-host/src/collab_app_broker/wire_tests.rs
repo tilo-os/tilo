@@ -240,12 +240,9 @@ struct KeptRecord {
 }
 
 impl crate::services::ResourceServices for KeptRecord {
-    fn command(
-        &self,
-        context: &crate::services::ResourceRequestContext,
-        command: collab_types::store::wire::Command,
-    ) -> crate::services::ResourceAnswer {
+    fn command(&self, decided: crate::services::Decided) -> crate::services::ResourceAnswer {
         use collab_types::store::wire::{Bytes, Command, Reply};
+        let (context, command) = decided.into_parts();
         assert_eq!(
             context.record(),
             Some("meeting-notes"),
@@ -596,6 +593,47 @@ async fn a_late_joiner_reads_the_record_from_the_device_as_its_reader_decides() 
         .await;
 }
 
+/// A device that serves no reader of records has nobody to say an app may change or read its
+/// record: a channel's change and its read of the record are refused before the store that keeps
+/// the record is asked, as the app's own process is refused on its connection.
+#[tokio::test(flavor = "current_thread")]
+async fn a_channel_on_a_device_serving_no_reader_neither_changes_nor_reads_its_record() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let kept = Arc::new(KeptRecord::default());
+            let resources = Arc::clone(&kept) as Arc<dyn crate::services::ResourceServices>;
+            let workspace = Workspace::serving(&[5], |services| ProcessServices {
+                resources: Some(resources),
+                ..services
+            });
+            let mut app = workspace.endpoint(5);
+            let mut note = automerge::AutoCommit::new();
+            let changed = app
+                .record(&change(titled(&mut note, "Nobody said I may")))
+                .await
+                .unwrap_err();
+            assert!(
+                changed.contains("this record can't be changed right now"),
+                "{changed}"
+            );
+            let read = app.record(&changes_after(Vec::new())).await.unwrap_err();
+            assert!(
+                read.contains("this device serves no reader of records"),
+                "{read}"
+            );
+            assert_eq!(
+                kept.writes.load(Ordering::Relaxed),
+                0,
+                "the store was never asked to change the record"
+            );
+            assert!(
+                kept.record.lock().unwrap().get_heads().is_empty(),
+                "the record keeps nothing the app sent"
+            );
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_change_sent_in_runs_lands_as_one_write() {
     use collab_types::store::wire::{Bytes, Command, Reply as Store};
@@ -707,11 +745,8 @@ async fn a_record_opens_on_the_first_call_naming_it() {
 struct CountingStore(Mutex<Vec<(String, String)>>);
 
 impl crate::services::ResourceServices for CountingStore {
-    fn command(
-        &self,
-        context: &crate::services::ResourceRequestContext,
-        command: collab_types::store::wire::Command,
-    ) -> crate::services::ResourceAnswer {
+    fn command(&self, decided: crate::services::Decided) -> crate::services::ResourceAnswer {
+        let (context, command) = decided.into_parts();
         let mut asked = self.0.lock().unwrap();
         asked.push((
             context.app_id().to_owned(),

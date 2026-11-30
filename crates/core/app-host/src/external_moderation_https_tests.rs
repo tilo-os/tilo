@@ -437,12 +437,9 @@ mod https_completion {
         }
     }
     impl crate::services::ResourceServices for StoreOwner {
-        fn command(
-            &self,
-            _: &crate::services::ResourceRequestContext,
-            command: collab_types::store::wire::Command,
-        ) -> crate::services::ResourceAnswer {
+        fn command(&self, decided: crate::services::Decided) -> crate::services::ResourceAnswer {
             use collab_types::store::wire::{Command, Reply};
+            let command = decided.into_parts().1;
             let from = match command {
                 Command::RecordChanges { from, .. } => from,
                 // This harness seals no record.

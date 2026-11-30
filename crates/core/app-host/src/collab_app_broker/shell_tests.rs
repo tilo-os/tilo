@@ -345,12 +345,9 @@ impl tilo_actions::remote::ResourceReads for ReadsAsTheDevice {
 }
 
 impl crate::services::ResourceServices for DaemonReads {
-    fn command(
-        &self,
-        _: &crate::services::ResourceRequestContext,
-        command: collab_types::store::wire::Command,
-    ) -> crate::services::ResourceAnswer {
+    fn command(&self, decided: crate::services::Decided) -> crate::services::ResourceAnswer {
         use collab_types::store::wire::{Command, Reply};
+        let command = decided.into_parts().1;
         match command {
             Command::RecordChanges { from, .. } => Box::pin(async move {
                 Reply::record_page(KEPT, Vec::new(), from)
@@ -447,6 +444,7 @@ async fn device_carrying(live: Option<crate::shell::LiveLinks>) -> Device {
                 standing: Arc::new(Published),
                 published: None,
                 workspaces: host.workspaces().clone(),
+                device_itself: crate::services::DeviceSelf::for_tests(),
                 identity: None,
                 api: None,
                 live,

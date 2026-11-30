@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use collab_types::store::wire::{Command, Reply};
 use serde_json::{Value, json};
 use tilo_action_services::environment_commands::ENVIRONMENTS;
-use tilo_app_host::services::{Caller, PublishedResources, Reading, ResourceWatch};
+use tilo_app_host::services::{Caller, DeviceSelf, PublishedResources, Reading, ResourceWatch};
 use tilo_environment::{Environment, HomePolicy};
 use tilo_lock::MutexRecover as _;
 use tilo_resource::Resource as _;
@@ -38,6 +38,8 @@ const PREFIX: &str = "environment:";
 pub(crate) struct Readings {
     /// The workspaces this device holds, read where it keeps them.
     workspaces: Workspaces,
+    /// What lets the device read Terminal's records as itself.
+    itself: Arc<DeviceSelf>,
     /// Counts each reading published, so a follower can tell one from another.
     edits: Arc<AtomicU64>,
     /// The watches this provider minted, by id, each with the task that ends when it does.
@@ -46,11 +48,12 @@ pub(crate) struct Readings {
 }
 
 impl Readings {
-    /// The environments of the workspaces `workspaces` holds.
+    /// The environments of the workspaces in `workspaces`, read as the device `itself`.
     #[must_use]
-    pub(crate) fn of(workspaces: Workspaces) -> Self {
+    pub(crate) fn of(workspaces: Workspaces, itself: Arc<DeviceSelf>) -> Self {
         Self {
             workspaces,
+            itself,
             edits: Arc::new(AtomicU64::new(0)),
             watches: Mutex::default(),
             next_watch: AtomicU64::new(0),
@@ -59,10 +62,11 @@ impl Readings {
 }
 
 /// The reading of `workspace`'s environments now: each record Terminal keeps of one, by its key.
-async fn reading(workspaces: &Workspaces, workspace: &str) -> Value {
+async fn reading(workspaces: &Workspaces, itself: &DeviceSelf, workspace: &str) -> Value {
     let mut entries = Vec::new();
     let Ok(Reply::Ids(records)) = workspaces
         .own_kind_command(
+            itself,
             workspace,
             (TERMINAL, Some(ENVIRONMENT)),
             Command::Records,
@@ -78,7 +82,7 @@ async fn reading(workspaces: &Workspaces, workspace: &str) -> Value {
         let Some(key) = record.strip_prefix(PREFIX) else {
             continue;
         };
-        let Some(changes) = changes_of(workspaces, workspace, &record).await else {
+        let Some(changes) = changes_of(workspaces, itself, workspace, &record).await else {
             continue;
         };
         let Ok(doc) = automerge::AutoCommit::load(&changes) else {
@@ -94,12 +98,18 @@ async fn reading(workspaces: &Workspaces, workspace: &str) -> Value {
 
 /// The changes of `record` in `workspace`, joined from every page: `None` while the record is on
 /// its way to this device, or one its store could not answer.
-async fn changes_of(workspaces: &Workspaces, workspace: &str, record: &str) -> Option<Vec<u8>> {
+async fn changes_of(
+    workspaces: &Workspaces,
+    itself: &DeviceSelf,
+    workspace: &str,
+    record: &str,
+) -> Option<Vec<u8>> {
     let mut joined = Vec::new();
     let mut from = 0;
     loop {
         let reply = workspaces
             .own_kind_command(
+                itself,
                 workspace,
                 (TERMINAL, Some(ENVIRONMENT)),
                 Command::RecordChanges {
@@ -167,7 +177,10 @@ fn entry(key: &str, environment: &Environment) -> Value {
 /// it.
 #[must_use]
 pub(crate) fn published(workspaces: &Arc<ServiceWorkspaces>) -> Arc<dyn PublishedResources> {
-    Arc::new(Readings::of(workspaces.copies().clone()))
+    Arc::new(Readings::of(
+        workspaces.copies().clone(),
+        Arc::clone(workspaces.device_itself()),
+    ))
 }
 
 /// The bytes a reading travels as, or nothing when it does not encode.
@@ -202,11 +215,11 @@ impl PublishedResources for Readings {
             let _ = answer.send(Ok((0, None)));
             return answered;
         }
-        let workspaces = self.workspaces.clone();
+        let (workspaces, itself) = (self.workspaces.clone(), Arc::clone(&self.itself));
         let caller = caller.clone();
         let revision = self.edits.load(Ordering::Relaxed);
         tilo_rt::part().handle().spawn(async move {
-            let value = reading(&workspaces, &caller.workspace).await;
+            let value = reading(&workspaces, &itself, &caller.workspace).await;
             let _ = answer.send(Ok((revision, encoded(&value))));
         });
         answered
@@ -222,7 +235,7 @@ impl PublishedResources for Readings {
             return Err(format!("this device publishes no `{resource}` resource"));
         }
         let id = self.next_watch.fetch_add(1, Ordering::Relaxed);
-        let workspaces = self.workspaces.clone();
+        let (workspaces, itself) = (self.workspaces.clone(), Arc::clone(&self.itself));
         let edits = Arc::clone(&self.edits);
         let caller = caller.clone();
         let task = tilo_rt::part().handle().spawn(async move {
@@ -237,7 +250,7 @@ impl PublishedResources for Readings {
                 })
                 .is_ok()
             };
-            if !publish(&reading(&workspaces, &caller.workspace).await) {
+            if !publish(&reading(&workspaces, &itself, &caller.workspace).await) {
                 return;
             }
             loop {
@@ -247,7 +260,7 @@ impl PublishedResources for Readings {
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => true,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 };
-                if again && !publish(&reading(&workspaces, &caller.workspace).await) {
+                if again && !publish(&reading(&workspaces, &itself, &caller.workspace).await) {
                     return;
                 }
             }

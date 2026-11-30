@@ -147,6 +147,7 @@ mod external_moderation_rpc_tests {
             let mut services = original.membership.services();
             if let Some(document) = document {
                 services.resources = Some(document);
+                services.device_itself = Some(crate::services::DeviceSelf::for_tests());
             }
             services.launcher = Some(Arc::new(ExactLaunch {
                 app: route.app_id.clone(),
@@ -628,12 +629,9 @@ mod external_moderation_rpc_tests {
     struct ReportDocument(Vec<u8>);
 
     impl crate::services::ResourceServices for ReportDocument {
-        fn command(
-            &self,
-            _: &crate::services::ResourceRequestContext,
-            command: collab_types::store::wire::Command,
-        ) -> crate::services::ResourceAnswer {
+        fn command(&self, decided: crate::services::Decided) -> crate::services::ResourceAnswer {
             use collab_types::store::wire::{Command, Reply};
+            let command = decided.into_parts().1;
             let from = match command {
                 Command::RecordChanges { from, .. } => from,
                 // This harness seals no record.

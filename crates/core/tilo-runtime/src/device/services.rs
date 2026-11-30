@@ -4894,6 +4894,9 @@ fn record_services(
     // The device's one store, which the apps it serves write and read their resources in: the
     // workspaces' own store, answering a channel's command as it answers an app process's.
     services.resources = Some(Arc::new(parts.workspaces.copies().clone()));
+    // The device reads an app's record as itself only to check it before it acts on the app's
+    // request (external moderation).
+    services.device_itself = Some(Arc::clone(parts.workspaces.device_itself()));
     services.native_certificates = Some(Arc::new(Certificates {
         policy_time,
         workspaces: Arc::downgrade(parts.workspaces),

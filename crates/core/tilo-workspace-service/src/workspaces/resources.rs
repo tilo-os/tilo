@@ -3239,37 +3239,34 @@ fn read_held(
 impl tilo_broker_core::services::ResourceServices for Workspaces {
     fn command(
         &self,
-        context: &tilo_broker_core::services::ResourceRequestContext,
-        command: collab_types::store::wire::Command,
+        decided: tilo_broker_core::services::Decided,
     ) -> tilo_broker_core::services::ResourceAnswer {
-        let context = context.clone();
         let workspaces = self.clone();
+        let writes = decided.command().writes();
         // A write holds the workspace's lock while it waits, so it runs on the service's own
         // writes thread; a read that takes the store's lock waits on its reads threads, never on
         // the broker's, which answers every app's commands.
-        let runtime = if command.writes() {
+        let runtime = if writes {
             self.record_writes_runtime()
         } else {
             self.reads_runtime()
         };
         Box::pin(async move {
+            let (context, command) = (decided.context(), decided.command());
             // A read of what the store's index holds is answered here, where the app asked: it
             // takes no lock, and needs no turn on a runtime to wait for one.
-            if !command.writes()
-                && let Some(answer) = workspaces.read_index_now(&context, &command)
-            {
+            if !writes && let Some(answer) = workspaces.read_index_now(context, command) {
                 return answer;
             }
             // A drop of retired fields that must wait is answered here, where the app asks, and
             // not behind the writes it would otherwise queue for.
-            if command.writes() && workspaces.retire_waits(&context, &command) {
+            if writes && workspaces.retire_waits(context, command) {
                 return Ok(collab_types::store::wire::Reply::Retire {
                     dropped: 0,
                     waiting: true,
                 });
             }
-            let work =
-                async move { Box::pin(workspaces.resource_command(&context, command)).await };
+            let work = async move { Box::pin(workspaces.resource_command(decided)).await };
             match runtime {
                 Some(runtime) => runtime
                     .spawn(work)
@@ -3549,9 +3546,10 @@ impl Workspaces {
         Ok(true)
     }
 
-    /// Carries out an app's command on its certified route. A write requires the caller's
-    /// matching local signer, and a read returns only what this device's person may read.
-    /// A batch the store refuses a step of writes nothing.
+    /// Carries out an app's command on its certified route, once it was decided
+    /// ([`tilo_broker_core::services::Decided`]). A write requires the caller's matching local
+    /// signer, and a read returns only what this device's person may read. A batch the store
+    /// refuses a step of writes nothing.
     ///
     /// # Errors
     /// The workspace is not held here, the store refused the write, or the workspace refused a
@@ -3559,9 +3557,10 @@ impl Workspaces {
     #[cfg(feature = "apps")]
     pub async fn resource_command(
         &self,
-        context: &tilo_broker_core::services::ResourceRequestContext,
-        command: collab_types::store::wire::Command,
+        decided: tilo_broker_core::services::Decided,
     ) -> Result<collab_types::store::wire::Reply, String> {
+        let (context, command) = decided.into_parts();
+        let context = &context;
         // Any other read of what the store's index holds is answered from the copy its last write
         // published, at once and without the store's lock, whichever transport asked.
         if !command.writes()
@@ -4555,19 +4554,21 @@ impl Workspaces {
     /// [`Self::resource_command`] as this device's own person, for an app the device starts
     /// itself rather than through the broker: the caller is the device the service signs as. A
     /// write serving one of the invocations `serving` names is its invoker's, an agent acting for
-    /// the person included.
+    /// the person included. Only what the daemon handed the device's
+    /// [`tilo_broker_core::services::DeviceSelf`] asks it.
     ///
     /// # Errors
     /// As [`Self::resource_command`], or this service serves no device.
     #[cfg(feature = "apps")]
     pub async fn own_resource_command(
         &self,
+        itself: &tilo_broker_core::services::DeviceSelf,
         workspace: &str,
         app: &str,
         command: collab_types::store::wire::Command,
         serving: Vec<(tilo_actions::InvocationId, tilo_actions::Acting)>,
     ) -> Result<collab_types::store::wire::Reply, String> {
-        self.own_kind_command(workspace, (app, None), command, serving)
+        self.own_kind_command(itself, workspace, (app, None), command, serving)
             .await
     }
 
@@ -4580,6 +4581,7 @@ impl Workspaces {
     #[cfg(feature = "apps")]
     pub async fn own_kind_command(
         &self,
+        itself: &tilo_broker_core::services::DeviceSelf,
         workspace: &str,
         (app, kind): (&str, Option<&str>),
         command: collab_types::store::wire::Command,
@@ -4596,11 +4598,12 @@ impl Workspaces {
             device.device(),
         )
         .in_workspace(workspace);
-        let mut context = tilo_broker_core::services::ResourceRequestContext::authenticated(
-            app, workspace, caller,
-        )
-        .serving(serving)
-        .of_kind(kind.map(str::to_owned));
+        let mut context =
+            tilo_broker_core::services::ResourceRequestContext::for_the_device_itself(
+                itself, app, workspace, caller,
+            )
+            .serving(serving)
+            .of_kind(kind.map(str::to_owned));
         // The device's own reads and writes of an app's record name the record they are of.
         if let collab_types::store::wire::Command::RecordChanges {
             record: Some(record),
@@ -4613,18 +4616,21 @@ impl Workspaces {
         {
             context = context.on_record(record.clone());
         }
+        // The device's own command, as its own person: no app asked, so no app's reader decides
+        // it.
+        let writes = command.writes();
+        let decided =
+            tilo_broker_core::services::Decided::by_the_device_itself(itself, context, command);
         // Asked on a thread that waits for no store (the broker's, where the shell's commands are
         // answered beside every app's), a write is made on the service's writes thread; a read
         // waits for the store off that thread itself ([`Self::read_held_store`]).
-        if command.writes() && super::WAITS_FOR_NO_STORE.get() {
+        if writes && super::WAITS_FOR_NO_STORE.get() {
             let workspaces = self.clone();
             return self
-                .carry_write(async move {
-                    Box::pin(workspaces.resource_command(&context, command)).await
-                })
+                .carry_write(async move { Box::pin(workspaces.resource_command(decided)).await })
                 .await;
         }
-        self.resource_command(&context, command).await
+        self.resource_command(decided).await
     }
 }
 

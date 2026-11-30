@@ -1347,6 +1347,7 @@ fn a_package_installed_from_its_file_saves_and_its_edit_is_undone() {
     let write = |command: Command| {
         tilo_rt::app()
             .block_on(workspaces.copies().own_resource_command(
+                &tilo_broker_core::services::DeviceSelf::for_tests(),
                 &workspace,
                 APP,
                 command,

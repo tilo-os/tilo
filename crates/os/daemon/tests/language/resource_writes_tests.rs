@@ -347,7 +347,14 @@ async fn title_through_service(
         kind: KIND.to_owned(),
         id: id.to_owned(),
     };
-    match workspaces.resource_command(context, get).await.unwrap() {
+    match workspaces
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            get,
+        ))
+        .await
+        .unwrap()
+    {
         Reply::Resource(held) => held.map(|held| held.scalar("title")),
         _ => None,
     }
@@ -371,15 +378,15 @@ async fn assert_delegated_write_refused(
         .in_workspace(context.workspace_id()),
     );
     let denied = workspaces
-        .resource_command(
-            &delegated,
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            delegated.clone(),
             Command::Put {
                 kind: KIND.into(),
                 id: "denied".into(),
                 resource,
                 stamp,
             },
-        )
+        ))
         .await
         .unwrap_err();
     assert!(denied.contains("no caller-scoped signer"));
@@ -398,13 +405,13 @@ async fn assert_certified_history(
     authors: &[tilo_actions::Actor],
 ) {
     let Reply::Versions(versions) = workspaces
-        .resource_command(
-            context,
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
             Command::Versions {
                 kind: KIND.into(),
                 id: "i-1".into(),
             },
-        )
+        ))
         .await
         .unwrap()
     else {
@@ -493,13 +500,16 @@ async fn assert_scribed_as_agent(
     );
     given(workspaces, context.workspace_id(), cert, vec![grant]).await;
     workspaces
-        .resource_command(
-            &context.clone().serving(vec![(
-                delivered,
-                tilo_actions::Acting::from(agent.clone())
-                    .handed()
-                    .acting_for(tilo_actions::Acting::person(acted_for.as_str())),
-            )]),
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context
+                .clone()
+                .serving(vec![(
+                    delivered,
+                    tilo_actions::Acting::from(agent.clone())
+                        .handed()
+                        .acting_for(tilo_actions::Acting::person(acted_for.as_str())),
+                )])
+                .clone(),
             Command::Put {
                 kind: KIND.to_owned(),
                 id: "i-1".to_owned(),
@@ -510,7 +520,7 @@ async fn assert_scribed_as_agent(
                     ..stamp.clone()
                 },
             },
-        )
+        ))
         .await
         .unwrap();
     agent
@@ -553,15 +563,15 @@ async fn a_device_writes_its_resources_through_the_service_and_reads_them_back()
         .await;
     for title in ["First", "Renamed"] {
         workspaces
-            .resource_command(
-                &context,
+            .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+                context.clone(),
                 Command::Put {
                     kind: KIND.to_owned(),
                     id: "i-1".to_owned(),
                     resource: issue(title),
                     stamp: stamp.clone(),
                 },
-            )
+            ))
             .await
             .unwrap();
         assert_eq!(
@@ -679,13 +689,13 @@ async fn made_by(
     let device =
         ResourceRequestContext::authenticated(app, device.workspace_id(), device.caller().clone());
     let Reply::Versions(versions) = workspaces
-        .resource_command(
-            &device,
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            device.clone(),
             Command::Versions {
                 kind: kind.into(),
                 id: id.into(),
             },
-        )
+        ))
         .await
         .unwrap()
     else {
@@ -764,15 +774,15 @@ async fn a_views_writes_are_its_callers_and_limited_to_what_they_may_do() {
 
     // An editor's press in the view is the editor's.
     workspaces
-        .resource_command(
-            &view(APP, member(&editor)),
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            view(APP, member(&editor)).clone(),
             viewed_put(
                 (&workspace, APP),
                 (KIND, "i-1", "Edited"),
                 "$create",
                 Some((&editor_key, &editor)),
             ),
-        )
+        ))
         .await
         .unwrap();
     let editor_is = tilo_actions::Actor::Member(tilo_actions::MemberId::person(hex::encode(
@@ -786,15 +796,15 @@ async fn a_views_writes_are_its_callers_and_limited_to_what_they_may_do() {
 
     // A viewer may change nothing: the write is refused and nothing of it is kept.
     let refused = workspaces
-        .resource_command(
-            &view(APP, member(&viewer)),
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            view(APP, member(&viewer)).clone(),
             viewed_put(
                 (&workspace, APP),
                 (KIND, "i-2", "Viewed"),
                 "$create",
                 Some((&viewer_key, &viewer)),
             ),
-        )
+        ))
         .await
         .unwrap_err();
     assert!(refused.contains("may not $create"), "{refused}");
@@ -807,15 +817,15 @@ async fn a_views_writes_are_its_callers_and_limited_to_what_they_may_do() {
     // A visitor leaves a request at the entry: theirs, and only what the entry opens to them.
     let visitor = [9; 32];
     workspaces
-        .resource_command(
-            &view(ENTRY, Caller::visitor(visitor)),
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            view(ENTRY, Caller::visitor(visitor)).clone(),
             viewed_put(
                 (&workspace, ENTRY),
                 (REQUEST, "r-1", "ada@example.com"),
                 "join",
                 None,
             ),
-        )
+        ))
         .await
         .unwrap();
     assert_eq!(
@@ -824,15 +834,15 @@ async fn a_views_writes_are_its_callers_and_limited_to_what_they_may_do() {
         "the visitor left it"
     );
     let refused = workspaces
-        .resource_command(
-            &view(ENTRY, Caller::visitor(visitor)),
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            view(ENTRY, Caller::visitor(visitor)).clone(),
             viewed_put(
                 (&workspace, ENTRY),
                 (REQUEST, "r-2", "everyone"),
                 "remove",
                 None,
             ),
-        )
+        ))
         .await
         .unwrap_err();
     assert!(refused.contains("may not remove"), "{refused}");
@@ -988,7 +998,10 @@ async fn an_open_query_is_sent_each_page_a_write_makes_different() {
         .unwrap();
     assert!(titles(pages.try_recv().expect("the first page")).is_empty());
     workspaces
-        .resource_command(&context, put("First", "i1"))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            put("First", "i1"),
+        ))
         .await
         .unwrap();
     assert_eq!(
@@ -1000,7 +1013,10 @@ async fn an_open_query_is_sent_each_page_a_write_makes_different() {
         [Value::Text("First".into())]
     );
     workspaces
-        .resource_command(&context, put("First", "i2"))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            put("First", "i2"),
+        ))
         .await
         .unwrap();
     assert!(
@@ -1008,7 +1024,10 @@ async fn an_open_query_is_sent_each_page_a_write_makes_different() {
         "a write that changes nothing shown sends nothing"
     );
     workspaces
-        .resource_command(&context, put("Renamed", "i3"))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            put("Renamed", "i3"),
+        ))
         .await
         .unwrap();
     assert_eq!(
@@ -1018,7 +1037,10 @@ async fn an_open_query_is_sent_each_page_a_write_makes_different() {
 
     drop(pages);
     workspaces
-        .resource_command(&context, put("Again", "i4"))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            put("Again", "i4"),
+        ))
         .await
         .unwrap();
     assert_eq!(
@@ -1105,15 +1127,18 @@ async fn index_retained_checkpoint(
     let before = records.retained(workspace_id).await.unwrap();
     let mut watches = workspaces.document_writes();
     let refused = workspaces
-        .resource_command(&context, put_signed_issue("i-1", "No signed base"))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            put_signed_issue("i-1", "No signed base"),
+        ))
         .await
         .unwrap_err();
     assert!(refused.contains("has not opened this resource's signed history"));
     let refused = workspaces
-        .resource_command(
-            &context,
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
             Command::Batch(vec![put_signed_issue("i-1", "Unsigned")]),
-        )
+        ))
         .await
         .unwrap_err();
     assert!(refused.contains("has not opened this resource's signed history"));
@@ -1172,7 +1197,10 @@ async fn a_cancelled_write_keeps_nothing(
         let id = id.to_owned();
         async move {
             workspaces
-                .resource_command(&context, put_signed_issue(&id, "Cancelled"))
+                .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+                    context.clone(),
+                    put_signed_issue(&id, "Cancelled"),
+                ))
                 .await
         }
     });
@@ -1236,7 +1264,10 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
     keys.hold_nothing();
     let mut watches = workspaces.document_writes();
     let refused = workspaces
-        .resource_command(&context, put_signed_issue("i-1", "Refused"))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            put_signed_issue("i-1", "Refused"),
+        ))
         .await;
     assert_eq!(refused.unwrap_err(), "this channel has no keys yet");
     assert_eq!(
@@ -1282,7 +1313,10 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
         },
     ]);
     let refused = workspaces
-        .resource_command(&context, batch)
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            batch,
+        ))
         .await
         .unwrap_err();
     assert!(
@@ -1323,13 +1357,13 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
 
     // A batch whose every step the store admits is kept whole.
     workspaces
-        .resource_command(
-            &context,
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
             Command::Batch(vec![
                 put_signed_issue("i-1", "First"),
                 put_signed_issue("i-1", "Second"),
             ]),
-        )
+        ))
         .await
         .unwrap();
     assert_eq!(
@@ -1341,13 +1375,13 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
     // A batch whose later step builds on the change its first makes is judged against the
     // record as it will stand with both, not as it stood before either.
     workspaces
-        .resource_command(
-            &context,
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
             Command::Batch(vec![
                 put_signed_issue("i-1", "Third"),
                 put_signed_issue("i-1", "Fourth"),
             ]),
-        )
+        ))
         .await
         .unwrap();
     assert_eq!(
@@ -1364,8 +1398,8 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
         .fields
         .insert("undeclared".into(), Cell::One(Value::Text("x".into())));
     let refused = workspaces
-        .resource_command(
-            &context,
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
             Command::Batch(vec![
                 put_signed_issue("i-1", "Fifth"),
                 Command::Put {
@@ -1375,7 +1409,7 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
                     stamp: create(),
                 },
             ]),
-        )
+        ))
         .await
         .unwrap_err();
     assert!(
@@ -1448,7 +1482,10 @@ async fn a_member_copy_retains_and_forwards_its_first_resource_write() {
     let context = context(&workspace, &cert);
     member
         .workspaces()
-        .resource_command(&context, put_signed_issue("i-1", "Member"))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            put_signed_issue("i-1", "Member"),
+        ))
         .await
         .unwrap();
     let retained = member
@@ -1516,18 +1553,18 @@ async fn a_member_copy_reads_resources_that_reached_it_before_its_keys() {
         .unwrap();
     owner
         .workspaces()
-        .resource_command(
-            &context(&workspace, &owner_cert),
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context(&workspace, &owner_cert).clone(),
             put_signed_issue("i-1", "Written before"),
-        )
+        ))
         .await
         .unwrap();
     // A draft of the owner's that only they read: its own document, sealed to their group.
     let author = hex::encode(owner_cert.user_public_key);
     owner
         .workspaces()
-        .resource_command(
-            &context(&workspace, &owner_cert),
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context(&workspace, &owner_cert).clone(),
             Command::Put {
                 kind: KIND.into(),
                 id: "draft-1".into(),
@@ -1537,7 +1574,7 @@ async fn a_member_copy_reads_resources_that_reached_it_before_its_keys() {
                 },
                 stamp: create(),
             },
-        )
+        ))
         .await
         .unwrap();
     let private = |document_id: &str| {
@@ -1719,7 +1756,10 @@ async fn retained_store_checkpoint_restores_signed_history_on_open() {
     );
 
     workspaces
-        .resource_command(&context, put_signed_issue("i-1", "Edited"))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            put_signed_issue("i-1", "Edited"),
+        ))
         .await
         .unwrap();
     assert_eq!(
@@ -1768,7 +1808,10 @@ async fn a_write_this_device_cannot_send_is_not_read_back() {
 
     let mut watches = workspaces.document_writes();
     let error = workspaces
-        .resource_command(&context, put("Unsent", "i1"))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            put("Unsent", "i1"),
+        ))
         .await
         .expect_err("no keys of the readers are here yet");
     assert_eq!(error, "this channel has no keys yet");
@@ -1809,7 +1852,10 @@ async fn a_write_this_device_cannot_send_is_not_read_back() {
 
     let_in(&keys, &workspace).await;
     workspaces
-        .resource_command(&context, put("Sent", "i2"))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            put("Sent", "i2"),
+        ))
         .await
         .unwrap();
     assert_eq!(

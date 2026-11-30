@@ -18,7 +18,7 @@ ignored = ["serde_bytes"]
 # The fixtures the service's tests and its embedders' tests build on: a
 # certified test service and the devices around it, plus the store's test
 # hooks and the identity store's, which the evidence those fixtures certify needs.
-test-support = ["tilo-peer-state/test-support", "dep:tilo-test-env", "dep:tilo-surface-compile", "dep:tilo-identity", "tilo-identity/test-support"]
+test-support = ["tilo-peer-state/test-support", "tilo-broker-core?/test-support", "dep:tilo-test-env", "dep:tilo-surface-compile", "dep:tilo-identity", "tilo-identity/test-support"]
 # Agents on the host: workspaces keep apps' confined replicas and hand their
 # records' channel keys to pages, and the agents themselves run here
 # ([`agents`]). Their turns write tilolang records through the store an app's window
@@ -214,6 +214,8 @@ tilo-formats = { path = "../../ui/tilo-formats" }
 rustix = { workspace = true, features = ["process"], optional = true }
 
 [dev-dependencies]
+# The service's tests ask its store as the device itself, with a `DeviceSelf` of their own.
+tilo-broker-core = { path = "../broker-core", features = ["test-support"] }
 # An in-memory storage account the backup tests keep their backups on.
 tilo-workspace-backup = { path = "../workspace-backup", features = ["memory"] }
 # Compiles the surface this crate publishes for the test that holds its file to it.

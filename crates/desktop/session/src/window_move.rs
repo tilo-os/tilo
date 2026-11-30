@@ -1971,7 +1971,13 @@ verbs = [
         command: Command,
     ) -> Result<Reply, String> {
         tilo_rt::app()
-            .block_on(workspaces.own_resource_command(workspace, PROBE, command, Vec::new()))
+            .block_on(workspaces.own_resource_command(
+                &tilo_broker_core::services::DeviceSelf::for_tests(),
+                workspace,
+                PROBE,
+                command,
+                Vec::new(),
+            ))
             .expect("the runtime runs")
     }
 

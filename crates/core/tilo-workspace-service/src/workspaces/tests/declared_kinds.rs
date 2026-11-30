@@ -121,7 +121,8 @@ async fn a_setting_is_written_in_a_workspace_that_runs_no_app() {
         stamp,
     };
     let app = settings_store::workspace::SURFACE_APP;
-    let written = workspaces.own_resource_command(&workspace, app, put, Vec::new());
+    let itself = tilo_broker_core::services::DeviceSelf::for_tests();
+    let written = workspaces.own_resource_command(&itself, &workspace, app, put, Vec::new());
     written.await.unwrap();
 }
 
@@ -177,7 +178,9 @@ async fn every_settings_section_is_written_in_a_workspace_that_runs_no_app() {
             }],
             stamp,
         };
+        let itself = tilo_broker_core::services::DeviceSelf::for_tests();
         let written = workspaces.own_resource_command(
+            &itself,
             &workspace,
             app,
             Command::Batch(vec![put, edit]),
@@ -232,13 +235,25 @@ async fn an_apps_command_under_the_platforms_verb_is_refused() {
     };
     for verb in tilo_resource_store::PLATFORM_VERBS {
         let refused = workspaces
-            .own_resource_command(&workspace, APP, put(verb), Vec::new())
+            .own_resource_command(
+                &tilo_broker_core::services::DeviceSelf::for_tests(),
+                &workspace,
+                APP,
+                put(verb),
+                Vec::new(),
+            )
             .await
             .expect_err("no app writes under a reserved verb");
         assert!(refused.contains("platform's own verb"), "{verb}: {refused}");
     }
     workspaces
-        .own_resource_command(&workspace, APP, put("type"), Vec::new())
+        .own_resource_command(
+            &tilo_broker_core::services::DeviceSelf::for_tests(),
+            &workspace,
+            APP,
+            put("type"),
+            Vec::new(),
+        )
         .await
         .expect("the app's own verb writes its record");
     server.shutdown().await;
@@ -334,8 +349,10 @@ async fn each_workspace_judges_an_apps_writes_by_the_version_it_runs() {
             "queued",
         )
     };
-    let write =
-        |at: usize, command| workspaces.own_resource_command(&runs[at], APP, command, Vec::new());
+    let itself = tilo_broker_core::services::DeviceSelf::for_tests();
+    let write = |at: usize, command| {
+        workspaces.own_resource_command(&itself, &runs[at], APP, command, Vec::new())
+    };
     // A member's queued effect, judged as the workspace takes a member's write in.
     let judged = async |at: usize| {
         let state = workspaces.workspace(&runs[at]).await.unwrap();

@@ -51,6 +51,7 @@ async fn a_record_write_fires_the_shortcut_watching_it_once() {
     for (id, title) in [("i-1", "First"), ("i-2", "Other")] {
         workspaces
             .own_resource_command(
+                &tilo_app_host::services::DeviceSelf::for_tests(),
                 &workspace,
                 "so.tilo.tasks",
                 Command::Put {
@@ -116,6 +117,7 @@ async fn a_record_written_right_after_its_shortcut_is_saved_fires_it() {
     save_signed(workspaces, &workspace, on_issue_change(), (key, cert)).await;
     workspaces
         .own_resource_command(
+            &tilo_app_host::services::DeviceSelf::for_tests(),
             &workspace,
             "so.tilo.tasks",
             Command::Put {
@@ -227,6 +229,7 @@ async fn a_turn_that_cannot_read_what_triggered_it_is_refused() {
     };
     workspaces
         .own_resource_command(
+            &tilo_app_host::services::DeviceSelf::for_tests(),
             &workspace,
             CHAT,
             Command::Batch(vec![
@@ -309,6 +312,7 @@ async fn a_turn_that_cannot_read_what_triggered_it_is_refused() {
 
     workspaces
         .own_resource_command(
+            &tilo_app_host::services::DeviceSelf::for_tests(),
             &workspace,
             CHAT,
             Command::Remove {
@@ -1269,7 +1273,10 @@ async fn a_moderation_trigger_fires_once_on_a_members_message_and_not_on_the_age
         )
         .serving(vec![(invocation, by.clone())]);
         workspaces
-            .resource_command(&context, commands)
+            .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+                context.clone(),
+                commands,
+            ))
             .await
             .unwrap();
     };
@@ -1519,7 +1526,10 @@ async fn a_mention_of_an_agent_with_a_persona_is_answered_under_it() {
         )
         .serving(vec![(invocation, by.clone())]);
         workspaces
-            .resource_command(&context, Command::Batch(commands))
+            .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+                context.clone(),
+                Command::Batch(commands),
+            ))
             .await
             .unwrap();
     };
@@ -1539,8 +1549,8 @@ async fn a_mention_of_an_agent_with_a_persona_is_answered_under_it() {
         )
         .serving(vec![(invocation, Who::member(MemberId::person(&person)))]);
         workspaces
-            .resource_command(
-                &context,
+            .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+                context.clone(),
                 Command::Put {
                     kind: "tl.so.tilo.chat.TextChannel".into(),
                     id: "general".into(),
@@ -1554,7 +1564,7 @@ async fn a_mention_of_an_agent_with_a_persona_is_answered_under_it() {
                     },
                     stamp,
                 },
-            )
+            ))
             .await
             .unwrap();
     };

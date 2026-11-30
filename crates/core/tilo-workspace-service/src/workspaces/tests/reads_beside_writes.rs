@@ -76,7 +76,13 @@ async fn reads_see_whole_writes_and_a_writer_its_own() {
         .unwrap();
     let person = hex::encode(cert.user_public_key);
     let first = workspaces
-        .own_resource_command(&workspace, APP, titled(0, "on"), Vec::new())
+        .own_resource_command(
+            &tilo_broker_core::services::DeviceSelf::for_tests(),
+            &workspace,
+            APP,
+            titled(0, "on"),
+            Vec::new(),
+        )
         .await;
     assert!(matches!(first, Ok(Reply::Written)), "{first:?}");
 
@@ -113,7 +119,13 @@ async fn reads_see_whole_writes_and_a_writer_its_own() {
             titled(note.saturating_sub(1), "off"),
         ]);
         let written = workspaces
-            .own_resource_command(&workspace, APP, moved, Vec::new())
+            .own_resource_command(
+                &tilo_broker_core::services::DeviceSelf::for_tests(),
+                &workspace,
+                APP,
+                moved,
+                Vec::new(),
+            )
             .await;
         assert!(matches!(written, Ok(Reply::Written)), "{written:?}");
         let read = workspaces
@@ -165,7 +177,13 @@ async fn an_index_read_answers_while_a_write_holds_the_store() {
         .await
         .unwrap();
     let written = workspaces
-        .own_resource_command(&workspace, APP, titled(1, "on"), Vec::new())
+        .own_resource_command(
+            &tilo_broker_core::services::DeviceSelf::for_tests(),
+            &workspace,
+            APP,
+            titled(1, "on"),
+            Vec::new(),
+        )
         .await;
     assert!(matches!(written, Ok(Reply::Written)), "{written:?}");
     let person = hex::encode(cert.user_public_key);
@@ -221,7 +239,13 @@ async fn a_store_read_waits_for_a_write_off_the_asking_thread() {
         .await
         .unwrap();
     let written = workspaces
-        .own_resource_command(&workspace, APP, titled(1, "on"), Vec::new())
+        .own_resource_command(
+            &tilo_broker_core::services::DeviceSelf::for_tests(),
+            &workspace,
+            APP,
+            titled(1, "on"),
+            Vec::new(),
+        )
         .await;
     assert!(matches!(written, Ok(Reply::Written)), "{written:?}");
     let reading = workspaces.inner.readings.held(&workspace).unwrap();

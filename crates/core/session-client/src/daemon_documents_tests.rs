@@ -206,6 +206,7 @@ fn daemon(runtime: &tokio::runtime::Runtime) -> Daemon {
             standing: Arc::new(NoStanding),
             published: None,
             workspaces,
+            device_itself: tilo_broker_core::services::DeviceSelf::for_tests(),
             identity: None,
             api: None,
             live: None,

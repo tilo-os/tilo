@@ -100,6 +100,7 @@ async fn a_built_in_apps_root_is_made_where_the_workspace_runs_the_app() {
     let person = hex::encode(cert.user_public_key);
     workspaces
         .own_resource_command(
+            &tilo_app_host::services::DeviceSelf::for_tests(),
             &workspace,
             APP,
             Command::Put {

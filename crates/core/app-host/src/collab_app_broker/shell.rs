@@ -725,7 +725,9 @@ fn answered(shell: Option<Shell>, call: ShellCall) -> ShellAnswer {
             | ShellCall::Vault(_)
             | ShellCall::Receipt { .. }
             | ShellCall::KeepsReceipts { .. }
-            | ShellCall::Authorizes { .. }) => Box::pin(kept(&services.workspaces, call)).await,
+            | ShellCall::Authorizes { .. }) => {
+                Box::pin(kept(&services.workspaces, &services.device_itself, call)).await
+            }
             ShellCall::Vouch(vouch) => vouch_for(&shell, vouch)?,
             call @ (ShellCall::Launch(_)
             | ShellCall::Orders
@@ -1358,6 +1360,7 @@ async fn next_writes(
 /// workspaces the device holds.
 async fn kept(
     workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    itself: &crate::services::DeviceSelf,
     call: ShellCall,
 ) -> ShellReply {
     match call {
@@ -1388,7 +1391,7 @@ async fn kept(
             workspace,
             app,
             command,
-        } => ShellReply::Resources(resources(workspaces, &workspace, &app, &command).await),
+        } => ShellReply::Resources(resources(workspaces, itself, &workspace, &app, &command).await),
         ShellCall::Vault(call) => ShellReply::Vault(
             Box::pin(vault(workspaces, call))
                 .await
@@ -1403,6 +1406,7 @@ async fn kept(
 /// a setter) is that invoker's.
 async fn resources(
     workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    itself: &crate::services::DeviceSelf,
     workspace: &str,
     app: &str,
     command: &str,
@@ -1411,7 +1415,7 @@ async fn resources(
         .map_err(|error| format!("the resource command does not read: {error}"))?;
     let serving = invokers(&command);
     let reply = workspaces
-        .own_resource_command(workspace, app, command, serving)
+        .own_resource_command(itself, workspace, app, command, serving)
         .await?;
     serde_json::to_string(&reply).map_err(|error| error.to_string())
 }

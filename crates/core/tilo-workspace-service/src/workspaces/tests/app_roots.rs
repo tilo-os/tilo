@@ -111,6 +111,7 @@ async fn write_root(
 ) -> Result<(), String> {
     workspaces
         .own_resource_command(
+            &tilo_broker_core::services::DeviceSelf::for_tests(),
             workspace,
             app,
             Command::Put {

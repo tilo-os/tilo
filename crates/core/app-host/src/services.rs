@@ -617,6 +617,10 @@ pub struct ProcessServices {
     /// The device's one store, which apps write and read their resources in; without it those
     /// commands are refused.
     pub resources: Option<Arc<dyn ResourceServices>>,
+    /// What lets the device read an app's record as itself, to check what it contains before it
+    /// acts on the app's request ([`DeviceSelf`]): the one the daemon made as it started. Without
+    /// it the device reads no app's record of its own accord.
+    pub device_itself: Option<Arc<DeviceSelf>>,
     /// What the person's shell is answered with, on a connection admitted as that shell by the
     /// link the daemon handed it ([`crate::shell`]); without it no connection is the shell.
     pub shell: Option<Arc<crate::shell::ShellServices>>,
@@ -662,6 +666,7 @@ impl ProcessServices {
         "workspace_nodes",
         "hosted_workspaces",
         "resources",
+        "device_itself",
         "shell",
     ];
 }

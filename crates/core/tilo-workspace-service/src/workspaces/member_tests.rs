@@ -2719,9 +2719,12 @@ async fn a_retire_refused_behind_the_apps_ask_is_told_to_the_next() {
     };
     let answered = tokio::time::timeout(
         std::time::Duration::from_secs(3),
-        member
-            .workspaces()
-            .resource_command(&context, command.clone()),
+        member.workspaces().resource_command(
+            tilo_broker_core::services::Decided::by_the_test_device(
+                context.clone(),
+                command.clone(),
+            ),
+        ),
     )
     .await
     .expect("the ask is answered while the app waits")
@@ -2737,7 +2740,10 @@ async fn a_retire_refused_behind_the_apps_ask_is_told_to_the_next() {
         loop {
             if let Err(refusal) = member
                 .workspaces()
-                .resource_command(&context, command.clone())
+                .resource_command(tilo_broker_core::services::Decided::by_the_test_device(
+                    context.clone(),
+                    command.clone(),
+                ))
                 .await
             {
                 return refusal;

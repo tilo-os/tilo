@@ -165,6 +165,7 @@ pub(crate) fn services(
             move || copies.document_writes()
         }),
         workspaces: copies,
+        device_itself: Arc::clone(workspaces.device_itself()),
         live,
         vpn,
         speakers,

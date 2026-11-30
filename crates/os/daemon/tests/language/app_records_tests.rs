@@ -283,7 +283,10 @@ async fn a_native_apps_own_write_is_the_apps_and_stops_when_it_is_uninstalled() 
         },
     };
     workspaces
-        .resource_command(&route, city("tokyo", "Tokyo"))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            route.clone(),
+            city("tokyo", "Tokyo"),
+        ))
         .await
         .expect("Clocks keeps its own record by itself");
 
@@ -293,7 +296,10 @@ async fn a_native_apps_own_write_is_the_apps_and_stops_when_it_is_uninstalled() 
         .await
         .expect("the person uninstalls Clocks");
     let refused = workspaces
-        .resource_command(&route, city("osaka", "Osaka"))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            route.clone(),
+            city("osaka", "Osaka"),
+        ))
         .await
         .expect_err("the workspace refuses what Clocks writes by itself");
     assert!(
@@ -373,13 +379,13 @@ async fn an_app_process_write_is_its_persons_only_under_the_press_they_signed() 
     let made_by = async |id: &str| {
         let device = ResourceRequestContext::authenticated(APP, workspace.clone(), person.clone());
         let Reply::Versions(versions) = workspaces
-            .resource_command(
-                &device,
+            .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+                device.clone(),
                 Command::Versions {
                     kind: "tl.so.tilo.clocks.WorldClock".into(),
                     id: id.into(),
                 },
-            )
+            ))
             .await
             .unwrap()
         else {
@@ -392,16 +398,25 @@ async fn an_app_process_write_is_its_persons_only_under_the_press_they_signed() 
     };
 
     workspaces
-        .resource_command(&process, city("pressed", Some(signed(&key, &cert))))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            process.clone(),
+            city("pressed", Some(signed(&key, &cert))),
+        ))
         .await
         .expect("the person's press writes");
     workspaces
-        .resource_command(&process, city("unpressed", None))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            process.clone(),
+            city("unpressed", None),
+        ))
         .await
         .expect("Clocks writes by itself");
     let (other_key, other) = tilo_workspace_service::workspaces::fixtures::guest_device();
     let lent = workspaces
-        .resource_command(&process, city("lent", Some(signed(&other_key, &other))))
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            process.clone(),
+            city("lent", Some(signed(&other_key, &other))),
+        ))
         .await;
 
     let them = tilo_actions::Actor::Member(tilo_actions::MemberId::person(hex::encode(

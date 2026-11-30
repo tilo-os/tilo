@@ -12,14 +12,174 @@ pub type ResourceAnswer = std::pin::Pin<
 
 /// The device's one store, as apps write and read their resources in it: an app holds no store
 /// of its own. A window's channel and an app process's own connection both answer through it.
+///
+/// A store answers only a command that was decided first ([`Decided`]): no store decides whether
+/// an app may read or change a record, so none can forget to, and a command nobody decided does
+/// not build.
+///
+/// ```compile_fail,E0061
+/// # use tilo_broker_core::services::{ResourceRequestContext, ResourceServices};
+/// # use collab_types::store::wire::Command;
+/// fn ask(store: &dyn ResourceServices, context: ResourceRequestContext, command: Command) {
+///     drop(store.command(context, command));
+/// }
+/// ```
 pub trait ResourceServices: Send + Sync {
-    /// Answers `command` of the app `context` names, in its workspace: a write as the person the
-    /// app acts for, a read of only what they may read.
-    fn command(
-        &self,
-        context: &ResourceRequestContext,
+    /// Answers the command `decided` allowed, for the app its context names, in its workspace: a
+    /// write as the person the app acts for, a read of only what they may read.
+    fn command(&self, decided: Decided) -> ResourceAnswer;
+}
+
+/// A resource command, and the route it was decided for, once it was allowed: what every store
+/// command entry takes. Only [`ResourceRequestContext::decide`] makes one for an app's command,
+/// and [`Decided::by_the_device_itself`] for the device's own; it is never copied, so one
+/// decision answers the one command it allowed, on the route it allowed it for. A read allowed on
+/// one route is no write, and no read on another.
+///
+/// Nothing else makes one:
+///
+/// ```compile_fail,E0451
+/// # use tilo_broker_core::services::{Decided, ResourceRequestContext};
+/// # use collab_types::store::wire::Command;
+/// fn forge(context: ResourceRequestContext, command: Command) -> Decided {
+///     Decided { context, command }
+/// }
+/// ```
+///
+/// ```compile_fail,E0599
+/// # use tilo_broker_core::services::Decided;
+/// fn twice(decided: Decided) -> (Decided, Decided) {
+///     (decided.clone(), decided)
+/// }
+/// ```
+///
+/// The one way an app's command reaches a store:
+///
+/// ```
+/// # use tilo_broker_core::services::{ResourceAnswer, ResourceRequestContext, ResourceServices};
+/// # use collab_types::store::wire::Command;
+/// async fn ask(
+///     store: &dyn ResourceServices,
+///     context: ResourceRequestContext,
+///     command: Command,
+/// ) -> Result<ResourceAnswer, tilo_actions::remote::ActionCallError> {
+///     Ok(store.command(context.decide(command).await?))
+/// }
+/// ```
+#[derive(Debug)]
+#[must_use = "a decision answers nothing until a store is asked with it"]
+pub struct Decided {
+    context: ResourceRequestContext,
+    command: collab_types::store::wire::Command,
+}
+
+/// What lets the device decide a command of its own, as its own person, rather than for an app
+/// ([`Decided::by_the_device_itself`]). The daemon makes the one there is as it starts
+/// ([`Self::made_once_as_the_daemon_starts`]) and hands it only to what acts as the device
+/// itself: the shell's own resource commands, the device's own runtimes, and its check of what
+/// an app's record contains before it acts on the app's request. It is never copied, and nothing
+/// an app reaches is given it.
+///
+/// A device's own command is never decided without it:
+///
+/// ```compile_fail,E0061
+/// # use tilo_broker_core::services::{Decided, ResourceRequestContext};
+/// # use collab_types::store::wire::Command;
+/// fn wave_through(context: ResourceRequestContext, command: Command) -> Decided {
+///     Decided::by_the_device_itself(context, command)
+/// }
+/// ```
+#[derive(Debug)]
+pub struct DeviceSelf {
+    _made_here: (),
+}
+
+/// Whether this process made its [`DeviceSelf`] already.
+static DEVICE_SELF_MADE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+impl DeviceSelf {
+    /// The process's one [`DeviceSelf`], made by the daemon as it starts.
+    ///
+    /// # Panics
+    ///
+    /// When the process made one already: whatever asks a second time is not the daemon
+    /// starting, and gets none.
+    #[must_use]
+    pub fn made_once_as_the_daemon_starts() -> Arc<Self> {
+        assert!(
+            !DEVICE_SELF_MADE.swap(true, std::sync::atomic::Ordering::SeqCst),
+            "the daemon made this process's DeviceSelf already: nothing else makes one"
+        );
+        Arc::new(Self { _made_here: () })
+    }
+
+    /// One for a test that asks a store below the decision, or stands in for the daemon.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn for_tests() -> Arc<Self> {
+        Arc::new(Self { _made_here: () })
+    }
+}
+
+impl Decided {
+    /// The decision for a command the device makes of itself, as its own person, rather than
+    /// for an app: the shell's and the device's own runtimes' reads and writes of the records
+    /// they keep, and the device checking what an app's record contains before it acts on the app's
+    /// request. No app reader decides those, since no app asked. Only what the daemon handed its
+    /// [`DeviceSelf`] makes one.
+    ///
+    /// # Panics
+    ///
+    /// On any route but one made for the device itself
+    /// ([`ResourceRequestContext::for_the_device_itself`]), an app's channel or process with no
+    /// reader included, and on one a reader decides ([`ResourceRequestContext::deciding_with`]):
+    /// an app's command is decided by [`ResourceRequestContext::decide`], never waved through as
+    /// the device's.
+    pub fn by_the_device_itself(
+        _itself: &DeviceSelf,
+        context: ResourceRequestContext,
         command: collab_types::store::wire::Command,
-    ) -> ResourceAnswer;
+    ) -> Self {
+        assert!(
+            context.device_itself,
+            "only a route made for the device itself is decided as the device's own: an app's \
+             command is decided by its reader"
+        );
+        assert!(
+            context.deciding.is_none(),
+            "an app's command is decided by its reader, not as the device's own"
+        );
+        Self { context, command }
+    }
+
+    /// [`Self::by_the_device_itself`] for a store test below the decision: `context` as a route
+    /// made for the device itself.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn by_the_test_device(
+        mut context: ResourceRequestContext,
+        command: collab_types::store::wire::Command,
+    ) -> Self {
+        context.device_itself = true;
+        Self::by_the_device_itself(&DeviceSelf::for_tests(), context, command)
+    }
+
+    /// The route the command was decided for.
+    #[must_use]
+    pub const fn context(&self) -> &ResourceRequestContext {
+        &self.context
+    }
+
+    /// The command that was allowed.
+    #[must_use]
+    pub const fn command(&self) -> &collab_types::store::wire::Command {
+        &self.command
+    }
+
+    /// The route and the command, for the store that answers it.
+    #[must_use]
+    pub fn into_parts(self) -> (ResourceRequestContext, collab_types::store::wire::Command) {
+        (self.context, self.command)
+    }
 }
 
 /// The invocations a route's writes named in the changes they made land: what the broker stops
@@ -60,8 +220,9 @@ impl LandedInvocations {
 }
 
 /// Who decides an app's read or change of a record: the device's one reader, and the caller as it
-/// acts through the app on the route. The store decides every route with it, wherever the command
-/// came from, so whether a read or a change is allowed never depends on the transport.
+/// acts through the app on the route. Every route is decided with it before a store is asked,
+/// wherever the command came from, so whether a read or a change is allowed never depends on the
+/// transport.
 #[derive(Clone)]
 struct Deciding {
     reads: Arc<dyn ResourceReads>,
@@ -99,13 +260,16 @@ pub struct ResourceRequestContext {
     /// The connection the command came on, which holds what it writes already.
     connection: Option<u64>,
     /// The reader that decides this route's reads and changes, and the caller as it acts there:
-    /// `None` for a route whose reads and changes the store does not decide by an app's grants
-    /// (the device's own, which are its person's).
+    /// `None` for a route no reader decides, which [`ResourceRequestContext::decide`] refuses.
     deciding: Option<Deciding>,
     /// The address the route's reads and changes are decided at, where the transport names one
     /// (a channel decides at the record it opened, an app's process at the record its command
-    /// names). `None` for the store to derive it from the route.
+    /// names). `None` to derive it from the route.
     decided_at: Option<tilo_actions::remote::ResourceAddress>,
+    /// Whether the route is the device's own, made for it with the device's [`DeviceSelf`]
+    /// ([`ResourceRequestContext::for_the_device_itself`]): the only route
+    /// [`Decided::by_the_device_itself`] decides. No route an app opens is one.
+    device_itself: bool,
 }
 
 impl std::fmt::Debug for ResourceRequestContext {
@@ -120,6 +284,7 @@ impl std::fmt::Debug for ResourceRequestContext {
             .field("connection", &self.connection)
             .field("deciding", &self.deciding.is_some())
             .field("decided_at", &self.decided_at)
+            .field("device_itself", &self.device_itself)
             .finish_non_exhaustive()
     }
 }
@@ -138,6 +303,7 @@ impl PartialEq for ResourceRequestContext {
             && self.kind == other.kind
             && self.app_process == other.app_process
             && self.connection == other.connection
+            && self.device_itself == other.device_itself
     }
 }
 
@@ -163,6 +329,21 @@ impl ResourceRequestContext {
             connection: None,
             deciding: None,
             decided_at: None,
+            device_itself: false,
+        }
+    }
+
+    /// The context of the device's own route, as its own person: what the device reads and
+    /// writes of itself ([`Decided::by_the_device_itself`]), never an app's channel or process.
+    pub fn for_the_device_itself(
+        _itself: &DeviceSelf,
+        app_id: impl Into<String>,
+        workspace_id: impl Into<String>,
+        caller: tilo_actions::remote::Caller,
+    ) -> Self {
+        Self {
+            device_itself: true,
+            ..Self::authenticated(app_id, workspace_id, caller)
         }
     }
 
@@ -174,12 +355,6 @@ impl ResourceRequestContext {
         self
     }
 
-    /// The address this route's reads and changes are decided at, where its transport names one.
-    #[must_use]
-    pub fn decision_address(&self) -> Option<&tilo_actions::remote::ResourceAddress> {
-        self.decided_at.as_ref()
-    }
-
     /// The context of a route whose reads and changes the device's one reader `reads` decides, for
     /// `caller` as it acts through the app ([`Self::deciding`]).
     #[must_use]
@@ -188,26 +363,29 @@ impl ResourceRequestContext {
         self
     }
 
-    /// The reader that decides this route's reads and changes, and the caller as it acts through
-    /// the app there: what the store decides every transport's command with.
-    #[must_use]
-    pub fn deciding(&self) -> Option<(&dyn ResourceReads, &Caller)> {
-        self.deciding
-            .as_ref()
-            .map(|deciding| (deciding.reads.as_ref(), &deciding.caller))
-    }
-
     /// Refuse `command` where the device's one reader does not let this route's caller make it:
     /// a change of the record, or a read of its changes. Every transport an app's command comes
     /// over decides it here before any store is asked, so whether it is allowed never depends on
-    /// the transport or on which store answers it. A route no reader decides
-    /// ([`Self::deciding_with`] never set) is refused both: nobody said this app may.
+    /// the transport or on which store answers it: a store answers only the [`Decided`] this
+    /// returns. A route no reader decides ([`Self::deciding_with`] never set) is refused both:
+    /// nobody said this app may.
     ///
     /// # Errors
     ///
     /// [`ActionCallError::Unavailable`] for a change no reader can decide now, and
     /// [`ActionCallError::Refused`] for one it refuses, saying why in the reader's words.
     pub async fn decide(
+        self,
+        command: collab_types::store::wire::Command,
+    ) -> Result<Decided, ActionCallError> {
+        self.allows(&command).await?;
+        Ok(Decided {
+            context: self,
+            command,
+        })
+    }
+
+    async fn allows(
         &self,
         command: &collab_types::store::wire::Command,
     ) -> Result<(), ActionCallError> {
@@ -427,3 +605,49 @@ pub const KEYLESS_AGENT: &str = "This agent can't put files into the workspace's
      under no key of its own. Each device that takes the files checks who asked, so an agent \
      puts them with the key its person approved for it. Connect the agent again so its person's \
      device gives it one.";
+
+#[cfg(test)]
+mod tests {
+    use super::{Decided, DeviceSelf, ResourceRequestContext};
+    use collab_types::store::wire::Command;
+    use tilo_actions::remote::Caller;
+
+    /// An app's channel that no reader decides is no route of the device's own: even with the
+    /// device's [`DeviceSelf`] in hand, its command is not waved through as the device's.
+    #[test]
+    #[should_panic(
+        expected = "only a route made for the device itself is decided as the device's own"
+    )]
+    fn an_app_channel_no_reader_decides_is_not_the_devices_own() {
+        let caller = Caller::authenticated([1; 32], [2; 32])
+            .in_workspace("workspace")
+            .through_app("so.tilo.notes");
+        let channel = ResourceRequestContext::authenticated("so.tilo.notes", "workspace", caller)
+            .on_record("note")
+            .of_kind(Some("notes.note".to_owned()));
+        let _ = Decided::by_the_device_itself(
+            &DeviceSelf::for_tests(),
+            channel,
+            Command::RecordChanges {
+                record: None,
+                after: Vec::new(),
+                from: 0,
+            },
+        );
+    }
+
+    /// The device's own route, made with its [`DeviceSelf`], is decided as the device's.
+    #[test]
+    fn the_devices_own_route_is_decided_as_its_own() {
+        let itself = DeviceSelf::for_tests();
+        let caller = Caller::authenticated([1; 32], [2; 32]).in_workspace("workspace");
+        let own = ResourceRequestContext::for_the_device_itself(
+            &itself,
+            "so.tilo.notes",
+            "workspace",
+            caller,
+        );
+        let decided = Decided::by_the_device_itself(&itself, own.clone(), Command::Records);
+        assert_eq!(decided.context(), &own);
+    }
+}
