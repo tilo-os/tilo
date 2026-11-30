@@ -2,8 +2,6 @@
 //! theme and the window size a bare mount gives the app, and the small picture a capture or a test
 //! shows.
 
-pub use crate::pictures::FIXTURE_PICTURE;
-
 #[cfg(any(test, feature = "test-support"))]
 mod runner {
     /// The window a bare mount gives the app: wide enough for a strip of strips, as the
