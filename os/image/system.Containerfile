@@ -206,7 +206,7 @@ RUN --mount=type=bind,from=external-assets,source=/,target=/tilo-assets,ro \
     bash /tmp/install-pdfium.sh /tilo-assets /usr /tmp/tilo-assets.tsv
 COPY \
     os/usr/lib/systemd/user/tilo-ush.socket \
-    /usr/lib/systemd/user/
+    /usr/lib/systemd/user/tilo-ush.socket
 # Exercise the AirPlay CLI path that ships: PIN pairing, FairPlay setup,
 # encrypted RTSP/video transport and H.264 media into the
 # source-pinned receiver simulator. No receiver hardware or live network is
