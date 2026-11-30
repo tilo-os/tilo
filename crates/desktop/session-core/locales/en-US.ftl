@@ -17,33 +17,11 @@ topbar-sharing-count = { $viewers } watching
 topbar-sharing-agent-waiting = Agent waiting: { $name }
 topbar-sharing-agent-waiting-control = Agent waiting, may control: { $name }
 topbar-sharing-person-waiting = Waiting: { $name }
-topbar-sharing-person-waiting-control = Waiting, may control: { $name }
-topbar-sharing-session-waiting = Waiting: { $name }
-topbar-sharing-session-waiting-control = Waiting, may control: { $name }
 topbar-sharing-count-waiting = { $waiting } waiting
 topbar-sharing-count-waiting-control = { $waiting } waiting, { $controllers } may control
 topbar-sharing-count-mixed = { $viewers } watching, { $waiting } waiting
 topbar-sharing-count-mixed-controlling = { $viewers } watching, { $controllers } in control, { $waiting } waiting
-topbar-sharing-unknown-window = a window
-# Who views a shared window when nothing names them, after "Watching:" or "In control:".
-topbar-sharing-unnamed-viewer = another device
 topbar-sharing-window-in-workspace = { $window } in { $workspace }
-# A running application's icon in the bar, when the item that named it is gone.
-topbar-app-tray-item = Running application
-topbar-app-tray-unread = { $count } unread
-topbar-open-quick-settings = Open quick settings
-topbar-open-notifications = Notifications
-topbar-bell = { $unread ->
-    [0] Notifications
-    [one] Notifications, 1 unread
-   *[other] Notifications, { $unread } unread
-}
-topbar-bell-silenced = { $unread ->
-    [0] Notifications silenced
-    [one] Notifications silenced, 1 unread
-   *[other] Notifications silenced, { $unread } unread
-}
-topbar-show-people = Everyone here
 topbar-viewer-can-control = can control { $targets }
 topbar-viewer-view-only = view only { $targets }
 topbar-viewer-waiting = waiting for { $targets }
@@ -57,26 +35,12 @@ topbar-viewer-entry = { $kind ->
         [unnamed] a device with no name
        *[named] { $name }
     }: { $access }
-topbar-people-visible = Screen visible to { $viewers }. Show who is here
-topbar-people-waiting = Nothing sent yet to { $viewers }. Show who is here
-topbar-people-visible-and-waiting = Screen visible to { $viewers }. Nothing sent yet to { $waiting }. Show who is here
-topbar-capture-privacy = Privacy settings for active capture
-topbar-control = Top bar control
-topbar-invite = Invite
-topbar-waved-at-you = { $name } waved at you
 topbar-arrived-one = { $name } is here
 topbar-arrived-more = { $name } and { $count ->
     [one] one other
    *[other] { $count } others
 } are here
 topbar-workspace-position = Workspace { $position } of { $total }
-topbar-desktop-navigation = Desktop navigation
-topbar-display-navigation = Display navigation
-topbar-strip-name = Show strips, now on { $strip }
-topbar-workspace-menu = Switch workspace, now in { $workspace }
-topbar-profile = { $name } (you): your profile
-topbar-face-agent = { $name }, agent
-topbar-faces-more = { $count } more
 workspace-menu-new-strip = New strip
 workspace-menu-settings = Workspace settings
 profile-card = Your profile
@@ -317,40 +281,17 @@ search-window-placeholder = Search { $searched }…
 
 # Notifications: banner stack and notification centre
 drill-in-back = Back
-a11y-notifications-none = No retained notifications.
-a11y-notifications-description = { $count ->
-    [one] { $count } retained notification, grouped by app.
-   *[other] { $count } retained notifications, grouped by app.
-} Use Up and Down to select a notification, Page Up and Page Down to move a screen, and Home or End to jump to the newest or oldest one. Enter opens the selected notification or folds its app group, and Delete dismisses it.
-a11y-notifications-list = Retained notifications
-a11y-notifications-clear = Clear all notifications
-a11y-notifications-clear-description = Delete all notifications. Undo stays available for eight seconds.
-a11y-notifications-cleared = Notifications cleared
-a11y-notifications-undo = Undo clear notifications
-a11y-notifications-undo-description = Restore the cleared notifications in their original order. Press Enter or Space.
 a11y-notifications = Notifications
-notification-center-title = Notifications
-notification-center-empty = No recent notifications
-notification-center-cleared = Notifications cleared
-notification-center-clear-all = Clear all
-notification-center-close = Close notifications
-notification-center-back-to-list = Back to notifications
 host-action-source-identity = Identity
 host-action-source-devices = Devices
 host-action-source-workspace = Workspace
 action-source-desktop = Your desktop
 host-action-source-session = This computer
-notification-center-group-description = { $count } notifications. Press Enter to { $expanded ->
-        [yes] collapse
-       *[no] expand
-    }, Delete to dismiss them all.
 notification-center-dismiss-all = Dismiss all from { $app }
 notification-reply = Reply
-notification-center-dismiss = Dismiss
 notification-more = { $count } more
 notification-more-from = +{ $count } more from { $app }
 notification-stack-a11y = Notifications
-notification-center-undo = Undo
 notification-not-now = Not now
 
 # Your devices: administering your identities, as Settings asks the session
@@ -708,9 +649,6 @@ launchpad-keyboard-hint = Arrow keys move, Enter opens, Super+N shows every app
 # Moved from the shell catalogue with the code that uses them
 people-panel-in-app = In { $app }
 
-a11y-people-overlay = Who is here
-a11y-people-follow = Follow { $name }
-a11y-people-stop-following = Stop following { $name }
 launchpad-subtitle = Everyone in this workspace sees what you make here.
 launchpad-subtitle-private = Only you see what you make here until you invite someone.
 launchpad-subtitle-public = This workspace is public: anyone who joins sees what you make here.
@@ -727,23 +665,7 @@ window-switcher-hint-go = Go there
 window-switcher-hint-stay = Stay
 
 # Workspace overview
-overview-empty-window = Empty window
 overview-untitled = Untitled
-overview-access-only-you = Only you
-overview-access-lead = Shared with
-overview-access-one = Shared with { $name }
-overview-access-two = Shared with { $name } and { $other }
-overview-access-many = Shared with { $name } and { $count } others
-overview-shared-in-app = { $scope } in { $app }
-overview-shares = { $count ->
-        [one] 1 item shared
-       *[other] { $count } items shared
-    }
-overview-presence-you = You are here
-overview-presence-you-and-one = You and { $name } are here
-overview-presence-you-and-many = You and { $count } others are here
-overview-presence-one = { $name } is here
-overview-presence-many = { $count } people are here
 
 # The launchpad in the browser: a new member's first look at the desktop
 browser-welcome-title = Welcome to Tilo
@@ -751,34 +673,8 @@ browser-welcome-subtitle = One workspace for you, your team and your AI agents, 
 browser-welcome-hint = Arrow keys move, Enter opens
 
 # The workspace overview every desktop shows
-overview-title = Workspace overview
-overview-strip-empty = No windows
-overview-workspaces = Workspaces
-overview-no-workspace = No workspace selected
-overview-you-are-here = You are here
-overview-shared-out = Shared out of here
-overview-more-shares = and { $count } more
-overview-share-writable = can edit
-overview-more-people = +{ $count }
-overview-new-workspace = New workspace
-overview-join-workspace = Join a workspace…
-overview-leave-workspace = Leave
-overview-a11y-leave = Leave { $name }
-overview-two-facts = { $first }, { $second }
-overview-tilo-more-workspaces = More workspaces
-overview-tilo-hours = { $hours } hr
-overview-tilo-hosts = Hosts & compute
-overview-tilo-agents = Agents
-overview-tilo-workspace-usage = { $server }, { $time } this month
-overview-tilo-plan-used-of = { $used } of { $included } hr
-overview-tilo-plan-used = { $used }
 overview-tilo-credit = { $amount } credit
-overview-tilo-no-card = No card yet: added the first time something needs a Linux machine
-overview-tilo-no-plan = No plan chosen
-overview-tilo-host-device = This device
-overview-tilo-host-self = Your own host
 overview-tilo-host-provider = Hosting provider
-overview-tilo-manage-billing = Manage billing
 overview-tilo-agent-everywhere = All your workspaces
 overview-tilo-agent-everywhere-lower = all your workspaces
 overview-tilo-agent-browser-pages = Operates web pages in Browser
@@ -786,16 +682,6 @@ overview-tilo-agent-working = { $sessions ->
         [one] Working now
        *[other] { $sessions } sessions now
     }
-overview-tilo-revoke = Revoke
-overview-tilo-revoke-question = { $agent } loses access to { $reach } and stops now
-overview-tilo-revoke-access = Revoke access
-overview-tilo-keep = Keep
-overview-windows-title = Windows in this workspace
-overview-windows-description = Each strip of this workspace, top to bottom, with its windows in order. The arrow keys move between them and Enter goes to one. F2 renames the strip a window is on, and Alt with Up or Down moves that strip. Click or tap a window to go there, middle-click one to close it, or drag it onto another workspace or strip to move it there.
-overview-strips-title = Strips in this workspace
-overview-strip-rename = Rename
-overview-strip-move-up = Move up
-overview-strip-move-down = Move down
 browser-new-workspace-name = Workspace { $number }
 # What the shell says when something a person asked for did not happen: what
 # they asked for, why, and the button that tries it again.
@@ -864,22 +750,11 @@ activity-morning-next = Next chosen source
 # Someone else opened a window out of sight: the hint at the strip's edge
 desktop-window-opened-elsewhere = { $person } opened { $app }
 # Strip switcher: the strip ribbon grown into labels, one per strip of the workspace.
-strip-switcher-a11y = Strips
 strip-switcher-new-strip = New strip
-strip-switcher-rename-named = Rename { $name }
-strip-switcher-name-placeholder = Strip name
 strip-switcher-refused = Couldn't change the strip
-strip-switcher-remove-named = Remove { $name }
-strip-switcher-rename = Rename
-strip-switcher-remove = Remove
 
 profile-action-settings = Settings
 profile-action-devices-access = Devices and access
-
-# Following someone's view
-follow-label = Following { $person }
-follow-stopped = Stopped following
-follow-stop = Stop
 
 
 ## The desktop's published actions
@@ -1161,10 +1036,6 @@ shell-monitor-memory-short = RAM
 
 # A window whose app stopped answering its pings: what happened, and the two
 # ways out of it.
-hung-app-title = Not responding
-hung-app-card = { $window } is not responding
-hung-app-wait = Wait
-hung-app-force-quit = Force quit
 shell-wait-window = Keep waiting for { $window }
 shell-force-quit-window = Force quit { $window }
 activities-layer = Activities

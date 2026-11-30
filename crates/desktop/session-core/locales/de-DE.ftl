@@ -26,9 +26,6 @@ topbar-sharing-count = { $viewers } { $viewers ->
 topbar-sharing-agent-waiting = Agent wartet: { $name }
 topbar-sharing-agent-waiting-control = Agent wartet, darf steuern: { $name }
 topbar-sharing-person-waiting = Wartet: { $name }
-topbar-sharing-person-waiting-control = Wartet, darf steuern: { $name }
-topbar-sharing-session-waiting = Wartet: { $name }
-topbar-sharing-session-waiting-control = Wartet, darf steuern: { $name }
 topbar-sharing-count-waiting = { $waiting } { $waiting ->
         [one] wartet
        *[other] warten
@@ -57,26 +54,8 @@ topbar-sharing-count-mixed-controlling = { $viewers } { $viewers ->
         [one] wartet
        *[other] warten
     }
-topbar-sharing-unknown-window = ein Fenster
 # Wer ein geteiltes Fenster sieht, wenn nichts ihn benennt, nach „Sieht zu:“ oder „Steuert:“.
-topbar-sharing-unnamed-viewer = ein anderes Gerät
 topbar-sharing-window-in-workspace = { $window } in { $workspace }
-# A running application's icon in the bar, when the item that named it is gone.
-topbar-app-tray-item = Laufende Anwendung
-topbar-app-tray-unread = { $count } ungelesen
-topbar-open-quick-settings = Schnelleinstellungen öffnen
-topbar-open-notifications = Benachrichtigungen
-topbar-bell = { $unread ->
-    [0] Mitteilungen
-    [one] Mitteilungen, 1 ungelesen
-   *[other] Mitteilungen, { $unread } ungelesen
-}
-topbar-bell-silenced = { $unread ->
-    [0] Mitteilungen stummgeschaltet
-    [one] Mitteilungen stummgeschaltet, 1 ungelesen
-   *[other] Mitteilungen stummgeschaltet, { $unread } ungelesen
-}
-topbar-show-people = Alle hier
 topbar-viewer-can-control = kann { $targets } steuern
 topbar-viewer-view-only = sieht nur { $targets }
 topbar-viewer-waiting = wartet auf { $targets }
@@ -89,26 +68,12 @@ topbar-viewer-entry = { $kind ->
         [unnamed] ein Gerät ohne Namen
        *[named] { $name }
     }: { $access }
-topbar-people-visible = Bildschirm sichtbar für { $viewers }. Zeigen, wer hier ist
-topbar-people-waiting = Noch nichts gesendet an { $viewers }. Zeigen, wer hier ist
-topbar-people-visible-and-waiting = Bildschirm sichtbar für { $viewers }. Noch nichts gesendet an { $waiting }. Zeigen, wer hier ist
-topbar-capture-privacy = Datenschutzeinstellungen für aktive Aufnahme
-topbar-control = Steuerelement der oberen Leiste
-topbar-invite = Einladen
-topbar-waved-at-you = { $name } hat dir zugewunken
 topbar-arrived-one = { $name } ist da
 topbar-arrived-more = { $name } und { $count ->
     [one] eine weitere Person
    *[other] { $count } weitere
 } sind da
 topbar-workspace-position = Arbeitsbereich { $position } von { $total }
-topbar-desktop-navigation = Desktop-Navigation
-topbar-display-navigation = Bildschirmnavigation
-topbar-strip-name = Streifen zeigen, gerade { $strip }
-topbar-workspace-menu = Arbeitsbereich wechseln, jetzt in { $workspace }
-topbar-profile = { $name } (du): dein Profil
-topbar-face-agent = { $name }, Agent
-topbar-faces-more = { $count } weitere
 workspace-menu-new-strip = Neuer Streifen
 workspace-menu-settings = Arbeitsbereichseinstellungen
 profile-card = Dein Profil
@@ -355,40 +320,17 @@ search-window-placeholder = { $searched } durchsuchen…
 
 # Notifications: banner stack and notification centre
 drill-in-back = Zurück
-a11y-notifications-none = Keine aufbewahrten Benachrichtigungen.
-a11y-notifications-description = { $count ->
-    [one] { $count } aufbewahrte Benachrichtigung, nach App gruppiert.
-   *[other] { $count } aufbewahrte Benachrichtigungen, nach App gruppiert.
-} Mit Pfeil hoch und runter wählen, mit Bild auf und Bild ab einen Bildschirm weiterspringen, mit Pos1 oder Ende zur neuesten oder ältesten springen. Eingabe öffnet die gewählte Benachrichtigung oder klappt ihre App-Gruppe auf, Entf verwirft sie.
-a11y-notifications-list = Aufbewahrte Benachrichtigungen
-a11y-notifications-clear = Alle Benachrichtigungen löschen
-a11y-notifications-clear-description = Löscht alle Benachrichtigungen. Acht Sekunden lang kannst du das rückgängig machen.
-a11y-notifications-cleared = Benachrichtigungen gelöscht
-a11y-notifications-undo = Löschen der Benachrichtigungen rückgängig machen
-a11y-notifications-undo-description = Stellt die gelöschten Benachrichtigungen in ihrer ursprünglichen Reihenfolge wieder her. Drücke Eingabe oder Leertaste.
 a11y-notifications = Benachrichtigungen
-notification-center-title = Benachrichtigungen
-notification-center-empty = Keine neuen Benachrichtigungen
-notification-center-cleared = Benachrichtigungen gelöscht
-notification-center-clear-all = Alle löschen
-notification-center-close = Benachrichtigungen schließen
-notification-center-back-to-list = Zurück zu den Benachrichtigungen
 host-action-source-identity = Identität
 host-action-source-devices = Geräte
 host-action-source-workspace = Arbeitsbereich
 action-source-desktop = Dein Desktop
 host-action-source-session = Dieser Computer
-notification-center-group-description = { $count } Benachrichtigungen. Eingabe zum { $expanded ->
-        [yes] Einklappen
-       *[no] Ausklappen
-    }, Entf, um alle zu verwerfen.
 notification-center-dismiss-all = Alle von { $app } verwerfen
 notification-reply = Antworten
-notification-center-dismiss = Verwerfen
 notification-more = { $count } weitere
 notification-more-from = +{ $count } weitere von { $app }
 notification-stack-a11y = Benachrichtigungen
-notification-center-undo = Rückgängig
 notification-not-now = Später
 
 # Deine Geräte: ein neues von einem deiner anderen koppeln und deine
@@ -741,9 +683,6 @@ launchpad-keyboard-hint = Pfeiltasten bewegen, Eingabe öffnet, Super+N zeigt al
 # Moved from the shell catalogue with the code that uses them
 people-panel-in-app = In { $app }
 
-a11y-people-overlay = Wer hier ist
-a11y-people-follow = { $name } folgen
-a11y-people-stop-following = { $name } nicht mehr folgen
 launchpad-subtitle = Alle in diesem Arbeitsbereich sehen, was du hier machst.
 launchpad-subtitle-private = Nur du siehst, was du hier machst, bis du jemanden einlädst.
 launchpad-subtitle-public = Dieser Arbeitsbereich ist öffentlich: Alle, die beitreten, sehen, was du hier machst.
@@ -760,23 +699,7 @@ window-switcher-hint-go = Dorthin
 window-switcher-hint-stay = Bleiben
 
 # Workspace overview
-overview-empty-window = Leeres Fenster
 overview-untitled = Ohne Titel
-overview-access-only-you = Nur du
-overview-access-lead = Geteilt mit
-overview-access-one = Geteilt mit { $name }
-overview-access-two = Geteilt mit { $name } und { $other }
-overview-access-many = Geteilt mit { $name } und { $count } weiteren
-overview-shared-in-app = { $scope } in { $app }
-overview-shares = { $count ->
-        [one] 1 Element geteilt
-       *[other] { $count } Elemente geteilt
-    }
-overview-presence-you = Du bist hier
-overview-presence-you-and-one = Du und { $name } seid hier
-overview-presence-you-and-many = Du und { $count } weitere seid hier
-overview-presence-one = { $name } ist hier
-overview-presence-many = { $count } Personen sind hier
 
 # The launchpad in the browser: a new member's first look at the desktop
 browser-welcome-title = Willkommen bei Tilo
@@ -784,34 +707,8 @@ browser-welcome-subtitle = Ein Arbeitsbereich für dich, dein Team und deine KI-
 browser-welcome-hint = Pfeiltasten bewegen, Eingabe öffnet
 
 # The workspace overview every desktop shows
-overview-title = Arbeitsbereichsübersicht
-overview-strip-empty = Keine Fenster
-overview-workspaces = Arbeitsbereiche
-overview-no-workspace = Kein Arbeitsbereich ausgewählt
-overview-you-are-here = Du bist hier
-overview-shared-out = Von hier aus geteilt
-overview-more-shares = und { $count } weitere
-overview-share-writable = darf bearbeiten
-overview-more-people = +{ $count }
-overview-new-workspace = Neuer Arbeitsbereich
-overview-join-workspace = Einem Arbeitsbereich beitreten…
-overview-leave-workspace = Verlassen
-overview-a11y-leave = { $name } verlassen
-overview-two-facts = { $first }, { $second }
-overview-tilo-more-workspaces = Weitere Workspaces
-overview-tilo-hours = { $hours } Std.
-overview-tilo-hosts = Hosts & Rechenleistung
-overview-tilo-agents = Agenten
-overview-tilo-workspace-usage = { $server }, { $time } diesen Monat
-overview-tilo-plan-used-of = { $used } von { $included } Std.
-overview-tilo-plan-used = { $used }
 overview-tilo-credit = { $amount } Guthaben
-overview-tilo-no-card = Noch keine Karte: wird erst gebraucht, wenn etwas eine Linux-Maschine braucht
-overview-tilo-no-plan = Kein Tarif gewählt
-overview-tilo-host-device = Dieses Gerät
-overview-tilo-host-self = Dein eigener Host
 overview-tilo-host-provider = Hosting-Anbieter
-overview-tilo-manage-billing = Abrechnung verwalten
 overview-tilo-agent-everywhere = Alle deine Workspaces
 overview-tilo-agent-everywhere-lower = alle deine Workspaces
 overview-tilo-agent-browser-pages = Bedient Webseiten im Browser
@@ -819,16 +716,6 @@ overview-tilo-agent-working = { $sessions ->
         [one] Arbeitet gerade
        *[other] { $sessions } Sitzungen gerade
     }
-overview-tilo-revoke = Widerrufen
-overview-tilo-revoke-question = { $agent } verliert den Zugriff auf { $reach } und hört sofort auf
-overview-tilo-revoke-access = Zugriff entziehen
-overview-tilo-keep = Behalten
-overview-windows-title = Fenster in diesem Arbeitsbereich
-overview-windows-description = Jeden Streifen dieses Arbeitsbereichs von oben nach unten, mit seinen Fenstern der Reihe nach. Die Pfeiltasten wechseln zwischen ihnen, Enter öffnet eines. F2 benennt den Streifen eines Fensters um, Alt mit Oben oder Unten verschiebt diesen Streifen. Klicke oder tippe auf ein Fenster, um dorthin zu wechseln, klicke eines mit der mittleren Taste an, um es zu schließen, oder ziehe es auf einen anderen Arbeitsbereich oder einen anderen Streifen, um es dorthin zu verschieben.
-overview-strips-title = Streifen in diesem Arbeitsbereich
-overview-strip-rename = Umbenennen
-overview-strip-move-up = Nach oben
-overview-strip-move-down = Nach unten
 browser-new-workspace-name = Arbeitsbereich { $number }
 # Was der Schreibtisch sagt, wenn etwas nicht geschehen ist, worum jemand
 # gebeten hat: wonach gefragt wurde, warum, und die Taste, die es erneut versucht.
@@ -898,23 +785,11 @@ activity-morning-next = Nächste ausgewählte Quelle
 # Jemand anderes hat ein Fenster außer Sicht geöffnet: der Hinweis am Rand
 desktop-window-opened-elsewhere = { $person } hat { $app } geöffnet
 # Strip switcher: the strip ribbon grown into labels, one per strip of the workspace.
-strip-switcher-a11y = Streifen
 strip-switcher-new-strip = Neuer Streifen
-strip-switcher-rename-named = { $name } umbenennen
-strip-switcher-name-placeholder = Name des Streifens
 strip-switcher-refused = Der Streifen konnte nicht geändert werden
-strip-switcher-remove-named = { $name } entfernen
-strip-switcher-rename = Umbenennen
-strip-switcher-remove = Entfernen
 
 profile-action-settings = Einstellungen
 profile-action-devices-access = Geräte und Zugriff
-
-# Der Ansicht einer Person folgen
-follow-label = Du folgst { $person }
-follow-stopped = Folgen beendet
-follow-stop = Beenden
-
 
 ## The desktop's published actions
 desktop-actions-chrome = Desktop
@@ -1196,10 +1071,6 @@ shell-monitor-temperature = Temperatur
 shell-monitor-cpu-short = CPU
 shell-monitor-memory-short = RAM
 
-hung-app-title = Antwortet nicht
-hung-app-card = { $window } antwortet nicht
-hung-app-wait = Warten
-hung-app-force-quit = Erzwungen beenden
 shell-wait-window = Weiter auf { $window } warten
 shell-force-quit-window = { $window } erzwungen beenden
 activities-layer = Aktivitäten
