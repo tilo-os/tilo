@@ -70,30 +70,50 @@ if merge_head=$(git rev-parse -q --verify MERGE_HEAD); then
   fi
   export GIT_INDEX_FILE="$merge_index"
 fi
-python3 "$root/tools/policy/check_public_references.py" --staged || fail=1
 note() { printf '  %s\n' "$*" >&2; }
 
-# Every crate on disk must be a workspace member; --staged judges the crate
-# manifests this commit stages, and the policy suite and CI judge the tree.
-"$root/scripts/check-workspace-complete.sh" --staged
-# These judge a file by its own text, so a commit can only introduce a
-# violation in a file it stages: `--staged` judges the commit's files, read
-# from the index, instead of reading the ten thousand of the tree on every
-# commit. That is what keeps the hook to a few seconds. Nothing slips through:
-# tools/policy/run.sh and CI run each of these over the whole tree, and this
-# hook is the fast answer, not the only one.
-python3 "$root/tools/policy/check_app_text_contract.py" --staged
-python3 "$root/tools/policy/check_session_copy_contract.py" --staged
-python3 "$root/tools/policy/check_app_window_inputs_contract.py" --staged
-python3 "$root/tools/policy/check_ui_clock_contract.py" --staged
-python3 "$root/tools/policy/check_clock_contract.py" --staged
-python3 "$root/tools/policy/check_formats.py" --staged || fail=1
-python3 "$root/tools/policy/check_settings_writes.py" --staged || fail=1
-python3 "$root/tools/policy/check_swallowed_failures.py" --staged || fail=1
-python3 "$root/tools/policy/check_module_reachability.py" --staged || fail=1
-# A commit may not add a name core.md's table rejects. Judged on what the
-# commit adds, so names already on main do not block it.
-python3 "$root/tools/policy/check_words_that_go.py" --staged || fail=1
+# Every crate on disk must be a workspace member (`check-workspace-complete.sh`),
+# and the policy scripts judge each staged file by its own text read from the index.
+# They are all read-only against the index, so run them in parallel and print their
+# outputs in deterministic order.
+staged_check_dir=$(mktemp -d)
+cleanup_pre_commit() {
+  rm -rf "$staged_check_dir"
+  [ -z "${merge_index:-}" ] || rm -f "$merge_index"
+}
+trap cleanup_pre_commit EXIT
+
+staged_check_pids=()
+staged_check_outs=()
+run_staged_check() {
+  local idx=${#staged_check_pids[@]}
+  local out="$staged_check_dir/$idx.out"
+  "$@" >"$out" 2>&1 &
+  staged_check_pids+=($!)
+  staged_check_outs+=("$out")
+}
+
+run_staged_check python3 "$root/tools/policy/check_public_references.py" --staged
+run_staged_check "$root/scripts/check-workspace-complete.sh" --staged
+run_staged_check python3 "$root/tools/policy/check_app_text_contract.py" --staged
+run_staged_check python3 "$root/tools/policy/check_session_copy_contract.py" --staged
+run_staged_check python3 "$root/tools/policy/check_app_window_inputs_contract.py" --staged
+run_staged_check python3 "$root/tools/policy/check_ui_clock_contract.py" --staged
+run_staged_check python3 "$root/tools/policy/check_clock_contract.py" --staged
+run_staged_check python3 "$root/tools/policy/check_formats.py" --staged
+run_staged_check python3 "$root/tools/policy/check_settings_writes.py" --staged
+run_staged_check python3 "$root/tools/policy/check_swallowed_failures.py" --staged
+run_staged_check python3 "$root/tools/policy/check_module_reachability.py" --staged
+run_staged_check python3 "$root/tools/policy/check_words_that_go.py" --staged
+
+staged_fail=0
+for i in "${!staged_check_pids[@]}"; do
+  if ! wait "${staged_check_pids[$i]}"; then
+    staged_fail=1
+  fi
+  cat "${staged_check_outs[$i]}"
+done
+[ "$staged_fail" -eq 0 ] || fail=1
 # A commit may not add a word its translation lacks: the catalogue a lane edits
 # is judged whole, its source key beside every line the commit leaves in each
 # translation of the same unit. A tilolang package's catalogue is not a file, so
