@@ -1,0 +1,23 @@
+[package]
+name = "tilolang-native"
+version = "0.1.0"
+edition = "2024"
+publish = true
+license = "MIT"
+readme = "README.md"
+description = "A tilolang package's native part: its own program, which follows the package's records over the link the device gives it, changes them only through the package's actions, and draws its own surface on the GPU."
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+pollster.workspace = true
+serde_json.workspace = true
+tilo-action-line = { version = "0.1.0", path = "../../core/action-line" }
+# Vulkan alone, which every device that runs native parts draws with: a part travels inside its
+# package, so it carries no other backend or shader frontend it does not use.
+wgpu = { package = "tilo-wgpu", version = "29.0.3", path = "../../../vendor/wgpu", default-features = false, features = ["std", "parking_lot", "vulkan"] }
+winit.workspace = true
+workspace-hack = { version = "0.1" }
+
+[lints]
+workspace = true

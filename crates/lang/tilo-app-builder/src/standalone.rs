@@ -28,8 +28,61 @@ const EMBEDDED_LOCK: &str = include_str!("../../../../Cargo.lock");
 const EMBEDDED_TOOLCHAIN: &str = include_str!("../../../../rust-toolchain.toml");
 const EMBEDDED_SDK_MANIFEST: &str = include_str!("../../../../crates/sdk/tilo-app/Cargo.toml");
 
-/// The SDK a package's Rust crate builds against.
-const PACKAGE_RUST_SDK: &str = "tilolang-rust";
+/// A crate a tilolang package carries, by what it is built as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackageCrate {
+    /// Its Rust (`rust:`): a wasm module on the `tilolang-rust` SDK, run in the package's sandbox.
+    Wasm,
+    /// Its native part (`native:`): a program for this machine on the `tilolang-native` SDK.
+    Native,
+}
+
+impl PackageCrate {
+    /// The SDK the crate builds against.
+    const fn sdk(self) -> &'static str {
+        match self {
+            Self::Wasm => "tilolang-rust",
+            Self::Native => "tilolang-native",
+        }
+    }
+
+    /// Where the SDK stands in a checkout.
+    const fn sdk_dir(self) -> &'static str {
+        match self {
+            Self::Wasm => "crates/lang/tilolang-rust",
+            Self::Native => "crates/lang/tilolang-native",
+        }
+    }
+
+    /// What the crate's manifest says it builds, and how.
+    const fn build(self) -> &'static str {
+        match self {
+            Self::Wasm => {
+                "# The package's own Rust: `tilolang build` compiles it to wasm32-unknown-unknown and\n\
+                 # carries it in the package. `rlib` lets `cargo test` run its tests on this machine.\n\
+                 [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\n"
+            }
+            Self::Native => {
+                "# The package's native part: `tilolang build` compiles its one program for this\n\
+                 # machine and carries it in the package, which a device runs beside its windows.\n\n"
+            }
+        }
+    }
+
+    /// How its release build is made.
+    const fn profile(self) -> &'static str {
+        match self {
+            Self::Wasm => {
+                "# A small module: it travels inside the package.\n\
+                 [profile.release]\nopt-level = \"s\"\nlto = true\ncodegen-units = 1\n"
+            }
+            Self::Native => {
+                "# A small program: it travels inside the package.\n\
+                 [profile.release]\nopt-level = \"s\"\nlto = true\ncodegen-units = 1\nstrip = true\npanic = \"abort\"\n"
+            }
+        }
+    }
+}
 /// hakari's feature union spans the whole monorepo; an app gets the empty
 /// crate written beside it instead.
 const STUBBED: [&str; 1] = ["workspace-hack"];
@@ -254,6 +307,25 @@ impl Standalone {
         crate_name: &str,
         dir: &Path,
     ) -> Result<Vec<(PathBuf, String)>> {
+        self.package_crate_files(crate_name, dir, PackageCrate::Wasm)
+    }
+
+    /// [`Self::package_rust_files`] for a package's native part: a program on the
+    /// `tilolang-native` SDK, built for this machine.
+    pub fn package_native_files(
+        &self,
+        crate_name: &str,
+        dir: &Path,
+    ) -> Result<Vec<(PathBuf, String)>> {
+        self.package_crate_files(crate_name, dir, PackageCrate::Native)
+    }
+
+    fn package_crate_files(
+        &self,
+        crate_name: &str,
+        dir: &Path,
+        kind: PackageCrate,
+    ) -> Result<Vec<(PathBuf, String)>> {
         if let SdkSource::Checkout(root) = &self.source
             && root.is_relative()
             && dir.components().next().is_some()
@@ -263,20 +335,18 @@ impl Standalone {
                 source: SdkSource::Checkout(up.join(root)),
                 baseline: self.baseline.clone(),
             };
-            return nested.package_rust_files(crate_name, Path::new(""));
+            return nested.package_crate_files(crate_name, Path::new(""), kind);
         }
         let packages = self.baseline.locked_packages();
-        let closure = Baseline::sdk_closure(&packages, &[PACKAGE_RUST_SDK]);
+        let sdk = kind.sdk();
+        let closure = Baseline::sdk_closure(&packages, &[sdk]);
         let mut manifest = format!(
             "[package]\nname = {crate_name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
-             # The package's own Rust: `tilolang build` compiles it to wasm32-unknown-unknown and\n\
-             # carries it in the package. `rlib` lets `cargo test` run its tests on this machine.\n\
-             [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\n\
-             [dependencies]\n{PACKAGE_RUST_SDK} = {{ {} }}\n\n\
-             # A workspace of its own, beside the package's sources.\n[workspace]\n\n\
-             # A small module: it travels inside the package.\n\
-             [profile.release]\nopt-level = \"s\"\nlto = true\ncodegen-units = 1\n",
-            self.source.locate("crates/lang/tilolang-rust"),
+             {}[dependencies]\n{sdk} = {{ {} }}\n\n\
+             # A workspace of its own, beside the package's sources.\n[workspace]\n\n{}",
+            kind.build(),
+            self.source.locate(kind.sdk_dir()),
+            kind.profile(),
         );
         manifest.push_str(&self.patches(&closure));
         let mut toolchain = toml::Table::new();
@@ -288,15 +358,17 @@ impl Standalone {
         {
             toolchain.insert("channel".to_owned(), channel.clone());
         }
-        toolchain.insert(
-            "targets".to_owned(),
-            toml::Value::Array(vec![crate::PACKAGE_RUST_TARGET.into()]),
-        );
+        if kind == PackageCrate::Wasm {
+            toolchain.insert(
+                "targets".to_owned(),
+                toml::Value::Array(vec![crate::PACKAGE_RUST_TARGET.into()]),
+            );
+        }
         toolchain.insert("profile".to_owned(), "minimal".into());
         let mut document = toml::Table::new();
         document.insert("toolchain".to_owned(), toml::Value::Table(toolchain));
         let toolchain = format!(
-            "# The compiler Tilo is built with, and the target the package's Rust runs as.\n{}",
+            "# The compiler Tilo is built with, and the target the crate is built for, when it is not this machine.\n{}",
             toml::to_string(&document).context("rendering rust-toolchain.toml")?
         );
         let mut files = vec![

@@ -240,6 +240,7 @@ usvg = { version = "0.47" }
 uuid = { version = "1", features = ["serde", "v4", "v5", "v7"] }
 wasm-encoder = { version = "0.252" }
 web-time = { version = "1", default-features = false, features = ["serde"] }
+wgpu-types = { version = "29", default-features = false, features = ["std", "web"] }
 winnow = { version = "0.7" }
 writeable = { version = "0.6", default-features = false, features = ["alloc"] }
 x25519-dalek = { version = "3", features = ["static_secrets"] }
@@ -483,6 +484,7 @@ usvg = { version = "0.47" }
 uuid = { version = "1", features = ["serde", "v4", "v5", "v7"] }
 wasm-encoder = { version = "0.252" }
 web-time = { version = "1", default-features = false, features = ["serde"] }
+wgpu-types = { version = "29", default-features = false, features = ["std", "web"] }
 winnow = { version = "0.7" }
 writeable = { version = "0.6", default-features = false, features = ["alloc"] }
 x25519-dalek = { version = "3", features = ["static_secrets"] }
@@ -501,6 +503,7 @@ brotli = { version = "8" }
 derive_more = { version = "2", default-features = false, features = ["add", "add_assign"] }
 enumflags2 = { version = "0.7", default-features = false, features = ["serde"] }
 getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
+gpu-allocator = { version = "0.28", default-features = false, features = ["d3d12", "hashbrown", "vulkan"] }
 half = { version = "2" }
 harfrust = { version = "0.12" }
 hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15", default-features = false, features = ["default-hasher", "inline-more", "serde"] }
@@ -524,6 +527,8 @@ tiny-skia = { version = "0.12" }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 wgpu-core = { version = "29", features = ["dx12", "gles", "metal", "noop", "portable-atomic", "renderdoc", "vulkan", "wgsl"] }
+wgpu-core-deps-windows-linux-android = { version = "29", default-features = false, features = ["dx12", "gles", "renderdoc", "vulkan"] }
+wgpu-hal = { path = "../../vendor/wgpu-hal", default-features = false, features = ["dx12", "gles", "portable-atomic", "renderdoc", "vulkan"] }
 x11rb = { version = "0.13", default-features = false, features = ["res", "xfixes"] }
 x11rb-protocol = { version = "0.13", default-features = false, features = ["res", "std", "xfixes"] }
 
@@ -535,6 +540,7 @@ derive_more = { version = "2", default-features = false, features = ["add", "add
 derive_more-impl = { version = "2", default-features = false, features = ["add", "add_assign"] }
 enumflags2 = { version = "0.7", default-features = false, features = ["serde"] }
 getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
+gpu-allocator = { version = "0.28", default-features = false, features = ["d3d12", "hashbrown", "vulkan"] }
 half = { version = "2" }
 harfrust = { version = "0.12" }
 hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15", default-features = false, features = ["default-hasher", "inline-more", "serde"] }
@@ -558,6 +564,8 @@ tiny-skia = { version = "0.12" }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 wgpu-core = { version = "29", features = ["dx12", "gles", "metal", "noop", "portable-atomic", "renderdoc", "vulkan", "wgsl"] }
+wgpu-core-deps-windows-linux-android = { version = "29", default-features = false, features = ["dx12", "gles", "renderdoc", "vulkan"] }
+wgpu-hal = { path = "../../vendor/wgpu-hal", default-features = false, features = ["dx12", "gles", "portable-atomic", "renderdoc", "vulkan"] }
 x11rb = { version = "0.13", default-features = false, features = ["res", "xfixes"] }
 x11rb-protocol = { version = "0.13", default-features = false, features = ["res", "std", "xfixes"] }
 
@@ -568,6 +576,7 @@ brotli = { version = "8" }
 derive_more = { version = "2", default-features = false, features = ["add", "add_assign"] }
 enumflags2 = { version = "0.7", default-features = false, features = ["serde"] }
 getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
+gpu-allocator = { version = "0.28", default-features = false, features = ["d3d12", "hashbrown", "vulkan"] }
 half = { version = "2" }
 harfrust = { version = "0.12" }
 hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15", default-features = false, features = ["default-hasher", "inline-more", "serde"] }
@@ -591,6 +600,8 @@ tiny-skia = { version = "0.12" }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 wgpu-core = { version = "29", features = ["dx12", "gles", "metal", "noop", "portable-atomic", "renderdoc", "vulkan", "wgsl"] }
+wgpu-core-deps-windows-linux-android = { version = "29", default-features = false, features = ["dx12", "gles", "renderdoc", "vulkan"] }
+wgpu-hal = { path = "../../vendor/wgpu-hal", default-features = false, features = ["dx12", "gles", "portable-atomic", "renderdoc", "vulkan"] }
 x11rb = { version = "0.13", default-features = false, features = ["res", "xfixes"] }
 x11rb-protocol = { version = "0.13", default-features = false, features = ["res", "std", "xfixes"] }
 
@@ -602,6 +613,7 @@ derive_more = { version = "2", default-features = false, features = ["add", "add
 derive_more-impl = { version = "2", default-features = false, features = ["add", "add_assign"] }
 enumflags2 = { version = "0.7", default-features = false, features = ["serde"] }
 getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
+gpu-allocator = { version = "0.28", default-features = false, features = ["d3d12", "hashbrown", "vulkan"] }
 half = { version = "2" }
 harfrust = { version = "0.12" }
 hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15", default-features = false, features = ["default-hasher", "inline-more", "serde"] }
@@ -625,6 +637,8 @@ tiny-skia = { version = "0.12" }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 wgpu-core = { version = "29", features = ["dx12", "gles", "metal", "noop", "portable-atomic", "renderdoc", "vulkan", "wgsl"] }
+wgpu-core-deps-windows-linux-android = { version = "29", default-features = false, features = ["dx12", "gles", "renderdoc", "vulkan"] }
+wgpu-hal = { path = "../../vendor/wgpu-hal", default-features = false, features = ["dx12", "gles", "portable-atomic", "renderdoc", "vulkan"] }
 x11rb = { version = "0.13", default-features = false, features = ["res", "xfixes"] }
 x11rb-protocol = { version = "0.13", default-features = false, features = ["res", "std", "xfixes"] }
 

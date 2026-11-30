@@ -768,6 +768,13 @@ struct NewArgs {
     #[arg(long, conflicts_with_all = ["from_example", "template"])]
     rust: bool,
 
+    /// Create a tilolang package that carries a native part of its own in `native/`: a program
+    /// for this machine that draws its own surface on the GPU, follows the package's record and
+    /// changes it only through the package's actions. A device runs it once the person allowed
+    /// it. The crate builds against the `tilolang-native` SDK.
+    #[arg(long, conflicts_with_all = ["from_example", "template", "rust"])]
+    native: bool,
+
     /// Start from a complete example package (tilolang) instead of a
     /// template, renamed to this app; `tilolang examples` lists them.
     #[arg(long, value_name = "EXAMPLE", conflicts_with_all = ["ui_path", "sdk_git", "sdk_rev", "sdk_version"])]
@@ -775,7 +782,7 @@ struct NewArgs {
 
     /// List the templates `--template` accepts, then exit.
     #[arg(long, conflicts_with_all = [
-        "name", "id", "title", "template", "from_example", "rust", "directory",
+        "name", "id", "title", "template", "from_example", "rust", "native", "directory",
         "ui_path", "sdk_git",
         "sdk_rev", "dry_run", "dev",
     ])]
@@ -2415,14 +2422,14 @@ fn run_new(args: NewArgs, interactive: bool) -> Result<Value> {
     if let Some(example) = args.from_example.as_deref() {
         return new_from_example(example, &args);
     }
-    if !args.rust
+    if !(args.rust || args.native)
         && (args.ui_path.is_some()
             || args.sdk_git.is_some()
             || args.sdk_rev.is_some()
             || args.sdk_version.is_some())
     {
         anyhow::bail!(
-            "a tilolang package builds on the tilolang runtime and needs no SDK; pass `--rust` to carry a Rust crate"
+            "a tilolang package builds on the tilolang runtime and needs no SDK; pass `--rust` to carry a Rust crate, or `--native` to carry a native part"
         );
     }
     let start_dev = args.dev;
@@ -2432,6 +2439,7 @@ fn run_new(args: NewArgs, interactive: bool) -> Result<Value> {
         title: args.title,
         template: args.template.map(TemplateArg::template).transpose()?,
         carries_rust: args.rust,
+        carries_native: args.native,
         directory: args.directory,
         ui_path: args.ui_path,
         sdk_git: args.sdk_git,
@@ -2944,6 +2952,7 @@ mod tests {
                     title: None,
                     template: Some(template),
                     rust: false,
+                    native: false,
                     from_example: None,
                     list_templates: false,
                     directory: Some(directory.clone()),
@@ -2988,6 +2997,7 @@ mod tests {
                 title: None,
                 template: None,
                 rust: true,
+                native: false,
                 from_example: None,
                 list_templates: false,
                 directory: Some(directory),
@@ -3010,5 +3020,57 @@ mod tests {
         ] {
             assert!(files.contains(file), "{file} in {files}");
         }
+    }
+
+    /// `--native` writes a tilolang package that carries a native part, built against the SDK of
+    /// the checkout it was made in, naming the app it is the part of.
+    #[test]
+    fn new_native_writes_a_package_carrying_its_native_part() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join("shapes");
+        let report = run_new(
+            NewArgs {
+                name: Some("shapes".into()),
+                id: Some("com.example.shapes".into()),
+                title: Some("Shapes".into()),
+                template: None,
+                rust: false,
+                native: true,
+                from_example: None,
+                list_templates: false,
+                directory: Some(directory.clone()),
+                ui_path: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/ui-core")),
+                sdk_git: None,
+                sdk_rev: None,
+                sdk_version: None,
+                dry_run: false,
+                dev: false,
+            },
+            false,
+        )
+        .unwrap_or_else(|error| panic!("{error:#}"));
+        let files = report["files"].to_string();
+        for file in [
+            "app.tl",
+            "native/Cargo.toml",
+            "native/src/main.rs",
+            "native/rust-toolchain.toml",
+        ] {
+            assert!(files.contains(file), "{file} in {files}");
+        }
+        let header = std::fs::read_to_string(directory.join("app.tl")).unwrap();
+        assert!(
+            header.starts_with("app com.example.shapes \"Shapes\" (")
+                && header.contains("native: \"native\""),
+            "{header}"
+        );
+        let main = std::fs::read_to_string(directory.join("native/src/main.rs")).unwrap();
+        assert!(
+            main.contains("const APP: &str = \"com.example.shapes\";"),
+            "{main}"
+        );
+        let manifest = std::fs::read_to_string(directory.join("native/Cargo.toml")).unwrap();
+        assert!(manifest.contains("tilolang-native = {"), "{manifest}");
+        assert!(!manifest.contains("cdylib"), "{manifest}");
     }
 }

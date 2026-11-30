@@ -1380,6 +1380,7 @@ doc = false
 "tilolang-lex" = { path = "../../crates/lang/tilolang-lex", default-features = false, features = [] }
 "tilolang-mail" = { path = "../../crates/integrations/tilolang-mail", default-features = false, features = ["default", "engine", "test-support"] }
 "tilolang-music" = { path = "../../crates/integrations/tilolang-music", default-features = false, features = ["connector", "default", "live"] }
+"tilolang-native" = { path = "../../crates/lang/tilolang-native", default-features = false, features = [] }
 "tilolang-process" = { path = "../../crates/lang/tilolang-process", default-features = false, features = ["app-launch", "test-support"] }
 "tilolang-runtime" = { path = "../../crates/lang/tilolang-runtime", default-features = false, features = ["default", "wasmtime"] }
 "tilolang-rust" = { path = "../../crates/lang/tilolang-rust", default-features = false, features = [] }

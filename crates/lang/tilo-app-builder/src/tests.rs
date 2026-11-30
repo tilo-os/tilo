@@ -10,6 +10,7 @@ fn request(dir: PathBuf) -> NewAppRequest {
         title: None,
         template: Some(Template::Starter),
         carries_rust: false,
+        carries_native: false,
         directory: Some(dir),
         ui_path: None,
         sdk_git: None,
@@ -822,6 +823,7 @@ fn each_template_renders_a_tilolang_package() {
             sdk: None,
             template,
             carries_rust: false,
+            carries_native: false,
         };
         let files = render(&tl).expect("render a tilolang package");
         assert_eq!(

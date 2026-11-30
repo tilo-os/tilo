@@ -23735,6 +23735,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tilolang-native"
+version = "0.1.0"
+dependencies = [
+ "pollster",
+ "serde_json",
+ "tilo-action-line",
+ "tilo-wgpu",
+ "tilo-winit",
+ "workspace-hack",
+]
+
+[[package]]
 name = "tilolang-process"
 version = "0.1.0"
 dependencies = [
@@ -27739,6 +27751,7 @@ dependencies = [
  "getrandom 0.3.4",
  "getrandom 0.4.3",
  "ghash 0.6.0",
+ "gpu-allocator",
  "group 0.13.0",
  "guillotiere",
  "half",
@@ -27906,6 +27919,9 @@ dependencies = [
  "wasm-encoder 0.252.0",
  "web-time",
  "wgpu-core",
+ "wgpu-core-deps-windows-linux-android",
+ "wgpu-hal",
+ "wgpu-types",
  "winnow 0.7.14",
  "writeable",
  "x11rb",
@@ -29421,6 +29437,7 @@ dependencies = [
  "tilolang-lex",
  "tilolang-mail",
  "tilolang-music",
+ "tilolang-native",
  "tilolang-process",
  "tilolang-runtime",
  "tilolang-rust",

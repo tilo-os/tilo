@@ -45,6 +45,12 @@ const TL_RUST_APP_ID: &str = "so.tilo.template.rust";
 pub const PACKAGE_RUST_TARGET: &str = "wasm32-unknown-unknown";
 const TL_RUST_README: &str = include_str!("../templates/tl/rust/README.md");
 const TL_RUST_LIB: &str = include_str!("../templates/tl/rust/rust/src/lib.rs");
+/// The tilolang package that carries a native part of its own (`tilolang new --native`).
+const TL_NATIVE_APP: &str = include_str!("../templates/tl/native/app.tl");
+const TL_NATIVE_APP_ID: &str = "so.tilo.template.native";
+const TL_NATIVE_TITLE: &str = "Shapes";
+const TL_NATIVE_README: &str = include_str!("../templates/tl/native/README.md");
+const TL_NATIVE_MAIN: &str = include_str!("../templates/tl/native/native/src/main.rs");
 const TL_STARTER_README: &str = include_str!("../templates/tl/starter/README.md");
 const TL_DOCUMENT_APP: &str = include_str!("../templates/tl/document/app.tl");
 const TL_DOCUMENT_README: &str = include_str!("../templates/tl/document/README.md");
@@ -147,6 +153,9 @@ pub struct NewAppRequest {
     /// Create a tilolang package that carries its own Rust crate (`rust: "rust"`): the top rung
     /// of the ladder, on the same app interface as every tilolang package.
     pub carries_rust: bool,
+    /// Create a tilolang package that carries a native part of its own (`native: "native"`): a
+    /// program for this machine that draws its own GPU surface and runs the package's actions.
+    pub carries_native: bool,
     pub directory: Option<PathBuf>,
     /// `None` discovers `TILO_UI_PATH`, a surrounding checkout, the running executable's checkout, then
     /// the public toolkit.
@@ -5353,6 +5362,8 @@ pub(crate) struct AppSpec {
     pub(crate) template: Template,
     /// A tilolang package carrying its own Rust crate in `rust/`.
     pub(crate) carries_rust: bool,
+    /// A tilolang package carrying its native part's crate in `native/`.
+    pub(crate) carries_native: bool,
 }
 
 #[derive(Debug)]
@@ -5419,7 +5430,7 @@ fn create_app_interactive_from(
             validate_app_id,
         )?);
     }
-    if request.carries_rust {
+    if request.carries_rust || request.carries_native {
         request.template.get_or_insert(Template::Starter);
     } else if request.template.is_none() {
         request.template = Some(if interactive {
@@ -5485,7 +5496,7 @@ fn create_app_from(current_dir: &Path, request: NewAppRequest) -> Result<CreateO
         .unwrap_or_else(|| default_app_id(package_name, in_repo.is_some()));
     validate_app_id(&app_id)?;
 
-    let sdk = if request.carries_rust {
+    let sdk = if request.carries_rust || request.carries_native {
         let sdk_request = match request.sdk_request() {
             SdkRequest::Discover if discover_ui_dir(current_dir, repo.as_deref()).is_none() => {
                 sdk_without_checkout()
@@ -5519,6 +5530,7 @@ fn create_app_from(current_dir: &Path, request: NewAppRequest) -> Result<CreateO
         sdk,
         template: request.template.unwrap_or(Template::Starter),
         carries_rust: request.carries_rust,
+        carries_native: request.carries_native,
     };
     let rendered = render(&spec)?;
     let files = rendered.iter().map(|(path, _)| path.clone()).collect();
@@ -6072,7 +6084,9 @@ fn relative_path(from_dir: &Path, target: &Path) -> PathBuf {
 }
 
 fn render(spec: &AppSpec) -> Result<Vec<(PathBuf, String)>> {
-    if spec.carries_rust {
+    if spec.carries_native {
+        render_carrying_native(spec)
+    } else if spec.carries_rust {
         render_carrying_rust(spec)
     } else {
         render_tl(spec)
@@ -6119,6 +6133,43 @@ fn render_carrying_rust(spec: &AppSpec) -> Result<Vec<(PathBuf, String)>> {
     files.extend(
         standalone
             .package_rust_files(&crate_name, dir)?
+            .into_iter()
+            .map(|(path, text)| (dir.join(path), text)),
+    );
+    Ok(files)
+}
+
+/// A tilolang package that carries a native part: the package's sources, and the part's crate in
+/// `native/` built against the SDK the package was made with, in a Cargo workspace of its own.
+fn render_carrying_native(spec: &AppSpec) -> Result<Vec<(PathBuf, String)>> {
+    let Some(AppSdk::Standalone(standalone)) = &spec.sdk else {
+        bail!("a package's native part builds against an SDK, and none was found");
+    };
+    let app = rename_app_header(TL_NATIVE_APP, TL_NATIVE_APP_ID, &spec.app_id, &spec.title)
+        .map_err(anyhow::Error::msg)?;
+    // The part names the app it is the part of, and titles its window as the app.
+    let main = TL_NATIVE_MAIN
+        .replace(
+            &format!("{TL_NATIVE_APP_ID:?}"),
+            &format!("{:?}", spec.app_id),
+        )
+        .replace(
+            &format!("{TL_NATIVE_TITLE:?}"),
+            &format!("{:?}", spec.title),
+        );
+    let mut files = vec![
+        (PathBuf::from("app.tl"), app),
+        (
+            PathBuf::from("README.md"),
+            retitle_readme(TL_NATIVE_README, &spec.title),
+        ),
+        (PathBuf::from("native/src/main.rs"), main),
+    ];
+    let crate_name = format!("{}-native", spec.package_name);
+    let dir = Path::new("native");
+    files.extend(
+        standalone
+            .package_native_files(&crate_name, dir)?
             .into_iter()
             .map(|(path, text)| (dir.join(path), text)),
     );

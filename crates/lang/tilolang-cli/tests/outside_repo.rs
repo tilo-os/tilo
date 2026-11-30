@@ -2,7 +2,9 @@
 //! carrying a Rust crate of its own, `tilolang build` compiles the crate to wasm and signs it into
 //! the package's `.tapp`, and the installed package opens a window whose board the crate draws
 //! from Tilo's components, whose buttons run the package's actions, and whose steps are in the
-//! resource's history and taken back by undo.
+//! resource's history and taken back by undo. `tilolang new --native` does the same for the rung
+//! beside it: a native part of the package's own, built for this machine and carried in the
+//! package as a program a device runs beside its windows.
 //!
 //! The release then takes the journey an external developer takes: `tilolang package --out dist`
 //! signs the release beside the package, `apply` proves the namespace, the registry owner approves
@@ -219,6 +221,154 @@ fn its_steps_undo(bundle: tilolang_tilo::bundle::Bundle) {
     );
 }
 
+#[cfg(test)]
+const NATIVE_APP_ID: &str = "com.example.shapes";
+
+/// A package with a native part, outside any checkout: `tilolang new --native` writes a tilolang
+/// package carrying a native crate of its own, `tilolang build` compiles it for this machine and
+/// signs its program into the package's `.tapp`, and the installed package carries the program
+/// where a device runs it from. The program run on its own, with no device's link, says so and
+/// ends; the package's window changes the shape's colour with the action a press on the part's
+/// surface runs, the change is in the shape's history, and undo takes it back.
+#[test]
+#[ignore = "builds a package's native part outside the workspace; the sdk-linux check runs it"]
+fn a_package_carrying_a_native_part_builds_installs_and_its_colour_undoes() {
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .expect("checkout root")
+        .canonicalize()
+        .expect("canonical checkout");
+    let parent = OutsideDir::create(&checkout, "-native");
+    let parent_path = parent.path.canonicalize().expect("canonical temp dir");
+    let app = parent_path.join("shapes");
+    let mut new = tilo_app(&parent_path);
+    new.args([
+        "new",
+        "shapes",
+        "--id",
+        NATIVE_APP_ID,
+        "--title",
+        "Shapes",
+        "--native",
+    ])
+    .arg("--directory")
+    .arg(&app);
+    if std::env::var("TILO_SDK_SOURCE").as_deref() == Ok("git") {
+        new.arg("--sdk-git")
+            .arg(format!("file://{}", checkout.display()));
+    } else {
+        new.arg("--ui-path").arg(checkout.join("crates/ui/ui-core"));
+    }
+    run(&mut new, "tilolang new --native");
+    for file in [
+        "app.tl",
+        "native/Cargo.toml",
+        "native/src/main.rs",
+        "native/rust-toolchain.toml",
+    ] {
+        assert!(
+            app.join(file).is_file(),
+            "tilolang new --native writes {file}"
+        );
+    }
+
+    run(tilo_app(&app).arg("build").arg(&app), "tilolang build");
+    let tapp = std::fs::read(app.join("target/shapes.tapp")).expect("read the package");
+    let (bundle, unpacked) = installed_as(&app, &tapp, NATIVE_APP_ID);
+
+    // The package carries its native part for this machine, where a device's launcher runs it.
+    let target =
+        tilo_app_package::manifest::Native::host_target().expect("Linux runs native parts");
+    let programs: Vec<PathBuf> = std::fs::read_dir(unpacked.join("native").join(&target))
+        .expect("the package carries a native part for this machine")
+        .map(|entry| entry.expect("a payload entry").path())
+        .collect();
+    let [program] = programs.as_slice() else {
+        panic!("one program for {target}: {programs:?}");
+    };
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(program)
+            .expect("the program")
+            .permissions()
+            .mode();
+        assert!(mode & 0o111 != 0, "the program runs: {mode:o}");
+    }
+    // Started on its own, with no device's link, it says what it is and ends.
+    let alone = Command::new(program)
+        // No link to a device, as a process the launcher started has.
+        .env_remove("TILO_SVC_NATIVE_FD")
+        .output_locked()
+        .expect("the program starts");
+    assert!(!alone.status.success());
+    let said = String::from_utf8_lossy(&alone.stderr);
+    assert!(said.contains("started on its own"), "{said}");
+
+    its_colour_undoes(bundle);
+}
+
+/// The installed package `bundle` in a window: the action the native part's surface runs turns
+/// the shape's colour, the step is in the shape's history, and undo takes it back.
+#[cfg(test)]
+fn its_colour_undoes(bundle: tilolang_tilo::bundle::Bundle) {
+    use tilolang_tilo::runtime::Value;
+    use tilolang_tilo::runtime::store::Store as _;
+
+    let compiled = tilolang_tilo::tilolang::Compiled {
+        ids: tilolang_tilo::tilolang::ids::IdsLock::parse(&bundle.ids).expect("the ids lock"),
+        wasm: bundle.wasm,
+        meta: bundle.meta,
+    };
+    let platform =
+        tilolang_tilo::platform::published_packages(&[]).expect("the platform's packages");
+    let packages = std::rc::Rc::new(tilolang_window::Packages::new(
+        std::rc::Rc::new(vec![compiled]),
+        platform,
+    ));
+    tilo_app_window::i18n::ensure();
+    let opening = tilolang_window::Opening::new((960, 720), tilo_ui_base::Theme::light());
+    let me = tilolang_tilo::runtime::Actor::from(tilolang_tilo::runtime::ids::MemberId::person(
+        opening.me.0,
+    ));
+    let mut window =
+        tilolang_window::Window::open(NATIVE_APP_ID, &packages, opening).expect("the window opens");
+    window.harness.relayout();
+    settle(&mut window);
+    let host = window.instance.host().expect("the window runs an instance");
+    let shape = host.root_of(NATIVE_APP_ID).expect("the shape");
+    let hue = |window: &tilolang_window::Window| {
+        let host = window.instance.host().expect("the window runs an instance");
+        match host.runtime().read(&shape, "hue") {
+            Ok(Value::Int(hue)) => hue,
+            other => panic!("the shape's hue: {other:?}"),
+        }
+    };
+    assert_eq!(hue(&window), 0);
+    press(&mut window, "Change colour");
+    assert_eq!(hue(&window), 67, "{:?}", said(&window));
+    let change = host
+        .package(NATIVE_APP_ID)
+        .expect("the package")
+        .meta
+        .actions
+        .iter()
+        .find(|action| action.name == "change_colour")
+        .expect("the package declares `change_colour`")
+        .id
+        .clone();
+    let history = host.store().versions(&shape).expect("the shape's history");
+    assert!(
+        history
+            .iter()
+            .any(|version| version.action == change && version.who.is_some()),
+        "`change_colour` is in the history: {history:?}"
+    );
+    assert!(host.store().undo_last(Some(&me)).expect("undo"));
+    settle(&mut window);
+    assert_eq!(hue(&window), 0, "undo took the colour back");
+}
+
 /// The package in the signed `.tapp` at `tapp`, verified under the publisher key and unpacked as
 /// an install unpacks it, read back as the bundle a tilolang host runs.
 #[cfg(test)]
@@ -230,6 +380,12 @@ fn installed(app: &Path, tapp: &Path) -> tilolang_tilo::bundle::Bundle {
 /// does, whatever the package came in.
 #[cfg(test)]
 fn installed_from_bytes(app: &Path, tapp: &[u8]) -> tilolang_tilo::bundle::Bundle {
+    installed_as(app, tapp, RUST_APP_ID).0
+}
+
+/// [`installed_from_bytes`] for the app `id`, and the directory its payload was unpacked to.
+#[cfg(test)]
+fn installed_as(app: &Path, tapp: &[u8], id: &str) -> (tilolang_tilo::bundle::Bundle, PathBuf) {
     let public_key = publisher_key(app);
     let mut blobs = std::collections::BTreeMap::new();
     let package = tilo_app_package::tapp::read(std::io::Cursor::new(tapp), &mut blobs)
@@ -240,14 +396,17 @@ fn installed_from_bytes(app: &Path, tapp: &[u8]) -> tilolang_tilo::bundle::Bundl
         .expect("32-byte key");
     match tilo_app_package::verify(&package.meta, &[key]) {
         tilo_app_package::Verification::Trusted { manifest } => {
-            assert_eq!(manifest.package.id, RUST_APP_ID);
+            assert_eq!(manifest.package.id, id);
         }
         other => panic!("the package does not verify under its publisher key: {other:?}"),
     }
     let unpacked = app.join("target/installed");
     let _ = std::fs::remove_dir_all(&unpacked);
     tilo_app_package::unpack(&package.meta, &blobs, &unpacked).expect("unpack the payload");
-    tilolang_tilo::bundle::Bundle::read(&unpacked).expect("the payload is a tilolang package")
+    (
+        tilolang_tilo::bundle::Bundle::read(&unpacked).expect("the payload is a tilolang package"),
+        unpacked,
+    )
 }
 
 /// The public half of the throwaway key the app signs with.
