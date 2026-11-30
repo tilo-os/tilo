@@ -85,10 +85,12 @@ impl<R: Resource> ResourceEnv<R> {
     /// Wakes the app from another thread — a worker's result, a socket's
     /// message — so the window syncs and draws it without waiting for
     /// input.
-    pub fn waker(&self) -> ui_app::WakeHandle {
+    pub fn waker(&self) -> tilo_process_services::wake::WakeHandle {
         self.effects
             .env()
-            .map_or_else(ui_app::WakeHandle::new, |env| env.wake.clone())
+            .map_or_else(tilo_process_services::wake::WakeHandle::new, |env| {
+                env.wake.clone()
+            })
     }
 
     /// The same environment for a scope that lives as long as `alive`.

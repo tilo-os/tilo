@@ -6,6 +6,8 @@ use vello::Scene;
 
 use tilo_ui_base::widget::Widget;
 
+use super::Driver;
+
 /// What a live frame runs for a widget a test drives on its own: its update, then its sync.
 pub fn frame_widget(widget: &mut dyn Widget, doc: &tilo_ui_base::widget::AppModel) {
     widget.update(doc, &automerge::ROOT);
@@ -67,4 +69,24 @@ pub struct FrameOutput<'a> {
     /// Earliest future update across the active presentation roots.
     pub next_wake_deadline: Option<tilo_process_services::time::Instant>,
     pub ime: Option<tilo_ui_base::ime::ImeWindowState>,
+}
+
+impl Driver {
+    /// Lay the app out at `viewport` under `theme` for a person using `input`, in one frame: the
+    /// window is built for the person and the size it is read at, where
+    /// [`Self::set_interaction_environment`] would first lay it out at the size it had.
+    ///
+    /// # Errors
+    /// As [`Self::relayout_at`].
+    pub fn relayout_for(
+        &mut self,
+        viewport: (u32, u32),
+        theme: tilo_ui_base::theme::Theme,
+        input: tilo_ui_base::interaction::InteractionEnvironment,
+    ) -> Result<(), tilo_ui_base::widget::WidgetLayoutError> {
+        self.app.set_interaction_environment(input);
+        // A widget takes up the way it is reached when it is built.
+        self.app.layout.request_rebuild();
+        self.relayout_themed(viewport, theme)
+    }
 }

@@ -44,7 +44,6 @@ pub mod test_support;
 mod uicore;
 mod wake;
 mod widget;
-#[cfg(any(test, feature = "test-support"))]
 mod window_bar;
 #[cfg(feature = "model")]
 mod workspace_side;

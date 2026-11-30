@@ -7,7 +7,7 @@ use std::rc::{Rc, Weak};
 
 use settings_model::SettingsSchema;
 use tilo_ui_base::LocalState;
-use ui_core::storage::{AppStorage, Settings, SettingsRevision};
+use ui_app::storage::{AppStorage, Settings, SettingsRevision};
 
 use super::resources::ResourceApi;
 
@@ -117,20 +117,20 @@ pub(crate) struct Hosted {
     /// The store of the app's records in the workspace, who edits there and
     /// what they may do (`None`: a past version, where nobody edits).
     pub(crate) records: Option<(
-        ui_core::resource::ResourceStore,
+        ui_app::resource::ResourceStore,
         tilo_resource::MemberId,
         Option<tilo_actions::verdicts::LivePermissions>,
     )>,
     /// The records every app of the workspace opens, and the window's wake
     /// scope, against which the workspace's emoji are registered.
     pub(crate) workspace: Option<(
-        ui_core::resource::workspace::WorkspaceResources,
-        ui_core::wake::WakeHandle,
+        ui_app::resource::workspace::WorkspaceResources,
+        tilo_process_services::wake::WakeHandle,
     )>,
     /// The window's wake scope: what wakes it when another replica's change
     /// reaches a record the person keeps ([`super::PersonResource`]), which
     /// nothing else tells it of.
-    pub(crate) wake: Option<ui_core::wake::WakeHandle>,
+    pub(crate) wake: Option<tilo_process_services::wake::WakeHandle>,
 }
 
 /// [`Hosted`], with the person's records opened for one app.
@@ -223,7 +223,7 @@ impl ViewStorage {
     /// the window keeps no records in a workspace (a view of a past version).
     pub(crate) fn chain<P: super::Chained>(
         &self,
-        record: Option<&ui_core::resource::DocumentId>,
+        record: Option<&ui_app::resource::DocumentId>,
         base: impl Fn() -> Rc<<P::Base as tilo_resource::Resource>::State> + 'static,
     ) -> Option<Rc<super::chain::ChainState>> {
         super::controls::opened_resource::<P>();
@@ -235,7 +235,7 @@ impl ViewStorage {
     /// first use, its actions reading that record from `base_state`.
     pub(crate) fn chain_beside<P: super::Chained>(
         &self,
-        base: &ui_core::resource::DocumentId,
+        base: &ui_app::resource::DocumentId,
         base_state: impl Fn() -> Rc<<P::Base as tilo_resource::Resource>::State> + 'static,
     ) -> Option<Rc<super::chain::ChainState>> {
         super::controls::opened_resource::<P>();
@@ -290,7 +290,7 @@ impl ViewStorage {
 
     /// The store of the app's records in the workspace; `None` in a view of
     /// a past version.
-    pub(crate) fn workspace_store(&self) -> Option<&ui_core::resource::ResourceStore> {
+    pub(crate) fn workspace_store(&self) -> Option<&ui_app::resource::ResourceStore> {
         self.records.as_ref().map(|records| &records.store)
     }
 
@@ -377,15 +377,15 @@ impl ViewStorage {
     /// `read` of every part the chains the views opened hold.
     pub(crate) fn read_chain_parts<T>(
         &self,
-        read: &dyn Fn(&ui_core::automerge::AutoCommit) -> T,
-    ) -> Vec<(ui_core::history_mode::HistoryPart, T)> {
+        read: &dyn Fn(&ui_app::automerge::AutoCommit) -> T,
+    ) -> Vec<(ui_app::history_mode::HistoryPart, T)> {
         self.chains.read_parts(read)
     }
 
     /// A part's version beside the other parts of its chain ([`super::chain::Chains::past_part`]).
     pub(crate) fn past_part(
         &self,
-        version: &ui_core::history_mode::PartVersion<'_>,
+        version: &ui_app::history_mode::PartVersion<'_>,
     ) -> Result<super::chain::PastPart, String> {
         self.chains.past_part(version)
     }
@@ -393,8 +393,8 @@ impl ViewStorage {
     /// Write a part back as it was at `heads` ([`super::chain::Chains::restore_part`]).
     pub(crate) fn restore_chain_part(
         &self,
-        part: &ui_core::history_mode::HistoryPart,
-        heads: &[ui_core::automerge::ChangeHash],
+        part: &ui_app::history_mode::HistoryPart,
+        heads: &[ui_app::automerge::ChangeHash],
         author: &tilo_resource::MemberId,
     ) -> Result<(), String> {
         self.chains.restore_part(part, heads, author)
@@ -479,7 +479,7 @@ impl ViewStorage {
     /// built again only for a part that changed, without the frame of the view or the rest of
     /// what it publishes. `None` for a chain the views did not open, or one another provider
     /// keeps, which is built whole for that provider to name on every action.
-    pub(crate) fn chain_published(&self, id: &str) -> Option<ui_core::published::SharedResource> {
+    pub(crate) fn chain_published(&self, id: &str) -> Option<ui_app::published::SharedResource> {
         self.chain_api(id).map(|api| api.publish_shared())
     }
 
@@ -591,9 +591,9 @@ impl ViewStorage {
 
     /// [`Self::resource_resources`] as shared trees: a chain's items are the nodes its last
     /// publication carried wherever its parts are unchanged.
-    pub(crate) fn resource_resources_shared(&self) -> Vec<ui_core::published::SharedResource> {
-        let owned = ui_core::published::SharedResource::from_resource;
-        let mut resources: Vec<ui_core::published::SharedResource> =
+    pub(crate) fn resource_resources_shared(&self) -> Vec<ui_app::published::SharedResource> {
+        let owned = ui_app::published::SharedResource::from_resource;
+        let mut resources: Vec<ui_app::published::SharedResource> =
             self.own_resources().into_iter().map(owned).collect();
         resources.extend(self.chains.apis().iter().map(|api| api.publish_shared()));
         resources.extend(self.workspace_apis().iter().map(|api| owned(api.publish())));
@@ -674,7 +674,7 @@ impl ViewStorage {
 
     /// When the window's declared wait ends unanswered, unless what it waits for opens first
     /// ([`super::workspace::WorkspaceState::gives_up_at`]).
-    pub(crate) fn gives_up_at(&self) -> Option<ui_core::time::Instant> {
+    pub(crate) fn gives_up_at(&self) -> Option<tilo_process_services::time::Instant> {
         self.workspace.as_ref()?.gives_up_at()
     }
 
@@ -723,7 +723,7 @@ impl ViewStorage {
 
     /// The person's records the views opened, and the routes of the
     /// records every app of the workspace opens.
-    pub(crate) fn person_owners(&self) -> Vec<ui_core::history_mode::HistoryOwner> {
+    pub(crate) fn person_owners(&self) -> Vec<ui_app::history_mode::HistoryOwner> {
         let mut owners = self
             .person
             .as_ref()

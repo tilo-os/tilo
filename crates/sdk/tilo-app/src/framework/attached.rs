@@ -1141,7 +1141,7 @@ impl AttachedView {
         address: &ActionAddress,
         arguments: &serde_json::Map<String, serde_json::Value>,
         approval: Option<&tilo_actions::remote::asked::Approval>,
-        within: ui_app::time::Duration,
+        within: tilo_process_services::time::Duration,
     ) -> Result<ActionOutput, ApiError> {
         let (invocation, started) = self.start_as(invoker, address, arguments, approval)?;
         if let Some(output) = started.completed() {

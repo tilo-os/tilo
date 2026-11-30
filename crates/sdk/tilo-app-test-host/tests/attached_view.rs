@@ -875,8 +875,8 @@ impl Widget for Lookup {
             return;
         }
         self.asked.clone_from(&log.asked);
-        let (reply, replies) = tilo_app::wake::waking_channel();
-        let owed = tilo_app::wake::WakeHandle::new().owe();
+        let (reply, replies) = tilo_process_services::wake::waking_channel();
+        let owed = tilo_process_services::wake::WakeHandle::new().owe();
         std::thread::spawn(move || {
             let _ = reply.send(format!("{}: found", log.asked));
             drop(owed);

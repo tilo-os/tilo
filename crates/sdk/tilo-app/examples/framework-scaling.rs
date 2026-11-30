@@ -87,10 +87,10 @@ use tilo_app::framework::testing::{drive_live_embedded, drive_live_window};
 use tilo_app::i18n::EmbeddedCatalog;
 use tilo_app::prelude::*;
 use tilo_app::tilo_resource::profiling::observe;
-use tilo_app::time::Instant;
 use tilo_app::winit::dpi::{PhysicalPosition, PhysicalSize};
 use tilo_app::winit::event::{DeviceId, WindowEvent};
 use tilo_app::winit::window::CursorIcon;
+use tilo_process_services::time::Instant;
 use tilo_ui_base::widget::DrawChild;
 
 static CATALOG: EmbeddedCatalog = EmbeddedCatalog::new(

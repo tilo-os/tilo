@@ -65,7 +65,7 @@ fn a_call_tile_is_a_canvas_the_page_decodes_and_never_a_picture() {
 /// A picked day says on the page the date it stands for, which a browser and a reader read.
 #[test]
 fn a_picked_date_is_a_time_on_the_page() {
-    let day = tilo_ui_app::jiff::civil::date(2026, 11, 23);
+    let day = jiff::civil::date(2026, 11, 23);
     let mut frame = framed(
         Box::new(tilo_ui_app::widget::DatePicker::new(day)),
         (360, 420),

@@ -7,8 +7,8 @@ use tilo_app_test_host::TestApp;
 
 use tilo_app::application_view::WindowShows;
 use tilo_app::framework::{EffectCx, Effected};
-use tilo_app::portal::{PickRequest, PortalOutcome};
 use tilo_app::prelude::*;
+use tilo_process_services::portal::{PickRequest, PortalOutcome};
 use tilo_resource::Effect;
 
 thread_local! {
@@ -84,8 +84,8 @@ fn saving_the_document_somewhere_new_makes_it_the_file_the_window_shows() {
     let directory = tempfile::tempdir().unwrap();
     let from = directory.path().join("Draft.txt");
     std::fs::write(&from, "one line").unwrap();
-    let (services, recorder) = tilo_app::process::ProcessServices::recording();
-    let _host = tilo_app::process::enter(&services);
+    let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+    let _host = tilo_process_services::process::enter(&services);
     let mut app = TestApp::<DraftApp>::new().unwrap();
     SHOWS.with(|shows| {
         let shows = shows.borrow();

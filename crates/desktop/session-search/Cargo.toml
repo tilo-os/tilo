@@ -17,7 +17,7 @@ tilo-desktop-model = { path = "../desktop-model" }
 tracing.workspace = true
 uuid.workspace = true
 # The model capability a question asked in search runs on.
-ui = { package = "tilo-ui-app", path = "../../ui/ui-app", default-features = false, features = ["model"] }
+tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The workspace-hack's native feature set does not build for wasm32.

@@ -14,12 +14,12 @@ use ui_app::application_view::{
     ApplicationFocusRestore, ApplicationLocalView, ApplicationViewState,
 };
 
+use tilo_process_services::time::Instant;
 use tilo_ui_base::theme::AppearanceIntent;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{
     widget::AppModel, widget::Decorator, widget::Element, widget::ModelPath, widget::Widget,
 };
-use ui_app::time::Instant;
 use ui_app::view::ThawError;
 use ui_app::widget::Collaborative;
 

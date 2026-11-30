@@ -248,13 +248,13 @@ fn a_window_whose_record_never_arrives_says_so_and_goes_on_without_it() {
     );
 
     // Seconds after the window opened, on the test's clock.
-    let opened = tilo_app::time::now();
+    let opened = tilo_process_services::time::now();
     let after = |seconds: u64| {
         opened
-            .checked_add(tilo_app::time::Duration::from_secs(seconds))
+            .checked_add(tilo_process_services::time::Duration::from_secs(seconds))
             .expect("a time")
     };
-    tilo_app::time::testing::with_monotonic_time(after(16), || {
+    tilo_process_services::time::testing::with_monotonic_time(after(16), || {
         for _ in 0..4 {
             app.frame();
         }
@@ -275,13 +275,13 @@ fn a_window_whose_record_never_arrives_says_so_and_goes_on_without_it() {
     );
 
     // The person reads the page a moment, then goes on; the clock moves on with them.
-    tilo_app::time::testing::with_monotonic_time(after(17), || {
+    tilo_process_services::time::testing::with_monotonic_time(after(17), || {
         app.harness()
             .click_named("arriving.without")
             .expect("the window offers to go on without the bookmarks");
     });
     for seconds in 18..22 {
-        tilo_app::time::testing::with_monotonic_time(after(seconds), || app.frame());
+        tilo_process_services::time::testing::with_monotonic_time(after(seconds), || app.frame());
     }
     assert!(
         says(&mut app, "the bookmarks are not here"),
@@ -290,7 +290,7 @@ fn a_window_whose_record_never_arrives_says_so_and_goes_on_without_it() {
     );
     assert!(!says(&mut app, waiting), "and no longer says it waits");
 
-    tilo_app::time::testing::with_monotonic_time(after(22), || {
+    tilo_process_services::time::testing::with_monotonic_time(after(22), || {
         app.harness().click_named("note").expect("the view's field");
         app.harness().type_text("hello");
         app.frame();
@@ -313,13 +313,13 @@ fn a_late_answer_shows_the_view_after_the_window_said_it_waited_too_long() {
     )
     .unwrap();
     app.frame();
-    let opened = tilo_app::time::now();
+    let opened = tilo_process_services::time::now();
     let after = |seconds: u64| {
         opened
-            .checked_add(tilo_app::time::Duration::from_secs(seconds))
+            .checked_add(tilo_process_services::time::Duration::from_secs(seconds))
             .expect("a time")
     };
-    tilo_app::time::testing::with_monotonic_time(after(16), || {
+    tilo_process_services::time::testing::with_monotonic_time(after(16), || {
         for _ in 0..4 {
             app.frame();
         }
@@ -339,7 +339,7 @@ fn a_late_answer_shows_the_view_after_the_window_said_it_waited_too_long() {
         app.workspace_answered(record, WorkspaceAnswer::HoldsNone);
     }
     for seconds in 17..21 {
-        tilo_app::time::testing::with_monotonic_time(after(seconds), || app.frame());
+        tilo_process_services::time::testing::with_monotonic_time(after(seconds), || app.frame());
     }
     assert!(
         says(&mut app, "nothing bookmarked"),
@@ -411,13 +411,13 @@ fn a_page_shows_the_workspaces_record_empty_once_the_workspace_holds_none() {
 fn a_late_answer_shows_the_page_after_it_said_it_waited_too_long() {
     use tilo_app::resource::WorkspaceAnswer;
     let mut page = page_of_reads_once();
-    let opened = tilo_app::time::now();
+    let opened = tilo_process_services::time::now();
     let after = |seconds: u64| {
         opened
-            .checked_add(tilo_app::time::Duration::from_secs(seconds))
+            .checked_add(tilo_process_services::time::Duration::from_secs(seconds))
             .expect("a time")
     };
-    let offered = tilo_app::time::testing::with_monotonic_time(after(16), || {
+    let offered = tilo_process_services::time::testing::with_monotonic_time(after(16), || {
         page_says(&page, "Continue without it")
     });
     assert!(offered, "past the bound, the page offers to go on");
@@ -426,7 +426,7 @@ fn a_late_answer_shows_the_page_after_it_said_it_waited_too_long() {
     for record in asked {
         page.workspace_answered(record, WorkspaceAnswer::HoldsNone);
     }
-    let shown = tilo_app::time::testing::with_monotonic_time(after(17), || {
+    let shown = tilo_process_services::time::testing::with_monotonic_time(after(17), || {
         (
             page_says(&page, "nothing bookmarked"),
             page_says(&page, "Continue without it"),
@@ -446,17 +446,17 @@ fn a_late_answer_shows_the_page_after_it_said_it_waited_too_long() {
 fn a_page_answered_while_its_placeholder_shows_shows_the_answer_in_the_next_read() {
     use tilo_app::resource::WorkspaceAnswer;
     let mut page = page_of_reads_once();
-    let opened = tilo_app::time::now();
+    let opened = tilo_process_services::time::now();
     let after = |millis: u64| {
         opened
-            .checked_add(tilo_app::time::Duration::from_millis(millis))
+            .checked_add(tilo_process_services::time::Duration::from_millis(millis))
             .expect("a time")
     };
     assert!(
         !page_says(&page, "nothing bookmarked"),
         "not read as none yet"
     );
-    let shown = tilo_app::time::testing::with_monotonic_time(after(200), || {
+    let shown = tilo_process_services::time::testing::with_monotonic_time(after(200), || {
         let asked = page.wanted_resources();
         assert!(!asked.is_empty(), "the page asks for its bookmarks");
         for record in asked {
@@ -468,7 +468,7 @@ fn a_page_answered_while_its_placeholder_shows_shows_the_answer_in_the_next_read
         shown,
         "the read after the answer shows the bookmarks, empty"
     );
-    let later = tilo_app::time::testing::with_monotonic_time(after(2000), || {
+    let later = tilo_process_services::time::testing::with_monotonic_time(after(2000), || {
         page_says(&page, "nothing bookmarked")
     });
     assert!(later, "and every read after it");

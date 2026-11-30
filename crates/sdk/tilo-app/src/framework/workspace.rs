@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use tilo_actions::{Action as _, ActionContext, ActionError, ActionInvoker, ChangeKind};
+use tilo_process_services::wake::WakeHandle;
 use tilo_resource::{Invoke, Resource};
 use tilo_ui_base::LocalState;
 use tilo_ui_base::workspace_sync::RecordNotHere;
@@ -23,7 +24,6 @@ use tilo_ui_base::{permissions::LivePermissions, permissions::TreePath};
 use ui_app::history_mode::HistoryOwner;
 use ui_app::resource::StoredResource;
 use ui_app::resource::workspace::WorkspaceResources;
-use ui_app::wake::WakeHandle;
 
 use super::live::Live;
 use super::resources::{Held, ResourceApi};
@@ -1085,13 +1085,14 @@ pub(crate) struct WorkspaceState {
     awaited: RefCell<Vec<Awaited>>,
     /// Since when each record asked for has not opened, why not the last time it was asked
     /// for, and whether that was said ([`Self::waiting_since`]).
-    waiting: RefCell<HashMap<OpenKey, (ui_app::time::Instant, Unopened, bool)>>,
+    waiting: RefCell<HashMap<OpenKey, (tilo_process_services::time::Instant, Unopened, bool)>>,
 }
 
 /// How long a record a window asked for goes unopened before the log says so, and a window
 /// that waits for it, the workspace's holdings settled, says it has not arrived
 /// ([`WorkspaceState::end_unanswered`]).
-const LONG_WAIT: ui_app::time::Duration = ui_app::time::Duration::from_secs(15);
+const LONG_WAIT: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_secs(15);
 
 /// What a window's view waits for before it is built ([`WorkspaceState::declared_arriving`]).
 struct Awaited {
@@ -1100,7 +1101,7 @@ struct Awaited {
     /// What the view shows meanwhile: answered once they all opened.
     arriving: Arriving<(), RecordNotHere>,
     /// Since when it waits with the workspace's holdings settled.
-    since: ui_app::time::Instant,
+    since: tilo_process_services::time::Instant,
     /// Whether it ended unanswered: the person's retry asks again from when it is pending
     /// once more.
     ended: bool,
@@ -1199,7 +1200,7 @@ impl WorkspaceState {
         self.awaited.borrow_mut().push(Awaited {
             keys,
             arriving: arriving.clone(),
-            since: ui_app::time::now(),
+            since: tilo_process_services::time::now(),
             ended: false,
             asked_again: false,
         });
@@ -1208,7 +1209,7 @@ impl WorkspaceState {
 
     /// When a declared wait ends unanswered unless what it waits for opens first
     /// ([`Self::end_unanswered`]): what wakes a window that nothing else wakes meanwhile.
-    pub(crate) fn gives_up_at(&self) -> Option<ui_app::time::Instant> {
+    pub(crate) fn gives_up_at(&self) -> Option<tilo_process_services::time::Instant> {
         self.awaited
             .borrow()
             .iter()
@@ -1229,7 +1230,7 @@ impl WorkspaceState {
         if self.awaited.borrow().is_empty() {
             return;
         }
-        let now = ui_app::time::now();
+        let now = tilo_process_services::time::now();
         let holdings = Holdings::now();
         let mut asked_again = Vec::new();
         let mut ended = Vec::new();
@@ -1312,7 +1313,7 @@ impl WorkspaceState {
 
     /// `key` did not open, for `why`.
     fn waiting_since(&self, key: &OpenKey, why: Unopened) {
-        let now = ui_app::time::now();
+        let now = tilo_process_services::time::now();
         let mut waiting = self.waiting.borrow_mut();
         let (_, last, _) = waiting.entry(key.clone()).or_insert((now, why, false));
         *last = why;
@@ -1321,7 +1322,7 @@ impl WorkspaceState {
     /// Say, once each, which records asked for have not opened for [`LONG_WAIT`], and why: a
     /// window that waits for one shows its arriving page all that time.
     fn say_long_waits(&self) {
-        let now = ui_app::time::now();
+        let now = tilo_process_services::time::now();
         for (key, (since, why, said)) in self.waiting.borrow_mut().iter_mut() {
             if !*said && now.saturating_duration_since(*since) >= LONG_WAIT {
                 *said = true;

@@ -145,7 +145,7 @@ fn freeze_and_thaw_round_trip_doc_and_view_and_reject_bad_bytes() {
         let frozen = app1.freeze();
 
         // The bytes in between carry every field — capture didn't drop any.
-        let env: FrozenApp = tilo_ui_app::postcard::from_bytes(&frozen).unwrap();
+        let env: FrozenApp = postcard::from_bytes(&frozen).unwrap();
         assert_eq!(env.version, FROZEN_VERSION);
         assert_eq!(env.view, v1);
 
@@ -205,7 +205,7 @@ fn freeze_and_thaw_round_trip_doc_and_view_and_reject_bad_bytes() {
             state: AutoCommit::new().save(),
             view: View::default(),
         };
-        let bytes = tilo_ui_app::postcard::to_stdvec(&future).unwrap();
+        let bytes = postcard::to_stdvec(&future).unwrap();
         assert!(matches!(
             app.thaw(&bytes),
             Err(ThawError::UnsupportedVersion { .. })
@@ -246,7 +246,7 @@ fn freeze_and_thaw_round_trip_doc_and_view_and_reject_bad_bytes() {
             "the non-CRDT state round-tripped through the serialize_state hook"
         );
 
-        let env: FrozenApp = tilo_ui_app::postcard::from_bytes(&frozen).unwrap();
+        let env: FrozenApp = postcard::from_bytes(&frozen).unwrap();
         assert_eq!(env.view, View::default());
 
         // A malformed state payload surfaces as a State error, not a panic.
@@ -255,7 +255,7 @@ fn freeze_and_thaw_round_trip_doc_and_view_and_reject_bad_bytes() {
             state: vec![0xff, 0xfe, 0xfd],
             view: View::default(),
         };
-        let bad_bytes = tilo_ui_app::postcard::to_stdvec(&bad).unwrap();
+        let bad_bytes = postcard::to_stdvec(&bad).unwrap();
         assert!(matches!(dst.thaw(&bad_bytes), Err(ThawError::State(_))));
     }
 }

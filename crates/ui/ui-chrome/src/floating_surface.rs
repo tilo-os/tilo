@@ -700,8 +700,6 @@ pub struct FloatingPlacement {
     /// Until this flips, the app may keep painting its clipped in-window copy
     /// so a detach never contains a transparent handoff frame.
     shell_adopted: bool,
-    /// The shell is already drawing either the frozen transfer frame or the live native surface.
-    shell_covered: bool,
     /// Shell → app is a handshake, not an instantaneous enum flip.
     return_pending: bool,
     /// App-local rect published by the exact boundary-crossing event. A
@@ -740,7 +738,6 @@ impl FloatingPlacement {
         Self {
             attachment: Attachment::App { offset: Vec2::ZERO },
             shell_adopted: false,
-            shell_covered: false,
             return_pending: false,
             handoff_rect: None,
             drag: None,
@@ -775,10 +772,6 @@ impl FloatingPlacement {
 
     pub fn is_shell_adopted(&self) -> bool {
         self.shell_adopted
-    }
-
-    pub fn is_shell_covered(&self) -> bool {
-        self.shell_covered
     }
 
     pub fn is_return_pending(&self) -> bool {
@@ -842,7 +835,6 @@ impl FloatingPlacement {
     pub fn reset_attached(&mut self) {
         self.attachment = Attachment::App { offset: Vec2::ZERO };
         self.shell_adopted = false;
-        self.shell_covered = false;
         self.return_pending = false;
         self.handoff_rect = None;
         self.drag = None;
@@ -860,7 +852,6 @@ impl FloatingPlacement {
         let home = self.attached_home_rect(app);
         self.attachment = Attachment::App { offset: Vec2::ZERO };
         self.shell_adopted = false;
-        self.shell_covered = false;
         self.return_pending = false;
         self.handoff_rect = None;
         self.drag = None;
@@ -888,7 +879,6 @@ impl FloatingPlacement {
     pub fn detach_to_shell(&mut self, rect: Rect) {
         self.attachment = Attachment::Shell { rect };
         self.shell_adopted = false;
-        self.shell_covered = false;
         self.return_pending = false;
         self.handoff_rect = None;
         self.drag = None;
@@ -939,17 +929,10 @@ impl FloatingPlacement {
         self.settle_motion = None;
     }
 
-    /// Tell placement whether the shell can already cover the old app-local pixels during
-    /// native-surface startup.
-    pub fn set_shell_transfer_covered(&mut self, covered: bool) {
-        self.shell_covered = covered;
-    }
-
     /// Confirm that the native surface has committed a visible buffer.
     pub fn confirm_shell_adoption(&mut self) {
         if matches!(self.attachment, Attachment::Shell { .. }) {
             self.shell_adopted = true;
-            self.shell_covered = true;
         }
     }
 
@@ -971,7 +954,6 @@ impl FloatingPlacement {
         self.shell_coordinate_offset = Vec2::ZERO;
         self.return_pending = false;
         self.shell_adopted = false;
-        self.shell_covered = false;
     }
 
     pub fn is_handoff_animating(&self) -> bool {

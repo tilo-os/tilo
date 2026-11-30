@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use tilo_actions::remote::ActionCallError;
+use tilo_process_services::time::{Duration, Instant};
 use tilo_render_protocol::patch::{CallPicture, CallPictureSource, CallShown, ToUi};
 use tilo_ui_base::permissions::MemberId;
 use tilolang_tilo::instance::Instance;
@@ -26,7 +27,6 @@ use ui_core::native_media::{
     Command, Issue, PICTURES_LOST, PictureLayer, PictureSource, REPLY_LOST, Request, Shown,
     Snapshot, State, WATCH_LOST,
 };
-use ui_core::time::{Duration, Instant};
 
 /// What an instance knows of the system's calls, and what it asked of them.
 pub struct Calls {
@@ -137,7 +137,8 @@ impl Calls {
             CallStep::Volume { member, percent } if self.in_call(&place) => {
                 self.changed = true;
                 let request_id = self.request_id();
-                self.pending.insert(request_id, ui_core::time::now());
+                self.pending
+                    .insert(request_id, tilo_process_services::time::now());
                 self.queued.push((
                     request_id,
                     Request::new(Command::SetVolume { member, percent }),
@@ -155,7 +156,8 @@ impl Calls {
         };
         self.intent = self.intent.saturating_add(1);
         let request_id = self.request_id();
-        self.pending.insert(request_id, ui_core::time::now());
+        self.pending
+            .insert(request_id, tilo_process_services::time::now());
         self.queued.push((
             request_id,
             Request {
@@ -251,7 +253,8 @@ impl Calls {
                 tracing::debug!(%why, "the call service refused a request");
                 if watched {
                     // Not before a while: a service that refuses a watch refuses the next one too.
-                    self.watch_after = ui_core::time::now().checked_add(Duration::from_secs(5));
+                    self.watch_after =
+                        tilo_process_services::time::now().checked_add(Duration::from_secs(5));
                 } else {
                     self.refused = Some("The call could not do that just now.".to_owned());
                     if self.pending.is_empty() {
@@ -269,7 +272,7 @@ impl Calls {
     /// again.
     #[must_use]
     pub fn wakes_in(&self) -> Option<std::time::Duration> {
-        let now = ui_core::time::now();
+        let now = tilo_process_services::time::now();
         // The line's answers arrive on its own reader, not this connection's events: while one
         // is coming, the host looks again soon enough for the view to show it.
         let answering = self
@@ -298,7 +301,7 @@ impl Calls {
     /// Send what waits through `ask`, which answers the correlation the line took the command
     /// under, and keep a watch outstanding: who is in each call of the record shows as it moves.
     pub fn say(&mut self, mut ask: impl FnMut(Request) -> Option<u64>) {
-        let now = ui_core::time::now();
+        let now = tilo_process_services::time::now();
         // A step whose answer never came is given up on, so the controls show what is. What it
         // was asked under is no longer waited for: an answer that still comes is nobody's.
         let mut lost = Vec::new();

@@ -169,7 +169,7 @@ fn quantile(samples: &[u64], q: f64) -> u64 {
 /// ([`ui_app::rt::thread_cpu_time`]; wall time where the platform keeps no
 /// per-thread clock).
 struct Clocks {
-    wall: ui_app::time::Instant,
+    wall: tilo_process_services::time::Instant,
     cpu: Option<std::time::Duration>,
 }
 
@@ -177,7 +177,7 @@ impl Clocks {
     fn start() -> Self {
         Self {
             cpu: ui_app::rt::thread_cpu_time(),
-            wall: ui_app::time::now(),
+            wall: tilo_process_services::time::now(),
         }
     }
 
@@ -976,7 +976,7 @@ fn sweep_rest(
     // says will change what it shows (a scan whose networks replace
     // "Scanning…") belongs to no motion either: it is waited out, as a
     // capture waits for it, so it never lands inside a measured hover.
-    let background = ui_app::background::Background::current();
+    let background = tilo_process_services::background::Background::current();
     for _ in 0..10_000 {
         if app.wake_pending() {
             sweep_frame(app, scene, damage);
@@ -987,9 +987,9 @@ fn sweep_rest(
             return;
         }
         // Until the work's thread wakes the window with its answer.
-        let slice = ui_app::time::now()
-            .checked_add(ui_app::time::Duration::from_millis(1))
-            .unwrap_or_else(ui_app::time::now);
+        let slice = tilo_process_services::time::now()
+            .checked_add(tilo_process_services::time::Duration::from_millis(1))
+            .unwrap_or_else(tilo_process_services::time::now);
         background.park(slice);
     }
     panic!(

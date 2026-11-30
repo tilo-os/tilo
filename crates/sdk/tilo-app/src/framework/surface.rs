@@ -524,7 +524,7 @@ impl<R: Resource> SurfaceCx<R> {
 
     /// The app's secrets. A secret of one document item (a profile's
     /// password) is `cx.secrets().item(purpose, id)`.
-    pub fn secrets(&self) -> ui_app::secrets::SecretStore {
+    pub fn secrets(&self) -> tilo_process_services::secrets::SecretStore {
         self.storage.storage().secrets()
     }
 

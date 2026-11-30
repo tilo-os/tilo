@@ -60,7 +60,7 @@ impl OpeningRoot {
         (title, icon): (&'static str, IconDescriptor),
     ) -> Self {
         // The window wakes when the record is decoded, to take it in.
-        record.wake_when_decoded(ui_app::wake::WakeHandle::new());
+        record.wake_when_decoded(tilo_process_services::wake::WakeHandle::new());
         Self {
             shown,
             record,

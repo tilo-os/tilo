@@ -23,7 +23,7 @@ tilo_test_env::scenario! {
         let synced = Rc::new(Cell::new(0));
         let busy = Rc::new(Cell::new(false));
         let presented = Rc::new(Cell::new(0));
-        let due = ui_app::time::now();
+        let due = tilo_process_services::time::now();
         let (counted, working, waiting, drawn) = (
             Rc::clone(&synced),
             Rc::clone(&busy),

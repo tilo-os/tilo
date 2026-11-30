@@ -453,7 +453,7 @@ tilo_test_env::scenario! {
     {
         use crate::framework::root::FORCE_OFF_FRAME;
 
-        let pumped = ui_app::background::Pumped::new();
+        let pumped = tilo_process_services::background::Pumped::new();
         let _background = pumped.background().enter();
         FORCE_OFF_FRAME.with(|forced| forced.set(Some(true)));
         let mut app = HeadlessApp::<MailApp>::new().unwrap();
@@ -495,7 +495,7 @@ tilo_test_env::scenario! {
 
     phase edits_while_an_index_builds_cost_one_build_after_it;
     {
-        let pumped = ui_app::background::Pumped::new();
+        let pumped = tilo_process_services::background::Pumped::new();
         let search = |app: &mut HeadlessApp<ShelfApp>| {
             let _background = pumped.background().enter();
             app.harness()

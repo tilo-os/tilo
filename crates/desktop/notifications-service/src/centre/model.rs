@@ -30,7 +30,7 @@ impl NotificationSeverity {
         }
     }
 
-    pub fn color(self, theme: &Theme) -> ui::vello::peniko::Color {
+    pub fn color(self, theme: &Theme) -> tilo_ui_base::vello::peniko::Color {
         match self {
             Self::Info => theme.tokens.colors.semantic.info,
             Self::Warning => theme.tokens.colors.semantic.warning,

@@ -125,7 +125,7 @@ impl Presence {
     #[must_use]
     pub fn wakes_in(&self) -> Option<std::time::Duration> {
         let ends = self.heard.composing_ends()?;
-        Some(ends.saturating_duration_since(ui_core::time::now()))
+        Some(ends.saturating_duration_since(tilo_process_services::time::now()))
     }
 
     /// Tell `instance` who else is at each resource and who is composing a message in the
@@ -136,7 +136,7 @@ impl Presence {
     /// reference to a conversation (a bridge mirroring it elsewhere) reads the same people and
     /// the same typing at it as the app showing it.
     pub fn show(&mut self, instance: &mut Instance) {
-        let now = ui_core::time::now();
+        let now = tilo_process_services::time::now();
         self.heard.prune_composing(now);
         let mut composing: Vec<MemberId> =
             instance.detail_target().map_or_else(Vec::new, |target| {
@@ -189,7 +189,7 @@ impl Presence {
         let draft = instance
             .composing_in()
             .map(|(target, revision)| (self.key(target), revision));
-        self.say_at(at, spot, draft, ui_core::time::now(), send);
+        self.say_at(at, spot, draft, tilo_process_services::time::now(), send);
     }
 
     /// [`Self::say`] with the person at `at`, at `spot` in its document, writing `draft`, at
@@ -199,7 +199,7 @@ impl Presence {
         at: Option<PresenceKey>,
         spot: Option<(PresenceKey, [f64; 6])>,
         draft: Option<(PresenceKey, u64)>,
-        now: ui_core::time::Instant,
+        now: tilo_process_services::time::Instant,
         mut send: impl FnMut(Said),
     ) {
         if at != self.said_at {
@@ -441,7 +441,7 @@ mod tests {
     /// it: it moves with her, and it is gone from that document when she opens another one.
     #[test]
     fn a_persons_place_in_a_document_reaches_the_other_person_there_and_leaves_with_them() {
-        let now = ui_core::time::now();
+        let now = tilo_process_services::time::now();
         let mut ada = Presence::new(APP, "ada");
         let mut bo = Presence::new(APP, "bo");
         let say = |ada: &mut Presence,
@@ -511,7 +511,7 @@ mod tests {
     /// system presence, and the typing ends by itself when the writer stops.
     #[test]
     fn another_app_holding_a_reference_reads_whos_typing_and_the_typing_ends_by_itself() {
-        let start = ui_core::time::now();
+        let start = tilo_process_services::time::now();
         let at = |ms: u64| {
             start
                 .checked_add(std::time::Duration::from_millis(ms))
@@ -575,7 +575,7 @@ mod tests {
     /// key each step until `typed` ms, then sending her draft or leaving it; Bo's instance hears
     /// it. Whether Bo reads her typing in the channel at each step, by its ms.
     fn read_by_bo(typed: u64, sent: bool) -> Vec<(u64, bool)> {
-        let start = ui_core::time::now();
+        let start = tilo_process_services::time::now();
         let mut ada = Presence::new(APP, "ada");
         let mut bo = Presence::new(APP, "bo");
         let mut read = Vec::new();

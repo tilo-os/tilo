@@ -144,7 +144,7 @@ impl Arriving {
         let deadline = tilo_test_env::hang_deadline();
         while self.chain.parts().is_empty() {
             assert!(
-                crate::time::now() < deadline,
+                tilo_process_services::time::now() < deadline,
                 "the newest part never arrived"
             );
             self.reader.note_kept();

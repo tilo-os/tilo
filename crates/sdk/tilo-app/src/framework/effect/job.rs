@@ -7,7 +7,7 @@ use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
-use ui_app::WakeHandle;
+use tilo_process_services::wake::WakeHandle;
 
 /// The signals that stop a job: the UI thread's own, which it sets when the
 /// caller stops waiting, and the invoker's, which fires past the caller's

@@ -8,9 +8,9 @@ use tilo_app_test_host::TestApp;
 
 use tilo_app::advanced::{NodeId, TaffyTree};
 use tilo_app::framework::{EffectCx, EffectStatus, Effected};
-use tilo_app::portal::{OpenFileOutcome, OpenedFile, PickRequest, PortalOutcome};
 use tilo_app::prelude::tilo_actions::Action as _;
 use tilo_app::prelude::*;
+use tilo_process_services::portal::{OpenFileOutcome, OpenedFile, PickRequest, PortalOutcome};
 use tilo_resource::Effect;
 
 thread_local! {
@@ -1708,8 +1708,8 @@ tilo_test_env::scenario! {
         let directory = tempfile::tempdir().unwrap();
         let incoming = directory.path().join("incoming.txt");
         std::fs::write(&incoming, "from a file").unwrap();
-        let (services, recorder) = tilo_app::process::ProcessServices::recording();
-        let _host = tilo_app::process::enter(&services);
+        let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+        let _host = tilo_process_services::process::enter(&services);
         let mut app = TestApp::<FilesApp>::new().unwrap();
 
         recorder.respond_to_open_file(OpenFileOutcome::Opened(OpenedFile::at(

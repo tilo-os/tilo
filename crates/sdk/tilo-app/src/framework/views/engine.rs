@@ -25,13 +25,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use tilo_process_services::background::Background;
+use tilo_process_services::time::{Duration, Instant};
+use tilo_process_services::wake::WakeHandle;
 use tilo_resource::SearchBody;
 pub use tilo_search::excerpt;
 use tilo_search::{Document, FieldWeight, Matching, Page, SearchIndex};
 use tilo_ui_base::{arriving::Arrival, arriving::ArrivalClock, arriving::Source, arriving::Step};
-use ui_app::WakeHandle;
-use ui_app::background::Background;
-use ui_app::time::{Duration, Instant};
 
 use super::super::root::{BodyText, field_weight};
 use super::kind::{FieldRole, Form, Item, KindDecl};
@@ -947,9 +947,10 @@ impl QueryEngine {
         while let Ok(prose) = self.prose_built.try_recv() {
             self.local.land_prose(prose);
         }
-        let measure = ui_app::time::now();
+        let measure = tilo_process_services::time::now();
         self.answer_locally();
-        self.timings.local = Some(ui_app::time::now().saturating_duration_since(measure));
+        self.timings.local =
+            Some(tilo_process_services::time::now().saturating_duration_since(measure));
         let mut sections = Vec::with_capacity(self.remotes.len());
         for at in 0..self.remotes.len() {
             sections.push(self.start_remote(at, now));

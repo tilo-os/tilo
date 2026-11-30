@@ -261,7 +261,7 @@ impl<R: Resource> Publishes<R> {
 pub(crate) fn publishing<R: Resource>(
     publishes: Publishes<R>,
     content: Element,
-    wake: Option<ui_app::WakeHandle>,
+    wake: Option<tilo_process_services::wake::WakeHandle>,
 ) -> Element {
     element(
         std::any::TypeId::of::<R>(),
@@ -276,7 +276,7 @@ fn element(
     resource: std::any::TypeId,
     sources: Sources,
     content: Element,
-    wake: Option<ui_app::WakeHandle>,
+    wake: Option<tilo_process_services::wake::WakeHandle>,
 ) -> Element {
     // Only a view that looks queries up is asked them.
     let queries = SearchQueries::waking(wake.filter(|_| sources.query.is_some()));
@@ -460,11 +460,11 @@ struct QueryDelivery {
     /// Wakes the window, so a query asked between frames reaches the
     /// view without waiting for input. `None` where no query is ever
     /// delivered (History).
-    wake: Option<ui_app::WakeHandle>,
+    wake: Option<tilo_process_services::wake::WakeHandle>,
 }
 
 impl SearchQueries {
-    pub(crate) fn waking(wake: Option<ui_app::WakeHandle>) -> Self {
+    pub(crate) fn waking(wake: Option<tilo_process_services::wake::WakeHandle>) -> Self {
         Self(Rc::new(RefCell::new(QueryDelivery {
             wake,
             ..QueryDelivery::default()

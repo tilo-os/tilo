@@ -18,5 +18,5 @@ pub mod references;
 pub trait Models: Send + Sync {
     /// The capability a question asked in this session runs on; `None` while the person set no
     /// provider up, or no gateway runs here.
-    fn models(&self) -> Option<ui::models::Models>;
+    fn models(&self) -> Option<tilo_process_services::models::Models>;
 }

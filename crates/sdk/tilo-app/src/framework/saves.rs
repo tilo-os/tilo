@@ -5,7 +5,7 @@
 //! The root of every framework window holds one [`SaveStatusSurface`] and
 //! feeds it the durability the host reports for the window's record; no
 //! app wires it. A save that lands, however slowly, says nothing. Only a
-//! save still unconfirmed after [`SAVE_STALL`](ui_core::SAVE_STALL)
+//! save still unconfirmed after [`SAVE_STALL`](ui_app::SAVE_STALL)
 //! ("Couldn't save yet. Retrying…", then "Not saved" with "Try again") or
 //! one that failed (an error with "Try again", held until a save succeeds)
 //! is said, in the window's bar, and the save that ends either says
@@ -19,9 +19,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use ui_core::resource::ResourceSaveStatus;
-use ui_core::time::Instant;
-use ui_core::{SaveAction, SaveState, SaveStatusSurface};
+use tilo_process_services::time::Instant;
+use ui_app::resource::ResourceSaveStatus;
+use ui_app::{SaveAction, SaveState, SaveStatusSurface};
 
 /// Saves an app makes outside its record, for the window's save status.
 ///
@@ -155,7 +155,7 @@ impl SaveIndicator {
     /// document whose work is not yet saved.
     fn present(&self) {
         self.surface.publish();
-        ui_core::window_toolbar::show_edited(self.surface.shows_unsaved());
+        ui_app::window_toolbar::show_edited(self.surface.shows_unsaved());
     }
 
     /// The worse of the record's state and the app's own, where this window
@@ -194,7 +194,7 @@ impl SaveIndicator {
         self.follow(now);
         // Out of sight, a save that gave up is said by a notification,
         // named by the document the window's bar names.
-        let title = ui_core::window_toolbar::declared()
+        let title = ui_app::window_toolbar::declared()
             .and_then(|bar| bar.location)
             .map(|location| location.label);
         if self
@@ -214,7 +214,7 @@ impl SaveIndicator {
     /// Present the save state as it stands at `now`, forgetting how long it
     /// took to get there. Staging a capture spends wall time no person
     /// waited through (decodes, page renders, a loaded machine), and a save
-    /// that waited past [`SAVE_STALL`](ui_core::SAVE_STALL) in it would put
+    /// that waited past [`SAVE_STALL`](ui_app::SAVE_STALL) in it would put
     /// "Retrying…", or the "Saved" that confirms a noticed wait, into the
     /// frame — or not, depending on how fast the machine was. A save that
     /// landed says nothing, as one that landed at once; a failure still
@@ -277,8 +277,8 @@ impl SaveIndicator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ui_core::SAVE_STALL;
-    use ui_core::time::Duration;
+    use tilo_process_services::time::Duration;
+    use ui_app::SAVE_STALL;
 
     fn at(t0: Instant, secs: u64) -> Instant {
         t0.checked_add(Duration::from_secs(secs)).unwrap()
@@ -286,7 +286,7 @@ mod tests {
 
     fn init() {
         tilo_ui_base::i18n::I18nManager::init("en-US");
-        ui_core::window_toolbar::notify(None);
+        ui_app::window_toolbar::notify(None);
     }
 
     tilo_test_env::scenario! {
@@ -295,12 +295,12 @@ mod tests {
         phase a_record_save_that_lands_says_nothing_however_slow;
         {
             init();
-            let t0 = ui_core::time::now();
+            let t0 = tilo_process_services::time::now();
             let mut indicator = SaveIndicator::new(Saves::default(), "Probe", true);
             indicator.record(&ResourceSaveStatus::Saving, t0);
             indicator.sync(at(t0, 9));
             assert_eq!(indicator.said(), None, "nothing before the stall");
-            assert_eq!(ui_core::window_toolbar::notice(), None, "the bar is quiet");
+            assert_eq!(ui_app::window_toolbar::notice(), None, "the bar is quiet");
             indicator.record(&ResourceSaveStatus::Saved, at(t0, 9));
             assert_eq!(
                 indicator.said(),
@@ -313,7 +313,7 @@ mod tests {
         phase a_stalled_record_save_speaks_at_the_stall_and_retries_once;
         {
             init();
-            let t0 = ui_core::time::now();
+            let t0 = tilo_process_services::time::now();
             let mut indicator = SaveIndicator::new(Saves::default(), "Probe", true);
             indicator.record(&ResourceSaveStatus::Saving, t0);
             assert_eq!(
@@ -325,7 +325,7 @@ mod tests {
             assert!(indicator.needs_redraw(stalled), "the due stall is a sync");
             indicator.sync(stalled);
             assert_eq!(
-                ui_core::window_toolbar::notice()
+                ui_app::window_toolbar::notice()
                     .map(|notice| notice.text)
                     .as_deref(),
                 Some("Couldn't save yet. Retrying…"),
@@ -347,7 +347,7 @@ mod tests {
         // "Saved" that confirms one, so two captures of one scenario agree.
         {
             init();
-            let t0 = ui_core::time::now();
+            let t0 = tilo_process_services::time::now();
             let mut indicator = SaveIndicator::new(Saves::default(), "Probe", true);
             indicator.record(&ResourceSaveStatus::Saving, t0);
             indicator.follow(at(t0, SAVE_STALL.as_secs()));
@@ -370,7 +370,7 @@ mod tests {
         phase a_failed_save_holds_try_again_in_the_bar_which_reaches_the_record;
         {
             init();
-            let t0 = ui_core::time::now();
+            let t0 = tilo_process_services::time::now();
             let mut indicator = SaveIndicator::new(Saves::default(), "Probe", true);
             indicator.record(&ResourceSaveStatus::Failed("The disk is full".into()), t0);
             indicator.sync(t0);
@@ -379,7 +379,7 @@ mod tests {
                 Some("Your latest changes are not stored yet."),
                 "in the person's words"
             );
-            let held = ui_core::window_toolbar::notice().expect("the bar says the failure");
+            let held = ui_app::window_toolbar::notice().expect("the bar says the failure");
             assert_eq!(
                 held.text,
                 "Save failed: Your latest changes are not stored yet."
@@ -390,7 +390,7 @@ mod tests {
             );
             indicator.sync(at(t0, 600));
             assert_eq!(
-                ui_core::window_toolbar::notice().as_ref(),
+                ui_app::window_toolbar::notice().as_ref(),
                 Some(&held),
                 "held for as long as the failure stands"
             );
@@ -403,7 +403,7 @@ mod tests {
             indicator.record(&ResourceSaveStatus::Saving, at(t0, 602));
             indicator.sync(at(t0, 602));
             assert_eq!(
-                ui_core::window_toolbar::notice().as_ref(),
+                ui_app::window_toolbar::notice().as_ref(),
                 Some(&held),
                 "it stands through the retry"
             );
@@ -411,7 +411,7 @@ mod tests {
             indicator.sync(at(t0, 603));
             assert_eq!(indicator.failure(), None);
             assert_eq!(
-                ui_core::window_toolbar::notice()
+                ui_app::window_toolbar::notice()
                     .map(|notice| notice.text)
                     .as_deref(),
                 Some("Saved"),
@@ -422,7 +422,7 @@ mod tests {
         phase an_apps_own_save_shows_through_the_same_surface;
         {
             init();
-            let t0 = ui_core::time::now();
+            let t0 = tilo_process_services::time::now();
             let saves = Saves::default();
             let mut indicator = SaveIndicator::new(saves.clone(), "Probe", true);
             indicator.record(&ResourceSaveStatus::Saved, t0);
@@ -452,7 +452,7 @@ mod tests {
         phase a_window_that_shows_another_apps_saves_says_nothing_of_its_record;
         {
             init();
-            let t0 = ui_core::time::now();
+            let t0 = tilo_process_services::time::now();
             let saves = Saves::default();
             let mut indicator = SaveIndicator::new(saves.clone(), "Probe", false);
             // The record checkout this window keeps is never what the person edits: one that
@@ -484,15 +484,15 @@ mod tests {
         // in view says it in its bar alone.
         {
             init();
-            ui_core::window_toolbar::declare(Some(ui_core::window_toolbar::WindowToolbar {
-                location: Some(ui_core::window_toolbar::ToolbarLocation {
+            ui_app::window_toolbar::declare(Some(ui_app::window_toolbar::WindowToolbar {
+                location: Some(ui_app::window_toolbar::ToolbarLocation {
                     label: "Shopping".into(),
                     ..Default::default()
                 }),
                 ..Default::default()
             }));
-            let staged = |recording: &std::sync::Arc<ui_core::notify::conformance::Recording>| {
-                let t0 = ui_core::time::now();
+            let staged = |recording: &std::sync::Arc<tilo_process_services::notify::conformance::Recording>| {
+                let t0 = tilo_process_services::time::now();
                 let mut indicator = SaveIndicator::new(Saves::default(), "Notes", true);
                 indicator.notices.set_notifier(recording.clone());
                 indicator.record(&ResourceSaveStatus::Saving, t0);
@@ -500,14 +500,14 @@ mod tests {
                 (indicator, t0)
             };
 
-            let in_view = std::sync::Arc::new(ui_core::notify::conformance::Recording::default());
+            let in_view = std::sync::Arc::new(tilo_process_services::notify::conformance::Recording::default());
             let (mut indicator, t0) = staged(&in_view);
             indicator.seen();
             indicator.sync(at(t0, 23));
             assert_eq!(indicator.said().as_deref(), Some("Not saved"));
             assert!(in_view.shown().is_empty(), "in view, nothing is notified");
 
-            let out_of_sight = std::sync::Arc::new(ui_core::notify::conformance::Recording::default());
+            let out_of_sight = std::sync::Arc::new(tilo_process_services::notify::conformance::Recording::default());
             let (mut indicator, t0) = staged(&out_of_sight);
             indicator.sync(at(t0, 23));
             let shown = out_of_sight.shown();
@@ -526,28 +526,28 @@ mod tests {
                 "Try again submits the record"
             );
             assert_eq!(out_of_sight.withdrawn(), [tag], "and takes it down");
-            ui_core::window_toolbar::declare(None);
+            ui_app::window_toolbar::declare(None);
         }
 
         phase the_window_marks_unsaved_work_only_once_a_save_stalls_or_fails;
         {
             init();
-            ui_core::window_toolbar::show_edited(false);
-            let t0 = ui_core::time::now();
+            ui_app::window_toolbar::show_edited(false);
+            let t0 = tilo_process_services::time::now();
             let mut indicator = SaveIndicator::new(Saves::default(), "Probe", true);
             indicator.record(&ResourceSaveStatus::Saving, t0);
             assert!(
-                !ui_core::window_toolbar::edited(),
+                !ui_app::window_toolbar::edited(),
                 "a save under way marks nothing: it may land at once"
             );
             indicator.sync(at(t0, 11));
             assert!(
-                ui_core::window_toolbar::edited(),
+                ui_app::window_toolbar::edited(),
                 "a stalled save is unsaved work"
             );
             indicator.record(&ResourceSaveStatus::Saved, at(t0, 12));
             assert!(
-                !ui_core::window_toolbar::edited(),
+                !ui_app::window_toolbar::edited(),
                 "the save that lands takes the mark down without a sync"
             );
             indicator.record(
@@ -555,7 +555,7 @@ mod tests {
                 at(t0, 13),
             );
             assert!(
-                ui_core::window_toolbar::edited(),
+                ui_app::window_toolbar::edited(),
                 "a failed save is unsaved work"
             );
         }
@@ -563,8 +563,8 @@ mod tests {
 
     /// "Try again" pressed in the window's bar.
     fn press_try_again() {
-        ui_core::window_toolbar::deliver(ui_core::window_toolbar::ToolbarEvent::Action {
-            id: ui_core::SAVE_RETRY_ACTION.to_owned(),
+        ui_app::window_toolbar::deliver(ui_app::window_toolbar::ToolbarEvent::Action {
+            id: ui_app::SAVE_RETRY_ACTION.to_owned(),
         });
     }
 }
@@ -577,7 +577,7 @@ mod window_tests {
     use super::Saves;
     use crate::prelude::*;
     use std::cell::RefCell;
-    use ui_core::time::{Duration, Instant};
+    use tilo_process_services::time::{Duration, Instant};
 
     thread_local! {
         static SAVES: RefCell<Option<Saves>> = const { RefCell::new(None) };
@@ -616,7 +616,7 @@ mod window_tests {
 
     /// What the window's bar says, and the button beside it.
     fn bar() -> Option<(String, Option<String>)> {
-        ui_core::window_toolbar::notice().map(|notice| {
+        ui_app::window_toolbar::notice().map(|notice| {
             (
                 notice.text,
                 notice.actions.into_iter().next().map(|action| action.name),
@@ -643,7 +643,7 @@ mod window_tests {
         assert_eq!(bar(), None, "a stored record says nothing");
 
         saves().saving();
-        let t0 = ui_core::time::now();
+        let t0 = tilo_process_services::time::now();
         let after = |secs| t0.checked_add(Duration::from_secs(secs)).unwrap();
         frame_at(&mut app, t0);
         frame_at(&mut app, after(9));
@@ -667,8 +667,8 @@ mod window_tests {
         frame_at(&mut app, after(600));
         assert_eq!(bar(), held, "and held while it stands");
         app.harness()
-            .press_window_part(ui_core::window_toolbar::ToolbarEvent::Action {
-                id: ui_core::SAVE_RETRY_ACTION.to_owned(),
+            .press_window_part(ui_app::window_toolbar::ToolbarEvent::Action {
+                id: ui_app::SAVE_RETRY_ACTION.to_owned(),
             });
         app.settle();
         assert!(saves().take_retry(), "Try again reaches the app");

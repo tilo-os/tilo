@@ -196,7 +196,7 @@ impl Bench {
             ..
         } = self;
         let (root_node, canvas_w, canvas_h) = (*root_node, *canvas_w, *canvas_h);
-        let t_compute = tilo_ui::time::now();
+        let t_compute = tilo_process_services::time::now();
         #[allow(
             clippy::cast_precision_loss,
             reason = "canvas_w/canvas_h are small fixed pixel dimensions, exact in f32"
@@ -222,11 +222,11 @@ impl Bench {
         }
         times.compute_us = t_compute.elapsed().as_micros();
 
-        let t_apply = tilo_ui::time::now();
+        let t_apply = tilo_process_services::time::now();
         root.apply_layout(taffy, root_node, Point::ZERO);
         times.apply_us = t_apply.elapsed().as_micros();
 
-        let t_draw = tilo_ui::time::now();
+        let t_draw = tilo_process_services::time::now();
         scene.reset();
         root.draw_child(
             scene,
@@ -237,7 +237,7 @@ impl Bench {
         );
         times.draw_us = t_draw.elapsed().as_micros();
 
-        let t_render = tilo_ui::time::now();
+        let t_render = tilo_process_services::time::now();
         let _ = renderer.render(scene, theme.tokens.colors.surfaces.base);
         times.render_us = t_render.elapsed().as_micros();
     }
@@ -275,7 +275,7 @@ pub fn run(_args: &[String]) {
         .join("\n"),
     );
 
-    let iters: usize = tilo_ui::env::var("TILO_UI_PERF_ITERS")
+    let iters: usize = tilo_process_services::env::var("TILO_UI_PERF_ITERS")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(20);
@@ -356,7 +356,7 @@ impl Bench {
         // Drive a cursor-moved + mouse-press + mouse-release cycle so the
         // ToggleGroup latches the click.
         let mut phases = Phases::default();
-        let t_handle = tilo_ui::time::now();
+        let t_handle = tilo_process_services::time::now();
         let mut handled = false;
         let mut focus_target: Option<NodeId> = None;
         let (click_x, click_y) = click;

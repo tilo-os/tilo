@@ -56,7 +56,7 @@ pub(crate) trait RootModel:
     fn save_indicator(&self) -> &crate::framework::saves::SaveIndicator;
     /// When the window stops waiting for the documents its app declared, unless they open
     /// first: nothing else wakes a window whose workspace sends nothing meanwhile.
-    fn gives_up_at(&self) -> Option<ui_app::time::Instant>;
+    fn gives_up_at(&self) -> Option<tilo_process_services::time::Instant>;
     /// The save status, for a test to move its clock.
     #[cfg(test)]
     fn save_indicator_mut(&mut self) -> &mut crate::framework::saves::SaveIndicator;
@@ -357,7 +357,7 @@ impl Decorator for RootWidget {
 
     // The save status's deadline is the sync's, and so is the end of the window's wait for
     // its declared documents; the view serves its own.
-    fn serve_deadline(&mut self, now: ui_app::time::Instant) -> bool {
+    fn serve_deadline(&mut self, now: tilo_process_services::time::Instant) -> bool {
         // The window's own deadlines are served by the sync this frame runs; the view's are served
         // by serving it, whatever the window owes beside them.
         let own = self
@@ -371,7 +371,7 @@ impl Decorator for RootWidget {
         own || view
     }
 
-    fn next_wake_deadline(&self) -> Option<ui_app::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         self.0
             .view()
             .next_wake_deadline()

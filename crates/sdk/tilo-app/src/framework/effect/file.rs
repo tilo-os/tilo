@@ -4,11 +4,11 @@
 
 use std::sync::mpsc::TryRecvError;
 
-use tilo_resource::Resource;
-use ui_app::portal::{
+use tilo_process_services::portal::{
     ChosenHandle, DestinationOutcome, MultiOutcome, OpenFileChannel, OpenFileOutcome, OpenedFile,
     PickRequest, SaveChannel, SaveDestination, SaveOutcome,
 };
+use tilo_resource::Resource;
 
 use super::{CHOOSER_GONE, ChosenFile, EffectAnswer, EffectCx, Effected};
 
@@ -304,7 +304,7 @@ fn picked_handles(request: PickRequest) -> Box<PickedHandles> {
                         return Ok(Ok(Vec::new()));
                     }
                     for path in paths {
-                        opening.push(ui_app::portal::reopen(&path, false));
+                        opening.push(tilo_process_services::portal::reopen(&path, false));
                     }
                 }
                 Ok(MultiOutcome::Cancelled) => {

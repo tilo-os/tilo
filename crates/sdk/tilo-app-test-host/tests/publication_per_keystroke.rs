@@ -177,33 +177,36 @@ fn hosted_keystrokes(tasks: u32) -> Result<Vec<usize>, String> {
     // between press and release and publishes work the keystroke did not
     // cause. The separate save-status test below covers the frame after the
     // draft's write lands.
-    let typed = tilo_app::time::testing::with_monotonic_time(tilo_app::time::now(), || {
-        drive_live_window_answered_late::<Keystrokes, _>(|app| {
-            app.init_layout();
-            host_frame(app);
-            if !app.focus_order_edge(false) {
-                return Err("the window has no control to type into".to_owned());
-            }
-            host_frame(app);
-            let mut counts = Vec::new();
-            for key in ["a", "b", "c"] {
-                let key = tilo_app::winit::keyboard::Key::Character(key.into());
-                let ((), phases) = observe(|| {
-                    app.surface_input(&Region, key_input(&key, ElementState::Pressed), false);
-                    host_frame(app);
-                    app.surface_input(&Region, key_input(&key, ElementState::Released), false);
-                    host_frame(app);
-                });
-                counts.push(
-                    phases
-                        .iter()
-                        .find(|phase| phase.phase == "framework.publication")
-                        .map_or(0, |phase| phase.calls),
-                );
-            }
-            Ok((counts, draft_value(app)))
-        })
-    });
+    let typed = tilo_process_services::time::testing::with_monotonic_time(
+        tilo_process_services::time::now(),
+        || {
+            drive_live_window_answered_late::<Keystrokes, _>(|app| {
+                app.init_layout();
+                host_frame(app);
+                if !app.focus_order_edge(false) {
+                    return Err("the window has no control to type into".to_owned());
+                }
+                host_frame(app);
+                let mut counts = Vec::new();
+                for key in ["a", "b", "c"] {
+                    let key = tilo_app::winit::keyboard::Key::Character(key.into());
+                    let ((), phases) = observe(|| {
+                        app.surface_input(&Region, key_input(&key, ElementState::Pressed), false);
+                        host_frame(app);
+                        app.surface_input(&Region, key_input(&key, ElementState::Released), false);
+                        host_frame(app);
+                    });
+                    counts.push(
+                        phases
+                            .iter()
+                            .find(|phase| phase.phase == "framework.publication")
+                            .map_or(0, |phase| phase.calls),
+                    );
+                }
+                Ok((counts, draft_value(app)))
+            })
+        },
+    );
     GENESIS_TASKS.set(0);
     let (counts, draft) = typed.map_err(failure)??;
     if draft.as_deref() != Some("abc") {
@@ -239,53 +242,56 @@ fn an_overdue_save_status_frame_still_publishes_and_preserves_typed_content() {
     use tilo_app::synthetic_input::key_input;
     use tilo_app::winit::event::ElementState;
 
-    let seen = tilo_app::time::testing::with_monotonic_time(tilo_app::time::now(), || {
-        drive_live_window::<Keystrokes, _>(|app| {
-            app.init_layout();
-            host_frame(app);
-            assert!(app.focus_order_edge(false));
-            host_frame(app);
-            // The frame that publishes the new save state is the first to run
-            // after the workspace took the record's write. That write may land
-            // while the keys are still being driven, and the release frame
-            // itself take the store's wake: watching only the frames after
-            // it would wait for a publication that already happened. So both
-            // keystroke frames are watched, and the wait runs only while none
-            // of them has published.
-            let published = Cell::new(false);
-            let frame = |app: &mut tilo_app::App| {
-                let ((), phases) = observe(|| host_frame(app));
-                published.set(
-                    published.get()
-                        || phases
-                            .iter()
-                            .any(|phase| phase.phase == "framework.publication"),
+    let seen = tilo_process_services::time::testing::with_monotonic_time(
+        tilo_process_services::time::now(),
+        || {
+            drive_live_window::<Keystrokes, _>(|app| {
+                app.init_layout();
+                host_frame(app);
+                assert!(app.focus_order_edge(false));
+                host_frame(app);
+                // The frame that publishes the new save state is the first to run
+                // after the workspace took the record's write. That write may land
+                // while the keys are still being driven, and the release frame
+                // itself take the store's wake: watching only the frames after
+                // it would wait for a publication that already happened. So both
+                // keystroke frames are watched, and the wait runs only while none
+                // of them has published.
+                let published = Cell::new(false);
+                let frame = |app: &mut tilo_app::App| {
+                    let ((), phases) = observe(|| host_frame(app));
+                    published.set(
+                        published.get()
+                            || phases
+                                .iter()
+                                .any(|phase| phase.phase == "framework.publication"),
+                    );
+                };
+                let key = tilo_app::winit::keyboard::Key::Character("a".into());
+                app.surface_input(&Region, key_input(&key, ElementState::Pressed), false);
+                frame(app);
+                app.surface_input(&Region, key_input(&key, ElementState::Released), false);
+                frame(app);
+                assert_eq!(draft_value(app).as_deref(), Some("a"));
+                // The window shows the draft as "Saving…" until the workspace
+                // answered the record's write; nothing resamples it on a timer.
+                // When the answer comes the store wakes the window, and the frame
+                // that takes the wake must publish the new save state without
+                // losing what was typed. Run host frames, as a live host does
+                // while it waits, until one publishes.
+                tilo_test_env::wait_until(
+                    "the frame after the draft's write landed to publish",
+                    || {
+                        if !published.get() {
+                            frame(app);
+                        }
+                        published.get()
+                    },
                 );
-            };
-            let key = tilo_app::winit::keyboard::Key::Character("a".into());
-            app.surface_input(&Region, key_input(&key, ElementState::Pressed), false);
-            frame(app);
-            app.surface_input(&Region, key_input(&key, ElementState::Released), false);
-            frame(app);
-            assert_eq!(draft_value(app).as_deref(), Some("a"));
-            // The window shows the draft as "Saving…" until the workspace
-            // answered the record's write; nothing resamples it on a timer.
-            // When the answer comes the store wakes the window, and the frame
-            // that takes the wake must publish the new save state without
-            // losing what was typed. Run host frames, as a live host does
-            // while it waits, until one publishes.
-            tilo_test_env::wait_until(
-                "the frame after the draft's write landed to publish",
-                || {
-                    if !published.get() {
-                        frame(app);
-                    }
-                    published.get()
-                },
-            );
-            assert_eq!(draft_value(app).as_deref(), Some("a"));
-        })
-    });
+                assert_eq!(draft_value(app).as_deref(), Some("a"));
+            })
+        },
+    );
     seen.expect("a live window whose record's write lands");
 }
 
@@ -307,41 +313,44 @@ fn hosted_frame_phases(tasks: u32, half: Half) -> Result<Vec<Phases>, String> {
     use tilo_app::synthetic_input::key_input;
     use tilo_app::winit::event::ElementState;
     GENESIS_TASKS.set(tasks);
-    let observed = tilo_app::time::testing::with_monotonic_time(tilo_app::time::now(), || {
-        drive_live_window_answered_late::<Keystrokes, _>(|app| {
-            app.init_layout();
-            host_frame(app);
-            if !app.focus_order_edge(false) {
-                return Err("the window has no control to type into".to_owned());
-            }
-            host_frame(app);
-            let key = tilo_app::winit::keyboard::Key::Character("a".into());
-            let mut frames = Vec::new();
-            for typed in 0..=3 {
-                let ((), pressed) = observe(|| {
-                    app.surface_input(&Region, key_input(&key, ElementState::Pressed), false);
-                    host_frame(app);
-                });
-                let ((), released) = observe(|| {
-                    app.surface_input(&Region, key_input(&key, ElementState::Released), false);
-                    host_frame(app);
-                });
-                if typed > 0 {
-                    let phases = match half {
-                        Half::Press => pressed,
-                        Half::Release => released,
-                    };
-                    frames.push(
-                        phases
-                            .into_iter()
-                            .map(|phase| (phase.phase, phase.calls))
-                            .collect::<Phases>(),
-                    );
+    let observed = tilo_process_services::time::testing::with_monotonic_time(
+        tilo_process_services::time::now(),
+        || {
+            drive_live_window_answered_late::<Keystrokes, _>(|app| {
+                app.init_layout();
+                host_frame(app);
+                if !app.focus_order_edge(false) {
+                    return Err("the window has no control to type into".to_owned());
                 }
-            }
-            Ok((frames, draft_value(app)))
-        })
-    });
+                host_frame(app);
+                let key = tilo_app::winit::keyboard::Key::Character("a".into());
+                let mut frames = Vec::new();
+                for typed in 0..=3 {
+                    let ((), pressed) = observe(|| {
+                        app.surface_input(&Region, key_input(&key, ElementState::Pressed), false);
+                        host_frame(app);
+                    });
+                    let ((), released) = observe(|| {
+                        app.surface_input(&Region, key_input(&key, ElementState::Released), false);
+                        host_frame(app);
+                    });
+                    if typed > 0 {
+                        let phases = match half {
+                            Half::Press => pressed,
+                            Half::Release => released,
+                        };
+                        frames.push(
+                            phases
+                                .into_iter()
+                                .map(|phase| (phase.phase, phase.calls))
+                                .collect::<Phases>(),
+                        );
+                    }
+                }
+                Ok((frames, draft_value(app)))
+            })
+        },
+    );
     GENESIS_TASKS.set(0);
     let (frames, draft) = observed.map_err(failure)??;
     if draft.as_deref() != Some("aaaa") {

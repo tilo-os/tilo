@@ -1639,6 +1639,7 @@ doc = false
 "asn1-rs-0_7_1" = { package = "asn1-rs", version = "^0.7.1", default-features = false, features = ["datetime", "default", "std", "time"] }
 "asn1-rs-derive-0_6_0" = { package = "asn1-rs-derive", version = "^0.6.0", default-features = false, features = [] }
 "asn1-rs-impl-0_2_0" = { package = "asn1-rs-impl", version = "^0.2.0", default-features = false, features = [] }
+"async-broadcast-0_7_2" = { package = "async-broadcast", version = "^0.7.2", default-features = false, features = [] }
 "async-channel-2_5_0" = { package = "async-channel", version = "^2.5.0", default-features = false, features = ["default", "std"] }
 "async-compression-0_4_39" = { package = "async-compression", version = "^0.4.39", default-features = false, features = ["brotli", "gzip", "tokio"] }
 "async-recursion-1_1_1" = { package = "async-recursion", version = "^1.1.1", default-features = false, features = [] }
@@ -1784,6 +1785,8 @@ doc = false
 "des-0_9_0" = { package = "des", version = "^0.9.0", default-features = false, features = [] }
 "digest-0_10_7" = { package = "digest", version = "^0.10.7", default-features = false, features = ["alloc", "block-buffer", "const-oid", "core-api", "default", "mac", "oid", "std", "subtle"] }
 "digest-0_11_3" = { package = "digest", version = "^0.11.3", default-features = false, features = ["alloc", "block-api", "default", "mac", "oid", "rand_core"] }
+"dirs-5_0_1" = { package = "dirs", version = "^5.0.1", default-features = false, features = [] }
+"dirs-sys-0_4_1" = { package = "dirs-sys", version = "^0.4.1", default-features = false, features = [] }
 "displaydoc-0_2_5" = { package = "displaydoc", version = "^0.2.5", default-features = false, features = ["default", "std"] }
 "dlib-0_5_3" = { package = "dlib", version = "^0.5.3", default-features = false, features = [] }
 "document-features-0_2_12" = { package = "document-features", version = "^0.2.12", default-features = false, features = ["default"] }
@@ -1847,6 +1850,7 @@ doc = false
 "futures-core-0_3_34" = { package = "futures-core", version = "^0.3.34", default-features = false, features = ["alloc", "default", "std", "unstable"] }
 "futures-executor-0_3_34" = { package = "futures-executor", version = "^0.3.34", default-features = false, features = ["std"] }
 "futures-io-0_3_34" = { package = "futures-io", version = "^0.3.34", default-features = false, features = ["default", "std"] }
+"futures-lite-2_6_1" = { package = "futures-lite", version = "^2.6.1", default-features = false, features = ["alloc", "default", "fastrand", "futures-io", "parking", "race", "std"] }
 "futures-macro-0_3_34" = { package = "futures-macro", version = "^0.3.34", default-features = false, features = [] }
 "futures-sink-0_3_34" = { package = "futures-sink", version = "^0.3.34", default-features = false, features = ["alloc", "default", "std"] }
 "futures-task-0_3_34" = { package = "futures-task", version = "^0.3.34", default-features = false, features = ["alloc", "std", "unstable"] }
@@ -1956,6 +1960,8 @@ doc = false
 "iroh-metrics-derive-1_0_1" = { package = "iroh-metrics-derive", version = "^1.0.1", default-features = false, features = [] }
 "ironcalc_base-0_9_1" = { package = "ironcalc_base", version = "^0.9.1", default-features = false, features = [] }
 "irpc-derive-0_17_0" = { package = "irpc-derive", version = "^0.17.0", default-features = false, features = [] }
+"is-docker-0_2_0" = { package = "is-docker", version = "^0.2.0", default-features = false, features = [] }
+"is-wsl-0_4_0" = { package = "is-wsl", version = "^0.4.0", default-features = false, features = [] }
 "itertools-0_13_0" = { package = "itertools", version = "^0.13.0", default-features = false, features = ["default", "use_alloc", "use_std"] }
 "itertools-0_14_0" = { package = "itertools", version = "^0.14.0", default-features = false, features = ["default", "use_alloc", "use_std"] }
 "itertools-0_15_0" = { package = "itertools", version = "^0.15.0", default-features = false, features = ["default", "use_alloc", "use_std"] }
@@ -2037,13 +2043,16 @@ doc = false
 "once_cell-1_21_4" = { package = "once_cell", version = "^1.21.4", default-features = false, features = ["alloc", "critical-section", "default", "portable-atomic", "race", "std"] }
 "oneshot-0_1_13" = { package = "oneshot", version = "^0.1.13", default-features = false, features = ["async", "default", "std"] }
 "opaque-debug-0_3_1" = { package = "opaque-debug", version = "^0.3.1", default-features = false, features = [] }
+"open-5_3_5" = { package = "open", version = "^5.3.5", default-features = false, features = [] }
 "openmls-0_9_0" = { package = "openmls", version = "^0.9.0", default-features = false, features = [] }
 "openmls_basic_credential-0_6_0" = { package = "openmls_basic_credential", version = "^0.6.0", default-features = false, features = [] }
 "openmls_memory_storage-0_6_0" = { package = "openmls_memory_storage", version = "^0.6.0", default-features = false, features = [] }
 "openmls_rust_crypto-0_6_0" = { package = "openmls_rust_crypto", version = "^0.6.0", default-features = false, features = [] }
 "openmls_serialization_helpers-0_1_0" = { package = "openmls_serialization_helpers", version = "^0.1.0", default-features = false, features = [] }
 "openmls_traits-0_6_0" = { package = "openmls_traits", version = "^0.6.0", default-features = false, features = ["default"] }
+"option-ext-0_2_0" = { package = "option-ext", version = "^0.2.0", default-features = false, features = [] }
 "ordered-float-5_0_0" = { package = "ordered-float", version = "^5.0.0", default-features = false, features = ["default", "std"] }
+"ordered-stream-0_2_0" = { package = "ordered-stream", version = "^0.2.0", default-features = false, features = [] }
 "ownedbytes-0_9_0" = { package = "ownedbytes", version = "^0.9.0", default-features = false, features = [] }
 "p256-0_13_2" = { package = "p256", version = "^0.13.2", default-features = false, features = ["alloc", "arithmetic", "default", "digest", "ecdh", "ecdsa", "ecdsa-core", "pem", "pkcs8", "sha2", "sha256", "std"] }
 "p256-0_14_0" = { package = "p256", version = "^0.14.0", default-features = false, features = ["alloc", "arithmetic", "default", "digest", "ecdh", "ecdsa", "ecdsa-core", "getrandom", "pem", "pkcs8", "precomputed-tables", "sha2", "sha256", "std"] }
@@ -2056,6 +2065,7 @@ doc = false
 "parking_lot_core-0_9_12" = { package = "parking_lot_core", version = "^0.9.12", default-features = false, features = [] }
 "paste-1_0_15" = { package = "paste", version = "^1.0.15", default-features = false, features = [] }
 "pastey-0_2_3" = { package = "pastey", version = "^0.2.3", default-features = false, features = [] }
+"pathdiff-0_2_3" = { package = "pathdiff", version = "^0.2.3", default-features = false, features = [] }
 "pbkdf2-0_12_2" = { package = "pbkdf2", version = "^0.12.2", default-features = false, features = ["default", "hmac"] }
 "pbkdf2-0_13_0" = { package = "pbkdf2", version = "^0.13.0", default-features = false, features = ["default", "hmac"] }
 "peg-macros-0_8_6" = { package = "peg-macros", version = "^0.8.6", default-features = false, features = [] }
@@ -2247,11 +2257,13 @@ doc = false
 "ssh-cipher-0_3_0" = { package = "ssh-cipher", version = "^0.3.0", default-features = false, features = ["aes", "chacha20poly1305", "encoding", "rand_core", "zeroize"] }
 "ssh-encoding-0_3_0" = { package = "ssh-encoding", version = "^0.3.0", default-features = false, features = ["alloc", "base64", "bigint", "bytes", "ctutils", "digest", "pem", "zeroize"] }
 "ssh-key-0_7_0-rc_11" = { package = "ssh-key", version = "^0.7.0-rc.11", default-features = false, features = ["alloc", "default", "ecdsa", "ed25519", "encryption", "p256", "p384", "p521", "ppk", "rand_core", "rsa", "sha1", "std"] }
+"ssip-client-0_10_2" = { package = "ssip-client", version = "^0.10.2", default-features = false, features = [] }
 "stable_deref_trait-1_2_1" = { package = "stable_deref_trait", version = "^1.2.1", default-features = false, features = ["alloc", "default", "std"] }
 "static_assertions-1_1_0" = { package = "static_assertions", version = "^1.1.0", default-features = false, features = [] }
 "statrs-0_19_1" = { package = "statrs", version = "^0.19.1", default-features = false, features = [] }
 "strict-num-0_1_1" = { package = "strict-num", version = "^0.1.1", default-features = false, features = ["approx-eq", "default", "float-cmp"] }
 "strsim-0_11_1" = { package = "strsim", version = "^0.11.1", default-features = false, features = [] }
+"strum-0_26_3" = { package = "strum", version = "^0.26.3", default-features = false, features = ["default", "std"] }
 "strum_macros-0_26_4" = { package = "strum_macros", version = "^0.26.4", default-features = false, features = [] }
 "strum_macros-0_27_2" = { package = "strum_macros", version = "^0.27.2", default-features = false, features = [] }
 "strum_macros-0_28_0" = { package = "strum_macros", version = "^0.28.0", default-features = false, features = [] }
@@ -2284,28 +2296,34 @@ doc = false
 "thiserror-impl-2_0_21" = { package = "thiserror-impl", version = "^2.0.21", default-features = false, features = [] }
 "thread_local-1_1_9" = { package = "thread_local", version = "^1.1.9", default-features = false, features = [] }
 "tiff-0_11_3" = { package = "tiff", version = "^0.11.3", default-features = false, features = ["default", "deflate", "fax", "jpeg", "lzw"] }
+"tilo-action-line" = { path = "../../crates/core/action-line", default-features = false, features = [] }
 "tilo-action-policy" = { path = "../../crates/core/action-policy", default-features = false, features = [] }
 "tilo-action-services" = { path = "../../crates/core/action-services", default-features = false, features = [] }
 "tilo-action-types" = { path = "../../crates/platform/action-types", default-features = false, features = [] }
 "tilo-actions" = { path = "../../crates/core/actions", default-features = false, features = ["answer-reads", "asks", "document-read", "test-support"] }
 "tilo-advisory-lock" = { path = "../../crates/platform/advisory-lock", default-features = false, features = [] }
+"tilo-agent-provider-config" = { path = "../../crates/integrations/provider-config", default-features = false, features = [] }
 "tilo-app-fleet" = { path = "../../crates/desktop/app-fleet", default-features = false, features = [] }
 "tilo-app-id" = { path = "../../crates/core/tilo-app-id", default-features = false, features = [] }
 "tilo-app-package" = { path = "../../crates/core/tilo-app-package", default-features = false, features = [] }
 "tilo-automation" = { path = "../../crates/core/automation", default-features = false, features = [] }
 "tilo-automerge" = { path = "../../crates/core/tilo-automerge", default-features = false, features = ["heap-probe"] }
 "tilo-automerge-fork-0_12_0" = { package = "tilo-automerge-fork", path = "../../vendor/automerge", default-features = false, features = [] }
+"tilo-bounded-command" = { path = "../../crates/platform/bounded-command", default-features = false, features = [] }
 "tilo-bounded-zip" = { path = "../../crates/engines/bounded-zip", default-features = false, features = ["default", "epub"] }
 "tilo-canonical-json" = { path = "../../crates/platform/tilo-canonical-json", default-features = false, features = [] }
 "tilo-capabilities" = { path = "../../crates/core/capabilities", default-features = false, features = [] }
+"tilo-clipboard" = { path = "../../crates/platform/tilo-clipboard", default-features = false, features = [] }
 "tilo-clock" = { path = "../../crates/platform/tilo-clock", default-features = false, features = ["test-support"] }
 "tilo-collab-types" = { path = "../../crates/core/collab-types", default-features = false, features = [] }
 "tilo-component-scan" = { path = "../../crates/ui/tilo-component-scan", default-features = false, features = [] }
 "tilo-content" = { path = "../../crates/core/content", default-features = false, features = ["default", "dir"] }
 "tilo-content-types" = { path = "../../crates/core/content-types", default-features = false, features = [] }
+"tilo-control" = { path = "../../crates/desktop/control-cli", default-features = false, features = [] }
 "tilo-deck" = { path = "../../crates/engines/tilo-deck", default-features = false, features = [] }
 "tilo-default-apps" = { path = "../../crates/desktop/default-apps", default-features = false, features = [] }
 "tilo-desktop-model" = { path = "../../crates/desktop/desktop-model", default-features = false, features = [] }
+"tilo-dialogs" = { path = "../../crates/platform/tilo-dialogs", default-features = false, features = ["test-support"] }
 "tilo-doc" = { path = "../../crates/sdk/tilo-doc", default-features = false, features = ["bulk-instrumentation", "default", "model"] }
 "tilo-doc-codecs" = { path = "../../crates/engines/tilo-doc-codecs", default-features = false, features = ["book", "docx", "epub", "html", "markdown", "ods", "odt", "office", "rtf", "xlsx"] }
 "tilo-doc-pdf" = { path = "../../crates/engines/tilo-doc-pdf", default-features = false, features = [] }
@@ -2320,11 +2338,17 @@ doc = false
 "tilo-key-group" = { path = "../../crates/core/key-group", default-features = false, features = [] }
 "tilo-local-time" = { path = "../../crates/platform/local-time", default-features = false, features = [] }
 "tilo-lock" = { path = "../../crates/platform/tilo-lock", default-features = false, features = [] }
+"tilo-machine" = { path = "../../crates/platform/tilo-machine", default-features = false, features = [] }
 "tilo-member-types" = { path = "../../crates/platform/member-types", default-features = false, features = [] }
 "tilo-mime" = { path = "../../crates/platform/tilo-mime", default-features = false, features = [] }
+"tilo-model-client" = { path = "../../crates/sdk/model-client", default-features = false, features = ["runtime-client"] }
+"tilo-net" = { path = "../../crates/platform/tilo-net", default-features = false, features = ["blocking", "default", "http", "system-status"] }
+"tilo-notify" = { path = "../../crates/platform/tilo-notify", default-features = false, features = [] }
 "tilo-paths" = { path = "../../crates/platform/tilo-paths", default-features = false, features = [] }
 "tilo-platform-caps" = { path = "../../crates/platform/tilo-platform-caps", default-features = false, features = [] }
 "tilo-presence" = { path = "../../crates/platform/tilo-presence", default-features = false, features = [] }
+"tilo-process" = { path = "../../crates/platform/tilo-process", default-features = false, features = ["native"] }
+"tilo-process-services" = { path = "../../crates/sdk/tilo-process-services", default-features = false, features = ["default", "models", "native", "system-status", "test-support"] }
 "tilo-recurrence" = { path = "../../crates/engines/tilo-recurrence", default-features = false, features = [] }
 "tilo-reference" = { path = "../../crates/core/reference", default-features = false, features = [] }
 "tilo-registry-types" = { path = "../../crates/core/registry-types", default-features = false, features = [] }
@@ -2334,14 +2358,19 @@ doc = false
 "tilo-resource-store" = { path = "../../crates/core/resource-store", default-features = false, features = [] }
 "tilo-rt" = { path = "../../crates/platform/tilo-rt", default-features = false, features = [] }
 "tilo-seal" = { path = "../../crates/core/tilo-seal", default-features = false, features = [] }
+"tilo-secrets" = { path = "../../crates/platform/tilo-secrets", default-features = false, features = ["host-keyring"] }
 "tilo-selector" = { path = "../../crates/core/tilo-selector", default-features = false, features = [] }
+"tilo-settings-model" = { path = "../../crates/sdk/settings-model", default-features = false, features = ["default", "model"] }
+"tilo-settings-store" = { path = "../../crates/desktop/settings", default-features = false, features = ["watch"] }
 "tilo-sheet" = { path = "../../crates/engines/tilo-sheet", default-features = false, features = [] }
 "tilo-shm" = { path = "../../crates/platform/tilo-shm", default-features = false, features = [] }
 "tilo-socket" = { path = "../../crates/platform/tilo-socket", default-features = false, features = ["tokio"] }
 "tilo-sort" = { path = "../../crates/platform/tilo-sort", default-features = false, features = [] }
 "tilo-spellcheck" = { path = "../../crates/ui/spellcheck", default-features = false, features = [] }
 "tilo-surface-compile" = { path = "../../crates/core/tilo-surface-compile", default-features = false, features = [] }
+"tilo-test-env" = { path = "../../tools/test-env", default-features = false, features = [] }
 "tilo-text-layout" = { path = "../../crates/platform/text-layout", default-features = false, features = [] }
+"tilo-tts" = { path = "../../crates/platform/tts", default-features = false, features = [] }
 "tilo-ui-graph" = { path = "../../crates/ui/ui-graph", default-features = false, features = [] }
 "tilo-ui-macros" = { path = "../../crates/ui/ui-macros", default-features = false, features = [] }
 "tilo-vello-encoding-0_9_0" = { package = "tilo-vello-encoding", path = "../../vendor/vello_encoding", default-features = false, features = ["bump_estimate"] }
@@ -2490,6 +2519,7 @@ doc = false
 "yasna-0_5_2" = { package = "yasna", version = "^0.5.2", default-features = false, features = ["default", "std", "time"] }
 "yoke-0_8_3" = { package = "yoke", version = "^0.8.3", default-features = false, features = ["alloc", "default", "derive", "serde", "zerofrom"] }
 "yoke-derive-0_8_2" = { package = "yoke-derive", version = "^0.8.2", default-features = false, features = [] }
+"zbus-5_16_0" = { package = "zbus", path = "../../vendor/zbus", default-features = false, features = ["blocking-api", "p2p", "tokio"] }
 "zbus-lockstep-0_5_2" = { package = "zbus-lockstep", version = "^0.5.2", default-features = false, features = [] }
 "zbus-lockstep-macros-0_5_2" = { package = "zbus-lockstep-macros", version = "^0.5.2", default-features = false, features = [] }
 "zbus_macros-5_16_0" = { package = "zbus_macros", version = "^5.16.0", default-features = false, features = ["blocking-api", "default"] }
@@ -5478,7 +5508,6 @@ doc = false
 "tilo-fs-content" = { path = "../../crates/core/fs-content", default-features = false, features = [] }
 "tilo-fs-protocol" = { path = "../../crates/core/fs-protocol", default-features = false, features = [] }
 "tilo-headless-schema" = { path = "../../crates/platform/headless-schema", default-features = false, features = [] }
-"tilo-highlight" = { path = "../../crates/ui/highlight", default-features = false, features = [] }
 "tilo-highlight-grammars" = { path = "../../crates/ui/highlight-grammars", default-features = false, features = [] }
 "tilo-history" = { path = "../../crates/sdk/tilo-history", default-features = false, features = [] }
 "tilo-identity" = { path = "../../crates/core/tilo-identity", default-features = false, features = [] }
@@ -5548,7 +5577,6 @@ doc = false
 "tilo-ui-app" = { path = "../../crates/ui/ui-app", default-features = false, features = ["content", "model", "webview"] }
 "tilo-ui-assistant" = { path = "../../crates/ui/ui-assistant", default-features = false, features = [] }
 "tilo-ui-base" = { path = "../../crates/ui/ui-base", default-features = false, features = ["model"] }
-"tilo-ui-capture" = { path = "../../crates/ui/ui-capture", default-features = false, features = [] }
 "tilo-ui-charts" = { path = "../../crates/ui/ui-charts", default-features = false, features = [] }
 "tilo-ui-choosers" = { path = "../../crates/ui/ui-choosers", default-features = false, features = [] }
 "tilo-ui-chrome" = { path = "../../crates/ui/ui-chrome", default-features = false, features = ["model"] }

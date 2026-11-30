@@ -14,15 +14,15 @@ use std::sync::{Mutex, OnceLock};
 use tilo_lock::MutexRecover as _;
 use tilo_resource::{Effect, Invoke, Resource};
 use tilo_ui_base::{permissions::MemberId, permissions::Role, permissions::SharedPermissions};
-use ui_core::application::{
+use ui_app::application::{
     ApplicationOwner, Capture, ComponentRunnerInputs, OpenFile, PlaybackHandoff,
     PreparedComponentInputs, ProcessContext,
 };
-use ui_core::headless::Driver;
-use ui_core::launch::LaunchError;
+use ui_app::headless::Driver;
+use ui_app::launch::LaunchError;
 
 pub(super) const AUTHOR: &str = "test-author";
-use ui_core::resource::{
+use ui_app::resource::{
     DocumentCheckout, DocumentId, DocumentPort, MemoryWorkspace, ResourceStore,
 };
 
@@ -125,8 +125,8 @@ impl Kept {
     /// The workspace's hosts answered for the document `id` with `answer`. Only their word that
     /// they hold none of it makes it new; another person's own record stays on its way here,
     /// never started in its place.
-    fn hosts_answered(&self, id: &DocumentId, answer: ui_core::resource::WorkspaceAnswer) {
-        if answer == ui_core::resource::WorkspaceAnswer::HoldsNone {
+    fn hosts_answered(&self, id: &DocumentId, answer: ui_app::resource::WorkspaceAnswer) {
+        if answer == ui_app::resource::WorkspaceAnswer::HoldsNone {
             self.records.hosts_hold_none(id.route());
         }
     }
@@ -185,7 +185,7 @@ impl Kept {
         workspace: &str,
         document: &mut tilo_resource::Doc,
     ) -> Result<DocumentCheckout, LaunchError> {
-        let checkout = ui_core::resource::identity(document)
+        let checkout = ui_app::resource::identity(document)
             .ok_or_else(|| operation("the record carries no identity"))?;
         self.hold(app, workspace, &checkout.id, document)?;
         Ok(checkout)
@@ -197,15 +197,15 @@ impl DocumentPort for Kept {
         &self,
         app: &str,
         workspace: &str,
-        reads: Option<Vec<ui_core::resource::DocumentAsk>>,
-    ) -> Result<Vec<(String, ui_core::resource::DocumentRead)>, String> {
+        reads: Option<Vec<ui_app::resource::DocumentAsk>>,
+    ) -> Result<Vec<(String, ui_app::resource::DocumentRead)>, String> {
         if let Some(port) = &self.workspace {
             return port.read(app, workspace, reads);
         }
         self.records.read(app, workspace, reads)
     }
 
-    fn when_answered(&self, wake: ui_core::resource::ReadyWake) -> bool {
+    fn when_answered(&self, wake: ui_app::resource::ReadyWake) -> bool {
         match &self.workspace {
             Some(port) => port.when_answered(wake),
             None => self.records.when_answered(wake),
@@ -219,7 +219,7 @@ impl DocumentPort for Kept {
         id: &str,
         kind: &str,
         changes: Vec<u8>,
-    ) -> ui_core::resource::Written {
+    ) -> ui_app::resource::Written {
         let mut written = match &self.workspace {
             Some(port) => port.write(app, workspace, id, kind, changes),
             None => self.records.write(app, workspace, id, kind, changes),
@@ -262,13 +262,13 @@ pub(crate) fn in_profile(
 ) -> PreparedComponentInputs {
     prepared
         .context
-        .provide_settings(ui_core::storage::SettingsDocument::Profile(
+        .provide_settings(ui_app::storage::SettingsDocument::Profile(
             root.to_path_buf(),
         ));
     prepared
         .context
-        .provide_files(ui_core::storage::AppFiles::at(
-            ui_core::storage::AppPaths::under(root.join("files"), app_id),
+        .provide_files(ui_app::storage::AppFiles::at(
+            ui_app::storage::AppPaths::under(root.join("files"), app_id),
         ));
     prepared
 }
@@ -378,8 +378,8 @@ impl Profile {
 
     /// The profile's settings, which the app's typed settings use instead of
     /// the person's.
-    fn settings(&self) -> ui_core::storage::SettingsDocument {
-        ui_core::storage::SettingsDocument::Profile(self.root())
+    fn settings(&self) -> ui_app::storage::SettingsDocument {
+        ui_app::storage::SettingsDocument::Profile(self.root())
     }
 
     /// The directory the profile keeps everything in.
@@ -460,7 +460,7 @@ pub struct HeadlessApp<A: ResourceApp, H: Host = Alone> {
     last_effect: Option<tilo_actions::InvocationId>,
     /// What a host replicating the record to a workspace published of it
     /// ([`Self::shared_in_workspace`]); `None` while nobody replicates it.
-    workspace: Option<ui_core::state::DocumentFrontier>,
+    workspace: Option<ui_app::state::DocumentFrontier>,
     /// The verdicts the window keeps, as its stand-in device sent them.
     permissions: SharedPermissions,
     /// What answers the window's questions in place of its device: changing
@@ -538,14 +538,14 @@ fn keeps_persons_records<A: ResourceApp>() -> bool {
 fn persons_own_invocations<A: ResourceApp>(
     served: Rc<std::cell::RefCell<HeadlessApp<A>>>,
     keeping: String,
-) -> ui_core::app::driver::ServedProvider {
+) -> ui_app::app::driver::ServedProvider {
     Box::new(move |invocation| answer_where_kept(&served, &keeping, invocation))
 }
 
 /// What answers a window's reads of the app's own records in the person's workspace.
 fn persons_own_reads<A: ResourceApp>(
     read: Rc<std::cell::RefCell<HeadlessApp<A>>>,
-) -> ui_core::app::driver::ServedReads {
+) -> ui_app::app::driver::ServedReads {
     Box::new(move |request| {
         let id = DocumentId::parse(&request.record)
             .ok_or_else(|| format!("`{}` names no record", request.record))?;
@@ -596,7 +596,7 @@ fn persons_own_reads<A: ResourceApp>(
 fn answer_where_kept<A: ResourceApp>(
     served: &std::cell::RefCell<HeadlessApp<A>>,
     own: &str,
-    invocation: &ui_core::app::driver::ProvidedInvocation<'_>,
+    invocation: &ui_app::app::driver::ProvidedInvocation<'_>,
 ) -> Result<tilo_actions::ActionOutput, tilo_actions::ApiError> {
     // Who called, as the workspace admitted them: a member, or an agent acting for its
     // person, whose change the record keeps as the agent's.
@@ -1112,7 +1112,7 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
             .as_ref()
             .filter(|(capture, _)| !capture.is_driven())
             .map(|_| tilo_ui_base::motion::testing::settled());
-        if let ui_core::storage::SettingsDocument::Profile(root) = profile.settings() {
+        if let ui_app::storage::SettingsDocument::Profile(root) = profile.settings() {
             H::keeps_settings(&root);
         }
         let opened = open_app(
@@ -1181,8 +1181,8 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
 
     /// The app's file areas in this profile, which the running app writes
     /// instead of the person's.
-    pub fn files(&self) -> ui_core::storage::AppFiles {
-        ui_core::storage::AppFiles::at(ui_core::storage::AppPaths::under(
+    pub fn files(&self) -> ui_app::storage::AppFiles {
+        ui_app::storage::AppFiles::at(ui_app::storage::AppPaths::under(
             self.profile.root().join("files"),
             super::app::hooks::<A>().id(),
         ))
@@ -1191,8 +1191,8 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
     /// The app's typed settings in this profile's settings, which
     /// the running app follows: a write here is what another window, the
     /// Settings app or another of the person's devices writing them does.
-    pub fn settings<T: settings_model::SettingsSchema>(&self) -> ui_core::storage::Settings<T> {
-        ui_core::storage::Settings::for_app(super::app::hooks::<A>().id())
+    pub fn settings<T: settings_model::SettingsSchema>(&self) -> ui_app::storage::Settings<T> {
+        ui_app::storage::Settings::for_app(super::app::hooks::<A>().id())
             .in_document(self.profile.settings())
     }
 
@@ -1335,7 +1335,7 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
         if self.checkout().id != other.checkout().id {
             return Err("the windows show different records".into());
         }
-        let mut frontier = ui_core::DocumentFrontier::default();
+        let mut frontier = ui_app::DocumentFrontier::default();
         let (changes, _) = self
             .records
             .replication_delta(&self.checkout().id, &mut frontier)
@@ -1368,7 +1368,7 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
             // opens it at its next frame.
             let whole = self
                 .records
-                .with(id, ui_core::automerge::AutoCommit::save)
+                .with(id, ui_app::automerge::AutoCommit::save)
                 .ok_or_else(|| format!("this window does not hold {id}"))?;
             let kept = other
                 .profile
@@ -1384,7 +1384,7 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
             other.harness().relayout();
             return Ok(true);
         };
-        let mut frontier = ui_core::DocumentFrontier::default();
+        let mut frontier = ui_app::DocumentFrontier::default();
         let (changes, _) = self
             .records
             .replication_delta(id, &mut frontier)
@@ -1395,7 +1395,7 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
     }
 
     /// Take this window's records to come from its workspace's hosts, as a
-    /// page's do ([`ui_core::resource::ResourceStore::ask_workspace_for_missing`]):
+    /// page's do ([`ui_app::resource::ResourceStore::ask_workspace_for_missing`]):
     /// a record not here is asked for, and new only once they answered.
     pub fn asks_the_workspace(&mut self) {
         // The profile's store answers what it does not hold of the app as on its way, as a
@@ -1411,7 +1411,7 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
     }
 
     /// What this window asks its workspace's hosts for
-    /// ([`ui_core::resource::ResourceStore::wanted_resources`]).
+    /// ([`ui_app::resource::ResourceStore::wanted_resources`]).
     #[must_use]
     pub fn wanted_resources(&self) -> Vec<DocumentId> {
         let mut wanted = self.records.wanted_resources();
@@ -1423,11 +1423,11 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
 
     /// The workspace's hosts sent everything they hold of `id`, a record this
     /// window asked for, or none is connected to ask
-    /// ([`ui_core::resource::ResourceStore::note_workspace_answered`]).
+    /// ([`ui_app::resource::ResourceStore::note_workspace_answered`]).
     pub fn workspace_answered(
         &mut self,
         id: DocumentId,
-        answer: ui_core::resource::WorkspaceAnswer,
+        answer: ui_app::resource::WorkspaceAnswer,
     ) {
         if let Some(kept) = self.profile.kept() {
             kept.hosts_answered(&id, answer);
@@ -1498,7 +1498,7 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
         keeper: &'static str,
         write: impl FnOnce(&super::WorkspaceResource<P>) -> Result<(), String>,
     ) -> Result<(), String> {
-        let id = ui_core::resource::workspace::document_id(P::KIND);
+        let id = ui_app::resource::workspace::document_id(P::KIND);
         self.workspace_delivers_record::<P>(keeper, &id, write)
     }
 
@@ -1520,12 +1520,12 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
         // The writer standing for the hosts founds it, which only a document they hold none of
         // is; what it writes is then held, and read as sent.
         if let Some(record) = DocumentId::parse(id) {
-            kept.hosts_answered(&record, ui_core::resource::WorkspaceAnswer::HoldsNone);
+            kept.hosts_answered(&record, ui_app::resource::WorkspaceAnswer::HoldsNone);
         }
         // The same store the window's own reads the profile's records from, written once more:
         // what lands there is what the window's stores read.
-        let theirs = ui_core::resource::workspace::WorkspaceResources::in_workspace(
-            ui_core::resource::ResourceOwners::writing(kept.records()),
+        let theirs = ui_app::resource::workspace::WorkspaceResources::in_workspace(
+            ui_app::resource::ResourceOwners::writing(kept.records()),
             self.profile.workspace().to_owned(),
             MemberId::person(self.author.as_str()),
         );
@@ -2029,7 +2029,10 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
             driver.relayout();
             return within(output);
         }
-        match driver.await_job(invocation, ui_core::time::Duration::from_secs(30)) {
+        match driver.await_job(
+            invocation,
+            tilo_process_services::time::Duration::from_secs(30),
+        ) {
             Some(tilo_actions::InvocationUpdate::Succeeded { output, .. }) => within(output),
             Some(tilo_actions::InvocationUpdate::Failed { error, .. }) => {
                 Err(tilo_actions::ApiError::Failed(error.message))
@@ -2070,7 +2073,7 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
 
     /// What the system's persistent search index keeps of this window now:
     /// the entries the app publishes to it, found after it closes too.
-    pub fn search_index_entries(&mut self) -> Vec<ui_core::search::index_publication::IndexEntry> {
+    pub fn search_index_entries(&mut self) -> Vec<ui_app::search::index_publication::IndexEntry> {
         self.harness()
             .with_widget_mut(|root: &mut ResourceRoot| {
                 super::root::RootSearch::search_index_entries(root)
@@ -2082,12 +2085,12 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
     /// as a host reopening it does, at the moment the test picks: after an
     /// `open` already arrived, say.
     pub fn restore_kept_view(&mut self, version: u32, payload: &[u8]) -> Result<(), String> {
-        let local = ui_core::application_view::ApplicationLocalView {
+        let local = ui_app::application_view::ApplicationLocalView {
             app_id: A::ID.to_owned(),
             version,
             payload: payload.to_vec(),
         };
-        let doc = ui_core::automerge::AutoCommit::new();
+        let doc = ui_app::automerge::AutoCommit::new();
         self.harness()
             .with_widget_mut(|root: &mut ResourceRoot| {
                 super::root::RootApp::restore_application_view(root, &local, &doc)
@@ -2118,7 +2121,7 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
     ) -> Result<bool, String> {
         let refused: Vec<_> = changes
             .iter()
-            .map(|hash| ui_core::automerge::ChangeHash(*hash))
+            .map(|hash| ui_app::automerge::ChangeHash(*hash))
             .collect();
         let withdrawn = self
             .records
@@ -2145,7 +2148,7 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
             .records
             .replication_snapshot(&self.checkout.id)
             .map_err(|error| error.to_string())?;
-        let mut frontier = ui_core::state::DocumentFrontier::default();
+        let mut frontier = ui_app::state::DocumentFrontier::default();
         frontier.advance(heads);
         self.workspace = Some(frontier);
         self.records.workspace_settled(&self.checkout.id);
@@ -2261,7 +2264,7 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
             group: Some(tilo_actions::WorkGroup {
                 id: session.to_owned(),
                 label: None,
-                kind: ui_core::history_source::steps::AGENT_SESSION.to_owned(),
+                kind: ui_app::history_source::steps::AGENT_SESSION.to_owned(),
                 declared_id: None,
                 session: None,
             }),
@@ -2685,7 +2688,7 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
         let catalogue = tilo_history::Catalogue::new("en-US", &Vec::from_iter(source));
         let reader = tilo_history::Reader::new("en-US")
             .with_app(&catalogue)
-            .with_labels(&ui_core::history_source::sentence::ThreadLabels);
+            .with_labels(&ui_app::history_source::sentence::ThreadLabels);
         entries
             .into_iter()
             .map(|entry| reader.sentence(entry))
@@ -2696,7 +2699,7 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
     /// view, read-only, over the document as it was then.
     pub fn past_version(
         &self,
-        heads: &[ui_core::automerge::ChangeHash],
+        heads: &[ui_app::automerge::ChangeHash],
     ) -> Result<super::preview::PastVersion<A::Resource>, String> {
         let past = self
             .records
@@ -2803,7 +2806,7 @@ impl<A: ResourceApp, H: Host> Drop for HeadlessApp<A, H> {
 /// What opening a headless app needs of its type: everything else about
 /// opening it is the same for every app ([`open_app`]).
 struct Opening {
-    definition: &'static ui_core::application::ApplicationDefinition,
+    definition: &'static ui_app::application::ApplicationDefinition,
     id: &'static str,
     options: &'static [&'static str],
     flags: &'static [&'static str],
@@ -3074,25 +3077,25 @@ fn split_command_line(
     words: &[String],
     options: &[&str],
     flags: &[&str],
-) -> (Vec<String>, Vec<ui_core::application::LaunchOption>) {
+) -> (Vec<String>, Vec<ui_app::application::LaunchOption>) {
     let mut arguments = Vec::new();
     let mut named = Vec::new();
     let mut words = words.iter();
     while let Some(word) = words.next() {
         if flags.contains(&word.as_str()) {
-            named.push(ui_core::application::LaunchOption {
+            named.push(ui_app::application::LaunchOption {
                 name: word.clone(),
                 value: None,
             });
         } else if let Some((name, value)) = word.split_once('=')
             && options.contains(&name)
         {
-            named.push(ui_core::application::LaunchOption {
+            named.push(ui_app::application::LaunchOption {
                 name: name.to_owned(),
                 value: Some(value.to_owned()),
             });
         } else if options.contains(&word.as_str()) {
-            named.push(ui_core::application::LaunchOption {
+            named.push(ui_app::application::LaunchOption {
                 name: word.clone(),
                 value: Some(words.next().cloned().unwrap_or_default()),
             });

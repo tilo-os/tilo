@@ -285,7 +285,7 @@ impl DesktopPass {
         let Some(notifications) = self.handle.shared.borrow().notifications.clone() else {
             return;
         };
-        notifications.expire(ui::time::now());
+        notifications.expire(tilo_process_services::time::now());
         let mut open_app = notifications.take_open_app();
         for outcome in notifications.take_outcomes() {
             let NotificationOutcome::Activated {

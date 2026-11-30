@@ -151,7 +151,7 @@ fn create(
         )));
     Ok(AppComponent::new(
         context,
-        Box::new(Page(root)),
+        Box::new(Page(Box::new(root))),
         tilo_actions::ActionRegistry::new(),
     ))
 }

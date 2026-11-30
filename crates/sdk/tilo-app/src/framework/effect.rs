@@ -39,9 +39,9 @@ use ui_app::automerge::transaction::Transactable;
 use tilo_actions::{
     ActionFailure, ActionOutput, ActionSpec, Availability, InvocationId, InvocationUpdate,
 };
+use tilo_process_services::wake::WakeHandle;
 use tilo_resource::{Effect, Id, Outbox, Path, Resource, Settled};
 use tilo_ui_base::host_operation::{ResourceOperation, ResourceOperationStart};
-use ui_app::WakeHandle;
 
 use super::dispatch::Dispatcher;
 use super::live::Live;

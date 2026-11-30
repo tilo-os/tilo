@@ -15,10 +15,10 @@
 use tilo_actions::InvocationUpdate;
 use tilo_actions::remote::session_actions;
 use tilo_actions::remote::{CatalogueQuery, InvokeArgument, RemoteActionTarget, ViewResourceQuery};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_reference::link::share;
 use tilo_resource::share::ShareRequest;
 use tilo_ui_base::Arrival;
-use ui_app::time::{Duration, Instant};
 use ui_app::{CatalogueCall, InvocationCall, RemoteActions};
 
 /// How long a minting waits for the host's locator.
@@ -61,10 +61,10 @@ struct Pending {
     started: Instant,
     /// A person asked through a view: the URL goes to the clipboard their
     /// click claimed.
-    copy: Option<ui_app::clipboard::ReservedCopy>,
+    copy: Option<tilo_process_services::clipboard::ReservedCopy>,
     /// The minted URL, once its copy is under way: the answer waits for the
     /// clipboard's outcome, which settles without blocking the app.
-    copying: Option<(String, ui_app::clipboard::ClipboardCopy)>,
+    copying: Option<(String, tilo_process_services::clipboard::ClipboardCopy)>,
 }
 
 /// The root's minting of links: its own client for the session's action
@@ -78,7 +78,7 @@ pub(crate) struct ShareLinks {
     /// Resources a view asked to copy a link to, in the order asked, each
     /// with the clipboard its click claimed: a browser copies only inside
     /// the click, and the host answers after it.
-    copy_requested: Vec<(String, ui_app::clipboard::ReservedCopy)>,
+    copy_requested: Vec<(String, tilo_process_services::clipboard::ReservedCopy)>,
 }
 
 impl Default for ShareLinks {
@@ -163,7 +163,7 @@ impl ShareLinks {
         let mut pending = Pending {
             invocation,
             call,
-            started: ui_app::time::now(),
+            started: tilo_process_services::time::now(),
             copy,
             copying: None,
         };
@@ -206,7 +206,8 @@ impl ShareLinks {
         }
         if pending.copying.is_none() {
             let result = settled(pending).or_else(|| {
-                (ui_app::time::now().saturating_duration_since(pending.started) >= LOOKUP_TIMEOUT)
+                (tilo_process_services::time::now().saturating_duration_since(pending.started)
+                    >= LOOKUP_TIMEOUT)
                     .then(|| Err("The workspace's host did not answer".to_owned()))
             })?;
             match result {

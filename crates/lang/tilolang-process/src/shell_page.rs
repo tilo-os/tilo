@@ -45,13 +45,13 @@ use serde_json::{Value, json};
 use tilo_actions::remote::{
     APPLICATION_OPEN_ACTION, CatalogueQuery, ReadAnswer, RemoteActionMessage, ResourceReadRequest,
 };
+use tilo_process_services::time::{Duration, Instant};
 use tilo_server_protocol::page::carried::{
     CarriedAnswer, CarriedAsk, CarriedReply, CarriedRequest,
 };
 use tilolang_tilo::instance::Instance;
 use tilolang_tilo::runtime::delegate::{Invocation, Invoked, Invoker};
 use tilolang_tilo::shell::{LayoutOrigin, LayoutReading, LayoutWorkspaceReading};
-use ui_core::time::{Duration, Instant};
 
 /// The shell's package id: the app whose instances are shown this way.
 pub const SHELL_APP: &str = tilolang_tilo::shell::SHELL_APP;
@@ -329,7 +329,7 @@ impl ShellPage {
     /// How long until a read is due again.
     #[must_use]
     pub fn wakes_in(&self) -> Option<std::time::Duration> {
-        let now = ui_core::time::now();
+        let now = tilo_process_services::time::now();
         let soonest = self
             .apps_read
             .wakes_in(now)
@@ -484,7 +484,7 @@ impl ShellPage {
             self.carry_out(instance, invocation);
         }
         self.turn_carried(instance);
-        let now = ui_core::time::now();
+        let now = tilo_process_services::time::now();
         if self.listing.is_none() && self.apps_read.due(now) {
             self.apps_read.ask(now);
             // Only the apps' own opens: the rows a launcher lists, never crowded out by the

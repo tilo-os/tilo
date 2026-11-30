@@ -257,9 +257,10 @@ fn stage_with(
 /// provokes work it knows cannot finish (a file that cannot be decoded)
 /// observes the refusal without waiting the bound out; a live `--shots`
 /// capture reads the same setting.
-const SETTLE: ui_app::time::Duration = ui_app::time::Duration::from_secs(30);
+const SETTLE: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_secs(30);
 
-fn settle_bound() -> ui_app::time::Duration {
+fn settle_bound() -> tilo_process_services::time::Duration {
     std::env::var("TILO_CAPTURE_SETTLE_MS")
         .ok()
         .and_then(|value| {
@@ -269,7 +270,7 @@ fn settle_bound() -> ui_app::time::Duration {
             )
         })
         .filter(|millis| *millis > 0)
-        .map_or(SETTLE, ui_app::time::Duration::from_millis)
+        .map_or(SETTLE, tilo_process_services::time::Duration::from_millis)
 }
 
 /// How long each of `frames` frames of `A`'s capture of `scenario` takes to
@@ -279,7 +280,7 @@ fn settle_bound() -> ui_app::time::Duration {
 pub fn time_frames<A: ResourceApp>(
     scenario: Option<&str>,
     frames: usize,
-) -> Result<Vec<ui_app::time::Duration>, String> {
+) -> Result<Vec<tilo_process_services::time::Duration>, String> {
     #[cfg(tilo_native_runner)]
     {
         let mut app = super::headless::HeadlessApp::<A>::capture(scenario)
@@ -288,7 +289,7 @@ pub fn time_frames<A: ResourceApp>(
         driver.relayout();
         Ok((0..frames)
             .map(|_| {
-                let start = ui_app::time::now();
+                let start = tilo_process_services::time::now();
                 driver.relayout();
                 start.elapsed()
             })

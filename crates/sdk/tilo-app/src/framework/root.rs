@@ -19,17 +19,17 @@ use tilo_ui_base::presence::PresenceKey;
 use tilo_ui_base::{LocalState, Theme};
 use tilo_ui_base::{widget::Element, widget::Widget};
 use tilo_ui_base::{widget::capability::capability, widget::capability::capability_mut};
-use ui_core::application_view::{
+use ui_app::application_view::{
     ApplicationFocusRestore, ApplicationLocalView, ApplicationViewState,
 };
-use ui_core::automerge::AutoCommit;
-use ui_core::resource::ResourceSaveStatus;
-use ui_core::search::SearchProvider;
-use ui_core::shown_actions::ShownAction;
-use ui_core::vello::Scene;
-use ui_core::vello::kurbo::Affine;
-use ui_core::view::ThawError;
-use ui_core::{widget::AppKind, widget::AppWidget, widget::IconDescriptor};
+use ui_app::automerge::AutoCommit;
+use ui_app::resource::ResourceSaveStatus;
+use ui_app::search::SearchProvider;
+use ui_app::shown_actions::ShownAction;
+use ui_app::vello::Scene;
+use ui_app::vello::kurbo::Affine;
+use ui_app::view::ThawError;
+use ui_app::{widget::AppKind, widget::AppWidget, widget::IconDescriptor};
 
 use super::dispatch::DispatchCore;
 use super::rows::{find, join, outside_document};
@@ -109,13 +109,13 @@ pub(crate) struct ResourceRoot {
     /// ([`super::settings::ViewStorage::resources_key`]).
     shown_asked: (
         Option<Vec<(String, u64)>>,
-        Vec<ui_core::shown_actions::ShownAction>,
+        Vec<ui_app::shown_actions::ShownAction>,
     ),
     /// This window's client for what its device says of the actions it shows, and the read it
     /// keeps following.
-    shown_remote: ui_core::remote_actions::RemoteActions,
-    shown: Option<ui_core::remote_actions::ShownCall>,
-    /// The decisions shown so far, as the [`ui_core::remote_actions::ShownActionsCall`] revision
+    shown_remote: ui_app::remote_actions::RemoteActions,
+    shown: Option<ui_app::remote_actions::ShownCall>,
+    /// The decisions shown so far, as the [`ui_app::remote_actions::ShownActionsCall`] revision
     /// they were read at.
     shown_decisions: Option<u64>,
     write: Option<ShownAction>,
@@ -183,8 +183,8 @@ pub(crate) struct ResourceRoot {
     /// ([`WindowRole::Sheet`]), or the on-screen keyboard over the app it
     /// types into ([`WindowRole::InputSurface`]).
     ///
-    /// [`WindowRole::Sheet`]: ui_core::application::WindowRole::Sheet
-    /// [`WindowRole::InputSurface`]: ui_core::application::WindowRole::InputSurface
+    /// [`WindowRole::Sheet`]: ui_app::application::WindowRole::Sheet
+    /// [`WindowRole::InputSurface`]: ui_app::application::WindowRole::InputSurface
     ground: bool,
     /// Platform presentation actions; the browser implementation has no state.
     native_presentation: crate::runner::Presentation,
@@ -222,54 +222,54 @@ impl ResourceRoot {
         *self.binding_head.borrow_mut() = Some(head);
         // The save status says itself in the window's bar: the record's where this window's
         // record is what the person edits, and the app's saves always.
-        self.save.sync(ui_core::time::now());
+        self.save.sync(tilo_process_services::time::now());
         self.sync_reactions();
     }
 }
 
-impl ui_core::component_lifecycle::WindowActivation for ResourceRoot {
+impl ui_app::component_lifecycle::WindowActivation for ResourceRoot {
     /// Asked through the root's own API, or by the app's view: a view whose app runs
     /// elsewhere (a tilolang host's instance) hears the request there.
     fn take_window_activation_intent(&self) -> bool {
         let own = self.native_presentation.take_window_activation_intent();
         let view = app_view_in(self.content.as_ref())
-            .is_some_and(ui_core::component_lifecycle::take_window_activation_intent);
+            .is_some_and(ui_app::component_lifecycle::take_window_activation_intent);
         own || view
     }
 }
 
-impl ui_core::component_lifecycle::HearsElsewhere for ResourceRoot {
+impl ui_app::component_lifecycle::HearsElsewhere for ResourceRoot {
     /// Heard by the app's view: a view whose app runs elsewhere (a tilolang host's instance)
     /// hears the people at it on that app's connection.
-    fn take_heard(&mut self) -> Vec<ui_core::component_lifecycle::Heard> {
+    fn take_heard(&mut self) -> Vec<ui_app::component_lifecycle::Heard> {
         with_app_view_mut(&mut self.content, |view| {
-            ui_core::component_lifecycle::take_heard(view)
+            ui_app::component_lifecycle::take_heard(view)
         })
     }
 
     /// Said by the app's view: a view whose app runs elsewhere says its person's words on that
     /// app's connection.
-    fn say(&mut self, said: &ui_core::component_lifecycle::Said) -> bool {
+    fn say(&mut self, said: &ui_app::component_lifecycle::Said) -> bool {
         with_app_view_mut(&mut self.content, |view| {
-            ui_core::component_lifecycle::say_elsewhere(view, said)
+            ui_app::component_lifecycle::say_elsewhere(view, said)
         })
     }
 }
 
-impl ui_core::component_lifecycle::WindowTitle for ResourceRoot {
+impl ui_app::component_lifecycle::WindowTitle for ResourceRoot {
     /// The app's own view names what its window shows: the page, the record, the place it is at.
     /// A view that names nothing lets the window go by its app's name.
     fn window_title(&self) -> Option<&str> {
         let view = app_view_in(self.content.as_ref())?;
-        ui_core::component_lifecycle::window_title(view)
+        ui_app::component_lifecycle::window_title(view)
     }
 }
 
-impl ui_core::widget::WindowHistory for ResourceRoot {
+impl ui_app::widget::WindowHistory for ResourceRoot {
     fn set_window_presents_history(&mut self, tab_presents: bool) {
         with_app_view_mut(&mut self.content, |view| {
             if let Some(history) = tilo_ui_base::widget::capability::capability_mut::<
-                dyn ui_core::widget::WindowHistory,
+                dyn ui_app::widget::WindowHistory,
             >(view)
             {
                 history.set_window_presents_history(tab_presents);
@@ -279,18 +279,18 @@ impl ui_core::widget::WindowHistory for ResourceRoot {
 
     /// The app's own view offers the window's History: a view whose app runs elsewhere (a
     /// tilolang host's instance) shows the system's history of what the window shows.
-    fn window_history_control(&self) -> Option<ui_core::history_api::HistoryControl> {
+    fn window_history_control(&self) -> Option<ui_app::history_api::HistoryControl> {
         let view = app_view_in(self.content.as_ref())?;
-        tilo_ui_base::widget::capability::capability::<dyn ui_core::widget::WindowHistory>(view)?
+        tilo_ui_base::widget::capability::capability::<dyn ui_app::widget::WindowHistory>(view)?
             .window_history_control()
     }
 
     fn invoke_window_history_control(
         &mut self,
-        control: ui_core::history_api::HistoryControl,
+        control: ui_app::history_api::HistoryControl,
     ) -> Result<(), String> {
         with_app_view_mut(&mut self.content, |view| {
-            tilo_ui_base::widget::capability::capability_mut::<dyn ui_core::widget::WindowHistory>(
+            tilo_ui_base::widget::capability::capability_mut::<dyn ui_app::widget::WindowHistory>(
                 view,
             )
             .ok_or("History is unavailable")?
@@ -399,7 +399,7 @@ pub fn reserved_action_ids() -> Vec<String> {
 
 /// The window's arrival: the app's view, shown once the workspace's holdings
 /// arrived ([`super::app`]'s `build_root`).
-type WorkspaceArrival = ui_core::widget::ArrivingView;
+type WorkspaceArrival = ui_app::widget::ArrivingView;
 
 /// The app's view in `content`, once it shows: `content` itself, or the
 /// view in the window's arrival once that arrived. The arrival
@@ -510,7 +510,7 @@ impl ResourceRoot {
         self.native_presentation.track_theme(theme);
         if self.ground {
             scene.fill(
-                ui_core::vello::peniko::Fill::NonZero,
+                ui_app::vello::peniko::Fill::NonZero,
                 transform,
                 theme.tokens.colors.surfaces.content,
                 None,
@@ -604,7 +604,7 @@ impl ResourceRoot {
             native_presentation,
             share,
         } = parts;
-        let shown_remote = ui_core::remote_of_the_window(dispatch.app_id());
+        let shown_remote = ui_app::remote_of_the_window(dispatch.app_id());
         Self {
             title,
             icon,
@@ -712,7 +712,8 @@ impl ResourceRoot {
     /// Settle the window's save status for a capture
     /// ([`SaveIndicator::settle_for_capture`](super::saves::SaveIndicator::settle_for_capture)).
     pub(crate) fn settle_saves_for_capture(&mut self) {
-        self.save.settle_for_capture(ui_core::time::now());
+        self.save
+            .settle_for_capture(tilo_process_services::time::now());
     }
 
     /// Follow `permissions`: the resource is editable while they grant
@@ -772,7 +773,7 @@ impl ResourceRoot {
             let read_only = refused && !self.may_change_shown_item(permissions);
             self.dispatch.set_read_only(read_only);
             // Its person sees, in the window's bar, that they may only look.
-            ui_core::window_toolbar::show_view_only(read_only);
+            ui_app::window_toolbar::show_view_only(read_only);
         }
         self.dispatch.refresh_permission_states();
     }
@@ -1289,7 +1290,7 @@ impl SearchCache {
     ///
     /// A page never indexes in the frame that asks for it, however few the
     /// entries. Its one thread runs the toolkit's
-    /// [`background`](ui_core::background) queue between frames, so a build
+    /// [`background`](tilo_process_services::background) queue between frames, so a build
     /// in the frame holds the palette's first paint until it finishes, and
     /// indexing a window's content into tantivy there is what the page
     /// shell measured as the 14–57 s between typing and the first row, per
@@ -1316,9 +1317,9 @@ impl SearchCache {
         if indexes_off_frame(&entries) {
             // The index landing wakes the window that asked: it is an
             // answer its next sync takes up, never one a frame polls for.
-            let (send, arriving) = ui_core::wake::waking_channel();
+            let (send, arriving) = tilo_process_services::wake::waking_channel();
             let building = entries.clone();
-            let spawned = ui_core::background::Background::current().spawn(
+            let spawned = tilo_process_services::background::Background::current().spawn(
                 "resource-search-index",
                 move || {
                     let indexed = match before {
@@ -1388,7 +1389,7 @@ impl SearchCache {
 // Everything else — layout, input, traversal, operation admission — is the
 // view's own, forwarded by the decorator.
 impl RootModel for ResourceRoot {
-    tilo_ui_base::provides!(dyn ui_core::undo::CommittedActions, dyn ui_core::history_mode::capability::DocumentHistory, dyn tilo_ui_base::widget::document_effects::DocumentEffects, dyn ui_core::widget::Collaborative, dyn ui_core::history_mode::capability::PresentsHistoryEntries, #[cfg(not(target_family = "wasm"))] dyn ui_core::component_lifecycle::WindowActivation, #[cfg(not(target_family = "wasm"))] dyn ui_core::component_lifecycle::WindowTitle, dyn ui_core::component_lifecycle::HearsElsewhere, dyn ui_core::widget::WindowHistory, dyn tilo_ui_base::widget::presence_topology::Presences; inner = content);
+    tilo_ui_base::provides!(dyn ui_app::undo::CommittedActions, dyn ui_app::history_mode::capability::DocumentHistory, dyn tilo_ui_base::widget::document_effects::DocumentEffects, dyn ui_app::widget::Collaborative, dyn ui_app::history_mode::capability::PresentsHistoryEntries, #[cfg(not(target_family = "wasm"))] dyn ui_app::component_lifecycle::WindowActivation, #[cfg(not(target_family = "wasm"))] dyn ui_app::component_lifecycle::WindowTitle, dyn ui_app::component_lifecycle::HearsElsewhere, dyn ui_app::widget::WindowHistory, dyn tilo_ui_base::widget::presence_topology::Presences; inner = content);
 
     fn view(&self) -> &(dyn Widget + 'static) {
         match &self.unreadable {
@@ -1415,7 +1416,7 @@ impl RootModel for ResourceRoot {
 
     // Input is forwarded unchanged; model, storage and policy wakes remain
     // owned by the runner and still request their normal synchronization.
-    fn view_only_scroll(&self, event: &ui_core::winit::event::WindowEvent) -> bool {
+    fn view_only_scroll(&self, event: &ui_app::winit::event::WindowEvent) -> bool {
         self.content.view_only_scroll(event)
     }
 
@@ -1430,9 +1431,9 @@ impl RootModel for ResourceRoot {
         }
     }
 
-    fn resource_owners(&self) -> Vec<ui_core::history_mode::HistoryOwner> {
+    fn resource_owners(&self) -> Vec<ui_app::history_mode::HistoryOwner> {
         let mut owners = self.storage.person_owners();
-        owners.extend(ui_core::bound_dispatch::resource_owners(
+        owners.extend(ui_app::bound_dispatch::resource_owners(
             self.content.as_ref(),
         ));
         owners
@@ -1446,7 +1447,7 @@ impl RootModel for ResourceRoot {
     fn settle(
         &mut self,
         edits: &mut tilo_ui_base::widget::Edits<'_>,
-        path: &ui_core::automerge::ObjId,
+        path: &ui_app::automerge::ObjId,
     ) {
         self.typed.apply_settlements(edits);
         self.content.settle(edits, path);
@@ -1469,10 +1470,10 @@ impl RootModel for ResourceRoot {
     fn needs_redraw(&self) -> bool {
         self.native_presentation.needs_redraw()
             || self.content.needs_redraw()
-            || self.save.needs_redraw(ui_core::time::now())
+            || self.save.needs_redraw(tilo_process_services::time::now())
     }
 
-    fn gives_up_at(&self) -> Option<ui_core::time::Instant> {
+    fn gives_up_at(&self) -> Option<tilo_process_services::time::Instant> {
         self.storage.gives_up_at()
     }
 
@@ -1557,7 +1558,7 @@ impl RootModel for ResourceRoot {
         invocation: tilo_actions::InvocationId,
         cancellation_requested: bool,
         doc: &AutoCommit,
-        path: &ui_core::automerge::ObjId,
+        path: &ui_app::automerge::ObjId,
     ) -> Option<tilo_actions::InvocationUpdate> {
         if let Some((update, copied)) = self.share.poll(invocation, cancellation_requested) {
             if copied && let tilo_actions::InvocationUpdate::Succeeded { output, .. } = &update {
@@ -1589,7 +1590,7 @@ impl RootModel for ResourceRoot {
         &mut self,
         op: &tilo_ui_base::host_operation::ResourceOperation<'_>,
         doc: &mut tilo_ui_base::widget::Edits<'_>,
-        path: &ui_core::automerge::ObjId,
+        path: &ui_app::automerge::ObjId,
     ) -> Result<Option<tilo_ui_base::host_operation::ResourceOperationStart>, String> {
         self.start_operation_refused(op, doc, path)
             .map_err(tilo_resource::Refusal::into_reason)
@@ -1602,7 +1603,7 @@ impl RootModel for ResourceRoot {
         &mut self,
         op: &ResourceOperation<'_>,
         doc: &mut tilo_ui_base::widget::Edits<'_>,
-        path: &ui_core::automerge::ObjId,
+        path: &ui_app::automerge::ObjId,
     ) -> Result<Option<ResourceOperationStart>, tilo_resource::Refusal> {
         if let Some(started) = self.start_shown(op, doc, path)? {
             return Ok(Some(started));
@@ -1670,7 +1671,7 @@ impl ResourceRoot {
         &mut self,
         op: &ResourceOperation<'_>,
         doc: &tilo_ui_base::widget::Edits<'_>,
-        path: &ui_core::automerge::ObjId,
+        path: &ui_app::automerge::ObjId,
     ) -> Result<Option<ResourceOperationStart>, tilo_resource::Refusal> {
         let request = op.request();
         if matches!(
@@ -1978,23 +1979,23 @@ impl ResourceRoot {
 // The root's own clients for the action API (minting links, opening
 // references) share the app's collaboration connection with whatever the
 // view keeps there.
-impl ui_core::widget::Collaborative for ResourceRoot {
+impl ui_app::widget::Collaborative for ResourceRoot {
     fn take_collab_requests(&mut self) -> Vec<::collaboration::CollabRequest> {
         let mut requests =
-            ui_core::widget::Collaborative::take_collab_requests(self.share.remote_mut());
+            ui_app::widget::Collaborative::take_collab_requests(self.share.remote_mut());
         self.shown_to_ask();
         self.apply_shown_decisions();
         self.shown_remote.poll();
-        requests.extend(ui_core::widget::Collaborative::take_collab_requests(
+        requests.extend(ui_app::widget::Collaborative::take_collab_requests(
             &mut self.shown_remote,
         ));
         if let Some(mut api) = self.dispatch.opener.api() {
-            requests.extend(ui_core::widget::Collaborative::take_collab_requests(
+            requests.extend(ui_app::widget::Collaborative::take_collab_requests(
                 &mut api,
             ));
         }
         with_app_view_mut(&mut self.content, |view| {
-            if let Some(content) = capability_mut::<dyn ui_core::widget::Collaborative>(view) {
+            if let Some(content) = capability_mut::<dyn ui_app::widget::Collaborative>(view) {
                 requests.extend(content.take_collab_requests());
             }
         });
@@ -2002,13 +2003,13 @@ impl ui_core::widget::Collaborative for ResourceRoot {
     }
 
     fn handle_collab_event(&mut self, event: &::collaboration::CollabEvent) {
-        ui_core::widget::Collaborative::handle_collab_event(&mut self.shown_remote, event);
-        ui_core::widget::Collaborative::handle_collab_event(self.share.remote_mut(), event);
+        ui_app::widget::Collaborative::handle_collab_event(&mut self.shown_remote, event);
+        ui_app::widget::Collaborative::handle_collab_event(self.share.remote_mut(), event);
         if let Some(mut api) = self.dispatch.opener.api() {
-            ui_core::widget::Collaborative::handle_collab_event(&mut api, event);
+            ui_app::widget::Collaborative::handle_collab_event(&mut api, event);
         }
         with_app_view_mut(&mut self.content, |view| {
-            if let Some(content) = capability_mut::<dyn ui_core::widget::Collaborative>(view) {
+            if let Some(content) = capability_mut::<dyn ui_app::widget::Collaborative>(view) {
                 content.handle_collab_event(event);
             }
         });
@@ -2082,7 +2083,7 @@ fn shown_actions_of(
         resource
             .actions
             .iter()
-            .map(|action| ui_core::shown_actions::ShownAction::published(app, resource, action)),
+            .map(|action| ui_app::shown_actions::ShownAction::published(app, resource, action)),
     );
     for child in &resource.children {
         shown_actions_of(app, child, actions);
@@ -2120,10 +2121,10 @@ impl RootSearch for ResourceRoot {
     /// per keystroke for a search nobody runs is what it must not cost.
     fn search_provider_descriptors(
         &self,
-    ) -> Vec<ui_core::search::capability::SearchProviderDescriptor> {
+    ) -> Vec<ui_app::search::capability::SearchProviderDescriptor> {
         let (state, _) = self.search_state();
         let generation = self.search.borrow_mut().generation_for(state);
-        vec![ui_core::search::capability::SearchProviderDescriptor::new(
+        vec![ui_app::search::capability::SearchProviderDescriptor::new(
             self.resource.label,
             Some(generation),
             // `ResourceSearch` keeps the provider default.
@@ -2134,10 +2135,10 @@ impl RootSearch for ResourceRoot {
     /// The resource's entries and what its surfaces show, as of the same
     /// generation the action directory names, with whether the surfaces'
     /// secrets are unlocked.
-    fn search_index_state(&self) -> Option<ui_core::search::index_publication::IndexState> {
+    fn search_index_state(&self) -> Option<ui_app::search::index_publication::IndexState> {
         let (state, _) = self.search_state();
         let generation = self.search.borrow_mut().generation_for(state);
-        Some(ui_core::search::index_publication::IndexState {
+        Some(ui_app::search::index_publication::IndexState {
             generation,
             secrets_unlocked: self.secrets_unlocked(),
         })
@@ -2149,7 +2150,7 @@ impl RootSearch for ResourceRoot {
     /// entries out of the index
     /// ([`Publishes::search_entries_while_running`](super::Publishes::search_entries_while_running))
     /// contributes none.
-    fn search_index_entries(&self) -> Vec<ui_core::search::index_publication::IndexEntry> {
+    fn search_index_entries(&self) -> Vec<ui_app::search::index_publication::IndexEntry> {
         let mut entries = self.typed.search(&*self.typed.state());
         entries.extend(self.storage.chains_search());
         self.surfaces(&mut |surface| {
@@ -2162,7 +2163,7 @@ impl RootSearch for ResourceRoot {
         // than addressing the resource's. One a part keeps beside it opens through the resource's,
         // told the item as its anchor.
         let is_item = self.resource.opens_as_item;
-        ui_core::search::index_publication::merged_by_key(
+        ui_app::search::index_publication::merged_by_key(
             entries
                 .iter()
                 .filter_map(|entry| index_entry(entry, opens, &is_item)),
@@ -2179,7 +2180,7 @@ impl RootSearch for ResourceRoot {
     ) {
         if self.stages.open(action_id).is_err() {
             with_app_view_mut(&mut self.content, |view| {
-                ui_core::search::capability::activate_search_result(view, action_id, doc, path);
+                ui_app::search::capability::activate_search_result(view, action_id, doc, path);
             });
         }
     }
@@ -2193,7 +2194,7 @@ impl RootPublishes for ResourceRoot {
         &self,
         member: Option<&tilo_actions::PresenceId>,
         doc: &AutoCommit,
-    ) -> Option<Vec<ui_core::published::SharedResource>> {
+    ) -> Option<Vec<ui_app::published::SharedResource>> {
         self.shared_resources(member, doc)
     }
     fn resources_for(
@@ -2206,13 +2207,13 @@ impl RootPublishes for ResourceRoot {
         let _profile = tilo_resource::profiling::Phase::start("framework.resources_for");
         let _viewer = member
             .cloned()
-            .map(ui_core::invocation_scope::ViewerScope::enter);
+            .map(ui_app::invocation_scope::ViewerScope::enter);
         let mut resource = self.current_publication(doc);
         // The content may add live external entities beside the resource,
         // never a document action: those are the resource's own. One naming
         // the resource joins it rather than publishing it twice.
         let mut extras = Vec::new();
-        for extra in ui_core::widget::resources::resources_for(self.app_view(), member, doc) {
+        for extra in ui_app::widget::resources::resources_for(self.app_view(), member, doc) {
             let extra = outside_document(extra);
             if extra.id == resource.id {
                 join(&mut resource, extra);
@@ -2288,7 +2289,7 @@ impl RootPublishes for ResourceRoot {
     ) -> Option<ResourceSpec> {
         let _viewer = member
             .cloned()
-            .map(ui_core::invocation_scope::ViewerScope::enter);
+            .map(ui_app::invocation_scope::ViewerScope::enter);
         // An item a chain keeps is built alone by the part keeping it, as
         // the chain carries it, whether or not the chain's published page
         // does: one past that page is addressed as one on it is, and either
@@ -2366,7 +2367,7 @@ impl RootPublishes for ResourceRoot {
         // Last, what the content resolves by id beyond what it publishes (a
         // place, a record past the published page), without a document
         // action: those are the resource's own.
-        ui_core::widget::resources::resource_for(self.app_view(), None, doc, id)
+        ui_app::widget::resources::resource_for(self.app_view(), None, doc, id)
             .map(super::rows::resolved_outside_document)
     }
     fn published_action(
@@ -2395,7 +2396,7 @@ impl RootPublishes for ResourceRoot {
         &self,
         doc: &AutoCommit,
         address: &tilo_actions::ActionAddress,
-        changes: &[ui_core::automerge::Patch],
+        changes: &[ui_app::automerge::Patch],
     ) -> Option<serde_json::Value> {
         // The record's own actions, and its verbs bound on its items.
         if address.resource == self.dispatch.resource_id()
@@ -2413,7 +2414,7 @@ impl RootPublishes for ResourceRoot {
                 .typed
                 .answer(doc, &address.action, changes)
                 .or_else(|| {
-                    ui_core::widget::resources::document_action_result(
+                    ui_app::widget::resources::document_action_result(
                         self.app_view(),
                         doc,
                         address,
@@ -2430,7 +2431,7 @@ impl RootPublishes for ResourceRoot {
                 None => Some(serde_json::json!({ "minted": minted })),
             };
         }
-        ui_core::widget::resources::document_action_result(self.app_view(), doc, address, changes)
+        ui_app::widget::resources::document_action_result(self.app_view(), doc, address, changes)
     }
 }
 
@@ -2440,15 +2441,15 @@ impl RootPublishes for ResourceRoot {
 // How History shows this app's changes is the view's to say; what a change acted on opens as
 // any item of the app opens, so a row's link to the thing it changed works in every app whose
 // views open items, not only in an app that presents its changes itself.
-impl ui_core::history_mode::capability::PresentsHistoryEntries for ResourceRoot {
+impl ui_app::history_mode::capability::PresentsHistoryEntries for ResourceRoot {
     fn history_entry_presenter(
         &self,
-    ) -> Option<std::rc::Rc<dyn ui_core::widget::HistoryEntryPresenter>> {
-        ui_core::history_mode::capability::history_entry_presenter(self.content.as_ref())
+    ) -> Option<std::rc::Rc<dyn ui_app::widget::HistoryEntryPresenter>> {
+        ui_app::history_mode::capability::history_entry_presenter(self.content.as_ref())
     }
 
-    fn open_history_entry(&mut self, entry: &ui_core::widget::HistoryEntry) -> bool {
-        if ui_core::history_mode::capability::open_history_entry(self.content.as_mut(), entry) {
+    fn open_history_entry(&mut self, entry: &ui_app::widget::HistoryEntry) -> bool {
+        if ui_app::history_mode::capability::open_history_entry(self.content.as_mut(), entry) {
             return true;
         }
         entry
@@ -2458,42 +2459,42 @@ impl ui_core::history_mode::capability::PresentsHistoryEntries for ResourceRoot 
     }
 }
 
-impl ui_core::history_mode::capability::DocumentHistory for ResourceRoot {
+impl ui_app::history_mode::capability::DocumentHistory for ResourceRoot {
     fn history_registration(
         &self,
     ) -> Result<
-        Option<ui_core::history_mode::HistoryRegistration>,
-        ui_core::history_mode::HistoryRegistrationError,
+        Option<ui_app::history_mode::HistoryRegistration>,
+        ui_app::history_mode::HistoryRegistrationError,
     > {
         match &self.run.folder_history {
             // The folder History lists is the window's own: the root observes the source its
             // runner registered.
             Some((source, definition)) => {
                 let scopes = definition.scopes.iter().map(|scope| {
-                    ui_core::history_mode::HistorySourceRegistration::FolderFiles {
+                    ui_app::history_mode::HistorySourceRegistration::FolderFiles {
                         scope: scope.key,
                         source: source.clone(),
                         window: None,
                     }
                 });
-                ui_core::history_mode::HistoryRegistration::new(definition, scopes.collect())
+                ui_app::history_mode::HistoryRegistration::new(definition, scopes.collect())
                     .map(Some)
             }
-            None => ui_core::history_mode::capability::history_registration(self.app_view()),
+            None => ui_app::history_mode::capability::history_registration(self.app_view()),
         }
     }
 
     fn history_restore_readiness(&self, scope: &str) -> Result<(), String> {
         tilo_ui_base::widget::capability::capability::<
-            dyn ui_core::history_mode::capability::DocumentHistory,
+            dyn ui_app::history_mode::capability::DocumentHistory,
         >(self.app_view())
         .map_or(Ok(()), |content| content.history_restore_readiness(scope))
     }
 
     fn document_history_definition(
         &self,
-    ) -> Option<&'static ui_core::history_mode::HistoryDefinition> {
-        ui_core::history_mode::capability::document_history_definition(self.app_view())
+    ) -> Option<&'static ui_app::history_mode::HistoryDefinition> {
+        ui_app::history_mode::capability::document_history_definition(self.app_view())
     }
 
     fn physical_text_policy(
@@ -2507,18 +2508,18 @@ impl ui_core::history_mode::capability::DocumentHistory for ResourceRoot {
     fn document_action_applied(
         &mut self,
         action: &tilo_actions::EncodedAction,
-        before: &[ui_core::automerge::ChangeHash],
-        doc: &ui_core::automerge::AutoCommit,
-        path: &ui_core::automerge::ObjId,
+        before: &[ui_app::automerge::ChangeHash],
+        doc: &ui_app::automerge::AutoCommit,
+        path: &ui_app::automerge::ObjId,
     ) {
         // An action a member took (an agent's verb) leaves them where
         // the resource says it lands, once the state follows it.
-        if let Some(member) = ui_core::invocation_scope::current_presence() {
+        if let Some(member) = ui_app::invocation_scope::current_presence() {
             self.typed.note_applied(&member, action);
         }
         with_app_view_mut(&mut self.content, |view| {
             if let Some(content) = tilo_ui_base::widget::capability::capability_mut::<
-                dyn ui_core::history_mode::capability::DocumentHistory,
+                dyn ui_app::history_mode::capability::DocumentHistory,
             >(view)
             {
                 content.document_action_applied(action, before, doc, path);
@@ -2550,7 +2551,7 @@ impl tilo_ui_base::widget::presence_topology::Presences for ResourceRoot {
 
     fn presences(
         &self,
-        doc: &ui_core::automerge::AutoCommit,
+        doc: &ui_app::automerge::AutoCommit,
     ) -> Vec<tilo_ui_base::widget::ViewPresence> {
         let mut shown =
             tilo_ui_base::widget::presence_topology::presences(self.content.as_ref(), doc);
@@ -2570,8 +2571,8 @@ impl tilo_ui_base::widget::presence_topology::Presences for ResourceRoot {
     }
 }
 
-impl ui_core::undo::CommittedActions for ResourceRoot {
-    fn take_committed_action(&mut self) -> Option<Vec<ui_core::automerge::ChangeHash>> {
+impl ui_app::undo::CommittedActions for ResourceRoot {
+    fn take_committed_action(&mut self) -> Option<Vec<ui_app::automerge::ChangeHash>> {
         self.dispatch.take_committed()
     }
     fn keeps_undo_step_open(&self) -> bool {
@@ -2594,12 +2595,12 @@ impl RootApp for ResourceRoot {
 
     fn device_shell_operation(
         &mut self,
-        operation: &ui_core::floating_surface::DeviceShellOperation,
+        operation: &ui_app::floating_surface::DeviceShellOperation,
     ) -> Result<serde_json::Value, String> {
         fn perform(
             widget: &mut dyn Widget,
             resource: std::any::TypeId,
-            operation: &ui_core::floating_surface::DeviceShellOperation,
+            operation: &ui_app::floating_surface::DeviceShellOperation,
         ) -> Option<Result<serde_json::Value, String>> {
             if let Some(surface) = surface_mut(widget, resource)
                 && surface.supports_device_shell()
@@ -2630,18 +2631,18 @@ impl RootApp for ResourceRoot {
         request(self.content.as_mut(), self.resource.id)
     }
 
-    fn take_process_intent(&mut self) -> Option<ui_core::widget::AppProcessIntent> {
+    fn take_process_intent(&mut self) -> Option<ui_app::widget::AppProcessIntent> {
         fn take(
             widget: &mut dyn Widget,
             resource: std::any::TypeId,
-        ) -> Option<ui_core::widget::AppProcessIntent> {
+        ) -> Option<ui_app::widget::AppProcessIntent> {
             if let Some(surface) = surface_mut(widget, resource)
                 && let Some(intent) = surface.take_process_intent()
             {
                 return Some(intent);
             }
             // A view whose app runs elsewhere asks through its own API.
-            if let Some(intent) = ui_core::component_lifecycle::take_process_intent(widget) {
+            if let Some(intent) = ui_app::component_lifecycle::take_process_intent(widget) {
                 return Some(intent);
             }
             widget
@@ -2661,7 +2662,9 @@ impl RootApp for ResourceRoot {
         // lands within the surface's stall window shows nothing, and asks no
         // frame of its own. A window whose bar says another app's saves
         // ([`ResourceApp::PRESENTS_RECORD_SAVE`]) leaves it out of what it says.
-        let shown = self.save.record(&status, ui_core::time::now());
+        let shown = self
+            .save
+            .record(&status, tilo_process_services::time::now());
         self.saved.set_if_changed(status);
         shown
     }
@@ -2669,7 +2672,7 @@ impl RootApp for ResourceRoot {
     // The workspace refused what this record sent, and the record withdrew it:
     // the view shows the stored state again, and the action reads as
     // refused, as one this device refused does.
-    fn record_refused(&mut self, refusal: &ui_core::resource::ResourceRefusal) {
+    fn record_refused(&mut self, refusal: &ui_app::resource::ResourceRefusal) {
         self.dispatch.refuse_by_workspace(refusal);
         self.typed.represent();
     }
@@ -2725,8 +2728,8 @@ mod search_tests;
 /// read as the resource: what happened and what to do, in the person's
 /// words, with the reason the record was refused (a path and a missing
 /// value) behind the state's "Details".
-fn unreadable_state(reason: &str) -> ui_core::widget::EmptyState {
-    ui_core::widget::EmptyState::new(tilo_ui_base::i18n::widget_text("framework-unreadable"))
+fn unreadable_state(reason: &str) -> ui_app::widget::EmptyState {
+    ui_app::widget::EmptyState::new(tilo_ui_base::i18n::widget_text("framework-unreadable"))
         .with_icon(tilo_ui_base::icons::Icon::CircleAlert)
         .with_message(tilo_ui_base::i18n::widget_text("framework-unreadable-hint"))
         .with_details(reason)

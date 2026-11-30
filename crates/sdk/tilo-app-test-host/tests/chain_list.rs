@@ -673,7 +673,7 @@ fn a_native_window_waits_for_the_workspaces_newest_part_and_founds_no_part_of_it
     let deadline = tilo_test_env::hang_deadline();
     while chain.parts().is_empty() {
         assert!(
-            tilo_app::time::now() < deadline,
+            tilo_process_services::time::now() < deadline,
             "the newest part never arrived"
         );
         reader.note_kept();

@@ -18,7 +18,8 @@ use super::{
 
 /// The longest a document the view opened may take to arrive in the report's own workspace,
 /// which holds every one it is asked for.
-const OPENS_WITHIN: ui_app::time::Duration = ui_app::time::Duration::from_secs(15);
+const OPENS_WITHIN: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_secs(15);
 
 /// What `A` publishes and how its view binds to it, as `tilolang surface`
 /// commits it and `tilolang check` compares it: the resource's

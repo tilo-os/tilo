@@ -2184,7 +2184,7 @@ pub(crate) fn profile_content(directory: &std::path::Path) -> tilo_content::Cont
 /// first idle tick does, before anything else drives the window.
 #[cfg(tilo_native_runner)]
 pub(crate) fn settle_launch(driver: &mut Driver) {
-    driver.wait_until(ui_app::time::Duration::ZERO, |_| true);
+    driver.wait_until(tilo_process_services::time::Duration::ZERO, |_| true);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

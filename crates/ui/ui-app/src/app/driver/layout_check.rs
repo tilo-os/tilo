@@ -1,29 +1,10 @@
-//! What a layout check reads off a driven app beside its frame: the window laid out for the
-//! person and the size it is read at in one frame, what its frames built, and what a capture
-//! still waits for.
+//! What a layout check reads off a driven app beside its frame: what its frames built and what a
+//! capture still waits for.
 
 use super::Driver;
 use tilo_ui_base::widget::Widget;
 
 impl Driver {
-    /// Lay the app out at `viewport` under `theme` for a person using `input`, in one frame: the
-    /// window is built for the person and the size it is read at, where
-    /// [`Self::set_interaction_environment`] would first lay it out at the size it had.
-    ///
-    /// # Errors
-    /// As [`Self::relayout_at`].
-    pub fn relayout_for(
-        &mut self,
-        viewport: (u32, u32),
-        theme: tilo_ui_base::theme::Theme,
-        input: tilo_ui_base::interaction::InteractionEnvironment,
-    ) -> Result<(), tilo_ui_base::widget::WidgetLayoutError> {
-        self.app.set_interaction_environment(input);
-        // A widget takes up the way it is reached when it is built.
-        self.app.layout.request_rebuild();
-        self.relayout_themed(viewport, theme)
-    }
-
     /// Layout nodes the app's frames built since it was made: every node of each tree a frame
     /// built again, and each node a change carried out in place mounted. A frame that kept its
     /// tree builds none.

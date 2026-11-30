@@ -115,7 +115,7 @@ impl<P: Resource> Held<P> {
     /// when `P` reads itself.
     pub(crate) fn reading(
         mut self,
-        document: impl Fn(&mut dyn FnMut(&ui_core::automerge::AutoCommit)) + 'static,
+        document: impl Fn(&mut dyn FnMut(&ui_app::automerge::AutoCommit)) + 'static,
     ) -> Self {
         self.read = Some(Box::new(move |payload| {
             let mut answered = Err("the record cannot be read".to_owned());
@@ -364,8 +364,8 @@ pub(crate) trait ResourceApi {
     }
     /// [`Self::publish`] as a shared tree, which a record whose items change a few at a time
     /// (a chain of parts) builds again only where they changed.
-    fn publish_shared(&self) -> ui_core::published::SharedResource {
-        ui_core::published::SharedResource::from_resource(self.publish())
+    fn publish_shared(&self) -> ui_app::published::SharedResource {
+        ui_app::published::SharedResource::from_resource(self.publish())
     }
     /// What search finds in the record beside the app's own: none unless the
     /// record holds what the window's search lists (a chain's items).
@@ -542,8 +542,7 @@ pub(crate) fn theirs(invoker: &ActionInvoker, me: &tilo_resource::MemberId) -> b
 /// path reads it, so an agent's change is the agent's in whichever record
 /// it lands, and names the person it acts for.
 pub(crate) fn acting(me: &tilo_resource::MemberId) -> ActionInvoker {
-    ui_core::invocation_scope::current_invoker()
-        .unwrap_or_else(|| ActionInvoker::member(me.clone()))
+    ui_app::invocation_scope::current_invoker().unwrap_or_else(|| ActionInvoker::member(me.clone()))
 }
 
 /// Answer one published action of a record: apply it to the record it
@@ -561,7 +560,7 @@ pub(crate) fn answer(
         .ok_or_else(|| format!("no record `{}` is open here", request.record))?;
     if !api.own() {
         // Whoever asks: the workspace's grants decide it where the document applies it.
-        let invoker = ui_core::invocation_scope::current_invoker()
+        let invoker = ui_app::invocation_scope::current_invoker()
             .or_else(|| me.map(|me| ActionInvoker::member(me.clone())))
             .ok_or("this window changes nothing for nobody")?;
         api.apply_encoded(&request.action, &invoker)?;
@@ -583,10 +582,10 @@ pub(crate) fn answer(
 /// `payload`: what it holds through its own read, or from its model tables.
 fn read_resource(
     kind: &tilo_resource::ResourceKind,
-    doc: &ui_core::automerge::AutoCommit,
+    doc: &ui_app::automerge::AutoCommit,
     payload: &[u8],
 ) -> Result<serde_json::Value, String> {
-    let content = |doc: &ui_core::automerge::AutoCommit, item: Option<&str>| {
+    let content = |doc: &ui_app::automerge::AutoCommit, item: Option<&str>| {
         kind.content(doc, item).map_err(|error| error.to_string())
     };
     super::root::answer_read(doc, payload, &|item| content(doc, item), &content)
@@ -636,7 +635,7 @@ pub struct Resources<'a> {
     /// The record the window shows: the app's own record of the workspace,
     /// or the one per member where the app keeps those, which a chain hangs
     /// off ([`Chained::chain_beside`](super::Chained::chain_beside)).
-    record: Option<ui_core::resource::DocumentId>,
+    record: Option<ui_app::resource::DocumentId>,
     /// The resource types of the chains declared, while declaring.
     chains: Vec<tilo_resource::ResourceKind>,
     /// Whether a record of the person's own was declared ([`Self::profile_resource`]).
@@ -690,7 +689,7 @@ impl<'a> Resources<'a> {
     /// ([`Chained::chain_beside`](super::Chained::chain_beside)): the app's
     /// own record of the workspace, or the one per member where the app
     /// keeps those.
-    pub(crate) fn at(mut self, record: Option<&ui_core::resource::DocumentId>) -> Self {
+    pub(crate) fn at(mut self, record: Option<&ui_app::resource::DocumentId>) -> Self {
         self.record = record.cloned();
         self
     }

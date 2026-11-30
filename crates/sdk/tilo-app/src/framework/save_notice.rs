@@ -19,7 +19,7 @@ const RETRY: &str = "tilo-save:retry/";
 /// Windows waiting for a "Try again", and those it reached.
 #[derive(Default)]
 struct Retries {
-    windows: HashMap<u64, ui_app::wake::WakeHandle>,
+    windows: HashMap<u64, tilo_process_services::wake::WakeHandle>,
     asked: HashSet<u64>,
 }
 
@@ -50,18 +50,19 @@ fn activated(uri: &str) {
 /// One window's save notification.
 pub(crate) struct SaveNotices {
     id: u64,
-    notifier: Option<Arc<dyn ui_app::notify::Notifier>>,
+    notifier: Option<Arc<dyn tilo_process_services::notify::Notifier>>,
 }
 
 impl SaveNotices {
     pub(crate) fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         static HANDLER: Once = Once::new();
-        HANDLER.call_once(|| ui_app::notify::set_activation_handler(SCHEME, activated));
+        HANDLER
+            .call_once(|| tilo_process_services::notify::set_activation_handler(SCHEME, activated));
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         retries()
             .windows
-            .insert(id, ui_app::wake::WakeHandle::new());
+            .insert(id, tilo_process_services::wake::WakeHandle::new());
         Self { id, notifier: None }
     }
 
@@ -72,9 +73,9 @@ impl SaveNotices {
     }
 
     /// The host's notifications, resolved once.
-    fn notifier(&mut self) -> Arc<dyn ui_app::notify::Notifier> {
+    fn notifier(&mut self) -> Arc<dyn tilo_process_services::notify::Notifier> {
         self.notifier
-            .get_or_insert_with(|| ui_app::process::current().notifications)
+            .get_or_insert_with(|| tilo_process_services::process::current().notifications)
             .clone()
     }
 
@@ -87,7 +88,7 @@ impl SaveNotices {
         surface: &mut ui_app::SaveStatusSurface,
         title: Option<&str>,
         app: &str,
-        now: ui_app::time::Instant,
+        now: tilo_process_services::time::Instant,
     ) -> bool {
         let asked = retries().asked.remove(&self.id);
         if asked {
@@ -99,11 +100,14 @@ impl SaveNotices {
             tracing::debug!(%error, "withdrawing the note's save notification");
         }
         if let Some(notice) = surface.take_notice(now, title, app) {
-            let notification =
-                ui_app::notify::Notification::new(self.tag(), notice.title, notice.body)
-                    .with_activation(format!("{RETRY}{}", self.id))
-                    .with_action(notice.action)
-                    .with_severity(ui_app::notify::Severity::Warning);
+            let notification = tilo_process_services::notify::Notification::new(
+                self.tag(),
+                notice.title,
+                notice.body,
+            )
+            .with_activation(format!("{RETRY}{}", self.id))
+            .with_action(notice.action)
+            .with_severity(tilo_process_services::notify::Severity::Warning);
             if let Err(error) = self.notifier().show(&notification) {
                 tracing::warn!(%error, "telling the person a note was not saved");
             }
@@ -113,7 +117,10 @@ impl SaveNotices {
 
     /// Use `notifier` instead of the host's.
     #[cfg(test)]
-    pub(crate) fn set_notifier(&mut self, notifier: Arc<dyn ui_app::notify::Notifier>) {
+    pub(crate) fn set_notifier(
+        &mut self,
+        notifier: Arc<dyn tilo_process_services::notify::Notifier>,
+    ) {
         self.notifier = Some(notifier);
     }
 

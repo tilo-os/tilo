@@ -75,8 +75,9 @@ pub fn check_window_sidebar_button<A: ResourceApp, H: Host>(
 fn check_sidebar_flips(driver: &mut Driver) -> Result<(), String> {
     // Each reading is of the window at rest, as a person sees it once the sidebar's motion
     // landed.
-    let rest =
-        |driver: &mut Driver| driver.settle_for_capture(ui_app::time::Duration::from_secs(2));
+    let rest = |driver: &mut Driver| {
+        driver.settle_for_capture(tilo_process_services::time::Duration::from_secs(2))
+    };
     let mut expected = None;
     for press in 0..=3 {
         rest(driver);

@@ -219,7 +219,10 @@ impl<P: Chained> ChainPager<P> {
         match self.chain.hold(earlier) {
             Ok(()) => {
                 if self.chain.waiting(earlier).is_some() {
-                    self.asked = Some(ArrivalClock::new(ui_app::time::now(), Source::Remote));
+                    self.asked = Some(ArrivalClock::new(
+                        tilo_process_services::time::now(),
+                        Source::Remote,
+                    ));
                 }
                 Paged::Opened(earlier)
             }

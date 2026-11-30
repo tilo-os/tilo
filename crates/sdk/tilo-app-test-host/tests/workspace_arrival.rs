@@ -81,13 +81,15 @@ fn the_workspaces_record_waits_for_its_first_sync() {
     // gives way: run frames until the window has the answer and nothing left
     // to show for it, by that state rather than a wait of a guessed length.
     assert!(
-        app.harness()
-            .wait_until(tilo_app::time::Duration::from_secs(30), |harness| {
+        app.harness().wait_until(
+            tilo_process_services::time::Duration::from_secs(30),
+            |harness| {
                 let frame = harness.frame_output();
                 workspace_sync::holdings().with(|held| held.ready().is_some())
                     && !frame.needs_animation_frame
                     && frame.next_wake_deadline.is_none()
-            }),
+            }
+        ),
         "the first sync settles what the window shows"
     );
     assert!(
@@ -133,12 +135,13 @@ fn a_window_shows_the_workspaces_record_once_its_first_sync_lands() {
         // takes its place, so run the frames the window asks for — waiting
         // each until its own deadline, as a host does — until it has the
         // record, by that state rather than a wait of a guessed length.
-        let limit = tilo_app::time::now() + tilo_app::time::Duration::from_secs(30);
+        let limit = tilo_process_services::time::now()
+            + tilo_process_services::time::Duration::from_secs(30);
         while VIEWS.with(Cell::get) == 0 {
-            let now = tilo_app::time::now();
+            let now = tilo_process_services::time::now();
             assert!(now < limit, "the first sync settles what the window shows");
             std::thread::sleep(app.surface_next_frame(now).map_or_else(
-                || tilo_app::time::Duration::from_millis(16),
+                || tilo_process_services::time::Duration::from_millis(16),
                 |next| next.saturating_duration_since(now),
             ));
             scene.reset();
@@ -172,15 +175,19 @@ fn a_button_works_after_a_first_sync_slow_enough_to_show_the_skeleton() {
     let mut app = TestApp::<ButtonBoards>::new().unwrap();
     app.harness().relayout();
     // Past the grace, the arrival shows its skeleton.
-    std::thread::sleep(tilo_app::arriving::GRACE + tilo_app::time::Duration::from_millis(50));
+    std::thread::sleep(
+        tilo_app::arriving::GRACE + tilo_process_services::time::Duration::from_millis(50),
+    );
     app.harness().relayout();
     assert!(workspace_sync::set(Some(sync(WorkspaceSyncState::Synced))));
     assert!(
-        app.harness()
-            .wait_until(tilo_app::time::Duration::from_secs(30), |harness| {
+        app.harness().wait_until(
+            tilo_process_services::time::Duration::from_secs(30),
+            |harness| {
                 harness.a11y_node_named("board-add-card").is_some()
                     && !harness.frame_output().needs_animation_frame
-            }),
+            }
+        ),
         "the view arrives and settles once the workspace synced"
     );
     let harness = app.harness();
@@ -216,10 +223,10 @@ fn a_workspace_that_cannot_be_dialled_says_why_and_recovers(cause: WorkspaceUnav
     ))));
     let reason = cause.to_string();
     assert!(
-        app.harness()
-            .wait_until(tilo_app::time::Duration::from_secs(30), |harness| says(
-                harness, &reason
-            )),
+        app.harness().wait_until(
+            tilo_process_services::time::Duration::from_secs(30),
+            |harness| says(harness, &reason)
+        ),
         "the window shows why the workspace cannot arrive: {reason}"
     );
     assert_eq!(VIEWS.with(Cell::get), 0, "the view waits");
@@ -237,10 +244,10 @@ fn a_workspace_that_cannot_be_dialled_says_why_and_recovers(cause: WorkspaceUnav
     );
     assert!(workspace_sync::set(Some(sync(WorkspaceSyncState::Synced))));
     assert!(
-        app.harness()
-            .wait_until(tilo_app::time::Duration::from_secs(30), |_| VIEWS
-                .with(Cell::get)
-                > 0),
+        app.harness().wait_until(
+            tilo_process_services::time::Duration::from_secs(30),
+            |_| VIEWS.with(Cell::get) > 0
+        ),
         "once the workspace syncs, the view shows"
     );
 }

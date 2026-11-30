@@ -203,7 +203,7 @@ struct There<P: Resource> {
     state: LocalState<Rc<P::State>>,
     /// The window this record is opened for: woken when a change of it was asked and when a
     /// reading shows it moved.
-    wake: Option<ui_app::wake::WakeHandle>,
+    wake: Option<tilo_process_services::wake::WakeHandle>,
 }
 
 impl<P: Resource> There<P> {
@@ -593,7 +593,7 @@ pub(crate) struct PersonState {
     /// The window this host opens them for: woken when another replica's
     /// change to one of the records arrives in the store that holds it,
     /// which nothing else tells it of.
-    wake: Option<ui_app::wake::WakeHandle>,
+    wake: Option<tilo_process_services::wake::WakeHandle>,
     /// The client the person's records in their own workspace are followed and changed over,
     /// for a window in another one.
     remote: Option<RemoteActions>,
@@ -786,7 +786,7 @@ impl PersonState {
         me: tilo_resource::MemberId,
         app_id: &'static str,
         app_title: &'static str,
-        wake: Option<ui_app::wake::WakeHandle>,
+        wake: Option<tilo_process_services::wake::WakeHandle>,
     ) -> Self {
         let mut state = Self::named(Some(records), me, app_id, app_title, wake);
         if matches!(state.records, Some(PersonRecords::There(_))) {
@@ -801,7 +801,7 @@ impl PersonState {
         me: tilo_resource::MemberId,
         app_id: &'static str,
         app_title: &'static str,
-        wake: Option<ui_app::wake::WakeHandle>,
+        wake: Option<tilo_process_services::wake::WakeHandle>,
     ) -> Self {
         Self {
             records,
