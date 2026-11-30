@@ -8,7 +8,7 @@ use super::{Checker, Ctx, Ex, Invoked, Written, conv, store_op};
 use crate::abi::Imp;
 use crate::ast::{self, ExprKind};
 use crate::diag::Span;
-use crate::ir::{self, ActionRef, Ek, Stmt};
+use crate::ir::{self, ActionRef, Ek, LocalId, Stmt};
 use crate::prims;
 use crate::resolve::{CKind, Callable, FieldInfo, Import};
 use crate::types::{Ty, TypeKey};
@@ -3466,6 +3466,19 @@ impl Checker<'_> {
     /// is shown, so it never does.
     fn builtin_engine(&mut self, name: &ast::Ident, args: &[ast::Arg], span: Span) -> Ex {
         let result = || Ty::Result(Box::new(Ty::Text), Box::new(Ty::Text));
+        if name.name == "view" {
+            self.err(
+                "E067",
+                span,
+                "`engine.view(name, input, actions: [...])` draws a view the package's own Rust \
+                 builds, so it stands in a view's body as one of its statements, not in an \
+                 expression",
+            );
+            for a in args {
+                let _ = self.expr(&a.value, None);
+            }
+            return Ex::error();
+        }
         let asks_input = match name.name.as_str() {
             "call" | "start" | "stream" | "picture" => true,
             "state" | "job" | "wait" | "cancel" | "check" => false,
@@ -3705,6 +3718,77 @@ impl Checker<'_> {
             }
             _ => Ex::host(Imp::EngineCancel, vec![work], Ty::Bool),
         }
+    }
+
+    /// `engine.view("board", input, actions: [increment(c), reset(c)])` in a view's body: the view
+    /// the package's own Rust draws (`app ... (rust: "rust")`), from the text `input`, built of
+    /// the same described components every view is. A control in it runs only an action the view
+    /// hands it in `actions:`, named by the action's name, so what it runs is what the view itself
+    /// could run, under the view's authorship. The package's Rust reaches nothing — no device, no
+    /// store, no network — so unlike the device's work a view may ask it on every draw.
+    pub(super) fn engine_view(&mut self, args: &[ast::Arg], span: Span) -> LocalId {
+        let what = "`engine.view`";
+        if self.st.ctx != Ctx::View {
+            self.err(
+                "E067",
+                span,
+                format!("{what} draws part of a view, so it stands only in a view's body"),
+            );
+        }
+        let mut positional = Vec::new();
+        let mut actions: Option<Ex> = None;
+        for a in args {
+            match a.name.as_ref().map(|named| named.name.as_str()) {
+                None => positional.push(&a.value),
+                Some("actions") if actions.is_none() => {
+                    actions = Some(self.expr_as(&a.value, &Ty::List(Box::new(Ty::Action))));
+                }
+                Some(other) => {
+                    let named = a.name.as_ref().map_or(span, |named| named.span);
+                    self.err(
+                        "E022",
+                        named,
+                        format!(
+                            "{what} takes the view's name and its input by position, then once \
+                             `actions:`, not `{other}:`"
+                        ),
+                    );
+                    let _ = self.expr(&a.value, None);
+                }
+            }
+        }
+        let [op, input] = positional.as_slice() else {
+            self.err(
+                "E022",
+                span,
+                format!(
+                    "{what} takes the name of the view the package's Rust draws and its input: \
+                     `engine.view(\"board\", input, actions: [increment(c)])`"
+                ),
+            );
+            return self.dead_node();
+        };
+        let Some(name) = op_name(op) else {
+            self.err(
+                "E022",
+                op.span,
+                format!("{what} names the view in quotes, as the package's Rust answers it"),
+            );
+            return self.dead_node();
+        };
+        let input = self.expr_as(input, &Ty::Text);
+        let actions = actions
+            .unwrap_or_else(|| Ex::host(Imp::ListNew, vec![], Ty::List(Box::new(Ty::Action))));
+        let node = self.fresh(Ty::View);
+        self.emit(Stmt::Set(
+            node,
+            Ex::host(
+                Imp::EngineView,
+                vec![Ex::str(&self.env.app), Ex::str(&name), input, actions],
+                Ty::View,
+            ),
+        ));
+        node
     }
 
     /// The op `call`, `start`, `stream` or `picture` asks, which the package declares (`op

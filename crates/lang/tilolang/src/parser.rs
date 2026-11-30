@@ -213,6 +213,7 @@ struct AppOptions {
     web: Vec<String>,
     connections: Vec<String>,
     engine: Option<String>,
+    rust: Option<String>,
     splash_budget: Option<u32>,
 }
 
@@ -644,6 +645,31 @@ impl<'a> Parser<'a> {
                     "the runtime bundle the app shows a page with, such as \
                      \"tilo-runtime/2026.10.23-chromium\"",
                 )?);
+            } else if key.name == "rust" {
+                if out.rust.is_some() {
+                    return self.fail(key.span, "`rust:` is given twice".to_owned());
+                }
+                let span = self.span();
+                let dir = self.plain_string(
+                    "the directory of the Rust crate the package carries, beside its sources, \
+                     such as \"rust\"",
+                )?;
+                let path = std::path::Path::new(&dir);
+                if dir.is_empty()
+                    || path.is_absolute()
+                    || path
+                        .components()
+                        .any(|part| !matches!(part, std::path::Component::Normal(_)))
+                {
+                    return self.fail(
+                        span,
+                        format!(
+                            "`rust: {dir:?}` is no directory of the package: it names one beside \
+                             its sources, such as `rust: \"rust\"`"
+                        ),
+                    );
+                }
+                out.rust = Some(dir);
             } else if key.name == "splash_budget" {
                 if out.splash_budget.is_some() {
                     return self.fail(key.span, "`splash_budget:` is given twice".to_owned());
@@ -716,8 +742,8 @@ impl<'a> Parser<'a> {
                         format!(
                             "an app has an `icon:`, a `category:`, a `tagline:`, `keywords:`, \
                              `previously:`, `splash_budget:`, `resources:`, `windows:`, \
-                             `document:`, `web:`, `connections:`, `schemes:` and `engine:`, \
-                             not `{}:`",
+                             `document:`, `web:`, `connections:`, `schemes:`, `engine:` and \
+                             `rust:`, not `{}:`",
                             key.name
                         ),
                     );
@@ -1087,6 +1113,7 @@ impl<'a> Parser<'a> {
                 connections: options.connections,
                 schemes: options.schemes,
                 engine: options.engine,
+                rust: options.rust,
                 span: start.to(Span::new(self.prev_end(), self.prev_end())),
             }
         } else {
@@ -1142,6 +1169,7 @@ impl<'a> Parser<'a> {
                         connections: options.connections,
                         schemes: options.schemes,
                         engine: options.engine,
+                        rust: options.rust,
                         span: start.to(Span::new(self.prev_end(), self.prev_end())),
                     });
                 }

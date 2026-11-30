@@ -140,6 +140,16 @@ impl PackageSource {
         }
         (app, previously, uses)
     }
+
+    /// The directory of the Rust crate the package carries (`rust: "rust"` in its `app` header),
+    /// relative to the package's own: `None` for a package that carries none.
+    #[must_use]
+    pub fn rust_crate(&self) -> Option<String> {
+        self.files
+            .iter()
+            .find_map(|f| parse_file_at(&f.text, 0, 0).0.header)
+            .and_then(|header| header.rust)
+    }
 }
 
 /// The catalogues in `dir`'s `locales/`, `(locale, Fluent text)` by file stem, sorted; none when it has
@@ -648,6 +658,24 @@ fn compile_in_order_as(
         });
     }
     Ok(out)
+}
+
+/// Build the Rust crate each of `built` names (`rust: "rust"`) and carry it in the package's
+/// module: what a build that runs or ships the packages does after compiling them. A check of the
+/// sources, which runs nothing, leaves it out.
+///
+/// # Errors
+///
+/// A crate did not build ([`crate::carried_rust::build`]).
+pub fn carry_rust(built: &mut [BuiltPackage]) -> Result<(), BuildError> {
+    for package in built {
+        if let Some(rust) = package.source.rust_crate() {
+            let carried = crate::carried_rust::build(&package.dir.join(&rust))
+                .map_err(|why| BuildError::Read(format!("{}: {why}", package.dir.display())))?;
+            package.compiled.wasm = crate::meta::with_rust(&package.compiled.wasm, &carried);
+        }
+    }
+    Ok(())
 }
 
 /// The metadata a package built before is imported by. A package compiled as another id answers to

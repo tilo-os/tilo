@@ -16,6 +16,32 @@ pub const LOCALES_SECTION: &str = "tilolang.locales";
 /// `[{export, file, line}, …]`. Outside the module hash.
 pub const LINES_SECTION: &str = "tilolang.lines";
 
+/// The custom section the package's own Rust travels in (`app hello "Hello" (rust: "rust")`): the
+/// wasm module its crate compiled to, as the bytes of the section. Inside the module hash: it is
+/// the package's code, and its author is the package's.
+pub const RUST_SECTION: &str = "tilolang.rust";
+
+/// The module `wasm` carrying `rust`, the module the package's Rust crate compiled to, in place of
+/// any it carried before.
+#[must_use]
+pub fn with_rust(wasm: &[u8], rust: &[u8]) -> Vec<u8> {
+    let mut out = without_section(wasm, RUST_SECTION);
+    let mut payload = Vec::new();
+    write_leb(&mut payload, RUST_SECTION.len());
+    payload.extend_from_slice(RUST_SECTION.as_bytes());
+    payload.extend_from_slice(rust);
+    out.push(0);
+    write_leb(&mut out, payload.len());
+    out.extend_from_slice(&payload);
+    out
+}
+
+/// The module the package's Rust crate compiled to, when the package carries one.
+#[must_use]
+pub fn rust_from_wasm(wasm: &[u8]) -> Option<&[u8]> {
+    custom_section(wasm, RUST_SECTION)
+}
+
 /// Where a function is declared: 1-based, and no entry for a block or a function written without a
 /// declaration.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

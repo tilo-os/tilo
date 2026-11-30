@@ -502,6 +502,8 @@ imports! {
     (EngineStream, "engine_stream", "iii", "i"),
     (EngineState, "engine_state", "i", "i"),
     (EnginePicture, "engine_picture", "iii", "i"),
+    // A view the package's own Rust draws, its controls running the actions handed with it.
+    (EngineView, "engine_view", "iiii", "i"),
     (EngineCancel, "engine_cancel", "i", "i"),
     // The code of this moment a vault item's seed makes, read where the seed is.
     (VaultCode, "vault_code", "i", "i"),

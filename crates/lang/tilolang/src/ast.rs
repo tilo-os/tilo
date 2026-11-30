@@ -74,6 +74,11 @@ pub struct AppHeader {
     /// page with. The package's manifest requires it, and the launcher runs the app in the
     /// web engine's sandbox.
     pub engine: Option<String>,
+    /// `(rust: "rust")`: the directory, beside the package's sources, of the Rust crate the
+    /// package carries. The build compiles it to wasm and carries it in the package's module; the
+    /// runtime runs it in the package's own wasm sandbox, with nothing to reach, and answers the
+    /// package's `engine.call` and `engine.view` with it.
+    pub rust: Option<String>,
     pub span: Span,
 }
 

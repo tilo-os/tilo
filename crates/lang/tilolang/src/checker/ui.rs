@@ -735,6 +735,13 @@ impl Checker<'_> {
                     return self.dead_node();
                 }
             }
+            ExprKind::Field { base, name }
+                if name.name == "view"
+                    && matches!(&base.kind, ExprKind::Ident(ns) if ns == "engine")
+                    && self.lookup("engine").is_none() =>
+            {
+                self.engine_view(args, span)
+            }
             ExprKind::Field { base, name } if self.names_toolkit(base) => {
                 match self.described(base, &name.name) {
                     Some(d) => self.component(d, c, args),

@@ -16,6 +16,7 @@ pub mod amstore;
 pub mod authority;
 pub mod blob;
 pub mod canvas;
+pub mod carried;
 pub mod catalogue;
 pub mod changes;
 pub mod clipboard;

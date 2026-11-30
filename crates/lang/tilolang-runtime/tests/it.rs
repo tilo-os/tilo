@@ -46,6 +46,8 @@ mod e2e_call_fn;
 mod e2e_camera;
 #[path = "e2e_canvas.rs"]
 mod e2e_canvas;
+#[path = "e2e_carried_rust.rs"]
+mod e2e_carried_rust;
 #[path = "e2e_chip_design.rs"]
 mod e2e_chip_design;
 #[path = "e2e_cleanup.rs"]

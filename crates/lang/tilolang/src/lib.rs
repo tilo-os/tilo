@@ -36,6 +36,7 @@ pub mod actions;
 pub mod agent;
 pub mod ast;
 pub mod calendar;
+pub mod carried_rust;
 mod checker;
 pub mod cli;
 mod codegen;

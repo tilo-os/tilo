@@ -343,6 +343,18 @@ pub trait Provider {
         let _ = job;
         false
     }
+
+    /// The view `name` drawn from `input`: the described components it is built of, as JSON
+    /// (`{kind, key, props, children, on}`). Only a package's own Rust draws views ([`view`]): it
+    /// reaches nothing, so a view may ask it on every draw.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::call`], or an engine that draws no views.
+    fn view(&self, name: &str, input: &str) -> Result<String, String> {
+        let _ = input;
+        Err(format!("`{name}` is no view this engine draws"))
+    }
 }
 
 /// A provider that answers nothing: what an app's engine stands as until its crate registers one.
@@ -374,10 +386,68 @@ fn held() -> MutexGuard<'static, BTreeMap<String, Arc<dyn Provider + Send + Sync
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The apps whose engine is the Rust their own package carries, rather than one a crate this
+/// process links registered.
+fn carried() -> MutexGuard<'static, std::collections::BTreeSet<String>> {
+    static CARRIED: OnceLock<Mutex<std::collections::BTreeSet<String>>> = OnceLock::new();
+    CARRIED
+        .get_or_init(|| Mutex::new(std::collections::BTreeSet::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Register `provider` as the engine of `app`: the ops the app names are answered by it from
-/// then on. A crate calls this once, at its start, for the app whose engine it owns.
+/// then on. A crate calls this once, at its start, for the app whose engine it owns. An engine a
+/// crate of this process links stands in place of any the package carries.
 pub fn register(app: &str, provider: Arc<dyn Provider + Send + Sync>) {
+    carried().remove(app);
     held().insert(app.to_owned(), provider);
+}
+
+/// Register `provider`, the Rust `app`'s own package carries, as the engine of `app`, in place
+/// of any its package carried before (a later build of it). The runtime calls this when it loads
+/// the package; the provider runs in the package's wasm sandbox and reaches nothing.
+///
+/// # Errors
+///
+/// A crate this process links registered an engine for `app` already: a package never stands in
+/// for an engine the device itself runs.
+pub fn register_carried(
+    app: &str,
+    provider: Arc<dyn Provider + Send + Sync>,
+) -> Result<(), String> {
+    // A device's development build carries the Rust of its own build, and is asked by the app it
+    // is a build of ([`engine_of`]).
+    let app = tilo_app_id::build_of(app);
+    let mut carried = carried();
+    let mut engines = held();
+    if engines.contains_key(app) && !carried.contains(app) {
+        return Err(format!(
+            "{app} carries Rust of its own, but this device runs the engine of {app} itself"
+        ));
+    }
+    carried.insert(app.to_owned());
+    engines.insert(app.to_owned(), provider);
+    drop(engines);
+    drop(carried);
+    Ok(())
+}
+
+/// The view `name` the Rust `app`'s package carries draws from `input`, as JSON. Only a package's
+/// own Rust is asked: an engine the device runs may reach what a view must not, so it draws none.
+///
+/// # Errors
+///
+/// The package's refusal, or that `app` carries no Rust.
+pub fn view(app: &str, name: &str, input: &str) -> Result<String, String> {
+    let app = tilo_app_id::build_of(app);
+    if !carried().contains(app) {
+        return Err(format!(
+            "{app} carries no Rust to draw the view `{name}`: its `app` header names its crate \
+             with `rust: \"rust\"`"
+        ));
+    }
+    engine_of(app).view(name, input)
 }
 
 /// The engine of `app`, or one that refuses every ask: an app whose engine has not been

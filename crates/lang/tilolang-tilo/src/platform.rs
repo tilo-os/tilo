@@ -1108,7 +1108,9 @@ pub fn compile_for(
 ) -> Result<(Vec<tilolang::source::BuiltPackage>, Vec<PackageMeta>), tilolang::source::BuildError> {
     let published = published_packages(&tilolang::source::search_of(dir, search))
         .map_err(tilolang::source::BuildError::Read)?;
-    let built = tilolang::source::compile_package_for(dir, search, &published, compile_as, rng)?;
+    let mut built =
+        tilolang::source::compile_package_for(dir, search, &published, compile_as, rng)?;
+    tilolang::source::carry_rust(&mut built)?;
     Ok((built, published))
 }
 

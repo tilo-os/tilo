@@ -14,6 +14,12 @@ use crate::value::{ActionRef, Value};
 use crate::view::{BindTarget, Binding, NodeBuild, UiNode};
 use crate::view_state::StateKey;
 
+/// The layouts a view a package's Rust draws may use beside the toolkit's components: the ones a
+/// view writes to arrange what it holds, which read nothing of the app's.
+pub const CARRIED_LAYOUTS: &[&str] = &[
+    "stack", "row", "grid", "scroll", "spacer", "divider", "fragment",
+];
+
 /// The action id of `set(name, value)`: changes a view state slot. Its arguments are the
 /// window, the person, the declaration id and the value.
 pub const SET_ACTION: &str = "$set";
@@ -945,6 +951,7 @@ impl Core {
             Imp::ActRunLine => self.act_run_line(a),
             Imp::ActUndo => self.act_undo(a),
             Imp::ChangeView => self.change_view(a),
+            Imp::EngineView => self.engine_view(a),
             _ => trap("not a ui import"),
         }
     }
@@ -1064,6 +1071,13 @@ impl Core {
                 ));
             }
         };
+        self.on_event(node, event, act)?;
+        ret_void()
+    }
+
+    /// The event `event` of `node` runs `act`: what `on:` gives a control, from a view or from the
+    /// view a package's Rust draws.
+    fn on_event(&self, node: usize, event: String, act: Value) -> HResult<()> {
         // A field whose `submit` runs an action names it, as the person reads it: its
         // accessibility default action is labelled with the name, as the keyboard's Return is.
         let submit_event = event == "submit";
@@ -1116,8 +1130,147 @@ impl Core {
                 }
             }
             Ok(())
+        })
+    }
+
+    /// `engine.view(name, input, actions: [...])`: the view the package's own Rust draws, read
+    /// into the same nodes a view builds. Each node is a toolkit component (`ui.Text`) with the
+    /// props, parts and events its description declares, or one of the layouts a view writes
+    /// (`stack`, `row`); an event runs one of the actions the view handed it, by the action's name,
+    /// so the controls run what the view itself could, under its authorship. What the Rust answers
+    /// that is none of these stops the view, saying what it was.
+    fn engine_view(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
+        let app = self.text(a.h(0)?)?;
+        let name = self.text(a.h(1)?)?;
+        let input = self.text(a.h(2)?)?;
+        let Value::List(handed) = self.val_whole(a.h(3)?)? else {
+            return trap("`engine.view` hands its view a list of actions");
+        };
+        let mut actions = BTreeMap::new();
+        {
+            let registry = self.registry.borrow();
+            for value in handed {
+                let Value::Action(run) = &value else {
+                    return trap("`engine.view` hands its view actions, and only actions");
+                };
+                let Some(named) = registry
+                    .action_package(&run.action)
+                    .and_then(|pkg| pkg.action(&run.action).map(|meta| meta.name.clone()))
+                else {
+                    return trap(
+                        "`engine.view` hands its view actions a package declares, each by its name",
+                    );
+                };
+                actions.insert(named, value);
+            }
+        }
+        let drawn = match tilolang_engine::view(&app, &name, &input) {
+            Ok(drawn) => drawn,
+            Err(why) => return trap(format!("the view `{name}` of {app}'s Rust: {why}")),
+        };
+        let tree: serde_json::Value = match serde_json::from_str(&drawn) {
+            Ok(tree) => tree,
+            Err(why) => {
+                return trap(format!(
+                    "the view `{name}` of {app}'s Rust is no component tree: {why}"
+                ));
+            }
+        };
+        let root = self.carried_node(&tree, &actions, &format!("rust.{name}"))?;
+        self.ret_h(Value::Node(root))
+    }
+
+    /// One node of a view a package's Rust drew, and its children, built where a view builds its
+    /// own; answers its place.
+    fn carried_node(
+        &self,
+        json: &serde_json::Value,
+        actions: &BTreeMap<String, Value>,
+        at: &str,
+    ) -> HResult<usize> {
+        let kind = json
+            .get("kind")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| HostFail::Trap(format!("the node at {at} names no `kind`")))?;
+        let declared = match kind.strip_prefix(tilolang::toolkit::KIND_PREFIX) {
+            Some(component) => Some(
+                tilolang::toolkit::catalogue()
+                    .get(component)
+                    .ok_or_else(|| HostFail::Trap(format!("`{kind}` is no toolkit component")))?,
+            ),
+            None if CARRIED_LAYOUTS.contains(&kind) => None,
+            None => {
+                return trap(format!(
+                    "`{kind}` is neither a toolkit component (`ui.Text`) nor a layout ({})",
+                    CARRIED_LAYOUTS.join(", ")
+                ));
+            }
+        };
+        let key = json
+            .get("key")
+            .and_then(serde_json::Value::as_str)
+            .map_or_else(|| at.to_owned(), |key| format!("{at}.{key}"));
+        let mut props = BTreeMap::new();
+        if let Some(given) = json.get("props").and_then(serde_json::Value::as_object) {
+            for (prop, value) in given {
+                if let Some(declared) = declared
+                    && declared.prop(prop).is_none()
+                {
+                    return trap(format!("`{kind}` has no prop `{prop}`"));
+                }
+                let value = match value {
+                    serde_json::Value::String(text) => Value::text(text.clone()),
+                    serde_json::Value::Bool(flag) => Value::Bool(*flag),
+                    serde_json::Value::Number(number) => match number.as_i64() {
+                        Some(whole) => Value::Int(whole),
+                        None => Value::Float(number.as_f64().unwrap_or_default()),
+                    },
+                    other => {
+                        return trap(format!(
+                            "`{kind}`'s prop `{prop}` is text, a number or a flag, not {other}"
+                        ));
+                    }
+                };
+                props.insert(prop.clone(), value);
+            }
+        }
+        let mut children = Vec::new();
+        if let Some(given) = json.get("children").and_then(serde_json::Value::as_array) {
+            for (index, child) in given.iter().enumerate() {
+                children.push(self.carried_node(child, actions, &format!("{key}.{index}"))?);
+            }
+        }
+        let node = self.with_view(|vs| {
+            vs.nodes.push(NodeBuild {
+                kind: kind.to_owned(),
+                key,
+                props,
+                children,
+                binding: None,
+                events: BTreeMap::default(),
+                anchor: None,
+            });
+            Ok(vs.nodes.len().saturating_sub(1))
         })?;
-        ret_void()
+        if let Some(on) = json.get("on").and_then(serde_json::Value::as_object) {
+            for (event, action) in on {
+                if let Some(declared) = declared
+                    && declared.event(event).is_none()
+                {
+                    return trap(format!("`{kind}` has no event `{event}`"));
+                }
+                let action = action.as_str().unwrap_or_default();
+                let act = actions.get(action).cloned().ok_or_else(|| {
+                    HostFail::Trap(format!(
+                        "`{kind}`'s `{event}` runs `{action}`, which is no action the view handed \
+                         `engine.view` (it handed {})",
+                        actions.keys().cloned().collect::<Vec<_>>().join(", ")
+                    ))
+                })?;
+                self.on_event(node, event.clone(), act)?;
+            }
+        }
+        Ok(node)
     }
 
     /// What the action `value` runs is called: a `then` names the first action a package declares.

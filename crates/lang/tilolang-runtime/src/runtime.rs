@@ -225,6 +225,8 @@ impl Runtime {
         let hash = self.core.engine.compile(wasm)?;
         self.add_catalogues(wasm, crate::words::WordsRole::Window);
         self.check_exports(&hash, &meta)?;
+        // The Rust the package carries answers its own engine asks, here where its code runs.
+        crate::carried::register(&meta.app, wasm).map_err(RuntimeError::Package)?;
         let lines = tilolang::meta::lines_from_wasm(wasm);
         let pkg = crate::registry::Package::with_lines(hash.clone(), meta, &lines)
             .map_err(RuntimeError::Package)?;
@@ -265,6 +267,8 @@ impl Runtime {
         };
         self.add_catalogues(wasm, role);
         self.check_exports(&hash, &meta)?;
+        // The Rust the package carries answers its own engine asks, here where its code runs.
+        crate::carried::register(&meta.app, wasm).map_err(RuntimeError::Package)?;
         let lines = tilolang::meta::lines_from_wasm(wasm);
         let pkg = crate::registry::Package::with_lines(hash.clone(), meta, &lines)
             .map_err(RuntimeError::Package)?;
