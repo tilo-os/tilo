@@ -658,7 +658,7 @@ installer_diagnosis() {
   sleep 3
   server_vm type 5 >/dev/null 2>&1 && server_vm keys ret >/dev/null 2>&1 || return 0
   sleep 3
-  server_vm type "(id greetd; ls -laZ /run/tilo-installer; ps -eZ | grep -E 'installer|cage'; semodule -l | grep tilo; systemctl --no-pager status tilo-installer-setup tilo-staging-handoff; ls -l /usr/share/tilo/unverified-vm-install /dev/virtio-ports/; cat /usr/lib/tilo/image-role /usr/lib/tilo/image-build; systemd-detect-virt; ausearch -m avc,user_avc -ts boot; systemctl --no-pager status 'tilo-install-*'; journalctl -b --no-pager -g 'avc|staging-handoff' | tail -n 30; journalctl -b --no-pager -t tilo-install -t tilo-installer | tail -n 60; journalctl -b --no-pager -u tilo-runtime | grep -vE 'moq_net|not indexed' | tail -n 40) 2>&1 | sed 's/.*/TILO-DIAG: &/' > /dev/ttyS0" \
+  server_vm type "(id greetd; ls -laZ /run/tilo-installer; ps -eZ | grep -E 'installer|cage'; semodule -l | grep tilo; systemctl --no-pager status tilo-installer-setup tilo-staging-handoff; ls -l /usr/share/tilo/unverified-vm-install /dev/virtio-ports/; cat /usr/lib/tilo/image-role /usr/lib/tilo/image-build; systemd-detect-virt; ausearch -m avc,user_avc -ts boot; systemctl --no-pager status 'tilo-install-*'; journalctl -b --no-pager -g 'avc|staging-handoff' | tail -n 30; journalctl -b --no-pager -t tilo-install -t tilo-installer | tail -n 60; journalctl -b --no-pager -u tilo-runtime -p warning | grep -vE 'moq_net|not indexed|reads none of it' | tail -n 60) 2>&1 | sed 's/.*/TILO-DIAG: &/' > /dev/ttyS0" \
     >/dev/null 2>&1 && server_vm keys ret >/dev/null 2>&1 || return 0
   sleep 15
   tr -d '\000' < "$serial" | grep -a 'TILO-DIAG: ' > "$out/installer-diagnosis-$label.txt" || true
