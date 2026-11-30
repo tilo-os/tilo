@@ -52,8 +52,9 @@ fn wait_for_open_seats(device: &Device, wanted: usize) {
         }
         assert!(
             Instant::now() < deadline,
-            "{}'s table never offered {wanted} open seats; it offers {open}\n{}",
+            "{}'s table never offered {wanted} open seats; it offers {open}\nits controls: {}\n{}",
             device.label,
+            device.ask(&json!({"op": "list_targets"})),
             device.diagnostic()
         );
         std::thread::sleep(Duration::from_millis(100));
@@ -78,10 +79,7 @@ fn a_seat_taken_on_either_device_is_taken_in_the_others_open_window() {
     for device in [&first, &second] {
         device.wait_reading(&site.workspace);
     }
-    for device in [&first, &second] {
-        device.open(POKER);
-        device.wait_for_window(POKER);
-    }
+    first.open_with(&second, POKER);
 
     // Nobody sits at the table yet: both windows offer every seat.
     wait_for_open_seats(&first, SEATS);

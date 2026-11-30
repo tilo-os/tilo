@@ -3165,6 +3165,42 @@ impl Device {
         );
     }
 
+    /// The windows of `app` this device shows drawn on its screen.
+    pub fn windows_of(&self, app: &str) -> usize {
+        let answer = self.ask(&json!({"op": "windows"}));
+        answer["answer"]["windows"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{} lists its windows: {answer}", self.label))
+            .iter()
+            .filter(|row| row["app_id"].as_str() == Some(app) && !row["rect"].is_null())
+            .count()
+    }
+
+    /// Open `app` here, as the person does, and then on `other`, as the other member in the
+    /// workspace both show does once the window reached their desktop: a window of a shared app
+    /// one member opens is one every member's desktop opens, and the other member's open brings
+    /// it forward. Neither desktop shows a second window of it.
+    pub fn open_with(&self, other: &Self, app: &str) {
+        self.open(app);
+        self.wait_for_window(app);
+        other.wait_for_window(app);
+        other.open(app);
+        // Long enough for a second window to open and reach the other desktop, were one opened.
+        let settled = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < settled {
+            for device in [self, other] {
+                assert_eq!(
+                    device.windows_of(app),
+                    1,
+                    "{} shows the one {app} window both members opened\n{}",
+                    device.label,
+                    device.diagnostic()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
     /// Wait until a window of the app `app` is open on this device and drawn, so a test can aim at
     /// it.
     ///
@@ -3231,7 +3267,8 @@ impl std::fmt::Display for NoWindow<'_> {
         let tree = &state["state"]["workspace_tree"];
         write!(
             formatter,
-            "{} to show a {} window; it shows {}\nin front: {} of {}; held: {}\n{}",
+            "{} to show a {} window; it shows {}\nin front: {} of {}; held: {}\nthe one in front, as \
+             laid out here: {}\n{}",
             self.device.label,
             self.app,
             self.device.ask(&json!({"op": "windows"})),
@@ -3244,6 +3281,12 @@ impl std::fmt::Display for NoWindow<'_> {
                 .collect::<Vec<_>>()
                 .join(", "),
             state["state"]["held_workspaces"],
+            tree["workspaces"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|workspace| workspace["id"] == tree["active"])
+                .unwrap_or(&Value::Null),
             self.device.diagnostic()
         )
     }

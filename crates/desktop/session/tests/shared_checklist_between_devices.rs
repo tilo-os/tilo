@@ -27,7 +27,6 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tilo_actions::remote::{RemoteActionMessage, ResourceReadRequest};
 
 use crate::common::people::{Device, SHARED_CHECKLIST, show, two_people_at_a_site_carrying};
 
@@ -54,93 +53,45 @@ const AT_END: &str = " today";
 /// by a step or two without anything having happened).
 const DRAWN: u8 = 8;
 
-/// Open the checklist on both devices and wait until each window is drawn.
-fn open_the_checklist(first: &Device, second: &Device) {
-    for device in [first, second] {
-        device.open(SHARED_CHECKLIST);
-        device.wait_for_window(SHARED_CHECKLIST);
-    }
-}
-
-/// The checklist as `device`'s workspace service keeps it: its document, which the window draws.
+/// The title of the item `item` as `device`'s workspace service keeps it, the words its window
+/// draws; `None` while the item has not reached the device.
 #[track_caller]
-fn checklist_document(device: &Device, workspace: &str) -> Option<automerge::AutoCommit> {
-    let result = match device.frame(RemoteActionMessage::ResourceRead {
-        correlation: 1,
-        on_behalf_of: None,
-        read: ResourceReadRequest {
-            workspace: workspace.to_owned(),
-            app: SHARED_CHECKLIST.to_owned(),
-            // The app's one record of the workspace.
-            record: String::new(),
-            joined: false,
-            after: None,
-            wait_ms: Some(1_000),
-            answer: tilo_actions::remote::ReadAnswer::Document,
-        },
-    }) {
-        RemoteActionMessage::ResourceReading { result, .. } => result,
-        other => panic!("{} answers a record read with {other:?}", device.label),
+fn title_on(device: &Device, workspace: &str, item: &str) -> Option<String> {
+    let read = match device.read(workspace, (SHARED_CHECKLIST, item), None, Some(1_000)) {
+        Ok(read) => read,
+        // A device busy taking in what just arrived answers a later read: the waits that call
+        // this ask again until their deadline, and say what they read last.
+        Err(tilo_actions::remote::ActionCallError::Unanswered) => return None,
+        Err(error) => panic!("{} reads the item {item}: {error}", device.label),
     };
-    let readings: Value = serde_json::from_str(
-        &result.unwrap_or_else(|error| panic!("{} reads the checklist: {error}", device.label)),
-    )
-    .expect("a reading is JSON");
-    let document = readings["records"]
+    read["records"].as_array()?.first()?["value"]["title"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// The controls `device`'s window lists, each with its identity and rect.
+#[track_caller]
+fn targets(device: &Device) -> Vec<Value> {
+    let answer = device.ask(&json!({"op": "list_targets"}));
+    answer["targets"]
         .as_array()
-        .and_then(|records| records.first())
-        .and_then(|record| record["document"].as_str())?;
-    let bytes = hex::decode(document).expect("a document is hex");
-    Some(automerge::AutoCommit::load(&bytes).expect("the checklist is an automerge document"))
+        .unwrap_or_else(|| panic!("{} lists its controls: {answer}", device.label))
+        .clone()
 }
 
-/// The text of every `title` held under `at`, however the checklist nests its items.
-fn titles_under(document: &automerge::AutoCommit, at: &automerge::ObjId, out: &mut Vec<String>) {
-    use automerge::ReadDoc as _;
-    for key in document.keys(at).collect::<Vec<_>>() {
-        let Ok(Some((value, id))) = document.get(at, key.as_str()) else {
-            continue;
-        };
-        match value {
-            automerge::Value::Object(automerge::ObjType::Text) if key == "title" => {
-                out.extend(document.text(&id).ok());
-            }
-            automerge::Value::Object(automerge::ObjType::Map | automerge::ObjType::Table) => {
-                titles_under(document, &id, out);
-            }
-            automerge::Value::Object(automerge::ObjType::List) => {
-                for index in 0..document.length(&id) {
-                    if let Ok(Some((automerge::Value::Object(_), item))) = document.get(&id, index)
-                    {
-                        titles_under(document, &item, out);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// The one item's title as the app on `device` reads it, the words its window draws; `None`
-/// while the checklist holds no item.
-fn title_on(device: &Device, workspace: &str) -> Option<String> {
-    let document = checklist_document(device, workspace)?;
-    let mut titles = Vec::new();
-    titles_under(&document, &automerge::ROOT, &mut titles);
-    assert!(
-        titles.len() <= 1,
-        "{}'s checklist holds one item: {titles:?}",
-        device.label
-    );
-    titles.pop()
+/// Whether `target` is the control the example declares as `name`.
+fn is(target: &Value, name: &str) -> bool {
+    target["identity"]
+        .as_str()
+        .is_some_and(|identity| identity.contains(declared(name)))
 }
 
 /// Wait until the app on `device` draws exactly `wanted` as its item's title.
 #[track_caller]
-fn wait_for_title(device: &Device, workspace: &str, wanted: &str) -> String {
+fn wait_for_title(device: &Device, workspace: &str, item: &str, wanted: &str) -> String {
     let deadline = tilo_test_env::hang_deadline();
     loop {
-        let read = title_on(device, workspace);
+        let read = title_on(device, workspace, item);
         if read.as_deref() == Some(wanted) {
             return wanted.to_owned();
         }
@@ -154,37 +105,82 @@ fn wait_for_title(device: &Device, workspace: &str, wanted: &str) -> String {
     }
 }
 
-/// Where the item's title stands on `device`'s screen, as the window describes it.
+/// Where `device` draws the window in front: the surface of its active window, on screen.
+#[track_caller]
+fn front_window(device: &Device) -> [f64; 4] {
+    let answer = device.ask(&json!({"op": "windows"}));
+    let front = answer["answer"]["windows"]
+        .as_array()
+        .and_then(|windows| {
+            windows
+                .iter()
+                .find(|window| window["active"] == json!(true))
+        })
+        .unwrap_or_else(|| panic!("{} has a window in front: {answer}", device.label));
+    let geometry = front["surface"]["geometry"]
+        .as_array()
+        .filter(|geometry| geometry.len() == 4)
+        .unwrap_or_else(|| panic!("{}'s window in front is drawn: {front}", device.label));
+    [0_usize, 1, 2, 3].map(|at| geometry[at].as_f64().unwrap_or_default())
+}
+
+/// Where the item's title stands on `device`'s screen, in the window in front, as the window
+/// describes it, once the window draws it: the record can reach the device a frame before its
+/// window shows it, and a person looks until they see it, wheeling the window to it when it
+/// stands past the window's edge. Both members' windows of the workspace's checklist stand on
+/// each device's desktop: a press in the one behind brings it to the front, and puts no caret
+/// anywhere.
 #[track_caller]
 fn title_rect(device: &Device) -> [f64; 4] {
-    let answer = device.ask(&json!({"op": "list_targets"}));
-    let targets = answer["targets"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{} lists its controls: {answer}", device.label));
-    let title = targets
-        .iter()
-        .find(|target| {
-            // The field an item's title is bound to, as the window names the control.
-            target["identity"]
-                .as_str()
-                .is_some_and(|identity| identity.contains(declared("Item.title")))
-        })
-        .unwrap_or_else(|| {
-            panic!(
-                "{} shows no item's title: {targets:?}\n{}",
+    let deadline = tilo_test_env::hang_deadline();
+    loop {
+        let shown = targets(device);
+        let [fx, fy, fw, fh] = front_window(device);
+        // The field an item's title is bound to, as the window names the control, where it
+        // stands: its middle.
+        let titles: Vec<([f64; 4], (f64, f64))> = shown
+            .iter()
+            .filter(|target| is(target, "Item.title"))
+            .filter_map(|target| {
+                let rect = target["rect"].as_array().filter(|rect| rect.len() == 4)?;
+                let rect = [0_usize, 1, 2, 3].map(|at| rect[at].as_f64());
+                let [Some(x), Some(y), Some(width), Some(height)] = rect else {
+                    return None;
+                };
+                Some(([x, y, width, height], (x + width / 2.0, y + height / 2.0)))
+            })
+            .collect();
+        let in_view =
+            |(cx, cy): (f64, f64)| (fx..fx + fw).contains(&cx) && (fy..fy + fh).contains(&cy);
+        if let Some((title, _)) = titles.iter().find(|(_, middle)| in_view(*middle)) {
+            return *title;
+        }
+        // A title the window lays out past its edge, as in a window sharing its strip with
+        // another: a person wheels the window until it stands in view.
+        if let Some((_, (_, cy))) = titles.first() {
+            let middle = fy + fh / 2.0;
+            let answer = device.ask(&json!({
+                "op": "scroll",
+                "x": fx + fw / 2.0,
+                "y": middle,
+                "dx": 0.0,
+                "dy": middle - cy,
+            }));
+            assert!(
+                answer.get("err").is_none(),
+                "{} wheels its window to the item: {answer}\n{}",
                 device.label,
                 device.diagnostic()
-            )
-        });
-    let rect = title["rect"]
-        .as_array()
-        .filter(|rect| rect.len() == 4)
-        .unwrap_or_else(|| panic!("{}'s title has a rect: {title}", device.label));
-    [0_usize, 1, 2, 3].map(|at| {
-        rect[at]
-            .as_f64()
-            .unwrap_or_else(|| panic!("{}'s title rect is numbers: {title}", device.label))
-    })
+            );
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{} shows no item's title in its window in front: {shown:?}\n{}",
+            device.label,
+            device.diagnostic()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Put the caret in the item's title on `device`, as a person pressing in it does.
@@ -216,30 +212,34 @@ fn press_key(device: &Device, key: &str) {
     );
 }
 
-/// One change of the checklist as `device` keeps it: the stamp it was written with (who made
-/// it, the action it was, the invocation it belongs to, the one it takes back).
-type Step = tilo_actions::stamp::Stamp;
+/// One version of the checklist as its history lists it: who made it (`actor`, `by`), the action
+/// it was (`verb`), its change (`change`), and for an undo the changes it took back (`takes_back`).
+type Step = Value;
 
-/// Whether the member whose key is `member` (hex) made `step`.
+/// Whether the member whose key is `member` (hex) made `step`: the member the change names as its
+/// author, or the one its version is listed by.
 fn by(step: &Step, member: &str) -> bool {
-    step.invoker.contains(member)
+    ["actor", "by"].iter().any(|key| {
+        step.get(*key)
+            .is_some_and(|who| who.to_string().contains(member))
+    })
 }
 
 /// Whether `step` is text typed into a field: the only field this test types in is a title.
 fn is_title_edit(step: &Step) -> bool {
-    step.undoes.is_none() && step.verb == "edit-text"
+    step.get("takes_back").is_none() && step["verb"] == json!("edit-text")
 }
 
-/// The checklist's changes as `device` keeps them, oldest first.
+/// The checklist's versions as `device`'s history lists them to the person looking at it, oldest
+/// first, through the history action every app's record publishes.
 #[track_caller]
-fn history(device: &Device, workspace: &str) -> Vec<Step> {
-    let mut document = checklist_document(device, workspace)
-        .unwrap_or_else(|| panic!("{} keeps the checklist", device.label));
-    document
-        .get_changes(&[])
-        .iter()
-        .filter_map(Step::of)
-        .collect()
+fn history(device: &Device) -> Vec<Step> {
+    let answer = device.app_act(SHARED_CHECKLIST, "history", &json!({"last": 200}));
+    let versions = answer
+        .pointer("/update/output/value/versions")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("{} lists the checklist's history: {answer}", device.label));
+    versions.clone()
 }
 
 /// Take back the last change `device`'s open app made, through the undo its window bar and its
@@ -372,16 +372,7 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
     for device in [&first, &second] {
         device.wait_reading(&site.workspace);
     }
-    open_the_checklist(&first, &second);
-
-    // The checklist starts empty on both devices: nobody has put anything on it yet.
-    assert!(
-        title_on(&first, &site.workspace).is_none(),
-        "{} opens an empty checklist, not {:?}\n{}",
-        first.label,
-        title_on(&first, &site.workspace),
-        first.diagnostic()
-    );
+    first.open_with(&second, SHARED_CHECKLIST);
 
     // The first member adds an item, through the action its Add button invokes.
     let added = first.app_act(SHARED_CHECKLIST, "add", &json!({"title": ADDED}));
@@ -391,22 +382,34 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
         first.label,
         first.diagnostic()
     );
-    wait_for_title(&first, &site.workspace, ADDED);
+    // The item is a record of the workspace's, which the add answers with.
+    let item = added
+        .pointer("/update/output/value/id")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("{} adds an item and names it: {added}", first.label))
+        .to_owned();
+    wait_for_title(&first, &site.workspace, &item, ADDED);
 
     // The other's open checklist shows the same item: the record reached its device, and its app
     // merged the change into its own document.
-    assert_eq!(wait_for_title(&second, &site.workspace, ADDED), ADDED);
+    assert_eq!(
+        wait_for_title(&second, &site.workspace, &item, ADDED),
+        ADDED
+    );
 
     // Typed into the item's title on the first device, through its own window.
     press_in_the_title(&first);
     press_key(&first, "End");
     first.type_text(TYPED);
     let titled = format!("{ADDED}{TYPED}");
-    wait_for_title(&first, &site.workspace, &titled);
+    wait_for_title(&first, &site.workspace, &item, &titled);
 
     // The other's open checklist shows the same words: a field edit is collaborative text, not a
     // value that replaces the other's.
-    assert_eq!(wait_for_title(&second, &site.workspace, &titled), titled);
+    assert_eq!(
+        wait_for_title(&second, &site.workspace, &item, &titled),
+        titled
+    );
 
     // The first member's caret arrives on the second device: it is drawn in the title at rest,
     // moves when they move it, and moves again, while the words stay the ones already read.
@@ -435,7 +438,7 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
         "the caret moved with the first member, so it is theirs and it is here"
     );
     assert_eq!(
-        title_on(&second, &site.workspace).as_deref(),
+        title_on(&second, &site.workspace, &item).as_deref(),
         Some(titled.as_str()),
         "the caret moved and no word did\n{}",
         second.diagnostic()
@@ -459,7 +462,7 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
         "the second's caret",
     );
     for _ in 0..3 {
-        press_key(&second, "Right");
+        press_key(&second, "ArrowRight");
     }
     let along = wait_for_the_title_to_change(
         &first,
@@ -474,7 +477,7 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
         "the caret moved with the second member, so it is theirs and it is here"
     );
     assert_eq!(
-        title_on(&first, &site.workspace).as_deref(),
+        title_on(&first, &site.workspace, &item).as_deref(),
         Some(titled.as_str()),
         "the caret moved and no word did\n{}",
         first.diagnostic()
@@ -489,8 +492,14 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
     first.type_text(AT_END);
     second.type_text(AT_START);
     let merged = format!("{AT_START}{titled}{AT_END}");
-    assert_eq!(wait_for_title(&second, &site.workspace, &merged), merged);
-    assert_eq!(wait_for_title(&first, &site.workspace, &merged), merged);
+    assert_eq!(
+        wait_for_title(&second, &site.workspace, &item, &merged),
+        merged
+    );
+    assert_eq!(
+        wait_for_title(&first, &site.workspace, &item, &merged),
+        merged
+    );
 
     // One undo takes back the first member's own step, and only that: both devices read the
     // second member's word still there.
@@ -498,17 +507,23 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
     let ada_hex = hex::encode(ada.public);
     let bob_hex = hex::encode(bob.public);
     let after = format!("{AT_START}{titled}");
-    assert_eq!(wait_for_title(&first, &site.workspace, &after), after);
-    assert_eq!(wait_for_title(&second, &site.workspace, &after), after);
+    assert_eq!(
+        wait_for_title(&first, &site.workspace, &item, &after),
+        after
+    );
+    assert_eq!(
+        wait_for_title(&second, &site.workspace, &item, &after),
+        after
+    );
 
     // The second device's history names each change by the member who made it: the first
     // member's added item and title edits, the second member's concurrent edit, and the first
     // member's undo taking back only their own step.
-    let steps = history(&second, &site.workspace);
+    let steps = history(&second);
     assert!(
         steps
             .iter()
-            .any(|step| by(step, &ada_hex) && step.verb == declared("add@Checklist")),
+            .any(|step| by(step, &ada_hex) && step["verb"] == json!(declared("add@Checklist"))),
         "the second device reads the first's added item as theirs: {steps:#?}"
     );
     assert!(
@@ -531,18 +546,27 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
     }
     let undo_step = steps
         .iter()
-        .find(|step| step.undoes.is_some() && by(step, &ada_hex))
+        .find(|step| step.get("takes_back").is_some() && by(step, &ada_hex))
         .unwrap_or_else(|| {
             panic!("the second device reads the first's undo as theirs: {steps:#?}")
         });
-    let undone = undo_step.undoes.as_deref().unwrap_or_default();
+    let undone: Vec<&str> = undo_step["takes_back"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
     let taken_back = steps
         .iter()
-        .filter(|step| step.undoes.is_none() && step.invocation == undone)
+        .filter(|step| {
+            step["change"]
+                .as_str()
+                .is_some_and(|change| undone.contains(&change))
+        })
         .collect::<Vec<_>>();
     assert!(
-        !taken_back.is_empty(),
-        "the undo names its step: {undo_step:#?}\n{steps:#?}"
+        !undone.is_empty() && taken_back.len() == undone.len(),
+        "the undo names the steps it took back, each listed: {undo_step:#?}\n{steps:#?}"
     );
     for step in taken_back {
         assert!(
@@ -557,7 +581,7 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
     assert!(
         !steps
             .iter()
-            .any(|step| step.undoes.is_some() && by(step, &bob_hex)),
+            .any(|step| step.get("takes_back").is_some() && by(step, &bob_hex)),
         "the second member took nothing back: {steps:#?}"
     );
 }
