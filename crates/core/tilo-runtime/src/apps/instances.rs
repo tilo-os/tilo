@@ -627,6 +627,14 @@ impl Instances {
         Ok(start)
     }
 
+    /// Close the line of each run that holds `app`'s connection in `workspace`: the device
+    /// stopped that connection, so what it attested for those runs holds no more.
+    pub(crate) fn close_held_lines(&self, app: &str, workspace: &str) {
+        if let Some(processes) = self.processes.get() {
+            processes.close_held_lines(app, workspace);
+        }
+    }
+
     /// How many copies of `app` in `workspace` that show nothing ([`Self::start_with_no_view`])
     /// their process runs now: one that ended is forgotten.
     pub(crate) fn no_view_running(&self, app: &str, workspace: &str) -> usize {
@@ -781,8 +789,22 @@ impl Instances {
         }
         let processes = Arc::clone(self.processes()?);
         let instance = self.next.fetch_add(1, Ordering::Relaxed);
-        let collaboration = self.connect(app, workspace, instance, shows)?;
-        let identity = self.identity(app, workspace)?;
+        // A run that holds the app's connection for its holder keeps its line while it runs.
+        if let Shows::Nothing(Some(caller)) = &shows
+            && let Some((_, line)) = caller.launch_attestation()
+        {
+            processes.hold_line(instance, app, workspace, line.clone());
+        }
+        let (collaboration, identity) = match self
+            .connect(app, workspace, instance, shows)
+            .and_then(|collaboration| Ok((collaboration, self.identity(app, workspace)?)))
+        {
+            Ok(connected) => connected,
+            Err(error) => {
+                processes.close_line_of(instance);
+                return Err(error);
+            }
+        };
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let chooser = self.chooser_for(app, workspace);
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -815,6 +837,7 @@ impl Instances {
             .map(|_| instance)
             .map_err(|error| {
                 processes.starts.lock_recover().remove(&instance);
+                processes.close_line_of(instance);
                 format!("{app}'s instance did not start: {error}")
             })
     }

@@ -109,6 +109,9 @@ impl HostConnections for Apps {
         self.failures.forget(workspace, app);
         if crate::device::package_runs::runs_in_process(app) && !self.keeps_its_own_process(app) {
             self.connectors.stop(app, workspace);
+            // The device no longer holds the connection: what it attested for the instance that
+            // held it holds on its line no more.
+            self.instances.close_held_lines(app, workspace);
             return;
         }
         self.launched.stop_no_window(app, workspace);
@@ -208,16 +211,18 @@ impl Apps {
                      (`[entrypoint] origins`) to keep it to"
                 ));
             }
-            let launch = self.attest_holder_launch(&self.installed_app(app)?, workspace, holder)?;
             let origin = self.origin_connection(app, workspace)?;
+            let launch = self.attest_holder_launch(&self.installed_app(app)?, workspace, holder)?;
             let held = tilo_actions::remote::Caller::launched(app)
                 .acting_for(holder)
                 .in_workspace(workspace)
                 .attested(launch.clone(), self.open_line(&launch)?);
+            // The instance keeps the line while it runs; one that never started closes it here.
             return self
                 .instances
                 .start_with_no_view(app, workspace, origin, Some(&held))
-                .map(drop);
+                .map(drop)
+                .inspect_err(|_| self.lines().close(launch.statement().line));
         }
         if self.launched.no_window_running(app, workspace, None) {
             return Ok(());

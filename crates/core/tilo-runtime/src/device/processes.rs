@@ -61,6 +61,7 @@ use runtime_portal::process_link::{
     AppBuild, Descriptor, FromProcess, InstanceFds, InstanceRequest, MediaCommand, MediaView,
     OpenRequest, Packet as _, TaskFds, TaskRequest, ToProcess,
 };
+use tilo_actions::remote::launch_attestation::OpenLine;
 use tilo_lock::MutexRecover as _;
 
 use super::package_runs::{Verified, installed_apps, runs_in_process, verified_installed};
@@ -408,6 +409,9 @@ pub struct Processes {
     /// The runs that show nothing, by number, with their app and workspace: each start is told
     /// why once its run or its process ends. One that took a call by then was answered.
     pub(crate) starts: Mutex<HashMap<u64, (String, String, Ends)>>,
+    /// The line each run that holds an app's connection for its holder came on, with its app and
+    /// workspace: closed when that run or its process ends, or the device stops the connection.
+    held_lines: Mutex<HashMap<u64, (String, String, OpenLine)>>,
     generations: AtomicU64,
     /// Whether the app store is watched for reinstalls.
     follows_reinstalls: AtomicBool,
@@ -507,6 +511,7 @@ impl Processes {
             opened,
             running: Mutex::new(HashMap::new()),
             starts: Mutex::default(),
+            held_lines: Mutex::default(),
             generations: AtomicU64::new(1),
             follows_reinstalls: AtomicBool::new(false),
             playing: Mutex::new(Playing::default()),
@@ -1996,8 +2001,42 @@ impl Processes {
         self.engines().ended_process(key, generation);
     }
 
+    /// Keep `line`, the line the run `instance` of `app` in `workspace` holds its connection on,
+    /// until that run or its process ends ([`Self::close_line_of`]) or the device stops the
+    /// connection ([`Self::close_held_lines`]).
+    pub(crate) fn hold_line(&self, instance: u64, app: &str, workspace: &str, line: OpenLine) {
+        self.held_lines
+            .lock_recover()
+            .insert(instance, (app.to_owned(), workspace.to_owned(), line));
+    }
+
+    /// Close the line the run `instance` held its connection on, if it held one: what its device
+    /// attested holds on it no more.
+    pub(crate) fn close_line_of(&self, instance: u64) {
+        let held = self.held_lines.lock_recover().remove(&instance);
+        if let Some((_, _, line)) = held {
+            line.close();
+        }
+    }
+
+    /// Close the line of every run that holds `app`'s connection in `workspace`: the device
+    /// stopped it.
+    pub(crate) fn close_held_lines(&self, app: &str, workspace: &str) {
+        let mut held = self.held_lines.lock_recover();
+        held.retain(|_, (of, at, line)| {
+            let stopped = of == app && at == workspace;
+            if stopped {
+                line.close();
+            }
+            !stopped
+        });
+    }
+
     /// Tell the start of each run `ended` carried that it ended with its process, and why.
     fn starts_end(&self, ended: &Host, why: &str) {
+        for run in ended.instances.keys() {
+            self.close_line_of(*run);
+        }
         let mut starts = self.starts.lock_recover();
         for (_, _, start) in ended.instances.keys().filter_map(|run| starts.remove(run)) {
             let _ = start.send(Err(format!("its process ended: {why}")));
@@ -2007,6 +2046,7 @@ impl Processes {
     /// The process `key` (its start `generation`) says the instance of the window `instance` ended.
     /// Once its last instance ended it is idle, and ends [`IDLE`] later unless called again.
     fn ended(self: &Arc<Self>, key: &HostKey, generation: u64, instance: u64) {
+        self.close_line_of(instance);
         let start = self.starts.lock_recover().remove(&instance);
         if let Some((_, _, start)) = start {
             let _ = start.send(Err("it ended before it took a call".to_owned()));
@@ -2646,6 +2686,50 @@ mod tests {
             no_launcher(),
             Box::new(|_, _, _| Err("no package store here".to_owned())),
         )
+    }
+
+    /// A run that holds an app's connection for its holder keeps the line its device attested it
+    /// on only while it runs: once the run ends, its process ends, or the device stops that
+    /// connection, the line is closed, and the broker refuses the next call carrying it (it
+    /// reads an open line from `Lines::is_open`, and a closed one is `LineClosed`).
+    #[test]
+    fn a_held_runs_line_closes_when_the_run_ends_or_its_connection_stops() {
+        use tilo_actions::remote::launch_attestation::Lines;
+        const WORKSPACE: &str = "5ba25f73-87c5-447f-a5a6-880dc4249a81";
+        const BRIDGE: &str = "so.tilo.bridge";
+        let data = tempfile::tempdir().unwrap();
+        let processes = processes(data.path().to_owned());
+        let lines = Lines::default();
+        let (ends, stays, stopped) = (lines.open(), lines.open(), lines.open());
+        processes.hold_line(1, NOTES, WORKSPACE, ends.clone());
+        processes.hold_line(2, BRIDGE, WORKSPACE, stays.clone());
+        processes.hold_line(
+            3,
+            NOTES,
+            "4b0d9a52-7b4e-4e0d-9e0e-2b1c2a0c9a11",
+            stopped.clone(),
+        );
+
+        processes.ended(&key(WORKSPACE, NOTES), 1, 1);
+        assert!(
+            !lines.is_open(&ends),
+            "the run ended, so a call on its line is refused"
+        );
+        assert!(
+            lines.line(ends.nonce()).is_none(),
+            "nor does a new caller get that line"
+        );
+        assert!(lines.is_open(&stays), "another run's line stays open");
+
+        processes.close_held_lines(NOTES, "4b0d9a52-7b4e-4e0d-9e0e-2b1c2a0c9a11");
+        assert!(
+            !lines.is_open(&stopped),
+            "the device stopped the connection, so its run's line closed"
+        );
+        assert!(
+            lines.is_open(&stays),
+            "a connection of another app keeps its line"
+        );
     }
 
     /// The processes a launcher starts: a script that starts this test binary, which says what it

@@ -150,6 +150,11 @@ impl OpenLine {
     pub const fn nonce(&self) -> [u8; 32] {
         self.nonce
     }
+
+    /// Close this line: a statement naming it holds on it no more ([`Lines::close`]).
+    pub fn close(&self) {
+        self.lines.close(self.nonce);
+    }
 }
 
 impl PartialEq for OpenLine {
