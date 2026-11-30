@@ -50,7 +50,7 @@ impl Executor {
     /// The executor of the daemon serving the profile at `profile`: the seat's shell for the
     /// computer's own daemon on a computer whose daemon is the system's, this daemon otherwise.
     pub(crate) fn of_daemon(profile: &std::path::Path) -> Self {
-        if tilo_machine::serves_the_computer(tilo_machine::system_daemon(), Some(profile)) {
+        if crate::daemon_args::serves_the_computer(profile) {
             Self::Seat
         } else {
             Self::Local

@@ -87,7 +87,11 @@ impl std::error::Error for DeviceRefusal {}
 /// too long for a socket's address.
 pub fn sockets(login: &Path) -> Result<(PathBuf, bool), String> {
     let named = named_profile();
-    let sockets = match placed(tilo_machine::system_daemon(), named.as_deref()) {
+    let sockets = match placed(
+        &tilo_machine::SystemProfile::here(),
+        tilo_machine::system_daemon(),
+        named.as_deref(),
+    ) {
         Placed::System => PathBuf::from(SYSTEM_SOCKETS),
         Placed::Apart(profile) => profile_sockets(login, profile)?,
         Placed::Own => own_sockets(login)?,
@@ -137,11 +141,16 @@ enum Placed<'a> {
 }
 
 /// Where the daemon serving the profile `named` listens, on a computer whose daemon is the
-/// system's (`system`) or not. The system unit names its own profile and listens where every
+/// system's (`system`) or not, with the computer's profile `computers`. The computer's daemon
+/// serves its profile, owned by root or the device daemon's account, and listens where every
 /// client finds it; a daemon serving any other profile, as one account's, listens in that
 /// profile's own directory, and a command run beside it with the same profile asks it there.
-fn placed(system: bool, named: Option<&Path>) -> Placed<'_> {
-    if tilo_machine::serves_the_computer(system, named) {
+fn placed<'a>(
+    computers: &tilo_machine::SystemProfile,
+    system: bool,
+    named: Option<&'a Path>,
+) -> Placed<'a> {
+    if computers.reached(system, named) {
         Placed::System
     } else if let Some(profile) = named {
         Placed::Apart(profile)
@@ -681,23 +690,54 @@ fn answered(typed: &Value, text: &str, failed: bool) -> Result<Value, DeviceRefu
 mod tests {
     use super::*;
 
-    /// On Tilo OS the system unit names its own profile and still listens where every client
-    /// finds it, while a daemon a test or a VM host starts over a profile of its own listens apart,
-    /// as that account's, and is not the computer's.
+    /// The computer's daemon serves its profile, owned by root or the device daemon's account, and
+    /// listens where every client finds it, whether the unit says so or the profile is named; a
+    /// daemon a test or a VM host starts over a profile of its own listens apart, as that
+    /// account's, and so does one over the computer's path that another account owns.
+    #[cfg(unix)]
     #[test]
-    fn the_system_units_profile_is_the_computers_and_any_other_is_apart() {
-        let system_profile = Path::new(tilo_machine::DAEMON_SYSTEM_PROFILE);
-        assert_eq!(placed(true, Some(system_profile)), Placed::System);
-        assert_eq!(placed(true, None), Placed::System);
-        let apart = Path::new("/var/tmp/owner/daemon");
-        assert_eq!(placed(true, Some(apart)), Placed::Apart(apart));
-        assert_eq!(placed(false, Some(apart)), Placed::Apart(apart));
-        // Off Tilo OS no profile is the system's, whatever its path.
+    fn the_computers_profile_is_the_computers_and_any_other_is_apart() {
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let system_profile = dir.path().join("state");
+        std::fs::create_dir(&system_profile).unwrap();
+        let owner = std::fs::metadata(&system_profile).unwrap().uid();
+        // This test's account stands in for the device daemon's.
+        let computers =
+            tilo_machine::SystemProfile::new(system_profile.clone(), Some(owner), owner);
         assert_eq!(
-            placed(false, Some(system_profile)),
-            Placed::Apart(system_profile)
+            placed(&computers, true, Some(&system_profile)),
+            Placed::System
         );
-        assert_eq!(placed(false, None), Placed::Own);
+        assert_eq!(
+            placed(&computers, false, Some(&system_profile)),
+            Placed::System
+        );
+        assert_eq!(placed(&computers, true, None), Placed::System);
+        let apart = Path::new("/var/tmp/owner/daemon");
+        assert_eq!(placed(&computers, true, Some(apart)), Placed::Apart(apart));
+        assert_eq!(placed(&computers, false, Some(apart)), Placed::Apart(apart));
+        assert_eq!(placed(&computers, false, None), Placed::Own);
+
+        // The same path owned by an account that is neither root nor the daemon's is one
+        // account's profile, however it is named.
+        if owner != 0 {
+            let others = tilo_machine::SystemProfile::new(
+                system_profile.clone(),
+                Some(owner.wrapping_add(1)),
+                owner,
+            );
+            assert_eq!(
+                placed(&others, false, Some(&system_profile)),
+                Placed::Apart(&system_profile)
+            );
+            assert_eq!(placed(&others, true, None), Placed::Own);
+        }
+        // A link to it is not the computer's profile.
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&system_profile, &link).unwrap();
+        let linked = tilo_machine::SystemProfile::new(link.clone(), Some(owner), owner);
+        assert_eq!(placed(&linked, false, Some(&link)), Placed::Apart(&link));
     }
 
     /// A sockets' directory whose longest socket path still fits a socket's address is taken; one

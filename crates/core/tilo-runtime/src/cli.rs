@@ -124,7 +124,9 @@ fn run() -> io::Result<()> {
             daemon::validate_profile(&args.profile)?;
             configure_profile(&args.profile)?;
         } else {
-            // The person's own profile, made on the first start.
+            // The person's own profile, made on the first start; on Tilo OS the computer's, which
+            // only the account that owns it serves and none makes.
+            crate::daemon_args::judge_profile(&args.profile, &tilo_machine::SystemProfile::here())?;
             tilo_files::native::private::directory(&args.profile)?;
         }
     }

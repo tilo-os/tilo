@@ -1138,7 +1138,7 @@ pub fn write_device_key(path: &Path, sk: &SigningKey) -> io::Result<()> {
 
 /// The account the device's daemon runs as on every computer, the one process that reads the
 /// machine's key.
-pub const DEVICE_DAEMON_ACCOUNT: &str = "tilo";
+pub const DEVICE_DAEMON_ACCOUNT: &str = tilo_machine::DAEMON_ACCOUNT;
 
 /// The uid and primary gid of [`DEVICE_DAEMON_ACCOUNT`].
 ///
@@ -1147,29 +1147,7 @@ pub const DEVICE_DAEMON_ACCOUNT: &str = "tilo";
 /// This computer has no such account.
 #[cfg(unix)]
 pub fn device_daemon_owner() -> io::Result<(u32, u32)> {
-    let name = std::ffi::CString::new(DEVICE_DAEMON_ACCOUNT).map_err(io::Error::other)?;
-    // SAFETY: an all-zero passwd is a valid out-buffer for getpwnam_r.
-    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
-    let mut buffer = vec![0_u8; 16 * 1024];
-    let mut found: *mut libc::passwd = std::ptr::null_mut();
-    // SAFETY: a NUL-terminated name, and out-pointers to the entry, its string buffer of the
-    // length given, and the result, all live for the call.
-    let rc = unsafe {
-        libc::getpwnam_r(
-            name.as_ptr(),
-            &raw mut entry,
-            buffer.as_mut_ptr().cast(),
-            buffer.len(),
-            &raw mut found,
-        )
-    };
-    if rc != 0 || found.is_null() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("this computer has no `{DEVICE_DAEMON_ACCOUNT}` account for its device daemon"),
-        ));
-    }
-    Ok((entry.pw_uid, entry.pw_gid))
+    tilo_machine::daemon_account()
 }
 
 /// No computer without Unix accounts keeps its device key in a file a daemon account owns.

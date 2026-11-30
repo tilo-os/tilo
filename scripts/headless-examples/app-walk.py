@@ -802,7 +802,11 @@ class MachineDaemon:
         # person and never a shell, since their part cannot start without their identity.
         if self.PROFILE.exists():
             shutil.rmtree(self.PROFILE)
+        # Made by root, the account the daemon runs as: a daemon is the computer's only when it
+        # runs as root or `tilo` and that same account owns the computer's profile, and it refuses
+        # the profile otherwise.
         self.PROFILE.mkdir(parents=True, exist_ok=True)
+        os.chown(self.PROFILE, 0, 0)
         self.PROFILE.chmod(0o700)
         # This machine's own app catalogue, as the daemon reads it for the workspaces founded
         # here (its profile's `registries.toml`, `tilo-runtime`'s `FOUNDING_REGISTRIES`): the

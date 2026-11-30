@@ -31,6 +31,7 @@ use tilo_mcp::session_api::{Asking, bridge_stdio};
 use tilo_socket::{Listener, Stream};
 
 use crate::daemon_args::invalid;
+use crate::daemon_args::serves_the_computer;
 pub use crate::daemon_args::{Mode, default_profile, parse_args, validate_profile};
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(300);
@@ -172,12 +173,6 @@ pub(crate) fn service_sockets(profile: &Path) -> io::Result<PathBuf> {
     let account = tilo_api::daemon::admission::installed()
         .and_then(tilo_api::daemon::admission::Admission::device_person_uid);
     service_sockets_at(&own, serves_the_computer(profile), account)
-}
-
-/// Whether the daemon serving `profile` is the computer's: Tilo OS's system unit, serving every
-/// account of it. A daemon started over any other profile, there too, is one account's.
-fn serves_the_computer(profile: &Path) -> bool {
-    tilo_machine::serves_the_computer(tilo_api::daemon::system_daemon(), Some(profile))
 }
 
 /// [`service_sockets`] for a daemon that is the computer's (`system`) or one account's, serving
@@ -559,7 +554,10 @@ impl Running {
         stop: crate::device::serve::Stop,
         tenant: Option<&Tenant>,
     ) -> io::Result<Self> {
-        validate_profile(profile)?;
+        // Whether this daemon is the computer's, judged once from who owns the profile and who this
+        // daemon runs as, before anything is made in it: what the admission below trusts.
+        let computers =
+            crate::daemon_args::open_profile(profile, &tilo_machine::SystemProfile::here())?;
         // A profile is one daemon's: this holds it for as long as the daemon serves it, and the
         // pid it records there is how a launcher of the daemon finds it, which a daemon keeping
         // this computer's device key says no other way of itself.
@@ -575,11 +573,8 @@ impl Running {
         // under the system unit the account that made the device's person, kept in the profile,
         // and the people signed in act as themselves.
         tilo_api::daemon::admission::install(
-            tilo_api::daemon::admission::Admission::new(
-                crate::seats::own_account(),
-                serves_the_computer(profile),
-            )
-            .keeping_accounts_in(profile.to_path_buf())?,
+            tilo_api::daemon::admission::Admission::new(crate::seats::own_account(), computers)
+                .keeping_accounts_in(profile.to_path_buf())?,
         );
         // The native endpoint answers from boot, before anyone's certificate names this device
         // and while its person's services start: the device's own actions first, the person's
@@ -597,7 +592,7 @@ impl Running {
         #[cfg(target_os = "linux")]
         watch_shell_stalls();
         #[cfg(unix)]
-        if serves_the_computer(profile) {
+        if computers {
             use std::os::unix::fs::PermissionsExt as _;
             // Every account reaches it; the admission decides what each is answered.
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666))?;
