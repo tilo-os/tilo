@@ -23,8 +23,8 @@ use tilo_compositor::{InputEvent, OutputConfig};
 use tilo_desktop_model::{Layout, Strip, StripId, Workspace, WorkspaceId};
 use tilo_session::{Options, Session};
 use tilolang_service::ResourceService;
-use ui::kurbo::Rect;
 
+use crate::common::shot;
 use crate::common::switcher;
 use crate::common::tree::window;
 use crate::common::window::{KEY_A, KEY_ESCAPE};
@@ -32,7 +32,6 @@ use crate::common::{
     CANVAS, HEIGHT, NOTE_TITLE, PERSON, TITLES, WIDTH, notebook as notes, on_display, on_screen,
     press, press_where, show_preset, until,
 };
-use crate::common::{changed, shot};
 
 /// What the strips show of a shell holding no window: their own empty state, which no other surface
 /// of the shell shows.
@@ -180,32 +179,6 @@ fn a_placed_note_with_no_reactions_opens_its_page() {
     });
 }
 
-/// Where the control or text `name` of the shell stands, once the app showing it has laid it out:
-/// where it stands on the display, and how tall it is.
-fn until_bounds(session: &mut Session, name: &str) -> (f64, f64, f64, f64) {
-    let mut found = None;
-    until(session, name, |session| {
-        found = session
-            .shell_control(name)
-            .or_else(|| session.shell_text_bounds(name));
-        found.is_some()
-    });
-    found.expect("the app's control stands in the shell's tree")
-}
-
-/// Where the switch between the presets stands: the bar's own menu, which names the preset the shell
-/// shows (`showing`).
-fn preset_switch(session: &Session, showing: &str) -> (f64, f64, f64, f64) {
-    session
-        .shell_control(&format!("Showing {showing}"))
-        .unwrap_or_else(|| {
-            panic!(
-                "the bar shows the preset {showing}: {:?}",
-                session.accessible_labels()
-            )
-        })
-}
-
 /// The chrome's published resource.
 const CHROME: &str = "desktop:chrome";
 /// The shell's published resource, which its actions are called on.
@@ -262,17 +235,6 @@ fn window_frame(session: &Session, name: &str) -> Option<(f64, f64, f64, f64)> {
         .max_by(|a, b| (a.2 * a.3).total_cmp(&(b.2 * b.3)))
 }
 
-/// Where the window the shell shows as `name` stands, when the whole of it is on a display `width`
-/// by `height`: [`within`] for the window's frame.
-fn window_within(
-    session: &Session,
-    name: &str,
-    width: i32,
-    height: i32,
-) -> Option<(f64, f64, f64, f64)> {
-    window_frame(session, name).filter(|&rect| whole_on(rect, width, height))
-}
-
 /// Where the menu of the window the shell shows as `name` stands on the standard display: the
 /// window's own menu in the pill of its one bar ("This window", `window_controls`). Every strip's
 /// window carries one by that name, so it is the one in the window's frame at an icon's
@@ -301,11 +263,6 @@ fn press_window_menu(session: &mut Session, name: &str) {
         &format!("the menu of the window {name}"),
         |session| window_menu(session, name),
     );
-}
-
-/// Whether two rectangles `(x, y, w, h)` share any area.
-fn intersects(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
-    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
 }
 
 /// The session with the shell on a device whose every id sits above `i64::MAX` : the salt is the

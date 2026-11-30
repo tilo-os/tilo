@@ -90,11 +90,6 @@ fn listed_agent(session: &Session, key: &str) -> settings::WorkspaceAgent {
         .expect("the settings list the agent")
 }
 
-/// The review the Agents tab shows now.
-fn shown_review(session: &Session) -> settings::AgentReview {
-    agents_shown(session).review.expect("the review is up")
-}
-
 /// The id of the workspace in front.
 fn front_workspace(session: &Session) -> String {
     session.handle().read(|tree| {

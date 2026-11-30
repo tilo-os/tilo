@@ -2467,15 +2467,6 @@ fn second_strip(session: &mut Session, first: &str, second: &str, app: &str) -> 
     tab
 }
 
-/// Open the overview's menu of its (only, or first) window, and wait for `item` in it.
-fn window_menu(session: &mut Session, item: &str) {
-    until(session, |session| {
-        session.shell_control("This window").is_some()
-    });
-    press(session, "This window");
-    until(session, |session| session.shell_control(item).is_some());
-}
-
 /// The launcher's row of a window goes to it: `focus` on the window's own resource.
 #[test]
 fn a_press_on_a_launcher_row_brings_its_window_front() {
@@ -4069,16 +4060,4 @@ fn bar_band_controls(session: &Session) -> Vec<(String, (f64, f64, f64, f64))> {
 /// Run frames until what a setting wrote is drawn: nothing the views read reports itself.
 fn settle(session: &mut Session) {
     drawn(session);
-}
-
-/// Turn the person's dark mode on or off, as the quick settings' tile does: the settings' own
-/// published action.
-fn set_appearance(session: &mut Session, dark: bool) {
-    session
-        .invoke(
-            "settings/appearance",
-            "set-dark-mode",
-            &serde_json::Map::from_iter([("on".to_owned(), serde_json::json!(dark))]),
-        )
-        .expect("the appearance changes");
 }

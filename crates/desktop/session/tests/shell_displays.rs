@@ -269,15 +269,6 @@ fn a_part_steps_aside_on_the_display_a_fullscreen_window_owns() {
     });
 }
 
-/// The tree the shell's part exports, as a screen reader reads it.
-fn shell_tree(session: &Session) -> Vec<(ui::accesskit::NodeId, Node)> {
-    windows(session)
-        .into_iter()
-        .find(|(_, name, _)| name == "Desktop shell")
-        .map(|(_, _, tree)| tree.nodes)
-        .expect("the shell's window")
-}
-
 /// Wait for the part on `output` to draw `name`: the move that put it there is the session's, not
 /// a frame's, so the shell draws the new arrangement on the passes after it. A window still
 /// starting spins, so the shell need not come to rest for this to hold.
