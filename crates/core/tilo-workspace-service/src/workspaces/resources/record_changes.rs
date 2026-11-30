@@ -514,8 +514,7 @@ impl Workspaces {
                         .map(Box::new);
                 } else if stamp.invoker.is_empty() {
                     let person = known_as
-                        .map(hex::encode)
-                        .unwrap_or_else(|| hex::encode(device.cert.user_public_key));
+                        .map_or_else(|| hex::encode(device.cert.user_public_key), hex::encode);
                     stamp.invoker = Stamp::by(&tilo_member_types::Acting::person(person).by);
                 }
                 // Read by whom its type names, when it names anyone; else by every member.

@@ -961,6 +961,50 @@ tilo_test_env::scenario! {
         take(&mut receiver, message, now).expect("the device's own write names its person");
     }
 
+    phase a_devices_person_is_the_one_each_workspace_names_it_as;
+    {
+        // The daemon's own device carries one certificate; each workspace it keeps names it as
+        // the server it joined there, under the person it joined as. Where a copy holds no row
+        // for the device, that signed address decides, not the certificate the device carries.
+        let (mut peer, own, _member_key, _member, now) = crate::admission_tests::seeded();
+        let address = own.verifying_key().to_bytes();
+        assert_eq!(
+            peer.person_of_device(&address),
+            Some(address),
+            "before the workspace names it, the certificate it carries decides"
+        );
+        let names_it_as = |peer: &mut StatePeer, seed: u8| {
+            let person = SigningKey::from_bytes(&[seed; 32]);
+            let recert = crate::fixture::labelled_with(
+                &person,
+                &own,
+                "certified again",
+                DeviceCapabilities::member(),
+                1,
+                None,
+            );
+            let hint = tilo_workspace_join::sign_transport_hint(
+                "iroh",
+                "here",
+                recert,
+                [3; 32],
+                &own,
+            )
+            .expect("the device signs where it answers");
+            peer.governance_mut()
+                .author_keeping_device(&hint, &own, now)
+                .expect("the owner names its server");
+            person.verifying_key().to_bytes()
+        };
+        // Two workspaces, the same device named as two people.
+        let first = names_it_as(&mut peer, 9);
+        let (mut elsewhere, _own, _member_key, _member, _now) = crate::admission_tests::seeded();
+        let second = names_it_as(&mut elsewhere, 8);
+        assert_ne!(first, second);
+        assert_eq!(peer.person_of_device(&address), Some(first));
+        assert_eq!(elsewhere.person_of_device(&address), Some(second));
+    }
+
     phase placed_work_syncs_through_a_device_without_the_records_keys;
     {
         // A host device runs a caller's action and writes the change; a server

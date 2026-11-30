@@ -52,8 +52,8 @@ pub(in crate::state) fn restore(
     // The certificate this device carries now is added for a device the workspace knows nowhere:
     // one it knows already is the certificate it enrolled, which can name another person.
     let key = authority.device_public_key;
-    if !certificates.contains_key(&key) {
-        certificates.insert(key, verify(authority.clone(), Some(now_ns))?);
+    if let std::collections::btree_map::Entry::Vacant(entry) = certificates.entry(key) {
+        entry.insert(verify(authority.clone(), Some(now_ns))?);
     }
     Ok(certificates)
 }

@@ -351,34 +351,42 @@ impl StatePeer {
             .map(|cert| cert.as_ref().clone())
     }
 
-    /// The person `device` is a device of, as this copy has met it: the
-    /// certificate a link's hello brought, the workspace's own roster row for
-    /// it whose certificate verifies, or the signed address naming it among
-    /// those keeping the workspace. `None` for a device this copy has met
-    /// nowhere, or whose certificate a revocation here refuses.
+    /// The certificate the workspace itself holds for `device`: its member row for the device,
+    /// or the signed address naming it among those keeping the workspace (its server). The
+    /// workspace's word can name another person than the certificate the device carries now: a
+    /// device certified again for another person stays in the workspaces it joined under the
+    /// first. `None` for a device the workspace names nowhere.
     #[must_use]
-    pub fn person_of_device(&self, device: &[u8; 32]) -> Option<[u8; 32]> {
-        let unrevoked = |cert: &DeviceCert| {
-            (!self.core.revocations.refuses(cert)).then_some(cert.user_public_key)
-        };
-        if self.core.certificates.contains_key(device) {
-            return self
-                .verified_device(device)
-                .map(|cert| cert.user_public_key);
-        }
+    pub fn workspace_certificate(&self, device: &[u8; 32]) -> Option<DeviceCert> {
         if let Some(verified) = self
             .core
             .workspace_doc
             .as_ref()
             .and_then(|doc| doc.identity_certificates().get(&hex::encode(device)))
         {
-            return unrevoked(verified.as_ref());
+            return Some(verified.as_ref().clone());
         }
         self.governance()
             .keeping_devices()
             .into_iter()
             .find(|hint| hint.host.device_public_key == *device)
-            .and_then(|hint| unrevoked(&hint.host))
+            .map(|hint| hint.host)
+    }
+
+    /// The person `device` is a device of, as the workspace knows it: its member row for the
+    /// device, the signed address naming it among those keeping the workspace, or the
+    /// certificate a link's hello brought for a device the workspace names nowhere. `None` for
+    /// a device this copy has met nowhere, or whose certificate a revocation here refuses.
+    #[must_use]
+    pub fn person_of_device(&self, device: &[u8; 32]) -> Option<[u8; 32]> {
+        let unrevoked = |cert: &DeviceCert| {
+            (!self.core.revocations.refuses(cert)).then_some(cert.user_public_key)
+        };
+        if let Some(cert) = self.workspace_certificate(device) {
+            return unrevoked(&cert);
+        }
+        self.verified_device(device)
+            .map(|cert| cert.user_public_key)
     }
 
     /// Whether `person` is a member of this workspace, at any role: the owner,
@@ -684,11 +692,17 @@ impl StatePeer {
         }
         match backend::member::role(&self.core, source, now) {
             Ok((_, delegate)) => {
-                let cert = self.certificate(source, now)?;
+                // Whom the workspace knows this device as decides what it may do: its own row
+                // or the address naming it among those keeping the workspace, not the
+                // certificate the device carries now.
+                let cert = match self.workspace_certificate(source) {
+                    Some(cert) => cert,
+                    None => self.certificate(source, now)?.clone(),
+                };
                 let person = hex::encode(cert.user_public_key);
                 Ok((
                     person,
-                    backend::member::foreign(cert, &self.core.origin),
+                    backend::member::foreign(&cert, &self.core.origin),
                     delegate,
                     cert.capabilities.workspace_name(),
                 ))

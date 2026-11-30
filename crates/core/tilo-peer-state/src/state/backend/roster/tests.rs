@@ -35,7 +35,7 @@ tilo_test_env::scenario! {
         let conflicting = labeled(member.clone(), "different signed label");
         assert!(matches!(
             restore(
-                vec![member.clone(), conflicting.clone()],
+                vec![member.clone(), conflicting],
                 Vec::new(),
                 &authority,
                 now

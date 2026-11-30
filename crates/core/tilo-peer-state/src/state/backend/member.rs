@@ -40,13 +40,19 @@ enum Removal {
 }
 /// A current member's role, and the bound on it when its device is a
 /// delegate.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the workspace's word for a device is read as one step: its row or address, the \
+              certificate it carries, its revocations and the delegation it holds"
+)]
 fn current(
     peer: &PeerCore,
     source: &[u8; 32],
     now: SystemTime,
     removal: Removal,
 ) -> Result<(Role, Option<crate::state::ActingAs>), MembershipError> {
-    let cert = match removal {
+    // What the device carries now, for the validity every reader asks of it.
+    let _held = match removal {
         Removal::Refuses => peer.certificate_typed(source, now),
         Removal::IsHistory => peer.certificate_held(source, now),
     }
@@ -75,40 +81,62 @@ fn current(
     }
     let policy = workspace.workspace_policy(&peer.workspace);
     let key = key_text(source);
-    // Decoded once per document state, not on every lookup.
+    // Decoded once per document state, not on every lookup. The workspace's own row for the
+    // device is whom it is here; a device it names among those keeping the workspace (its
+    // server) is known by that signed address. The certificate a link brought is the device's
+    // current one, which can name another person once its person certified it again for one.
     let identity = workspace
         .identities()
         .get(key.as_str())
-        .ok_or(MembershipError::Absent)?
-        .as_ref()
-        .map_err(|error| MembershipError::MalformedIdentity(error.clone()))?;
-    if identity.device_cert != *cert {
-        return Err(MembershipError::CertificateMismatch);
-    }
-    let mut revoked = false;
-    for entry in &identity.revocations {
-        if entry.user_public_key != cert.user_public_key {
-            return Err(MembershipError::RevocationRoot);
+        .map(|identity| {
+            identity
+                .as_ref()
+                .map_err(|error| MembershipError::MalformedIdentity(error.clone()))
+        })
+        .transpose()?;
+    let keeping = if identity.is_none() {
+        super::super::keeping_devices_of(workspace)
+            .into_iter()
+            .find(|hint| hint.host.device_public_key == *source)
+            .map(|hint| hint.host)
+    } else {
+        None
+    };
+    let cert = match (identity, &keeping) {
+        (Some(row), _) => &row.device_cert,
+        (None, Some(host)) => host,
+        (None, None) => return Err(MembershipError::Absent),
+    };
+    if let Some(identity) = &identity {
+        let mut revoked = false;
+        for entry in &identity.revocations {
+            if entry.user_public_key != cert.user_public_key {
+                return Err(MembershipError::RevocationRoot);
+            }
+            // The historical temporary union only served is_revoked(source).
+            // Verify EVERY row, in the same order, including duplicate targets and
+            // rows after a matching target. No cloned revocation map is necessary.
+            tilo_user_identity::verify_revocation_entry(entry)
+                .map_err(MembershipError::Revocation)?;
+            revoked |= &entry.revoked_device_public_key == source;
         }
-        // The historical temporary union only served is_revoked(source).
-        // Verify EVERY row, in the same order, including duplicate targets and
-        // rows after a matching target. No cloned revocation map is necessary.
-        tilo_user_identity::verify_revocation_entry(entry).map_err(MembershipError::Revocation)?;
-        revoked |= &entry.revoked_device_public_key == source;
+        if revoked && removal == Removal::Refuses {
+            return Err(MembershipError::Revoked);
+        }
+        identity
+            .delegate_acting(&peer.workspace, crate::state::now_ns(now))
+            .map_err(MembershipError::Delegate)?;
     }
-    if revoked && removal == Removal::Refuses {
-        return Err(MembershipError::Revoked);
-    }
-    identity
-        .delegate_acting(&peer.workspace, crate::state::now_ns(now))
-        .map_err(MembershipError::Delegate)?;
     let person = key_text(&cert.user_public_key);
     let role =
         role_in(policy, &peer.workspace, person.as_str()).ok_or(MembershipError::NoMembership)?;
     // A delegate acts with its person's authority bounded by its own: an
     // agent by the agent preset. It does not govern the workspace, and never
     // rises above an Editor.
-    let delegate = match identity.delegate.as_ref() {
+    let delegate = match identity
+        .as_ref()
+        .and_then(|identity| identity.delegate.as_ref())
+    {
         // A key its person's root certified as one of their agents is that agent, by the id the
         // certificate names, whichever device holds the key: one agent on every device, acting
         // with its grants here and never as its person. A grant that names no agent — one for a
