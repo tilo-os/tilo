@@ -280,11 +280,11 @@ fn receipt(workspace: &HostedWorkspace, n: u8) -> tilo_peer_state::join_log::Joi
         remote_endpoint: [n; 32],
         request_id: [n; 32],
         proof_digest: [n; 32],
-        bootstrap: tilo_peer_state::join::JoinBootstrap {
+        bootstrap: tilo_workspace_join::JoinBootstrap {
             version: 1,
             invite_id: [n; 32],
             device_cert: cert,
-            role: tilo_peer_state::join::Role::Editor,
+            role: tilo_workspace_join::Role::Editor,
             workspace_id: workspace.record.workspace_id,
             host: workspace.record.owner.clone(),
             certified_roster: Vec::new(),

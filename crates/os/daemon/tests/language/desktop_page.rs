@@ -1685,11 +1685,7 @@ fn another_members_page_asks_their_browser_to_sign_the_read_of_their_own_desktop
         let computer = Computer::of(&daemon, &workspace);
         computer.open_first(host.person(), (TASKS, "Tasks")).await;
         let (_laptop, bo, root) = host
-            .other_member(
-                "Bo's laptop",
-                &workspace,
-                tilo_peer_state::join::Role::Editor,
-            )
+            .other_member("Bo's laptop", &workspace, tilo_workspace_join::Role::Editor)
             .await;
         let browser = host::certified(
             &root,
