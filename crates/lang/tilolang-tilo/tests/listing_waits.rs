@@ -132,7 +132,7 @@ fn a_listing_the_store_has_not_answered_waits_rather_than_reading_empty() {
             vec![OriginWrite::Insert {
                 owner: root,
                 field: items,
-                ty: item.id.clone(),
+                ty: item.id,
                 fields: Vec::new(),
             }],
             Some("2026-01-01T00:00:00Z".to_owned()),
