@@ -2544,6 +2544,15 @@ impl Host {
 
     /// Every record [`Self::records`] answers, or only the app `app`'s own.
     fn records_of(&self, app: Option<&str>) -> Vec<(Rc<Package>, String, String)> {
+        self.listed_records(app).unwrap_or_default()
+    }
+
+    /// The records [`Self::records`] answers, or only the app `app`'s own, as the store answered
+    /// them: `None` while it has not answered a listing yet, which lists what it has not read
+    /// rather than what the workspace holds. A type whose listing failed lists none of its
+    /// records.
+    #[must_use]
+    pub fn listed_records(&self, app: Option<&str>) -> Option<Vec<(Rc<Package>, String, String)>> {
         let mut out = Vec::new();
         for package in self
             .packages()
@@ -2551,17 +2560,17 @@ impl Host {
             .filter(|package| app.is_none_or(|app| package.meta.app == app))
         {
             for declared in &package.meta.types {
-                for doc in self
-                    .inner
-                    .store
-                    .resources_of(&declared.id)
-                    .unwrap_or_default()
-                {
+                let docs = match self.inner.store.resources_of(&declared.id) {
+                    Ok(docs) => docs,
+                    Err(StoreError::Pending(_)) => return None,
+                    Err(_) => Vec::new(),
+                };
+                for doc in docs {
                     out.push((Rc::clone(&package), declared.name.clone(), doc));
                 }
             }
         }
-        out
+        Some(out)
     }
 
     /// Whether `module` is trusted code.

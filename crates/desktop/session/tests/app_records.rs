@@ -121,15 +121,21 @@ fn texts_of(node: &tilolang_tilo::runtime::UiNode, out: &mut Vec<String>) {
     }
 }
 
-/// The published root of the Tasks app, as the session publishes it.
-fn tasks_root(session: &Session) -> String {
+/// The published root of the Tasks app, once the session publishes it: the session publishes
+/// what its services hold on a turn of its own, after the window read the workspace's store.
+fn tasks_root(session: &mut Session) -> String {
     let prefix = format!("tl:{TASKS}:root-");
-    session
-        .resources()
-        .into_iter()
-        .find(|spec| spec.id.as_str().starts_with(&prefix))
-        .map(|spec| spec.id.as_str().to_owned())
-        .expect("the Tasks root is published")
+    wait_for(
+        session,
+        "the Tasks root, published by the session",
+        |session| {
+            session
+                .resources()
+                .into_iter()
+                .find(|spec| spec.id.as_str().starts_with(&prefix))
+                .map(|spec| spec.id.as_str().to_owned())
+        },
+    )
 }
 
 /// The tasks `host` reads, each with its title and whether it is done.
@@ -375,7 +381,7 @@ fn a_task_made_by_the_apps_action_is_found_by_the_repl_and_the_window() {
             .any(|(_, title, _)| title == SEEDED_TASK)
             .then_some(())
     });
-    let tasks = tasks_root(&session);
+    let tasks = tasks_root(&mut session);
 
     session
         .invoke(

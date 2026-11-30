@@ -1948,16 +1948,20 @@ impl Publications {
     /// Every document of the workspace: the resources of the loaded packages that no collection
     /// holds, or, for `app`, only the app's own ([`crate::host::Host::records_of_app`]).
     fn documents(host: &crate::host::Host, app: Option<&str>) -> Vec<String> {
-        let records = match app {
-            Some(app) => host.records_of_app(app),
-            None => host.records(),
-        };
+        Self::listed_documents(host, app).unwrap_or_default()
+    }
+
+    /// [`Self::documents`], as the store answered them: `None` while it has not answered a
+    /// listing yet, when what it lists is what it has not read, never what the workspace holds.
+    fn listed_documents(host: &crate::host::Host, app: Option<&str>) -> Option<Vec<String>> {
         let mut seen = BTreeSet::new();
-        records
-            .into_iter()
-            .map(|(_, _, doc)| doc)
-            .filter(|doc| !doc.contains('/') && seen.insert(doc.clone()))
-            .collect()
+        Some(
+            host.listed_records(app)?
+                .into_iter()
+                .map(|(_, _, doc)| doc)
+                .filter(|doc| !doc.contains('/') && seen.insert(doc.clone()))
+                .collect(),
+        )
     }
 
     /// Every document of the workspace, published whole: what a caller that asks about the whole
@@ -2506,7 +2510,12 @@ impl Publications {
         planner: &Arc<dyn Planner>,
         touched: &mut Vec<String>,
     ) {
-        let docs = Self::documents(host, self.own_app.as_deref());
+        // A store that has not answered the listing yet has not lost what it holds: what is
+        // published stands, and everything is read again on the next update, once it answered.
+        let Some(docs) = Self::listed_documents(host, self.own_app.as_deref()) else {
+            self.fresh = true;
+            return;
+        };
         self.listed.clone_from(&docs);
         let now: BTreeSet<&str> = docs.iter().map(String::as_str).collect();
         let gone: Vec<String> = self
