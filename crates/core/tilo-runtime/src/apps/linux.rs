@@ -629,9 +629,6 @@ pub(super) fn connector(
 
 /// The launcher's command for `app` in `workspace`, as installed, with the profile's services,
 /// the launcher it runs, and the file of the person's grants for it, which the caller hands on
-/// (`--capabilities`): a window or a connector adds its own.
-/// The launcher's command for `app` in `workspace`, as installed, with the profile's services,
-/// the launcher it runs, and the file of the person's grants for it, which the caller hands on
 /// (`--capabilities`): a window or a connector adds its own. A connector launch names its origin
 /// here, in the launcher's own arguments: the launcher reads it to give the process the sandbox
 /// its manifest declares for that origin, and names it to the process in the variable the origin
