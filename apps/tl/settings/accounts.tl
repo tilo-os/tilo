@@ -10,6 +10,9 @@
 /// the calendars they hold, so a person sets one up without leaving.
 template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
     state form: Bool = false
+    // Why the last add failed, in the words of the service that refused it: it stands over the
+    // form, which stays open, until the person tries again.
+    state problem: Text = ""
     state editing: Text = ""
     state choosing: Text = ""
     state name: Text = ""
@@ -389,6 +392,9 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
         }
     }
     ui.Section("Connect an account") {
+        if problem != "" {
+            ui.Banner("The account was not added", message: problem, kind: .warning)
+        }
         if cloud_kind == "icloud-account" {
             ui.Text(
                 "iCloud Mail and Calendar take an app-specific password. Make one on Apple's account page under Sign-In and Security, then paste it here.",
@@ -409,23 +415,27 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                     on press: set(cloud_kind, "").then(set(address, "")).then(set(password, ""))
                 }
                 ui.Button("Add account", role: .primary) {
-                    on press: accounts
-                        .add_mail(
+                    on press: {
+                        let why = add_mail_account(
                             address: address,
                             displayName: address,
                             username: address,
-                            incomingHost: "imap.mail.me.com",
-                            incomingPort: 993,
-                            outgoingHost: "smtp.mail.me.com",
-                            outgoingPort: 587,
+                            incoming: "imap.mail.me.com",
+                            outgoing: "smtp.mail.me.com",
                             password: password,
-                            services: .some(
-                                accounts.AccountServices(mail: true, calendar: true, files: false),
-                            ),
+                            identities: [],
+                            calendars: true,
+                            incomingPort: .some(993),
+                            outgoingPort: .some(587),
                         )
-                        .then(set(cloud_kind, ""))
-                        .then(set(address, ""))
-                        .then(set(password, ""))
+                        if why == "" {
+                            set(problem, "").then(set(cloud_kind, ""))
+                                .then(set(address, ""))
+                                .then(set(password, ""))
+                        } else {
+                            set(problem, why)
+                        }
+                    }
                 }
             }
         } else if form {
@@ -582,50 +592,60 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
             row(gap: .related, align: .center, wrap: true) {
                 if sign_in_item != "" {
                     ui.Button("Add from Passwords", role: .primary) {
-                        on press: accounts
-                            .add_mail_with_item(
+                        on press: {
+                            let why = add_mail_from_item(
                                 address: address,
                                 displayName: name,
-                                username: if username == "" { .none } else { .some(username) },
-                                incomingHost: incoming,
-                                outgoingHost: outgoing,
-                                password: sign_in_item,
+                                username: username,
+                                incoming: incoming,
+                                outgoing: outgoing,
+                                sign_in: sign_in_item,
                             )
-                            .then(set(form, false))
-                            .then(set(editing, ""))
-                            .then(set(sign_in_item, ""))
-                            .then(set(sign_in_choices, []))
-                            .then(set(address, ""))
-                            .then(set(username, ""))
-                            .then(set(incoming, ""))
-                            .then(set(outgoing, ""))
-                            .then(set(password, ""))
-                            .then(set(identities, ""))
+                            if why == "" {
+                                set(problem, "").then(set(form, false))
+                                    .then(set(editing, ""))
+                                    .then(set(sign_in_item, ""))
+                                    .then(set(sign_in_choices, []))
+                                    .then(set(address, ""))
+                                    .then(set(username, ""))
+                                    .then(set(incoming, ""))
+                                    .then(set(outgoing, ""))
+                                    .then(set(password, ""))
+                                    .then(set(identities, ""))
+                            } else {
+                                set(problem, why)
+                            }
+                        }
                     }
                 } else {
                     ui.Button(
                         if editing == "" { "Add the account" } else { "Save the account" },
                         role: .primary,
                     ) {
-                        on press: accounts
-                            .add_mail(
+                        on press: {
+                            let why = add_mail_account(
                                 address: address,
                                 displayName: name,
-                                username: if username == "" { .none } else { .some(username) },
-                                incomingHost: incoming,
-                                outgoingHost: outgoing,
+                                username: username,
+                                incoming: incoming,
+                                outgoing: outgoing,
                                 password: password,
                                 identities: identities.split(",").filter(i -> i != ""),
                             )
-                            .then(set(form, false))
-                            .then(set(editing, ""))
-                            .then(set(name, ""))
-                            .then(set(address, ""))
-                            .then(set(username, ""))
-                            .then(set(incoming, ""))
-                            .then(set(outgoing, ""))
-                            .then(set(password, ""))
-                            .then(set(identities, ""))
+                            if why == "" {
+                                set(problem, "").then(set(form, false))
+                                    .then(set(editing, ""))
+                                    .then(set(name, ""))
+                                    .then(set(address, ""))
+                                    .then(set(username, ""))
+                                    .then(set(incoming, ""))
+                                    .then(set(outgoing, ""))
+                                    .then(set(password, ""))
+                                    .then(set(identities, ""))
+                            } else {
+                                set(problem, why)
+                            }
+                        }
                     }
                 }
                 ui.Button("Cancel") {
@@ -1188,4 +1208,63 @@ fn newest_live_check(a: accounts.AccountView) -> Option<accounts.AccountDevice> 
 /// name it here.
 fn checked_device_label(key: Text) -> Text {
     device.devices.devices.find(d -> d.id == key)?.label ?? key.slice(0, 8)
+}
+
+/// Adds the account the form holds, answering "" once its server took it and, when it did not,
+/// why in the service's own words: the pane says the reason and keeps the form open to try
+/// again, where its server can be named.
+action add_mail_account(
+    address: Text,
+    displayName: Text,
+    username: Text,
+    incoming: Text,
+    outgoing: Text,
+    password: Text,
+    identities: List<Text>,
+    calendars: Bool = false,
+    incomingPort: Option<Int> = .none,
+    outgoingPort: Option<Int> = .none,
+) -> Text {
+    match try accounts.add_mail(
+        address: address,
+        displayName: displayName,
+        username: if username == "" { .none } else { .some(username) },
+        incomingHost: incoming,
+        incomingPort: incomingPort,
+        outgoingHost: outgoing,
+        outgoingPort: outgoingPort,
+        password: password,
+        identities: identities,
+        services: if calendars {
+            .some(accounts.AccountServices(mail: true, calendar: true, files: false))
+        } else {
+            .none
+        },
+    ) {
+        .ok => "",
+        .err(why) => why,
+    }
+}
+
+/// Adds the account the form holds from the vault item its sign-in names, answering "" once its
+/// server took it and, when it did not, why in the service's own words.
+action add_mail_from_item(
+    address: Text,
+    displayName: Text,
+    username: Text,
+    incoming: Text,
+    outgoing: Text,
+    sign_in: Text,
+) -> Text {
+    match try accounts.add_mail_with_item(
+        address: address,
+        displayName: displayName,
+        username: if username == "" { .none } else { .some(username) },
+        incomingHost: incoming,
+        outgoingHost: outgoing,
+        password: sign_in,
+    ) {
+        .ok => "",
+        .err(why) => why,
+    }
 }

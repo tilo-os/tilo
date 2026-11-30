@@ -177,6 +177,7 @@ mod set_search;
 mod settings_about;
 mod settings_accessibility;
 mod settings_billing;
+mod settings_accounts;
 mod settings_devices;
 mod settings_displays;
 mod settings_input;

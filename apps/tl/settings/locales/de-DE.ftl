@@ -580,6 +580,7 @@ d-i67tvpqg = Settings window
     .w-you-have-no-calendar-accounts-yet = Du hast noch keine Kalenderkonten. Füge unten eines hinzu, damit dieser Arbeitsbereich seine Kalender bekommt.
     .w-calendar-accounts-are-connected-here-once = Kalenderkonten werden hier einmal für den ganzen Arbeitsbereich verbunden.
     .w-add-a-calendar-account = Ein Kalenderkonto hinzufügen
+    .w-the-account-was-not-added = Das Konto wurde nicht hinzugefügt
 
 d-xl4iwqcj = Billing pane
     .w-billing = Abrechnung
@@ -3346,3 +3347,41 @@ d-4sliv7i7 = Modellnotiz
 
 d-tglbqwzo = Worte zur Hub-Notiz
     .w-no-licence-stated = keine Lizenz angegeben
+
+d-bvgwbxzb = Mail-Konto hinzufügen
+    .doc = Fügt das Konto aus dem Formular hinzu; sobald sein Server es annimmt, antwortet die Aktion mit "", sonst mit dem Grund in den Worten des Dienstes: die Seite nennt ihn und lässt das Formular offen, um es erneut zu versuchen, wenn der Server benannt werden kann.
+
+d-bvgwbxzb-address = Adresse
+
+d-bvgwbxzb-displayName = Anzeigename
+
+d-bvgwbxzb-username = Anmeldename
+
+d-bvgwbxzb-incoming = Posteingang
+
+d-bvgwbxzb-outgoing = Postausgang
+
+d-bvgwbxzb-password = Passwort
+
+d-bvgwbxzb-identities = Weitere Namen
+
+d-bvgwbxzb-calendars = Kalender
+
+d-bvgwbxzb-incomingPort = Posteingangsport
+
+d-bvgwbxzb-outgoingPort = Postausgangsport
+
+d-behatesi = Mail-Konto aus Eintrag hinzufügen
+    .doc = Fügt das Konto aus dem Formular mit dem Eintrag aus dem Tresor hinzu, den seine Anmeldung nennt; sobald sein Server es annimmt, antwortet die Aktion mit "", sonst mit dem Grund in den Worten des Dienstes.
+
+d-behatesi-address = Adresse
+
+d-behatesi-displayName = Anzeigename
+
+d-behatesi-username = Anmeldename
+
+d-behatesi-incoming = Posteingang
+
+d-behatesi-outgoing = Postausgang
+
+d-behatesi-sign_in = Anmelden
