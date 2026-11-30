@@ -2889,6 +2889,25 @@ impl Widget for Scrollable {
         let viewport = self.content_viewport_rect();
         let x = tilo_ui_base::num::f32_of_f64(rect.x0 - viewport.x0 + f64::from(self.offset_x));
         let y = tilo_ui_base::num::f32_of_f64(rect.y0 - viewport.y0 + f64::from(self.offset_y));
+        let (w, h) = (
+            tilo_ui_base::num::f32_of_f64(rect.width()),
+            tilo_ui_base::num::f32_of_f64(rect.height()),
+        );
+        // What already stands whole in the view moves nothing: Tab onto a control the person
+        // sees, or onto a list the view shows all of, leaves the page where they are reading.
+        let (ox, oy) = self
+            .scroll_to
+            .target()
+            .map_or((self.offset_x, self.offset_y), |target| {
+                (f32_of_f64(target.x), f32_of_f64(target.y))
+            });
+        if x >= ox
+            && y >= oy
+            && x + w <= ox + self.viewport_w
+            && y + h <= oy + self.effective_viewport_h()
+        {
+            return true;
+        }
         // Keep enough surrounding context to identify a form control after
         // keyboard traversal. Merely placing a focused field flush against
         // the viewport edge can hide its label and the adjacent action,
@@ -2899,8 +2918,8 @@ impl Widget for Scrollable {
         self.scroll_into_view_at_once(
             (x - context).max(0.0),
             (y - context).max(0.0),
-            tilo_ui_base::num::f32_of_f64(rect.width()) + context * 2.0,
-            tilo_ui_base::num::f32_of_f64(rect.height()) + context * 2.0,
+            w + context * 2.0,
+            h + context * 2.0,
         );
         true
     }

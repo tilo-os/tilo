@@ -1794,3 +1794,42 @@ fn a_control_strip_respects_touch_keyboard_and_the_end_of_the_run() {
     assert!(lane.on_navigation_key(&Key::Named(NamedKey::Home)));
     assert!(lane.offset_x().abs() < 0.1);
 }
+
+/// Focus reaching something the view already shows whole moves nothing: a control near the
+/// view's foot, or a list exactly as tall as the view, leaves the content where the person is
+/// reading. One that stands partly out moves the least it takes to show it.
+#[test]
+fn a_reveal_of_what_already_shows_whole_moves_nothing() {
+    for (shown, label) in [
+        (Rect::new(12.0, 250.0, 188.0, 290.0), "a control near the foot"),
+        (Rect::new(0.0, 0.0, 200.0, 300.0), "a list as tall as the view"),
+    ] {
+        let mut spy = TestLeaf::sized(200.0, 500.0);
+        spy.rect = shown;
+        let mut scroll = vertical(900.0).with_child(Box::new(spy));
+        let target = {
+            let child = scroll.child.as_deref_mut().expect("child");
+            std::ptr::from_ref::<dyn Widget>(child)
+        };
+        assert!(scroll.reveal_descendant(target, shown));
+        assert!(
+            scroll.offset_y().abs() < f32::EPSILON,
+            "{label} already shows whole, yet the view moved to {}",
+            scroll.offset_y()
+        );
+    }
+    let partly = Rect::new(12.0, 280.0, 188.0, 320.0);
+    let mut spy = TestLeaf::sized(200.0, 500.0);
+    spy.rect = partly;
+    let mut scroll = vertical(900.0).with_child(Box::new(spy));
+    let target = {
+        let child = scroll.child.as_deref_mut().expect("child");
+        std::ptr::from_ref::<dyn Widget>(child)
+    };
+    assert!(scroll.reveal_descendant(target, partly));
+    assert!(
+        scroll.offset_y() >= 20.0 && 320.0 - scroll.offset_y() <= 300.0,
+        "a control standing partly past the foot is brought in: offset {}",
+        scroll.offset_y()
+    );
+}
