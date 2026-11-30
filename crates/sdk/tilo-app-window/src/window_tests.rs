@@ -135,6 +135,63 @@ fn spaces(app: &mut local::End) -> Vec<(Level, String, f32, f32)> {
         .collect()
 }
 
+/// Every widget under `widget`, itself included, by address.
+fn every_widget(widget: &dyn tilo_ui_base::widget::Widget, out: &mut Vec<usize>) {
+    out.push(std::ptr::from_ref(widget).cast::<()>() as usize);
+    for child in widget.children() {
+        every_widget(child, out);
+    }
+}
+
+/// The same view sent twice builds no part of it again: what a window shows when nothing changed
+/// keeps the widgets it drew, a dock's run with its items among them.
+#[test]
+fn the_same_view_sent_twice_composes_no_part_again() {
+    let (mut app, mut window) = window();
+    send(&mut app, &dock_page());
+    let _ = window.receive();
+    let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (390, 844));
+    let _ = harness.poll_frame();
+    let drawn = |harness: &mut ui::headless::Driver| {
+        let mut drawn = Vec::new();
+        every_widget(window_of(harness).body.as_ref(), &mut drawn);
+        drawn
+    };
+    let before = drawn(&mut harness);
+    send(&mut app, &dock_page());
+    let _ = window_of(&mut harness).receive();
+    let _ = harness.poll_frame();
+    let after = drawn(&mut harness);
+    let kept: Vec<bool> = after.iter().map(|widget| before.contains(widget)).collect();
+    assert!(
+        kept.iter().all(|kept| *kept),
+        "the same view keeps every widget it drew: {kept:?}"
+    );
+}
+
+/// A page with a dock's run, its items and a layers node: what the shell draws under its bar.
+fn dock_page() -> Vec<ToUi> {
+    let item = |key: &str| {
+        let mut item = UiNode::empty("ui.DragItem", key);
+        item.children
+            .push(UiNode::empty("ui.Button", &format!("{key}-button")));
+        item
+    };
+    let mut run = UiNode::empty("ui.DragRun", "run");
+    run.children.push(item("a"));
+    run.children.push(item("b"));
+    let mut layers = UiNode::empty("layers", "layers");
+    layers.children.push(run);
+    layers.children.push(UiNode::empty("stack", "above"));
+    vec![ToUi::Open {
+        level: Level::Root,
+        target: doc(),
+        tree: layers,
+        front: None,
+        capture_protected: false,
+    }]
+}
+
 #[test]
 fn a_view_is_told_the_space_layout_gave_it_when_it_changes_by_more_than_a_step() {
     let (mut app, mut window) = window();
