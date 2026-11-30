@@ -2,8 +2,9 @@
 //! server among its holders: the person decides who holds their workspace, and
 //! a server that finds one is given nothing.
 
-use tilo_peer_state::{CopyRole, join::Role};
+use tilo_peer_state::CopyRole;
 use tilo_user_identity::DeviceCapabilities;
+use tilo_workspace_join::Role;
 
 use crate::workspaces::HostWorkspaceRequest;
 use crate::workspaces::tests::{device_cert, hosting_device, test_host};
