@@ -207,6 +207,8 @@ class TestEnvironmentSetupTests(unittest.TestCase):
             "tilolang-process:tilolang-process=tilolang-process/app-launch", "launcher:tilo-launcher=launcher/dev-overrides",
             "tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents", "tilo-cli:tilo",
         ])
+        # The `ci` profile inherits the `default` profile's setup scripts, so a
+        # rule is declared once, in `default`, and `ci` names only what it adds.
         for profile in ("default", "ci"):
             rules = [rule for rule in config["profile"][profile]["scripts"]
                      if "session-siblings" in setups(rule)]
@@ -227,10 +229,14 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         for profile in ("default", "ci"):
             rules = [rule for rule in config["profile"][profile]["scripts"]
                      if "vault-siblings" in setups(rule)]
+            # The ci profile inherits the default profile's setup scripts, so it
+            # declares no copy of this one.
+            expected = ([("package(tilo-session) and binary(it) and test(device_branch::)",
+                          {"host": 'cfg(target_os = "linux")'})]
+                        if profile == "default" else [])
             self.assertEqual(
                 [(rule["filter"], rule["platform"]) for rule in rules],
-                [("package(tilo-session) and binary(it) and test(device_branch::)",
-                  {"host": 'cfg(target_os = "linux")'})],
+                expected,
                 f"the {profile} profile builds the vault apps the branched device's tests read",
             )
         # The lounge's end-to-end tests start a persistent server workspace, a program
@@ -242,13 +248,15 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         for profile in ("default", "ci"):
             rules = [rule for rule in config["profile"][profile]["scripts"]
                      if "lounge-siblings" in setups(rule)]
+            expected = ([("package(tilo-session) and binary(it) and test(lounge_e2e::)",
+                          {"host": 'cfg(target_os = "linux")'}),
+                         ("package(tilo-session-client) and binary(it) and (test(lounge_fresh_page::) or "
+                          "test(flow_four_devices::) or test(flow_laptop_phone_server::))",
+                          {"host": 'cfg(target_os = "linux")'})]
+                        if profile == "default" else [])
             self.assertEqual(
                 [(rule["filter"], rule["platform"]) for rule in rules],
-                [("package(tilo-session) and binary(it) and test(lounge_e2e::)",
-                  {"host": 'cfg(target_os = "linux")'}),
-                 ("package(tilo-session-client) and binary(it) and (test(lounge_fresh_page::) or "
-                  "test(flow_four_devices::) or test(flow_laptop_phone_server::))",
-                  {"host": 'cfg(target_os = "linux")'})],
+                expected,
                 f"the {profile} profile builds the server for the lounge's tests",
             )
         # The browser peer's page tests drive the page's modules beside a
@@ -258,11 +266,13 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         for profile in ("default", "ci"):
             rules = [rule for rule in config["profile"][profile]["scripts"]
                      if "page-bundle" in setups(rule)]
+            expected = ([("package(tilo-session-client) and binary(it) and (test(passkey_root::) or "
+                          "test(node_workspace::))",
+                          {"host": 'cfg(target_os = "linux")'})]
+                        if profile == "default" else [])
             self.assertEqual(
                 [(rule["filter"], rule["platform"]) for rule in rules],
-                [("package(tilo-session-client) and binary(it) and (test(passkey_root::) or "
-                  "test(node_workspace::))",
-                  {"host": 'cfg(target_os = "linux")'})],
+                expected,
                 f"the {profile} profile builds the page bundle its page tests run against",
             )
         # pam-tilo's tests load the module as libpam does, and no test binary links a cdylib:
@@ -290,10 +300,12 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         for profile in ("default", "ci"):
             rules = [rule for rule in config["profile"][profile]["scripts"]
                      if "app-open-siblings" in setups(rule)]
+            expected = ([("package(tilo-session) and binary(it) and test(app_open_budget::)",
+                          {"host": 'cfg(target_os = "linux")'})]
+                        if profile == "default" else [])
             self.assertEqual(
                 [(rule["filter"], rule["platform"]) for rule in rules],
-                [("package(tilo-session) and binary(it) and test(app_open_budget::)",
-                  {"host": 'cfg(target_os = "linux")'})],
+                expected,
                 f"the {profile} profile builds the apps the session opens and times",
             )
         # A device's views of its installed tilolang apps start the app's window
@@ -307,15 +319,17 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         for profile in ("default", "ci"):
             rules = [rule for rule in config["profile"][profile]["scripts"]
                      if "view-siblings" in setups(rule)]
+            expected = ([("package(tilo-session-client) and binary(it) and (test(lounge_fresh_page::) or "
+                          "test(flow_four_devices::) or test(flow_laptop_phone_server::))",
+                          {"host": 'cfg(target_os = "linux")'}),
+                         ("package(tilo-daemon) and binary(it) and "
+                          "(test(language::app_views::) or test(language::keeping_pages::) or "
+                          "test(language::chat::) or test(language::hosted_turns::))",
+                          {"host": 'cfg(target_os = "linux")'})]
+                        if profile == "default" else [])
             self.assertEqual(
                 [(rule["filter"], rule["platform"]) for rule in rules],
-                [("package(tilo-session-client) and binary(it) and (test(lounge_fresh_page::) or "
-                  "test(flow_four_devices::) or test(flow_laptop_phone_server::))",
-                  {"host": 'cfg(target_os = "linux")'}),
-                 ("package(tilo-daemon) and binary(it) and "
-                  "(test(language::app_views::) or test(language::keeping_pages::) or "
-                  "test(language::chat::) or test(language::hosted_turns::))",
-                  {"host": 'cfg(target_os = "linux")'})],
+                expected,
                 f"the {profile} profile builds the apps whose views its tests lay out",
             )
         # The device daemon's process tests ask this computer's `tilo-install`, a program of
@@ -326,9 +340,11 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         for profile in ("default", "ci"):
             rules = [rule for rule in config["profile"][profile]["scripts"]
                      if "install-siblings" in setups(rule)]
+            expected = ([("package(tilo-daemon)", {"host": 'cfg(target_os = "linux")'})]
+                        if profile == "default" else [])
             self.assertEqual(
                 [(rule["filter"], rule["platform"]) for rule in rules],
-                [("package(tilo-daemon)", {"host": 'cfg(target_os = "linux")'})],
+                expected,
                 f"the {profile} profile builds the installer the daemon's tests ask",
             )
         steps = {name: script["command"][2:] for name, script in scripts.items()}
@@ -350,29 +366,12 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         for filter_ in costly.values():
             self.assertNotIn("all()", filter_)
             del rules[filter_]
-        # `ci` inherits `default`'s rules, so it names only what it adds.
+        # `ci` inherits `default`'s rules, so it names only what it adds: the
+        # steps every test gets, and the values only some packages' tests need,
+        # given to the run's environment rather than the job's.
         self.assertEqual(rules, {"all()": "test-runtime",
                                  "package(tilo-session) and binary(it) and "
-                                 "test(app_open_budget::)":
-                                     ["app-open-siblings", "timed-programs"],
-                                 "package(tilo-session) and binary(it) and test(device_branch::)":
-                                     "vault-siblings",
-                                 "package(tilo-session) and binary(it) and test(lounge_e2e::)": "lounge-siblings",
-                                 "package(tilo-session-client) and binary(it) and "
-                                 "(test(lounge_fresh_page::) or test(flow_four_devices::) or "
-                                 "test(flow_laptop_phone_server::))":
-                                     ["lounge-siblings", "view-siblings"],
-                                 "package(tilo-session-client) and binary(it) and "
-                                 "(test(passkey_root::) or test(node_workspace::))": "page-bundle",
-                                 "package(tilo-daemon) and binary(it) and "
-                                 "(test(language::app_views::) or "
-                                 "test(language::keeping_pages::) or test(language::chat::) or "
-                                 "test(language::hosted_turns::))":
-                                     "view-siblings",
-                                 "package(tilo-daemon)": "install-siblings",
-                                 # The values only some packages' tests need, for those packages:
-                                 # given to the run's environment, each would key every build
-                                 # script's and proc macro's cache entry by it.
+                                 "test(app_open_budget::)": "timed-programs",
                                  "package(tilo-auth) or package(tilo-rollback) or "
                                  "package(tilo-test-env)": "swtpm",
                                  "package(tilo-pdf) or "

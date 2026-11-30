@@ -148,19 +148,6 @@ platform = { host = 'cfg(target_os = "linux")' }
 filter = "package(tilo-session) and binary(it) and test(lounge_e2e::)"
 setup = "lounge-siblings"
 
-# The four-devices flow's window step runs on the session crate's own fixture: two real sessions,
-# each on its device's daemon, so the run builds the programs a session starts as the session
-# package's own tests do.
-[[profile.default.scripts]]
-platform = { host = 'cfg(target_os = "linux")' }
-filter = "package(tilo-session) and binary(it) and test(flow_four_devices::)"
-setup = "session-siblings"
-
-[[profile.ci.scripts]]
-platform = { host = 'cfg(target_os = "linux")' }
-filter = "package(tilo-session) and binary(it) and test(flow_four_devices::)"
-setup = "session-siblings"
-
 # The browser peer's Lounge test starts the same workspace service the deployment
 # runs, so it is built the same way: a program of another package, with the
 # feature `agents` that gives it the `workspace` subcommand. The flows' person's
