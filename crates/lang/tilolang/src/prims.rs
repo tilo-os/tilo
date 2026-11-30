@@ -150,9 +150,9 @@ pub const LAYOUT_ROW_ARGS: &[&str] = &["gap", "padding", "align", "distribute", 
 /// says `lead: 1` stands its content one lead in, under the text a heading's control leads to.
 /// `x` and `y` move a layer `at` one of the nine positions by that many logical pixels, for a
 /// place the system settles rather than the view (a surface beside the caret that asked for it).
-pub const NODE_ARGS: &[&str] = &[
-    "fill", "min", "max", "height", "aspect", "span", "lines", "truncate", "at", "lead", "x", "y",
-];
+///
+/// The one table the host reads a node's props by ([`tilo_ui_graph::prims::NODE_ARGS`]).
+pub use tilo_ui_graph::prims::NODE_ARGS;
 
 /// Bare flags every UI call takes.
 pub const NODE_FLAGS: &[&str] = &["fill", "truncate"];
@@ -362,4 +362,20 @@ fn icon_suggestions(snake: &str) -> Vec<String> {
         .collect();
     out.truncate(3);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NODE_ARGS, NODE_FLAGS};
+
+    /// A bare flag is a node argument written without a value: the host reads the same name.
+    #[test]
+    fn every_bare_flag_is_a_node_argument() {
+        for flag in NODE_FLAGS {
+            assert!(
+                NODE_ARGS.contains(flag),
+                "`{flag}` is a flag and no node argument"
+            );
+        }
+    }
 }

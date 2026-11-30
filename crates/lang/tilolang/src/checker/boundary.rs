@@ -897,3 +897,21 @@ fn block_names(b: &ast::Block, out: &mut BTreeSet<String>, targets: bool) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ROW_LAYOUT;
+    use crate::prims::NODE_ARGS;
+
+    /// A row takes a subset of the node arguments on from its body: a name there that no node
+    /// takes is one the host refuses, whatever the language accepted.
+    #[test]
+    fn every_row_layout_argument_is_a_node_argument() {
+        for name in ROW_LAYOUT {
+            assert!(
+                NODE_ARGS.contains(name),
+                "`{name}` sizes a row and is no node argument"
+            );
+        }
+    }
+}
