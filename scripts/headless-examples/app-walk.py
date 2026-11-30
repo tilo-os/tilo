@@ -2182,13 +2182,14 @@ class Walk:
         return found
 
     def hold_open(self, record: dict, budget: int | None) -> None:
-        """Record the step's open: how long a person waited, from the press the step begins
+        """Record the app's first frame for the step that opened it: the press the step begins
         with to the frame that first showed the app's window, read from the session's own
         launch timings on the same clock as the walk (`record["open_ms"]`, and where the time
-        went in `record["open_where"]`). That is what a person feels, without the walk's reads
-        and shots, so it is the number the step is held to. A step that gave `budget` did not
-        walk when its open is slower; one whose open the timings record not at all records
-        none, and a step that gave no budget is not failed for it."""
+        went in `record["open_where"]`). That frame can be an empty window; the wait a person
+        feels is `record["content_ms"]`, the press to the step's own waits being met. A step
+        that gave `budget` did not walk when its first frame is slower; one whose open the
+        timings record not at all records none, and a step that gave no budget is not failed
+        for it."""
         pressed = next((op["epoch"] for op in record["ops"] if "epoch" in op), None)
         ident = next((op["window_of"] for op in record["ops"] if "window_of" in op), None)
         if pressed is None or ident is None:
@@ -4524,13 +4525,18 @@ class Walk:
                 record["ops"].append({**op, "found": found,
                                       "epoch": round(op_epoch, 3),
                                       "took_ms": round((time.monotonic() - op_began) * 1000)})
-            # How long the person waited for the app the step opened, from their press to the
-            # frame that first showed its window, on the session's own clock: what a person
-            # feels, without the walk's reads and shots. A step that opens an app says how long
-            # that may take.
-            # A step that opened an app says how long a person waited for it, from their press
-            # to the first frame that showed its window, on the session's own clock: the walk's
-            # own reads and shots are not part of it.
+            # What a person waited: the press the step opens with to the instant its own waits
+            # were met — the app's content on screen — read here, before the walk looks at the
+            # surface, checks a window is not blank, or shoots anything of its own. A step that
+            # opened an app also says the first frame the session presented (`open_ms`), which
+            # can be an empty window: information beside the wait, never the wait.
+            pressed = next((op["epoch"] for op in record["ops"]
+                            if "launch" in op and "epoch" in op), None)
+            first = next((op["epoch"] for op in record["ops"] if "epoch" in op), None)
+            if pressed is None:
+                pressed = first
+            if pressed is not None:
+                record["content_ms"] = max(0, round((time.time() - pressed) * 1000))
             if any("window_of" in op for op in record["ops"]):
                 self.hold_open(record, step.get("open_budget_ms"))
             # Whatever this step waited for, the window it leaves open says the app: a window
@@ -4604,10 +4610,10 @@ class Walk:
             record["shots_spent"] = shots_spent
             record["theme_wait_ms"] = self.theme_waited_ms - theme_waited_before
             budget = step.get("budget_ms")
-            # An open step is held to what a person felt — the press to the first frame that
-            # showed the app — and not to the walk's own shots and theme switches, which come
-            # after it and are reported beside it.
-            took = record.get("open_ms") or round((time.monotonic() - began) * 1000)
+            # An open step is held to what a person felt — the press to its own waits being met
+            # — and not to the walk's shots and theme switches, which come after it and are
+            # reported beside it.
+            took = record.get("content_ms") or round((time.monotonic() - began) * 1000)
             record["measured_ms"] = took
             if budget is not None and took > budget:
                 # Speed is something a person notices: a step slower than its
@@ -4667,8 +4673,13 @@ class Walk:
         self.steps.append(record)
         # An open step says the open a person felt, then what the whole step took: the walk's
         # own shots and theme switches are the difference, and are never the app's.
-        said = (f"{record['open_ms']} ms open, {record['took_ms']} ms walked"
-                if "open_ms" in record else f"{record['took_ms']} ms")
+        notes = []
+        if "content_ms" in record:
+            notes.append(f"{record['content_ms']} ms to content")
+        if "open_ms" in record:
+            notes.append(f"{record['open_ms']} ms to first frame")
+        notes.append(f"{record['took_ms']} ms walked")
+        said = ", ".join(notes)
         print(f"  {record['id']}: {'failed — ' + record['failed'] if 'failed' in record else 'walked'}"
               f" ({said})", file=sys.stderr)
         return record
@@ -5271,11 +5282,17 @@ def compare(now: dict, before: dict) -> dict:
             if not step.get("walked"):
                 regressions.append({**where, "why": f"walked before, now: {step.get('failed')}"})
                 continue
-            # What a person felt: an open step's press-to-first-frame as the session timed it
-            # (`measured_ms`), and every other step's own time. The walk's shots and theme
-            # switches are not part of either.
-            took = step.get("measured_ms") or step.get("took_ms") or 0
-            took_before = was.get("measured_ms") or was.get("took_ms") or 0
+            # What a person felt: an open step's press-to-content as the walk timed it
+            # (`measured_ms`). A record from before that measure holds its whole step, so the
+            # walk's shots and theme switches come out of it too: the same thing the new number
+            # is, though it still counts the walk's own look at the surface, which the person
+            # did not wait for. Those baselines need recording again.
+            took = (step.get("measured_ms")
+                    or (step.get("took_ms") or 0) - (step.get("shots_ms") or 0)
+                    - (step.get("theme_wait_ms") or 0))
+            took_before = (was.get("measured_ms")
+                           or (was.get("took_ms") or 0) - (was.get("shots_ms") or 0)
+                           - (was.get("theme_wait_ms") or 0))
             slower = max(took_before * SLOWER_FACTOR, took_before + SLOWER_MARGIN_MS)
             # A baseline from before the walk waited for the shell to draw each theme it
             # switched to holds no such wait: that part of the step is a redraw it never
