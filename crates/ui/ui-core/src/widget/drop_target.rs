@@ -485,7 +485,6 @@ impl Decorator for DropTarget {
             );
         }
         let reveal = self.reveal.get(now).clamp(0.0, 1.0);
-        self.dirty = self.reveal.is_moving(now) || self.slot.is_moving(now);
         let Some(label) = self.hovered.as_deref().filter(|label| !label.is_empty()) else {
             return;
         };
@@ -631,6 +630,24 @@ impl Decorator for DropTarget {
             None,
         );
         scene.pop_layer();
+    }
+
+    // The flag stands until the frame has collected its damage: cleared in the draw, the change
+    // that drew the line or took it away would name no region a host keeping its pixels repaints.
+    fn mark_drawn(&mut self) {
+        self.dirty = false;
+        self.column.mark_drawn();
+    }
+
+    // A decorator's damage is its inner's unless it says otherwise: the line, the slot and the
+    // answer it draws over its content are its own, so its box is damaged when they change.
+    fn collect_damage(&self, regions: &mut Vec<Rect>) {
+        let now = tilo_ui_base::motion::frame_now();
+        if self.dirty || self.reveal.is_moving(now) || self.slot.is_moving(now) {
+            regions.push(Decorator::get_rect(self));
+        } else {
+            self.column.collect_damage(regions);
+        }
     }
 
     fn needs_redraw(&self) -> bool {

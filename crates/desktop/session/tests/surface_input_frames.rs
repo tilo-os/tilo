@@ -22,6 +22,8 @@ struct Field {
     typed: Rc<std::cell::RefCell<String>>,
     rect: ui::kurbo::Rect,
     modal: bool,
+    /// What was typed since the last frame drew it.
+    dirty: bool,
 }
 
 impl Widget for Field {
@@ -57,6 +59,41 @@ impl Widget for Field {
     }
 
     tilo_ui_base::rect_geometry!();
+    tilo_ui_base::redraw_flag!();
+
+    /// What a field shows: its text, a run as wide as what was typed, and the caret after it while
+    /// the surface holds the keyboard.
+    fn draw(&mut self, ctx: &mut tilo_ui_base::DrawCtx<'_>) {
+        #[allow(
+            unused_variables,
+            unused_mut,
+            reason = "a draw binds only the parts it uses"
+        )]
+        let (scene, transform, _text, _theme, mut env) = ctx.parts();
+        let typed = self.typed.borrow().chars().count();
+        #[allow(clippy::cast_precision_loss, reason = "a handful of typed characters")]
+        let end = self.rect.x0 + 8.0 * typed as f64;
+        let line =
+            |x0: f64, x1: f64| ui::kurbo::Rect::new(x0, self.rect.y0 + 8.0, x1, self.rect.y1 - 8.0);
+        if typed > 0 {
+            scene.fill(
+                ui::peniko::Fill::NonZero,
+                transform,
+                ui::peniko::Color::BLACK,
+                None,
+                &line(self.rect.x0, end),
+            );
+        }
+        if tilo_ui_base::caret_owner::shown() {
+            scene.fill(
+                ui::peniko::Fill::NonZero,
+                transform,
+                ui::peniko::Color::BLACK,
+                None,
+                &line(end + 1.0, end + 3.0),
+            );
+        }
+    }
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut EventCtx<'_>) {
         if let WindowEvent::KeyboardInput { event, .. } = event
@@ -64,6 +101,7 @@ impl Widget for Field {
             && let Some(text) = &event.text
         {
             self.typed.borrow_mut().push_str(text);
+            self.dirty = true;
             *ctx.handled = true;
         }
     }

@@ -163,6 +163,9 @@ impl Driver {
         if let Some(history) = self.app.history_widget_mut() {
             history.release_scene_cache();
         }
+        // The caret stands wherever the focused field is: the frame that draws it, or the frame it
+        // left, is owed now and repaints whole.
+        self.repaint_whole();
         true
     }
 

@@ -607,6 +607,9 @@ impl WidgetSurface {
     /// Lay the tree out and draw it now, whether or not a frame is due:
     /// what a caller reading its layout needs first.
     pub fn relayout(&mut self) {
+        // The caller changed the tree past the framework, which marked no widget dirty: no damage
+        // says where it changed, so the frame is drawn again whole.
+        self.host.repaint_whole();
         self.with_reports(ui::headless::Driver::relayout);
         self.owe();
     }
@@ -1393,7 +1396,12 @@ impl ShellSurface for WidgetSurface {
         let mut damage = match self.host.take_painted_damage() {
             // Nothing of what it shows changed: there is nothing to draw.
             ui::headless::Painted::Nothing => return lifted,
-            ui::headless::Painted::Damage(changed) if changed.is_empty() => return lifted,
+            // A region of no area changes no pixel: a frame of an animation that moved nothing.
+            ui::headless::Painted::Damage(changed)
+                if changed.iter().all(vello::kurbo::Rect::is_zero_area) =>
+            {
+                return lifted;
+            }
             ui::headless::Painted::Whole => None,
             ui::headless::Painted::Damage(changed) => Some(changed),
         };
