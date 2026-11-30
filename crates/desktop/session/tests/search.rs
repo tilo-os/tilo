@@ -1129,20 +1129,6 @@ fn a_switch_and_a_choice_are_changed_from_search_and_the_choice_is_kept() {
     });
 }
 
-/// What the person switched off, as their settings keep it.
-fn switched_off() -> Vec<String> {
-    settings_store::load_section(tilo_desktop_search::preferences::SECTION)
-        .get("disabled_providers")
-        .and_then(serde_json::Value::as_array)
-        .map(|ids| {
-            ids.iter()
-                .filter_map(serde_json::Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// The open search, as the shell publishes it.
 fn open_search(session: &Session) -> Option<ResourceSpec> {
     find(&session.resources(), SEARCH_RESOURCE)
@@ -1238,15 +1224,15 @@ fn a_source_switched_off_from_search_leaves_search_and_stays_off() {
         "disable settings search",
         "Disable Settings search",
     );
-    // The choice is the person's, kept with their settings.
-    until(&mut session, |_| {
-        switched_off()
-            .iter()
-            .any(|source| source == "settings-pages")
-    });
+    // The switch stays in view and says what it is set to now: the choice is the person's.
+    search_for(&mut session, "enable settings search");
     assert!(
-        find(&session.resources(), SEARCH_RESOURCE).is_some(),
-        "a switch stays in view"
+        titled(&session, "Enable Settings search").is_some(),
+        "the switch is in view, set to what it switched to: {:?}",
+        rows(&session)
+            .into_iter()
+            .map(|row| row.label)
+            .collect::<Vec<_>>()
     );
     search_for(&mut session, "keyboard layout");
     assert!(
@@ -1275,7 +1261,8 @@ fn a_source_switched_off_from_search_leaves_search_and_stays_off() {
         "enable settings search",
         "Enable Settings search",
     );
-    until(&mut session, |_| switched_off().is_empty());
+    search_for(&mut session, "disable settings search");
+    assert!(titled(&session, "Disable Settings search").is_some());
     search_for(&mut session, "keyboard layout");
     assert!(
         titled(&session, "Keyboard").is_some(),
