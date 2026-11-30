@@ -145,7 +145,7 @@ fn a_map_and_its_sentence_are_described_though_nothing_is_pressed_on_them() {
 
 /// What a field holds is on the window, and so is the hint it shows while it holds nothing: a
 /// screen reader reads the value and the hint of the field's own node, and a caller finds either
-/// where the field stands.
+/// where the field stands. Each is the field itself, so a press on those words lands in it.
 #[test]
 fn a_field_shows_its_value_and_its_hint_where_it_stands() {
     let mut typed = crate::widget::TextInput::local()
@@ -171,10 +171,10 @@ fn a_field_shows_its_value_and_its_hint_where_it_stands() {
         .iter()
         .find(|target| target.name == "Build box")
         .unwrap_or_else(|| panic!("the value typed into the field stands there: {shown:?}"));
-    assert!(
-        value.actions.is_empty(),
-        "the value is words a person reads, not a second control: {:?}",
-        value.actions
+    assert_eq!(
+        value.actions,
+        vec![TargetAction::Activate],
+        "the value is the field's own words, so pressing them reaches the field"
     );
     assert!(
         value.rect[2] > value.rect[0] && value.rect[3] > value.rect[1],
@@ -186,10 +186,10 @@ fn a_field_shows_its_value_and_its_hint_where_it_stands() {
         .iter()
         .find(|target| target.name == "Where they work")
         .unwrap_or_else(|| panic!("the hint of the empty field stands there: {shown:?}"));
-    assert!(
-        hint.actions.is_empty(),
-        "the hint is words a person reads, not a control of its own: {:?}",
-        hint.actions
+    assert_eq!(
+        hint.actions,
+        vec![TargetAction::Activate],
+        "the hint is the field's own words, so pressing them reaches the field"
     );
 
     let name = targets
@@ -197,6 +197,95 @@ fn a_field_shows_its_value_and_its_hint_where_it_stands() {
         .find(|target| target.name == "Name")
         .expect("the field itself is still offered by its name");
     assert_eq!(name.actions, vec![TargetAction::Activate]);
+}
+
+/// A field answers to the words it shows, not only the name beside it: pressing the hint an
+/// empty field shows, or the text it holds, puts the keyboard in the field itself, as a person's
+/// pointer on those words does.
+#[test]
+fn pressing_the_words_a_field_shows_puts_the_keyboard_in_it() {
+    let field = crate::widget::TextInput::local()
+        .with_id("sql")
+        .with_accessible_name("SQL")
+        .with_placeholder("Write a SQL query");
+    let mut app = app_with_root(crate::State::new(), Box::new(field));
+    layout(&mut app);
+    let (app_side, mut shell) = UnixStream::pair().unwrap();
+    app.floating.client = Some(FloatingSurfaceServiceClient::from_stream(app_side).unwrap());
+    let targets = described(&mut app, &mut shell).expect("the window describes what it shows");
+    let hint = targets
+        .iter()
+        .find(|target| target.name == "Write a SQL query")
+        .expect("the hint the field shows stands there");
+    assert_eq!(hint.role, "TextInput", "the hint is the field's own words");
+    assert_eq!(
+        hint.actions,
+        vec![TargetAction::Activate],
+        "the hint presses the field it stands in"
+    );
+    layout(&mut app);
+    assert!(
+        app.focused_node.is_none(),
+        "the field starts without the keyboard"
+    );
+
+    press(
+        &mut shell,
+        "Write a SQL query",
+        "TextInput",
+        TargetAction::Activate,
+    );
+    app.pump_floating_surface_service();
+    let focused = app
+        .focused_node
+        .expect("pressing the hint put the keyboard in the field");
+    assert!(
+        app.inspect_node(focused, |widget| widget.is_focused())
+            .unwrap_or(false),
+        "the field is drawn as focused after its own words were pressed"
+    );
+}
+
+/// A field that holds text answers to the words it holds too: pressing them reaches the field,
+/// as pressing the hint of an empty one does.
+#[test]
+fn pressing_the_text_a_field_holds_reaches_it() {
+    let words = "http://127.0.0.1:9/users";
+    let mut field = crate::widget::TextInput::local()
+        .with_id("url")
+        .with_accessible_name("Request URL")
+        .with_placeholder("Enter a URL");
+    field.set_text(words);
+    let mut app = app_with_root(crate::State::new(), Box::new(field));
+    layout(&mut app);
+    let (app_side, mut shell) = UnixStream::pair().unwrap();
+    app.floating.client = Some(FloatingSurfaceServiceClient::from_stream(app_side).unwrap());
+    let targets = described(&mut app, &mut shell).expect("the window describes what it shows");
+    let value = targets
+        .iter()
+        .find(|target| target.name == words)
+        .expect("the text the field holds stands where the field does");
+    assert_eq!(
+        value.actions,
+        vec![TargetAction::Activate],
+        "the field's own text presses the field"
+    );
+    layout(&mut app);
+    assert!(
+        app.focused_node.is_none(),
+        "the field starts without the keyboard"
+    );
+
+    press(&mut shell, words, "TextInput", TargetAction::Activate);
+    app.pump_floating_surface_service();
+    let focused = app
+        .focused_node
+        .expect("pressing the text the field holds put the keyboard in it");
+    assert!(
+        app.inspect_node(focused, |widget| widget.is_focused())
+            .unwrap_or(false),
+        "the field is drawn as focused after the text it holds was pressed"
+    );
 }
 
 /// A place that holds nothing is a group named by its title and described by its message: what a

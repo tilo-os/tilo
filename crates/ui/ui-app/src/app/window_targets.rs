@@ -87,10 +87,16 @@ impl App {
             let Some(bounds) = described.bounds().and_then(pressed_area) else {
                 continue;
             };
+            let actions: Vec<TargetAction> =
+                [TargetAction::Activate, TargetAction::ShowContextMenu]
+                    .into_iter()
+                    .filter(|action| described.supports_action(action.accesskit()))
+                    .collect();
             // What a field holds, or the hint it shows while it is empty, stands inside it where
             // a person reads it: a caller finds those words too, as it does the words a region
             // says. A field's value is what a screen reader reads of it; its hint is the
-            // description beside that value.
+            // description beside that value. The words are the field itself: a press on them
+            // lands in the field, as a person's pointer on them does.
             if matches!(
                 described.role(),
                 crate::accesskit::Role::TextInput | crate::accesskit::Role::MultilineTextInput
@@ -118,7 +124,7 @@ impl App {
                         name: shown.to_owned(),
                         identity: None,
                         rect: [bounds.x0, bounds.y0, bounds.x1, bounds.y1],
-                        actions: Vec::new(),
+                        actions: actions.clone(),
                         level: described.level(),
                         selected: false,
                     });
@@ -127,11 +133,6 @@ impl App {
             if name.is_none() && identity.is_none() {
                 continue;
             }
-            let actions: Vec<TargetAction> =
-                [TargetAction::Activate, TargetAction::ShowContextMenu]
-                    .into_iter()
-                    .filter(|action| described.supports_action(action.accesskit()))
-                    .collect();
             // What a region says — a heading, a sentence, a place that holds nothing — is words
             // however it is reached: a region that can hold the focus is still no control, and
             // its line under the title is what a person reads there.
@@ -231,12 +232,21 @@ impl App {
         // it does names it on its own: the role is the caller's reading of it,
         // and a control that does one thing is the one control.
         let shows = |described: &crate::accesskit::Node| {
-            let known = match identity {
-                Some(identity) => described.author_id() == Some(identity),
-                None => {
-                    described.label().map(str::trim) == Some(name)
-                        && format!("{:?}", described.role()) == role
-                }
+            let known = if let Some(identity) = identity {
+                described.author_id() == Some(identity)
+            } else {
+                let matches_role = format!("{:?}", described.role()) == role;
+                // A field is also reached by the words it shows a person: the hint while it is
+                // empty, or the text it holds. Those words stand in the field, so a press on
+                // them is a press on the field itself.
+                let shows_words = matches!(
+                    described.role(),
+                    crate::accesskit::Role::TextInput | crate::accesskit::Role::MultilineTextInput
+                ) && [described.description(), described.value()]
+                    .into_iter()
+                    .flatten()
+                    .any(|shown| shown.trim() == name);
+                matches_role && (described.label().map(str::trim) == Some(name) || shows_words)
             };
             known && described.supports_action(action.accesskit())
         };
