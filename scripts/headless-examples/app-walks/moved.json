@@ -1,79 +1,79 @@
 {
   "so.tilo.mail mail.mailbox#cancel-send": {
     "to": "so.tilo.mail tl.so.tilo.mail.Draft#undo_send",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:1026"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::a_held_message_waits_is_taken_back_and_once_gone_stays_gone"
   },
   "so.tilo.mail mail.mailbox#check-mail": {
     "to": "so.tilo.mail tl.so.tilo.mail.Account#check_now",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:676"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::an_editors_check_now_is_offered_and_runs_admitted"
   },
   "so.tilo.mail mail.mailbox#create-draft": {
     "to": "so.tilo.mail tl.so.tilo.mail.Account#new_message",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:1589"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::a_new_message_and_an_answer_carry_the_accounts_signature"
   },
   "so.tilo.mail mail.mailbox#discard-draft": {
     "to": "so.tilo.mail tl.so.tilo.mail.Mail#discard",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:2218"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::forward_reply_all_open_and_discard_work_on_the_composers_draft"
   },
   "so.tilo.mail mail.mailbox#forward": {
     "to": "so.tilo.mail tl.so.tilo.mail.Thread#forward",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:2218"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::forward_reply_all_open_and_discard_work_on_the_composers_draft"
   },
   "so.tilo.mail mail.mailbox#open": {
     "to": "so.tilo.mail tl.so.tilo.mail.Mailbox#open",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:2287"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::opening_a_mailbox_shows_the_conversations_filed_in_it"
   },
   "so.tilo.mail mail.mailbox#reply": {
     "to": "so.tilo.mail tl.so.tilo.mail.Thread#reply",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:1661"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::drafts_lists_every_message_being_written_and_an_answer_shows_its_conversation"
   },
   "so.tilo.mail mail.mailbox#reply-all": {
     "to": "so.tilo.mail tl.so.tilo.mail.Thread#reply_all",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:2218"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::forward_reply_all_open_and_discard_work_on_the_composers_draft"
   },
   "so.tilo.mail mail.mailbox#send-message": {
     "to": "so.tilo.mail tl.so.tilo.mail.Draft#send",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:896"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::a_message_written_with_no_account_is_kept_and_sends_once_one_is_added"
   },
   "so.tilo.mail mail.mailbox#show-draft": {
     "to": "so.tilo.mail tl.so.tilo.mail.Draft#open",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:2218"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::forward_reply_all_open_and_discard_work_on_the_composers_draft"
   },
   "so.tilo.mail mail.messages#archive": {
     "to": "so.tilo.mail tl.so.tilo.mail.Thread#archive",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:703"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::reading_and_archiving_reach_the_server_and_come_back"
   },
   "so.tilo.mail mail.messages#deliver-message": {
     "to": "so.tilo.mail tl.so.tilo.mail.Mail#deliver_message",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:814"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::a_message_delivered_from_outside_is_kept_once_in_its_conversation"
   },
   "so.tilo.mail mail.messages#mark-read": {
     "to": "so.tilo.mail tl.so.tilo.mail.Thread#mark_read",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:703"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::reading_and_archiving_reach_the_server_and_come_back"
   },
   "so.tilo.mail mail.messages#move-messages": {
     "to": "so.tilo.mail tl.so.tilo.mail.Thread#move_to",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:2162"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::deleting_a_conversation_trashes_it_and_moving_it_files_it_elsewhere"
   },
   "so.tilo.mail mail.messages#trash": {
     "to": "so.tilo.mail tl.so.tilo.mail.Thread#delete",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs:2162"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::deleting_a_conversation_trashes_it_and_moving_it_files_it_elsewhere"
   },
   "so.tilo.mail tilo.accounts#remove-account": {
     "to": "so.tilo.settings tilo.accounts#remove-account",
-    "test": "crates/integrations/accounts/src/person.rs:761"
+    "test": "crates/core/person-services/src/mail_sign_in_tests.rs::an_account_added_in_settings_is_kept_for_mail_and_removed_with_it"
   },
   "so.tilo.mail tilo.accounts#save-account": {
     "to": "so.tilo.settings tilo.accounts#save-account",
-    "test": "crates/integrations/accounts/src/person.rs:680"
+    "test": "crates/integrations/accounts/src/person.rs::accounts_are_saved_by_id_and_removed"
   },
   "so.tilo.notes notes.notebook#append-to-note": {
     "to": "so.tilo.notes tl.so.tilo.notes.Notebook#append_to_note",
-    "test": "crates/lang/tilolang-tilo/tests/notes.rs:2069"
+    "test": "crates/lang/tilolang-tilo/tests/notes.rs::e2e_notes_2"
   },
   "so.tilo.notes notes.notebook#delete-tag": {
     "to": "so.tilo.notes tl.so.tilo.notes.Notebook#delete_tag",
-    "test": "crates/lang/tilolang-tilo/tests/notes.rs:672"
+    "test": "crates/lang/tilolang-tilo/tests/notes.rs::the_notebook_names_renames_and_deletes_the_tags_its_notes_carry"
   },
   "so.tilo.notes notes.notebook#new-tag": {
     "to": "so.tilo.notes tl.so.tilo.notes.Notebook#new_tag",
@@ -81,55 +81,55 @@
   },
   "so.tilo.notes notes.notebook#open-resource": {
     "to": "so.tilo.notes tl.so.tilo.notes.Note#open",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/narrow.rs:194"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/narrow.rs::a_note_opens_by_its_own_open_and_back_shows_the_tree_again"
   },
   "so.tilo.notes notes.pages#delete": {
     "to": "so.tilo.notes tl.so.tilo.notes.Notebook#delete",
-    "test": "crates/lang/tilolang-tilo/tests/notes.rs:218"
+    "test": "crates/lang/tilolang-tilo/tests/notes.rs::e2e_notes_1"
   },
   "so.tilo.notes notes.pages#duplicate": {
     "to": "so.tilo.notes tl.so.tilo.notes.Notebook#duplicate",
-    "test": "crates/lang/tilolang-tilo/tests/notes.rs:181"
+    "test": "crates/lang/tilolang-tilo/tests/notes.rs::the_tree_of_notes_moves_and_copies_its_branches"
   },
   "so.tilo.notes notes.pages#import-markdown-files": {
     "to": "so.tilo.notes tl.so.tilo.notes.Notebook#import_dropped",
-    "test": "crates/lang/tilolang-tilo/tests/notes.rs:2439"
+    "test": "crates/lang/tilolang-tilo/tests/note_import.rs::a_note_is_exported_and_imported"
   },
   "so.tilo.notes notes.pages#indent": {
     "to": "so.tilo.notes tl.so.tilo.notes.Note#indent",
-    "test": "crates/lang/tilolang-tilo/tests/notes.rs:1660"
+    "test": "crates/lang/tilolang-tilo/tests/notes.rs::e2e_notes_1"
   },
   "so.tilo.notes notes.pages#keep-image": {
     "to": "so.tilo.notes tl.so.tilo.notes.Note#keep_image",
-    "test": "crates/lang/tilolang-tilo/tests/notes.rs:2572"
+    "test": "crates/lang/tilolang-tilo/tests/notes.rs::e2e_notes_2"
   },
   "so.tilo.notes notes.pages#move-down": {
     "to": "so.tilo.notes tl.so.tilo.notes.Note#move_down",
-    "test": "crates/lang/tilolang-tilo/tests/notes.rs:1606"
+    "test": "crates/lang/tilolang-tilo/tests/notes.rs::e2e_notes_1"
   },
   "so.tilo.notes notes.pages#move-note": {
     "to": "so.tilo.notes tl.so.tilo.notes.Notebook#move_to",
-    "test": "crates/lang/tilolang-tilo/tests/notes.rs:116"
+    "test": "crates/lang/tilolang-tilo/tests/notes.rs::the_tree_of_notes_moves_and_copies_its_branches"
   },
   "so.tilo.notes notes.pages#move-up": {
     "to": "so.tilo.notes tl.so.tilo.notes.Note#move_up",
-    "test": "crates/lang/tilolang-tilo/tests/notes.rs:1606"
+    "test": "crates/lang/tilolang-tilo/tests/notes.rs::e2e_notes_1"
   },
   "so.tilo.notes notes.pages#new-child": {
     "to": "so.tilo.notes tl.so.tilo.notes.Note#new_child",
-    "test": "crates/lang/tilolang-tilo/tests/notes.rs:1689"
+    "test": "crates/lang/tilolang-tilo/tests/notes.rs::e2e_notes_1"
   },
   "so.tilo.notes notes.pages#outdent": {
     "to": "so.tilo.notes tl.so.tilo.notes.Note#outdent",
-    "test": "crates/lang/tilolang-tilo/tests/notes.rs:1660"
+    "test": "crates/lang/tilolang-tilo/tests/notes.rs::e2e_notes_1"
   },
   "so.tilo.notes notes.pages#rename": {
     "to": "so.tilo.notes tl.so.tilo.notes.Note#retitle",
-    "test": "crates/lang/tilolang-tilo/tests/link_editor.rs:262"
+    "test": "crates/lang/tilolang-tilo/tests/notes.rs::e2e_notes_1"
   },
   "so.tilo.notes notes.pages#tag": {
     "to": "so.tilo.notes tl.so.tilo.notes.Note#tag",
-    "test": "crates/lang/tilolang-tilo/tests/notes.rs:1325"
+    "test": "crates/lang/tilolang-tilo/tests/notes.rs::e2e_notes_1"
   },
   "so.tilo.session activities.layer#activate-window": {
     "to": "so.tilo.session tl.so.tilo.shell.Shell#open_item",
@@ -889,11 +889,11 @@
   },
   "so.tilo.messages tilo.messages#back": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#back",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:633"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::members_come_first_then_the_address_books_people"
   },
   "so.tilo.messages tilo.messages#cancel-link": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#cancel_link",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:847"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::linking_this_device_shows_a_private_code_until_it_is_finished"
   },
   "so.tilo.messages tilo.messages#close-groups": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#close_groups",
@@ -901,31 +901,31 @@
   },
   "so.tilo.messages tilo.messages#deliver-message": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#deliver_message",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:1076"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::agents_keep_search_and_export_the_conversations_handed_to_messages"
   },
   "so.tilo.messages tilo.messages#export-content": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#export_content",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:1152"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::agents_keep_search_and_export_the_conversations_handed_to_messages"
   },
   "so.tilo.messages tilo.messages#list-account-states": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#list_account_states",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:906"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::a_first_account_is_reviewed_linked_and_confirmed"
   },
   "so.tilo.messages tilo.messages#list-groups": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#list_groups",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:986"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::private_groups_are_listed_opened_written_to_and_changed"
   },
   "so.tilo.messages tilo.messages#list-people": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#list_people",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:627"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::members_come_first_then_the_address_books_people"
   },
   "so.tilo.messages tilo.messages#list-routes": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#list_routes",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:554"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::an_address_reaches_its_one_confirmed_owner_and_nothing_is_substituted"
   },
   "so.tilo.messages tilo.messages#open-account-setup": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#open_account_setup",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:847"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::a_first_account_is_reviewed_linked_and_confirmed"
   },
   "so.tilo.messages tilo.messages#open-conversation": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#open_conversation",
@@ -933,7 +933,7 @@
   },
   "so.tilo.messages tilo.messages#open-person": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#open_person",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:641"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::members_come_first_then_the_address_books_people"
   },
   "so.tilo.messages tilo.messages#read-group-history": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#read_group_history",
@@ -941,38 +941,38 @@
   },
   "so.tilo.messages tilo.messages#read-group-membership": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#read_group_membership",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:986"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::private_groups_are_listed_opened_written_to_and_changed"
   },
   "so.tilo.messages tilo.messages#read-history": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#read_history",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:641"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::a_confirmed_address_is_read_page_by_page_and_written_to_once"
   },
   "so.tilo.messages tilo.messages#read-older-history": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#read_older_history",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:641"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::a_confirmed_address_is_read_page_by_page_and_written_to_once"
   },
   "so.tilo.messages tilo.messages#reply": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#reply",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:1123"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::agents_keep_search_and_export_the_conversations_handed_to_messages"
   },
   "so.tilo.messages tilo.messages#reset-first-enrollment": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#reset_first_account",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:886"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::a_setup_that_stopped_returns_to_choosing_a_service"
   },
   "so.tilo.messages tilo.messages#search-messages": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#search_messages",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:1144"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::agents_keep_search_and_export_the_conversations_handed_to_messages"
   },
   "so.tilo.messages tilo.messages#select-route": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#select_route",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:764"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::an_address_reaches_its_one_confirmed_owner_and_nothing_is_substituted"
   },
   "so.tilo.messages tilo.messages#select-setup-account": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#select_setup_account",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:847"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::linking_this_device_shows_a_private_code_until_it_is_finished"
   },
   "so.tilo.messages tilo.messages#send-message": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#send_message",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:1132"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::agents_keep_search_and_export_the_conversations_handed_to_messages"
   }
 }
