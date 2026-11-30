@@ -70,7 +70,7 @@ pub struct Options {
     /// the computer's own Windows stack, or what a test stands in for it.
     pub windows: compat_service::Assembly,
     /// Where the service publishes the device's Windows programs as it starts: the session's
-    /// system service serves them from here.
+    /// `windows-apps` resource reads them from here.
     pub windows_manager: compat_service::ManagerOut,
     /// The drives the person plugs in, which this session announces and acts on when they open or
     /// eject one.

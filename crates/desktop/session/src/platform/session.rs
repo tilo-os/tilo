@@ -1603,6 +1603,22 @@ impl Session {
         let keyboard = crate::keyboard::Keyboard::default();
         let mut started = std::mem::take(&mut options.services);
         started.push(Box::new(shell_service));
+        // This computer's Windows programs are published where their compatibility service is
+        // served, which is wherever this session starts apps: a session in another desktop's
+        // window as well as the machine's own.
+        if table.serves_windows() {
+            let manager = crate::windows_manager::SessionWindows::new(
+                options.windows_manager.clone(),
+                Some(options.wake.handle()),
+            );
+            match tilo_system_service::windows_apps::WindowsAppsService::new(
+                manager,
+                Some(options.wake.handle()),
+            ) {
+                Ok(windows) => started.push(Box::new(windows)),
+                Err(error) => tracing::warn!(%error, "the Windows programs are not published"),
+            }
+        }
         // The session's own document, which keeps the records of the package it runs itself: the
         // shell's, whether the store holds one or this build's copy stands in for it
         // (`docs/designs/app-language/shell.md` §6), so the package the shell shows is one a

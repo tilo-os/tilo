@@ -392,6 +392,12 @@ pub(crate) fn start(mut serving: Serving) -> Served {
 }
 
 impl Served {
+    /// Whether this session serves the Windows compatibility service: then it publishes the
+    /// programs the service reads, as the device's `windows-apps`.
+    pub(crate) const fn serves_windows(&self) -> bool {
+        self.windows.is_some()
+    }
+
     /// The typed opens an app asks this session for, while it serves them.
     pub(crate) fn tools(&self) -> Option<&tools::Handle> {
         self.tools.as_ref().map(tools::Tools::handle)
@@ -448,10 +454,17 @@ impl Served {
 /// The Windows compatibility service at the launcher's socket for it, for a session whose apps
 /// start through a launcher and that serves them an app wire.
 fn windows(serving: &mut Serving) -> Option<crate::windows_compat::Served> {
+    // A skipped start is said as loudly as a failed one: the Windows Apps window shows only that
+    // the service is not running.
     if !serving.serves_apps {
+        tracing::warn!("no Windows programs are served: this session serves its apps no app wire");
         return None;
     }
-    crate::windows_compat::serve(serving.windows.take()?, serving.wake.clone())
+    let Some(windows) = serving.windows.take() else {
+        tracing::warn!("no Windows programs are served: this session starts no apps");
+        return None;
+    };
+    crate::windows_compat::serve(windows, serving.wake.clone())
         .inspect_err(
             |error| tracing::warn!(%error, "the Windows compatibility service is unavailable"),
         )

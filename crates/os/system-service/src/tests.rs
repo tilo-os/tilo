@@ -2601,27 +2601,63 @@ fn adobe_reader_ready() -> tilo_system_resources::windows_apps::WindowsApps {
     }
 }
 
-/// A system service whose Windows compatibility manager has Adobe Reader installed and ready.
-fn adobe_reader_service() -> (Arc<Fake>, Arc<FakeWindows>, SystemService) {
-    let fake = Fake::new();
+/// The Windows programs' service over a compatibility manager with Adobe Reader installed and
+/// ready.
+fn adobe_reader_service() -> (Arc<FakeWindows>, crate::windows_apps::WindowsAppsService) {
     let windows = Arc::new(FakeWindows::default());
     *windows.reading.lock().unwrap() = adobe_reader_ready();
-    let system: Arc<dyn System> = Arc::clone(&fake) as Arc<dyn System>;
-    let mut service = SystemService::with_windows_manager(
-        system,
-        None,
+    let mut service = crate::windows_apps::WindowsAppsService::new(
         Arc::clone(&windows) as Arc<dyn crate::windows_apps::WindowsManager>,
+        None,
     )
     .unwrap();
     service.settle();
-    (fake, windows, service)
+    (windows, service)
+}
+
+/// The compatibility service starts after the session first published its reading: the pass
+/// after it started publishes the programs, and the reading no longer says it is not running.
+#[test]
+fn the_windows_reading_moves_when_the_compatibility_service_starts() {
+    use tilo_system_resources::windows_apps::{WINDOWS_APPS, WindowsApps};
+
+    let windows = Arc::new(FakeWindows::default());
+    *windows.reading.lock().unwrap() = WindowsApps {
+        summary: "This computer's Windows compatibility service is not running.".to_owned(),
+        ..WindowsApps::default()
+    };
+    let mut service = crate::windows_apps::WindowsAppsService::new(
+        Arc::clone(&windows) as Arc<dyn crate::windows_apps::WindowsManager>,
+        None,
+    )
+    .unwrap();
+    assert!(
+        !service.poll(),
+        "nothing moved while the service is not running"
+    );
+    let reading = service
+        .read_for("so.tilo.windows", "w1", WINDOWS_APPS)
+        .unwrap();
+    assert_eq!(reading["serving"], json!(false));
+
+    *windows.reading.lock().unwrap() = adobe_reader_ready();
+    assert!(service.poll(), "the reading moved as the service started");
+    let reading = service
+        .read_for("so.tilo.windows", "w1", WINDOWS_APPS)
+        .unwrap();
+    assert_eq!(reading["serving"], json!(true));
+    assert_eq!(reading["apps"][0]["name"], json!("Adobe Acrobat Reader"));
+    assert!(
+        !service.poll(),
+        "a running service moves its reading only by what lands"
+    );
 }
 
 #[test]
 fn the_windows_programs_are_the_device_s_resource_and_their_actions_act_in_a_workspace() {
     use tilo_system_resources::windows_apps::WINDOWS_APPS;
 
-    let (_fake, windows, mut service) = adobe_reader_service();
+    let (windows, mut service) = adobe_reader_service();
 
     let reading = service
         .read_for("so.tilo.windows", "w1", WINDOWS_APPS)
@@ -2696,7 +2732,7 @@ fn the_windows_programs_are_the_device_s_resource_and_their_actions_act_in_a_wor
 fn each_windows_program_is_a_search_row_and_a_resource_whose_action_opens_it() {
     use tilo_system_resources::windows_apps::WINDOWS_APPS;
 
-    let (_fake, windows, mut service) = adobe_reader_service();
+    let (windows, mut service) = adobe_reader_service();
     let published = service
         .resources()
         .into_iter()

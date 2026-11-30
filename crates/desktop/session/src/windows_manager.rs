@@ -2,11 +2,11 @@
 //! compatibility service's catalogue, the managed appliance's owner status and commands, and
 //! whether the layer itself is installed.
 //!
-//! The session's system service serves the reading and its actions through the [`SessionManager`]
-//! the compatibility service publishes as it starts ([`compat_service::ManagerOut`]). The owner
-//! helper is this session's own: its status is read from the files the owner leaves, and every
-//! command that changes the appliance goes through the same privileged helper the Windows Apps
-//! manager used to call.
+//! The session's `windows-apps` service serves the reading and its actions through the
+//! [`SessionManager`] the compatibility service publishes as it starts
+//! ([`compat_service::ManagerOut`]). The owner helper is this session's own: its status is read
+//! from the files the owner leaves, and every command that changes the appliance goes through the
+//! same privileged helper the Windows Apps manager used to call.
 
 use std::fs::File;
 use std::process::{Command, Stdio};

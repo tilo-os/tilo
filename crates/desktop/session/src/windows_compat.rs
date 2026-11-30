@@ -830,6 +830,7 @@ pub(crate) fn serve(serving: Serving, wake: tilo_service::Wake) -> Result<Served
     let capsules = tilo_paths::xdg::data_home()
         .ok_or_else(|| "this login has no data directory".to_owned())?
         .join("tilo/windows-compat");
+    let started_wake = wake.clone();
     let sandboxes = Arc::new(WorkspaceSandboxes {
         asks: Mutex::new(Vec::new()),
         wake,
@@ -862,6 +863,8 @@ pub(crate) fn serve(serving: Serving, wake: tilo_service::Wake) -> Result<Served
                 Ok(served) => {
                     tracing::info!("serving Windows programs to the Windows Apps manager");
                     *started.lock_recover() = Some(served);
+                    // The programs' reading moves now: the loop's next pass publishes it.
+                    started_wake();
                 }
                 Err(error) => {
                     // No Windows program can open here: a saved tab of one says so rather than

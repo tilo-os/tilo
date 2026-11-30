@@ -508,6 +508,10 @@ mod window_warmth;
 pub mod windows;
 #[cfg(target_os = "linux")]
 mod windows_compat;
+/// This computer's Windows programs, which the session publishes where it serves their
+/// compatibility service.
+#[cfg(target_os = "linux")]
+mod windows_manager;
 #[cfg(target_os = "linux")]
 mod workspace_access;
 #[cfg(target_os = "linux")]

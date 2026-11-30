@@ -9,10 +9,6 @@
 //! session bus its environment names, or on the one `--session-bus` names instead.
 //! SIGTERM, SIGINT and SIGHUP end the session as ending on its own does.
 
-/// This computer's Windows programs, which the session's system service publishes.
-#[cfg(target_os = "linux")]
-mod windows_manager;
-
 #[cfg(target_os = "linux")]
 use tilo_session::desktop_services::{Bus, Buses};
 #[cfg(target_os = "linux")]
@@ -796,19 +792,10 @@ fn start(
     } else {
         tilo_session::Machine::Owned
     };
-    // This computer's Windows programs, as the device publishes them: the compatibility service
-    // fills this cell as it starts, and the system service serves what it reads.
-    let windows_manager = compat_service::ManagerOut::new();
-    let windows: Option<std::sync::Arc<dyn tilo_system_service::windows_apps::WindowsManager>> =
-        Some(crate::windows_manager::SessionWindows::new(
-            windows_manager.clone(),
-            Some(wake.handle()),
-        ));
     // Where the connectivity service shares a saved network's password with the person's other
     // devices, which the session reaches once the device's daemon is linked.
     let wifi_sharing = tilo_session::wifi_continuity::WifiSharing::default();
-    let (mut services, _following) =
-        services(&wake, power.clone(), machine, windows, &wifi_sharing);
+    let (mut services, _following) = services(&wake, power.clone(), machine, &wifi_sharing);
     let (capture, captures) =
         tilo_session::capture::channel_to(tilo_session::capture::directory(), wake.handle());
     // The portal's side of the desktop, which the session answers.
@@ -870,7 +857,6 @@ fn start(
         hosted_at: std::env::var("TILO_HOSTED_AT")
             .ok()
             .filter(|name| !name.trim().is_empty()),
-        windows_manager,
         agent_key,
         test_control,
         admin_control,
@@ -1388,7 +1374,6 @@ fn services(
     wake: &tilo_service::LoopWake,
     power: Option<tilo_session_power::PowerLink>,
     machine: tilo_session::Machine,
-    windows: Option<std::sync::Arc<dyn tilo_system_service::windows_apps::WindowsManager>>,
     wifi_sharing: &tilo_session::wifi_continuity::WifiSharing,
 ) -> (Vec<Box<dyn tilo_session::Service>>, Following) {
     use std::sync::Arc;
@@ -1442,7 +1427,6 @@ fn services(
         Arc::new(tilo_system_service::device::OsSystem),
         Some(wake.handle()),
         active_power.as_ref(),
-        windows,
     ) {
         Ok(mut system) => {
             if let Err(error) = system.follow_location() {
