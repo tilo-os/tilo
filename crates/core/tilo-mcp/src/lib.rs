@@ -591,12 +591,14 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     /// the agent its certificate names. Or it is what this device's daemon admitted one of its
     /// connections as: an app it launched and attests the process of ([`Caller::launched`]),
     /// decided by the app's own grants, the person on their own connection
-    /// ([`Caller::own_person`]), or a program a seat's shell handed over once the person said yes
-    /// to it there ([`Caller::handed_by_seat`]), whose calls still ask the person.
+    /// ([`Caller::own_person`]), or a program of theirs whose calls still ask the person: one a
+    /// seat's shell handed over once the person said yes to it there ([`Caller::handed_by_seat`]),
+    /// or one that dialled the daemon itself ([`Caller::from_program`]).
     pub fn admitted(host: H, caller: Caller) -> std::io::Result<Self> {
         if caller.launched_app().is_some()
             || caller.is_own_connection()
             || caller.handing_seat().is_some()
+            || caller.handed_program().is_some()
         {
             let workspace = caller
                 .workspace()

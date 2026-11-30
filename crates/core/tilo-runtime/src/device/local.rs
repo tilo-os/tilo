@@ -109,6 +109,9 @@ impl Frames {
         // authority, only what the person reads. The image it runs identifies it to a grant.
         let image = pid.and_then(image_of);
         let program = program_of(pid);
+        // Its requests of `/v1` (an SDK on this computer) walk the same trees as its frames, as
+        // the program and named by it in History, with no account of the person's beside them.
+        let api = super::api_lane::Answering::Own(daemon.clone(), program.clone());
         Some({
             let mut frames = Self::new(move |workspace| {
                 let daemon = daemon
@@ -116,6 +119,7 @@ impl Frames {
                     .ok_or_else(|| io::Error::other("this computer's daemon is stopping"))?;
                 daemon.program_tree_from(workspace, &program, image.as_ref())
             });
+            frames.api = api;
             // The uploads are the device's, begun on any of its connections: a program that lost
             // its connection takes its upload up on the next, as the person's own connection does.
             frames.uploads = Arc::clone(&self.uploads);

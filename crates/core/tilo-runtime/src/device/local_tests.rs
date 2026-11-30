@@ -1160,12 +1160,24 @@ fn an_apps_api_requests_are_decided_with_its_own_grants_and_never_its_persons() 
     let publish = format!("/v1/workspaces/{workspace}/resources/probe/actions/publish");
 
     // The person's own act is their session's connection, the one holding their shell's link: a
-    // process of theirs that dialled this socket itself is a program, and a program's frames
-    // answer nothing of the person's over `/v1`.
+    // process of theirs that dialled this socket itself is a program, which reaches their
+    // workspace over `/v1` as its frames do, but never their account.
     let person = session_client(&daemon, &socket, 4100);
     let (status, answer) = api(&person, "POST", &publish);
     assert_eq!(status, 200, "the person's call runs: {answer}");
     assert_eq!(probe.asked().len(), 1);
+    let program = line_client(&socket, OWN);
+    let listing = format!("/v1/workspaces/{workspace}/resources");
+    let (status, listed) = api(&program, "GET", &listing);
+    assert_eq!(
+        status, 200,
+        "a program lists its workspace's resources: {listed}"
+    );
+    let (status, keys) = api(&program, "GET", "/v1/resources/account/keys");
+    assert!(
+        status >= 400,
+        "the person's keys are out of a program's reach: {status} {keys}"
+    );
 
     // A file larger than one request goes up in two pieces and comes back whole.
     let file: Vec<u8> = (0..tilo_actions::remote::api::MAX_API_BODY + 17)
