@@ -167,6 +167,10 @@ pub(crate) struct CaptureStudio {
     receipt_at: Option<Instant>,
     /// Whether the receipt up is a failure's, which stays longer than a shot's.
     receipt_long: bool,
+    /// Where the pointer stood when the control under it was last read: the rect an editor
+    /// opened from a control flies in from. A pointer that has not moved since stands over the
+    /// control already read, so a pass with nothing under way reads no tree for it.
+    sampled_at: Cell<Option<(f64, f64)>>,
 }
 
 /// A screenshot being written off the loop.
@@ -307,6 +311,7 @@ pub(crate) fn mount(
         failed_shot: None,
         receipt_at: None,
         receipt_long: false,
+        sampled_at: Cell::new(None),
     }
 }
 
@@ -376,6 +381,17 @@ impl CaptureStudio {
     /// agent's action).
     pub(crate) fn opening_from(&self, rect: Option<(f64, f64, f64, f64)>) {
         self.layer.borrow_mut().opening_from(rect);
+    }
+
+    /// Whether the pointer stands somewhere other than where the control under it was last read:
+    /// only then is the desktop's control list read again to learn what it is over.
+    pub(crate) fn pointer_moved_since_read(&self, x: f64, y: f64) -> bool {
+        self.sampled_at.get() != Some((x, y))
+    }
+
+    /// The pointer's place `(x, y)` was read, and the control under it handed over.
+    pub(crate) fn read_control_at(&self, x: f64, y: f64) {
+        self.sampled_at.set(Some((x, y)));
     }
 
     /// Answer what the studio asked since the last pass, feed the recorder and hand back what came
@@ -2004,6 +2020,28 @@ mod tests {
         let run = studio.run;
         studio.stop();
         (run, recording.path)
+    }
+
+    /// An editor a press opened arrives from the control under the pointer: that control is read
+    /// when the pointer moves, never on every pass, so an idle session reads no window's controls
+    /// (which lays the shell's tree out again) for a rect nothing is opening from.
+    #[test]
+    fn the_control_under_the_pointer_is_read_only_once_the_pointer_moves() {
+        let pictures = tempfile::tempdir().expect("a folder");
+        let (studio, _compositor, _said) = studio(pictures.path());
+        assert!(
+            studio.pointer_moved_since_read(10.0, 20.0),
+            "nothing stands read yet"
+        );
+        studio.read_control_at(10.0, 20.0);
+        assert!(
+            !studio.pointer_moved_since_read(10.0, 20.0),
+            "a pointer standing where it was read reads nothing again"
+        );
+        assert!(
+            studio.pointer_moved_since_read(11.0, 20.0),
+            "a pointer that moved is read where it stands now"
+        );
     }
 
     /// A recording whose file the encoder could not finish is said on the studio it was started

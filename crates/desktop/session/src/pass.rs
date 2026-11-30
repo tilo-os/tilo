@@ -948,20 +948,26 @@ impl Session {
         }
         if let Some(studio) = &mut self.capture_studio {
             // The control the pointer stands on, where one does: an editor a press opened
-            // arrives from it, as a view comes from the thing it opened.
+            // arrives from it, as a view comes from the thing it opened. A pointer standing
+            // where it last was read stands over the control already read: an idle pass reads
+            // no window's controls, which lays the shell's tree out again for a rect nothing
+            // opens from.
             let (px, py) = self.compositor.pointer_location();
-            let pressed = self
-                .shared
-                .published
-                .controls()
-                .into_iter()
-                .rev()
-                .find(|control| {
-                    let (x, y, width, height) = control.rect;
-                    px >= x && px <= x + width && py >= y && py <= y + height
-                })
-                .map(|control| control.rect);
-            studio.opening_from(pressed);
+            if studio.pointer_moved_since_read(px, py) {
+                let pressed = self
+                    .shared
+                    .published
+                    .controls()
+                    .into_iter()
+                    .rev()
+                    .find(|control| {
+                        let (x, y, width, height) = control.rect;
+                        px >= x && px <= x + width && py >= y && py <= y + height
+                    })
+                    .map(|control| control.rect);
+                studio.opening_from(pressed);
+                studio.read_control_at(px, py);
+            }
             studio.serve(&mut self.compositor);
         }
         tilo_startup_metrics::launch_present_phase("captures");

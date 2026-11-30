@@ -435,12 +435,17 @@ impl FloatingPanel {
     /// shared motion, where it stands.
     #[must_use]
     pub fn shown(mut self, shown: bool) -> Self {
-        self.shown = shown;
+        self.set_shown(shown);
         self
     }
 
     /// [`Self::shown`] after construction.
     pub fn set_shown(&mut self, shown: bool) {
+        if shown && !self.shown {
+            // The width a view gave it while it stood down is not laid out until it comes up:
+            // the frame that shows it lays the panel out at that width.
+            self.width_changed = true;
+        }
         self.shown = shown;
         if !shown {
             self.drag = None;
@@ -1451,7 +1456,7 @@ impl Widget for FloatingPanel {
     fn take_structure_change(&mut self) -> tilo_ui_base::widget::StructureChange {
         // Its own width is a style the next build lays out, not a child's node to remount: a
         // trailing-edge drag asks for the rebuild that reads the width it was let go at.
-        let width = std::mem::take(&mut self.width_changed);
+        let width = self.shown && std::mem::take(&mut self.width_changed);
         let change = tilo_ui_base::widget::StructureChange::of(self.take_structure_dirty());
         if width {
             tilo_ui_base::widget::StructureChange::Rebuild
@@ -1478,17 +1483,23 @@ impl Widget for FloatingPanel {
     }
 
     fn is_layout_dirty(&self) -> bool {
-        self.width_changed
-            || tilo_ui_base::widget::defaults::is_layout_dirty(&|visit| self.for_each_child(visit))
+        // A panel that stands down shows nothing, so nothing of it stands a measure behind: what
+        // its slots last held is laid out again on the frame that brings it up.
+        let held = std::cell::Cell::new(false);
+        let dirty = tilo_ui_base::widget::defaults::is_layout_dirty(&|visit| {
+            held.set(true);
+            self.for_each_child(visit)
+        });
+        self.shown && (self.width_changed || (held.get() && dirty))
     }
 
     fn layout_needs_measure(&self) -> bool {
-        self.width_changed || {
-            tilo_ui_base::widget::defaults::layout_needs_measure(&|visit| {
-                self.for_each_child(visit)
-            })
-            .unwrap_or_else(|| self.is_layout_dirty())
-        }
+        self.shown
+            && (self.width_changed
+                || tilo_ui_base::widget::defaults::layout_needs_measure(&|visit| {
+                    self.for_each_child(visit)
+                })
+                .unwrap_or(false))
     }
 
     fn layout_measured(&mut self) {
@@ -1573,6 +1584,33 @@ mod tests {
             assert!(plain, "no fill and no outline of its own");
         }
 
+    }
+
+    /// A panel standing down shows nothing, so nothing of it stands a measure behind: a view that
+    /// keeps a roster panel in its tree while nobody is here does not lay the shell out again on
+    /// every frame. Coming up, it takes the width the view gave it while it stood down.
+    #[test]
+    fn a_panel_standing_down_stands_no_measure_behind() {
+        let mut panel = FloatingPanel::new(Box::new(tilo_ui_base::widget::Spacer::fixed(20.0)));
+        panel.set_width(Some(400.0));
+        panel.set_shown(false);
+        assert!(
+            !panel.is_layout_dirty(),
+            "a panel standing down stands nowhere to lay out"
+        );
+        assert!(
+            !panel.layout_needs_measure(),
+            "nor does it ask to be measured"
+        );
+        panel.set_shown(true);
+        assert!(
+            panel.layout_needs_measure(),
+            "coming up, it is measured at the width it was given"
+        );
+        assert!(
+            panel.is_layout_dirty(),
+            "and the frame that shows it lays it out"
+        );
     }
 
     /// A face whose header and footer slots hold their parts stands one group gap taller at each
