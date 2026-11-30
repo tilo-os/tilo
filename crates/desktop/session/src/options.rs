@@ -162,9 +162,8 @@ pub struct Options {
     /// Without one, the session follows no workspace's records (most tests).
     pub record_changes: Option<crate::platform::records::Changes>,
     /// Whether the session takes part in the peer network: who is here in each workspace,
-    /// over Iroh. Off, this desktop has no members but its own person; the workspaces it makes
-    /// are still founded on its own workspace service, so what it lays out comes back after a
-    /// restart.
+    /// over Iroh. Off, this desktop has no members but its own person. The workspaces it shows are
+    /// its device's daemon's either way: a session that reaches none holds none and founds none.
     pub collab: bool,
     /// A peer network to take part in instead of starting one: a session a test hands the
     /// presence a workspace would have carried ([`sync::Client::untethered`]), which says nothing

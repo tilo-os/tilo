@@ -374,18 +374,10 @@ impl Session {
         let restore = crate::restore::Restore::default();
         let mut tree = handle.read(Clone::clone);
         let shown = activity.show(&mut tree);
-        // A person has one workspace: their own, which their devices found with their root and
-        // named after them, and it is the one the shell shows them first. A shell kept before it
-        // showed has it added.
-        let added = crate::identity::persons_workspace(&options.person).is_some_and(|own| {
-            if tree.workspaces.iter().any(|held| held.id() == own) {
-                return false;
-            }
-            tree.workspaces
-                .push(tilo_desktop_model::Workspace::new(own, String::new()));
-            true
-        });
-        if shown || added {
+        // The person's own workspace is the one their devices found with their root, and it comes
+        // onto this shell at the device's daemon's word like every other: the list names it, and
+        // the session shows it once the daemon holds it. Nothing is founded here.
+        if shown {
             handle.replace_tree(tree);
         }
         // The person's layout: the shell this session holds, whose layout the workspaces keep.

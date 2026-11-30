@@ -1,13 +1,12 @@
 //! The session holds nothing of its own: a workspace reaches it through its device's daemon and
-//! nowhere else. These turn on with the commit that deletes the session's own copy of a
-//! workspace, so they describe what that commit leaves.
+//! nowhere else.
 //!
 //! The session keeps no copy to read, no owner store to found one in and no workspace endpoint to
 //! serve one on: a session with no daemon holds no workspace, and nothing it is asked founds one.
 //! A native session on a daemon is ready once its daemon is, with the workspaces the daemon holds
 //! and no workspace store under its own state.
 
-#![cfg(all(feature = "no-workspace-copy", target_os = "linux"))]
+#![cfg(target_os = "linux")]
 
 use std::time::Duration;
 
@@ -16,12 +15,24 @@ use tilo_desktop_model::Workspace;
 use tilo_session::Session;
 use tilo_session_core::desktop::verbs::CHROME_RESOURCE;
 
-use crate::common::{HEIGHT, WIDTH, device_in};
+use crate::common::{HEIGHT, WIDTH};
+
+/// Step `session` for `frames` frames, a millisecond each: what a shell shows once it settled.
+fn settle(session: &mut Session, frames: usize) {
+    for _ in 0..frames {
+        session.step(Duration::from_millis(1)).expect("a frame");
+    }
+}
+
+/// A person's root key, in hex: a computer that knows whose its workspaces would be, so it starts
+/// with none of its own.
+const PERSON: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 
 /// A session on a display of the test's own, keeping what it keeps under `state`.
 fn session(state: &std::path::Path) -> Session {
     Session::headless(
         tilo_session::Options {
+            person: PERSON.to_owned(),
             presentation: ui::headless::fixture_runner_inputs,
             state: Some(state.to_path_buf()),
             ..tilo_session::Options::default()
@@ -29,13 +40,6 @@ fn session(state: &std::path::Path) -> Session {
         &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
     )
     .expect("a session")
-}
-
-/// Step `session` for `frames` frames, a millisecond each: what a shell shows once it settled.
-fn settle(session: &mut Session, frames: usize) {
-    for _ in 0..frames {
-        session.step(Duration::from_millis(1)).expect("a frame");
-    }
 }
 
 /// A session that reaches no daemon holds no workspace, and founds none: founding one is its
@@ -84,49 +88,48 @@ fn a_native_session_gets_ready_through_its_daemon_alone() {
     let mut home = tilo_test_env::TestHome::new().expect("a home for this test");
     home.env()
         .set(tilo_identity::provisioning::FILE_SECRETS_ENV, "1");
-    device_in(&mut home);
+    // The device's daemon, its identity served where this session's own readers find it, and the
+    // person's own workspace founded there before it starts.
+    let daemon = tilo_session::daemon_fixture::TestDaemon::start();
+    daemon.serve_identity(&mut home);
+    daemon.found_person_workspace();
+    let person = hex::encode(daemon.certificate().user_public_key);
     let session_state = home.root().join("session");
-    let profile = tempfile::tempdir().expect("a profile for the daemon");
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(profile.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("the profile is this user's");
-    }
-    let (daemon, mut session) = tilo_session::shell_session::start_in_process(
-        profile.path(),
+    let mut session = Session::headless(
         tilo_session::Options {
+            person,
             presentation: ui::headless::fixture_runner_inputs,
             collab: true,
             state: Some(session_state.clone()),
+            shell_link: Some(daemon.shell_link()),
             ..tilo_session::Options::default()
         },
         &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
-        tilo_test_env::hang_bound(),
     )
-    .expect("the daemon starts and the session runs as its shell");
+    .expect("the session runs as the daemon's shell");
 
     // Ready is what the daemon answered: its person's own workspace, held and shown by a session
-    // that keeps nothing of it.
-    let held = crate::common::wait_for(
+    // that keeps nothing of it. The shell takes it on once the list the daemon answers names it
+    // and the daemon holds it, so the wait is for the two to agree.
+    let shown = crate::common::wait_for(
         &mut session,
-        "the session holds the daemon's workspace",
+        "the session shows the workspaces its daemon holds",
         |session| {
-            let held = session.held_workspaces();
-            (!held.is_empty()).then_some(held)
+            let held: std::collections::BTreeSet<String> =
+                session.held_workspaces().into_iter().collect();
+            let shown: std::collections::BTreeSet<String> = session.handle().read(|tree| {
+                tree.workspaces
+                    .iter()
+                    .map(Workspace::id)
+                    .map(|id| id.to_string())
+                    .collect()
+            });
+            (!held.is_empty() && shown == held).then_some(shown)
         },
     );
-    settle(&mut session, 4);
-    let shown: std::collections::BTreeSet<String> = session.handle().read(|tree| {
-        tree.workspaces
-            .iter()
-            .map(Workspace::id)
-            .map(|id| id.to_string())
-            .collect()
-    });
-    assert_eq!(
-        shown,
-        held.into_iter().collect::<std::collections::BTreeSet<_>>(),
-        "the workspaces the session shows are the daemon's"
+    assert!(
+        !shown.is_empty(),
+        "the session shows the daemon's workspace"
     );
     assert!(
         !session_state
@@ -136,5 +139,4 @@ fn a_native_session_gets_ready_through_its_daemon_alone() {
         "the session keeps no workspace service of its own"
     );
     drop(session);
-    daemon.stop().expect("the daemon stops");
 }

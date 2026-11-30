@@ -293,10 +293,6 @@ fn listed_ids(list: &WorkspaceList) -> Vec<String> {
 /// this device among its devices no more (the person left it, or was taken out of it), it is handed
 /// to the session to let go of, and nothing else of the person's goes with it.
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one test's whole flow, from its setup to what it proves"
-)]
 fn a_workspace_the_daemon_holds_elsewhere_is_listed_and_let_go_once_this_device_is_out_of_it() {
     use tilo_peer_state::workspace_view::{LIST, Listed, WorkspaceReading, resource};
 
@@ -374,10 +370,6 @@ fn a_workspace_the_daemon_holds_elsewhere_is_listed_and_let_go_once_this_device_
         listed_ids(&list),
         [notes.to_string()],
         "the person's list gains the workspace"
-    );
-    assert!(
-        !personal.made_here(Some(&list), notes),
-        "a workspace taken from the daemon's list is not one this device founds, nor claims"
     );
     // Where the device's daemon enters it, as it reads the list.
     let address = list

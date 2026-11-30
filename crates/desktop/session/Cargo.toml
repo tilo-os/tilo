@@ -68,11 +68,6 @@ dev-overrides = ["tilo-identity/throwaway-test-identity"]
 # production session never builds it: the daemon starts its shell itself.
 # A device's daemon in the tests' own process, which the integration tests reach through it.
 test-support = ["tilo-runtime/test-support", "dep:tilo-test-env"]
-# The session holds no copy of any workspace, serves no workspace endpoint and
-# reaches its workspaces only through its device's daemon: what the tests that
-# land with the deletion of the session's own copy prove. Off until that copy
-# is gone; the commit that deletes it turns it on.
-no-workspace-copy = ["test-support"]
 
 [dependencies]
 tilo-local-time = { version = "0.1.0", path = "../../platform/local-time" }

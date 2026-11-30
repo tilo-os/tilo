@@ -8,7 +8,7 @@ use std::rc::Rc;
 use tilo_session_core::desktop::host::contract::DesktopAsk;
 
 use crate::Options;
-use crate::platform::surfaces::{ShellDesktop, WellPolicy, desktop};
+use crate::platform::surfaces::{ShellDesktop, WellPolicy, desktop, empty_desktop};
 
 /// The apps that run now, in the states the portal asks of them: the app in front is in use, the
 /// ones behind it only run.
@@ -44,11 +44,14 @@ pub(crate) fn background(
     notices: tilo_notifications_service::centre::DesktopNotifications,
 ) -> (ShellDesktop, WellPolicy, Rc<RefCell<Vec<DesktopAsk>>>) {
     let asks = Rc::new(RefCell::new(Vec::new()));
-    // The desktop starts on the person's own workspace, the one their devices found with their
-    // root; a computer with no identity yet starts on a workspace with no id. Its name reaches
-    // the shell from the person's list, as every workspace's does.
-    let workspace = crate::identity::persons_workspace(&options.person).unwrap_or_default();
-    let desktop = desktop(workspace, options.salt);
+    // A person whose key is known starts with no workspace of their own: the workspaces are the
+    // ones their device's daemon says it holds, and the shell shows one once the daemon lists it.
+    // A computer with no identity yet has no workspace to name and keeps the blank page the shell
+    // starts on. Either way nothing is founded here.
+    let desktop = match crate::identity::persons_workspace(&options.person) {
+        Some(_) => empty_desktop(options.salt),
+        None => desktop(tilo_desktop_model::WorkspaceId::nil(), options.salt),
+    };
     desktop.with_policy(|desktop| {
         // Other devices' shared windows are read through the desktop: their pictures land on it.
         crate::window_share::peer::install(desktop.handle());

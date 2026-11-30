@@ -52,7 +52,7 @@ pub use crate::shell::{
 #[cfg(target_os = "linux")]
 pub use app_process::AppProcess;
 #[cfg(target_os = "linux")]
-pub use desktop::{ShellDesktop, desktop};
+pub use desktop::{ShellDesktop, desktop, empty_desktop};
 #[cfg(target_os = "linux")]
 pub use gestures::ShellGesture;
 #[cfg(target_os = "linux")]

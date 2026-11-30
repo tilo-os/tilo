@@ -1241,5 +1241,5 @@ mod search_poll_tests {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-#[path = "busy_daemon_tests.rs"]
-mod busy_daemon_tests;
+#[path = "deferred_daemon_tests.rs"]
+mod deferred_daemon_tests;

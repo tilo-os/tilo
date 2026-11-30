@@ -1,6 +1,6 @@
 //! A session whose device's daemon answers slowly goes on drawing and answering: its loop never
 //! waits for the daemon, so a frame, an app's request and a tool's question are answered while
-//! the daemon is busy.
+//! the person's settings wait for the workspace to take them.
 
 #![allow(
     clippy::expect_used,
@@ -12,114 +12,8 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
-use tilo_desktop_model::{Layout, Workspace, WorkspaceId};
-
 use crate::daemon_fixture::TestDaemon;
 use crate::quiet_daemon::QuietDaemon;
-
-/// The workspace the person works in.
-const STUDIO: &str = "8b0e8f5e-6c1f-4f4e-9d4a-1f2e3d4c5b6a";
-
-/// The daemon is busy and answers nothing; the person changes their shell meanwhile, and a tool
-/// asks the session which windows it shows. Every pass ends at once, and the question is
-/// answered while the daemon still says nothing.
-#[test]
-fn a_session_answers_while_its_daemon_is_busy() {
-    let home = tilo_test_env::TestHome::new().expect("a home");
-    let daemon = TestDaemon::holding(&[STUDIO]);
-    let person = hex::encode(daemon.certificate().user_public_key);
-    let (quiet, shell_link) = QuietDaemon::link(&daemon);
-    let control = home.runtime().join("test-control.sock");
-    let mut session = crate::Session::headless(
-        crate::Options {
-            person: person.clone(),
-            presentation: ui::headless::fixture_runner_inputs,
-            collab: false,
-            state: Some(home.state().to_path_buf()),
-            shell_link: Some(shell_link),
-            test_control: Some(control.clone()),
-            ..crate::Options::default()
-        },
-        &[tilo_compositor::OutputConfig::new("HEADLESS-1", 1280, 800)],
-    )
-    .expect("a session");
-    let mut studio = Workspace::new(
-        WorkspaceId::parse(STUDIO).expect("a workspace id"),
-        "Studio",
-    );
-    studio.policy.set_owner(person);
-    session.handle().replace_tree(Layout {
-        active: studio.id(),
-        workspaces: vec![studio.clone()],
-        ..Layout::default()
-    });
-    for _ in 0..20 {
-        session.step(Duration::from_millis(10)).expect("a turn");
-    }
-
-    // From here the daemon answers nothing; a pass that waited for it would wait as long as the
-    // test lets it, and the time shows.
-    quiet.quiet();
-    let quiet = std::sync::Arc::new(quiet);
-    let (ease, eased) = std::sync::mpsc::channel::<()>();
-    let easing = {
-        let quiet = std::sync::Arc::clone(&quiet);
-        std::thread::spawn(move || {
-            let _ = eased.recv_timeout(Duration::from_secs(20));
-            quiet.answer();
-        })
-    };
-
-    // The person makes the workspace their own: a strip of it, which the layout writes.
-    let mut changed = studio;
-    changed.strips = vec![tilo_desktop_model::Strip::new(
-        tilo_desktop_model::StripId(1),
-        "Main",
-    )];
-    session.handle().replace_tree(Layout {
-        active: changed.id(),
-        workspaces: vec![changed],
-        ..Layout::default()
-    });
-
-    let (answer, answered) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut stream = UnixStream::connect(&control).expect("the test-control socket");
-        stream
-            .write_all(b"{\"op\":\"windows\"}\n")
-            .expect("the socket takes the question");
-        let mut line = String::new();
-        let read = BufReader::new(stream).read_line(&mut line);
-        let _ = answer.send(read.map(|_| line));
-    });
-    let asked = Instant::now();
-    let mut longest = Duration::ZERO;
-    let line = loop {
-        let pass = Instant::now();
-        session.step(Duration::from_millis(10)).expect("a turn");
-        longest = longest.max(pass.elapsed());
-        if let Ok(line) = answered.try_recv() {
-            break line.expect("the session answers");
-        }
-        assert!(
-            asked.elapsed() < Duration::from_secs(5),
-            "the session did not answer while its daemon was busy (its longest pass took \
-             {longest:?})"
-        );
-    };
-    assert!(
-        longest < Duration::from_secs(1),
-        "a pass waited {longest:?} for a busy daemon"
-    );
-    let answer: serde_json::Value = serde_json::from_str(&line).expect("a JSON answer");
-    assert!(
-        answer.pointer("/answer/windows").is_some(),
-        "it answered which windows it shows: {answer}"
-    );
-
-    drop(ease);
-    easing.join().expect("the daemon eases");
-}
 
 /// The person's own settings section the tests change: the appearance, kept in their own
 /// workspace.

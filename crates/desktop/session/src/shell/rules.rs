@@ -113,13 +113,22 @@ impl DesktopRules for SessionRules {
     /// from the person's list or joined by an invitation, the session puts it there itself. One
     /// it holds nothing of would be founded here afresh under the existing workspace's id.
     ///
-    /// A session that reaches no daemon holds none of a workspace it joined and reaches no host to
-    /// hand it one: it shows the workspace with what this computer keeps of
-    /// it, as a join here has always left it, and nothing of it leaves this machine.
+    /// A session that reaches no daemon holds none of any workspace and has no host to hand it
+    /// one: it says so, and founds nothing of its own.
     fn may_open_workspace(&self, workspace: WorkspaceId) -> Result<(), String> {
         match &self.view {
             Some(view) if !view.holds(workspace) => Err(t("desktop-workspace-not-held")),
-            _ => Ok(()),
+            Some(_) => Ok(()),
+            None => Err(t("desktop-workspace-not-held")),
+        }
+    }
+
+    /// A workspace is founded at the device that keeps it, which this session reaches through its
+    /// daemon: a session with none makes none, and says so.
+    fn may_make_workspace(&self) -> Result<(), String> {
+        match &self.view {
+            Some(_) => Ok(()),
+            None => Err(t("desktop-workspace-not-held")),
         }
     }
 

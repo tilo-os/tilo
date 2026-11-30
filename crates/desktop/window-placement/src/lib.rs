@@ -681,6 +681,13 @@ impl DesktopPolicy {
         Self::with_tree(seed_tree(&mut minter, workspace, "", Vec::new()), salt)
     }
 
+    /// A policy over a desktop with no workspace yet: what a session starts with, which shows the
+    /// workspaces its device's daemon says it holds and none of its own making.
+    #[must_use]
+    pub fn empty(salt: u16) -> Self {
+        Self::with_tree(Layout::default(), salt)
+    }
+
     /// A policy over `tree`, the desktop as last kept, minting under `salt`:
     /// a kept tree carries no range of its own (it is not written to the
     /// file), so the device whose session builds the shell says which it is.

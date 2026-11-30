@@ -192,11 +192,9 @@ mod machine_isolation;
 mod machine_plan;
 #[path = "no_locale_leaks.rs"]
 mod no_locale_leaks;
-// The session that holds nothing of its own: it turns on with the commit that deletes the
-// session's own copy of a workspace.
+// The session that holds nothing of its own: its workspaces are its device daemon's.
 #[path = "no_view_call.rs"]
 mod no_view_call;
-#[cfg(feature = "no-workspace-copy")]
 #[path = "no_workspace_copy.rs"]
 mod no_workspace_copy;
 #[path = "notification_agent.rs"]

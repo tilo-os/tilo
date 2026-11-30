@@ -1,7 +1,7 @@
 //! A desktop's first frame never waits on the network: a device with no relay it can reach (an
 //! offline laptop, a captive portal) shows its desktop, and says it is usable, as fast as one
-//! online does. The session here is a person's own, with an identity, its peer network and its own
-//! workspace service, given a relay that never answers.
+//! online does. The session here is a person's own, with an identity and its peer network, given
+//! a relay that never answers.
 
 #![cfg(target_os = "linux")]
 

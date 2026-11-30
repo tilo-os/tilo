@@ -57,6 +57,16 @@ pub trait DesktopRules {
         Ok(())
     }
 
+    /// Whether the person may make a workspace here: it is founded at a device that keeps it, so a
+    /// session that reaches no such device makes none. A shell that founded one itself would show
+    /// a workspace nothing holds.
+    ///
+    /// # Errors
+    /// The refusal, in words for the person.
+    fn may_make_workspace(&self) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Whether the workspace `workspace` , which exists already, may be put on this shell: it is
     /// one this device holds. One it holds nothing of is entered (its host takes the device in)
     /// or joined (by an invitation) before it comes on the shell; put here bare, it would be a

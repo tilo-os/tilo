@@ -21,7 +21,8 @@
 //! is shown here once the daemon holds it, one taken off the list or kept off
 //! this device is let go, and the shell takes the list's order. A workspace
 //! the person joins is on the list too: the daemon lists it as it joins. Nothing
-//! asks the devices on a timer.
+//! asks the devices on a timer. A session that reaches no daemon has no list to
+//! write and founds none: what it is asked to make or open fails, saying why.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -442,10 +443,10 @@ impl Personal {
     }
 
     /// What changed on this shell since the last pass, as writes of `list`: new and renamed
-    /// workspaces, ones taken off the shell here, and
-    /// a new order. A workspace the list does not name is listed when it appeared here since the
-    /// last pass, or this device hosts it or nothing does yet (it is being made here): a workspace
-    /// taken off the list elsewhere, or joined through an invitation, is neither.
+    /// workspaces, ones taken off the shell here, and a new order. A workspace the list does not
+    /// name is listed when it appeared here since the last pass, or this device hosts it or
+    /// nothing does yet: the daemon founds it there, as the shell asks. A workspace taken off the
+    /// list elsewhere, or joined through an invitation, is neither.
     pub(crate) fn publish_local(
         &self,
         handle: &DesktopHandle,
@@ -459,7 +460,6 @@ impl Personal {
             if id.is_nil() {
                 continue;
             }
-            let held_host = self.hosts.get(&id).copied();
             if let Some(listed) = list.get(id) {
                 if !name.trim().is_empty() && listed.name != *name {
                     writes.extend(person_list::listing(&id.to_string(), name, None));
@@ -467,7 +467,7 @@ impl Personal {
             } else {
                 let new_here = !before.iter().any(|(was, _)| *was == id);
                 let gone_elsewhere = list.went(id) && !new_here;
-                let made_here = held_host.is_none_or(|host| host == self.device);
+                let made_here = self.made_here(Some(list), id);
                 if gone_elsewhere || !(new_here || made_here) {
                     continue;
                 }
@@ -559,14 +559,15 @@ impl Personal {
     }
 
     /// Bring `list` onto this device: the person's order, and which listed workspaces this device
-    /// lets go (taken off the list, or no longer shown on this one) or opens at the device hosting
-    /// them (listed, shown here, and not on this session).
-    /// A listed workspace is entered only at a host the list names: a device must never guess where
-    /// someone's workspace lives, so an entry naming none is left until one lists it. This device
-    /// enters nothing at itself.
-    /// A workspace a machine copied from another holds as the device it was copied from is the
-    /// device's daemon's to enter as this device ([`tilo_workspace_service`]'s list keeping).
-    pub(crate) fn adopt_into(&mut self, handle: &DesktopHandle, list: &WorkspaceList) -> Adoption {
+    /// lets go (taken off the list, or no longer shown on this one) or opens because the device's
+    /// daemon `held` it. A listed workspace the daemon holds nothing of waits for it: a device must
+    /// never guess where someone's workspace lives, so nothing is entered here.
+    pub(crate) fn adopt_into(
+        &mut self,
+        handle: &DesktopHandle,
+        list: &WorkspaceList,
+        held: &BTreeSet<WorkspaceId>,
+    ) -> Adoption {
         let mut adoption = Adoption::default();
         let present: Vec<WorkspaceId> =
             handle.read(|tree| tree.workspaces.iter().map(Workspace::id).collect());
@@ -587,8 +588,9 @@ impl Personal {
                 names.push((workspace, listed.name.clone()));
                 continue;
             }
-            // Hosted nowhere else: nothing to show.
-            if listed.keepers().all(|host| host == self.device) {
+            // The daemon holds nothing of it here yet: it arrives by the list at a host, and the
+            // session shows it once it does.
+            if !held.contains(&workspace) {
                 continue;
             }
             adoption.show.push(ToShow {
@@ -620,6 +622,7 @@ impl Personal {
         &mut self,
         handle: &DesktopHandle,
         list: Rc<WorkspaceList>,
+        held: &BTreeSet<WorkspaceId>,
         mut writes: Vec<ListWrite>,
     ) -> Option<(Rc<WorkspaceList>, Adoption)> {
         writes.extend(self.publish_local(handle, &list));
@@ -638,7 +641,7 @@ impl Personal {
         } else {
             (Vec::new(), None)
         };
-        let mut adoption = self.adopt_into(handle, &list);
+        let mut adoption = self.adopt_into(handle, &list, held);
         adoption.release.extend(taken_back);
         adoption.refused = refused.map(|why| Refused { why, moved_to });
         Some((list, adoption))
@@ -950,16 +953,13 @@ impl crate::Shared {
         for workspace in &mut tree.workspaces {
             // The person's own workspace is founded once, by the device that made their root
             // (`devices#found`), and it is the one they work in first: the shell never founds it.
-            let own = self.is_persons_workspace(workspace.id());
+            let own = crate::identity::persons_workspace(&self.person) == Some(workspace.id());
             if let Some(view) = &self.view
                 && !own
-                && self
-                    .personal
-                    .as_ref()
-                    .is_some_and(|personal| {
-                        let personal = personal.borrow();
-                        personal.made_here(personal.read().as_deref(), workspace.id())
-                    })
+                && self.personal.as_ref().is_some_and(|personal| {
+                    let personal = personal.borrow();
+                    personal.made_here(personal.read().as_deref(), workspace.id())
+                })
                 && !workspace.id().is_nil()
                 && !view.holds(workspace.id())
                 // A founding that failed is tried again when another founding lands, not on every
@@ -1022,12 +1022,6 @@ impl crate::Shared {
         self.session_services.keep_founding(founding);
         self.session_services.release_founding();
         self.project_governance();
-    }
-
-    /// Whether `workspace` is the person's own, which their devices found with their root: the
-    /// shell never founds it.
-    fn is_persons_workspace(&self, workspace: WorkspaceId) -> bool {
-        crate::identity::persons_workspace(&self.person) == Some(workspace)
     }
 
     /// Who the governance of a workspace names as its owner: its own, when this device holds it,
@@ -1122,13 +1116,19 @@ impl crate::Shared {
             return;
         };
         let Some(view) = &self.view else {
+            // A workspace is joined at the device's daemon, which holds the device's key and keeps
+            // the workspace: a session that reaches none joins nothing, and says so rather than
+            // keep a workspace of its own that no one else could enter.
             tracing::info!(
                 target: JOIN_FLOW_TARGET,
                 workspace = %joined.granted.workspace,
-                held_locally = true,
-                "join: this session reaches no device daemon, so the workspace stays as this computer keeps it"
+                outcome = "no daemon",
+                "join: this session reaches no device daemon, so the workspace is not joined"
             );
-            self.open_joined_workspace(&joined.granted.workspace, &joined.name, Arrival::Joined);
+            self.directory_store
+                .set_note(Some(tilo_session_core::desktop::i18n::t(
+                    "desktop-workspace-not-held",
+                )));
             return;
         };
         // An invitation is redeemed, and an open entry entered, by the device's daemon: the
@@ -1390,15 +1390,17 @@ impl crate::Shared {
             // here.
             personal.refresh_hosts(view);
             let mut writes = Vec::new();
+            let held: BTreeSet<WorkspaceId> = view
+                .map(|view| view.workspaces().into_iter().collect())
+                .unwrap_or_default();
             if let Some(view) = view {
-                let held: BTreeSet<WorkspaceId> = view.workspaces().into_iter().collect();
                 let listed = on_hosts(view, &personal.device, &held);
                 writes.extend(Personal::take_hosted(&list, listed));
             }
             if let Some(view) = view {
                 writes.extend(Personal::say_hints(&list, &view.host_hints()));
             }
-            let Some((_, adoption)) = personal.reconcile(&self.handle, list, writes) else {
+            let Some((_, adoption)) = personal.reconcile(&self.handle, list, &held, writes) else {
                 tracing::debug!(target: JOIN_FLOW_TARGET, "the person's list waits for this device's writes to it");
                 return;
             };
@@ -1473,7 +1475,6 @@ impl crate::Shared {
 
     /// Show one of the person's workspaces their list shows here once the device's daemon holds it:
     /// the daemon takes it in by the list, at the device hosting it, and nothing here asks for it.
-    /// A session that reaches no daemon shows it as this computer keeps it.
     fn show_listed(&self, opened: &ToShow) {
         let workspace = opened.workspace.to_string();
         if self
@@ -1649,7 +1650,9 @@ mod tests {
                 .read_now()
                 .expect("the daemon answers the list it follows");
             let list = personal.read().expect("the person's list reads");
-            if let Some(passed) = personal.reconcile(session, list, Vec::new()) {
+            let held: BTreeSet<WorkspaceId> =
+                list.listed().map(|(workspace, _)| workspace).collect();
+            if let Some(passed) = personal.reconcile(session, list, &held, Vec::new()) {
                 break passed;
             }
             sent = sent.saturating_add(1);
@@ -1789,7 +1792,12 @@ mod tests {
         for workspace in [first, second] {
             let list = laptop.read().expect("the list reads");
             let kept = person_list::reaching_at(&workspace.to_string(), key(0x21), "00");
-            assert!(laptop.reconcile(&laptop_shell, list, vec![kept]).is_none());
+            let held = BTreeSet::from([first, second]);
+            assert!(
+                laptop
+                    .reconcile(&laptop_shell, list, &held, vec![kept])
+                    .is_none()
+            );
             laptop.written();
         }
         let desktop_shell = session();

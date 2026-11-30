@@ -173,7 +173,18 @@ pub struct ShellDesktop {
 /// ([`ShellDesktop::well_policy`]).
 #[must_use]
 pub fn desktop(workspace: tilo_desktop_model::WorkspaceId, salt: u16) -> ShellDesktop {
-    let policy = DesktopPolicy::new(workspace, salt);
+    shelled(DesktopPolicy::new(workspace, salt))
+}
+
+/// A desktop with no workspace yet: what a session starts with, showing the workspaces its
+/// device's daemon says it holds and none of its own making.
+#[must_use]
+pub fn empty_desktop(salt: u16) -> ShellDesktop {
+    shelled(DesktopPolicy::empty(salt))
+}
+
+/// The session's shell over `policy`, and the loop its windows' asks wake.
+fn shelled(policy: DesktopPolicy) -> ShellDesktop {
     let handle = policy.handle().clone();
     let asked = Arc::new(AtomicBool::new(true));
     // What another surface commands of the desktop — the chrome's own actions, an agent's — is

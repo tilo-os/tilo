@@ -127,7 +127,7 @@ impl DesktopHandle {
                     workspace.as_deref(),
                     name.as_deref(),
                     background.unwrap_or(false),
-                );
+                )?;
                 Carried::Done
             }
             ChromeEffect::BranchWorkspace { source, name } => {
@@ -577,20 +577,27 @@ impl DesktopHandle {
         self.replace_tree(tree);
     }
 
-    /// Make a workspace after the others and go there; with `join` , the workspace holding that id,
-    /// joining it when this computer has none (a workspace that exists is a workspace that exists,
-    /// so joining one is holding it, which needs no workspace of the person's own to make).
-    /// In the `background` the workspace is put on the desktop and the person stays where they
-    /// are: one their list brings from another of their devices arrives while they are somewhere
-    /// else, and what they open next belongs to the workspace they are in.
-    pub fn new_workspace(&self, join: Option<&str>, name: Option<&str>, background: bool) {
+    /// Make a workspace after the others; with `join` , the workspace holding that id, joining it
+    /// when this computer has none (a workspace that exists is a workspace that exists, so joining
+    /// one is holding it, which needs no workspace of the person's own to make). A workspace made
+    /// here is the host's to found at the device that keeps it; a shell that reaches no daemon
+    /// makes none, and says why. In the `background` a workspace the list brings from another of
+    /// the person's devices is put on the desktop while the person stays where they are.
+    ///
+    /// # Errors
+    /// Why no workspace was made or joined, in words for the person.
+    pub fn new_workspace(
+        &self,
+        join: Option<&str>,
+        name: Option<&str>,
+        background: bool,
+    ) -> Result<(), String> {
         let rules = self.shared.borrow().rules.clone();
         let mut tree = self.read(Clone::clone);
         let joining = join.is_some();
         let workspace = if let Some(id) = join {
             let Some(joined) = WorkspaceId::parse(id) else {
-                self.acknowledge(t("desktop-joined-workspace-unknown"));
-                return;
+                return Err(t("desktop-joined-workspace-unknown"));
             };
             if let Some(held) = tree.workspaces.iter().find(|held| held.id() == joined) {
                 // Already held, here or from another device: go there rather than make a second
@@ -602,23 +609,25 @@ impl DesktopHandle {
                     tree.active = held.id();
                 }
                 self.replace_tree(tree);
-                return;
+                return Ok(());
             }
             // A workspace that exists comes on this desktop once this device holds it: put on bare,
             // it would be a second workspace under its id.
-            if let Some(Err(refusal)) = rules.as_ref().map(|rules| rules.may_open_workspace(joined))
-            {
-                self.acknowledge(refusal);
-                return;
+            if let Some(rules) = rules.as_ref() {
+                rules.may_open_workspace(joined)?;
             }
             Workspace::new(joined, workspace_names::made(name, &tree.workspaces))
         } else {
+            if let Some(rules) = rules.as_ref() {
+                rules.may_make_workspace()?;
+            }
             Workspace::new(
                 WorkspaceId::new(),
                 workspace_names::made(name, &tree.workspaces),
             )
         };
         self.open_workspace(tree, workspace, !joining, !background);
+        Ok(())
     }
 
     /// Branch the workspace `source` names into a new one called `name` (the source's name with

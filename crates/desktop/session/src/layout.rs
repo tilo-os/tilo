@@ -5,10 +5,10 @@
 //! is what the layout and the person's view say, and every change a window makes is written there
 //! ([`Self::capture`]) and read back from it ([`Self::follow`]). Undo and redo of a layout change
 //! are taken from its own history ([`Self::step`]).
-//! Both documents are read from and written to the workspace's own copy in this device's workspace
-//! service: what the workspace admitted, what it held before this device joined included, and what
-//! this device writes there as its signed, sealed writes. Nothing here decides whether a write may
-//! land: that is the workspace's, decided where the service takes it in. A document that did not
+//! Both documents are read from and written to the workspace as this device's daemon keeps it:
+//! what the workspace admitted, what it held before this device joined included, and what this
+//! device writes there as its signed, sealed writes. Nothing here decides whether a write may
+//! land: that is the workspace's, decided where the daemon takes it in. A document that did not
 //! move since the last look is neither read nor written again, and what is written is published off
 //! the loop ([`crate::engine_write`]).
 
