@@ -3187,10 +3187,6 @@ impl Instance {
     /// showed. It is laid over the text the field holds for `target` now, which the view need
     /// not be showing when it arrives, and which another member's words may have changed since
     /// the control showed it: theirs stay, and the typing lands where it was typed.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a splice is its place, its count, the change and the text it was made against"
-    )]
     fn splice(
         &mut self,
         level: Level,

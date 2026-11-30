@@ -143,7 +143,8 @@ fn kept_bytes(blobs: Option<&dyn crate::blob::BlobHost>, address: &str) -> Optio
 struct Thread {
     /// The id the mark that anchors the comment holds, as a page names it (`thread_id`: a field
     /// called `id` is refused by the language, so an app names the id it holds).
-    thread_id: String,
+    #[serde(rename = "thread_id")]
+    id: String,
     #[serde(default)]
     author: String,
     #[serde(default)]
@@ -191,7 +192,7 @@ fn threads_of(
                     })
                     .collect(),
             };
-            (thread.thread_id, stamp)
+            (thread.id, stamp)
         })
         .collect()
 }
