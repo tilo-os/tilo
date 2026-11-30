@@ -1,0 +1,175 @@
+//! Shared provenance authority, bounded private JSON I/O, and per-person cached JSON stores.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Mutex, RwLock};
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use tilo_lock::{MutexRecover as _, RwLockRecover as _};
+
+/// Who authored a stored assistant record or rule, ranked from lowest to highest authority.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum ProvenanceAuthority {
+    DecisionModel,
+    #[default]
+    LargeModel,
+    Person,
+}
+
+impl ProvenanceAuthority {
+    #[must_use]
+    pub const fn may_overwrite(self, existing: Self) -> bool {
+        self.rank() >= existing.rank()
+    }
+
+    #[must_use]
+    pub const fn is_person(self) -> bool {
+        matches!(self, Self::Person)
+    }
+
+    #[must_use]
+    pub const fn may_promote_contact_group(self) -> bool {
+        matches!(self, Self::Person)
+    }
+
+    const fn rank(self) -> u8 {
+        match self {
+            Self::DecisionModel => 0,
+            Self::LargeModel => 1,
+            Self::Person => 2,
+        }
+    }
+}
+
+/// Mint a short random id with `prefix` and `len` hex characters.
+pub(crate) fn short_id(prefix: &str, len: usize) -> String {
+    let raw = uuid::Uuid::new_v4().simple().to_string();
+    format!("{prefix}{}", raw.get(..len).unwrap_or(&raw))
+}
+
+/// Read a bounded JSON file, returning `Ok(None)` when absent.
+pub(crate) fn read_json_bounded<T: DeserializeOwned>(
+    path: &Path,
+    max_bytes: u64,
+    err_too_large: &str,
+) -> Result<Option<T>, String> {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+        Ok(m) if m.len() > max_bytes => return Err(err_too_large.to_owned()),
+        Ok(_) => {}
+    }
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|e| format!("invalid JSON at line {}, column {}", e.line(), e.column()))
+}
+
+/// Write a bounded JSON file atomically with private (`0600`) permissions.
+pub(crate) fn write_json_bounded<T: Serialize + ?Sized>(
+    path: &Path,
+    value: &T,
+    max_bytes: u64,
+    err_too_large: &str,
+) -> Result<(), String> {
+    let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > max_bytes {
+        return Err(err_too_large.to_owned());
+    }
+    tilo_files::native::atomic::write_private(path, &bytes).map_err(|e| e.to_string())
+}
+
+/// Thread-safe per-person cache backed by private bounded JSON files on disk,
+/// with a change-counter watch channel for live followers.
+pub(crate) struct PersonJsonCache<S> {
+    writing: Mutex<()>,
+    entries: RwLock<HashMap<[u8; 32], S>>,
+    moved: tokio::sync::watch::Sender<u64>,
+}
+
+impl<S> Default for PersonJsonCache<S> {
+    fn default() -> Self {
+        Self {
+            writing: Mutex::default(),
+            entries: RwLock::default(),
+            moved: tokio::sync::watch::Sender::new(0),
+        }
+    }
+}
+
+impl<S> PersonJsonCache<S> {
+    #[must_use]
+    pub(crate) fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.moved.subscribe()
+    }
+
+    pub(crate) fn notify(&self) {
+        self.moved.send_modify(|c| *c = c.wrapping_add(1));
+    }
+}
+
+impl<S: Clone + Default + Serialize + DeserializeOwned> PersonJsonCache<S> {
+    pub(crate) fn read_or_load(
+        &self,
+        person: &[u8; 32],
+        path: &Path,
+        max_bytes: u64,
+        tag: &str,
+    ) -> S {
+        if let Some(cached) = self.entries.read_recover().get(person).cloned() {
+            return cached;
+        }
+        let loaded = match read_json_bounded::<S>(path, max_bytes, "store exceeds size limit") {
+            Ok(Some(state)) => state,
+            Ok(None) => S::default(),
+            Err(error) => {
+                tracing::warn!(store = tag, %error, "person store could not be read; using default");
+                S::default()
+            }
+        };
+        let mut entries = self.entries.write_recover();
+        let state = entries.entry(*person).or_insert(loaded).clone();
+        drop(entries);
+        state
+    }
+
+    pub(crate) fn mutate<R>(
+        &self,
+        person: &[u8; 32],
+        path: &Path,
+        max_bytes: u64,
+        (tag, err_too_large): (&str, &str),
+        change: impl FnOnce(&mut S) -> Result<(R, bool), String>,
+    ) -> Result<(R, S, bool), String> {
+        let _w = self.writing.lock_recover();
+        let mut current = match self.entries.read_recover().get(person).cloned() {
+            Some(s) => s,
+            None => match read_json_bounded::<S>(path, max_bytes, err_too_large) {
+                Ok(Some(state)) => state,
+                Ok(None) => S::default(),
+                Err(error) => {
+                    tracing::warn!(store = tag, %error, "person store could not be read before mutation");
+                    S::default()
+                }
+            },
+        };
+        let (result, changed) = change(&mut current)?;
+        if changed {
+            write_json_bounded(path, &current, max_bytes, err_too_large)?;
+        }
+        self.entries.write_recover().insert(*person, current.clone());
+        drop(_w);
+        if changed {
+            self.notify();
+        }
+        Ok((result, current, changed))
+    }
+}

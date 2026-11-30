@@ -455,7 +455,9 @@ pub fn words_outside(told: &Told) -> (String, String) {
         .as_ref()
         .map(|from| from.name.trim())
         .filter(|name| !name.is_empty());
-    let title = if told.title.trim().is_empty() {
+    let title = if told.outside && !told.title.trim().is_empty() {
+        told.title.trim().to_owned()
+    } else {
         match (told.kind, name) {
             (Kind::Question, Some(name)) => format!("{name} needs you"),
             (Kind::Question, None) => "An agent needs you".to_owned(),
@@ -463,8 +465,6 @@ pub fn words_outside(told: &Told) -> (String, String) {
             (_, Some(name)) => name.to_owned(),
             (_, None) => "Tilo".to_owned(),
         }
-    } else {
-        told.title.trim().to_owned()
     };
     let body = if told.outside {
         told.words.clone()

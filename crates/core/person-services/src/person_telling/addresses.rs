@@ -32,6 +32,7 @@ use serde_json::Value;
 use tilo_actions::remote::{ActionCallError, InvokeRequest};
 use tilo_lock::MutexRecover as _;
 
+use crate::person_doc_store::{read_json_bounded, write_json_bounded};
 use crate::person_settings::{answer, argument};
 use crate::person_telling::argument_or_default;
 
@@ -59,6 +60,8 @@ pub const MAX_ENDPOINT_BYTES: usize = 1024;
 /// How many things a push showed on one device are remembered, so they
 /// can be taken back: the newest are.
 const SHOWN_KEPT: usize = 64;
+/// Maximum persisted size of a person's push addresses JSON file (256 KiB).
+const MAX_ADDRESSES_BYTES: u64 = 256 * 1024;
 
 /// Which of a push service's environments an address belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -411,29 +414,28 @@ fn kept_at(root: &Path) -> PathBuf {
 /// word of what it holds: each device hands its address over again when
 /// its app next starts.
 fn read_kept(root: &Path) -> Kept {
-    let bytes = match std::fs::read(kept_at(root)) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Kept::default(),
+    match read_json_bounded(
+        &kept_at(root),
+        MAX_ADDRESSES_BYTES,
+        "push addresses exceed size limit",
+    ) {
+        Ok(Some(kept)) => kept,
+        Ok(None) => Kept::default(),
         Err(error) => {
             tracing::warn!(%error, "telling: a person's addresses could not be read");
-            return Kept::default();
+            Kept::default()
         }
-    };
-    serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-        tracing::warn!(
-            line = error.line(),
-            column = error.column(),
-            "telling: a person's addresses do not read"
-        );
-        Kept::default()
-    })
+    }
 }
 
 /// Keep `kept` under `root`, for its owner alone to read.
 fn write_kept(root: &Path, kept: &Kept) -> Result<(), String> {
-    let bytes = serde_json::to_vec(kept).map_err(|error| error.to_string())?;
-    tilo_files::native::atomic::write_creating_parent_with_mode(&kept_at(root), &bytes, 0o600)
-        .map_err(|error| error.to_string())
+    write_json_bounded(
+        &kept_at(root),
+        kept,
+        MAX_ADDRESSES_BYTES,
+        "push addresses exceed size limit",
+    )
 }
 
 /// Take the address reached at `reach` out of what is kept under `root`.

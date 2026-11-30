@@ -115,6 +115,36 @@ impl Workspaces {
             .unwrap_or(false)
     }
 
+    /// Every valid shortcut saved in `workspace`.
+    pub async fn workspace_shortcuts(
+        &self,
+        workspace: WorkspaceId,
+    ) -> Vec<tilo_automation::Shortcut> {
+        self.governing(workspace, |runtime| {
+            runtime
+                .peer
+                .workspace()
+                .workspace_shortcuts()
+                .into_iter()
+                .filter_map(|saved| {
+                    saved
+                        .decode()
+                        .inspect_err(|error| {
+                            tracing::warn!(
+                                workspace = %workspace,
+                                shortcut = saved.id(),
+                                %error,
+                                "saved workspace shortcut does not decode"
+                            );
+                        })
+                        .ok()
+                })
+                .collect()
+        })
+        .await
+        .unwrap_or_default()
+    }
+
     pub async fn resource_view_policy(
         &self,
         workspace: WorkspaceId,

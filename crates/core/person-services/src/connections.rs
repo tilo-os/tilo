@@ -1,19 +1,16 @@
-//! The services a person connected by their address: what this server does
+//! The services a workspace connected by their address: what this server does
 //! to look at one, keep it, sign in to it and call what it offers.
 //!
 //! A person gives an address. The server connects to the service there as
 //! the Model Context Protocol connects to one over streamable HTTP
 //! ([`mcp`]), through the one guarded way it sends anything to an address a
 //! person named ([`wire`]), reads the name the service gives itself and the
-//! commands it lists ([`said`]), and keeps that under the person's own root
-//! ([`kept`]), beside their vault. Where the service wants a sign-in, the
-//! person signs in by the service's own flow and what it hands out goes
-//! into their vault ([`sign_in`]). Nothing here knows who is asking: the
-//! workspaces' action service decides that before any of it is reached.
+//! commands it lists ([`said`]), and keeps that under the workspace's root
+//! ([`kept`]), with secrets in the workspace's vault ([`sign_in`]).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
@@ -26,7 +23,7 @@ mod address;
 mod kept;
 mod mcp;
 mod said;
-mod sign_in;
+pub(crate) mod sign_in;
 #[cfg(test)]
 pub(crate) mod stand_in;
 #[cfg(test)]
@@ -37,22 +34,53 @@ use address::Address;
 use kept::{Kept, KeptUse, NotAdded, SignsIn, Why};
 use mcp::{Answered, Session};
 use said::Offered;
+pub(crate) use sign_in::SignInStore;
 use sign_in::{NotRenewed, Tokens};
 
 use crate::VaultAt;
 use wire::Problem;
 pub(crate) use wire::Reach;
 
-/// How many times in a minute one person's server asks services for them.
-/// Looking at an address makes the server send a request there, whoever
-/// suggested the address.
+/// Result of completing a server-hosted, browser-bound OAuth callback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostedOAuthOutcome {
+    SignedIn,
+    Cancelled,
+}
+
+/// How many times in a minute one server root asks services for them.
 const ASKS_A_MINUTE: usize = 30;
 const MINUTE: Duration = Duration::from_secs(60);
 
-/// When each person's services were asked in the last minute, by the
-/// person's root.
-static ASKED: Mutex<BTreeMap<PathBuf, VecDeque<tilo_clock::time::Instant>>> =
-    Mutex::new(BTreeMap::new());
+/// Per-service sliding-window rate limiter for outgoing MCP service calls.
+#[derive(Default)]
+pub(crate) struct PaceLimiter(Mutex<BTreeMap<PathBuf, VecDeque<tilo_clock::time::Instant>>>);
+
+impl PaceLimiter {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    fn check(&self, root: &Path) -> Result<(), String> {
+        let now = tilo_clock::now();
+        let mut asked = self.0.lock_recover();
+        asked.retain(|_, times| {
+            times.retain(|at| now.saturating_duration_since(*at) < MINUTE);
+            !times.is_empty()
+        });
+        let times = asked.entry(root.to_path_buf()).or_default();
+        let free = times.len() < ASKS_A_MINUTE;
+        if free {
+            times.push_back(now);
+        }
+        drop(asked);
+        free.then_some(()).ok_or_else(|| {
+            "Too many services were asked in the last minute. Try again in a moment".into()
+        })
+    }
+}
+
+static DEFAULT_PACES: LazyLock<PaceLimiter> = LazyLock::new(PaceLimiter::new);
 
 /// One sign-in is renewed at a time: an issuer that hands out a new renewal
 /// with each one takes the old only once.
@@ -156,10 +184,27 @@ pub(crate) fn site(reach: &Reach, address: &str) -> Result<String, String> {
         .map_err(|not| not.words().to_owned())
 }
 
+/// Every vault item id currently owned by connections under `root`.
+#[allow(dead_code, reason = "used by vault hygiene and host-side callers")]
+pub(crate) fn owned_vault_entry_ids(root: &Path) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    let Ok(kept) = kept::all(root) else {
+        return ids;
+    };
+    for signs in kept.into_iter().filter_map(|c| c.signs_in) {
+        if let Some(tokens) = signs.tokens {
+            ids.insert(tokens.access);
+            ids.extend(tokens.renewal);
+        }
+        if let Some(secret_item) = signs.client.and_then(|c| c.secret_item) {
+            ids.insert(secret_item);
+        }
+    }
+    ids
+}
+
 /// Whether the service of `kept` still defines `command` as `digest` names
-/// it, read from the service before a call its person allowed is sent: they
-/// allowed what they were shown. A command defined otherwise now is kept as
-/// changed and is not called.
+/// it, read from the service before a call its person allowed is sent.
 async fn defined_as(
     (root, vault): (&Path, VaultAt<'_>),
     reach: &Reach,
@@ -167,9 +212,13 @@ async fn defined_as(
     (command, digest): (&str, &str),
     by: &str,
 ) -> Result<(), (Ended, &'static str)> {
+    let signed_in = kept.signs_in.as_ref().is_some_and(|s| s.tokens.is_some());
     let read = match ask((root, vault), reach, (kept, address), by, &Asking::Commands).await {
         Ok(Answer::Commands(read)) => read,
         Ok(Answer::Called(_)) => return Err((Ended::Failed, CALL_NOT_TAKEN)),
+        Err(Problem::SignIn { .. }) if signed_in => {
+            return Err((Ended::Failed, Why::SignInRanOut.words()));
+        }
         Err(problem) => return Err((Ended::Failed, why(&problem).words())),
     };
     if read
@@ -180,36 +229,14 @@ async fn defined_as(
         return Ok(());
     }
     let now = tilo_clock::unix_now_ms();
-    let said = kept::update(root, &kept.id, |kept| {
+    if let Err(error) = kept::update(root, &kept.id, |kept| {
         kept.unusable = read.unusable;
         kept.commands = kept::commands(read.offered, &kept.commands, false);
         kept.commands_read_ms = now;
-    });
-    if let Err(error) = said {
+    }) {
         tracing::warn!(%error, "what a service lists now could not be kept with its connection");
     }
     Err((Ended::Refused, DEFINED_ANEW))
-}
-
-/// Whether the server asks one more service for the person at `root` now.
-fn paced(root: &Path) -> Result<(), String> {
-    let now = tilo_clock::now();
-    let mut asked = ASKED.lock_recover();
-    asked.retain(|_, times| {
-        times.retain(|at| now.saturating_duration_since(*at) < MINUTE);
-        !times.is_empty()
-    });
-    let times = asked.entry(root.to_path_buf()).or_default();
-    let free = times.len() < ASKS_A_MINUTE;
-    if free {
-        times.push_back(now);
-    }
-    drop(asked);
-    if free {
-        Ok(())
-    } else {
-        Err("Too many services were asked in the last minute. Try again in a moment".into())
-    }
 }
 
 /// Why a connection is not ready, for what went wrong asking its service.
@@ -281,18 +308,17 @@ async fn once(
 }
 
 /// The sign-in of `kept` is over: take what it signed in with out of the
-/// vault under `root`, and let the connection say so.
+/// vault, and let the connection say so.
 async fn ran_out((root, vault): (&Path, VaultAt<'_>), kept: &Kept, tokens: &Tokens) -> Problem {
     sign_in::forget(vault, tokens).await;
     let now = tilo_clock::unix_now_ms();
-    let said = kept::update(root, &kept.id, |kept| {
+    if let Err(error) = kept::update(root, &kept.id, |kept| {
         if let Some(signs) = &mut kept.signs_in {
             signs.tokens = None;
         }
         kept.sign_in = SignIn::Needed;
         kept.stand(Some(Why::SignInRanOut), now);
-    });
-    if let Err(error) = said {
+    }) {
         tracing::warn!(%error, "a connection whose sign-in ran out could not say so");
     }
     Problem::SignIn { challenge: None }
@@ -313,11 +339,11 @@ async fn renewed(
         .flatten()
         .and_then(|kept| kept.signs_in)
         .and_then(|signs| signs.tokens);
-    let outcome = match (now_kept, &signs.client) {
-        (Some(newer), _) if newer != *tokens => Ok(newer),
-        (None, _) | (_, None) => Err(ran_out((root, vault), kept, tokens).await),
-        (Some(_), Some(client)) => {
-            match sign_in::renew(vault, reach, address, (&signs.way, client), tokens, by).await {
+    let outcome = match (now_kept, &signs.way, &signs.client) {
+        (Some(newer), _, _) if newer != *tokens => Ok(newer),
+        (None, _, _) | (_, None, _) | (_, _, None) => Err(ran_out((root, vault), kept, tokens).await),
+        (Some(_), Some(way), Some(client)) => {
+            match sign_in::renew(vault, reach, address, (way, client), tokens, by).await {
                 Ok(renewed) => {
                     let keeps = renewed.clone();
                     let said = kept::update(root, &kept.id, |kept| {
@@ -343,7 +369,7 @@ async fn renewed(
 }
 
 /// Ask the service of `kept` as its connection signs in: with nothing where
-/// it has no sign-in, else with what its person's vault keeps for it,
+/// it has no sign-in, else with what the workspace's vault keeps for it,
 /// renewed once where the service no longer takes that.
 async fn ask(
     (root, vault): (&Path, VaultAt<'_>),
@@ -352,11 +378,11 @@ async fn ask(
     by: &str,
     asking: &Asking,
 ) -> Result<Answer, Problem> {
-    let signed = kept
+    let Some((signs, tokens)) = kept
         .signs_in
         .as_ref()
-        .and_then(|signs| Some((signs, signs.tokens.as_ref()?)));
-    let Some((signs, tokens)) = signed else {
+        .and_then(|signs| Some((signs, signs.tokens.as_ref()?)))
+    else {
         return once(reach, address, None, asking).await;
     };
     let lapsed = tokens
@@ -374,8 +400,6 @@ async fn ask(
         .ok_or(Problem::SignIn { challenge: None })?;
     let again = once(reach, address, Some(shown.secret.as_str()), asking).await;
     if matches!(again, Err(Problem::SignIn { .. })) {
-        // A service that turns a sign-in away the moment it was renewed
-        // takes it no more.
         return Err(ran_out((root, vault), kept, &tokens).await);
     }
     again
@@ -391,9 +415,18 @@ pub(crate) fn list(root: &Path) -> Result<Connections, String> {
 
 /// What the service at `address` says it is. Nothing is kept.
 pub(crate) async fn look(root: &Path, reach: &Reach, address: &str) -> Result<Looked, String> {
+    look_with_pace(root, reach, &DEFAULT_PACES, address).await
+}
+
+pub(crate) async fn look_with_pace(
+    root: &Path,
+    reach: &Reach,
+    paces: &PaceLimiter,
+    address: &str,
+) -> Result<Looked, String> {
     let address =
         Address::parse(address, reach.destinations).map_err(|not| not.words().to_owned())?;
-    paced(root)?;
+    paces.check(root)?;
     let mut looked = Looked {
         address: address.as_str().to_owned(),
         name: String::new(),
@@ -422,13 +455,20 @@ pub(crate) async fn look(root: &Path, reach: &Reach, address: &str) -> Result<Lo
     Ok(looked)
 }
 
-/// Connect the service at `address` for the person whose root `root` is: a
-/// service that answers is kept with what it said, one that wants a sign-in
-/// is kept as needing one, and one that did not answer is not kept.
+/// Connect the service at `address` under `root`.
 pub(crate) async fn add(root: &Path, reach: &Reach, address: &str) -> Result<Connection, String> {
+    add_with_pace(root, reach, &DEFAULT_PACES, address).await
+}
+
+pub(crate) async fn add_with_pace(
+    root: &Path,
+    reach: &Reach,
+    paces: &PaceLimiter,
+    address: &str,
+) -> Result<Connection, String> {
     let address =
         Address::parse(address, reach.destinations).map_err(|not| not.words().to_owned())?;
-    paced(root)?;
+    paces.check(root)?;
     let now = tilo_clock::unix_now_ms();
     let mut new = Kept {
         id: kept::new_id(),
@@ -449,8 +489,6 @@ pub(crate) async fn add(root: &Path, reach: &Reach, address: &str) -> Result<Con
         Ok(Answer::Commands(read)) => {
             new.name = read.name;
             new.unusable = read.unusable;
-            // The person adds it themselves: what it offers now is what
-            // they saw.
             new.commands = kept::commands(read.offered, &[], true);
         }
         Ok(Answer::Called(_)) => {}
@@ -461,7 +499,7 @@ pub(crate) async fn add(root: &Path, reach: &Reach, address: &str) -> Result<Con
                 new.sign_in_at = way.site();
                 new.name = way.name.clone().unwrap_or_default();
                 new.signs_in = Some(SignsIn {
-                    way,
+                    way: Some(way),
                     client: None,
                     tokens: None,
                 });
@@ -480,7 +518,7 @@ pub(crate) async fn add(root: &Path, reach: &Reach, address: &str) -> Result<Con
 }
 
 /// Forget the connection `id` names under `root`, answering what remains.
-/// What it signed in with leaves the vault with it.
+/// What it signed in with (including any stored client secret) leaves the vault with it.
 pub(crate) async fn remove(
     (root, vault): (&Path, VaultAt<'_>),
     id: &str,
@@ -488,20 +526,31 @@ pub(crate) async fn remove(
     let was = kept::forget(root, id)
         .map_err(|error| unavailable(&error))?
         .ok_or_else(|| NOT_KEPT.to_owned())?;
-    if let Some(tokens) = was.signs_in.and_then(|signs| signs.tokens) {
-        sign_in::forget(vault, &tokens).await;
+    if let Some(signs) = was.signs_in {
+        if let Some(tokens) = signs.tokens {
+            sign_in::forget(vault, &tokens).await;
+        }
+        if let Some(client) = signs.client {
+            sign_in::forget_client_secret(vault, &client).await;
+        }
     }
     list(root)
 }
 
-/// Read the commands of the connection `id` names under `root` again, for
-/// `calling`. Where its person themselves is reading, what the service
-/// lists now is what they saw; otherwise a command defined anew asks until
-/// they did. A service that cannot be asked leaves the connection as it was
-/// read last, and says how it stands.
+/// Read the commands of the connection `id` names under `root` again, for `calling`.
 pub(crate) async fn refresh(
     (root, vault): (&Path, VaultAt<'_>),
     reach: &Reach,
+    id: &str,
+    calling: Calling<'_>,
+) -> Result<Connection, String> {
+    refresh_with_pace((root, vault), reach, &DEFAULT_PACES, id, calling).await
+}
+
+pub(crate) async fn refresh_with_pace(
+    (root, vault): (&Path, VaultAt<'_>),
+    reach: &Reach,
+    paces: &PaceLimiter,
     id: &str,
     calling: Calling<'_>,
 ) -> Result<Connection, String> {
@@ -511,11 +560,9 @@ pub(crate) async fn refresh(
         .as_ref()
         .is_some_and(|signs| signs.tokens.is_some());
     let read = match Address::parse(&kept.address, reach.destinations) {
-        // An address that was called when it was added and is not called
-        // now: the leave it was added under is gone.
         Err(_) => Err(Problem::NotCalled),
         Ok(address) => {
-            paced(root)?;
+            paces.check(root)?;
             ask(
                 (root, vault),
                 reach,
@@ -546,8 +593,6 @@ pub(crate) async fn refresh(
         Ok(Answer::Called(_)) => {}
         Err(Problem::SignIn { .. }) => {
             kept.sign_in = SignIn::Needed;
-            // A service that took a sign-in and takes it no more says so,
-            // until its person signed in again.
             let why = if signed_in || kept.why == Some(Why::SignInRanOut) {
                 Why::SignInRanOut
             } else {
@@ -574,18 +619,19 @@ pub(crate) fn uses(root: &Path, id: &str) -> Result<Uses, String> {
 }
 
 /// Call a command of a connection kept under `root`, for `calling`.
-///
-/// The person calls any command their connection offers. An agent calls one
-/// the service marks as only reading and defines as its person last saw it;
-/// any other it does not call by itself, and calls where its person allowed
-/// that call ([`Calling::Allowed`]) while the service still defines the
-/// command as they were shown it. The call is written down before it
-/// is sent, with who called and by what leave, and how it ended after; its
-/// arguments go to the service exactly as given, and neither they nor the
-/// answer are kept.
 pub(crate) async fn call(
     (root, vault): (&Path, VaultAt<'_>),
     reach: &Reach,
+    calling: Calling<'_>,
+    call: Call,
+) -> Result<Called, String> {
+    call_with_pace((root, vault), reach, &DEFAULT_PACES, calling, call).await
+}
+
+pub(crate) async fn call_with_pace(
+    (root, vault): (&Path, VaultAt<'_>),
+    reach: &Reach,
+    paces: &PaceLimiter,
     calling: Calling<'_>,
     call: Call,
 ) -> Result<Called, String> {
@@ -622,7 +668,7 @@ pub(crate) async fn call(
     let (None, Ok(address)) = (refused, address) else {
         return Err(refused.unwrap_or(NOT_KEPT).to_owned());
     };
-    paced(root)?;
+    paces.check(root)?;
     if let Calling::Allowed { digest, by, .. } = calling
         && let Err((ended, why)) = defined_as(
             (root, vault),
@@ -659,9 +705,6 @@ pub(crate) async fn call(
         Err(problem) => (Ended::Failed, Some(why(problem).words())),
     };
     kept::end_use(root, id, nth, ended.0, ended.1).map_err(|error| unavailable(&error))?;
-    // How the service answered says how the connection stands, where it
-    // says anything of the service and not of this one call. A sign-in
-    // that ran out has said so already.
     let stands = match &answered {
         Ok(_) => Some(None),
         Err(problem @ (Problem::NoAnswer | Problem::SentOn)) => Some(Some(why(problem))),
@@ -687,67 +730,321 @@ pub(crate) async fn call(
     }
 }
 
-/// Begin signing in to the connection `id` names under `root`: where the
-/// person's browser goes, and until when the sign-in can be finished.
-/// `return_to` is where the browser comes back to, an address the person's
-/// own app catches.
+async fn signs_in_for(
+    root: &Path,
+    reach: &Reach,
+    paces: &PaceLimiter,
+    id: &str,
+) -> Result<(Address, SignsIn, sign_in::Way), String> {
+    let kept = kept_one(root, id)?;
+    let address = Address::parse(&kept.address, reach.destinations)
+        .map_err(|_| Why::NotCalled.words().to_owned())?;
+    paces.check(root)?;
+    let (signs, way) = match kept.signs_in {
+        Some(signs) if signs.way.is_some() => {
+            let way = signs.way.clone().ok_or_else(|| sign_in::NO_WAY.to_owned())?;
+            (signs, way)
+        }
+        existing => {
+            let way = match once(reach, &address, None, &Asking::Commands).await {
+                Ok(_) => return Err("That service asks for no sign-in".into()),
+                Err(Problem::SignIn { challenge }) => sign_in::discover(
+                    reach,
+                    &address,
+                    challenge.as_deref(),
+                )
+                .await
+                .map_err(|_| sign_in::NO_WAY.to_owned())?,
+                Err(problem) => return Err(why(&problem).words().to_owned()),
+            };
+            let signs = SignsIn {
+                way: Some(way.clone()),
+                client: existing.as_ref().and_then(|s| s.client.clone()),
+                tokens: existing.and_then(|s| s.tokens),
+            };
+            (signs, way)
+        }
+    };
+    Ok((address, signs, way))
+}
+
+async fn keep_begun_sign_in(
+    (root, vault): (&Path, VaultAt<'_>),
+    id: &str,
+    way: sign_in::Way,
+    signs: SignsIn,
+    client: sign_in::Client,
+    supplied_secret: bool,
+) -> Result<(), String> {
+    let mut previous_client = None::<sign_in::Client>;
+    let new_secret = client.secret_item.clone();
+    let saved = kept::update(root, id, |k| {
+        previous_client = k.signs_in.as_ref().and_then(|s| s.client.clone());
+        k.sign_in_at = way.site();
+        k.signs_in = Some(SignsIn {
+            way: Some(way),
+            client: Some(client.clone()),
+            tokens: signs.tokens,
+        });
+    })
+    .map_err(|e| unavailable(&e))
+    .and_then(|opt| opt.ok_or_else(|| NOT_KEPT.to_owned()));
+    if let Err(err) = saved {
+        if supplied_secret {
+            sign_in::forget_client_secret(vault, &client).await;
+        }
+        return Err(err);
+    }
+    if let Some(old) = previous_client
+        && old.secret_item.is_some()
+        && old.secret_item != new_secret
+    {
+        sign_in::forget_client_secret(vault, &old).await;
+    }
+    Ok(())
+}
+
+/// Begin signing in to the connection `id` names under `root`.
+#[cfg(test)]
 pub(crate) async fn begin_sign_in(
     root: &Path,
     reach: &Reach,
     id: &str,
     return_to: &str,
 ) -> Result<SignInStep, String> {
-    let kept = kept_one(root, id)?;
-    let address = Address::parse(&kept.address, reach.destinations)
-        .map_err(|_| Why::NotCalled.words().to_owned())?;
-    paced(root)?;
-    let signs = match kept.signs_in {
-        Some(signs) => signs,
-        // The service did not say how when it was added: ask it now.
-        None => match once(reach, &address, None, &Asking::Commands).await {
-            Ok(_) => return Err("That service asks for no sign-in".into()),
-            Err(Problem::SignIn { challenge }) => SignsIn {
-                way: sign_in::discover(reach, &address, challenge.as_deref())
-                    .await
-                    .map_err(|_| sign_in::NO_WAY.to_owned())?,
-                client: None,
-                tokens: None,
-            },
-            Err(problem) => return Err(why(&problem).words().to_owned()),
-        },
-    };
+    static TEST_STORES: LazyLock<crate::vault_at::TestStores> =
+        LazyLock::new(crate::vault_at::TestStores::default);
+    begin_sign_in_with_client(
+        (root, VaultAt::Held(&TEST_STORES)),
+        reach,
+        (&DEFAULT_PACES, &sign_in::DEFAULT_STORE),
+        (id, return_to),
+        sign_in::SuppliedClient::default(),
+    )
+    .await
+}
+
+pub(crate) async fn begin_sign_in_with_client(
+    (root, vault): (&Path, VaultAt<'_>),
+    reach: &Reach,
+    (paces, sign_ins): (&PaceLimiter, &SignInStore),
+    (id, return_to): (&str, &str),
+    supplied: sign_in::SuppliedClient<'_>,
+) -> Result<SignInStep, String> {
+    let (address, signs, way) = signs_in_for(root, reach, paces, id).await?;
     let (open, expires_at_ms, client) = sign_in::begin(
-        (root, id),
+        sign_ins,
+        (root, id, vault),
         reach,
         &address,
-        &signs.way,
-        signs.client.as_ref(),
-        return_to,
+        (&way, signs.client.as_ref()),
+        (return_to, supplied),
     )
     .await?;
-    kept::update(root, id, |kept| {
-        kept.sign_in_at = signs.way.site();
-        kept.signs_in = Some(SignsIn {
-            way: signs.way,
-            client: Some(client),
-            tokens: signs.tokens,
-        });
-    })
-    .map_err(|error| unavailable(&error))?
-    .ok_or_else(|| NOT_KEPT.to_owned())?;
+    keep_begun_sign_in(
+        (root, vault),
+        id,
+        way,
+        signs,
+        client,
+        supplied.secret.is_some(),
+    )
+    .await?;
     Ok(SignInStep {
         open,
         expires_at_ms,
     })
 }
 
-/// Finish signing in to the connection `id` names under `root`, with the
-/// whole address the person's browser came back to: what the service's
-/// issuer hands out goes into the person's vault, and the connection reads
-/// what the service offers them.
+pub(crate) async fn begin_hosted_sign_in_with_client(
+    target: sign_in::HostedTarget<'_>,
+    vault: VaultAt<'_>,
+    reach: &Reach,
+    (paces, sign_ins): (&PaceLimiter, &SignInStore),
+    (public_origin, supplied): (&str, sign_in::SuppliedClient<'_>),
+) -> Result<SignInStep, String> {
+    let (address, signs, way) = signs_in_for(target.root, reach, paces, target.id).await?;
+    let (open, expires_at_ms, client) = sign_in::begin_hosted(
+        sign_ins,
+        target,
+        vault,
+        reach,
+        &address,
+        (&way, signs.client.as_ref()),
+        (public_origin, supplied),
+    )
+    .await?;
+    keep_begun_sign_in(
+        (target.root, vault),
+        target.id,
+        way,
+        signs,
+        client,
+        supplied.secret.is_some(),
+    )
+    .await?;
+    Ok(SignInStep {
+        open,
+        expires_at_ms,
+    })
+}
+
+/// Set a static bearer token / API key for connection `id`, verifying it against the service
+/// before sealing it in `vault` and refreshing its offered commands.
+pub(crate) async fn set_token(
+    (root, vault): (&Path, VaultAt<'_>),
+    reach: &Reach,
+    paces: &PaceLimiter,
+    id: &str,
+    token: &str,
+) -> Result<Connection, String> {
+    let clean = sign_in::parse_bearer_token(token)?;
+    let kept = kept_one(root, id)?;
+    let address = Address::parse(&kept.address, reach.destinations)
+        .map_err(|_| Why::NotCalled.words().to_owned())?;
+    paces.check(root)?;
+    let read = match once(reach, &address, Some(&clean), &Asking::Commands).await {
+        Ok(Answer::Commands(r)) => r,
+        Ok(Answer::Called(_)) => return Err(CALL_NOT_TAKEN.to_owned()),
+        Err(Problem::SignIn { .. }) => return Err("The service did not accept that token".into()),
+        Err(p) => return Err(why(&p).words().to_owned()),
+    };
+    let tokens = sign_in::keep_bearer(vault, &address, &clean).await?;
+    let now = tilo_clock::unix_now_ms();
+    let mut previous = None;
+    let keeps = tokens.clone();
+    let updated = kept::update(root, id, |k| {
+        if !read.name.is_empty() {
+            k.name = read.name;
+        }
+        k.unusable = read.unusable;
+        k.commands = kept::commands(read.offered, &k.commands, true);
+        k.commands_read_ms = now;
+        k.sign_in = SignIn::SignedIn;
+        k.stand(None, now);
+        match &mut k.signs_in {
+            Some(s) => previous = s.tokens.replace(keeps),
+            None => {
+                k.signs_in = Some(SignsIn {
+                    way: None,
+                    client: None,
+                    tokens: Some(keeps),
+                });
+            }
+        }
+    })
+    .map_err(|e| unavailable(&e))?;
+    let Some(kept) = updated else {
+        sign_in::forget(vault, &tokens).await;
+        return Err(NOT_KEPT.to_owned());
+    };
+    if let Some(before) = &previous {
+        sign_in::forget(vault, before).await;
+    }
+    Ok(kept.view())
+}
+
+pub(crate) fn consume_hosted_start_ticket(
+    sign_ins: &SignInStore,
+    raw_ticket: &str,
+) -> Option<(String, String)> {
+    sign_in::consume_start_ticket(sign_ins, raw_ticket)
+}
+
+async fn replace_signed_tokens(
+    (root, vault): (&Path, VaultAt<'_>),
+    id: &str,
+    tokens: &Tokens,
+) -> Result<(), String> {
+    let mut stored = false;
+    let mut previous = None;
+    let keeps = tokens.clone();
+    let signed = kept::update(root, id, |k| {
+        if let Some(s) = &mut k.signs_in {
+            previous = s.tokens.replace(keeps);
+            k.sign_in = SignIn::SignedIn;
+            stored = true;
+        }
+    })
+    .map_err(|e| unavailable(&e))?;
+    if signed.is_none() || !stored {
+        sign_in::forget(vault, tokens).await;
+        return Err(NOT_KEPT.to_owned());
+    }
+    if let Some(before) = &previous {
+        sign_in::forget(vault, before).await;
+    }
+    Ok(())
+}
+
+pub(crate) async fn complete_hosted_sign_in(
+    services: &crate::PersonServices,
+    reach: &Reach,
+    (paces, sign_ins): (&PaceLimiter, &SignInStore),
+    callback: sign_in::HostedCallback<'_>,
+) -> Result<sign_in::HostedOutcome, String> {
+    let taken = sign_in::take_hosted_at(sign_ins, callback, tilo_clock::unix_now_ms())?;
+    let outcome = sign_in::HostedOutcome {
+        person: taken.person,
+        connection_id: taken.connection_id.clone(),
+        cancelled: matches!(taken.action, sign_in::HostedAction::Cancelled),
+    };
+    let sign_in::HostedAction::Exchange {
+        address,
+        way,
+        client,
+        code,
+        verifier,
+    } = taken.action
+    else {
+        return Ok(outcome);
+    };
+    let vault = services.vault_at(&taken.workspace);
+    let tokens = sign_in::exchange_and_keep(
+        vault,
+        reach,
+        &address,
+        (&way, &client),
+        (&code, &verifier),
+    )
+    .await?;
+    replace_signed_tokens((&taken.root, vault), &taken.connection_id, &tokens).await?;
+    if let Err(error) = refresh_with_pace(
+        (&taken.root, vault),
+        reach,
+        paces,
+        &taken.connection_id,
+        Calling::Person,
+    )
+    .await
+    {
+        tracing::warn!(%error, "connection commands could not be refreshed after hosted sign-in");
+    }
+    Ok(outcome)
+}
+
+/// Finish signing in to the connection `id` names under `root`.
+#[cfg(test)]
 pub(crate) async fn finish_sign_in(
     (root, vault): (&Path, VaultAt<'_>),
     reach: &Reach,
+    id: &str,
+    returned: &str,
+) -> Result<Connection, String> {
+    finish_sign_in_with_store(
+        (root, vault),
+        reach,
+        (&DEFAULT_PACES, &sign_in::DEFAULT_STORE),
+        id,
+        returned,
+    )
+    .await
+}
+
+pub(crate) async fn finish_sign_in_with_store(
+    (root, vault): (&Path, VaultAt<'_>),
+    reach: &Reach,
+    (paces, sign_ins): (&PaceLimiter, &SignInStore),
     id: &str,
     returned: &str,
 ) -> Result<Connection, String> {
@@ -755,36 +1052,20 @@ pub(crate) async fn finish_sign_in(
     let address = Address::parse(&kept.address, reach.destinations)
         .map_err(|_| Why::NotCalled.words().to_owned())?;
     let signs = kept.signs_in.ok_or(sign_in::BEGIN_AGAIN)?;
+    let way = signs.way.as_ref().ok_or(sign_in::BEGIN_AGAIN)?;
     let client = signs.client.as_ref().ok_or(sign_in::BEGIN_AGAIN)?;
-    paced(root)?;
+    paces.check(root)?;
     let tokens = sign_in::finish(
-        (root, id),
-        vault,
+        sign_ins,
+        (root, id, vault),
         reach,
         &address,
-        (&signs.way, client),
+        (way, client),
         returned,
     )
     .await?;
-    // What it signed in with before is over.
-    if let Some(before) = &signs.tokens {
-        sign_in::forget(vault, before).await;
-    }
-    let keeps = tokens.clone();
-    let signed = kept::update(root, id, |kept| {
-        if let Some(signs) = &mut kept.signs_in {
-            signs.tokens = Some(keeps);
-        }
-        kept.sign_in = SignIn::SignedIn;
-    })
-    .map_err(|error| unavailable(&error))?;
-    if signed.is_none() {
-        // A connection removed while its person signed in keeps no sign-in.
-        sign_in::forget(vault, &tokens).await;
-        return Err(NOT_KEPT.to_owned());
-    }
-    // The person is here: what the service lists now is what they saw.
-    refresh((root, vault), reach, id, Calling::Person).await
+    replace_signed_tokens((root, vault), id, &tokens).await?;
+    refresh_with_pace((root, vault), reach, paces, id, Calling::Person).await
 }
 
 #[cfg(test)]

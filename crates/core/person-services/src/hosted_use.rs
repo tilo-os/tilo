@@ -87,8 +87,16 @@ use tilo_workspace_service::workspaces::workspace_stores::Reach;
 use tilo_workspace_service::workspaces::workspace_stores::Store;
 pub(crate) use tilo_workspace_service::workspaces::workspace_stores::agent_of;
 
+pub mod broker;
+mod http_guard;
 mod sign;
+pub mod ssh_gate;
 mod web_call;
+
+/// Refusal wording when a host-delegated worker asks for a vault item outside its delegated set.
+pub(super) const fn not_delegated() -> &'static str {
+    "That vault item was not delegated to this host by its person"
+}
 
 #[cfg(feature = "agents")]
 pub use tilo_account_probe::mail_servers::{Found as MailFound, MailServers, Server as MailServer};
@@ -112,15 +120,15 @@ pub struct PageFill<'a> {
 /// A turn this server carries out for the person who asked it, as the code that carries it
 /// out knows it.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct HostedTurn<'a> {
+pub struct HostedTurn<'a> {
     /// The workspace the turn works in.
-    pub(crate) workspace: WorkspaceId,
+    pub workspace: WorkspaceId,
     /// The caller the turn's tools act as: the asking person's session,
     /// handed to the agent on this turn.
-    pub(crate) caller: &'a Caller,
+    pub caller: &'a Caller,
     /// The workspace's policy, where the agent's own answers decide what it may take:
     /// `None` for a turn nothing narrows ([`Workspaces::asked_turn_of`]).
-    pub(crate) policy: Option<&'a WorkspacePolicy>,
+    pub policy: Option<&'a WorkspacePolicy>,
 }
 
 impl HostedTurn<'_> {

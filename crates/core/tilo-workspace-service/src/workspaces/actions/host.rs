@@ -1380,6 +1380,19 @@ impl Workspaces {
         })
     }
 
+    /// The workspaces `device` lists on this host, optionally restricted to `workspace`.
+    pub async fn listed_workspaces(
+        &self,
+        device: &DeviceCert,
+        workspace: Option<&str>,
+    ) -> Vec<WorkspaceListing> {
+        let only = Listed {
+            workspace: workspace.map(str::to_owned),
+            ..Listed::default()
+        };
+        self.listed(device, &only).await
+    }
+
     /// The workspaces `device` lists on this host, each with the part their
     /// person takes in it: the host's person every one, anyone else the ones
     /// of their own and the ones they were invited into, found by their person

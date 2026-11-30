@@ -34,6 +34,7 @@ mod held_connections;
 pub mod model_answers;
 pub mod person_learned;
 mod person_settings;
+pub use person_settings::live_summary;
 /// What the person was told, kept where their workspace runs.
 pub mod person_telling;
 pub mod this_computer;
@@ -46,13 +47,35 @@ pub use person_vault::{NO_CLIPBOARD, SecretClipboard};
 /// The accounts of the workspace, signed in with entries of that vault.
 pub mod account_logins;
 pub mod accounts;
+/// Workspace activity summary, explain, and ambient views.
+pub mod activity;
+/// Browser-fill host port wired by the runtime when a hosted browser is available.
+pub mod hosted_browser_port;
 /// A secret used by reference by a turn this server carries out itself.
 pub mod hosted_use;
+/// iMessage channel host port wired by the runtime.
+pub mod imessage_port;
 /// The vault items a workspace's machine hands the programs it starts.
 #[cfg(feature = "agents")]
 pub mod machine_secrets;
 /// The logins a page in a window of an app's own signs in with, kept in that same vault.
 pub mod page_logins;
+/// Per-person asking permissions, one-shot grants, and kept asks.
+pub mod asking;
+/// Unified caller authentication for per-person server providers.
+mod person_caller;
+/// Per-person day settings (time zone, work hours, quiet/focus windows, intro state).
+pub mod person_day;
+/// Per-person synced macOS device context, distillation, and open-loops ledger.
+pub mod person_device_context;
+/// Bounded JSON store and per-person cache primitives.
+pub mod person_doc_store;
+/// Per-person workspace profiles.
+pub mod person_profiles;
+/// Per-person shortcuts persisted under the person's settings root.
+pub mod person_shortcuts;
+/// Per-person reusable assistant skills.
+pub mod person_skills;
 /// The workspace's vault as the person services reach it.
 mod vault_at;
 /// One vault item's secret handed to a process of an app's own that a turn placed here.
@@ -68,6 +91,7 @@ mod actions;
 /// The services a person connected by their address.
 mod connections;
 pub use actions::register;
+pub use connections::HostedOAuthOutcome;
 
 #[cfg(test)]
 tilo_automerge_isolate::test_worker!();
@@ -99,6 +123,26 @@ struct Kept {
     /// Moves whenever a person's own settings kept here (their mail accounts) changed, so a
     /// window following them reads them again ([`person_settings`]).
     person_settings_moved: tokio::sync::watch::Sender<u64>,
+    /// Outgoing MCP connection rate limiter.
+    connection_paces: connections::PaceLimiter,
+    /// In-flight OAuth sign-in states and hosted start tickets.
+    sign_in_begun: connections::SignInStore,
+    /// Cached per-person day settings and change notifier.
+    day: person_day::DayCache,
+    /// Cached per-person workspace profile assignments.
+    profiles: person_profiles::ProfileCache,
+    /// Per-person asking permissions, ephemeral once grants, and waiting questions.
+    asking: asking::Held,
+    /// Cached per-person synced device context and change notifier.
+    device_context: person_device_context::DeviceContextCache,
+    /// Ephemeral runtime state for device-context onboarding and distillation progress.
+    device_context_runtime: person_device_context::DeviceContextRuntime,
+    /// Optional hosted-browser page-fill port wired by the runtime.
+    hosted_browser: std::sync::RwLock<Option<Arc<dyn hosted_browser_port::HostedBrowserPort>>>,
+    /// Optional iMessage channel port wired by the runtime.
+    imessage: std::sync::RwLock<Option<Arc<dyn imessage_port::IMessagePort>>>,
+    /// Optional workspace activity sources port wired by the runtime.
+    activity_sources: std::sync::RwLock<Option<Arc<dyn activity::ActivitySources>>>,
     /// Where this device puts a secret its person copies from the vault
     /// ([`person_vault::SecretClipboard`]): none until its embedder says.
     secret_clipboard: std::sync::OnceLock<Arc<dyn person_vault::SecretClipboard>>,
@@ -138,6 +182,16 @@ impl Default for Kept {
             models,
             telling: person_telling::Telling::default(),
             person_settings_moved: tokio::sync::watch::channel(0).0,
+            connection_paces: connections::PaceLimiter::new(),
+            sign_in_begun: connections::SignInStore::new(),
+            day: person_day::DayCache::default(),
+            profiles: person_profiles::ProfileCache::default(),
+            asking: asking::Held::default(),
+            device_context: person_device_context::DeviceContextCache::default(),
+            device_context_runtime: person_device_context::DeviceContextRuntime::default(),
+            hosted_browser: std::sync::RwLock::default(),
+            imessage: std::sync::RwLock::default(),
+            activity_sources: std::sync::RwLock::default(),
             secret_clipboard: std::sync::OnceLock::new(),
             vault_asks: std::sync::OnceLock::new(),
             invocations: std::sync::OnceLock::new(),

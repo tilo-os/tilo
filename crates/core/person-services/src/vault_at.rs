@@ -34,6 +34,8 @@ pub(crate) enum VaultAt<'a> {
     ),
     #[cfg(test)]
     Held(&'static TestStores),
+    #[cfg(test)]
+    Local(&'a std::sync::Mutex<VaultItems>),
 }
 
 /// What a test of the code that reaches a workspace's stores keeps in hand: the vault's items
@@ -82,6 +84,8 @@ impl std::fmt::Debug for VaultAt<'_> {
             }
             #[cfg(test)]
             Self::Held(_) => formatter.write_str("Held"),
+            #[cfg(test)]
+            Self::Local(_) => formatter.write_str("Local"),
         }
     }
 }
@@ -97,7 +101,7 @@ impl<'a> VaultAt<'a> {
                 Self::Workspace(workspaces, workspace, acting, Some(call))
             }
             #[cfg(test)]
-            held @ Self::Held(_) => held,
+            held @ (Self::Held(_) | Self::Local(_)) => held,
         }
     }
 
@@ -106,7 +110,7 @@ impl<'a> VaultAt<'a> {
         match *self {
             Self::Workspace(_, _, _, call) => call,
             #[cfg(test)]
-            Self::Held(_) => None,
+            Self::Held(_) | Self::Local(_) => None,
         }
     }
 
@@ -132,6 +136,13 @@ impl<'a> VaultAt<'a> {
                     .map_err(|_| "the vault is poisoned".to_owned())?;
                 change(&mut items).map_err(|error| error.to_string())
             }
+            #[cfg(test)]
+            Self::Local(items) => {
+                let mut items = items
+                    .lock()
+                    .map_err(|_| "the vault is poisoned".to_owned())?;
+                change(&mut items).map_err(|error| error.to_string())
+            }
         }
     }
 
@@ -151,6 +162,8 @@ impl<'a> VaultAt<'a> {
                 .lock()
                 .map_err(|_| "the accounts are poisoned".to_owned())?
                 .clone()),
+            #[cfg(test)]
+            Self::Local(_) => Ok(accounts::person::AccountList::default()),
         }
     }
 
@@ -177,6 +190,8 @@ impl<'a> VaultAt<'a> {
                 .map_err(|_| "the accounts are poisoned".to_owned())?
                 .keep(account)
                 .map_err(|refusal| refusal.to_string()),
+            #[cfg(test)]
+            Self::Local(_) => Err("no test account list on local vault".to_owned()),
         }
     }
 
@@ -218,6 +233,8 @@ impl<'a> VaultAt<'a> {
                 drop(accounts);
                 Ok(())
             }
+            #[cfg(test)]
+            Self::Local(_) => Err("no test account list on local vault".to_owned()),
         }
     }
 }

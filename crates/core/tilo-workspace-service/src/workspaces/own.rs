@@ -738,6 +738,13 @@ impl Workspaces {
         self.own().is_some_and(|own| own.is_of(person, workspace))
     }
 
+    /// Whether `person` is an active member of `workspace` on this server
+    /// (either its owner or a currently admitted workspace member).
+    #[must_use]
+    pub fn person_is_member(&self, person: &[u8; 32], workspace: &str) -> bool {
+        self.owns(person, workspace) || self.inner.memberships.holds(person, workspace)
+    }
+
     /// The first workspace of `person`'s own here, if they have one: the one
     /// a plain ask for "my workspace" answers.
     #[must_use]

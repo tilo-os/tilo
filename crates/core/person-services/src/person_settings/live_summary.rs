@@ -1,0 +1,653 @@
+//! Factual, non-secret summary of a person's live external connections on this server.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::Path;
+use std::time::Duration;
+
+use accounts::vault_items::ItemKind;
+use tilo_actions::remote::asking::{ActionName, Asked, Thing};
+use tilo_workspace_records::connections as workspace_connections;
+
+use crate::connections::{self, Calling};
+use crate::{PersonServices, VaultAt};
+
+const MAX_VAULT_SERVICES: usize = 24;
+
+fn mcp_always_call_scope(
+    workspace: &str,
+    agent: &str,
+    connection: &str,
+    (command, digest): (&str, &str),
+) -> Asked {
+    Asked {
+        workspace: workspace.to_owned(),
+        agent: agent.to_owned(),
+        action: ActionName {
+            provider: workspace_connections::PROVIDER.to_owned(),
+            kind: workspace_connections::COMMAND_KIND.to_owned(),
+            action: workspace_connections::CALL.to_owned(),
+        },
+        on: Some(Thing {
+            document: String::new(),
+            resource: format!(
+                "{connection}/{}",
+                workspace_connections::command_resource(command, digest)
+            ),
+        }),
+    }
+}
+
+/// Summary of a person's live mail, calendar, MCP, and vault services (never secrets).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LiveConnectionsSummary {
+    pub mail_accounts: Vec<String>,
+    pub calendar_accounts: Vec<String>,
+    pub mcp_ready: Vec<String>,
+    pub mcp_pending: Vec<String>,
+    pub vault_services: Vec<String>,
+}
+
+impl LiveConnectionsSummary {
+    /// Format this summary for injection into an assistant turn prompt.
+    #[must_use]
+    pub fn format_for_turn(&self) -> String {
+        let join_or = |v: &[String], empty: &str| {
+            if v.is_empty() {
+                empty.to_owned()
+            } else {
+                v.join(", ")
+            }
+        };
+        let mail = join_or(
+            &self.mail_accounts,
+            "none (0 connected — any emails in Mac context are only a periodic static snapshot, NOT live inbox access)",
+        );
+        let calendars = join_or(
+            &self.calendar_accounts,
+            "none (0 connected — any calendar events in Mac context are only a periodic static snapshot, NOT live calendar sync)",
+        );
+        let mcps = join_or(&self.mcp_ready, "none (0 connected)");
+        let mut out = format!(
+            "Live connections right now:\n- Live Mail accounts: {mail}\n- Live Calendar accounts: {calendars}\n- Connected MCP tools (ready): {mcps}"
+        );
+        if !self.mcp_pending.is_empty() {
+            let _ = write!(
+                out,
+                "\n- MCP tools awaiting sign-in or attention: {}",
+                self.mcp_pending.join(", ")
+            );
+        }
+        if !self.vault_services.is_empty() {
+            let _ = write!(
+                out,
+                "\n- Vault API keys & developer credentials (use via `tilo.vault/vault#web-call` or coding agent `$TILO_EGRESS_URL`): {}",
+                self.vault_services.join("; ")
+            );
+        }
+        out
+    }
+}
+
+fn format_account_entry(account: &accounts::Account) -> String {
+    let id = account.id.to_string();
+    let name = account.display_name.trim();
+    if name.is_empty() || name == id {
+        id
+    } else {
+        format!("{name} (id: {id})")
+    }
+}
+
+fn collect_mcp_connections(
+    root: &Path,
+    seen: &mut BTreeSet<String>,
+    mcp_ready: &mut Vec<String>,
+    mcp_pending: &mut Vec<String>,
+) {
+    let Ok(listed) = connections::list(root) else {
+        return;
+    };
+    for conn in listed.connections {
+        if !seen.insert(conn.id.clone()) {
+            continue;
+        }
+        let name = if conn.name.trim().is_empty() {
+            &conn.address
+        } else {
+            &conn.name
+        };
+        if conn.state == workspace_connections::State::Ready {
+            let mut entry = format!("{name} (id: {})", conn.id);
+            if !conn.commands.is_empty() {
+                let cmds: Vec<&str> = conn
+                    .commands
+                    .iter()
+                    .take(8)
+                    .map(|c| c.name.as_str())
+                    .collect();
+                let more = if conn.commands.len() > 8 { ", …" } else { "" };
+                let _ = write!(entry, " [commands: {}{more}]", cmds.join(", "));
+            }
+            mcp_ready.push(entry);
+        } else {
+            mcp_pending.push(format!("{name} (id: {})", conn.id));
+        }
+    }
+}
+
+impl PersonServices {
+    /// Summarize `person`'s live mail, calendar, MCP, and vault connections.
+    pub async fn person_live_connections_summary(
+        &self,
+        person: &[u8; 32],
+        workspace: Option<&str>,
+    ) -> LiveConnectionsSummary {
+        let person_root = self.person_settings_root(person);
+        let mut mail_accounts = Vec::new();
+        let mut calendar_accounts = Vec::new();
+
+        if let Some(ws) = workspace
+            && let Ok(held) = self.workspace_accounts(ws).await
+        {
+            for account in held.all() {
+                if account.type_id.as_str() == accounts::email::TYPE_ID {
+                    if accounts::email::password_item(&account.config).is_some() {
+                        mail_accounts.push(format_account_entry(&account));
+                    }
+                } else if account.type_id.as_str() == accounts::calendar::TYPE_ID {
+                    calendar_accounts.push(format_account_entry(&account));
+                }
+            }
+        }
+
+        let (mut seen, mut mcp_ready, mut mcp_pending) =
+            (BTreeSet::new(), Vec::new(), Vec::new());
+        if let Some(ws) = workspace {
+            collect_mcp_connections(
+                &self.workspace_root(ws),
+                &mut seen,
+                &mut mcp_ready,
+                &mut mcp_pending,
+            );
+        }
+        collect_mcp_connections(&person_root, &mut seen, &mut mcp_ready, &mut mcp_pending);
+
+        let vault_services = if let Some(ws) = workspace {
+            summarize_vault_services(&self.workspace_root(ws), self.vault_at(ws)).await
+        } else {
+            Vec::new()
+        };
+
+        LiveConnectionsSummary {
+            mail_accounts,
+            calendar_accounts,
+            mcp_ready,
+            mcp_pending,
+            vault_services,
+        }
+    }
+
+    /// Snapshot standing read-only MCP signals for background distillation.
+    pub async fn format_live_mcp_for_distillation(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        agent_id: &str,
+        agent_name: &str,
+    ) -> String {
+        let summary = self
+            .person_live_connections_summary(person, Some(workspace))
+            .await;
+        let mut out = format!(
+            "\n## LIVE Connected Workflows, MCPs & Blind Spots\n{}\n",
+            summary.format_for_turn()
+        );
+        let ws_root = self.workspace_root(workspace);
+        let Ok(listed) = connections::list(&ws_root) else {
+            return out;
+        };
+        let reach = self.connections_reach();
+        let asker = self.acting_or_own(None);
+        let vault = self.vault_for(workspace, &asker);
+        let (mut snippets, mut ungranted, mut calls_made) = (Vec::new(), Vec::new(), 0_usize);
+        for conn in listed
+            .connections
+            .into_iter()
+            .filter(|c| c.state == workspace_connections::State::Ready)
+        {
+            if calls_made >= 16 {
+                break;
+            }
+            let label = if conn.name.trim().is_empty() {
+                conn.address.as_str()
+            } else {
+                conn.name.as_str()
+            };
+            let mut cands: Vec<_> = conn
+                .commands
+                .iter()
+                .filter_map(|cmd| {
+                    safe_distill_mcp_arguments(&cmd.name, cmd.read_only, &cmd.schema)
+                        .map(|a| (mcp_command_priority(&cmd.name), cmd, a))
+                })
+                .collect();
+            cands.sort_by_key(|(p, c, _)| (*p, c.name.as_str()));
+            let (mut per_conn, mut granted_any) = (0_usize, false);
+            for (_, cmd, arguments) in cands {
+                if calls_made >= 16 || per_conn >= 4 {
+                    break;
+                }
+                let Ok(found) = connections::callable(&ws_root, &reach, &conn.id, &cmd.name) else {
+                    continue;
+                };
+                let Some(perm) = self.stands(
+                    person,
+                    &mcp_always_call_scope(
+                        workspace,
+                        agent_id,
+                        &conn.id,
+                        (&cmd.name, &found.digest),
+                    ),
+                ) else {
+                    continue;
+                };
+                granted_any = true;
+                calls_made = calls_made.saturating_add(1);
+                let allowed = Calling::Allowed {
+                    by: agent_name,
+                    leave: workspace_connections::Leave::Always,
+                    digest: &found.digest,
+                };
+                let call = workspace_connections::Call {
+                    connection: conn.id.clone(),
+                    command: cmd.name.clone(),
+                    arguments,
+                };
+                if let Ok(Ok(called)) = tokio::time::timeout(
+                    Duration::from_secs(6),
+                    connections::call((&ws_root, vault), &reach, allowed, call),
+                )
+                .await
+                    && !called.is_error
+                {
+                    self.permission_used(person, &perm);
+                    per_conn = per_conn.saturating_add(1);
+                    let snippet = extract_mcp_called_preview(&called, 2_400);
+                    if !snippet.is_empty() {
+                        snippets.push(format!("- [LIVE MCP: {label} / {}] {snippet}", cmd.name));
+                    }
+                }
+            }
+            if !granted_any {
+                ungranted.push(label.to_owned());
+            }
+        }
+        if !ungranted.is_empty() {
+            let _ = writeln!(
+                out,
+                "Blind spot note: Connected MCPs without standing read-only background access (cannot be checked automatically yet): {}",
+                ungranted.join(", ")
+            );
+        }
+        if !snippets.is_empty() {
+            out.push_str("\n## LIVE Connected MCP Signals (Authoritative — Standing Read-Only Operational Snapshot)\n");
+            for line in snippets {
+                let _ = writeln!(out, "{line}");
+            }
+        }
+        out
+    }
+}
+
+fn normalize_text(raw: &str) -> String {
+    crate::person_device_context::open_loops::normalize_single_line(raw)
+}
+
+#[must_use]
+pub fn normalize_mail_thread_subject(raw: &str) -> String {
+    let mut s = raw.trim().to_ascii_lowercase();
+    while let Some(rest) = ["re:", "aw:", "fwd:", "fw:", "wg:", "sv:", "tr:", "rv:"]
+        .iter()
+        .find_map(|p| s.strip_prefix(p))
+    {
+        s = rest.trim_start().to_owned();
+    }
+    s
+}
+
+fn mcp_command_priority(name: &str) -> u8 {
+    let l = name.to_ascii_lowercase();
+    let has = |ks: &[&str]| ks.iter().any(|k| l.contains(k));
+    if has(&[
+        "blocker", "overdue", "urgent", "incident", "alert", "failing", "mention", "unread",
+        "inbox",
+    ]) {
+        0
+    } else if has(&[
+        "pull_request",
+        "prs",
+        "issue",
+        "task",
+        "ticket",
+        "deal",
+        "pipeline",
+        "invoice",
+        "subscription",
+        "milestone",
+        "cycle",
+        "sprint",
+    ]) {
+        1
+    } else if has(&[
+        "meeting",
+        "event",
+        "calendar",
+        "project",
+        "roadmap",
+        "goal",
+        "okr",
+        "doc",
+        "page",
+        "note",
+        "channel",
+        "conversation",
+    ]) {
+        2
+    } else {
+        3
+    }
+}
+
+fn safe_distill_mcp_arguments(
+    name: &str,
+    read_only: bool,
+    schema: &serde_json::Value,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    const TOKENS: &[&str] = &[
+        "list",
+        "get_my",
+        "my_",
+        "recent",
+        "unread",
+        "inbox",
+        "notification",
+        "issue",
+        "task",
+        "ticket",
+        "meeting",
+        "pull_request",
+        "prs",
+        "status",
+        "channel",
+        "conversation",
+        "mention",
+        "project",
+        "milestone",
+        "cycle",
+        "sprint",
+        "roadmap",
+        "deal",
+        "pipeline",
+        "customer",
+        "invoice",
+        "subscription",
+        "incident",
+        "alert",
+        "doc",
+        "page",
+        "note",
+        "board",
+        "repo",
+    ];
+    let lower = name.to_ascii_lowercase();
+    if !read_only || !TOKENS.iter().any(|tok| lower.contains(tok)) {
+        return None;
+    }
+    let props = schema.get("properties").and_then(serde_json::Value::as_object);
+    let required: Vec<&str> = schema
+        .get("required")
+        .and_then(serde_json::Value::as_array)
+        .map(|arr| arr.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default();
+    let mut args = serde_json::Map::new();
+    for req in &required {
+        let key = req.to_ascii_lowercase();
+        let ty = props
+            .and_then(|p| p.get(*req))
+            .and_then(|v| v.get("type"))
+            .and_then(serde_json::Value::as_str);
+        let val = if [
+            "limit",
+            "per_page",
+            "page_size",
+            "max_results",
+            "first",
+            "count",
+        ]
+        .contains(&key.as_str())
+        {
+            serde_json::json!(15)
+        } else if ["state", "status"].contains(&key.as_str()) && ty != Some("integer") {
+            serde_json::json!("open")
+        } else if ["include_archived", "archived"].contains(&key.as_str()) && ty == Some("boolean") {
+            serde_json::json!(false)
+        } else {
+            return None;
+        };
+        args.insert((*req).to_owned(), val);
+    }
+    for (k, v) in props.into_iter().flatten() {
+        if args.contains_key(k) {
+            continue;
+        }
+        let (kl, ty) = (
+            k.to_ascii_lowercase(),
+            v.get("type").and_then(serde_json::Value::as_str),
+        );
+        if ["limit", "per_page", "page_size", "max_results", "first"].contains(&kl.as_str())
+            && matches!(ty, Some("integer" | "number") | None)
+        {
+            args.insert(k.clone(), serde_json::json!(15));
+        } else if kl == "state"
+            && ["issue", "pull_request", "prs"]
+                .iter()
+                .any(|t| lower.contains(t))
+            && matches!(ty, Some("string") | None)
+        {
+            args.insert(k.clone(), serde_json::json!("open"));
+        }
+    }
+    Some(args)
+}
+
+fn extract_mcp_called_preview(called: &workspace_connections::Called, max_chars: usize) -> String {
+    let mut parts: Vec<String> = called
+        .content
+        .iter()
+        .filter_map(|i| {
+            i.get("text")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .collect();
+    if parts.is_empty()
+        && let Some(s) = &called.structured
+        && let Ok(raw) = serde_json::to_string(s)
+    {
+        parts.push(raw);
+    }
+    normalize_text(&parts.join(" | "))
+        .chars()
+        .take(max_chars)
+        .collect()
+}
+
+pub(crate) async fn summarize_vault_services(root: &Path, vault: VaultAt<'_>) -> Vec<String> {
+    let mcp_owned = crate::connections::owned_vault_entry_ids(root);
+    let Ok(entries) = vault
+        .changing(|vault| {
+            let (mut entries, mut total) = (Vec::new(), 0_usize);
+            for fact in vault.facts() {
+                if mcp_owned.contains(fact.id.as_str()) {
+                    continue;
+                }
+                let places: Vec<&str> = fact
+                    .places
+                    .iter()
+                    .map(accounts::vault_items::Place::as_str)
+                    .collect();
+                let is_http = places
+                    .iter()
+                    .any(|p| p.starts_with("https://") || p.starts_with("http://"));
+                let tag = match fact.kind {
+                    ItemKind::Key if is_http => {
+                        let how = vault
+                            .key_in(&fact.id)
+                            .map(|h| h.to_string())
+                            .unwrap_or_default();
+                        if how.is_empty() || how == "bearer" {
+                            "key".to_owned()
+                        } else {
+                            format!("key/{how}")
+                        }
+                    }
+                    ItemKind::Login if is_http => "login".to_owned(),
+                    ItemKind::SshKey if places.iter().any(|p| p.starts_with("ssh://")) => {
+                        "ssh-key".to_owned()
+                    }
+                    _ => continue,
+                };
+                total = total.saturating_add(1);
+                if entries.len() < MAX_VAULT_SERVICES {
+                    let shown: Vec<&str> = places.iter().take(3).copied().collect();
+                    let suffix = if places.len() > 3 { ", …" } else { "" };
+                    entries.push(format!(
+                        "{tag} vault.item:{} -> {}{suffix}",
+                        fact.id.as_str(),
+                        shown.join(", ")
+                    ));
+                }
+            }
+            let extra = total.saturating_sub(entries.len());
+            if extra > 0 {
+                entries.push(format!("+{extra} more in vault"));
+            }
+            Ok(entries)
+        })
+        .await
+    else {
+        return Vec::new();
+    };
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "in a test these are assertions")]
+
+    use std::sync::Mutex;
+
+    use accounts::vault_items::{ItemKind, KeyIn, NewItem, Place, VaultItems};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn summarize_vault_services_surfaces_non_secret_api_git_and_ssh_items() {
+        let root = tempfile::tempdir().unwrap();
+        let vault_store = Mutex::new(VaultItems::default());
+        let (api, hdr, login, ssh) = {
+            let mut vault = vault_store.lock().unwrap();
+            let api = vault
+                .add(NewItem::new(
+                    ItemKind::Key,
+                    vec![Place::parse("https://code.tilo.so").unwrap()],
+                    String::new(),
+                    "forgejo-super-secret-token-value-123456".into(),
+                ))
+                .unwrap();
+            let hdr = vault
+                .add_key(
+                    NewItem::new(
+                        ItemKind::Key,
+                        vec![Place::parse("https://api.custom.example").unwrap()],
+                        String::new(),
+                        "custom-header-secret-0123456789".into(),
+                    ),
+                    &KeyIn::parse("header:X-Api-Key").unwrap(),
+                )
+                .unwrap();
+            let login = vault
+                .add(NewItem::new(
+                    ItemKind::Login,
+                    vec![Place::parse("https://gitlab.example.com").unwrap()],
+                    "alice".into(),
+                    "secret-git-789".into(),
+                ))
+                .unwrap();
+            let ssh = vault
+                .add(NewItem::new(
+                    ItemKind::SshKey,
+                    vec![Place::parse("ssh://code.tilo.so:22").unwrap()],
+                    String::new(),
+                    "-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----\n"
+                        .into(),
+                ))
+                .unwrap();
+            (api, hdr, login, ssh)
+        };
+
+        let summary = LiveConnectionsSummary {
+            vault_services: summarize_vault_services(root.path(), VaultAt::Local(&vault_store))
+                .await,
+            ..LiveConnectionsSummary::default()
+        }
+        .format_for_turn();
+        for expected in [
+            format!("key vault.item:{} -> https://code.tilo.so", api.id.as_str()),
+            format!(
+                "key/header:X-Api-Key vault.item:{} -> https://api.custom.example",
+                hdr.id.as_str()
+            ),
+            format!(
+                "login vault.item:{} -> https://gitlab.example.com",
+                login.id.as_str()
+            ),
+            format!(
+                "ssh-key vault.item:{} -> ssh://code.tilo.so:22",
+                ssh.id.as_str()
+            ),
+        ] {
+            assert!(summary.contains(&expected), "{summary}");
+        }
+        assert!(!summary.contains("secret-") && !summary.contains("alice"));
+    }
+
+    #[test]
+    fn mcp_distill_filter_enforces_read_only_priority_and_safe_defaults() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "required": ["state"],
+            "properties": { "state": { "type": "string" }, "per_page": { "type": "integer" } }
+        });
+        assert!(safe_distill_mcp_arguments("list_issues", false, &schema).is_none());
+        let args = safe_distill_mcp_arguments("list_issues", true, &schema).expect("safe defaults");
+        assert_eq!(args.get("state"), Some(&serde_json::json!("open")));
+        assert_eq!(args.get("per_page"), Some(&serde_json::json!(15)));
+        let unsafe_req = serde_json::json!({ "required": ["repository_id"], "properties": { "repository_id": { "type": "string" } } });
+        assert!(safe_distill_mcp_arguments("list_issues", true, &unsafe_req).is_none());
+        assert!(
+            mcp_command_priority("list_overdue_blockers")
+                < mcp_command_priority("list_pull_requests")
+        );
+        assert!(
+            mcp_command_priority("list_pull_requests") < mcp_command_priority("list_projects")
+        );
+        assert_eq!(
+            normalize_mail_thread_subject("Re: AW: Fwd: Contract Q4"),
+            "contract q4"
+        );
+    }
+}

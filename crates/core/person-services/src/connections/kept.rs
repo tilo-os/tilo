@@ -150,10 +150,12 @@ pub(crate) fn commands(
 /// which items.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SignsIn {
-    /// How the service says its person signs in.
-    pub(crate) way: Way,
-    /// What this server is known as at the service's issuer, once it made
-    /// itself known there.
+    /// How the service says its person signs in via OAuth; `None` for
+    /// static bearer-token connections whose service advertises no OAuth flow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) way: Option<Way>,
+    /// What this server is known as at the service's issuer, whether registered
+    /// dynamically or supplied as a pre-registered OAuth `client_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) client: Option<Client>,
     /// The items it signs in with, while its person is signed in.
@@ -292,7 +294,7 @@ fn read_uses(root: &Path, id: &str) -> io::Result<Vec<KeptUse>> {
 
 fn write_uses(root: &Path, id: &str, uses: &[KeptUse]) -> io::Result<()> {
     let bytes = serde_json::to_vec(uses)?;
-    tilo_files::native::atomic::write_creating_parent_with_mode(&uses_file(root, id), &bytes, 0o600)
+    tilo_files::native::atomic::write_private(&uses_file(root, id), &bytes)
 }
 
 /// The calls the connection `id` names under `root` remembers, oldest
@@ -362,11 +364,7 @@ fn read(path: &Path) -> io::Result<Option<Kept>> {
 
 fn write(root: &Path, kept: &Kept) -> io::Result<()> {
     let bytes = serde_json::to_vec(kept)?;
-    tilo_files::native::atomic::write_creating_parent_with_mode(
-        &file(root, &kept.id),
-        &bytes,
-        0o600,
-    )
+    tilo_files::native::atomic::write_private(&file(root, &kept.id), &bytes)
 }
 
 /// Every connection kept under `root`, oldest first. One that does not read

@@ -338,3 +338,23 @@ store-refused-undeclared = This version of the app can't save this change. Updat
 store-refused-not-permitted = You don't have permission to make this change here. Ask a workspace owner for access.
 store-refused-uncalled = This change names an action its record doesn't hold, so it wasn't kept. Try again.
 store-refused-unplaced = This change didn't fit the record it was for, so it wasn't kept. Try again.
+
+# Validation and admission messages for assistant profiles and workspace switching.
+profile-name-empty = Give the profile a name.
+profile-name-too-long = Profile name is too long.
+profile-name-single-line = Profile name must be one line of text.
+profile-workspace-invalid = That is not a valid workspace.
+profile-workspace-not-member = You are not a member of that workspace on this server.
+profile-id-invalid = That is not a valid assistant profile.
+profile-limit-reached = You have reached the maximum number of profiles.
+profile-already-exists = That profile already exists.
+profile-not-found = No assistant profile matches that selection.
+profile-default-cannot-rename = The default profile cannot be renamed.
+profile-default-cannot-delete = The default profile cannot be removed.
+profile-store-too-large = Your assistant profiles exceed the storage limit.
+profile-store-full = Your assistant profiles are full.
+profile-binding-workspace-invalid = A workspace binding is not valid.
+profile-binding-profile-invalid = A profile binding is not valid.
+
+workspace-admit-person-device-only = Only a person's device may enter a workspace this way.
+workspace-admit-not-member = This person is not a member of the workspace.

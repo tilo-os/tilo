@@ -1826,6 +1826,16 @@ impl Workspaces {
         self.inner.host.holder().origin
     }
 
+    /// Set the `https://` origin this keeper's site answers at (`https://eu1.tilo.sh`).
+    pub fn set_public_origin(&self, origin: String) {
+        self.inner
+            .host
+            .holder
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .origin = Some(origin);
+    }
+
     /// Make this keeper advertise its site at `origin`, as a deployment's
     /// [`crate::service::ServiceConfig::origin`] does, so the public addresses it mints for its
     /// members' pictures point there.

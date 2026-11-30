@@ -332,3 +332,23 @@ store-refused-undeclared = Diese Version der App kann diese Änderung nicht spei
 store-refused-not-permitted = Du darfst diese Änderung hier nicht vornehmen. Bitte eine Person, die den Arbeitsbereich verwaltet, um Zugriff.
 store-refused-uncalled = Diese Änderung nennt eine Aktion, die ihr Eintrag nicht kennt, und wurde nicht behalten. Versuche es erneut.
 store-refused-unplaced = Diese Änderung passte nicht zu ihrem Eintrag und wurde nicht behalten. Versuche es erneut.
+
+# Validierungs- und Zugangs-Meldungen für Assistenten-Profile und Arbeitsbereichswechsel.
+profile-name-empty = Gib dem Profil einen Namen.
+profile-name-too-long = Der Profilname ist zu lang.
+profile-name-single-line = Der Profilname muss aus einer einzelnen Zeile bestehen.
+profile-workspace-invalid = Das ist kein gültiger Arbeitsbereich.
+profile-workspace-not-member = Du bist kein Mitglied dieses Arbeitsbereichs auf diesem Server.
+profile-id-invalid = Das ist kein gültiges Assistenten-Profil.
+profile-limit-reached = Du hast die maximale Anzahl an Profilen erreicht.
+profile-already-exists = Dieses Profil gibt es bereits.
+profile-not-found = Kein Assistenten-Profil passt zu dieser Auswahl.
+profile-default-cannot-rename = Das Standardprofil kann nicht umbenannt werden.
+profile-default-cannot-delete = Das Standardprofil kann nicht entfernt werden.
+profile-store-too-large = Deine Assistenten-Profile überschreiten das Speicherlimit.
+profile-store-full = Deine Assistenten-Profile sind voll.
+profile-binding-workspace-invalid = Eine Arbeitsbereichs-Verknüpfung ist ungültig.
+profile-binding-profile-invalid = Eine Profil-Verknüpfung ist ungültig.
+
+workspace-admit-person-device-only = Nur das Gerät einer Person darf einen Arbeitsbereich auf diesem Weg betreten.
+workspace-admit-not-member = Diese Person ist kein Mitglied dieses Arbeitsbereichs.

@@ -1095,7 +1095,7 @@ fn chose(root: &Path, kinds: &[Interaction], default: bool) {
 
 /// The model `kind` of work is answered by under `root`, or why by none.
 fn answered_by(root: &Path, kind: Interaction) -> Result<String, ModelRefusal> {
-    resolve(root, (kind, None), false, &NoProvider).map(|resolved| resolved.model.id)
+    resolve(root, (kind, None), None, false, &NoProvider).map(|resolved| resolved.model.id)
 }
 
 /// A workspace's main thread is one choice kept as two kinds: what answers

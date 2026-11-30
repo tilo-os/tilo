@@ -19,6 +19,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use automerge::{ObjType, ROOT, ReadDoc as _, Value as AmValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tilo_actions::ActionArgs;
@@ -28,10 +29,56 @@ use tilo_actions::remote::{Caller, InvokeArgument, InvokeRequest, RemoteActionTa
 use tilo_lock::MutexRecover as _;
 use tilo_resource::{AppNamed, Id, NonBlank, Replica};
 use tilo_user_identity::DeviceCert;
-use tilo_workspace_agent::learned::{Learned, learned};
+use tilo_workspace_agent::learned::{
+    AUTHORITY_DECISION_MODEL, AUTHORITY_LARGE_MODEL, AUTHORITY_PERSON, Fact, Learned, learned,
+};
+pub use tilo_workspace_agent::learned::{DateWindow, IsoDate};
 
+use crate::person_doc_store::ProvenanceAuthority;
 use crate::person_settings::answer;
 use tilo_workspace_service::workspaces::workspace_stores::Store;
+
+/// Provenance authority level for learned facts.
+pub type FactAuthority = ProvenanceAuthority;
+
+/// Input for recording a dated, authority-ranked learned fact.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FactUpdate {
+    pub text: String,
+    pub source: String,
+    pub starts_on: Option<String>,
+    pub ends_on: Option<String>,
+    pub authority: FactAuthority,
+}
+
+/// Input for updating an existing learned fact with optional date-window changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FactCorrection {
+    pub text: String,
+    pub source: Option<String>,
+    pub starts_on: Option<Option<String>>,
+    pub ends_on: Option<Option<String>>,
+    pub authority: FactAuthority,
+}
+
+/// Effective authority of `fact`, defaulting legacy unauthored facts to Person.
+#[must_use]
+pub fn effective_fact_authority(fact: &Fact) -> FactAuthority {
+    match fact.authority.as_deref() {
+        Some(AUTHORITY_PERSON) => FactAuthority::Person,
+        Some(AUTHORITY_DECISION_MODEL) => FactAuthority::DecisionModel,
+        None if fact.by.is_none() => FactAuthority::Person,
+        _ => FactAuthority::LargeModel,
+    }
+}
+
+const fn authority_label(authority: FactAuthority) -> &'static str {
+    match authority {
+        FactAuthority::DecisionModel => AUTHORITY_DECISION_MODEL,
+        FactAuthority::LargeModel => AUTHORITY_LARGE_MODEL,
+        FactAuthority::Person => AUTHORITY_PERSON,
+    }
+}
 
 /// The provider a workspace's members read and change what its agents learned by.
 pub const PROVIDER: &str = tilo_workspace_service::workspaces::actions::LEARNED;
@@ -294,6 +341,276 @@ impl crate::PersonServices {
         Ok(answer)
     }
 
+    /// Change what this server keeps in `workspace` while enforcing `authority` rank
+    /// and stamping `authority` on modified facts.
+    pub fn change_learned_with_authority<R>(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        by: Option<&str>,
+        authority: FactAuthority,
+        change: impl FnOnce(&mut Replica<Learned, AppNamed>) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let auth_label = authority_label(authority);
+        self.change_learned(person, workspace, by, |resource| {
+            let before = state(resource)?;
+            let result = change(resource)?;
+            let after = state(resource)?;
+            enforce_authority(&before, &after, authority)?;
+            let touched: Vec<Id> = after
+                .facts
+                .iter()
+                .filter(|(id, f)| before.facts.get(id).is_none_or(|b| b != *f))
+                .map(|(id, _)| id.clone())
+                .collect();
+            if !touched.is_empty() {
+                let patch = FactMetaPatch {
+                    starts_on: None,
+                    ends_on: None,
+                    authority: Some(Some(auth_label.to_owned())),
+                    by: by.map(|id| Some(id.to_owned())),
+                    at: None,
+                };
+                let doc = resource.doc_mut();
+                for id in &touched {
+                    write_fact_meta(doc, id, &patch)?;
+                }
+            }
+            Ok(result)
+        })
+    }
+
+    /// Record a learned fact at `LargeModel` authority and return its id.
+    pub fn keep_learned_fact(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        agent: &str,
+        (text, source): (&str, &str),
+    ) -> Result<Id, String> {
+        self.keep_dated_fact(
+            person,
+            workspace,
+            Some(agent),
+            FactUpdate {
+                text: text.to_owned(),
+                source: source.to_owned(),
+                starts_on: None,
+                ends_on: None,
+                authority: FactAuthority::LargeModel,
+            },
+        )
+    }
+
+    /// Record a learned fact with optional ISO date bounds and explicit provenance authority.
+    pub fn keep_dated_fact(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        agent: Option<&str>,
+        update: FactUpdate,
+    ) -> Result<Id, String> {
+        let window = DateWindow::parse(update.starts_on.as_deref(), update.ends_on.as_deref())?;
+        let (starts_on, ends_on) = (
+            window.starts_on.map(|d| d.to_string()),
+            window.ends_on.map(|d| d.to_string()),
+        );
+        let learn = learned::Learn {
+            text: said(&update.text)?,
+            source: said(&update.source)?,
+        };
+        let (clean_text, auth_label) = (
+            update.text.trim().to_owned(),
+            authority_label(update.authority),
+        );
+        self.change_learned(person, workspace, agent, |resource| {
+            let before = state(resource)?;
+            applied(resource.apply(Learned::LEARN.with(learn)))?;
+            let after = state(resource)?;
+            enforce_authority(&before, &after, update.authority)?;
+            let id = after
+                .facts
+                .iter()
+                .find(|(_, f)| f.text.eq_ignore_ascii_case(&clean_text))
+                .map(|(id, _)| id.clone())
+                .ok_or_else(|| "the learned fact was not kept".to_owned())?;
+            write_fact_meta(
+                resource.doc_mut(),
+                &id,
+                &FactMetaPatch {
+                    starts_on: Some(starts_on),
+                    ends_on: Some(ends_on),
+                    authority: Some(Some(auth_label.to_owned())),
+                    by: agent.map(|n| Some(n.to_owned())),
+                    at: None,
+                },
+            )?;
+            Ok(id)
+        })
+    }
+
+    /// Correct a learned fact while respecting provenance authority and date-window validity.
+    pub fn correct_dated_fact(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        agent: Option<&str>,
+        fact: &str,
+        correction: FactCorrection,
+    ) -> Result<(), String> {
+        let (next_start, next_end) = (
+            parse_date_change(correction.starts_on)?,
+            parse_date_change(correction.ends_on)?,
+        );
+        let (text, id, auth_label) = (
+            said(&correction.text)?,
+            Id::from_raw(fact.to_owned()),
+            authority_label(correction.authority),
+        );
+        self.change_learned(person, workspace, agent, |resource| {
+            let before = state(resource)?;
+            let existing = before
+                .facts
+                .get(&id)
+                .ok_or_else(|| format!("there is no fact {id}"))?;
+            let existing_auth = effective_fact_authority(existing);
+            if !correction.authority.may_overwrite(existing_auth) {
+                return Err(authority_refusal(existing_auth, correction.authority));
+            }
+            let merged_start = next_start
+                .clone()
+                .unwrap_or_else(|| existing.starts_on.clone());
+            let merged_end = next_end.clone().unwrap_or_else(|| existing.ends_on.clone());
+            DateWindow::parse(merged_start.as_deref(), merged_end.as_deref())?;
+            applied(resource.apply(Learned::CORRECT.with(learned::Correct {
+                fact: id.clone(),
+                text,
+                source: correction.source,
+            })))?;
+            write_fact_meta(
+                resource.doc_mut(),
+                &id,
+                &FactMetaPatch {
+                    starts_on: Some(merged_start),
+                    ends_on: Some(merged_end),
+                    authority: Some(Some(auth_label.to_owned())),
+                    by: agent.map(|n| Some(n.to_owned())),
+                    at: None,
+                },
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Promote a fact to `Person` authority and optionally refine its date window.
+    pub fn confirm_learned_fact(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        fact: &str,
+        (starts_on, ends_on): (Option<String>, Option<String>),
+    ) -> Result<(), String> {
+        let parsed_start = starts_on
+            .as_deref()
+            .map(IsoDate::parse)
+            .transpose()?
+            .map(|d| d.to_string());
+        let parsed_end = ends_on
+            .as_deref()
+            .map(IsoDate::parse)
+            .transpose()?
+            .map(|d| d.to_string());
+        let id = Id::from_raw(fact.to_owned());
+        self.change_learned(person, workspace, None, |resource| {
+            let current = state(resource)?;
+            let existing = current
+                .facts
+                .get(&id)
+                .ok_or_else(|| format!("there is no fact {id}"))?;
+            let merged_start = parsed_start.or_else(|| existing.starts_on.clone());
+            let merged_end = parsed_end.or_else(|| existing.ends_on.clone());
+            DateWindow::parse(merged_start.as_deref(), merged_end.as_deref())?;
+            write_fact_meta(
+                resource.doc_mut(),
+                &id,
+                &FactMetaPatch {
+                    starts_on: Some(merged_start),
+                    ends_on: Some(merged_end),
+                    authority: Some(Some(AUTHORITY_PERSON.to_owned())),
+                    by: Some(None),
+                    at: Some(tilo_clock::unix_now_ms_i64()),
+                },
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Prune expired or lowest-authority model-inferred facts so `needed_slots` remain free.
+    pub fn ensure_learned_fact_capacity(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        agent: Option<&str>,
+        today_iso: &str,
+        needed_slots: usize,
+    ) -> Result<usize, String> {
+        use tilo_workspace_agent::learned::MAX_FACTS;
+        let Some(current) = self.learned_about(workspace) else {
+            return Ok(0);
+        };
+        let person_hex = hex::encode(person);
+        let cap_target = MAX_FACTS.saturating_sub(needed_slots.min(MAX_FACTS));
+        let mut to_forget: Vec<Id> = current
+            .facts
+            .iter()
+            .filter(|(_, f)| {
+                f.is_about(&person_hex)
+                    && effective_fact_authority(f) != FactAuthority::Person
+                    && f.ends_on.as_deref().is_some_and(|e| e < today_iso)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        let remaining = current.facts.len().saturating_sub(to_forget.len());
+        if remaining > cap_target {
+            let mut candidates: Vec<(FactAuthority, i64, Id)> = current
+                .facts
+                .iter()
+                .filter(|(id, f)| {
+                    f.is_about(&person_hex)
+                        && !to_forget.contains(id)
+                        && effective_fact_authority(f) != FactAuthority::Person
+                })
+                .map(|(id, f)| (effective_fact_authority(f), f.at, id.clone()))
+                .collect();
+            candidates.sort_by(|l, r| l.0.cmp(&r.0).then_with(|| l.1.cmp(&r.1)));
+            to_forget.extend(
+                candidates
+                    .into_iter()
+                    .take(remaining.saturating_sub(cap_target))
+                    .map(|(_, _, id)| id),
+            );
+        }
+        if to_forget.is_empty() {
+            return Ok(0);
+        }
+        let forgotten = to_forget.len();
+        self.change_learned_with_authority(
+            person,
+            workspace,
+            agent,
+            FactAuthority::LargeModel,
+            move |r| {
+                for fact in to_forget {
+                    if let Err(error) = r.apply(Learned::FORGET.with(learned::Forget { fact })) {
+                        tracing::warn!(%error, "learned: could not prune fact during capacity pass");
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        Ok(forgotten)
+    }
+
     /// The facts this server keeps in `workspace` about `person`, as the provider answers them.
     fn learned_facts(&self, workspace: &str, person: &[u8; 32]) -> Facts {
         let (learned, revision) = self.learned_kept(workspace).unwrap_or_default();
@@ -490,6 +807,81 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
     std::fs::read(path)
         .map(Some)
         .map_err(|error| error.to_string())
+}
+
+struct FactMetaPatch {
+    starts_on: Option<Option<String>>,
+    ends_on: Option<Option<String>>,
+    authority: Option<Option<String>>,
+    by: Option<Option<String>>,
+    at: Option<i64>,
+}
+
+fn write_fact_meta(
+    doc: &mut automerge::AutoCommit,
+    id: &Id,
+    patch: &FactMetaPatch,
+) -> Result<(), String> {
+    let Some((AmValue::Object(ObjType::Map), facts_obj)) =
+        doc.get(ROOT, "facts").map_err(|e| e.to_string())?
+    else {
+        return Err(format!("there is no fact {id}"));
+    };
+    let Some(Some(item_obj)) = tilo_resource::stored_item(doc, &facts_obj, id.as_str()) else {
+        return Err(format!("there is no fact {id}"));
+    };
+    for (k, v) in [
+        ("starts_on", &patch.starts_on),
+        ("ends_on", &patch.ends_on),
+        ("authority", &patch.authority),
+        ("by", &patch.by),
+    ] {
+        if let Some(val) = v {
+            tilo_resource::write_key(doc, &item_obj, k, val).map_err(|e| e.to_string())?;
+        }
+    }
+    if let Some(at) = &patch.at {
+        tilo_resource::write_key(doc, &item_obj, "at", at).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn parse_date_change(change: Option<Option<String>>) -> Result<Option<Option<String>>, String> {
+    match change {
+        None => Ok(None),
+        Some(None) => Ok(Some(None)),
+        Some(Some(raw)) if raw.trim().is_empty() => Ok(Some(None)),
+        Some(Some(raw)) => IsoDate::parse(&raw).map(|d| Some(Some(d.to_string()))),
+    }
+}
+
+fn authority_refusal(existing: FactAuthority, incoming: FactAuthority) -> String {
+    match (existing, incoming) {
+        (FactAuthority::Person, _) => {
+            "this fact was set or confirmed by the person and requires explicit confirmation to change"
+                .to_owned()
+        }
+        (FactAuthority::LargeModel, FactAuthority::DecisionModel) => {
+            "a decision-model inference cannot overwrite a fact held at higher authority".to_owned()
+        }
+        _ => "insufficient authority to overwrite this fact".to_owned(),
+    }
+}
+
+fn enforce_authority(
+    before: &Learned,
+    after: &Learned,
+    authority: FactAuthority,
+) -> Result<(), String> {
+    for (id, before_fact) in before.facts.iter() {
+        let existing_auth = effective_fact_authority(before_fact);
+        if !authority.may_overwrite(existing_auth)
+            && after.facts.get(id).is_none_or(|f| f != before_fact)
+        {
+            return Err(authority_refusal(existing_auth, authority));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

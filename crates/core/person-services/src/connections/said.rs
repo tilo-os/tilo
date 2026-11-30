@@ -126,8 +126,9 @@ pub(crate) fn command(listed: &Value) -> Option<Offered> {
     if serde_json::to_vec(&schema).map_or(true, |bytes| bytes.len() > MAX_SCHEMA_BYTES) {
         return None;
     }
-    let read_only =
-        annotations.and_then(|marks| marks.get("readOnlyHint")) == Some(&Value::Bool(true));
+    let read_only = annotations.and_then(|marks| marks.get("readOnlyHint"))
+        == Some(&Value::Bool(true))
+        && annotations.and_then(|marks| marks.get("destructiveHint")) != Some(&Value::Bool(true));
     let mut offered = Offered {
         name: name.to_owned(),
         title,
@@ -239,11 +240,12 @@ mod tests {
         assert!(offered.read_only);
         assert_eq!(offered.digest.len(), 32);
 
-        // Only `true` marks a command as only reading.
+        // Only `true` without `destructiveHint: true` marks a command as only reading.
         for mark in [
             json!({}),
             json!({"readOnlyHint": "true"}),
             json!({"readOnlyHint": 1}),
+            json!({"readOnlyHint": true, "destructiveHint": true}),
         ] {
             let other = command(&json!({"name": "plant_tree", "annotations": mark})).unwrap();
             assert!(!other.read_only);

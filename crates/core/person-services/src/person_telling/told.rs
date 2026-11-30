@@ -16,16 +16,21 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use collab_types::WorkspaceId;
 use serde::{Deserialize, Serialize};
+use tilo_actions::remote::person_day::{Day, DayTime, TimeZone};
+use tilo_actions::remote::person_telling as wire_telling;
 use tilo_lock::MutexRecover as _;
 
 use super::clipped;
-use super::records::{About, Cause, Offered, TaskRef};
+use super::judge::{self, Matter};
+use super::records::{About, Cause, Offered, OfferedTarget, TaskRef};
 use super::records::{
     Acknowledged, BY_OPENED, CAUSE_EVENT, INSIST_EVERY_SECS, INSIST_TIMES, Insists, Kind,
     MAX_ACTIONS, MAX_LIST_WAIT_MS, MAX_TITLE_BYTES, MAX_WORDS_BYTES, Mark, Pushed, Stretch, Teller,
-    Told, ToldList,
+    Told, ToldList, WhyCode,
 };
+use crate::model_answers::Spender;
 
 /// How many things a person's log keeps, newest last.
 const TOLD_KEPT: usize = 500;
@@ -721,6 +726,391 @@ impl crate::PersonServices {
                 Ok(Err(_)) | Err(_) => return list,
             }
         }
+    }
+
+    /// Note that a device of `person`'s looked right now (used by workspace activity).
+    pub(crate) fn note_person_looked(&self, person: &[u8; 32]) {
+        self.looked(person, Duration::ZERO);
+    }
+
+    /// What `person` was told after `after`, projected into the `so.tilo.assistant` wire schema.
+    #[must_use]
+    pub fn told_after_wire(&self, person: &[u8; 32], after: u64) -> wire_telling::ToldList {
+        told_list_to_wire(self.told_after(person, after))
+    }
+
+    /// What happened while `person` was away, projected into the `so.tilo.assistant` wire schema,
+    /// optionally overridden with explicit `[left_at_ms, back_at_ms]` bounds.
+    #[must_use]
+    pub fn since_left_for_activity(
+        &self,
+        person: &[u8; 32],
+        left_at_ms: Option<u64>,
+        back_at_ms: Option<u64>,
+    ) -> wire_telling::Stretch {
+        let mut kept = {
+            let _writing = self.inner.telling.writing.lock_recover();
+            read_log(&self.person_settings_root(person))
+        };
+        if let Some(left) = left_at_ms {
+            kept.left_at_ms = Some(left);
+            kept.back_at_ms = Some(back_at_ms.unwrap_or_else(tilo_clock::unix_now_ms));
+        } else if let Some(back) = back_at_ms {
+            kept.back_at_ms = Some(back);
+        }
+        stretch_to_wire(kept.stretch())
+    }
+
+    /// Whether pushing `told` to `person` should be held at `now_ms` due to quiet/focus hours.
+    #[must_use]
+    pub fn is_push_held_at(
+        &self,
+        person: &[u8; 32],
+        told: &wire_telling::Told,
+        now_ms: u64,
+    ) -> bool {
+        let (day, zone) = self.person_day_and_zone(person);
+        is_push_held_for_told(&day, &zone, now_ms, told)
+    }
+
+    /// Tell `person` one thing marked by their importance rule & judge (`so.tilo.assistant`).
+    pub async fn tell_judged(
+        &self,
+        person: &[u8; 32],
+        telling: ToTellJudged,
+    ) -> Result<wire_telling::Told, String> {
+        self.tell_judged_offered(person, telling, None).await
+    }
+
+    pub(super) async fn tell_judged_offered(
+        &self,
+        person: &[u8; 32],
+        telling: ToTellJudged,
+        offered_by: Option<wire_telling::Teller>,
+    ) -> Result<wire_telling::Told, String> {
+        let ToTellJudged {
+            id,
+            kind,
+            tell,
+            from,
+            workspace,
+            words_stay,
+            spender,
+        } = telling;
+        let words = clipped(tell.words.trim(), MAX_WORDS_BYTES);
+        if words.is_empty() {
+            return Err("There is nothing to tell".to_owned());
+        }
+        let title = clipped(tell.title.trim(), MAX_TITLE_BYTES);
+        if tell.actions.len() > MAX_ACTIONS {
+            return Err(format!("A thing told offers at most {MAX_ACTIONS} buttons"));
+        }
+        let rule = judge::with_live_time(self, person, &self.importance_of(person));
+        let existing_wire = self.told_after_wire(person, 0);
+        let judged_time_map = self
+            .inner
+            .telling
+            .judged_time
+            .lock_recover()
+            .get(person)
+            .cloned()
+            .unwrap_or_default();
+        let earlier = judge::judged_before(
+            &existing_wire.told,
+            &judged_time_map,
+            tell.cause.as_ref(),
+            &rule,
+        );
+        let matter = Matter {
+            kind,
+            title: &title,
+            words: &words,
+            cause: tell.cause.as_ref(),
+        };
+        let mark = if let Some(m) = judge::settled(&rule, &matter, earlier.as_ref()) {
+            m
+        } else {
+            let sp = match spender {
+                Some(s) => Some(s),
+                None => match (self.inner.telling.spenders.get(), workspace.as_deref()) {
+                    (Some(s), Some(ws)) => {
+                        s.spender(person, ws, from.as_ref().map(|t| t.agent.as_str()))
+                            .await
+                    }
+                    _ => None,
+                },
+            };
+            self.judged(
+                person,
+                &rule,
+                &matter,
+                sp,
+                workspace.as_deref().and_then(WorkspaceId::parse),
+            )
+            .await
+        };
+        let reach = wire_telling::Reach::of(kind, mark.important);
+        let reaches = reach.is_some();
+        let through_quiet = reach.is_some_and(|r| rule.lets_through(r));
+        let outside =
+            !words_stay && workspace.as_deref().is_none_or(|ws| rule.carries_outside(ws));
+        let local_telling = ToTell {
+            id,
+            kind: kind_from_wire(kind),
+            words,
+            title,
+            cause: tell.cause.as_ref().map(cause_from_wire),
+            about: tell.about.as_ref().map(about_from_wire),
+            task: tell.task.as_ref().map(task_from_wire),
+            actions: tell.actions.iter().map(offered_from_wire).collect(),
+            insists: tell.insists && reaches,
+            from: from.as_ref().map(teller_from_wire),
+            words_stay: !outside,
+        };
+        let kept = self.tell_offered(
+            person,
+            local_telling,
+            offered_by.as_ref().map(teller_from_wire),
+        )?;
+        if mark.why.code == wire_telling::WhyCode::Judged
+            && let Some(time_bucket) = judge::current_time(&rule)
+        {
+            self.inner
+                .telling
+                .judged_time
+                .lock_recover()
+                .entry(*person)
+                .or_default()
+                .insert(kept.id.clone(), time_bucket.to_owned());
+        }
+        let (day, zone) = self.person_day_and_zone(person);
+        let mut wire = told_to_wire(kept);
+        wire.mark = mark;
+        wire.reaches = reaches;
+        wire.through_quiet = through_quiet;
+        wire.outside = outside;
+        wire.push_held = is_push_held_for_told(&day, &zone, wire.at_ms, &wire);
+        Ok(wire)
+    }
+}
+
+/// One thing to tell a person through the `so.tilo.assistant` rule & judge pipeline.
+#[derive(Clone, Debug, Default)]
+pub struct ToTellJudged {
+    pub id: Option<String>,
+    pub kind: wire_telling::Kind,
+    pub tell: wire_telling::Tell,
+    pub from: Option<wire_telling::Teller>,
+    pub workspace: Option<String>,
+    pub words_stay: bool,
+    pub spender: Option<Spender>,
+}
+
+fn is_push_held_for_day(
+    day: &Day,
+    zone: &TimeZone,
+    now_ms: i64,
+    kind: wire_telling::Kind,
+    reaches: bool,
+    important: bool,
+    through_quiet: bool,
+) -> bool {
+    if !reaches
+        || through_quiet
+        || !day.has_schedule()
+        || matches!(kind, wire_telling::Kind::Brief | wire_telling::Kind::Reminder)
+    {
+        return false;
+    }
+    match day.time_at_in(now_ms, zone) {
+        DayTime::Quiet => true,
+        DayTime::Focus => !important,
+        DayTime::Work | DayTime::Off => false,
+    }
+}
+
+fn is_push_held_for_told(
+    day: &Day,
+    zone: &TimeZone,
+    now_ms: u64,
+    told: &wire_telling::Told,
+) -> bool {
+    is_push_held_for_day(
+        day,
+        zone,
+        i64::try_from(now_ms).unwrap_or(i64::MAX),
+        told.kind,
+        told.reaches,
+        told.mark.important,
+        told.through_quiet,
+    )
+}
+
+fn kind_from_wire(kind: wire_telling::Kind) -> Kind {
+    match kind {
+        wire_telling::Kind::Question => Kind::Question,
+        wire_telling::Kind::Reminder => Kind::Reminder,
+        wire_telling::Kind::Brief => Kind::Brief,
+        wire_telling::Kind::News => Kind::News,
+    }
+}
+
+fn kind_to_wire(kind: Kind) -> wire_telling::Kind {
+    match kind {
+        Kind::Question => wire_telling::Kind::Question,
+        Kind::Reminder => wire_telling::Kind::Reminder,
+        Kind::Brief => wire_telling::Kind::Brief,
+        Kind::News | Kind::Mention => wire_telling::Kind::News,
+    }
+}
+
+fn cause_from_wire(c: &wire_telling::Cause) -> Cause {
+    Cause {
+        kind: c.kind.clone(),
+        label: c.label.clone(),
+        key: c.key.clone(),
+    }
+}
+
+fn about_from_wire(a: &wire_telling::About) -> About {
+    About {
+        workspace: a.workspace.clone(),
+        app: a.app.clone(),
+        record: a.record.clone(),
+        resource: a.resource.clone(),
+    }
+}
+
+fn task_from_wire(t: &wire_telling::TaskRef) -> TaskRef {
+    TaskRef {
+        record: t.record.clone(),
+        issue: t.issue.clone(),
+    }
+}
+
+fn teller_from_wire(t: &wire_telling::Teller) -> Teller {
+    Teller {
+        agent: t.agent.clone(),
+        name: t.name.clone(),
+    }
+}
+
+pub(super) fn offered_from_wire(o: &wire_telling::Offered) -> Offered {
+    Offered {
+        id: o.id.clone(),
+        label: o.label.clone(),
+        main: o.main,
+        target: OfferedTarget {
+            app: o.target.app.clone(),
+            record: o.target.record.clone(),
+            resource: o.target.resource.clone(),
+            action: o.target.action.clone(),
+        },
+        arguments: o.arguments.clone(),
+    }
+}
+
+pub(super) fn told_to_wire(t: Told) -> wire_telling::Told {
+    let why_code = match t.mark.why.code {
+        WhyCode::Question => wire_telling::WhyCode::Question,
+        WhyCode::Reminder => wire_telling::WhyCode::Reminder,
+        WhyCode::Brief => wire_telling::WhyCode::Brief,
+        WhyCode::News | WhyCode::Mention => wire_telling::WhyCode::NoRule,
+    };
+    wire_telling::Told {
+        seq: t.seq,
+        id: t.id,
+        at_ms: t.at_ms,
+        kind: kind_to_wire(t.kind),
+        from: t.from.map(|f| wire_telling::Teller {
+            agent: f.agent,
+            name: f.name,
+        }),
+        title: t.title,
+        words: t.words,
+        about: t.about.map(|a| wire_telling::About {
+            workspace: a.workspace,
+            app: a.app,
+            record: a.record,
+            resource: a.resource,
+        }),
+        task: t.task.map(|task| wire_telling::TaskRef {
+            record: task.record,
+            issue: task.issue,
+        }),
+        cause: t.cause.map(|c| wire_telling::Cause {
+            kind: c.kind,
+            label: c.label,
+            key: c.key,
+        }),
+        mark: wire_telling::Mark {
+            important: t.reaches && matches!(t.kind, Kind::Mention),
+            why: wire_telling::Why::of(why_code),
+            revision: 0,
+        },
+        reaches: t.reaches,
+        through_quiet: false,
+        outside: t.outside,
+        actions: t
+            .actions
+            .into_iter()
+            .map(|o| wire_telling::Offered {
+                id: o.id,
+                label: o.label,
+                main: o.main,
+                target: wire_telling::OfferedTarget {
+                    app: o.target.app,
+                    record: o.target.record,
+                    resource: o.target.resource,
+                    action: o.target.action,
+                },
+                arguments: o.arguments,
+            })
+            .collect(),
+        offered_by: t.offered_by.map(|f| wire_telling::Teller {
+            agent: f.agent,
+            name: f.name,
+        }),
+        insists: t.insists.map(|i| wire_telling::Insists {
+            every_secs: i.every_secs,
+            times: i.times,
+            raised: i.raised,
+            next_at_ms: i.next_at_ms,
+        }),
+        acknowledged: t.acknowledged.map(|a| wire_telling::Acknowledged {
+            at_ms: a.at_ms,
+            device: a.device,
+            by: a.by,
+        }),
+        resolved: None,
+        withdrawn_at_ms: t.withdrawn_at_ms,
+        pushed: t
+            .pushed
+            .into_iter()
+            .map(|p| wire_telling::Pushed {
+                at_ms: p.at_ms,
+                by: p.by,
+                took: p.took,
+            })
+            .collect(),
+        push_held: false,
+    }
+}
+
+pub(super) fn told_list_to_wire(list: ToldList) -> wire_telling::ToldList {
+    wire_telling::ToldList {
+        told: list.told.into_iter().map(told_to_wire).collect(),
+        newest: list.newest,
+    }
+}
+
+fn stretch_to_wire(stretch: Stretch) -> wire_telling::Stretch {
+    wire_telling::Stretch {
+        left_at_ms: stretch.left_at_ms,
+        back_at_ms: stretch.back_at_ms,
+        came_in: stretch.came_in.into_iter().map(told_to_wire).collect(),
+        did_alone: stretch.did_alone.into_iter().map(told_to_wire).collect(),
+        waits: stretch.waits.into_iter().map(told_to_wire).collect(),
     }
 }
 

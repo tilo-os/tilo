@@ -44,13 +44,15 @@ use tilo_server_protocol::WorkspaceId;
 
 use crate::person_settings::{ProviderKeys, key_kept, provider_config};
 
+pub mod destinations;
+pub use destinations::{AllowedDestination, DestinationPolicy};
 mod kept;
 #[cfg(feature = "agents")]
 mod live;
 #[cfg(any(test, feature = "test-support"))]
 pub mod scripted;
 mod spend;
-pub use spend::Spender;
+pub use spend::{SpendError, Spender};
 #[cfg(test)]
 mod tests;
 #[cfg(all(test, feature = "agents"))]
@@ -59,6 +61,8 @@ mod wire_tests;
 /// How often a call a thread waits for looks whether it was stopped: at once
 /// to a person, and seldom enough to cost nothing.
 const STOP_LOOK: Duration = Duration::from_millis(25);
+const GEMINI_DECISION_MODEL: &str = "gemini-decision-1";
+const GEMINI_DECISIONS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/decisions";
 
 /// Where a call's stream goes as it arrives: text and reasoning to show, and
 /// a tool call's arguments as they grow. Presentation only: the answer the
@@ -129,6 +133,10 @@ pub enum ModelRefusal {
     WorkspaceRefuses {
         /// The provider, as the person named it.
         provider: String,
+        /// Sanitized destination that was blocked by workspace policy.
+        destination: String,
+        /// Allowed alternative providers currently configured and reachable.
+        allowed_alternatives: Vec<String>,
     },
     /// The agent the call is for, or the piece of its work the call belongs
     /// to, has used what its person lets it spend in a day.
@@ -140,6 +148,8 @@ pub enum ModelRefusal {
         /// What it has spent today.
         spent_micros: u64,
     },
+    /// The spending file could not be read, so capped calls fail closed.
+    SpendUnreadable,
     /// The person's settings or their vault could not be read.
     SettingsUnreadable,
     /// The provider was asked and gave no answer: its own failure, the
@@ -171,6 +181,7 @@ impl ModelRefusal {
             Self::CannotTake { .. } => "cannot-take",
             Self::WorkspaceRefuses { .. } => "workspace-refuses",
             Self::DayLimitReached { .. } => "day-limit",
+            Self::SpendUnreadable => "spend-unreadable",
             Self::SettingsUnreadable => "settings-unreadable",
             Self::Provider(_) | Self::KeyRefused { .. } => "provider",
         }
@@ -232,9 +243,27 @@ impl ModelRefusal {
                 args.set("model", model.as_str());
                 "model-cannot-take-picture"
             }
-            Self::WorkspaceRefuses { provider } => {
+            Self::WorkspaceRefuses {
+                provider,
+                destination,
+                allowed_alternatives,
+            } => {
                 args.set("provider", provider.as_str());
-                "model-workspace-refuses"
+                let mut parts = vec![tilo_workspace_service::i18n::message(
+                    language,
+                    "model-workspace-refuses",
+                    &args,
+                )];
+                if !destination.is_empty() {
+                    parts.push(format!("Blocked destination: {destination}."));
+                }
+                if !allowed_alternatives.is_empty() {
+                    parts.push(format!(
+                        "Allowed alternatives: {}.",
+                        allowed_alternatives.join(", ")
+                    ));
+                }
+                return parts.join(" ");
             }
             Self::DayLimitReached {
                 agent,
@@ -244,6 +273,9 @@ impl ModelRefusal {
                 args.set("agent", agent.as_str());
                 args.set("limit", money(*limit_micros));
                 "model-day-limit"
+            }
+            Self::SpendUnreadable => {
+                return "Your spending history could not be read, so capped model calls are paused rather than resetting today's limit.".to_owned();
             }
             Self::SettingsUnreadable => "model-settings-unreadable",
             Self::KeyRefused { provider, error } => {
@@ -281,7 +313,9 @@ impl ModelRefusal {
             Self::AddressRefused { .. }
             | Self::WorkspaceRefuses { .. }
             | Self::DayLimitReached { .. } => ErrorKind::PermissionDenied,
-            Self::DeviceOffline { .. } | Self::SettingsUnreadable => ErrorKind::Unavailable,
+            Self::DeviceOffline { .. } | Self::SpendUnreadable | Self::SettingsUnreadable => {
+                ErrorKind::Unavailable
+            }
             Self::CannotTake { .. } => ErrorKind::InvalidRequest,
             Self::Provider(error) if provider_failure(error.kind).is_none() => {
                 return error.clone();
@@ -356,6 +390,45 @@ pub struct Linked {
     pub model: ModelDescriptor,
 }
 
+impl From<spend::ReserveRefusal> for ModelRefusal {
+    fn from(refusal: spend::ReserveRefusal) -> Self {
+        match refusal {
+            spend::ReserveRefusal::DayLimitReached {
+                agent,
+                limit_micros,
+                spent_micros,
+            } => Self::DayLimitReached {
+                agent,
+                limit_micros,
+                spent_micros,
+            },
+            spend::ReserveRefusal::Unreadable => Self::SpendUnreadable,
+        }
+    }
+}
+
+/// Whether the cost of a model answer is known from provider pricing or unknown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnswerCost {
+    Known(u64),
+    Unknown,
+}
+
+impl AnswerCost {
+    #[must_use]
+    pub const fn micros(self) -> Option<u64> {
+        match self {
+            Self::Known(m) => Some(m),
+            Self::Unknown => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_unknown(self) -> bool {
+        matches!(self, Self::Unknown)
+    }
+}
+
 /// A person's answer, and what answered it.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -370,6 +443,8 @@ pub struct Answer {
     /// spends no agent's day ([`ModelAnswerer::spending_as`]). Of a call that
     /// spends more than one day, the first.
     pub spent_today_micros: Option<u64>,
+    /// Whether the answer's cost is known or came from unpriced model usage.
+    pub cost: AnswerCost,
 }
 
 impl Answer {
@@ -488,7 +563,9 @@ pub(super) struct Models {
     /// choice into the workspaces it keeps ([`Workspaces::on_a_computer`]).
     on_a_computer: AtomicBool,
     /// What each person's agents spent today.
-    spend: spend::Log,
+    spend: Arc<spend::Log>,
+    /// Per-workspace data-destination allowlists.
+    destinations: destinations::Store,
     /// The runtime a caller that cannot wait asynchronously is answered on
     /// ([`ModelAnswerer::answer_blocking`]).
     runtime: Option<tokio::runtime::Handle>,
@@ -526,7 +603,8 @@ impl Models {
             identity: std::sync::RwLock::new(None),
             private_addresses: AtomicBool::new(false),
             on_a_computer: AtomicBool::new(false),
-            spend: spend::Log::default(),
+            spend: Arc::default(),
+            destinations: destinations::Store::default(),
             runtime: tokio::runtime::Handle::try_current().ok(),
         }
     }
@@ -558,13 +636,137 @@ impl crate::PersonServices {
             models: Arc::clone(&self.inner.models),
             workspaces: self.downgrade(),
             root: self.workspace_root(&workspace.to_string()),
+            workspace_dir: self.dir().to_path_buf(),
             kept: Arc::default(),
             kind,
             named: None,
             workspace: Some(workspace),
             spenders: Vec::new(),
+            reserve_micros: None,
             quiet: None,
         }
+    }
+
+    /// The model `person` chose in their own settings store for `kind` of work.
+    #[must_use]
+    pub fn model_answerer_for(&self, person: [u8; 32], kind: Interaction) -> ModelAnswerer {
+        ModelAnswerer {
+            models: Arc::clone(&self.inner.models),
+            workspaces: self.downgrade(),
+            root: self.person_settings_root(&person),
+            workspace_dir: self.dir().to_path_buf(),
+            kept: Arc::default(),
+            kind,
+            named: None,
+            workspace: None,
+            spenders: Vec::new(),
+            reserve_micros: None,
+            quiet: None,
+        }
+    }
+
+    /// Persist a workspace's model data-destination policy.
+    pub fn set_workspace_destinations(
+        &self,
+        workspace: WorkspaceId,
+        policy: DestinationPolicy,
+    ) -> std::io::Result<()> {
+        self.inner
+            .models
+            .destinations
+            .set(self.dir(), workspace, policy)
+    }
+
+    /// Read a workspace's model data-destination policy (`DestinationPolicy::Any` when unset).
+    pub fn workspace_destinations(
+        &self,
+        workspace: &WorkspaceId,
+    ) -> std::io::Result<DestinationPolicy> {
+        self.inner.models.destinations.get(self.dir(), workspace)
+    }
+
+    fn select_tier_model_in(
+        &self,
+        root: &Path,
+        workspace: Option<WorkspaceId>,
+        larger: bool,
+    ) -> Option<String> {
+        if !root.is_dir() {
+            return None;
+        }
+        let config = provider_config(root);
+        let policy = workspace
+            .and_then(|ws| self.workspace_destinations(&ws).ok())
+            .unwrap_or_default();
+        if larger {
+            select_larger_profile_model_with_policy(&config, &policy)
+        } else {
+            select_lowest_high_tier_model_with_policy(&config, &policy)
+        }
+    }
+
+    /// Pick the cheapest high-tier analytical model configured for `person` (or `workspace` if configured there).
+    #[must_use]
+    pub fn lowest_high_tier_model_for(
+        &self,
+        person: [u8; 32],
+        workspace: Option<WorkspaceId>,
+    ) -> Option<String> {
+        workspace
+            .and_then(|ws| {
+                self.select_tier_model_in(&self.workspace_root(&ws.to_string()), Some(ws), false)
+            })
+            .or_else(|| {
+                self.select_tier_model_in(&self.person_settings_root(&person), workspace, false)
+            })
+    }
+
+    /// Pick the strongest analytical model configured for `person` (or `workspace` if configured there).
+    #[must_use]
+    pub fn larger_profile_model_for(
+        &self,
+        person: [u8; 32],
+        workspace: Option<WorkspaceId>,
+    ) -> Option<String> {
+        workspace
+            .and_then(|ws| {
+                self.select_tier_model_in(&self.workspace_root(&ws.to_string()), Some(ws), true)
+            })
+            .or_else(|| {
+                self.select_tier_model_in(&self.person_settings_root(&person), workspace, true)
+            })
+    }
+
+    /// Check whether `named` (`provider/model`) matches an enabled model configured for `person`.
+    pub fn person_links_model(&self, person: &[u8; 32], named: &str) -> Result<(), String> {
+        let root = self.person_settings_root(person);
+        let linked: Vec<String> = if root.is_dir() {
+            let config = provider_config(&root);
+            if named_selection(&config, named).is_some() {
+                return Ok(());
+            }
+            config
+                .profiles
+                .iter()
+                .filter(|p| p.enabled)
+                .map(|p| {
+                    let offered: Vec<&str> = p.models.iter().map(|m| m.id.as_str()).collect();
+                    format!("{} ({})", p.display_label(), offered.join(", "))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Err(if linked.is_empty() {
+            format!(
+                "{named:?} names no model: the person linked no provider on this server. Leave the model out."
+            )
+        } else {
+            format!(
+                "{named:?} names no model the person linked on this server. Name one as provider/model from: {}.",
+                linked.join("; ")
+            )
+        })
     }
 
     /// Let this host's people name providers at addresses off the public
@@ -636,6 +838,8 @@ pub struct ModelAnswerer {
     workspaces: crate::WeakPersonServices,
     /// The workspace's store on this host.
     root: PathBuf,
+    /// The host's workspace data root (where destination policies live).
+    workspace_dir: PathBuf,
     /// The key this work last took from the workspace's vault (`model_answers/kept.rs`).
     kept: Arc<kept::Key>,
     kind: Interaction,
@@ -647,6 +851,8 @@ pub struct ModelAnswerer {
     /// Whose days the calls spend: an agent's, and that of any piece of its
     /// work that keeps a day of its own.
     spenders: Vec<Spender>,
+    /// Explicit per-call spend reservation estimate, in micros.
+    reserve_micros: Option<u64>,
     /// How long a provider may show nothing on this model's calls, and
     /// whether one of them timed out already ([`Self::letting_go`]).
     quiet: Option<(Quiet, Arc<AtomicBool>)>,
@@ -711,6 +917,13 @@ impl ModelAnswerer {
         self
     }
 
+    /// Explicitly reserve `micros` against daily budgets while this call is in flight.
+    #[must_use]
+    pub const fn reserving(mut self, micros: u64) -> Self {
+        self.reserve_micros = Some(micros);
+        self
+    }
+
     /// The same model, its calls letting go of a provider that shows
     /// nothing for as long as `quiet` says. Such a call ends as timed out,
     /// for its caller to ask anew, and from then on this model's calls wait
@@ -727,6 +940,22 @@ impl ModelAnswerer {
     #[must_use]
     pub fn spent_by(&self, spender: &Spender) -> u64 {
         self.models.spend.spent(&self.root, spender)
+    }
+
+    /// What `spender` has spent today, returning an error if the spend log is unreadable.
+    pub fn try_spent_by(&self, spender: &Spender) -> Result<u64, SpendError> {
+        self.models.spend.try_spent(&self.root, spender)
+    }
+
+    /// What `spender` currently has reserved by in-flight model calls today.
+    #[must_use]
+    pub fn reserved_by(&self, spender: &Spender) -> u64 {
+        self.models.spend.reserved(&self.root, spender)
+    }
+
+    /// How many unpriced/unknown-cost calls `spender` made today.
+    pub fn unknown_calls_by(&self, spender: &Spender) -> Result<u64, SpendError> {
+        self.models.spend.unknown_calls(&self.root, spender)
     }
 
     /// What would answer now, or why nothing can. It reads the workspace's
@@ -757,36 +986,65 @@ impl ModelAnswerer {
             })??;
         let mut resolved = resolved;
         resolved.takes(request)?;
-        may_send(self.workspace.as_ref(), &resolved.profile)?;
+        let estimate = self.reserve_micros.map_or_else(
+            || spend::ReserveEstimate::Estimated(estimate_call_cost_micros(&resolved.model.id, request)),
+            spend::ReserveEstimate::Explicit,
+        );
+        let reservation = self
+            .models
+            .spend
+            .reserve(self.root.clone(), self.spenders.clone(), estimate)
+            .map_err(ModelRefusal::from)?;
         let workspaces = self
             .workspaces
             .upgrade()
             .ok_or(ModelRefusal::SettingsUnreadable)?;
-        let workspace = self
-            .workspace
-            .as_ref()
-            .map(ToString::to_string)
-            .ok_or(ModelRefusal::SettingsUnreadable)?;
         // A model one of the person's devices runs is asked of that device, over its own
         // connection: the host holds no address of it, and never calls one.
         if resolved.profile.device.is_some() {
+            let workspace = self
+                .workspace
+                .as_ref()
+                .map(ToString::to_string)
+                .ok_or(ModelRefusal::SettingsUnreadable)?;
             return self
-                .answer_on_serving_device(&resolved, &workspace, request, deadline, events)
+                .answer_on_serving_device(
+                    &resolved,
+                    &workspace,
+                    request,
+                    deadline,
+                    events,
+                    reservation,
+                )
                 .await;
         }
-        // The work's own model calls are this host's, for the work's agent.
-        let keys = ProviderKeys::of(workspaces.vault_at(&workspace), "");
         let signed_in = resolved.profile.sign_in.is_some();
-        if signed_in {
-            resolved.key = Some(
-                self.models
-                    .fresh_access((keys, &self.root), &resolved.profile, false)
-                    .await?,
-            );
+        if let Some(workspace) = self.workspace.as_ref().map(ToString::to_string) {
+            // The work's own model calls are this host's, for the work's agent.
+            let keys = ProviderKeys::of(workspaces.vault_at(&workspace), "");
+            if signed_in {
+                resolved.key = Some(
+                    self.models
+                        .fresh_access((keys, &self.root), &resolved.profile, false)
+                        .await?,
+                );
+            } else {
+                resolved.key = self.kept.of(keys, &resolved.profile).await?;
+                // Only a server on the operator's own network may take no key.
+                if resolved.key.is_none() && self.provider().reaches(&resolved.profile.endpoint) {
+                    return Err(ModelRefusal::NoKey {
+                        provider: resolved.profile.display_label().to_owned(),
+                    });
+                }
+            }
         } else {
-            resolved.key = self.kept.of(keys, &resolved.profile).await?;
-            // Only a server on the operator's own network may take no key.
-            if resolved.key.is_none() && self.provider().reaches(&resolved.profile.endpoint) {
+            if signed_in {
+                return Err(ModelRefusal::NoKey {
+                    provider: resolved.profile.display_label().to_owned(),
+                });
+            }
+            resolved.key = None;
+            if self.provider().reaches(&resolved.profile.endpoint) {
                 return Err(ModelRefusal::NoKey {
                     provider: resolved.profile.display_label().to_owned(),
                 });
@@ -799,9 +1057,11 @@ impl ModelAnswerer {
         // An access token the backend turned away is refreshed once and
         // asked with again: it may have been revoked before it ran out.
         if signed_in
+            && let Some(workspace) = self.workspace.as_ref().map(ToString::to_string)
             && let Err(error) = &answered
             && error.kind == ErrorKind::Authentication
         {
+            let keys = ProviderKeys::of(workspaces.vault_at(&workspace), "");
             resolved.key = Some(
                 self.models
                     .fresh_access((keys, &self.root), &resolved.profile, true)
@@ -811,22 +1071,199 @@ impl ModelAnswerer {
                 .ask_provider(&*provider, &resolved, request, deadline, events)
                 .await;
         }
-        let response = answered
-            .map_err(|error| ModelRefusal::of_provider(resolved.profile.display_label(), error))?;
-        // Counted on every day the call spends; the answer says the first.
-        let mut spent_today_micros = None;
-        for spender in &self.spenders {
-            let total = self
-                .models
-                .spend
-                .charge(&self.root, spender, response.cost_micros);
-            spent_today_micros.get_or_insert(total);
+        let response = match answered {
+            Ok(response) => response,
+            Err(error) => {
+                reservation.release();
+                if error.kind == ErrorKind::TimedOut {
+                    tracing::warn!(
+                        model = %resolved.model.id,
+                        "a model call timed out with uncertain provider cost; reservation released"
+                    );
+                }
+                return Err(ModelRefusal::of_provider(
+                    resolved.profile.display_label(),
+                    error,
+                ));
+            }
+        };
+        let cost = answer_cost(&resolved.model.id, &response);
+        if cost.is_unknown() {
+            tracing::warn!(
+                model = %resolved.model.id,
+                input_tokens = response.usage.input_tokens,
+                output_tokens = response.usage.output_tokens,
+                "model pricing is unknown; call cost is not zero"
+            );
         }
+        let spent_today_micros = reservation.reconcile(response.cost_micros, cost.is_unknown());
         Ok(Answer {
             response,
             linked: resolved.linked(),
             spent_today_micros,
+            cost,
         })
+    }
+
+    /// Ask Gemini Decision 1 a single yes/no question, returning `Ok(None)` when unavailable.
+    pub async fn decide_yes_no_with_gemini(
+        &self,
+        input: &str,
+        instructions: &str,
+        deadline: Instant,
+    ) -> Result<Option<GeminiDecision>, ModelRefusal> {
+        let Some(mut all) = self
+            .decide_questions_with_gemini(input, &[("decide", instructions)], deadline)
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(all.answers.remove("decide"))
+    }
+
+    /// Ask Gemini Decision 1 a batch of yes/no questions, returning `Ok(None)` when unavailable.
+    pub async fn decide_questions_with_gemini(
+        &self,
+        input: &str,
+        questions: &[(&str, &str)],
+        deadline: Instant,
+    ) -> Result<Option<GeminiDecisions>, ModelRefusal> {
+        if questions.is_empty() {
+            return Ok(None);
+        }
+        self.within_day()?;
+        let reading = self.clone();
+        let Some((profile, key)) = self.resolve_gemini_decision_async(reading).await? else {
+            return Ok(None);
+        };
+        let q_bytes: usize = questions
+            .iter()
+            .map(|(k, v)| k.len().saturating_add(v.len()))
+            .sum();
+        let est_tokens = u64::try_from(input.len().saturating_add(q_bytes))
+            .unwrap_or(u64::MAX)
+            .div_ceil(4)
+            .max(1);
+        let reservation = self
+            .models
+            .spend
+            .reserve(
+                self.root.clone(),
+                self.spenders.clone(),
+                spend::ReserveEstimate::Estimated(Some(est_tokens.div_ceil(10).max(1))),
+            )
+            .map_err(ModelRefusal::from)?;
+        let remaining = deadline.saturating_duration_since(tilo_clock::now());
+        let reach = crate::connections::wire::Reach::of(self.models.private_addresses());
+        let q_map: serde_json::Map<String, serde_json::Value> = questions
+            .iter()
+            .map(|(id, instr)| {
+                (
+                    (*id).to_owned(),
+                    serde_json::json!({ "type": "noul", "instructions": instr }),
+                )
+            })
+            .collect();
+        let body = serde_json::to_vec(&serde_json::json!({
+            "model": GEMINI_DECISION_MODEL,
+            "input": input,
+            "questions": q_map
+        }));
+        let (Ok(body), Ok(wire), Ok(url), Ok(api_key)) = (
+            body,
+            crate::connections::wire::Wire::new(&reach),
+            tilo_net::Url::parse(GEMINI_DECISIONS_URL),
+            tilo_net::HeaderValue::from_str(key.as_str()),
+        ) else {
+            reservation.release();
+            return Ok(None);
+        };
+        if remaining.is_zero() {
+            reservation.release();
+            return Ok(None);
+        }
+        let ask = crate::connections::wire::Ask {
+            url,
+            post: Some(body),
+            wait: remaining,
+            most: 64 * 1024,
+            whole: None,
+            headers: vec![
+                (
+                    "content-type",
+                    tilo_net::HeaderValue::from_static("application/json"),
+                ),
+                ("x-goog-api-key", api_key),
+            ],
+        };
+        let Ok(sent) = wire.send(ask).await else {
+            reservation.release();
+            tracing::debug!(
+                provider = profile.display_label(),
+                "gemini-decision-1 unavailable; falling back"
+            );
+            return Ok(None);
+        };
+        if !(200..300).contains(&sent.status) {
+            reservation.release();
+            return Ok(None);
+        }
+        let Some(parsed) = parse_gemini_decisions_answer(&sent.body) else {
+            reservation.release();
+            tracing::warn!(
+                provider = profile.display_label(),
+                "gemini-decision-1 returned unreadable payload"
+            );
+            return Ok(None);
+        };
+        let _ = reservation.reconcile(parsed.input_tokens.max(est_tokens).div_ceil(10), false);
+        Ok(Some(parsed))
+    }
+
+    async fn resolve_gemini_decision_async(
+        &self,
+        reading: Self,
+    ) -> Result<Option<(ProviderProfile, zeroize::Zeroizing<String>)>, ModelRefusal> {
+        let profile = tokio::task::spawn_blocking(move || reading.resolve_gemini_profile())
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "could not inspect person model settings for gemini-decision-1");
+                ModelRefusal::SettingsUnreadable
+            })??;
+        let Some(profile) = profile else {
+            return Ok(None);
+        };
+        let key = if let Some(workspace) = self.workspace.as_ref().map(ToString::to_string) {
+            let workspaces = self
+                .workspaces
+                .upgrade()
+                .ok_or(ModelRefusal::SettingsUnreadable)?;
+            let keys = ProviderKeys::of(workspaces.vault_at(&workspace), "");
+            self.kept.of(keys, &profile).await?
+        } else {
+            None
+        };
+        Ok(key.map(|k| (profile, k)))
+    }
+
+    fn resolve_gemini_profile(&self) -> Result<Option<ProviderProfile>, ModelRefusal> {
+        if !self.root.is_dir() {
+            return Ok(None);
+        }
+        let config = provider_config(&self.root);
+        let Some(profile) = select_gemini_decision_profile(&config) else {
+            return Ok(None);
+        };
+        let workspace = self.workspace.as_ref().map(|id| WorkspaceCheck {
+            id,
+            dir: &self.workspace_dir,
+            store: &self.models.destinations,
+        });
+        let (private, provider) = (self.models.private_addresses(), self.provider());
+        may_send(workspace, &config, profile, |c| {
+            private || provider.reaches(&c.endpoint)
+        })?;
+        Ok(Some(profile.clone()))
     }
 
     /// One turn of `resolved`'s model, asked of the device that serves it
@@ -843,6 +1280,7 @@ impl ModelAnswerer {
         request: &ModelRequest,
         deadline: Instant,
         events: Events<'_>,
+        reservation: spend::Reservation,
     ) -> Result<Answer, ModelRefusal> {
         let named = resolved
             .profile
@@ -936,19 +1374,14 @@ impl ModelAnswerer {
                             ModelRefusal::Provider(ModelError::new(ErrorKind::InvalidResponse))
                         })?;
                     cancels.armed = false;
-                    // Counted on every day the call spends, as any model's answer is.
-                    let mut spent_today_micros = None;
-                    for spender in &self.spenders {
-                        let total =
-                            self.models
-                                .spend
-                                .charge(&self.root, spender, response.cost_micros);
-                        spent_today_micros.get_or_insert(total);
-                    }
+                    let cost = answer_cost(&resolved.model.id, &response);
+                    let spent_today_micros =
+                        reservation.reconcile(response.cost_micros, cost.is_unknown());
                     return Ok(Answer {
                         response,
                         linked: resolved.linked(),
                         spent_today_micros,
+                        cost,
                     });
                 }
                 ReceiptStatus::Failed { error: failure } => {
@@ -1063,20 +1496,10 @@ impl ModelAnswerer {
     /// its day: the first of the days the call spends whose limit is
     /// reached.
     fn within_day(&self) -> Result<(), ModelRefusal> {
-        for spender in &self.spenders {
-            let Some(limit_micros) = spender.limit_micros else {
-                continue;
-            };
-            let spent_micros = self.models.spend.spent(&self.root, spender);
-            if spent_micros >= limit_micros {
-                return Err(ModelRefusal::DayLimitReached {
-                    agent: spender.name.clone(),
-                    limit_micros,
-                    spent_micros,
-                });
-            }
-        }
-        Ok(())
+        self.models
+            .spend
+            .check_available(&self.root, &self.spenders)
+            .map_err(ModelRefusal::from)
     }
 
     /// [`Self::answer`] for a caller on a thread of its own, which waits
@@ -1133,9 +1556,15 @@ impl ModelAnswerer {
     }
 
     fn resolve(&self) -> Result<Resolved, ModelRefusal> {
+        let workspace = self.workspace.as_ref().map(|id| WorkspaceCheck {
+            id,
+            dir: &self.workspace_dir,
+            store: &self.models.destinations,
+        });
         resolve(
             &self.root,
             (self.kind, self.named.as_deref()),
+            workspace,
             self.models.private_addresses.load(Ordering::Acquire),
             &*self.provider(),
         )
@@ -1194,20 +1623,403 @@ async fn until(stopped: &(dyn Fn() -> bool + Sync)) {
     }
 }
 
-/// Whether `workspace` lets what a call carries go to `provider`: the one
-/// place a workspace's rule on where its content may be sent refuses a call
-/// ([`ModelRefusal::WorkspaceRefuses`]). No workspace keeps such a rule yet,
-/// so everything may go.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "the one place a workspace's rule will refuse; no workspace keeps one yet"
-)]
+struct WorkspaceCheck<'a> {
+    id: &'a WorkspaceId,
+    dir: &'a Path,
+    store: &'a destinations::Store,
+}
+
 fn may_send(
-    workspace: Option<&WorkspaceId>,
-    provider: &ProviderProfile,
+    workspace: Option<WorkspaceCheck<'_>>,
+    config: &agent_provider_config::ProviderConfig,
+    profile: &ProviderProfile,
+    reachable: impl Fn(&ProviderProfile) -> bool,
 ) -> Result<(), ModelRefusal> {
-    let _ = (workspace, provider);
-    Ok(())
+    let Some(ws) = workspace else {
+        return Ok(());
+    };
+    let policy = match ws.store.get(ws.dir, ws.id) {
+        Ok(p) => p,
+        Err(error) => {
+            tracing::warn!(
+                workspace = %ws.id,
+                %error,
+                "workspace data-destination policy could not be read; refusing model call"
+            );
+            return Err(ModelRefusal::WorkspaceRefuses {
+                provider: profile.display_label().to_owned(),
+                destination: destinations::sanitize_destination(&profile.endpoint),
+                allowed_alternatives: Vec::new(),
+            });
+        }
+    };
+    if policy.permits(profile) {
+        return Ok(());
+    }
+    Err(ModelRefusal::WorkspaceRefuses {
+        provider: profile.display_label().to_owned(),
+        destination: destinations::sanitize_destination(&profile.endpoint),
+        allowed_alternatives: policy.allowed_alternatives(config, reachable),
+    })
+}
+
+fn answer_cost(model_id: &str, response: &ModelResponse) -> AnswerCost {
+    if response.cost_micros > 0 {
+        return AnswerCost::Known(response.cost_micros);
+    }
+    #[cfg(feature = "agents")]
+    {
+        if tilo_model_gateway::pricing::price_of(model_id).is_some() {
+            AnswerCost::Known(0)
+        } else {
+            AnswerCost::Unknown
+        }
+    }
+    #[cfg(not(feature = "agents"))]
+    {
+        let _ = model_id;
+        if response.usage.total_tokens > 0
+            || response.usage.input_tokens > 0
+            || response.usage.output_tokens > 0
+        {
+            AnswerCost::Unknown
+        } else {
+            AnswerCost::Known(0)
+        }
+    }
+}
+
+#[cfg(feature = "agents")]
+fn estimate_call_cost_micros(model_id: &str, request: &ModelRequest) -> Option<u64> {
+    let (mut bytes, mut image_tokens) = (0_u64, 0_u64);
+    let add = |b: &mut u64, n: usize| *b = b.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+    for m in &request.messages {
+        for p in &m.content {
+            match p {
+                Content::Text { text } | Content::Reasoning { text, .. } => {
+                    add(&mut bytes, text.len());
+                }
+                Content::ToolCall(c) => {
+                    add(&mut bytes, c.name.len());
+                    add(&mut bytes, c.input.to_string().len());
+                }
+                Content::ToolResult(r) => add(&mut bytes, r.content.len()),
+                Content::Image { .. } => image_tokens = image_tokens.saturating_add(1_000),
+            }
+        }
+    }
+    for t in &request.tools {
+        add(&mut bytes, t.name.len());
+        add(&mut bytes, t.description.len());
+        add(&mut bytes, t.input_schema.to_string().len());
+    }
+    tilo_model_gateway::pricing::estimated_max_cost_micros(
+        model_id,
+        bytes.div_ceil(4).saturating_add(image_tokens),
+        u64::from(request.max_output_tokens),
+    )
+}
+
+#[cfg(not(feature = "agents"))]
+fn estimate_call_cost_micros(_: &str, _: &ModelRequest) -> Option<u64> {
+    None
+}
+
+/// One yes/no decision from Gemini Decision 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GeminiDecision {
+    pub yes: bool,
+    pub probability: f64,
+    pub confidence: f64,
+    pub input_tokens: u64,
+}
+
+/// Batch of yes/no decisions from Gemini Decision 1.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeminiDecisions {
+    pub answers: std::collections::BTreeMap<String, GeminiDecision>,
+    pub input_tokens: u64,
+}
+
+fn is_google_gemini_profile(p: &ProviderProfile) -> bool {
+    p.enabled
+        && p.sign_in.is_none()
+        && p.endpoint
+            .to_ascii_lowercase()
+            .contains("generativelanguage.googleapis.com")
+}
+
+fn select_gemini_decision_profile(
+    config: &agent_provider_config::ProviderConfig,
+) -> Option<&ProviderProfile> {
+    if let Some((pinned, _)) = config.interaction_selection(Interaction::Classifier) {
+        return is_google_gemini_profile(pinned).then_some(pinned);
+    }
+    config
+        .active_profile()
+        .filter(|p| is_google_gemini_profile(p))
+        .or_else(|| config.profiles.iter().find(|p| is_google_gemini_profile(p)))
+}
+
+pub(crate) fn parse_gemini_decisions_answer(body: &[u8]) -> Option<GeminiDecisions> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let map = value.get("answers")?.as_object()?;
+    let input_tokens = value
+        .pointer("/usage/total_input_tokens")
+        .or_else(|| value.pointer("/usage/totalInputTokens"))
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let mut answers = std::collections::BTreeMap::new();
+    for (key, answer) in map {
+        let Some(probability) = answer.get("noul").and_then(serde_json::Value::as_f64) else {
+            continue;
+        };
+        if !probability.is_finite() || !(0.0..=1.0).contains(&probability) {
+            continue;
+        }
+        let confidence = answer
+            .get("confidence")
+            .and_then(serde_json::Value::as_f64)
+            .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+            .unwrap_or(1.0);
+        answers.insert(
+            key.clone(),
+            GeminiDecision {
+                yes: probability >= 0.5,
+                probability,
+                confidence,
+                input_tokens,
+            },
+        );
+    }
+    (!answers.is_empty()).then_some(GeminiDecisions {
+        answers,
+        input_tokens,
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn parse_gemini_decision_answer(body: &[u8]) -> Option<GeminiDecision> {
+    parse_gemini_decisions_answer(body)?.answers.remove("decide")
+}
+
+fn is_non_analytical_model(id: &str) -> bool {
+    const EXCL: &[&str] = &[
+        "embedding",
+        "embed-",
+        "tts",
+        "whisper",
+        "transcribe",
+        "imagen",
+        "veo",
+        "dall-e",
+        "moderation",
+        "rerank",
+        "realtime",
+        "audio",
+        "computer-use",
+        "decision",
+        "aqa",
+        "bison",
+        "gecko",
+        "gemma-2b",
+        "gemma-3-1b",
+        "gemma-3-4b",
+        "-nano",
+        "flash-lite",
+        "8b",
+    ];
+    let lower = id.to_ascii_lowercase();
+    EXCL.iter().any(|n| lower.contains(n))
+}
+
+fn model_price_sum(model_id: &str) -> Option<u64> {
+    #[cfg(feature = "agents")]
+    {
+        tilo_model_gateway::pricing::price_of(model_id)
+            .map(|p| p.input.saturating_add(p.output))
+    }
+    #[cfg(not(feature = "agents"))]
+    {
+        let _ = model_id;
+        None
+    }
+}
+
+fn match_tier(lower: &str, tiers: &[&[&str]]) -> u8 {
+    for (idx, needles) in tiers.iter().enumerate() {
+        if needles.iter().any(|n| lower.contains(n)) {
+            return u8::try_from(idx).unwrap_or(u8::MAX);
+        }
+    }
+    u8::try_from(tiers.len()).unwrap_or(u8::MAX)
+}
+
+fn lowest_high_tier_rank(model: &ModelDescriptor) -> (u8, u64, String) {
+    let lower = model.id.to_ascii_lowercase();
+    let tier = match_tier(
+        &lower,
+        &[
+            &["gemini-4-hydrogen", "claude-sonnet-5", "gpt-5-mini"],
+            &[
+                "gemini-4-flash",
+                "gemini-3-flash",
+                "gemini-2.5-flash",
+                "claude-sonnet",
+                "gpt-4.1-mini",
+                "o4-mini",
+                "deepseek-reasoner",
+                "deepseek-chat",
+            ],
+            &[
+                "gemini-4-neon",
+                "gemini-4-pro",
+                "gemini-3-pro",
+                "gemini-2.5-pro",
+                "gpt-5",
+                "gpt-4.1",
+                "gpt-4o",
+                "o3",
+                "mistral-large",
+                "grok",
+            ],
+            &[
+                "claude-opus",
+                "claude-mythos",
+                "claude-fable",
+                "gemini-4-ultra",
+            ],
+            &["haiku", "4o-mini", "flash"],
+        ],
+    );
+    (
+        tier,
+        model_price_sum(&model.id).unwrap_or(if cfg!(feature = "agents") {
+            u64::MAX / 2
+        } else {
+            0
+        }),
+        lower,
+    )
+}
+
+fn larger_profile_rank(model: &ModelDescriptor) -> (u8, u64, String) {
+    let lower = model.id.to_ascii_lowercase();
+    let tier = if lower.contains("gemini-4-neon")
+        || lower.contains("claude-opus-5")
+        || (lower.contains("gpt-5") && !lower.contains("mini") && !lower.contains("nano"))
+    {
+        0
+    } else if [
+        "gemini-4-ultra",
+        "gemini-4-pro",
+        "claude-mythos",
+        "claude-fable",
+        "claude-opus",
+        "o3",
+    ]
+    .iter()
+    .any(|n| lower.contains(n))
+    {
+        1
+    } else if [
+        "gemini-3-pro",
+        "gemini-2.5-pro",
+        "claude-sonnet-5",
+        "claude-sonnet",
+        "deepseek-reasoner",
+        "mistral-large",
+        "grok",
+    ]
+    .iter()
+    .any(|n| lower.contains(n))
+        || ((lower.contains("gpt-4.1") || lower.contains("gpt-4o")) && !lower.contains("mini"))
+    {
+        2
+    } else if [
+        "gemini-4-hydrogen",
+        "gemini-4-flash",
+        "gpt-5-mini",
+        "o4-mini",
+    ]
+    .iter()
+    .any(|n| lower.contains(n))
+    {
+        3
+    } else {
+        4
+    };
+    let inv_price = model_price_sum(&model.id).map_or(
+        if cfg!(feature = "agents") {
+            u64::MAX / 2
+        } else {
+            0
+        },
+        |s| u64::MAX.saturating_sub(s),
+    );
+    (tier, inv_price, lower)
+}
+
+fn select_ranked_model(
+    config: &agent_provider_config::ProviderConfig,
+    policy: &DestinationPolicy,
+    rank: fn(&ModelDescriptor) -> (u8, u64, String),
+) -> Option<String> {
+    let mut profiles: Vec<&ProviderProfile> = config
+        .profiles
+        .iter()
+        .filter(|p| p.enabled && p.sign_in.is_none() && policy.permits(p) && !p.models.is_empty())
+        .collect();
+    if let Some(pref) = config
+        .interaction_models
+        .get(Interaction::Task.id())
+        .map(|s| s.profile.as_str())
+        .or(config.default_profile.as_deref())
+    {
+        profiles.sort_by_key(|p| usize::from(p.id != pref));
+    }
+    profiles.into_iter().find_map(|p| {
+        p.models
+            .iter()
+            .filter(|m| !is_non_analytical_model(&m.id))
+            .min_by(|a, b| rank(a).cmp(&rank(b)))
+            .map(|m| format!("{}/{}", p.id, m.id))
+    })
+}
+
+fn select_lowest_high_tier_model_with_policy(
+    config: &agent_provider_config::ProviderConfig,
+    policy: &DestinationPolicy,
+) -> Option<String> {
+    if let Some((p, m)) = config.interaction_selection(Interaction::OneShot)
+        && p.enabled
+        && p.sign_in.is_none()
+        && policy.permits(p)
+    {
+        return Some(format!("{}/{}", p.id, m.id));
+    }
+    select_ranked_model(config, policy, lowest_high_tier_rank)
+}
+
+fn select_larger_profile_model_with_policy(
+    config: &agent_provider_config::ProviderConfig,
+    policy: &DestinationPolicy,
+) -> Option<String> {
+    select_ranked_model(config, policy, larger_profile_rank)
+}
+
+#[must_use]
+pub fn select_lowest_high_tier_model(
+    config: &agent_provider_config::ProviderConfig,
+) -> Option<String> {
+    select_lowest_high_tier_model_with_policy(config, &DestinationPolicy::Any)
+}
+
+#[must_use]
+pub fn select_larger_profile_model(
+    config: &agent_provider_config::ProviderConfig,
+) -> Option<String> {
+    select_larger_profile_model_with_policy(config, &DestinationPolicy::Any)
 }
 
 /// A person's choice for one kind of work, read from their store: the
@@ -1322,6 +2134,7 @@ const fn beside_in_main_thread(kind: Interaction) -> Option<Interaction> {
 fn resolve(
     root: &Path,
     (kind, named): (Interaction, Option<&str>),
+    workspace: Option<WorkspaceCheck<'_>>,
     private_addresses: bool,
     provider: &dyn ModelProvider,
 ) -> Result<Resolved, ModelRefusal> {
@@ -1361,6 +2174,9 @@ fn resolve(
             .ok_or(ModelRefusal::NoModelLinked { kind })?,
     };
     let named = || profile.display_label().to_owned();
+    may_send(workspace, &config, profile, |c| {
+        private_addresses || c.device.is_some() || provider.reaches(&c.endpoint)
+    })?;
     // A provider a device of the person's serves is called by that device, at its own address and
     // on its own network: this host reaches neither, and judges neither.
     let device = profile.device.is_some();
@@ -1388,6 +2204,133 @@ fn resolve(
         model: model.clone(),
         key: None,
     })
+}
+
+#[cfg(test)]
+mod tier_selection_tests {
+    #![allow(clippy::unwrap_used, reason = "in a test these are assertions")]
+
+    use agent_provider_config::{AgentModel, ProviderConfig};
+
+    use super::*;
+
+    fn cfg(id: &str, endpoint: &str, models: &[&str]) -> ProviderConfig {
+        let mut c = ProviderConfig::default();
+        c.default_profile = Some(id.into());
+        c.profiles.push(ProviderProfile {
+            id: id.into(),
+            label: id.into(),
+            endpoint: endpoint.into(),
+            enabled: true,
+            models: models
+                .iter()
+                .map(|m| ModelDescriptor {
+                    id: (*m).into(),
+                    label: (*m).into(),
+                    ..ModelDescriptor::default()
+                })
+                .collect(),
+            default_model: models.first().map(|m| (*m).into()),
+            ..ProviderProfile::default()
+        });
+        c
+    }
+
+    #[test]
+    fn tier_and_gemini_decision_selection_and_parsing() {
+        let mut google = cfg(
+            "google",
+            "https://generativelanguage.googleapis.com",
+            &[
+                "models/gemini-decision-1",
+                "text-embedding-004",
+                "gemini-4-neon",
+                "gemini-4-hydrogen",
+                "gemini-4-flash",
+            ],
+        );
+        assert_eq!(
+            (
+                select_lowest_high_tier_model(&google).as_deref(),
+                select_larger_profile_model(&google).as_deref()
+            ),
+            (
+                Some("google/gemini-4-hydrogen"),
+                Some("google/gemini-4-neon")
+            )
+        );
+        assert_eq!(
+            select_gemini_decision_profile(&google).map(|p| p.id.as_str()),
+            Some("google")
+        );
+
+        google.interaction_models.insert(
+            Interaction::OneShot.id().into(),
+            AgentModel {
+                profile: "google".into(),
+                model: "gemini-4-flash".into(),
+            },
+        );
+        assert_eq!(
+            select_lowest_high_tier_model(&google).as_deref(),
+            Some("google/gemini-4-flash")
+        );
+
+        let anth = cfg(
+            "anthropic",
+            "https://api.anthropic.com",
+            &["claude-opus-5-5", "claude-sonnet-5", "claude-haiku-5"],
+        );
+        assert_eq!(
+            (
+                select_lowest_high_tier_model(&anth).as_deref(),
+                select_larger_profile_model(&anth).as_deref()
+            ),
+            (
+                Some("anthropic/claude-sonnet-5"),
+                Some("anthropic/claude-opus-5-5")
+            )
+        );
+        let oai = cfg(
+            "openai",
+            "https://api.openai.com",
+            &["gpt-5", "gpt-5-mini", "gpt-5-nano", "text-embedding-3-large"],
+        );
+        assert_eq!(
+            (
+                select_lowest_high_tier_model(&oai).as_deref(),
+                select_larger_profile_model(&oai).as_deref()
+            ),
+            (Some("openai/gpt-5-mini"), Some("openai/gpt-5"))
+        );
+
+        google.profiles.extend(anth.profiles);
+        google.interaction_models.insert(
+            Interaction::Classifier.id().into(),
+            AgentModel {
+                profile: "anthropic".into(),
+                model: "claude-haiku-5".into(),
+            },
+        );
+        assert!(select_gemini_decision_profile(&google).is_none());
+
+        let yes = parse_gemini_decision_answer(
+            br#"{"answers":{"decide":{"noul":0.91,"confidence":0.96}},"usage":{"total_input_tokens":142}}"#,
+        )
+        .unwrap();
+        let no = parse_gemini_decision_answer(
+            br#"{"answers":{"decide":{"noul":0.18}},"usage":{"totalInputTokens":88}}"#,
+        )
+        .unwrap();
+        assert!(yes.yes && yes.input_tokens == 142 && !no.yes && no.input_tokens == 88);
+        let multi = parse_gemini_decisions_answer(
+            br#"{"answers":{"needs_reply":{"noul":0.95,"confidence":0.95},"is_automated_noise":{"noul":0.02,"confidence":0.98}},"usage":{"total_input_tokens":210}}"#,
+        )
+        .unwrap();
+        assert_eq!((multi.answers.len(), multi.input_tokens), (2, 210));
+        assert!(multi.answers["needs_reply"].yes && !multi.answers["is_automated_noise"].yes);
+        assert!(parse_gemini_decision_answer(br#"{"answers":{}}"#).is_none());
+    }
 }
 
 #[cfg(test)]

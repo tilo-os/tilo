@@ -14,8 +14,8 @@
 //! the person alone. Everybody else is told what a caller asking for
 //! something that does not exist is told.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::Value;
 use tilo_actions::remote::{
@@ -29,15 +29,18 @@ use crate::person_settings::{answer, argument};
 pub mod addresses;
 mod asks;
 pub mod declared;
+pub mod importance;
+mod judge;
 /// One reading of the log, as every surface that shows it keeps it.
 pub mod reading;
 pub mod records;
 mod told;
 
 pub use declared::{ToldAction, offered_to_agent, target};
+pub use judge::Spenders;
 pub use records::*;
 
-pub use told::ToTell;
+pub use told::{ToTell, ToTellJudged};
 
 /// What this host holds for its people's tellings beside their stores.
 pub(super) struct Telling {
@@ -56,6 +59,12 @@ pub(super) struct Telling {
     /// Whose each address a push is sent to is, by its token: read from
     /// the stores the first time it is asked for.
     reached: Mutex<Option<HashMap<String, [u8; 32]>>>,
+    /// Per-person importance rules (`so.tilo.assistant` / `assistant.importance`).
+    rules: importance::ImportanceCache,
+    /// What knows whose day a judgement is counted on.
+    spenders: OnceLock<Arc<dyn Spenders>>,
+    /// Which day-time bucket each judged item was judged under, keyed by person -> told id.
+    judged_time: Mutex<BTreeMap<[u8; 32], BTreeMap<String, String>>>,
 }
 
 impl Default for Telling {
@@ -67,6 +76,9 @@ impl Default for Telling {
             looks: Mutex::default(),
             told_outside: std::sync::atomic::AtomicBool::new(false),
             reached: Mutex::default(),
+            rules: importance::new_importance_cache(),
+            spenders: OnceLock::new(),
+            judged_time: Mutex::default(),
         }
     }
 }

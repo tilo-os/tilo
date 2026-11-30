@@ -21,6 +21,8 @@ pub(crate) mod cloud_mounts;
 mod connected_accounts;
 /// The sign-ins of the accounts and providers, as entries of the workspace's vault.
 pub(crate) mod kept_sign_ins;
+/// Factual, non-secret summary of a person's live external connections.
+pub mod live_summary;
 pub(crate) mod oauth_grant;
 /// Signing in on a provider's own page: a Nextcloud server's login flow.
 mod sign_in;
@@ -57,8 +59,44 @@ pub(crate) mod turn_calendars;
 impl crate::PersonServices {
     /// Where this host keeps what may interrupt `person`. Theirs in every
     /// workspace, and nothing a workspace keeps.
-    pub(super) fn person_settings_root(&self, person: &[u8; 32]) -> PathBuf {
+    pub(crate) fn person_settings_root(&self, person: &[u8; 32]) -> PathBuf {
         self.dir().join("people").join(hex::encode(person))
+    }
+
+    /// Discover IMAP/SMTP servers for `address` via known providers, autoconfig, DNS SRV, or TLS probes.
+    pub async fn discover_mail_servers(
+        &self,
+        address: &str,
+    ) -> Result<tilo_actions::remote::mail::DiscoveredMailServers, String> {
+        let of = address.trim().to_owned();
+        if of.is_empty() || !of.contains('@') {
+            return Err("That is not a mail address".to_owned());
+        }
+        let (anywhere, tester) = (self.inner.models.private_addresses(), self.account_tester());
+        tokio::task::spawn_blocking(move || {
+            let allowed = move |name: &str| {
+                anywhere || tilo_account_probe::imap::Reach::public().takes(name)
+            };
+            let f = tester.find_mail_servers(&of, &allowed)?;
+            let found = match f.found {
+                tilo_account_probe::mail_servers::Found::Known => "known provider",
+                tilo_account_probe::mail_servers::Found::Published => "provider autoconfig",
+                tilo_account_probe::mail_servers::Found::Service => "domain DNS SRV",
+                tilo_account_probe::mail_servers::Found::Names => "verified TLS mail host",
+            };
+            Ok(tilo_actions::remote::mail::DiscoveredMailServers {
+                address: of,
+                incoming_host: f.incoming.name,
+                incoming_port: f.incoming.port,
+                outgoing_host: f.outgoing.name,
+                outgoing_port: f.outgoing.port,
+                username: f.username,
+                found: found.to_owned(),
+                own_sign_in: f.own_sign_in.map(str::to_owned),
+            })
+        })
+        .await
+        .map_err(|_| "the look for its mail servers did not finish".to_owned())?
     }
 
     /// The mail accounts `workspace` keeps, as [`workspace_accounts::LIST`]
