@@ -139,6 +139,28 @@ pub struct Server {
     /// The workspaces of the person's list it does not keep, by id: it keeps
     /// every other one ([`keeping`]).
     pub keeps_not: Vec<String>,
+    /// The agents it would run, and the keys it signs them with there: each asks its
+    /// person's root to certify the key, which a device that keeps their root answers where
+    /// the server offers their workspaces compute ([`AgentKey`]).
+    pub agent_keys: Vec<AgentKey>,
+}
+
+/// The most agents' keys one server's entry keeps.
+pub const MAX_AGENT_KEYS: usize = 64;
+
+/// One agent's key on a server's entry: the workspace and agent the server would run, the key
+/// it signs as that agent with, and the certificate its person's root issued for it.
+#[derive(Model, Default, Debug, Clone, PartialEq)]
+pub struct AgentKey {
+    /// The workspace, by its id.
+    pub workspace: String,
+    /// The agent, by its id there.
+    pub agent: String,
+    /// The key the server signs as that agent with, in hex.
+    pub key: String,
+    /// The certificate the agent's person's root issued for the key, in hex; `None` until it
+    /// did.
+    pub certificate: Option<String>,
 }
 
 impl Servers {
@@ -603,6 +625,90 @@ impl Servers {
         server.storage_gb = storage_gb;
         server.compute = compute;
         server.machines = machines;
+        Ok(())
+    }
+
+    /// Ask the person's root to certify `key`, the key the server signs as `agent` of
+    /// `workspace` with: kept on its entry, and certified by a device that keeps their root
+    /// where the server offers their workspaces compute. A request for the same agent stays one;
+    /// a key it changes brings no certificate with it.
+    #[action(external)]
+    pub fn request_agent_key(
+        &mut self,
+        device: Id,
+        workspace: String,
+        agent: String,
+        key: String,
+        renew: bool,
+    ) -> Result<(), Refusal> {
+        let workspace = tilo_server_protocol::WorkspaceId::parse(workspace.trim())
+            .ok_or_else(|| Refusal::new("a workspace is named by its id"))?
+            .to_string();
+        let agent = agent.trim().to_owned();
+        if agent.is_empty() || agent.len() > 64 {
+            return Err(Refusal::new("an agent is named by its id"));
+        }
+        let key = key.trim().to_ascii_lowercase();
+        if key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(Refusal::new("a key is 32 bytes in hex"));
+        }
+        let server = self.server(&device)?;
+        if let Some(ask) = server
+            .agent_keys
+            .iter_mut()
+            .find(|ask| ask.workspace == workspace && ask.agent == agent)
+        {
+            if ask.key != key || renew {
+                ask.key = key;
+                ask.certificate = None;
+            }
+            return Ok(());
+        }
+        if server.agent_keys.len() >= MAX_AGENT_KEYS {
+            return Err(Refusal::new(format!(
+                "a server's entry keeps at most {MAX_AGENT_KEYS} agents' keys"
+            )));
+        }
+        server.agent_keys.push(AgentKey {
+            workspace,
+            agent,
+            key,
+            certificate: None,
+        });
+        Ok(())
+    }
+
+    /// Keep `certificate`, which the person's root issued for the key the entry asked for, on
+    /// `agent` of `workspace`: what the server runs the agent under there.
+    #[action(external)]
+    pub fn certify_agent_key(
+        &mut self,
+        device: Id,
+        workspace: String,
+        agent: String,
+        key: String,
+        certificate: String,
+    ) -> Result<(), Refusal> {
+        let certificate = certificate.trim().to_ascii_lowercase();
+        if certificate.is_empty()
+            || certificate.len() > 4096
+            || !certificate.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(Refusal::new("a key's certificate is written in hex"));
+        }
+        let key = key.trim().to_ascii_lowercase();
+        let server = self.server(&device)?;
+        let ask = server
+            .agent_keys
+            .iter_mut()
+            .find(|ask| ask.workspace == workspace.trim() && ask.agent == agent.trim())
+            .ok_or_else(|| Refusal::new("the server asked for no key for that agent"))?;
+        if ask.key != key {
+            return Err(Refusal::new(
+                "the certificate is for another key than the one asked",
+            ));
+        }
+        ask.certificate = Some(certificate);
         Ok(())
     }
 

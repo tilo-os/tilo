@@ -913,6 +913,113 @@ pub async fn chat_saying(peer: &Link, host: &DaemonHost, workspace: &str, text: 
     }
 }
 
+/// Leave the person's workspaces' compute to `host`, their server, as the person does on a
+/// device of theirs that keeps their root: it is entered among their servers and offered their
+/// compute, so it runs their agents' turns there while none of their own devices runs them, and
+/// their root certifies the keys it shows for those agents.
+pub async fn offer_compute(
+    workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    host: &DaemonHost,
+) {
+    use tilo_resource::Id;
+    use tilo_workspace_service::workspaces::servers::{self, Servers};
+    let server = hex::encode(host.device().cert.device_public_key);
+    let entry = Id::from_raw(server.clone());
+    let enrolled = servers::read(workspaces)
+        .await
+        .is_ok_and(|servers| servers.servers.get(&entry).is_some());
+    if !enrolled {
+        servers::apply(
+            workspaces,
+            Servers::ENROLL_SERVER.with((
+                server.clone(),
+                "tilo.sh".to_owned(),
+                serde_json::to_string(&host.node_addr()).expect("the server's address as JSON"),
+            )),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("the person enters their server {server}: {error}"));
+    }
+    servers::apply(workspaces, Servers::SET_APPETITE.with((entry, 0, true, 0)))
+        .await
+        .unwrap_or_else(|error| {
+            panic!("the person leaves their server {server} their workspaces' compute: {error}")
+        });
+}
+
+/// Wait until the person's root certified the key the server `server` would sign its agent with
+/// in `workspace`: the certificate is kept on the server's entry among the person's servers, which
+/// the device that keeps their root writes and the server keeps.
+pub async fn wait_for_agent_approved(
+    workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    workspace: &str,
+    server: &str,
+) {
+    let deadline = tilo_test_env::hang_deadline();
+    loop {
+        if agent_key_certified(workspaces, workspace, server).await {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the person's root never certified the server {server}'s key for its agent in \
+             {workspace}: its entry holds {:?}",
+            server_agent_keys(workspaces, server).await,
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// Whether the server `server`'s entry among the person's servers holds a certificate for its
+/// agent's key in `workspace`.
+pub async fn agent_key_certified(
+    workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    workspace: &str,
+    server: &str,
+) -> bool {
+    use tilo_workspace_service::workspaces::servers;
+    servers::read(workspaces).await.is_ok_and(|servers| {
+        servers
+            .servers
+            .get(&tilo_resource::Id::from_raw(server.to_owned()))
+            .is_some_and(|entry| {
+                entry
+                    .agent_keys
+                    .iter()
+                    .any(|ask| ask.workspace == workspace && ask.certificate.is_some())
+            })
+    })
+}
+
+/// What the server `server`'s entry asks and holds for its agents' keys, for a failure that says
+/// where the certificate stopped: each `(workspace, agent, certificate)`.
+pub async fn server_agent_keys(
+    workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    server: &str,
+) -> Vec<(String, String, bool)> {
+    use tilo_workspace_service::workspaces::servers;
+    let Ok(servers) = servers::read(workspaces).await else {
+        return Vec::new();
+    };
+    servers
+        .servers
+        .get(&tilo_resource::Id::from_raw(server.to_owned()))
+        .map(|entry| {
+            entry
+                .agent_keys
+                .iter()
+                .map(|ask| {
+                    (
+                        ask.workspace.clone(),
+                        ask.agent.clone(),
+                        ask.certificate.is_some(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Whether the person's server serves `workspace`, as the host's list of what it serves answers
 /// `device`, asked from the workspace `in_workspace` its session is in.
 pub async fn server_serves(device: &Device, in_workspace: WorkspaceId, workspace: &str) -> bool {

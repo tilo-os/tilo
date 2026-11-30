@@ -518,6 +518,13 @@ impl Workspaces {
     }
 }
 
+/// Whether `write` changes what [`Workspaces::certify_offered_agents`] reads: the person's
+/// servers, whose entries say which devices offer compute and ask for their agents' keys.
+#[cfg(feature = "agents")]
+fn offers_agents(write: &super::ResourceWrite) -> bool {
+    write.app == super::servers::SERVERS.0 && write.record == super::servers::SERVERS.1
+}
+
 /// The runner a host keeps for what waits for its person's root.
 pub(crate) enum HeldAtRoot {
     /// Started by the host itself ([`Workspaces::serve_at_root`]), which alone holds it.
@@ -568,6 +575,50 @@ impl AtRoot {
     pub fn serve(self: &Arc<Self>) {
         let dispatch: Weak<dyn AskedDispatch> = Arc::downgrade(self) as Weak<dyn AskedDispatch>;
         let _ = self.store.for_dispatch(AT_ROOT, dispatch);
+        #[cfg(feature = "agents")]
+        self.follow_offers();
+    }
+
+    /// Certify the keys of the devices that offer the person's workspaces compute, as they and
+    /// the agents they run change: what they show on an agent's entry is the person's leave to
+    /// run it there, and only a device that keeps their root can certify the key
+    /// ([`Workspaces::certify_offered_agents`]).
+    #[cfg(feature = "agents")]
+    fn follow_offers(self: &Arc<Self>) {
+        let Some(workspaces) = self.workspaces.upgrade() else {
+            return;
+        };
+        let mut writes = workspaces.document_writes();
+        let weak = Arc::downgrade(self);
+        self.runtime.spawn(async move {
+            // A write that arrives without its notice (a copy catching up, a hand-over) is read
+            // again now and then, so no device's key waits on one that was never told.
+            let mut again = tokio::time::interval(std::time::Duration::from_secs(10));
+            again.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                let Some(at_root) = weak.upgrade() else {
+                    return;
+                };
+                let Some(workspaces) = at_root.workspaces.upgrade() else {
+                    return;
+                };
+                workspaces
+                    .certify_offered_agents(at_root.kept.as_ref())
+                    .await;
+                loop {
+                    tokio::select! {
+                        write = writes.recv() => match write {
+                            Ok(write) if offers_agents(&write) => break,
+                            Ok(_) => {}
+                            // A write it missed is in the copies: read every agent and offer again.
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                        },
+                        _ = again.tick() => break,
+                    }
+                }
+            }
+        });
     }
 
     /// `asks`, the calls kept for a device that keeps the person's root, as they stand now:

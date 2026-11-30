@@ -172,6 +172,8 @@ uuid.workspace = true
 # joins the person's workspace in the laptop-phone-server flow.
 tilo-runtime = { path = "../tilo-runtime", features = ["test-support"] }
 tilo-api = { path = "../tilo-api", features = ["test-support"] }
+# A resource's typed actions, which a test's device applies as its person.
+tilo-resource = { path = "../tilo-resource" }
 
 [target.'cfg(unix)'.dependencies]
 # The device daemon's socket, reached at its path whatever its length.

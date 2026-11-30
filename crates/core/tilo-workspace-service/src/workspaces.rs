@@ -85,6 +85,8 @@ mod delegation_tests;
 pub(crate) mod device_actions;
 mod follow;
 mod founding;
+#[cfg(all(feature = "agents", not(target_arch = "wasm32")))]
+mod offers;
 pub mod providers;
 mod removals;
 mod replacing;

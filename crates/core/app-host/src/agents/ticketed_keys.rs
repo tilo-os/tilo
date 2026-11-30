@@ -13,6 +13,11 @@
 //! and signs as the agent only while it holds: it is checked whenever a key is granted and again
 //! at every signing, so a certificate that ran out or that the person's root revoked signs
 //! nothing more. A certificate close to running out is asked for again with a new ticket.
+//!
+//! A device of the agent's person's that offers their workspaces compute asks them without a
+//! ticket: the request is kept on its own entry among their servers (`Servers::request_agent_key`),
+//! a device of theirs that keeps their root certifies the key there, and the entry hands the
+//! certificate back once.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -134,6 +139,13 @@ impl TicketedAgentKeys {
         if current.as_ref().is_ok_and(|(cert, _)| !renews(cert)) {
             return;
         }
+        // The person's own agent on a device of theirs that keeps none of their root: it asks
+        // them on its entry among their servers, where the device that keeps their root answers.
+        if super::agent_keys::root_of(agent) == Some(workspaces.device_cert().user_public_key)
+            && self.ask_their_root(&workspaces, workspace, agent).await
+        {
+            return;
+        }
         // A key its person revoked stays revoked: no ticket asks for it again.
         let device = hex::encode(workspaces.device_cert().device_public_key);
         let revoked = agent
@@ -214,6 +226,75 @@ impl TicketedAgentKeys {
                 tracing::warn!(%workspace, agent = %agent.id.0, %error, "the certificate of an agent's key was not kept");
             }
         });
+    }
+
+    /// Ask, on this device's entry among its person's servers, for the key it would sign `agent`
+    /// with to be certified, and keep the certificate the entry answers with on the agent's
+    /// entry: their root signs it where the device keeps their root, while this one offers their
+    /// workspaces compute. Whether it asked or answered; `false` where the person keeps no entry
+    /// for this device, which leaves the ticket's way.
+    async fn ask_their_root(
+        &self,
+        workspaces: &tilo_workspace_service::workspaces::Workspaces,
+        workspace: WorkspaceId,
+        agent: &Agent,
+    ) -> bool {
+        use tilo_workspace_service::workspaces::servers::{self, Servers};
+        let device =
+            tilo_resource::Id::from_raw(hex::encode(workspaces.device_cert().device_public_key));
+        let Ok(servers) = servers::read(workspaces).await else {
+            return false;
+        };
+        let Some(entry) = servers.servers.get(&device) else {
+            return false;
+        };
+        if !entry.compute || entry.retired {
+            return false;
+        }
+        let place = workspace.to_string();
+        let key = Self::key(workspaces, workspace, &agent.id.0)
+            .verifying_key()
+            .to_bytes();
+        let key_hex = hex::encode(key);
+        let ask = entry
+            .agent_keys
+            .iter()
+            .find(|ask| ask.workspace == place && ask.agent == agent.id.0 && ask.key == key_hex);
+        // A certificate the entry already holds runs the agent: it is kept on the agent's entry.
+        if let Some(cert) = ask
+            .and_then(|ask| ask.certificate.as_deref())
+            .and_then(|certificate| {
+                tilo_failure::ignored!(
+                    "a certificate that does not read is no approval: the root is asked again",
+                    decode_certificate(certificate)
+                )
+                .ok()
+            })
+            .filter(|cert| {
+                granted(cert, workspace, agent, key).is_ok() && holds(cert, workspaces).is_ok()
+            })
+        {
+            if let Err(error) = workspaces.run_agent_on(&place, &agent.id.0, &cert).await {
+                tracing::warn!(%workspace, agent = %agent.id.0, %error, "a server's certified key for an agent was not kept");
+            }
+            return true;
+        }
+        let renew = ask.is_some();
+        if let Err(error) = servers::apply(
+            workspaces,
+            Servers::REQUEST_AGENT_KEY.with((
+                device,
+                place.clone(),
+                agent.id.0.clone(),
+                key_hex,
+                renew,
+            )),
+        )
+        .await
+        {
+            tracing::warn!(%workspace, agent = %agent.id.0, %error, "an offering device's key for an agent was not asked for");
+        }
+        true
     }
 }
 

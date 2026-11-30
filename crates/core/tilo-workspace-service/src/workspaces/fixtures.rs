@@ -3314,7 +3314,7 @@ impl super::at_root::RootKept for RootIn {
         person: [u8; 32],
         key: [u8; 32],
         workspace: &str,
-        _: &str,
+        agent: &str,
         name: &str,
     ) -> super::at_root::Certifying {
         assert_eq!(
@@ -3322,7 +3322,13 @@ impl super::at_root::RootKept for RootIn {
             self.0.verifying_key().to_bytes(),
             "only its own person's root is kept here"
         );
-        let scope = tilo_user_identity::AgentScope::parse(workspace);
+        let scope =
+            tilo_user_identity::AgentScope::parse(workspace).and_then(|scope| match scope {
+                tilo_user_identity::AgentScope::Workspace(id) => {
+                    Some(tilo_user_identity::AgentScope::agent_in(id, agent))
+                }
+                _ => None,
+            });
         let now = tilo_clock::unix_now_ns();
         let mut cert = scope.map(|scope| DeviceCert {
             user_public_key: person,

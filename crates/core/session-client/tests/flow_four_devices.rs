@@ -575,6 +575,16 @@ async fn flow_laptop_asleep_mid_turn_the_server_finishes_it() {
     let laptop = f.client(&f.laptop_session, &f.laptop, "snapdragon-laptop");
     flow::run_work_on(&laptop, f.work_id(), &fake.openai_api_url(), "custom-model").await;
     flow::make_agent(&laptop, &f.work, "Scout", "scout").await;
+    // The person leaves their server their workspaces' compute, on the computer that keeps their
+    // root: the key the server shows for their agent is the one their root certifies for it, so it
+    // runs their turns once their own devices are gone.
+    flow::offer_compute(f.desk_host.server.workspaces().unwrap(), &f.host).await;
+    flow::wait_for_agent_approved(
+        f.desk_host.server.workspaces().unwrap(),
+        &f.work,
+        &flow::key_of(&f.server_device.cert),
+    )
+    .await;
     let chat = f
         .host
         .app_tapp("so.tilo.chat")
@@ -598,6 +608,53 @@ async fn flow_laptop_asleep_mid_turn_the_server_finishes_it() {
     f.laptop_session.close();
 
     // The turn ends on the server, and the Pi reads what the agent wrote.
+    flow::chat_saying(
+        &f.pi_session,
+        &f.host,
+        &f.work,
+        "You said: Write the standup notes.",
+    )
+    .await;
+}
+
+/// The server is already offering the person's compute when they make an agent there: their
+/// root covers the key it shows for the new agent too, so the turn is decided and taken on the
+/// server with no further step from them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn flow_server_offering_compute_runs_an_agent_made_after_it() {
+    let f = Box::pin(four_devices()).await;
+    let fake = &f.fake;
+    let laptop = f.client(&f.laptop_session, &f.laptop, "snapdragon-laptop");
+    flow::run_work_on(&laptop, f.work_id(), &fake.openai_api_url(), "custom-model").await;
+    // The person leaves their server their workspaces' compute before there is an agent there.
+    flow::offer_compute(f.desk_host.server.workspaces().unwrap(), &f.host).await;
+    flow::make_agent(&laptop, &f.work, "Scout", "scout").await;
+    flow::wait_for_agent_approved(
+        f.desk_host.server.workspaces().unwrap(),
+        &f.work,
+        &flow::key_of(&f.server_device.cert),
+    )
+    .await;
+    let chat = f
+        .host
+        .app_tapp("so.tilo.chat")
+        .expect("the server has Chat installed");
+    flow::start_app(&laptop, &f.work, "so.tilo.chat", Some(&chat)).await;
+    let wrote = flow::write_to(
+        &laptop,
+        f.work_id(),
+        f.person,
+        "scout",
+        "Write the standup notes.",
+    );
+    wrote.await.unwrap_or_else(|error| {
+        panic!(
+            "the laptop writes to the person's agent: {error:?}\n{}",
+            f.host.log_tail(80)
+        )
+    });
+
+    // The turn runs on the server, and the Pi reads what the agent wrote.
     flow::chat_saying(
         &f.pi_session,
         &f.host,

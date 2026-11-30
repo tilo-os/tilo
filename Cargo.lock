@@ -21177,6 +21177,7 @@ dependencies = [
  "tilo-paths",
  "tilo-peer-state",
  "tilo-person-services",
+ "tilo-resource",
  "tilo-runtime",
  "tilo-runtime-collab",
  "tilo-runtime-portal",
