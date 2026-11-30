@@ -5090,9 +5090,10 @@ def tapp_name(package: str) -> str:
 def runtime_tapps(named: list[str], built: Path, state: Path) -> list[Path]:
     """The runtime packages the walk's session installs before its apps: the ones the walk
     names (`runtimes`, such as `bun` for an app whose entrypoint runs on it), sealed here
-    from the interpreter tree the walk's need unpacked (`TILO_WALK_RUNTIME_PACKAGES`) with
-    this state's own runtime publisher, the one a device trusts, exactly as the image's
-    `os/scripts/pack-apps.sh` puts them on a device. Empty for a walk whose apps need none."""
+    from the interpreter tree the walk's need staged (`TILO_WALK_RUNTIME_PACKAGES`) with
+    this state's own runtime publisher, the one a device trusts, by the same
+    `runtime_package_seal` the image's payload seals them with. Empty for a walk whose apps
+    need none."""
     if not named:
         return []
     root = os.environ.get("TILO_WALK_RUNTIME_PACKAGES")
@@ -5102,27 +5103,12 @@ def runtime_tapps(named: list[str], built: Path, state: Path) -> list[Path]:
     tapps = []
     for name in named:
         tree = Path(root) / name
-        if not (tree / "provides").is_file():
-            raise Failed(f"the walk's runtime package {name} is not unpacked at {tree}")
-        provides = (tree / "provides").read_text().strip()
-        version = provides.split("/", 1)[1]
-        bundle = built / provides
-        if not (bundle / "bundle.toml").is_file():
-            run([str(BUILD / "bin/tilo-runtime-bundle"), "build", "--binaries-only",
-                 "--version", version, "--out", str(bundle),
-                 "--include-bin", str(tree / "bin" / "bun"),
-                 "--include", str(tree / "node_modules"),
-                 "--identity", str(identity)])
         sealed = built / f"{name}-package"
-        tapp = next(iter(sorted(sealed.glob("full-*.tapp"))), None)
-        if tapp is None:
-            run(["bash", str(REPO / "tools/apps/pack-runtime-package.sh"), str(bundle),
-                 f"so.tilo.runtime.{name}", f"{name} runtime", version, str(identity),
-                 str(BUILD / "bin"), str(sealed)],
-                env={**os.environ, "PACK_RUNTIME_KEEP_FULL": "1"})
-            tapp = next(iter(sorted(sealed.glob("full-*.tapp"))), None)
-        if tapp is None:
-            raise Failed(f"sealing {name}'s runtime package made no tapp")
+        tapp = sealed / f"{name}.tapp"
+        if not tapp.is_file():
+            run(["bash", "-c", '. "$1"/tools/apps/runtime_packages.sh && runtime_package_seal "${@:2}"',
+                 "seal", str(REPO), name, str(tree), str(BUILD / "bin/tilo-runtime-bundle"),
+                 str(BUILD / "bin"), str(identity), str(sealed)])
         tapps.append(tapp)
     return tapps
 
