@@ -1021,7 +1021,9 @@ impl RichValue {
                 .map(|block| 1usize.saturating_add(count(&block.children)))
                 .sum()
         }
-        count(&self.blocks)
+        // A text that says nothing still holds the one paragraph a person writes into, which
+        // every editor shows and an agent names as paragraph 0.
+        count(&self.blocks).max(1)
     }
 
     /// The way from the text's own paragraphs down to the one at `place`: the index of each
@@ -1057,6 +1059,25 @@ impl RichValue {
     /// When the text holds no paragraph at that place, or the place names a paragraph nested in
     /// another.
     pub fn with_block(&self, place: usize, change: &BlockChange) -> Result<Self, String> {
+        // A text that says nothing still holds one paragraph: the empty one a person's caret
+        // stands in, and the one an agent writes a new note's heading into. Writing it, putting
+        // words before it or deleting it leaves the text saying what was written.
+        if self.blocks.is_empty() {
+            if place != 0 {
+                return Err(format!(
+                    "the text has no paragraph {place}: it holds {}",
+                    self.paragraph_count()
+                ));
+            }
+            let mut out = self.clone();
+            match change {
+                BlockChange::Replace(blocks) | BlockChange::Insert(blocks) => {
+                    out.blocks.clone_from(blocks);
+                }
+                BlockChange::Delete => {}
+            }
+            return Ok(out);
+        }
         let Some(path) = self.path_to(place) else {
             return Err(format!(
                 "the text has no paragraph {place}: it holds {}",

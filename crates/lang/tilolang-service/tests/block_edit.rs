@@ -142,6 +142,66 @@ fn an_agent_sets_one_paragraph_by_the_address_block_search_gives_it() {
     assert_eq!(last.kind, VersionKind::Changed);
 }
 
+/// A note started from the notebook says nothing yet, and an agent writes its first paragraph:
+/// the paragraph every text holds, which a new note's empty text stands for.
+#[test]
+fn an_agent_writes_the_first_paragraph_of_a_new_notes_empty_text() {
+    let (ada, packages) = Replica::new("ada", Workspace::new(), &[DISCUSSION, NOTES]);
+    let meta = packages.last().unwrap().meta.clone();
+    let notebook = ada.host.root_of(APP).expect("the notebook");
+    ada.commit();
+    let made = |title: &str| {
+        target(&call(
+            &ada,
+            "ada",
+            APP,
+            "new_note",
+            vec![Value::resource(&notebook), Value::text(title)],
+        ))
+    };
+    let note = made("Offsite");
+    let other = made("Packing");
+    ada.commit();
+    let mut service = ada.into_service("ada");
+    service.settle();
+    let body_field = field_id(&meta, "Note", "body");
+    let label = resource_id(APP, &note.id_string());
+    let other_label = resource_id(APP, &other.id_string());
+    assert!(
+        body(&service, &note).blocks.is_empty(),
+        "a note started from the notebook says nothing"
+    );
+
+    // Its heading is paragraph 0: written before the note said anything, the paragraph is the
+    // only one the text then holds.
+    service
+        .invoke_as(
+            &agent(),
+            &label,
+            "edit-block",
+            &args(json!({
+                "block": format!("{label}#{body_field}.0"),
+                "text": "## Packing list",
+            })),
+        )
+        .expect("a new note's first paragraph is written");
+    assert_eq!(paragraphs(&service, &note), ["Packing list"]);
+
+    // A paragraph put before an empty text's first one is the whole of what that text says.
+    service
+        .invoke_as(
+            &agent(),
+            &other_label,
+            "insert-block",
+            &args(json!({
+                "block": format!("{other_label}#{body_field}.0"),
+                "text": "passport",
+            })),
+        )
+        .expect("a paragraph is put into an empty text");
+    assert_eq!(paragraphs(&service, &other), ["passport"]);
+}
+
 #[test]
 fn an_agent_puts_a_paragraph_in_and_removes_one_by_their_addresses() {
     let (mut service, note, label, body_field) = notebook();
