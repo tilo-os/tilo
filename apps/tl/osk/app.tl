@@ -1100,6 +1100,21 @@ action with_forms(k: session.Keyboard, typing: Typing) -> Typing {
 // ---------------------------------------------------------------- the view
 /// The keyboard as it stands under the field: the strip of commands, the bar of offers and the
 /// keys, or the emoji picker in the keys' place, or only a strip once the keys are put away.
+/// The emoji picker in the room a stack gives it: its own card sizes itself there, and the
+/// bar under the keys stays where the person's fingers find it.
+view emoji_picker(k: session.Keyboard, typing: State<Typing>, t: Typing) {
+    ui.EmojiPane(open: true, label: .some("Emoji"), query: .some(t.query)) {
+        on pick(chosen): {
+            let next = picked(k, typing, chosen)
+            set(typing, next)
+        }
+        on dismiss: {
+            let next = tool(k, typing, "letters")
+            set(typing, next)
+        }
+    }
+}
+
 view keyboard(k: session.Keyboard) {
     state typing: Typing = Typing()
     let t = here(k, typing)
@@ -1282,16 +1297,9 @@ view keyboard(k: session.Keyboard) {
                     }
                 }
                 if (t.page == "emoji" or t.page == "emoji-search") and not k.secret {
-                    ui.EmojiPane(open: true, label: .some("Emoji"), query: .some(t.query)) {
-                        on pick(chosen): {
-                            let next = picked(k, typing, chosen)
-                            set(typing, next)
-                        }
-                        on dismiss: {
-                            let next = tool(k, typing, "letters")
-                            set(typing, next)
-                        }
-                    }
+                    // The bar stands over the picker, as the keys' suggestions do over them: the
+                    // pane fills the room the bar leaves, so a person reaches Search emoji and
+                    // ABC from the picker's first frame.
                     if t.page == "emoji" {
                         ui.Toolbar {
                             ui.ToolbarButton("ABC", description: .some("Back to letters")) {
@@ -1315,6 +1323,7 @@ view keyboard(k: session.Keyboard) {
                             }
                         }
                     }
+                    emoji_picker(k, typing, t)
                 }
                 if t.page != "emoji" {
                     ui.KeyPad(
