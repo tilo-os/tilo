@@ -7,6 +7,5 @@ mod resources;
 mod section;
 
 pub use resources::{Declare, Resources};
-pub use section::{
-    SETTER_VALUE, SettingsResources, app_preferences, section_address, section_surface,
-};
+pub use section::{SettingsResources, section_address, section_surface};
+pub use ui::records::{SETTER_VALUE, app_preferences};

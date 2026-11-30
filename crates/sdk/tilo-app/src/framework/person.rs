@@ -658,18 +658,10 @@ struct Published {
 type Step = Box<dyn Fn(bool, &tilo_actions::Actor) -> bool>;
 
 /// The operation type of a person record's undo and redo.
-pub(crate) const HISTORY_TYPE: &str = "tilo.app.person-history";
+pub(crate) use crate::records::HISTORY_TYPE;
 
 /// The most steps one undo or redo of a person record takes.
 const MAX_STEPS: i64 = 50;
-
-/// What a person record's undo or redo was asked.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct HistoryRequest {
-    record: String,
-    undo: bool,
-    steps: Option<i64>,
-}
 
 /// The address the person's record of `kind` is published under: a record
 /// address, not a person's id: a person is their bare root key
@@ -780,57 +772,12 @@ fn open_profile<P: Resource>(storage: &super::settings::ViewStorage) {
 }
 
 fn history_spec(record: &str, label: &str, undo: bool) -> tilo_actions::ActionSpec {
-    let mut spec = history_operation(record.to_owned(), label, undo);
-    spec.type_mut().contract.result = tilo_actions::ResultSpec::Json {
-        schema: serde_json::json!({
-            "type": "object",
-            "properties": { "steps": { "type": "integer" } },
-        }),
-    };
-    spec
-}
-
-fn history_operation(record: String, label: &str, undo: bool) -> tilo_actions::ActionSpec {
-    let (id, verb) = if undo {
-        ("undo", "Undo")
-    } else {
-        ("redo", "Redo")
-    };
-    tilo_actions::ActionSpec::typed_operation(
-        id,
-        verb,
-        verb,
-        tilo_actions::OperationKind::Effect,
-        HISTORY_TYPE,
-        vec![
-            tilo_actions::ActionParam::optional(
-                "steps",
-                tilo_actions::ParamType::Number,
-                "How many of your steps (default 1, at most 50)",
-            )
-            .nullable(),
-        ],
-        move |args| {
-            tilo_actions::EncodedAction::encode_operation(
-                HISTORY_TYPE,
-                &HistoryRequest {
-                    record: record.clone(),
-                    undo,
-                    steps: args.integer("steps"),
-                },
-            )
-            .unwrap_or_else(|_| tilo_actions::EncodedAction {
-                type_id: tilo_actions::resource::INVALID_ARGUMENTS_TYPE.to_owned(),
-                payload: Vec::new(),
-            })
-        },
-    )
-    .of_kind(tilo_actions::ActionKind::Read)
-    .with_description(if undo {
+    let description = if undo {
         crate::copy_catalogue::t_args("tilo-app-undo-description", &[("label", label.into())])
     } else {
         crate::copy_catalogue::t_args("tilo-app-redo-description", &[("label", label.into())])
-    })
+    };
+    crate::records::history_spec(record, undo, description)
 }
 
 impl PersonState {
@@ -1184,7 +1131,7 @@ impl PersonState {
         payload: &[u8],
         invoker: &ActionInvoker,
     ) -> Result<tilo_actions::ActionOutput, String> {
-        let request: HistoryRequest =
+        let request: crate::records::HistoryRequest =
             tilo_actions::decode_json(payload).map_err(|error| error.to_string())?;
         let steps = request.steps.unwrap_or(1);
         if !(1..=MAX_STEPS).contains(&steps) {

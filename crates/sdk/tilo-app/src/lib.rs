@@ -103,6 +103,10 @@ pub mod host_operation {}
 /// The app framework: a workspace's records, their views, and the chains
 /// kept beside them, read and written by every app that opens them.
 pub mod framework;
+/// Record trees the framework builds at runtime from what a type cannot
+/// spell in its declaration: settings sections' setters, an app's
+/// preferences, and a person's undo and redo of such a record.
+pub mod records;
 mod runner;
 
 /// The toolkit's launch vocabulary, with `run` resolved to the runner this

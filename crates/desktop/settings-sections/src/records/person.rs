@@ -13,19 +13,8 @@ use tilo_resource::MemberId;
 use super::resources::theirs;
 use super::section::{SectionApi, SectionKind};
 
-/// The operation type of a person record's undo and redo.
-pub(crate) const HISTORY_TYPE: &str = "tilo.app.person-history";
-
 /// The most steps one undo or redo of a person record takes.
 const MAX_STEPS: i64 = 50;
-
-/// What a person record's undo or redo was asked.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct HistoryRequest {
-    record: String,
-    undo: bool,
-    steps: Option<i64>,
-}
 
 /// One open section as the person publishes it.
 struct Published {
@@ -110,8 +99,8 @@ impl PersonState {
                 published
                     .api
                     .publish()
-                    .with_action(history_spec(&published.id, &published.label, true))
-                    .with_action(history_spec(&published.id, &published.label, false))
+                    .with_action(history(&published.id, &published.label, true))
+                    .with_action(history(&published.id, &published.label, false))
             })
             .collect()
     }
@@ -122,7 +111,7 @@ impl PersonState {
         payload: &[u8],
         invoker: &ActionInvoker,
     ) -> Result<ActionOutput, String> {
-        let request: HistoryRequest =
+        let request: ui::records::HistoryRequest =
             tilo_actions::decode_json(payload).map_err(|error| error.to_string())?;
         let steps = request.steps.unwrap_or(1);
         if !(1..=MAX_STEPS).contains(&steps) {
@@ -157,54 +146,10 @@ impl PersonState {
     }
 }
 
-fn history_spec(record: &str, label: &str, undo: bool) -> tilo_actions::ActionSpec {
-    let mut spec = history_operation(record.to_owned(), label, undo);
-    spec.type_mut().contract.result = tilo_actions::ResultSpec::Json {
-        schema: serde_json::json!({
-            "type": "object",
-            "properties": { "steps": { "type": "integer" } },
-        }),
-    };
-    spec
-}
-
-fn history_operation(record: String, label: &str, undo: bool) -> tilo_actions::ActionSpec {
-    let (id, verb) = if undo {
-        ("undo", "Undo")
-    } else {
-        ("redo", "Redo")
-    };
-    tilo_actions::ActionSpec::typed_operation(
-        id,
-        verb,
-        verb,
-        tilo_actions::OperationKind::Effect,
-        HISTORY_TYPE,
-        vec![
-            tilo_actions::ActionParam::optional(
-                "steps",
-                tilo_actions::ParamType::Number,
-                "How many of your steps (default 1, at most 50)",
-            )
-            .nullable(),
-        ],
-        move |args| {
-            tilo_actions::EncodedAction::encode_operation(
-                HISTORY_TYPE,
-                &HistoryRequest {
-                    record: record.clone(),
-                    undo,
-                    steps: args.integer("steps"),
-                },
-            )
-            .unwrap_or_else(|_| tilo_actions::EncodedAction {
-                type_id: tilo_actions::resource::INVALID_ARGUMENTS_TYPE.to_owned(),
-                payload: Vec::new(),
-            })
-        },
-    )
-    .of_kind(tilo_actions::ActionKind::Read)
-    .with_description(if undo {
+/// The undo (`undo`) or redo of one of the person's steps on `record`, named
+/// `label` as people read the section.
+fn history(record: &str, label: &str, undo: bool) -> tilo_actions::ActionSpec {
+    let description = if undo {
         crate::service::i18n::t_args(
             "settings-section-undo-description",
             &[("label", label.into())],
@@ -214,5 +159,6 @@ fn history_operation(record: String, label: &str, undo: bool) -> tilo_actions::A
             "settings-section-redo-description",
             &[("label", label.into())],
         )
-    })
+    };
+    ui::records::history_spec(record, undo, description)
 }
