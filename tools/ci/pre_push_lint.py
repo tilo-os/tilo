@@ -847,7 +847,11 @@ SURFACE_CHECKS = ("app-surfaces", "sdk-policy")
 
 
 def surface_change(files: set[str]) -> bool:
-    """Whether the push changes what an app publishes, which its generated files follow."""
+    """Whether the push changes an app's own files, which its generated entry follows.
+
+    This is what a push with no t to ask is judged by, and what sends one that changes no
+    workspace package to the checks below.
+    """
     return any(path.startswith(SURFACE_PREFIXES) or path.endswith(SURFACE_SUFFIXES)
                or Path(path).name in SURFACE_NAMES for path in files)
 
@@ -855,16 +859,15 @@ def surface_change(files: set[str]) -> bool:
 def surface_checks(push: Push, named: set[str] | None) -> list[str]:
     """t's checks over what an app publishes, when the push reaches them.
 
-    `t scope` names the checks a commit's change touches; a push that reaches one and leaves
-    its output stale refuses here, not on main. The surfaces' own gate builds a compiler and an
-    app collection, so it is asked only when the push changes an app's published surface; a
-    manifest or a crate elsewhere reaches the crates' policy without it.
+    `t scope` names the checks a commit's change touches, keyed by what each check reads: it
+    knows a change to the code that renders a surface rewrites every app's committed entry,
+    which a list of app paths does not. A push that reaches one of these and leaves its output
+    stale refuses here, not on main.
     """
-    wanted = list(SURFACE_CHECKS) if surface_change(push.files) else ["sdk-policy"]
     if named is not None:
-        return [name for name in wanted if name in named]
-    # t could not tell: an app's surface alone still moves its catalogue entry.
-    return wanted if surface_change(push.files) else []
+        return [name for name in SURFACE_CHECKS if name in named]
+    # t could not tell: an app's own change still moves its catalogue entry.
+    return list(SURFACE_CHECKS) if surface_change(push.files) else []
 
 
 # A dependency line is written in a manifest and versioned in the lockfile: a push that changes

@@ -846,13 +846,23 @@ class PrePushLintTests(unittest.TestCase):
         # A tilolang app's package also asks for the check that type-checks its body.
         self.assertEqual(self.calls(), ["t test app-surfaces sdk-policy app-lints/tl/fixture --json"])
 
-    def test_a_crate_change_does_not_run_the_surfaces_gate(self):
-        # The surfaces' gate builds a compiler and an app collection; a crate change reaches the
-        # crates' policy without it, though t's read sets name both for any change.
+    def test_a_crate_change_scope_says_reaches_the_surfaces_runs_the_gate(self):
+        # A crate can render every app's surface without an app file changing, which is how a
+        # stale catalogue entry landed; t's answer, not a list of app paths, decides.
         self.with_t()
         self.write("native/src/lib.rs", LIB.format(answer=33))
         self.commit("feat: answer 33")
         result = self.push(t_scope="app-surfaces sdk-policy", t_scope_status=0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        checks = self.calls()[0].split()
+        self.assertIn("app-surfaces", checks)
+        self.assertIn("sdk-policy", checks)
+
+    def test_a_crate_change_scope_does_not_name_skips_the_surfaces_gate(self):
+        self.with_t()
+        self.write("native/src/lib.rs", LIB.format(answer=34))
+        self.commit("feat: answer 34")
+        result = self.push(t_scope="sdk-policy", t_scope_status=0)
         self.assertEqual(result.returncode, 0, result.stderr)
         checks = self.calls()[0].split()
         self.assertIn("sdk-policy", checks)
@@ -1851,7 +1861,7 @@ class PolicyGateTests(unittest.TestCase):
 
 
 class SurfaceGateTests(unittest.TestCase):
-    """A push that changes an app's published surface names t's generated-file checks."""
+    """A push that reaches an app's published surface names t's generated-file checks."""
 
     def names(self, named, *files: str) -> list[str]:
         module = pre_push_lint()
@@ -1871,11 +1881,20 @@ class SurfaceGateTests(unittest.TestCase):
         self.assertEqual(self.names({"app-surfaces"}, "os/tests/fixtures/poker/surface.json"),
                          ["app-surfaces"])
 
-    def test_a_crate_change_outside_a_surface_does_not_name_the_surfaces_gate(self):
-        # sdk-policy follows every published crate; the surfaces' gate builds a compiler and
-        # an app collection, so only an app's published surface asks for it.
+    def test_a_crate_change_scope_says_reaches_the_surfaces_names_them(self):
+        # The code that renders a surface lives in crates: it rewrites every app's committed
+        # entry with no app file changing, which t's read of what the check reads still names.
         self.assertEqual(self.names({"app-surfaces", "sdk-policy"},
-                                    "crates/core/tilo-actions/src/lib.rs"),
+                                    "crates/core/collab-types/src/surface.rs"),
+                         ["app-surfaces", "sdk-policy"])
+
+    def test_a_change_scope_does_not_name_asks_for_none_of_them(self):
+        self.assertEqual(self.names({"clippy/tilo-actions", "fmt"},
+                                    "crates/core/actions/src/surface.rs"), [])
+        self.assertEqual(self.names(set(), "crates/core/actions/src/surface.rs"), [])
+
+    def test_scope_names_only_the_crates_policy_and_only_it_runs(self):
+        self.assertEqual(self.names({"sdk-policy"}, "crates/core/tilo-actions/src/lib.rs"),
                          ["sdk-policy"])
 
     def test_without_ts_answer_a_surface_change_names_the_checks(self):
