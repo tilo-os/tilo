@@ -982,6 +982,25 @@
               }
             }
           }
+        },
+        {
+          "name": "gap",
+          "doc": "How far apart the items stand: a sibling gap (the default), or the section a bar's parts stand at where its room lets them.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "Rhythm",
+                "cases": [
+                  "none",
+                  "tight",
+                  "related",
+                  "sibling",
+                  "section",
+                  "group"
+                ]
+              }
+            }
+          }
         }
       ],
       "parts": [

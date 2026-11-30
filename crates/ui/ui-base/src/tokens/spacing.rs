@@ -30,6 +30,15 @@ pub enum Rhythm {
     Group,
 }
 
+crate::choice!(Rhythm, "Rhythm", {
+    None => "none",
+    Tight => "tight",
+    Related => "related",
+    Sibling => "sibling",
+    Section => "section",
+    Group => "group",
+});
+
 /// The gaps of each [`Rhythm`], each a step of the [`Spacing`] scale and scaled with it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RhythmScale {

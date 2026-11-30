@@ -132,8 +132,10 @@ view clock(compact: Bool) {
 /// The top bar: the parts the person put on it, in their order, each a view of its own, so a change
 /// runs only the part that reads it. The bar is a run the person reorders by dragging a part, and a
 /// part dragged onto it from the settings lands where it is dropped; letting go runs one action,
-/// `place_part`. A compact bar keeps the clock, the workspace, the connection, the charge, the
-/// notifications and the person's own face; who is here and the sound give way there, and a
+/// `place_part`. A part is a cluster of its own, so on a bar with room the parts stand a section
+/// apart and no part's press target reaches the next; a compact bar packs them a sibling gap apart
+/// so they stay on it. A compact bar keeps the clock, the workspace, the connection, the charge,
+/// the notifications and the person's own face; who is here and the sound give way there, and a
 /// question put to the person always keeps its place.
 ///
 /// On the canvas the canvas is the whole screen (`canvas.md` §7): the bar keeps only what a
@@ -153,7 +155,7 @@ view bar() {
     // connection, the charge, the notices, the people) stays where they work.
     let elsewhere = not on_primary()
     let nobody = device.overlays.ask == "" and (space.compact or frames_style())
-    ui.DragRun(axis: .horizontal, name: "Top bar") {
+    ui.DragRun(axis: .horizontal, name: "Top bar", gap: if compact { .sibling } else { .section }) {
         on drop(moved: BarPart, at: Int): place_part(s, moved, at)
         for part in s.bar_parts {
             if part.shown

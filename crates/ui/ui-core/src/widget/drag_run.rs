@@ -132,6 +132,8 @@ pub struct DragRun {
     axis: RunAxis,
     distribute: Distribute,
     align: Align,
+    /// How far apart its items stand: the relationship two neighbours have.
+    gap: Rhythm,
     views: Vec<Element>,
     /// Views after the run's items at its trailing end, which the run never moves: the time
     /// and the device's status beside a taskbar's items.
@@ -162,6 +164,7 @@ impl DragRun {
             axis: RunAxis::Horizontal,
             distribute: Distribute::Start,
             align: Align::Center,
+            gap: Rhythm::Sibling,
             views: Vec::new(),
             trailing: Vec::new(),
             items: None,
@@ -202,6 +205,16 @@ impl DragRun {
     #[must_use]
     pub fn align(mut self, align: Align) -> Self {
         self.align = align;
+        self.items = None;
+        self
+    }
+
+    /// How far apart its items stand: the relationship two neighbours have. A dock's tiles
+    /// and a toolbar's tiles are siblings; a bar's parts are clusters of their own, which its
+    /// view stands a section apart.
+    #[must_use]
+    pub fn gap(mut self, gap: Rhythm) -> Self {
+        self.gap = gap;
         self.items = None;
         self
     }
@@ -295,6 +308,11 @@ impl DragRun {
     /// Where its items pack across it.
     pub(crate) fn align_of(&self) -> Align {
         self.align
+    }
+
+    /// How far apart its items stand.
+    pub(crate) fn gap_of(&self) -> Rhythm {
+        self.gap
     }
 
     /// The item known by `key`, by its place among the items.
@@ -426,12 +444,13 @@ impl DragRun {
     /// The container this run's items go in, by its axis, and the items each of its children
     /// holds.
     ///
-    /// A run is its items at their own size, one theme sibling gap apart — never an equal
-    /// share of its length. A run whose items fall in groups (a bar's mark and menus leading,
-    /// its clock centred, its people and status trailing) is three columns, so the centre group
-    /// stands in the middle whatever the side groups weigh; a run of one group (a dock) packs
-    /// that group as `distribute` and `align` say. A part that is only a gap (`RunGroup::Space`)
-    /// draws nothing: the grouped run's columns are the gaps between its groups.
+    /// A run is its items at their own size, `gap` apart — a sibling gap by default, so a
+    /// dock's tiles and a toolbar's tiles stand apart — never an equal share of its length. A
+    /// run whose items fall in groups (a bar's mark and menus leading, its clock centred, its
+    /// people and status trailing) is three columns, so the centre group stands in the middle
+    /// whatever the side groups weigh; a run of one group (a dock) packs that group as
+    /// `distribute` and `align` say. A part that is only a gap (`RunGroup::Space`) draws
+    /// nothing: the grouped run's columns are the gaps between its groups.
     fn build_items(
         &mut self,
         views: Vec<Element>,
@@ -482,7 +501,7 @@ impl DragRun {
          -> (Element, Vec<usize>) {
             let mut row = FlexRow::row()
                 .fill_width()
-                .gap(Rhythm::Sibling)
+                .gap(self.gap)
                 .align(self.align)
                 .distribute(distribute);
             let mut held = Vec::with_capacity(indices.len());

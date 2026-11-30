@@ -21,6 +21,9 @@ pub struct DragRunProps {
     pub distribute: Option<crate::widget::arrange::Distribute>,
     /// Where the items pack across the run: centred (the default).
     pub align: Option<crate::widget::arrange::Align>,
+    /// How far apart the items stand: a sibling gap (the default), or the section a bar's parts
+    /// stand at where its room lets them.
+    pub gap: Option<tilo_ui_base::tokens::Rhythm>,
     /// The items, in order.
     #[component(part(default))]
     pub items: DragItems,
@@ -90,6 +93,7 @@ impl Described for DragRun {
             axis,
             distribute,
             align,
+            gap,
             items,
             trailing,
             drop,
@@ -106,6 +110,9 @@ impl Described for DragRun {
         }
         if let Some(align) = align {
             run = run.align(align);
+        }
+        if let Some(gap) = gap {
+            run = run.gap(gap);
         }
         if !trailing.is_empty() {
             run = run.trailing(trailing);
@@ -174,6 +181,7 @@ impl Described for DragRun {
             axis,
             distribute,
             align,
+            gap,
             items,
             trailing,
             drop,
@@ -183,6 +191,7 @@ impl Described for DragRun {
             || axis.is_some_and(|axis| axis != self.axis_of())
             || distribute.is_some_and(|distribute| distribute != self.distribute_of())
             || align.is_some_and(|align| align != self.align_of())
+            || gap.is_some_and(|gap| gap != self.gap_of())
         {
             return false;
         }
