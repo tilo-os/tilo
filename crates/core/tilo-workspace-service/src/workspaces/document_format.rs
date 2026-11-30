@@ -70,23 +70,29 @@ pub(super) struct StoredResource {
     pub(super) owner: DeviceCert,
     pub(super) peer: Vec<super::peer_parts::PeerPart>,
     pub(super) collaboration: JoinLog,
-    /// How many join receipts a file beside the record held, as a build that kept them there
-    /// wrote: this build writes 0, and refuses a record that names any.
+    /// How many join receipts the file beside the record holds ([`RECEIPTS`]), the first of the
+    /// log's, as builds that kept them there wrote: this build writes 0, and reads the receipts
+    /// a record names there before those it holds itself.
     pub(super) filed_receipts: u64,
 }
 
+/// The extension of the file beside a workspace record in which builds before the change log
+/// kept the record's first join receipts: each a frame of its length (four bytes,
+/// little-endian) and its postcard bytes, the record naming how many of them are its own.
+pub(super) const RECEIPTS: &str = "joins";
+
 impl WorkspaceDocumentEntry {
-    /// The record `stored` names.
+    /// The record `stored`, kept at `path`, names: the join receipts the file beside it holds
+    /// ([`RECEIPTS`]) before those it holds itself.
     ///
     /// # Errors
-    /// Its join receipts are in a file beside it, which this build does not read.
-    pub(super) fn read(stored: StoredResource) -> Result<Self, String> {
+    /// The file beside it does not hold the receipts the record names there.
+    pub(super) fn read(stored: StoredResource, path: &std::path::Path) -> Result<Self, String> {
+        let mut collaboration = stored.collaboration;
         if stored.filed_receipts != 0 {
-            return Err(format!(
-                "the record keeps {} join receipts in a file beside it, a layout this build \
-                 does not read",
-                stored.filed_receipts
-            ));
+            let mut filed = filed_receipts(path, stored.filed_receipts)?;
+            filed.append(&mut collaboration.join_completions);
+            collaboration.join_completions = filed;
         }
         Ok(Self {
             version: DOCUMENT_VERSION,
@@ -94,9 +100,33 @@ impl WorkspaceDocumentEntry {
             workspace_id: stored.workspace_id,
             owner: stored.owner,
             peer: stored.peer,
-            collaboration: stored.collaboration,
+            collaboration,
         })
     }
+}
+
+/// The first `count` join receipts of the file beside the record at `path` ([`RECEIPTS`]):
+/// those the record names there. Frames after them were appended for a write of the record
+/// that did not happen, and are not the record's.
+fn filed_receipts(path: &std::path::Path, count: u64) -> Result<Vec<JoinCompletionRecord>, String> {
+    let file = path.with_extension(RECEIPTS);
+    let at = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
+    let count = usize::try_from(count).map_err(|error| at(&error))?;
+    let bytes = std::fs::read(&file).map_err(|error| at(&error))?;
+    let mut rest = bytes.as_slice();
+    let mut receipts = Vec::with_capacity(count);
+    while receipts.len() < count {
+        let (len, tail) = rest
+            .split_first_chunk::<4>()
+            .ok_or_else(|| at(&"fewer join receipts than its record names"))?;
+        let len = usize::try_from(u32::from_le_bytes(*len)).map_err(|error| at(&error))?;
+        let (frame, tail) = tail
+            .split_at_checked(len)
+            .ok_or_else(|| at(&"a join receipt is cut short"))?;
+        receipts.push(postcard::from_bytes(frame).map_err(|error| at(&error))?);
+        rest = tail;
+    }
+    Ok(receipts)
 }
 
 /// A change of the record's join log as the change log keeps it: the log whole but its join

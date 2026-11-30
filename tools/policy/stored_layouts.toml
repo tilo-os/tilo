@@ -786,3 +786,28 @@ types = [
   "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
   "tilo-server-protocol/src/live.rs:live_artifact",
 ]
+
+# A hosted workspace's change log: every change the host keeps of a workspace, appended before it
+# is answered and read back at each start. A device holds the log the build before it appended
+# to, so a new layout reads every layout from the oldest it names on.
+[[format]]
+name = "workspace change log"
+version = "tilo-workspace-service/src/workspaces/change_log.rs:LAYOUT"
+oldest = "tilo-workspace-service/src/workspaces/change_log.rs:OLDEST_LAYOUT"
+
+[[layout]]
+format = "workspace change log"
+version = 2
+digest = "1c2115da98b89a79"
+what = """a record of a workspace's change log (`<workspace>.changes/<n>`): its length with its kind in the top bits, its check, and its body; a change of the host's record is the copy's steps and the record's own change, its join log those receipts added since the change before"""
+types = [
+  "tilo-workspace-service/src/workspaces/change_log.rs:frame",
+  "tilo-workspace-service/src/workspaces/change_log.rs:read",
+  "tilo-workspace-service/src/workspaces/change_log.rs:DOCUMENTS",
+  "tilo-workspace-service/src/workspaces/change_log.rs:FRAMES",
+  "tilo-workspace-service/src/workspaces/change_log.rs:RECORD",
+  "tilo-workspace-service/src/workspaces/change_log.rs:KINDS",
+  "tilo-workspace-service/src/workspaces/peer_parts.rs:Change",
+  "tilo-workspace-service/src/workspaces/peer_parts.rs:AppendingChange",
+  "tilo-workspace-service/src/workspaces/document_format.rs:LogChange",
+]

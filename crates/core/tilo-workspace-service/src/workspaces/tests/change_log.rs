@@ -272,3 +272,143 @@ fn a_change_of_the_record_opens_whole_or_not_at_all_wherever_it_stopped() {
         }
     }
 }
+
+/// A join receipt the record keeps, told apart by `n`.
+fn receipt(workspace: &HostedWorkspace, n: u8) -> tilo_peer_state::join_log::JoinCompletionRecord {
+    let (_, cert) = guest_device();
+    tilo_peer_state::join_log::JoinCompletionRecord {
+        remote_endpoint: [n; 32],
+        request_id: [n; 32],
+        proof_digest: [n; 32],
+        bootstrap: tilo_peer_state::join::JoinBootstrap {
+            version: 1,
+            invite_id: [n; 32],
+            device_cert: cert,
+            role: tilo_peer_state::join::Role::Editor,
+            workspace_id: workspace.record.workspace_id,
+            host: workspace.record.owner.clone(),
+            certified_roster: Vec::new(),
+            revocations: Vec::new(),
+            records: Vec::new(),
+            governance_messages: Vec::new(),
+            generation: u64::from(n),
+        },
+    }
+}
+
+/// The workspace file at `path` as builds before the change log kept the record's join receipts
+/// wrote it: its receipts in the file beside it, each a frame of its length and its bytes, and
+/// the record naming how many are there. The log's marks of the file name it as it is now.
+fn file_receipts_beside(path: &std::path::Path) {
+    let bytes = std::fs::read(path).unwrap();
+    let mut stored: document_format::StoredResource = postcard::from_bytes(&bytes).unwrap();
+    assert_eq!(stored.filed_receipts, 0);
+    let mut beside = Vec::new();
+    for receipt in std::mem::take(&mut stored.collaboration.join_completions) {
+        let frame = postcard::to_stdvec(&receipt).unwrap();
+        beside.extend_from_slice(&u32::try_from(frame.len()).unwrap().to_le_bytes());
+        beside.extend_from_slice(&frame);
+        stored.filed_receipts = stored.filed_receipts.saturating_add(1);
+    }
+    // A frame appended for a write of the record that did not happen: not the record's.
+    beside.extend_from_slice(&3u32.to_le_bytes());
+    beside.extend_from_slice(&[1, 2, 3]);
+    std::fs::write(path.with_extension("joins"), beside).unwrap();
+    let rewritten = postcard::to_stdvec(&stored).unwrap();
+    std::fs::write(path, &rewritten).unwrap();
+    let (before, after) = (blake3::hash(&bytes), blake3::hash(&rewritten));
+    for entry in std::fs::read_dir(path.with_extension("changes")).unwrap() {
+        let mark = entry.unwrap().path();
+        if std::fs::read(&mark).unwrap() == before.as_bytes() {
+            std::fs::write(&mark, after.as_bytes()).unwrap();
+        }
+    }
+}
+
+/// The change log at `path` as builds before the record's own changes were logged wrote it:
+/// each change of the host's copy framed with its length alone, no kind in its top bits, and its
+/// body the copy's steps alone, in each segment after `after`. Answers how many changes it
+/// rewrote.
+fn log_changes_of_the_copy_alone(path: &std::path::Path, after: Option<u64>) -> usize {
+    /// The bit of a frame's length that marks a change of the host's record now.
+    const RECORD: u32 = 1 << 29;
+    let mut rewritten = 0_usize;
+    for segment in segments(path) {
+        if after.is_some_and(|after| segment <= after) {
+            continue;
+        }
+        let file = path.with_extension("changes").join(segment.to_string());
+        let bytes = std::fs::read(&file).unwrap();
+        let mut rest = bytes.as_slice();
+        let mut old = Vec::new();
+        while let Some((len, tail)) = rest.split_first_chunk::<4>() {
+            let len = u32::from_le_bytes(*len);
+            let (_, tail) = tail.split_first_chunk::<8>().unwrap();
+            let (body, tail) = tail.split_at(usize::try_from(len & 0x1fff_ffff).unwrap());
+            rest = tail;
+            let (len, body) = if len & RECORD == 0 {
+                (len, body)
+            } else {
+                // The change's steps, then no change of the record above the copy.
+                let (none, steps) = body.split_last().unwrap();
+                assert_eq!(*none, 0, "a member's write changes nothing above the copy");
+                rewritten = rewritten.saturating_add(1);
+                (u32::try_from(steps.len()).unwrap(), steps)
+            };
+            old.extend_from_slice(&len.to_le_bytes());
+            old.extend_from_slice(&blake3::hash(body).as_bytes()[..8]);
+            old.extend_from_slice(body);
+        }
+        assert!(rest.is_empty());
+        std::fs::write(&file, old).unwrap();
+    }
+    rewritten
+}
+
+/// What builds before the record's own changes were logged kept opens with all of it: a
+/// workspace file naming join receipts in the file beside it, and a change log whose changes of
+/// the host's copy carry no kind, as a device that updates holds them. Changes kept after the
+/// start follow them, and the next whole write keeps every receipt in the file itself.
+#[test]
+fn what_an_earlier_build_kept_opens_with_everything_it_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, key) = made(dir.path());
+    let path = workspace.path.clone();
+    write(&mut workspace, &key, "first", false).unwrap();
+    let receipts = [receipt(&workspace, 1), receipt(&workspace, 2)];
+    let mut state = workspace.collaboration().clone();
+    state.join_completions.extend(receipts.iter().cloned());
+    workspace.commit_state(state).unwrap();
+    workspace.write_whole().unwrap();
+    drop(workspace);
+    file_receipts_beside(&path);
+    let written = segments(&path).last().copied();
+
+    let mut reopened = opened(&path, &["first"]);
+    assert_eq!(reopened.collaboration().join_completions, receipts);
+    write(&mut reopened, &key, "second", true).unwrap();
+    write(&mut reopened, &key, "third", false).unwrap();
+    drop(reopened);
+    assert_eq!(log_changes_of_the_copy_alone(&path, written), 2);
+
+    let mut reopened = opened(&path, &["first", "second", "third"]);
+    assert_eq!(reopened.collaboration().join_completions, receipts);
+    let third = receipt(&reopened, 3);
+    let mut state = reopened.collaboration().clone();
+    state.join_completions.push(third.clone());
+    reopened.commit_state(state).unwrap();
+    write(&mut reopened, &key, "fourth", false).unwrap();
+    drop(reopened);
+    let all = [receipts[0].clone(), receipts[1].clone(), third];
+
+    let mut reopened = opened(&path, &["first", "second", "third", "fourth"]);
+    assert_eq!(reopened.collaboration().join_completions, all);
+    reopened.write_whole().unwrap();
+    drop(reopened);
+    let reopened = opened(&path, &["first", "second", "third", "fourth"]);
+    assert_eq!(reopened.collaboration().join_completions, all);
+    assert!(
+        !path.with_extension("joins").exists(),
+        "a start after the record holds every receipt itself removes the file beside it"
+    );
+}

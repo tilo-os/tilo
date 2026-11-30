@@ -357,15 +357,20 @@ impl PeerParts {
             .map(|(segment, _)| *segment);
         let mut tail = 0_u64;
         for record in self.files.log.records()? {
-            if record.kind != change_log::Kind::Peer
-                || held.is_some_and(|held| record.at.segment <= held)
-            {
+            if held.is_some_and(|held| record.at.segment <= held) {
                 continue;
             }
             let segment = record.at.segment;
             let at = |error: String| format!("{}: segment {segment}: {error}", dir.display());
-            let change: Change =
-                postcard::from_bytes(&record.body).map_err(|error| at(error.to_string()))?;
+            let change = match record.kind {
+                change_log::Kind::Peer => postcard::from_bytes::<Change>(&record.body),
+                // A change an earlier build logged of the copy alone: the record above it
+                // changed nothing.
+                change_log::Kind::Copy => postcard::from_bytes::<Vec<Step>>(&record.body)
+                    .map(|peer| Change { peer, record: None }),
+                change_log::Kind::Documents | change_log::Kind::Frames => continue,
+            }
+            .map_err(|error| at(error.to_string()))?;
             apply(parts, change.peer).map_err(at)?;
             if let Some(change) = change.record {
                 take(&change).map_err(at)?;

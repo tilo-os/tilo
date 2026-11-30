@@ -95,6 +95,15 @@ The digests' meaning is written at the top of the file (``schema``). A layout
 recorded under another schema is compared by the check that wrote it, not this
 one: ``against BASE`` leaves it alone when BASE's schema is another.
 
+A format versioned by a constant may name the oldest version it still reads
+with ``oldest = "<path>:<CONST>"`` in its ``[[format]]`` table, as a
+``migration::Format`` does: ``check`` fails when that constant is not there or
+is above the version, and ``against BASE`` (and ``check --stable``) fails when
+it rises above the version BASE writes. A workspace's change log reads the
+records of every layout from its oldest on by their kind bits; one that read
+only its newest refused a device's whole state at start, so its layout is
+listed here and its floor named.
+
 ``check_wire_enums.py`` reads the same closure: an enum a stored root reaches
 is stored, so its variants move only with a new version of its format, exactly
 as a listed enum's.
@@ -938,11 +947,26 @@ def format_tables(root: Path) -> dict[str, str]:
     return {table["name"]: str(table.get("version", "")).strip() for table in formats(file.read_text())}
 
 
+def format_floors(root: Path) -> dict[str, str]:
+    """Each `[[format]]` that names the oldest version it reads, by name: its
+    `oldest`, as written."""
+    file = root / LAYOUTS
+    if not file.is_file():
+        return {}
+    return {
+        table["name"]: str(table["oldest"]).strip()
+        for table in formats(file.read_text())
+        if "oldest" in table
+    }
+
+
 def format_problems(root: Path) -> list[str]:
     """Each `[[format]]` whose `version` names neither `none` nor a `u32`
-    constant that exists."""
+    constant that exists, or whose `oldest` names no constant at most its
+    version."""
     problems = []
-    for name, written in sorted(format_tables(root).items()):
+    tables = format_tables(root)
+    for name, written in sorted(tables.items()):
         if written == "none" or constant_version(root, written) is not None:
             continue
         if written.isdigit():
@@ -951,6 +975,57 @@ def format_problems(root: Path) -> list[str]:
             f"{LAYOUTS}: format {name!r} declares `version = \"{written}\"`; name "
             "`<path>:<CONST>` of a `const NAME: u32 = N;`, or `none` for a format "
             "written with no version at all"
+        )
+    for name, written in sorted(format_floors(root).items()):
+        oldest = constant_version(root, written)
+        version = constant_version(root, tables.get(name, ""))
+        if oldest is None:
+            problems.append(
+                f"{LAYOUTS}: format {name!r} declares `oldest = \"{written}\"`; name "
+                "`<path>:<CONST>` of a `const NAME: u32 = N;` the code reads by"
+            )
+        elif version is None or oldest > version:
+            problems.append(
+                f"{LAYOUTS}: format {name!r} reads from version {oldest}, above the version "
+                "it is"
+            )
+    return problems
+
+
+def constant_version_at(root: Path, revision: str, written: str) -> int | None:
+    """The number a `<path>:<CONST>` named at `revision`, the crate where it is
+    now; `None` when the file or constant was not there."""
+    path, _, constant = written.partition(":")
+    try:
+        text = subprocess.check_output(
+            ["git", "show", f"{revision}:{tree_path(path, root)}"],
+            cwd=root,
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+    except subprocess.CalledProcessError:
+        return None
+    found = re.search(
+        rf"\bconst\s+{re.escape(constant)}\s*:\s*(?:u8|u16|u32)\s*=\s*([0-9]+)\s*;", text
+    )
+    return int(found.group(1)) if found else None
+
+
+def raised_floors(root: Path, base: str) -> list[str]:
+    """Each `[[format]]` whose oldest version read rose above the version
+    `base` writes: every device that updates from it holds that version."""
+    problems = []
+    tables = format_tables(root)
+    for name, written in sorted(format_floors(root).items()):
+        oldest = constant_version(root, written)
+        then = constant_version_at(root, base, tables.get(name, ""))
+        if oldest is None or then is None or oldest <= then:
+            continue
+        problems.append(
+            f"{LAYOUTS}: format {name!r} no longer reads version {then}, which {base} "
+            f"writes: its oldest is now {oldest} (`{written}`). Every device that updates "
+            "from it holds that version, and would refuse what it kept. Keep reading it, "
+            f"and test that a {then} the earlier build wrote reads"
         )
     return problems
 
@@ -1343,6 +1418,7 @@ def against(base: str, root: Path = ROOT) -> list[str]:
     return (
         changed_goldens(base, root, declared_goldens(root, now))
         + dropped_versions(root, base, then, now)
+        + raised_floors(root, base)
         + changed_layouts(root, base, now)
     )
 
@@ -1386,7 +1462,9 @@ def below_stable(root: Path, stable: str, remote: str = STABLE_REMOTE) -> list[s
             f"the released build's ref {stable!r} does not name a commit: without it no "
             "format's floor can be checked against what released devices hold"
         ]
-    return dropped_versions(root, stable, sources_at(root, stable), sources(root))
+    return dropped_versions(root, stable, sources_at(root, stable), sources(root)) + raised_floors(
+        root, stable
+    )
 
 
 def stored_closure(root: Path = ROOT) -> set[tuple[str, str]]:

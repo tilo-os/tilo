@@ -556,7 +556,17 @@ fn read_kept(
                 document_format::FORMAT.name
             ))
         })?;
-    let mut record = WorkspaceDocumentEntry::read(stored).map_err(at)?;
+    // Once the record names no receipts in the file beside it, nothing reads that file: an
+    // opening removes what an earlier build left of it.
+    if bring_up && stored.filed_receipts == 0 {
+        let receipts = path.with_extension(document_format::RECEIPTS);
+        if let Err(error) = std::fs::remove_file(&receipts)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(path = %receipts.display(), %error, "an earlier build's receipts file stays");
+        }
+    }
+    let mut record = WorkspaceDocumentEntry::read(stored, path).map_err(at)?;
     let collaboration = &mut record.collaboration;
     parts
         .logged(file, &mut record.peer, &mut |change| {

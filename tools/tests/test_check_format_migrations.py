@@ -593,6 +593,56 @@ class FormatMigrationTests(unittest.TestCase):
         )
         self.assertIn("declares `version", formats.check(root)[0])
 
+    def test_a_log_versioned_by_a_constant_reads_what_main_wrote(self):
+        # A workspace's change log reads each record by its kind bits: a new
+        # layout that stopped reading the one main wrote refused a device's
+        # whole state at start. Its floor may not rise above main's version.
+        log = (
+            "pub const LAYOUT: u32 = 2;\n"
+            "pub const OLDEST_LAYOUT: u32 = 1;\n\n"
+            "#[derive(serde::Serialize, serde::Deserialize)]\n"
+            "pub struct Change {\n    pub steps: Vec<u8>,\n}\n"
+        )
+        layouts = (
+            '[[format]]\nname = "fixture log"\n'
+            'version = "crates/x/src/log.rs:LAYOUT"\n'
+            'oldest = "crates/x/src/log.rs:OLDEST_LAYOUT"\n\n'
+        )
+        root = self.stored({"log.rs": log}, layouts)
+        root_layouts = root / "tools/policy/stored_layouts.toml"
+        root_layouts.write_text(
+            layouts + self.pinned(root, "crates/x/src/log.rs:Change", "fixture log", 2)
+        )
+        self.assertEqual(formats.check(root), [])
+        self.git(root, "init", "-q", "-b", "main")
+        self.git(root, "config", "user.email", "t@example.com")
+        self.git(root, "config", "user.name", "t")
+        self.git(root, "add", ".")
+        self.git(root, "commit", "-qm", "base")
+        # The layout changes under its number: the check asks for a new one.
+        changed = log.replace("pub steps: Vec<u8>,", "pub steps: Vec<u8>,\n    pub record: u8,")
+        (root / "crates/x/src/log.rs").write_text(changed)
+        found = formats.check(root)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("step that brings up", found[0])
+        # A new number that still reads what main wrote lands.
+        (root / "crates/x/src/log.rs").write_text(changed.replace("LAYOUT: u32 = 2", "LAYOUT: u32 = 3"))
+        self.assertEqual(formats.pin(root), [])
+        self.assertEqual(formats.check(root), [])
+        self.assertEqual(formats.against("main", root), [])
+        # One that stops reading it does not.
+        (root / "crates/x/src/log.rs").write_text(
+            changed.replace("LAYOUT: u32 = 2", "LAYOUT: u32 = 3").replace(
+                "OLDEST_LAYOUT: u32 = 1", "OLDEST_LAYOUT: u32 = 3"
+            )
+        )
+        found = formats.against("main", root)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("no longer reads version 2", found[0])
+        # A floor above the version is no floor.
+        (root / "crates/x/src/log.rs").write_text(log.replace("OLDEST_LAYOUT: u32 = 1", "OLDEST_LAYOUT: u32 = 4"))
+        self.assertTrue(any("above the version" in p for p in formats.check(root)))
+
     def test_a_format_with_no_version_fails_on_any_change(self):
         # Frames a store writes without a header: a later build cannot tell
         # one layout from another, so any change is a change of meaning.

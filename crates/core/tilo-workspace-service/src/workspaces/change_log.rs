@@ -27,12 +27,23 @@ use std::sync::{Arc, Mutex};
 use tilo_lock::MutexRecover as _;
 
 /// The bits of a record's length that say what it keeps: the store's documents, frames the
-/// device's store keeps, or a change of the host's record. A record with none of them is of the
-/// layout before the host's record was kept with its copy, which this build refuses.
+/// device's store keeps, or a change of the host's record. A record with none of them is a change
+/// of the host's copy alone, as builds before the record's own changes were logged wrote it
+/// ([`Kind::Copy`]): this build reads it as a change of the record that changed nothing above
+/// the copy. A record with more than one is of a layout this build does not know, and refused.
 const DOCUMENTS: u32 = 1 << 31;
 const FRAMES: u32 = 1 << 30;
 const RECORD: u32 = 1 << 29;
 const KINDS: u32 = DOCUMENTS | FRAMES | RECORD;
+
+/// The layout of the records this build appends: 2, a change of the host's record marked
+/// [`RECORD`], its body the copy's steps and the record's own change. Layout 1 marked no change
+/// of the host's ([`Kind::Copy`]). A device holds the log an earlier build appended to, so a
+/// layout change reads every layout from [`OLDEST_LAYOUT`] on, each by its kind bits.
+pub(super) const LAYOUT: u32 = 2;
+
+/// The oldest layout this build reads the records of.
+pub(super) const OLDEST_LAYOUT: u32 = 1;
 
 /// Why a write of a workspace this device let go is refused.
 pub(super) const LET_GO: &str = "the workspace was let go on this device";
@@ -103,6 +114,10 @@ pub(super) enum Kind {
     /// A change of the host's record of the workspace: its copy of the members' history, its
     /// join log, or both.
     Peer,
+    /// A change of the host's copy of the members' history alone, as builds before the record's
+    /// own changes were logged wrote every change of the host's: its length carries no kind.
+    /// Read back from the logs those builds left; this build writes [`Kind::Peer`].
+    Copy,
     /// What a store document took.
     Documents,
     /// Bytes the device's store appended to one of the workspace's segments: the segment's
@@ -159,6 +174,7 @@ pub(super) fn frame(kind: Kind, body: &[u8]) -> Result<Vec<u8>, String> {
         .ok_or("a change is too large for the workspace's change log")?;
     let len = match kind {
         Kind::Peer => len | RECORD,
+        Kind::Copy => len,
         Kind::Documents => len | DOCUMENTS,
         Kind::Frames => len | FRAMES,
     };
@@ -219,6 +235,7 @@ fn read(segment: u64, bytes: &[u8]) -> (Vec<Record>, End) {
             DOCUMENTS => Kind::Documents,
             FRAMES => Kind::Frames,
             RECORD => Kind::Peer,
+            0 => Kind::Copy,
             _ => return (records, End::Foreign(at as u64)),
         };
         at = bytes.len().saturating_sub(after.len());
@@ -338,7 +355,8 @@ fn read_all(dir: &Path) -> Result<(Vec<Record>, Cuts), String> {
             End::Foreign(at) => {
                 return Err(format!(
                     "{}: segment {segment} of the workspace's change log holds a change at byte \
-                     {at} of a layout this build does not read",
+                     {at} of a layout this build does not read, which reads layouts \
+                     {OLDEST_LAYOUT} to {LAYOUT}",
                     path.display()
                 ));
             }
