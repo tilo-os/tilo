@@ -3280,6 +3280,63 @@ fn store_commands_are_answered_without_waiting_for_each_other() {
     thread.join().unwrap();
 }
 
+/// A store command is a command to the workspace's store, and a document the app queued that
+/// waits for the app to take in its route's first read is no part of it: the app's thread is
+/// busy with the command while that read waits, so a command made to wait for the document is
+/// answered with nothing for as long as its patience.
+#[cfg(unix)]
+#[test]
+fn a_store_command_does_not_wait_for_a_document_held_on_the_apps_first_read() {
+    let captures = Arc::new(std::sync::Mutex::new(Captures::default()));
+    let (observed, release) = captures.lock().unwrap().hold_document();
+    let broker = FakeBroker {
+        captures: Arc::clone(&captures),
+        ..FakeBroker::default()
+    };
+    let (fd, _captures, thread) = stand_up_fake_broker(broker);
+    let mut manager =
+        CollaborationManager::from_sdk_fd_for_test(fd, "so.tilo.held", Uuid::new_v4());
+    // The first document waits at the store's write.
+    assert!(manager.send(CollabRequest::document_incremental(change("first"))));
+    tilo_test_env::recv("the held document RPC", &observed);
+    assert!(manager.send(CollabRequest::document_incremental(change("held"))));
+    // The route's first read is not taken in yet, as it is not while the app's own thread is
+    // blocked on the store: the queued document waits for it.
+    let state = broker_state(&manager);
+    let ready = state
+        .document_reads
+        .close_for_test(&manager.primary_route().unwrap().route.channel_id());
+    let before = publication_hold_waits(&state);
+    release.send(Ok(())).unwrap();
+    wait_held_at_publication(&state, before);
+    // The store command the app asked meanwhile reaches the store, and is answered, while the
+    // document still waits.
+    let command = serde_json::to_vec(&collab_types::store::wire::Command::RecordChanges {
+        record: None,
+        after: Vec::new(),
+        from: 0,
+    })
+    .unwrap();
+    manager.send(CollabRequest::ResourceCommand {
+        request_id: 1,
+        command,
+    });
+    eventually(
+        "the store answers while the document waits for the app's first read",
+        || {
+            manager.poll().iter().any(|event| {
+                matches!(
+                    event,
+                    CollabEvent::ResourceCommandResult { request_id: 1, .. }
+                )
+            })
+        },
+    );
+    state.document_reads.open_for_test(&ready);
+    drop(manager);
+    thread.join().unwrap();
+}
+
 /// Wait for `done`, polling: the worker and the fake broker run on their
 /// own threads.
 pub fn eventually(what: &str, mut done: impl FnMut() -> bool) {

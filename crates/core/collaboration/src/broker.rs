@@ -3850,7 +3850,10 @@ impl SdkRoute {
 /// holds up the next document, never a report, a presence word or a search
 /// index delta. Everything else still goes out after the documents asked
 /// before it ([`orders_after_documents`]): an invocation's outcome never
-/// reaches the host ahead of its change.
+/// reaches the host ahead of its change. A store command is the store's,
+/// decided against the workspace's records and not a document: it goes out at
+/// once, so a document held for the app to take in its route's read never
+/// holds the command the app waits on.
 struct DocumentQueue {
     jobs: tokio_mpsc::UnboundedSender<QueuedJob>,
     task: tokio::task::JoinHandle<()>,
@@ -3950,9 +3953,19 @@ impl DocumentQueue {
 
 /// Whether `command` goes out only after the documents asked before it. Only
 /// what no document's outcome bears on passes them: a local action report
-/// (admission is no publication), a presence word and a search index delta.
+/// (admission is no publication), a presence word, a search index delta and a
+/// store command. The store decides a command against the workspace's records,
+/// never against a document published beside it, and a document may wait for
+/// the app to take in its route's first read: the app's own thread is the one
+/// a store command holds, so a command waiting for that document would be
+/// answered with nothing for as long as the app waits for it.
 fn orders_after_documents(command: &SdkCommand) -> bool {
     !matches!(
+        command,
+        SdkCommand::Resources { .. }
+            | SdkCommand::Primary(CollabRequest::ResourceCommand { .. })
+            | SdkCommand::ToRoute(_, CollabRequest::ResourceCommand { .. })
+    ) && !matches!(
         command,
         SdkCommand::Primary(request) | SdkCommand::ToRoute(_, request)
             if matches!(
