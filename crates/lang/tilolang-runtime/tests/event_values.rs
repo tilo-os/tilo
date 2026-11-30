@@ -4,8 +4,8 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
-    use tilolang_runtime::{AmStore, Runtime, Value};
+    use crate::support::*;
+    use tilolang_runtime::{Runtime, Value};
 
     const SOURCE: &str = r#"app so.tilo.sums "Sums"
 
@@ -56,7 +56,7 @@ view home(c: Calculator) {
         {
             let app = App::compile(SOURCE, &[]);
             let auth = TestAuthority::new();
-            let rt = Runtime::new(AmStore::new(), auth.clone()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), auth.clone()).unwrap();
             auth.trust(&app.load(&rt));
             let root = rt.create_root("Calculator").unwrap();
             let calculated = app.action("calculated");

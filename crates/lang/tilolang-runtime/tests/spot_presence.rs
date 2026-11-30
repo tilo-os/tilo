@@ -9,9 +9,9 @@ mod cases {
         clippy::float_cmp,
         reason = "a test's own numbers, which the view declares unchanged"
     )]
-    use crate::common::*;
+    use crate::support::*;
     use tilolang_runtime::{
-        Actor, AmStore, InvokeOutcome, ResourceRef, Runtime, UiNode, Value, ViewInstance,
+        Actor, InvokeOutcome, ResourceRef, Runtime, UiNode, Value, ViewInstance,
     };
 
     /// An app whose one view draws a document and says where its person is in it: their place
@@ -51,7 +51,7 @@ fn teammates(b: Board) -> Text {
     impl Spots {
         fn new() -> Self {
             let app = App::compile(SOURCE, &[]);
-            let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
             app.load(&rt);
             let board = rt.create("Board").unwrap();
             Self { rt, app, board }
@@ -201,7 +201,7 @@ view board(b: Board) {
         // that read it runs again when it moves. Nothing of it is handed to the record.
         {
             let app = App::compile(KEPT, &[]);
-            let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
             app.load(&rt);
             let board = rt.create("Board").unwrap();
             let mut view = rt

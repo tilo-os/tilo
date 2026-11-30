@@ -4,8 +4,8 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
-    use tilolang_runtime::{AmStore, ResourceRef, Runtime, UiNode, Value, ViewInstance};
+    use crate::support::*;
+    use tilolang_runtime::{ResourceRef, Runtime, UiNode, Value, ViewInstance};
 
     const SOURCE: &str = r##"app so.tilo.saves "Saves"
 
@@ -60,7 +60,7 @@ view window(s: Saves) {
     impl Bench {
         fn new() -> Self {
             let authority = TestAuthority::new();
-            let rt = Runtime::new(AmStore::new(), authority.clone()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), authority.clone()).unwrap();
             let files = Files::default();
             rt.set_blobs(files.clone());
             let app = App::compile(SOURCE, &[]);

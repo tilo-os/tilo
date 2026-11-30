@@ -4,8 +4,8 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
-    use tilolang_runtime::{AmStore, ResourceRef, Runtime, Value};
+    use crate::support::*;
+    use tilolang_runtime::{ResourceRef, Runtime, Value};
 
     const SOURCE: &str = r#"app so.tilo.seeded "Seeded"
 
@@ -43,7 +43,7 @@ action add(b: Bar, name: Text) {
     /// A device running `app`, the one package both devices installed, with the root made.
     fn device(app: &App) -> (Runtime, ResourceRef, String) {
         let authority = TestAuthority::new();
-        let rt = Runtime::new(AmStore::new(), authority.clone()).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), authority.clone()).unwrap();
         authority.trust(&app.load(&rt));
         let bar = rt.create_root("Bar").unwrap();
         let add = app.action("add");

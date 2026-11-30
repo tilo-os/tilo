@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
+    use crate::support::*;
     use tilolang_runtime::{Patch, Value};
 
     fn world() -> (World, tilolang_runtime::ResourceRef) {

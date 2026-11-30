@@ -6,11 +6,11 @@ mod cases {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use crate::common::*;
+    use crate::support::*;
     use serde_json::{Value as Json, json};
     use tilolang_runtime::delegate::{Invocation, Invoked, Invoker};
     use tilolang_runtime::view_state::StateKey;
-    use tilolang_runtime::{AmStore, ResourceRef, Runtime, Value};
+    use tilolang_runtime::{ResourceRef, Runtime, Value};
 
     const SOURCE: &str = r#"app so.tilo.bar "Bar"
 
@@ -51,7 +51,7 @@ action read(b: Board) -> Text {
     fn world(found: Option<Json>) -> (Runtime, App, ResourceRef, Elsewhere) {
         let dispatch = Elsewhere(Rc::new(RefCell::new(found)));
         let app = App::compile(SOURCE, &[]);
-        let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
         rt.set_foreign_invoker(dispatch.clone());
         app.load(&rt);
         let board = rt.create_root("Board").unwrap();

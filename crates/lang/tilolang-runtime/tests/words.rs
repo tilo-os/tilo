@@ -8,9 +8,9 @@ mod cases {
     use std::path::Path;
     use std::rc::Rc;
 
-    use crate::common::*;
+    use crate::support::*;
     use tilolang::source::compile_package;
-    use tilolang_runtime::{AmStore, Runtime, Value, Words};
+    use tilolang_runtime::{Runtime, Value, Words};
 
     /// A reader who resolves a message from the catalogue of one language, and reads the source
     /// text where the package has none: what a window's host does with the catalogues a package's
@@ -139,10 +139,10 @@ view note(n: Note) {
             view.poll_patches().unwrap();
             text_prop(of_kind(view.tree(), "ui.Text")[0], "value")
         };
-        let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
         app.load(&rt);
         assert_eq!(shown(&rt), "\u{201c}Ada\u{201d}", "the source's marks");
-        let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
         app.load(&rt);
         rt.set_words(German);
         assert_eq!(shown(&rt), "\u{201e}Ada\u{201c}", "a German reader's marks");
@@ -205,7 +205,7 @@ view editor_with_own_words(n: Note) {
                 .id
                 .clone();
             for (language, expected) in [("en-US", "Increment"), ("de-DE", "Erhöhen")] {
-                let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+                let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
                 rt.set_words(Speaking::new(language));
                 rt.load_compiled(compiled).unwrap();
                 let c = rt.create("Counter").unwrap();
@@ -230,7 +230,7 @@ view editor_with_own_words(n: Note) {
         // placeholder.
         {
             let app = App::compile(TITLED, &[]);
-            let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
             app.load(&rt);
             rt.set_words(German);
             let nb = rt.create("Notebook").unwrap();
@@ -308,7 +308,7 @@ view draft_editor(d: Draft) {
 }
 "#;
             let app = App::compile(DRAFTS, &[]);
-            let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
             app.load(&rt);
             let ds = rt.create("Drafts").unwrap();
             let draft = |subject: &str| {
@@ -379,7 +379,7 @@ view draft_editor(d: Draft) {
                 "a filter's label is a message: {catalogue}"
             );
 
-            let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
             app.load(&rt);
             rt.set_words(German);
             let inbox = rt.create("Inbox").unwrap();

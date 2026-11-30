@@ -10,12 +10,12 @@ mod cases {
     use std::collections::HashMap;
     use std::rc::Rc;
 
-    use crate::common::*;
+    use crate::support::*;
     use tilolang_runtime::blob::{BlobHost, FileRequest, FileValue, SaveRequest, Saved};
     use tilolang_runtime::meta::FieldKind;
     use tilolang_runtime::origin::OriginWrite;
     use tilolang_runtime::store::{BytesData, FieldSpec, Store as _};
-    use tilolang_runtime::{AmStore, ResourceRef, Runtime, Value};
+    use tilolang_runtime::{ResourceRef, Runtime, Value};
 
     const SOURCE: &str = r#"app so.tilo.bytes "Bytes"
 
@@ -70,7 +70,7 @@ view printed(r: Run) {
     }
 
     /// A runtime over `store` with `app` loaded, and the same content store as every other.
-    fn runtime_with(store: &AmStore, blobs: &MemoryBlobs, app: &App) -> Runtime {
+    fn runtime_with(store: &ResourceStore, blobs: &MemoryBlobs, app: &App) -> Runtime {
         let rt = Runtime::new(store.clone(), TestAuthority::new()).unwrap();
         app.load(&rt);
         rt.set_blobs(blobs.clone());
@@ -79,7 +79,7 @@ view printed(r: Run) {
 
     /// A runtime over `store`, the app compiled and loaded, and the same content store as every
     /// other.
-    fn runtime(store: &AmStore, blobs: &MemoryBlobs) -> (Runtime, App) {
+    fn runtime(store: &ResourceStore, blobs: &MemoryBlobs) -> (Runtime, App) {
         let app = App::compile(SOURCE, &[]);
         let rt = runtime_with(store, blobs, &app);
         (rt, app)
@@ -98,7 +98,7 @@ view printed(r: Run) {
     }
 
     /// What the store keeps under the record's `output`, without reading it as a value.
-    fn stored(store: &AmStore, run: &ResourceRef, app: &App) -> BytesData {
+    fn stored(store: &ResourceStore, run: &ResourceRef, app: &App) -> BytesData {
         match store
             .read(
                 run,
@@ -145,7 +145,7 @@ view printed(r: Run) {
         phase a_small_output_lives_inside_the_record;
         {
             let blobs = MemoryBlobs::default();
-            let store = AmStore::new();
+            let store = ResourceStore::in_memory();
             let (rt, app) = runtime(&store, &blobs);
             let run = rt.create(&run_type(&app)).unwrap();
 
@@ -166,7 +166,7 @@ view printed(r: Run) {
         phase a_large_output_is_kept_by_the_content_store;
         {
             let blobs = MemoryBlobs::default();
-            let store = AmStore::new();
+            let store = ResourceStore::in_memory();
             let (rt, app) = runtime(&store, &blobs);
             let run = rt.create(&run_type(&app)).unwrap();
 
@@ -193,12 +193,12 @@ view printed(r: Run) {
         phase the_reference_reaches_another_device_and_reads_the_bytes;
         {
             let blobs = MemoryBlobs::default();
-            let (mut a, mut b) = (AmStore::new(), AmStore::new());
+            let (a, b) = (Peer::new(), Peer::new());
             let app = App::compile(SOURCE, &[]);
             let ra = runtime_with(&a, &blobs, &app);
             let rb = runtime_with(&b, &blobs, &app);
             let run = ra.create(&run_type(&app)).unwrap();
-            a.sync_with(&mut b).unwrap();
+            sync(&a, &b).unwrap();
 
             let printed: Vec<u8> = (0..4096u32).map(|i| u8::try_from(i % 253).unwrap()).collect();
             engine_writes(&ra, &run, printed.clone());
@@ -208,7 +208,7 @@ view printed(r: Run) {
                 "the other device holds the record but not what was written after it synced"
             );
 
-            a.sync_with(&mut b).unwrap();
+            sync(&a, &b).unwrap();
             assert_eq!(
                 rb.read(&run, "output").unwrap(),
                 Value::Bytes(Rc::new(printed)),
@@ -222,7 +222,7 @@ view printed(r: Run) {
         phase an_action_writes_bytes_and_a_view_counts_them;
         {
             let blobs = MemoryBlobs::default();
-            let store = AmStore::new();
+            let store = ResourceStore::in_memory();
             let (rt, app) = runtime(&store, &blobs);
             let run = rt.create(&run_type(&app)).unwrap();
 

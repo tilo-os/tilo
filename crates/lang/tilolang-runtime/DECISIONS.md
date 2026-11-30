@@ -6,8 +6,8 @@ Each entry is the simplest choice consistent with `docs/designs/app-language`.
   (`begin/apply/commit/rollback/read`), not `Txn<'_>` borrowing the store, so the host keeps the
   store while guest code runs. The store speaks in `Mutation`s and `FieldValue`s keyed by field
   id and merge kind; it never sees types. Documents join a transaction when first mutated.
-- **`AmStore` is a handle.** Clones share the documents (`Rc<RefCell>`), so a runtime and a test
-  both hold one, and `sync_with` syncs the union of both stores' documents.
+- **The store is a handle.** A store's clones share its documents, so a runtime and a test both
+  hold one; two devices sync by merging the documents their ports hold.
 - **Structural fields exist from creation.** Counters, text, collections (`$order`), sets, maps
   and the `$effects` are created with the document or item, so concurrent first writes merge.
 - **Registers.** Int, Float, Bool and Text registers are native scalars; every other runtime value
@@ -427,7 +427,7 @@ What a host relies on. A tilolang app that misses a budget is a bug in the runti
     read from the index's order rather than by listing again. Each change says how its
     listings moved: `ChangeSummary::listings`, steps `Splice::Insert{at, item}` and
     `Splice::Remove{at, item}` (a move is both) in order; a collection named in `fields` without
-    steps changed in a way the store could not say. `AmStore` tells the steps of its own
+    steps changed in a way the store could not say. The store tells the steps of its own
     mutations. A reader checks the steps as it goes (a removal names its item, an insertion
     must not find its item there) and its count against the listing at the end, and rebuilds
     from the listing when they do not fit. The read cache keeps the items cached within a

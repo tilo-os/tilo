@@ -5,10 +5,10 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
-    use tilolang_runtime::{Actor, AmStore, ResourceRef, Runtime, UiNode, Value, ViewInstance};
+    use crate::support::*;
+    use tilolang_runtime::{Actor, ResourceRef, Runtime, UiNode, Value, ViewInstance};
 
-    const TASKS: &str = crate::common::TASKS_SOURCE;
+    const TASKS: &str = crate::support::TASKS_SOURCE;
     const BOARD: &str = include_str!("../../../../apps/tl/board/app.tl");
 
     /// An app installed in a workspace of its own: its actions runnable, its views openable.
@@ -21,7 +21,7 @@ mod cases {
     }
 
     fn install(source: &str) -> Installed {
-        let store = AmStore::new();
+        let store = ResourceStore::in_memory();
         let auth = TestAuthority::new();
         let rt = Runtime::new(store, auth.clone()).unwrap();
         let imports = Uses::load(&rt, "tasks", |loaded| auth.trust(loaded));

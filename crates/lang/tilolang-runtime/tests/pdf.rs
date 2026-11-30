@@ -5,9 +5,9 @@
 #[cfg(test)]
 mod cases {
 
-    use crate::common::*;
+    use crate::support::*;
     use tilolang_runtime::blob::FileValue;
-    use tilolang_runtime::{AmStore, Runtime, Value};
+    use tilolang_runtime::{Runtime, Value};
 
     const SOURCE: &str = r#"app so.tilo.papers "Papers"
 
@@ -99,7 +99,7 @@ action refused(s: Shelf, f: File) {
     impl Bench {
         fn new() -> Self {
             let authority = TestAuthority::new();
-            let rt = Runtime::new(AmStore::new(), authority.clone()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), authority.clone()).unwrap();
             rt.set_pdf(Reader);
             let store = Files::default();
             let paper = store.keeping("paper.pdf", "application/pdf", b"%PDF-1.7 a paper");

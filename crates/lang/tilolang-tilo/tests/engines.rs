@@ -2,7 +2,8 @@
 //! arithmetic computes natively, on whichever engine that is.
 
 use crate::fixtures::solo;
-use tilolang_runtime::{Actor, AmStore, InvokeOutcome, Runtime, Value};
+use tilolang_runtime::{Actor, InvokeOutcome, Runtime, Value};
+use tilolang_tilo::resources::ResourceStore;
 
 /// The suites run on each engine by naming it in `TILOLANG_ENGINE`; a run that names an engine
 /// this build lacks fails here instead of passing on the default one.
@@ -40,7 +41,7 @@ fn the_compute_workload_computes_what_rust_does() {
         let found = package.meta.actions.iter().find(|a| a.name == name);
         found.unwrap().id.clone()
     };
-    let rt = Runtime::new(AmStore::new(), solo()).unwrap();
+    let rt = Runtime::new(ResourceStore::in_memory(), solo()).unwrap();
     rt.load_wasm(&package.wasm).unwrap();
     let lab = rt.create("Lab").unwrap();
     let who = Actor::from(tilolang_tilo::runtime::ids::MemberId::person("test"));

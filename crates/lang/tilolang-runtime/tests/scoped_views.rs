@@ -4,8 +4,8 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
-    use tilolang_runtime::{AmStore, ResourceRef, Runtime, Value};
+    use crate::support::*;
+    use tilolang_runtime::{ResourceRef, Runtime, Value};
 
     const OTHER: &str = r#"app so.tilo.scoped.other "Other"
 
@@ -92,7 +92,7 @@ view window(n: Notes) {
 "#;
 
     fn runtime() -> Runtime {
-        Runtime::new(AmStore::new(), TestAuthority::new()).unwrap()
+        Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap()
     }
 
     fn res(r: &ResourceRef) -> Value {

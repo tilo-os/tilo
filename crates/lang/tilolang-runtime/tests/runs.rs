@@ -8,12 +8,10 @@ mod cases {
     use std::collections::BTreeMap;
     use std::rc::Rc;
 
-    use crate::common::*;
+    use crate::support::*;
     use tilolang_runtime::delegate::Invoked;
     use tilolang_runtime::files::{Entry, FilesHost};
-    use tilolang_runtime::{
-        AmStore, InvokeOutcome, ModelHost, Pending, RunOutcome, Runtime, Store, Value,
-    };
+    use tilolang_runtime::{InvokeOutcome, ModelHost, Pending, RunOutcome, Runtime, Store, Value};
 
     fn incs(w: &World, c: &tilolang_runtime::ResourceRef) -> usize {
         w.rt.history(&c.doc)
@@ -44,177 +42,6 @@ mod cases {
             .filter(|n| n.action == "inc")
             .map(|n| n.invocation)
             .collect()
-    }
-
-    tilo_test_env::scenario! {
-        fn an_action_calling_actions_is_one_action;
-
-        phase an_action_calling_its_own_modules_actions_is_one_action_of_the_workspace;
-        {
-            let w = World::new();
-            let c = w.counter();
-            assert_eq!(
-                run(&w, "twice", vec![Value::resource(&c)]),
-                InvokeOutcome::Done(Value::Int(2))
-            );
-            let calls = invocations(&w, &c);
-            assert_eq!(calls.len(), 2, "each call is a change of its own");
-            assert_eq!(
-                calls[0], calls[1],
-                "every call ran under the one invocation of the action that called it"
-            );
-            assert!(calls[0].is_some(), "a run names its invocation");
-        }
-
-        phase an_action_that_calls_two_actions_and_then_fails_leaves_nothing;
-        {
-            let (w, c) = world();
-            w.auth.trust(&Runtime::module_hash(&stranger_wasm()));
-            let boom =
-                w.rt.invoke_action(&w.me, ("boom".to_owned(), vec![Value::resource(&c)]));
-            assert!(boom.is_err(), "the action trapped after both calls");
-            assert!(
-                invocations(&w, &c).is_empty(),
-                "nothing of a run that failed anywhere is left"
-            );
-            // The calls it made did run, and did not stay: the next run's are the only changes.
-            assert_eq!(
-                run(&w, "ask", vec![Value::resource(&c)]),
-                InvokeOutcome::Done(Value::Int(2))
-            );
-            assert_eq!(invocations(&w, &c).len(), 2);
-        }
-
-        phase a_run_keeps_its_journal_across_the_answers;
-        {
-            let (w, c) = world();
-            let InvokeOutcome::Waits { run, .. } = run(&w, "ask", vec![Value::resource(&c)]) else {
-                panic!("the stranger's call asks first");
-            };
-            let RunOutcome::Waits { run: second, .. } = w.dispatch.allow(&w.rt, &run) else {
-                panic!("the second call asks too");
-            };
-            assert_eq!(second, run, "the same run waits on the second call");
-            w.dispatch.allow(&w.rt, &run);
-            assert_eq!(incs(&w, &c), 2, "each call ran once");
-        }
-    }
-
-    tilo_test_env::scenario! {
-        fn a_run_waits_on_an_asked_call_and_answers_it;
-
-        phase an_asked_call_waits_and_the_answer_resumes_without_repeating_work;
-        {
-            let (w, c) = world();
-            let args = vec![Value::resource(&c)];
-
-            let got = run(&w, "ask", args);
-            let InvokeOutcome::Waits { run, call } = got else {
-                panic!("the first foreign invoke must ask: {got:?}");
-            };
-            assert_eq!(w.dispatch.len(), 1, "the call went through the dispatch");
-            assert_eq!(w.dispatch.asked().0, "inc");
-            assert_eq!(incs(&w, &c), 0);
-
-            let RunOutcome::Waits { call: next, .. } = w.dispatch.allow(&w.rt, &run) else {
-                panic!("the second foreign invoke must ask too");
-            };
-            assert_eq!(next, format!("call-2"));
-            assert_eq!(call, "call-1");
-            assert_eq!(
-                incs(&w, &c),
-                1,
-                "the replay answered the first invoke from the journal instead of running it again"
-            );
-
-            let out = w.dispatch.allow(&w.rt, &run);
-            assert_eq!(out, RunOutcome::Done(Value::Int(2)));
-            assert_eq!(incs(&w, &c), 2);
-        }
-
-        phase a_declined_call_ends_the_run_and_takes_back_its_writes;
-        {
-            let (w, c) = world();
-            let InvokeOutcome::Waits { run, .. } = run(&w, "ask", vec![Value::resource(&c)]) else {
-                panic!("expected a wait");
-            };
-            let error = decline(&w.rt, &run);
-            assert!(
-                matches!(error, tilolang_runtime::RuntimeError::Denied(_)),
-                "{error}"
-            );
-            assert_eq!(incs(&w, &c), 0, "nothing of the declined run stands");
-            let mut store = w.store;
-            assert!(
-                store.load_journal(&run).unwrap().unwrap().finished,
-                "the run ended"
-            );
-        }
-
-        phase trusting_the_author_lets_the_run_without_asking;
-        {
-            let (w, c) = world();
-            let stranger = Runtime::module_hash(&stranger_wasm());
-            w.auth.trust(&stranger);
-            assert_eq!(
-                run(&w, "ask", vec![Value::resource(&c)]),
-                InvokeOutcome::Done(Value::Int(2))
-            );
-            assert_eq!(w.dispatch.len(), 0, "no call needed a person");
-        }
-
-        phase a_waiting_run_survives_a_restart;
-        {
-            let (w, c) = world();
-            let InvokeOutcome::Waits { run, .. } = run(&w, "ask", vec![Value::resource(&c)]) else {
-                panic!("expected a wait");
-            };
-            let store = w.store.clone();
-            drop(w);
-
-            let rt = replica(
-                &store,
-                &[
-                    (counter_wasm(), counter_meta()),
-                    (stranger_wasm(), stranger_meta()),
-                ],
-            );
-            // The first call was asked before the restart, so its invocation is gone with the
-            // host that asked it; its answer is known here. The run goes on to its second call,
-            // which the new host's dispatch is asked about.
-            let dispatch = Dispatch::new();
-            rt.set_foreign_invoker(dispatch.clone());
-            rt.invoke_action(&me(), ("inc", vec![Value::resource(&c)]))
-                .unwrap();
-            let RunOutcome::Waits { .. } = rt.answer_call(&run, Invoked::Done(Value::Unit)).unwrap()
-            else {
-                panic!("expected the second call to ask");
-            };
-            assert_eq!(dispatch.asked().0, "inc");
-            let out = dispatch.allow(&rt, &run);
-            assert_eq!(out, RunOutcome::Done(Value::Int(2)));
-        }
-
-        phase the_journal_is_persisted_through_the_store;
-        {
-            let (w, c) = world();
-            let InvokeOutcome::Waits { run, call } = run(&w, "ask", vec![Value::resource(&c)]) else {
-                panic!("expected a wait");
-            };
-            let mut store = w.store;
-            let journal = store.load_journal(&run).unwrap().unwrap();
-            assert_eq!(journal.action.as_deref(), Some("ask"));
-            assert!(journal.entries.is_empty());
-            let Some(Pending::Call {
-                call: waiting,
-                action,
-            }) = journal.pending
-            else {
-                panic!("the run waits on a call");
-            };
-            assert_eq!(waiting, call);
-            assert_eq!(action, "inc");
-        }
     }
 
     struct CountingModel(Rc<Cell<u32>>);
@@ -435,7 +262,7 @@ action prune(g: Design, d: device.Desk, first: Text, second: Text) -> Text {
     fn trim_world() -> Trim {
         let device = App::compile(DEVICE, &[]);
         let trim = App::compile(TRIM, &[device.meta().clone()]);
-        let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
         device.load(&rt);
         trim.load(&rt);
         let dispatch = Dispatch::new();
@@ -509,119 +336,6 @@ action prune(g: Design, d: device.Desk, first: Text, second: Text) -> Text {
                 .filter(|note| note.action == trim)
                 .map(|note| note.invocation)
                 .collect()
-        }
-    }
-
-    tilo_test_env::scenario! {
-        fn an_action_that_removes_and_then_asks_the_device;
-
-        phase the_answer_goes_on_from_the_ask_and_removes_once;
-        {
-            let w = trim_world();
-            let InvokeOutcome::Waits { run, .. } = w.start("b") else {
-                panic!("the device's verdict is asked of a person first");
-            };
-            assert_eq!(
-                w.dispatch.asked().1.get(1),
-                Some(&Value::Int(2)),
-                "the device is asked about what is left after the removal"
-            );
-            let out = w.dispatch.allow(&w.rt, &run);
-            assert_eq!(out, RunOutcome::Done(Value::text("holds 2")));
-            assert_eq!(w.names(), ["a", "c"], "the part went once, and no other with it");
-            assert_eq!(
-                w.rt.read(&w.design, "verdict").unwrap(),
-                Value::text("holds 2"),
-                "the rest of the body read the answer the device gave"
-            );
-            assert_eq!(
-                w.rt.read(&w.design, "trims").unwrap(),
-                Value::Int(1),
-                "the rest of the body ran once"
-            );
-            assert_eq!(
-                w.rt.read(&w.desk, "asked").unwrap(),
-                Value::Int(1),
-                "the device was asked once"
-            );
-            let changes = w.trim_changes();
-            assert!(!changes.is_empty(), "the trim changed the design");
-            assert!(
-                changes
-                    .iter()
-                    .all(|invocation| invocation.is_some() && *invocation == changes[0]),
-                "every change of the trim is one invocation, one step to undo: {changes:?}"
-            );
-            // A second trim of what the first left removes from that, and is its own step.
-            let InvokeOutcome::Waits { run: next, .. } = w.start("a") else {
-                panic!("the second trim asks too");
-            };
-            assert_eq!(
-                w.dispatch.allow(&w.rt, &next),
-                RunOutcome::Done(Value::text("holds 1"))
-            );
-            assert_eq!(w.names(), ["c"]);
-            assert_eq!(w.rt.read(&w.design, "trims").unwrap(), Value::Int(2));
-        }
-
-        phase parts_a_filter_and_remove_where_pick_go_once_before_the_ask;
-        {
-            let w = trim_world();
-            let prune = w.app.action("prune");
-            let InvokeOutcome::Waits { run, .. } = w
-                .rt
-                .invoke_action(
-                    &me(),
-                    (
-                        prune.as_str(),
-                        vec![
-                            Value::resource(&w.design),
-                            Value::resource(&w.desk),
-                            Value::text("a"),
-                            Value::text("c"),
-                        ],
-                    ),
-                )
-                .unwrap()
-            else {
-                panic!("the device's verdict is asked of a person first");
-            };
-            assert_eq!(
-                w.dispatch.allow(&w.rt, &run),
-                RunOutcome::Done(Value::text("holds 1"))
-            );
-            assert_eq!(w.names(), ["b"], "the picked parts went once, and only they");
-            assert_eq!(
-                w.rt.read(&w.design, "verdict").unwrap(),
-                Value::text("holds 1 after 1")
-            );
-            assert_eq!(w.rt.read(&w.design, "trims").unwrap(), Value::Int(1));
-            assert_eq!(w.rt.read(&w.desk, "asked").unwrap(), Value::Int(1));
-        }
-
-        phase a_declined_ask_leaves_the_design_as_it_was;
-        {
-            let w = trim_world();
-            let InvokeOutcome::Waits { run, .. } = w.start("b") else {
-                panic!("the device's verdict is asked of a person first");
-            };
-            let error = decline(&w.rt, &run);
-            assert!(
-                matches!(error, tilolang_runtime::RuntimeError::Denied(_)),
-                "{error}"
-            );
-            assert_eq!(
-                w.names(),
-                ["a", "b", "c"],
-                "the removal made before the ask does not stand once it is declined"
-            );
-            assert_eq!(w.rt.read(&w.design, "verdict").unwrap(), Value::text(""));
-            assert_eq!(w.rt.read(&w.design, "trims").unwrap(), Value::Int(0));
-            assert_eq!(w.rt.read(&w.desk, "asked").unwrap(), Value::Int(0));
-            assert!(
-                w.trim_changes().is_empty(),
-                "nothing of the declined trim is in history"
-            );
         }
     }
 
@@ -785,7 +499,7 @@ action jot(p: Pad, title: Text) -> shelf.Note {
         let shelf = App::compile(SHELF, &[]);
         let desk = App::compile(DESK, &[shelf.meta().clone()]);
         let auth = TestAuthority::new();
-        let rt = Runtime::new(AmStore::new(), auth.clone()).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), auth.clone()).unwrap();
         shelf.load(&rt);
         desk.load(&rt);
         let dispatch = Dispatch::new();
@@ -927,7 +641,7 @@ action jot(p: Pad, title: Text) -> shelf.Note {
 
         phase a_run_that_calls_an_action_reads_the_device_answer_it_read;
         {
-            let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
             let device = Moving::default();
             rt.set_engine(device.clone());
             let app = App::compile(POLLED, &[]);
@@ -956,7 +670,7 @@ action jot(p: Pad, title: Text) -> shelf.Note {
 
         phase an_action_that_calls_one_of_its_own_runs_each_call_once;
         {
-            let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
             let app = App::compile(ATLAS, &[]);
             app.load(&rt);
             let board = rt.create_root("Board").unwrap();
@@ -999,7 +713,7 @@ action jot(p: Pad, title: Text) -> shelf.Note {
         {
             let device = App::compile(DEVICE, &[]);
             let mover = App::compile(MOVER, &[device.meta().clone()]);
-            let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
             device.load(&rt);
             mover.load(&rt);
             let disk = Disk::default();

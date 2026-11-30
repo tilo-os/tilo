@@ -3,11 +3,11 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
+    use crate::support::*;
     use tilolang_runtime::program::{ProgramOutcome, ProgramReply, Session};
-    use tilolang_runtime::{Actor, AmStore, InvokeOutcome, ResourceRef, Runtime, Value};
+    use tilolang_runtime::{Actor, InvokeOutcome, ResourceRef, Runtime, Value};
 
-    const TODO: &str = crate::common::TASKS_SOURCE;
+    const TODO: &str = crate::support::TASKS_SOURCE;
 
     struct World {
         rt: Runtime,
@@ -17,12 +17,12 @@ mod cases {
     }
 
     fn agent() -> Actor {
-        crate::common::agent("claude")
+        crate::support::agent("claude")
     }
 
     fn world() -> World {
         let auth = TestAuthority::new();
-        let rt = Runtime::new(AmStore::new(), auth.clone()).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), auth.clone()).unwrap();
         let imports = Uses::load(&rt, "tasks", |_| {});
         let todo = App::compile(TODO, &imports.metas());
         todo.load(&rt);

@@ -208,7 +208,13 @@ impl Runtime {
         let core = Core::new(Box::new(store), Box::new(authority), limits)
             .map_err(RuntimeError::Package)?;
         let runtime = Self { core };
-        // The types the host provides to every module, such as `Invocation`.
+        // The types the host provides to every module, such as `Invocation`, which a store that
+        // keeps resources by kind stores its host resources as.
+        runtime
+            .core
+            .store
+            .borrow_mut()
+            .declare_package(&tilolang::host_meta());
         runtime.publish_types();
         Ok(runtime)
     }
@@ -228,6 +234,7 @@ impl Runtime {
         // The Rust the package carries answers its own engine asks, here where its code runs.
         crate::carried::register(&meta.app, wasm).map_err(RuntimeError::Package)?;
         let lines = tilolang::meta::lines_from_wasm(wasm);
+        let declared = meta.clone();
         let pkg = crate::registry::Package::with_lines(hash.clone(), meta, &lines)
             .map_err(RuntimeError::Package)?;
         self.core
@@ -235,6 +242,7 @@ impl Runtime {
             .borrow_mut()
             .add(pkg)
             .map_err(RuntimeError::Package)?;
+        self.core.store.borrow_mut().declare_package(&declared);
         self.publish_types();
         Ok(hash)
     }
@@ -270,6 +278,7 @@ impl Runtime {
         // The Rust the package carries answers its own engine asks, here where its code runs.
         crate::carried::register(&meta.app, wasm).map_err(RuntimeError::Package)?;
         let lines = tilolang::meta::lines_from_wasm(wasm);
+        let declared = meta.clone();
         let pkg = crate::registry::Package::with_lines(hash.clone(), meta, &lines)
             .map_err(RuntimeError::Package)?;
         self.core
@@ -277,6 +286,7 @@ impl Runtime {
             .borrow_mut()
             .replace(pkg)
             .map_err(RuntimeError::Package)?;
+        self.core.store.borrow_mut().declare_package(&declared);
         self.publish_types();
         Ok(hash)
     }

@@ -3,8 +3,8 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
-    use tilolang_runtime::{AmStore, InvokeOutcome, Runtime, Value};
+    use crate::support::*;
+    use tilolang_runtime::{InvokeOutcome, Runtime, Value};
 
     const SOURCE: &str = "app so.tilo.digest \"Digest\"\n\
 action sha(t: Text) -> Text { return std.sha256(t) }\n\
@@ -19,7 +19,7 @@ action check(t: Text) -> Text { return twice(t) }";
 
     fn digests() -> Digests {
         let app = App::compile(SOURCE, &[]);
-        let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
         app.load(&rt);
         Digests { rt, app }
     }

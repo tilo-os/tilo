@@ -1986,6 +1986,14 @@ pub trait Store {
         let _ = types;
     }
 
+    /// The package a runtime loads or reloads, as its metadata declares it: the kinds a store
+    /// that keeps resources by their kind stores its resources as, and the enums, actions and
+    /// scenarios a store that judges a change against them reads. A store that keeps its schema
+    /// elsewhere has nothing to take in here.
+    fn declare_package(&mut self, meta: &crate::meta::Meta) {
+        let _ = meta;
+    }
+
     /// The items of the collection `field` of `at`, in order, shared: a view reads the length
     /// or one item of a large collection through this without copying the others. A store that
     /// keeps what it read hands out what it keeps.

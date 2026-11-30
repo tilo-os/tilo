@@ -107,6 +107,42 @@ tilo-workspace-search = { path = "../../core/workspace-search" }
 tilolang-youtube = { path = "../../integrations/tilolang-youtube", default-features = false }
 # The sample mail server Mail's seed stands on, taken in through the real mail origin.
 tilolang-mail = { path = "../../integrations/tilolang-mail", default-features = false }
+# The database engine the Database Client asks by name, driven end to end by its test.
+tilo-db = { path = "../../engines/tilo-db" }
+# The artifact the device daemon compiles ahead of time, which the compiled tier runs.
+tilo-wasm-aot = { path = "../../platform/tilo-wasm-aot", features = ["compile"] }
+# The archives an ebook is read from and the documents a writer imports, with their codecs.
+tilo-doc-codecs = { version = "0.1.0", path = "../../engines/tilo-doc-codecs", default-features = false, features = [
+    "markdown",
+    "book",
+    "docx",
+    "odt",
+    "rtf",
+    "epub",
+    "html",
+] }
+# A picture's pixels as a test decodes and encodes them, and the hashes a record's bytes answer.
+tilo-image-codec = { path = "../../platform/image-codec" }
+blake3 = { workspace = true }
+base64 = { workspace = true }
+# The package an image installs, which the packaged-app test reads the app's own module from.
+tilo-app-package = { path = "../../core/tilo-app-package" }
+wat = "1"
+# The device work the hex editor, the diff merge view, a chip design and the authenticator ask
+# an engine in this process for, as a session registers them.
+hex-engine = { path = "../../engines/hex-engine" }
+diffmerge-engine = { path = "../../engines/diffmerge-engine" }
+tilo-chip-design-engine = { path = "../../engines/tilo-chip-design-engine" }
+totp-engine = { path = "../../engines/totp-engine" }
+# YouTube's Grayjay link, and the Grayjay side of a pairing a test runs in this process.
+tilolang-grayjay = { path = "../../integrations/tilolang-grayjay", features = ["testing"] }
+# A picture a test hands the Authenticator: a setup link drawn as a QR code, as a PNG.
+qrcode = { workspace = true }
+image = { workspace = true, features = ["png"] }
+tilo-content = { path = "../../core/content" }
+# Remote's asks, read into the sessions they open as its engine reads them.
+tilo-remote = { path = "../../engines/tilo-remote" }
+tilo-wake = { path = "../../platform/tilo-wake" }
 
 [[test]]
 name = "it"

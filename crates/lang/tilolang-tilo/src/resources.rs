@@ -6019,6 +6019,11 @@ impl crate::reading::Holdings for Holdings<'_> {
 }
 
 impl Store for ResourceStore {
+    fn declare_package(&mut self, meta: &Meta) {
+        crate::meta::MetaExt::register_schemas(meta);
+        self.declare(meta);
+    }
+
     fn fresh_id(&mut self, prefix: &str) -> String {
         self.fresh(prefix)
     }

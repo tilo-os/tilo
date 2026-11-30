@@ -9,8 +9,8 @@ use tilolang_runtime::{Actor, InvokeOutcome, UiNode, Value, ViewInstance};
 
 use crate::fixtures::{Replica, reactions, rich, target, texts_of as texts};
 
-const CHAT: &str = include_str!("../../../../apps/tl/chat/app.tl");
-const CHAT_IDS: &str = include_str!("../../../../apps/tl/chat/app.ids");
+use crate::fixtures::CHAT;
+
 const APP: &str = "so.tilo.chat";
 
 pub(crate) fn call(r: &Replica, action: &str, args: Vec<Value>) -> Value {
@@ -160,7 +160,7 @@ fn post(r: &Replica, view: &ViewInstance, text: &str) {
     reason = "one conversation: posts, a reply and a thread, on both devices"
 )]
 fn two_people_post_live_in_one_channel_with_replies_and_a_thread() {
-    let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _loaded) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
     let team = call(&ada, "new_category", vec![all.clone(), Value::text("Team")]);
@@ -175,7 +175,7 @@ fn two_people_post_live_in_one_channel_with_replies_and_a_thread() {
         ],
     );
     ada.commit();
-    let ben = ada.fork("ben", &[(CHAT, &loaded[0].ids)]);
+    let ben = ada.fork("ben", &[CHAT]);
     // Phrases say their id and arguments, so a count shows in what a chip says.
     for r in [&ada, &ben] {
         r.host.set_words(EchoWords);
@@ -285,7 +285,7 @@ fn two_people_post_live_in_one_channel_with_replies_and_a_thread() {
 
 #[test]
 fn two_people_reacting_at_once_both_stay_and_a_second_press_takes_yours_back() {
-    let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _loaded) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
     let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
@@ -296,7 +296,7 @@ fn two_people_reacting_at_once_both_stay_and_a_second_press_takes_yours_back() {
         vec![design.clone(), rich("Shots are up."), Value::Opt(None)],
     );
     ada.commit();
-    let ben = ada.fork("ben", &[(CHAT, &loaded[0].ids)]);
+    let ben = ada.fork("ben", &[CHAT]);
     let mut ada_design = open(&ada, &target(&design));
     let mut ben_design = open(&ben, &target(&design));
     assert!(
@@ -362,7 +362,7 @@ tilo_test_env::scenario! {
 
     phase enter_in_the_composer_sends_and_empties_it;
     {
-        let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+        let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
         let all = Value::resource(&ada.host.root_of(APP).unwrap());
         ada.commit();
         let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
@@ -391,12 +391,12 @@ tilo_test_env::scenario! {
 
     phase its_author_edits_a_message_in_place_and_anyone_pins_it;
     {
-        let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+        let (ada, _loaded) = Replica::new("ada", Workspace::new(), &[CHAT]);
         let all = Value::resource(&ada.host.root_of(APP).unwrap());
         ada.commit();
         let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
         ada.commit();
-        let ben = ada.fork("ben", &[(CHAT, &loaded[0].ids)]);
+        let ben = ada.fork("ben", &[CHAT]);
         let mut ada_design = open(&ada, &target(&design));
         let mut ben_design = open(&ben, &target(&design));
         post(&ada, &ada_design, "The bulid is on the test machines.");
@@ -508,7 +508,7 @@ tilo_test_env::scenario! {
     // the document keeps (so undo brings it back). The thread it started goes with it, and no
     // message of another channel is touched.
     {
-        let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+        let (ada, _loaded) = Replica::new("ada", Workspace::new(), &[CHAT]);
         let all = Value::resource(&ada.host.root_of(APP).unwrap());
         ada.commit();
         let design = call(
@@ -530,7 +530,7 @@ tilo_test_env::scenario! {
         );
         call(&ada, "send", vec![other, rich("Not here."), Value::none()]);
         ada.commit();
-        let ben = ada.fork("ben", &[(CHAT, &loaded[0].ids)]);
+        let ben = ada.fork("ben", &[CHAT]);
 
         // A holder's action on a message is in the message's menu (`std.transcript` puts every
         // action offered on an item there), as a destructive one.
@@ -613,7 +613,7 @@ tilo_test_env::scenario! {
     reason = "one conversation: two people's bars, a picture and a delete"
 )]
 fn a_message_offers_delete_to_its_author_and_shows_a_picture_as_itself() {
-    let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _loaded) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
     let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
@@ -642,7 +642,7 @@ fn a_message_offers_delete_to_its_author_and_shows_a_picture_as_itself() {
         vec![design.clone(), rich("Mine."), Value::none(), picture],
     );
     ada.commit();
-    let ben = ada.fork("ben", &[(CHAT, &loaded[0].ids)]);
+    let ben = ada.fork("ben", &[CHAT]);
     ben.call(
         APP,
         "send",
@@ -764,7 +764,7 @@ fn the_conversations_of_chat_before_channels_open_as_channels_saying_what_they_s
     ada.commit();
 
     // The same workspace, opened by the Chat of channels.
-    let (later, _) = Replica::new("ada", ada.doc.fork(), &[(CHAT, CHAT_IDS)]);
+    let (later, _) = Replica::new("ada", ada.doc.fork(), &[CHAT]);
     let sidebar = later.view(APP);
     let shown = texts(sidebar.tree());
     assert!(
@@ -800,7 +800,7 @@ tilo_test_env::scenario! {
     // channel takes the divider away. A message of your own is never unseen to you, and nothing
     // outside the channel is counted.
     {
-        let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+        let (ada, _loaded) = Replica::new("ada", Workspace::new(), &[CHAT]);
         let all = Value::resource(&ada.host.root_of(APP).unwrap());
         ada.commit();
         let design = call(
@@ -810,7 +810,7 @@ tilo_test_env::scenario! {
         );
         let random = call(&ada, "new_channel", vec![all, Value::text("random")]);
         ada.commit();
-        let ben = ada.fork("ben", &[(CHAT, &loaded[0].ids)]);
+        let ben = ada.fork("ben", &[CHAT]);
         let first = call(
             &ben,
             "send",
@@ -912,12 +912,12 @@ tilo_test_env::scenario! {
     // shows and is not counted beside them, and reading the channel clears the row and the header
     // alike — one number, read from one place.
     {
-        let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+        let (ada, _loaded) = Replica::new("ada", Workspace::new(), &[CHAT]);
         let all = Value::resource(&ada.host.root_of(APP).unwrap());
         ada.commit();
         let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
         ada.commit();
-        let ben = ada.fork("ben", &[(CHAT, &loaded[0].ids)]);
+        let ben = ada.fork("ben", &[CHAT]);
         let first = call(
             &ben,
             "send",
@@ -965,12 +965,12 @@ tilo_test_env::scenario! {
     // and shows that person's face on the one line their reading ends at. A reader's mark moves
     // their face down the conversation, and the person looking never sees their own.
     {
-        let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+        let (ada, _loaded) = Replica::new("ada", Workspace::new(), &[CHAT]);
         let all = Value::resource(&ada.host.root_of(APP).unwrap());
         ada.commit();
         let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
         ada.commit();
-        let ben = ada.fork("ben", &[(CHAT, &loaded[0].ids)]);
+        let ben = ada.fork("ben", &[CHAT]);
         let first = call(
             &ben,
             "send",
@@ -1083,7 +1083,7 @@ fn a_workspace_held_by_one_version_of_chat_is_read_and_changed_by_that_version_w
  {
     // The current Chat loaded first, then the Chat before channels: each a package with its
     // own ids lock, as an upgraded workspace has them.
-    let (current, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (current, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let channels = Value::resource(&current.host.root_of(APP).unwrap());
     current.commit();
     let channel = call(
@@ -1161,12 +1161,12 @@ fn a_workspace_held_by_one_version_of_chat_is_read_and_changed_by_that_version_w
 /// end nothing is marked, and a message that arrives afterwards is marked alone.
 #[test]
 fn the_transcript_marks_the_first_message_the_person_had_not_seen() {
-    let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _loaded) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
     let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
     ada.commit();
-    let ben = ada.fork("ben", &[(CHAT, &loaded[0].ids)]);
+    let ben = ada.fork("ben", &[CHAT]);
     let one = call(
         &ben,
         "send",
@@ -1217,15 +1217,15 @@ tilo_test_env::scenario! {
         policy
             .members
             .insert("ben".to_owned(), tilo_action_policy::Role::Editor.into());
-        let (ada, loaded) = Replica::access(
+        let (ada, _loaded) = Replica::access(
             "ada",
             Workspace::new(),
-            &[(CHAT, CHAT_IDS)],
+            &[CHAT],
             Some(tilo_action_policy::MemberAccess::person(policy, "ada")),
         );
         let all = Value::resource(&ada.host.root_of(APP).unwrap());
         ada.commit();
-        let ben = ada.fork("ben", &[(CHAT, &loaded[0].ids)]);
+        let ben = ada.fork("ben", &[CHAT]);
         // The workspace's membership, as the host hands it to the runtime.
         crate::fixtures::stage_members(&ada.host,
             vec![
@@ -1309,7 +1309,7 @@ tilo_test_env::scenario! {
     // what it says. The line goes when they stop, and a lens that is only open (not composing)
     // says nothing.
     {
-        let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+        let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
         let all = Value::resource(&ada.host.root_of(APP).unwrap());
         ada.commit();
         let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
@@ -1360,7 +1360,7 @@ tilo_test_env::scenario! {
         let (ada, _loaded) = Replica::access(
             "ada",
             Workspace::new(),
-            &[(CHAT, CHAT_IDS)],
+            &[CHAT],
             Some(tilo_action_policy::MemberAccess::person(policy, "ada")),
         );
         let all = Value::resource(&ada.host.root_of(APP).unwrap());
@@ -1442,7 +1442,7 @@ tilo_test_env::scenario! {
 /// and the change read one node, the channel's own.
 #[test]
 fn a_grant_that_lets_a_person_write_a_channel_lets_them_post_there() {
-    let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _loaded) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
     let design = call(
@@ -1475,7 +1475,7 @@ fn a_grant_that_lets_a_person_write_a_channel_lets_them_post_there() {
     };
     let access: std::rc::Rc<std::cell::RefCell<Option<tilo_action_policy::MemberAccess>>> =
         std::rc::Rc::new(std::cell::RefCell::new(None));
-    let (ben, _) = Replica::following("ben", ada.doc.fork(), &[(CHAT, &loaded[0].ids)], {
+    let (ben, _) = Replica::following("ben", ada.doc.fork(), &[CHAT], {
         let access = std::rc::Rc::clone(&access);
         move || access.borrow().clone()
     });
@@ -1522,7 +1522,7 @@ fn a_grant_that_lets_a_person_write_a_channel_lets_them_post_there() {
 
 #[test]
 fn a_channel_lists_its_threads_and_opening_one_opens_it() {
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
     let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
@@ -1596,7 +1596,7 @@ fn a_channel_lists_its_threads_and_opening_one_opens_it() {
 
 #[test]
 fn a_place_is_keyed_by_its_conversation_so_a_rename_and_a_twin_name_stay_apart() {
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     // Ada owns the workspace: a channel's name is its moderators' to change.
     crate::fixtures::stage_members(
         &ada.host,
@@ -1791,7 +1791,7 @@ fn a_draft_chat_made_as_the_channel_opened_is_the_persons_to_write_and_send() {
     let store = tilolang_tilo::resources::ResourceStore::new(port);
     let ada = Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada"));
     let host = tilolang_tilo::host::Host::open(store, ada, None, || None).unwrap();
-    host.load_builtin(CHAT, CHAT_IDS).unwrap();
+    host.load_builtin(CHAT.0, CHAT.1).unwrap();
     let ada_at = Replica::with_host("ada", Workspace::new(), host);
     ada_at.commit();
     let sidebar = ada_at.view(APP);
@@ -1849,7 +1849,7 @@ tilo_test_env::scenario! {
         let (ada, _) = Replica::new(
             "ada",
             Workspace::new(),
-            &[(CHAT, CHAT_IDS)],
+            &[CHAT],
         );
         ada.commit();
         // With no channel yet the places say so, with the line that says what a channel is for,
@@ -1962,7 +1962,7 @@ tilo_test_env::scenario! {
         let (ada, _) = Replica::new(
             "ada",
             Workspace::new(),
-            &[(CHAT, CHAT_IDS)],
+            &[CHAT],
         );
         ada.commit();
         let sidebar = ada.view(APP);
@@ -2114,7 +2114,7 @@ fn a_message_is_found_by_search_and_a_read_holds_what_it_says() {
     use tilo_resource::search_index::{IndexState, Publisher};
     use tilo_workspace_search::{AppContentIndex, IndexSearch};
 
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
     let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
@@ -2203,7 +2203,7 @@ impl tilolang_runtime::Words for EchoWords {
 /// or every other device in a real workspace refuses the message.
 #[test]
 fn a_message_sent_in_a_channel_names_a_verb_the_channels_surface_publishes() {
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
     let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
@@ -2251,7 +2251,7 @@ fn a_message_sent_in_a_channel_names_a_verb_the_channels_surface_publishes() {
 /// stands. Who moderates is the role the workspace gave them, not anything Chat keeps.
 #[test]
 fn a_report_is_settled_by_a_moderator_and_refused_to_anyone_else() {
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     crate::fixtures::stage_members(
         &ada.host,
         vec![
@@ -2311,7 +2311,7 @@ fn a_report_is_settled_by_a_moderator_and_refused_to_anyone_else() {
 /// or one that includes it, does, without Chat naming who moderates.
 #[test]
 fn a_report_is_read_by_its_reporter_and_the_moderators_and_no_other_member() {
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
     let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
@@ -2335,8 +2335,8 @@ fn a_report_is_read_by_its_reporter_and_the_moderators_and_no_other_member() {
     };
     ada.commit();
 
-    let [ben, cy, mo, owner] = ["ben", "cy", "mo", "ola"]
-        .map(|name| Replica::new(name, Workspace::new(), &[(CHAT, CHAT_IDS)]).0);
+    let [ben, cy, mo, owner] =
+        ["ben", "cy", "mo", "ola"].map(|name| Replica::new(name, Workspace::new(), &[CHAT]).0);
     mo.hold(tilo_action_policy::Role::Moderator);
     owner.hold(tilo_action_policy::Role::Owner);
     cy.hold(tilo_action_policy::Role::Editor);
@@ -2380,7 +2380,7 @@ const DISCORD_IDS: &str = include_str!("../../../../apps/tl/discord/app.ids");
 
 #[test]
 fn chat_holds_no_service_type_and_shows_an_outside_author_from_its_own_fields() {
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let meta = ada.host.package(APP).unwrap().meta;
     assert!(
         !meta.types.iter().any(|t| t.name == "Discord"),
@@ -2514,7 +2514,7 @@ fn draft_said(r: &Replica, draft: &tilolang_runtime::ResourceRef) -> String {
 
 #[test]
 fn a_draft_is_its_authors_alone_and_the_send_empties_it() {
-    let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _loaded) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
     let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
@@ -2529,7 +2529,7 @@ fn a_draft_is_its_authors_alone_and_the_send_empties_it() {
 
     // Another member reads no draft of hers: what a person is half-way through writing is
     // theirs until they send it. Opening the channel makes him one of his own, never hers.
-    let ben = ada.fork("ben", &[(CHAT, &loaded[0].ids)]);
+    let ben = ada.fork("ben", &[CHAT]);
     crate::fixtures::stage_members(
         &ben.host,
         vec![
@@ -2617,7 +2617,7 @@ fn a_conversation_with_an_agent_offers_the_model_its_answers_come_from() {
     let (ada, _) = Replica::access(
         "ada",
         Workspace::new(),
-        &[(CHAT, CHAT_IDS)],
+        &[CHAT],
         Some(tilo_action_policy::MemberAccess::person(policy, "ada")),
     );
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
@@ -2682,7 +2682,7 @@ fn a_conversation_with_an_agent_offers_the_model_its_answers_come_from() {
 /// to remember to open. Sending it empties the draft, and the line goes with it.
 #[test]
 fn the_sidebar_says_what_is_half_written_in_a_conversation() {
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
     let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
@@ -2840,7 +2840,7 @@ fn set_aside_then_restored(ada: &Replica, design: &Value) {
 
 #[test]
 fn a_channels_name_topic_and_place_are_the_moderators_to_change() {
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     crate::fixtures::stage_members(
         &ada.host,
         vec![
@@ -2927,7 +2927,7 @@ fn a_channels_name_topic_and_place_are_the_moderators_to_change() {
 
 #[test]
 fn a_carried_message_shows_its_persona_and_a_pinned_one_stands_on_pins() {
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
     let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
@@ -3002,7 +3002,7 @@ fn the_workspaces_people_are_a_page_of_their_own() {
     let (ada, _) = Replica::access(
         "ada",
         Workspace::new(),
-        &[(CHAT, CHAT_IDS)],
+        &[CHAT],
         Some(tilo_action_policy::MemberAccess::person(policy, "ada")),
     );
     let all = ada.host.root_of(APP).unwrap();
@@ -3044,7 +3044,7 @@ fn the_workspaces_people_are_a_page_of_their_own() {
 fn a_refusal_shows_on_the_attachment_and_clears_when_the_limit_is_raised() {
     use tilolang_tilo::content::{RefusedContent, WorkspaceContent};
 
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
     let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
@@ -3118,7 +3118,7 @@ fn a_refusal_shows_on_the_attachment_and_clears_when_the_limit_is_raised() {
 
     // A member who posted none of it reads none of it: the refusal is the poster's, and the
     // workspace's owners' and the host's person's.
-    let (ben, _) = Replica::new("ben", ada.doc.fork(), &[(CHAT, CHAT_IDS)]);
+    let (ben, _) = Replica::new("ben", ada.doc.fork(), &[CHAT]);
     ben.host.set_content_source({
         let served = std::rc::Rc::clone(&served);
         std::rc::Rc::new(move || served.borrow().clone())
@@ -3165,7 +3165,7 @@ fn raised_content() -> tilolang_tilo::content::WorkspaceContent {
 /// refused with the reason.
 #[test]
 fn a_relayed_message_from_a_linked_account_wears_its_members_face() {
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     crate::fixtures::stage_members(
         &ada.host,
         vec![
@@ -3240,7 +3240,7 @@ fn a_relayed_message_from_a_linked_account_wears_its_members_face() {
 /// and a person's own message has nothing to continue.
 #[test]
 fn an_answer_carries_its_reasoning_and_continues_where_it_stopped() {
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
     let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
@@ -3332,7 +3332,7 @@ fn an_answer_carries_its_reasoning_and_continues_where_it_stopped() {
 /// moderators read every report on a page of their own, and a member decides nothing.
 #[test]
 fn a_person_is_reported_and_a_decision_is_overturned_on_the_moderators_page() {
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     crate::fixtures::stage_members(
         &ada.host,
         vec![
@@ -3425,7 +3425,7 @@ fn a_person_is_reported_and_a_decision_is_overturned_on_the_moderators_page() {
 /// its words by the parameter.
 #[test]
 fn what_each_change_did_is_a_sentence_the_history_reads() {
-    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
     let meta = ada.host.package(APP).unwrap().meta;
     let did = |action: &str| {
         meta.action_named(action)
@@ -3505,7 +3505,7 @@ fn a_messages_file_is_saved_where_the_person_says() {
         }
     }
 
-    let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let (ada, _loaded) = Replica::new("ada", Workspace::new(), &[CHAT]);
     ada.host.runtime().set_blobs(Device);
     let all = Value::resource(&ada.host.root_of(APP).unwrap());
     ada.commit();
@@ -3541,7 +3541,6 @@ fn a_messages_file_is_saved_where_the_person_says() {
         },
         other => panic!("the attachments read {other:?}"),
     };
-    let _ = loaded;
     let saved = call(&ada, "save_attachment", vec![Value::resource(&attachment)]);
     match saved {
         Value::File(file) => {

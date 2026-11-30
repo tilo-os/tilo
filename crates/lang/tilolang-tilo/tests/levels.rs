@@ -14,23 +14,8 @@ use tilolang_tilo::publish::{PlanRequest, Planner, Publications};
 
 use crate::fixtures::{Replica, Workspace};
 
-/// The Chat package: its app and the scenarios staged beside it, the first of which seeds it.
-const CHAT: (&str, &str) = (
-    concat!(
-        include_str!("../../../../apps/tl/chat/app.tl"),
-        "\n",
-        include_str!("../../../../apps/tl/chat/0001-a-team-s-channels.scenario.tl"),
-        "\n",
-        include_str!("../../../../apps/tl/chat/0002-a-message-from-discord.scenario.tl"),
-        "\n",
-        include_str!("../../../../apps/tl/chat/0003-a-message-made-from-another.scenario.tl"),
-        "\n",
-        include_str!("../../../../apps/tl/chat/0004-a-thread.scenario.tl"),
-        "\n",
-        include_str!("../../../../apps/tl/chat/0005-no-channels-yet.scenario.tl"),
-    ),
-    include_str!("../../../../apps/tl/chat/app.ids"),
-);
+use crate::fixtures::CHAT;
+
 const APP: &str = "so.tilo.chat";
 
 /// The page sizes listed: one row, a size that splits a resource's rows, and the CLI's.

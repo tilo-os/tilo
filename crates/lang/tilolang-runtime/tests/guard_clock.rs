@@ -9,8 +9,8 @@ mod cases {
         reason = "in a test these are the assertion, not a hazard"
     )]
 
-    use crate::common::*;
-    use tilolang_runtime::{AmStore, Runtime, Value};
+    use crate::support::*;
+    use tilolang_runtime::{Runtime, Value};
 
     const SOURCE: &str = r#"app so.tilo.gated "Gated"
 
@@ -36,7 +36,7 @@ view door(d: Door) {
 
     fn button_state(now: &str) -> (bool, String) {
         let app = App::compile(SOURCE, &[]);
-        let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
         let at = now.to_owned();
         rt.set_clock(move || at.clone());
         app.load(&rt);
@@ -71,7 +71,7 @@ view door(d: Door) {
             assert!(enabled, "the moment has come");
             assert_eq!(why, "");
             let app = App::compile(SOURCE, &[]);
-            let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
             rt.set_clock(|| "2021-01-01T00:00:00Z".to_owned());
             app.load(&rt);
             let root = rt.create_root("Door").unwrap();

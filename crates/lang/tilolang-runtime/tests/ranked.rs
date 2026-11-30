@@ -4,11 +4,11 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
+    use crate::support::*;
     use std::cell::RefCell;
     use std::rc::Rc;
     use tilolang_runtime::ids::MemberId;
-    use tilolang_runtime::{Actor, AmStore, ResourceRef, Runtime, UiNode, Value, ViewInstance};
+    use tilolang_runtime::{Actor, ResourceRef, Runtime, UiNode, Value, ViewInstance};
 
     const SOURCE: &str = r#"app so.tilo.plays "Plays"
 
@@ -54,7 +54,7 @@ view by_use(l: Library) {
     fn plays() -> Plays {
         let app = App::compile(SOURCE, &[]);
         let authority = TestAuthority::new();
-        let rt = Runtime::new(AmStore::new(), authority.clone()).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), authority.clone()).unwrap();
         authority.trust(&app.load(&rt));
         let clock = Rc::new(RefCell::new(String::new()));
         let reading = Rc::clone(&clock);

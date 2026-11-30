@@ -4,8 +4,8 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
-    use tilolang_runtime::{AmStore, InvokeOutcome, ResourceRef, Runtime, Value};
+    use crate::support::*;
+    use tilolang_runtime::{InvokeOutcome, ResourceRef, Runtime, Value};
 
     const SOURCE: &str = r#"app so.tilo.clipboard "Clipboard"
 
@@ -54,7 +54,7 @@ action paste_picture(b: Board) uses clipboard {
     impl Bench {
         fn new() -> Self {
             let authority = TestAuthority::new();
-            let rt = Runtime::new(AmStore::new(), authority.clone()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), authority.clone()).unwrap();
             let (files, clipboard) = (Files::default(), Clipboard::default());
             rt.set_blobs(files.clone());
             rt.set_clipboard(clipboard.clone());

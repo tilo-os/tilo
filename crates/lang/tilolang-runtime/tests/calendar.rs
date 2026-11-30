@@ -7,10 +7,10 @@
 mod cases {
     use std::collections::BTreeMap;
 
-    use crate::common::*;
+    use crate::support::*;
     use tilolang_runtime::{
-        ActionInfo, Actor, AmStore, Authority, Decision, EnumValue, InvokeOutcome, MemorySink,
-        ResourceRef, Runtime, UiNode, Value, ViewInstance,
+        ActionInfo, Actor, Authority, Decision, EnumValue, InvokeOutcome, MemorySink, ResourceRef,
+        Runtime, UiNode, Value, ViewInstance,
     };
 
     /// The moment every test reads as now: a Tuesday, late morning, in UTC.
@@ -54,7 +54,7 @@ mod cases {
     fn sheet_of(people: Vec<tilolang_runtime::members::Member>) -> Sheet {
         let device = Files::default();
         let raised = Raised::default();
-        let rt = Runtime::new(AmStore::new(), Allow).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), Allow).unwrap();
         rt.set_clock(|| NOW.to_owned());
         rt.set_zone(|| 0);
         rt.set_week_start(|| 0);

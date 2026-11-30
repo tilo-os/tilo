@@ -3,8 +3,8 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
-    use tilolang_runtime::{AmStore, Runtime, Value};
+    use crate::support::*;
+    use tilolang_runtime::{Runtime, Value};
 
     const SOURCE: &str = r#"app so.tilo.words "Words"
 
@@ -31,7 +31,7 @@ view greeting(p: Page) {
         phase the_braces_hold_a_whole_expression_however_the_literal_is_written;
         {
             let app = App::compile(SOURCE, &[]);
-            let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
             app.load(&rt);
             let page = rt.create("Page").unwrap();
             let view = rt

@@ -6,7 +6,7 @@ version = "0.1.0"
 edition = "2024"
 publish = true
 license = "MIT"
-description = "Wasm host for tilolang apps: handle table, host ABI, action transactions, run journal, view trees and an Automerge reference store."
+description = "Wasm host for tilolang apps: handle table, host ABI, action transactions, run journal and view trees, over the store a device gives it."
 repository.workspace = true
 homepage.workspace = true
 

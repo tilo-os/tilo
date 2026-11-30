@@ -3,8 +3,8 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
-    use tilolang_runtime::{AmStore, InvokeOutcome, Runtime, Value};
+    use crate::support::*;
+    use tilolang_runtime::{InvokeOutcome, Runtime, Value};
 
     const SOURCE: &str = "app so.tilo.text \"Text\"\n\
 action count(t: Text) -> Int { return t.len() }\n\
@@ -83,7 +83,7 @@ action flag(b: Bool) -> Text { return b.to_text() }";
 
     fn surface() -> Surface {
         let app = App::compile(SOURCE, &[]);
-        let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
         app.load(&rt);
         Surface { rt, app }
     }

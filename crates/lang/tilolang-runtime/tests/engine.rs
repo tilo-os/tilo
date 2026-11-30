@@ -5,13 +5,13 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
+    use crate::support::*;
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::time::Instant;
 
     use tilolang_runtime::host_work::{EngineHost, JobHandlers};
-    use tilolang_runtime::{AmStore, InvokeOutcome, ResourceRef, Runtime, Value};
+    use tilolang_runtime::{InvokeOutcome, ResourceRef, Runtime, Value};
 
     const SOURCE: &str = r#"app so.tilo.engined "Engine"
 
@@ -294,7 +294,7 @@ action refused(p: Page) {
     impl Bench {
         fn new(answering: bool) -> Self {
             let authority = TestAuthority::new();
-            let rt = Runtime::new(AmStore::new(), authority.clone()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), authority.clone()).unwrap();
             let device = Device_::default();
             if answering {
                 rt.set_engine(device.clone());

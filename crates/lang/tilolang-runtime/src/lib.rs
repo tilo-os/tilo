@@ -6,13 +6,13 @@
 //! * [`handles`] and [`abi`]: the handle table and the `"tl"` import table.
 //! * `core` and its `host_*`/`exec` parts: every import, the action transaction, the run
 //!   journal and the view run.
-//! * [`store`] and [`amstore`]: where resources live, and the Automerge reference store.
+//! * [`store`]: where resources live.
 //! * [`authority`]: who may invoke what.
 //! * [`view`] and [`view_instance`]: UI trees, the keyed diff and live views.
 //! * [`runtime`]: the public API.
 
 pub mod abi;
-pub mod amstore;
+
 pub mod authority;
 pub mod blob;
 pub mod canvas;
@@ -99,7 +99,6 @@ pub mod words;
 mod work_calls;
 mod written;
 
-pub use amstore::AmStore;
 pub use authority::{ActionInfo, Authority, Decision};
 pub use blob::{BlobHost, FileRequest, FileValue, SaveRequest};
 pub use canvas::CanvasHost;

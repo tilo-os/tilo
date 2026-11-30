@@ -16,9 +16,12 @@ use tilolang_tilo::task::TaskSession;
 use crate::task_api::Apps;
 
 macro_rules! app {
-    ($name:literal) => {
+    ($name:literal $(, $file:literal)*) => {
         (
-            include_str!(concat!("../../../../apps/tl/", $name, "/app.tl")),
+            concat!(
+                include_str!(concat!("../../../../apps/tl/", $name, "/app.tl")),
+                $("\n", include_str!(concat!("../../../../apps/tl/", $name, "/", $file)),)*
+            ),
             include_str!(concat!("../../../../apps/tl/", $name, "/app.ids")),
         )
     };

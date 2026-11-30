@@ -2,9 +2,9 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
+    use crate::support::ResourceStore as Store;
+    use crate::support::*;
     use serde_json::json;
-    use tilolang_runtime::AmStore as Store;
     use tilolang_runtime::{InvokeOutcome, MemorySink, Value};
 
     fn world() -> (World, tilolang_runtime::ResourceRef) {
@@ -330,7 +330,7 @@ action answer(d: Draft, to: Text, body: Text) {
             // action asks.
             let other = tilolang_runtime::Runtime::new(
                 w.store.clone(),
-                crate::common::TestAuthority::new(),
+                crate::support::TestAuthority::new(),
             )
             .unwrap();
             other.set_foreign_invoker(Dispatch::new());
@@ -425,7 +425,7 @@ action take_back(d: Draft) (icon: .undo_2, label: "Undo send") {
         let auth = TestAuthority::new();
         auth.grant_outside(&app.action("send"));
         auth.grant_outside(&app.action("take_back"));
-        let rt = tilolang_runtime::Runtime::new(Store::new(), auth).unwrap();
+        let rt = tilolang_runtime::Runtime::new(Store::in_memory(), auth).unwrap();
         app.load(&rt);
         rt.set_clock(move || clock.borrow().clone());
         let _shell = rt.create_root("Letters").unwrap();

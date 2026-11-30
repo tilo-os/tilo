@@ -1,25 +1,14 @@
 //! The notebook's order: the notes stand in its tree in the order the store keeps them, and a
 //! note made stands at the end of them.
 
-use crate::fixtures::Workspace;
+use crate::fixtures::{DISCUSSION, NOTES, Replica, Workspace};
 use tilolang_runtime::{Actor, Value, ViewInstance};
 
-use crate::fixtures::Replica;
-
-const NOTES: &str = "so.tilo.notes";
+const APP: &str = "so.tilo.notes";
 
 /// The notes app and the package it uses, as they ship.
 fn packages() -> Vec<(&'static str, &'static str)> {
-    vec![
-        (
-            include_str!("../../../../apps/tl/discussion/app.tl"),
-            include_str!("../../../../apps/tl/discussion/app.ids"),
-        ),
-        (
-            include_str!("../../../../apps/tl/notes/app.tl"),
-            include_str!("../../../../apps/tl/notes/app.ids"),
-        ),
-    ]
+    vec![DISCUSSION, NOTES]
 }
 
 /// The notes as the notebook's tree holds them: what each row is called, in the order the store
@@ -41,7 +30,7 @@ fn titled(view: &mut ViewInstance) -> Vec<String> {
 #[test]
 fn the_notebook_lists_its_notes_in_the_order_the_store_keeps_them() {
     let (replica, loaded) = Replica::new("ada", Workspace::new(), &packages());
-    replica.host.root_of(NOTES).unwrap();
+    replica.host.root_of(APP).unwrap();
     replica.commit();
     let scenario = loaded
         .last()
@@ -61,7 +50,7 @@ fn the_notebook_lists_its_notes_in_the_order_the_store_keeps_them() {
         .unwrap();
     replica.commit();
 
-    let mut notebook = replica.view(NOTES);
+    let mut notebook = replica.view(APP);
     notebook.set_lazy_rows(false).unwrap();
     let kept = titled(&mut notebook);
     assert_eq!(
@@ -80,17 +69,17 @@ fn the_notebook_lists_its_notes_in_the_order_the_store_keeps_them() {
     );
 
     // A note made stands after the ones the notebook holds.
-    let notes = Value::resource(&replica.host.root_of(NOTES).unwrap());
-    let made = crate::fixtures::call(&replica, "ada", NOTES, "new_note", vec![notes]);
+    let notes = Value::resource(&replica.host.root_of(APP).unwrap());
+    let made = crate::fixtures::call(&replica, "ada", APP, "new_note", vec![notes]);
     crate::fixtures::call(
         &replica,
         "ada",
-        NOTES,
+        APP,
         "retitle",
         vec![made, Value::text("Book list")],
     );
     replica.commit();
-    let mut after = replica.view(NOTES);
+    let mut after = replica.view(APP);
     after.set_lazy_rows(false).unwrap();
     let mut expected = kept;
     expected.push("Book list".to_owned());

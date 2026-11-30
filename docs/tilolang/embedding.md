@@ -23,6 +23,8 @@ edition = "2024"
 [dependencies]
 tilolang = "0.5"
 tilolang-runtime = "0.5"
+# The device's store the runtime keeps its resources in.
+tilolang-tilo = "0.1"
 serde_json = "1"
 ```
 
@@ -84,7 +86,8 @@ A compile error is a list of diagnostics, each with a code, a position and a mes
 ```rust
 use tilolang::IdsLock;
 use tilolang_runtime::ids::{Actor, MemberId};
-use tilolang_runtime::{ActionInfo, AmStore, Authority, Decision, ModuleHash, Runtime, Value};
+use tilolang_runtime::{ActionInfo, Authority, Decision, ModuleHash, Runtime, Value};
+use tilolang_tilo::resources::ResourceStore;
 
 const SOURCE: &str = include_str!("../counter.tl");
 const IDS: &str = include_str!("../counter.ids");
@@ -100,11 +103,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Running it
 
 A runtime keeps resources in a store and asks an authority whether each call may run.
-`AmStore` keeps every resource as an Automerge document in memory; implementing the `Store`
-trait keeps them anywhere else, and two `AmStore`s sync with `sync_with`. Your program
-implements the `Authority` trait to decide what each person may do; this one lets every call
-run. Tilo decides with its workspace's roles and grants (`tilolang_tilo::authority`). Loading
-the compiled package makes its types, actions and views available.
+`ResourceStore` is the device's one store: the same store a workspace, a window and the daemon
+keep every app's resources in, over a port (`LocalPort::in_memory()` here). Implementing the
+`Store` trait puts the resources anywhere else. Your program implements the `Authority` trait to
+decide what each person may do; this one lets every call run. Tilo decides with its workspace's
+roles and grants (`tilolang_tilo::authority`). Loading the compiled package makes its types,
+actions and views available.
 
 <!-- file: src/main.rs -->
 ```rust
@@ -114,7 +118,7 @@ the compiled package makes its types, actions and views available.
             Decision::Allow
         }
     }
-    let runtime = Runtime::new(AmStore::new(), Everyone)?;
+    let runtime = Runtime::new(ResourceStore::in_memory(), Everyone)?;
     runtime.load_compiled(&compiled)?;
 ```
 

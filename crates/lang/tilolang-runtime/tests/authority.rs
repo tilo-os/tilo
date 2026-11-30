@@ -3,7 +3,7 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
+    use crate::support::*;
     use tilolang_runtime::{InvokeOutcome, Value};
 
     struct Setup {

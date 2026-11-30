@@ -5,10 +5,10 @@
 #[cfg(test)]
 mod cases {
 
-    use crate::common::*;
+    use crate::support::*;
     use tilo_image_codec::{DecodedImage, Encoding};
     use tilolang_runtime::blob::FileValue;
-    use tilolang_runtime::{AmStore, InvokeOutcome, Runtime, Value};
+    use tilolang_runtime::{InvokeOutcome, Runtime, Value};
 
     const SOURCE: &str = r#"app so.tilo.images "Images"
 
@@ -139,7 +139,7 @@ view shelf(s: Shelf) {
     impl Bench {
         fn new() -> Self {
             let app = App::compile(SOURCE, &[]);
-            let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
             app.load(&rt);
             // A PNG's preview is a picture of its own, named for its size; nothing else has one.
             let device = Files::default().previewing(|files, file, size| {
@@ -266,7 +266,7 @@ view shelf(s: Shelf) {
             // A device that serves no chooser at all, as one nobody is at: the press is told what
             // it cannot do, in words the app shows, rather than doing nothing.
             let app = App::compile(SOURCE, &[]);
-            let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
             app.load(&rt);
             let shelf = rt.create("Shelf").unwrap();
             let view = rt

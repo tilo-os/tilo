@@ -7,11 +7,11 @@ mod cases {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use crate::common::*;
+    use crate::support::*;
     use serde_json::json;
     use tilolang_runtime::delegate::{Invocation, Invoked, Invoker};
     use tilolang_runtime::published::{Published, PublishedAction};
-    use tilolang_runtime::{AmStore, Meta, ResourceRef, Runtime, Value, ViewInstance};
+    use tilolang_runtime::{Meta, ResourceRef, Runtime, Value, ViewInstance};
 
     /// The app whose channel a view shows, and the verb its channel publishes.
     const APP: &str = "chat";
@@ -50,7 +50,7 @@ mod cases {
         published: Option<(Vec<String>, String)>,
         sent: &Rc<RefCell<Vec<Invocation>>>,
     ) -> Runtime {
-        let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
         rt.load_foreign(chat()).unwrap();
         if let Some((params, app)) = published {
             let mut table = Published::default();
@@ -179,7 +179,7 @@ view canvas() {
     /// The canvas drawn over `chat_with_remove`, with `unavailable` as the actions the host
     /// publishes as unable to run now, and the runtime it draws on.
     fn controls(unavailable: tilolang_runtime::Unavailable) -> (Runtime, ViewInstance) {
-        let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
         let app = chat_with_remove();
         rt.load_foreign(app.clone()).unwrap();
         rt.set_unavailable_actions(unavailable);

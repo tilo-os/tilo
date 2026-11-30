@@ -5,9 +5,9 @@
 
 #[cfg(test)]
 mod cases {
-    use crate::common::*;
+    use crate::support::*;
     use tilolang_runtime::ids::MemberId;
-    use tilolang_runtime::{Actor, AmStore, ResourceRef, Runtime, Value};
+    use tilolang_runtime::{Actor, ResourceRef, Runtime, Value};
 
     const CLOCKS: &str = r#"app so.tilo.clocks "Clocks"
 
@@ -45,7 +45,7 @@ view clocks(c: Clocks) {
 }
 "#;
 
-    fn device(store: &AmStore, app: &App) -> Runtime {
+    fn device(store: &ResourceStore, app: &App) -> Runtime {
         let rt = Runtime::new(store.clone(), TestAuthority::new()).unwrap();
         app.load(&rt);
         rt
@@ -72,7 +72,7 @@ view clocks(c: Clocks) {
         phase the_stopwatch_reads_as_it_starts_on_two_devices_and_to_another_member;
         {
             let app = App::compile(CLOCKS, &[]);
-            let (mut store_a, mut store_b) = (AmStore::new(), AmStore::new());
+            let (store_a, store_b) = (Peer::new(), Peer::new());
             let (a, b) = (device(&store_a, &app), device(&store_b, &app));
             let bo = Actor::from(MemberId::person("bo"));
             let ty = app.compiled.ids.get("Clocks").unwrap().to_owned();
@@ -89,7 +89,7 @@ view clocks(c: Clocks) {
             assert_eq!(stopwatch(&a, &made_a), stopwatch(&a, &unmade), "it holds what it read");
             assert_eq!(a.read(&stopwatch(&a, &made_a), "elapsed").unwrap(), Value::Int(0));
             assert_eq!(b.read(&stopwatch(&b, &made_b), "laps").unwrap(), Value::List(Vec::new()));
-            store_a.sync_with(&mut store_b).unwrap();
+            sync(&store_a, &store_b).unwrap();
             assert_eq!(stopwatch(&a, &made_a), stopwatch(&b, &made_b), "one stopwatch");
             assert_eq!(shown(&b, &app, &bo, &made_b), "0", "another member reads it too");
 
@@ -99,7 +99,7 @@ view clocks(c: Clocks) {
                 (app.action("lap").as_str(), vec![Value::resource(&made_a), Value::Int(12)]),
             )
             .unwrap();
-            store_a.sync_with(&mut store_b).unwrap();
+            sync(&store_a, &store_b).unwrap();
             assert_eq!(shown(&b, &app, &bo, &made_b), "12");
             let watch = stopwatch(&b, &made_b);
             assert_eq!(watch.doc, made_b.doc, "the stopwatch is kept in the clocks' document");
@@ -108,7 +108,7 @@ view clocks(c: Clocks) {
         phase an_item_made_without_its_record_holds_one_and_takes_it_when_removed;
         {
             let app = App::compile(CLOCKS, &[]);
-            let rt = device(&AmStore::new(), &app);
+            let rt = device(&ResourceStore::in_memory(), &app);
             let shelf = rt.create("Shelf").unwrap();
             let call = |action: &str, args: Vec<Value>| {
                 rt.invoke_action(&me(), (app.action(action).as_str(), args))

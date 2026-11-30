@@ -5,10 +5,10 @@ mod cases {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use crate::common::*;
+    use crate::support::*;
     use serde_json::{Value as Json, json};
     use tilolang_runtime::delegate::{Invocation, Invoked, Invoker};
-    use tilolang_runtime::{AmStore, InvokeOutcome, Runtime, Value};
+    use tilolang_runtime::{InvokeOutcome, Runtime, Value};
 
     const SOURCE: &str = r#"app so.tilo.probe "Probe"
 
@@ -50,7 +50,7 @@ action try_find(arguments: json.Value) -> Text {
     fn a_call_reads_the_dispatchs_answer_and_its_refusal() {
         let dispatch = Answers::default();
         let app = App::compile(SOURCE, &[]);
-        let rt = Runtime::new(AmStore::new(), TestAuthority::new()).unwrap();
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
         rt.set_foreign_invoker(dispatch.clone());
         app.load(&rt);
         let run = |name: &str| {
