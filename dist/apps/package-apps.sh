@@ -420,6 +420,13 @@ if (( tilolang_apps > 0 )); then
             "$tilolang_out" "$identity" "$version" "$runtime_id" "$id"; then
             install -pm 0644 "$tilolang_out/$name.tapp" \
                 "$out/tapp/$name-$version-$tilolang_arch.tapp"
+            # The modules of the apps it uses, which its tapp pins and leaves out: published
+            # beside it, so the registry reviews the package before it holds those builds.
+            if [[ -d $tilolang_out/$name.objects ]]; then
+                rm -rf "$out/objects/$name"
+                mkdir -p "$out/objects"
+                cp -R "$tilolang_out/$name.objects" "$out/objects/$name"
+            fi
         else
             printf 'app %s does not compile; it is not released this time\n' "$name" >&2
             failed_apps+=("$name"$'\t'"its compile failed")

@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Print the `.tapp` files given in the order a store without a registry installs them.
+
+    tools/apps/tapp_install_order.py TAPP...
+
+A package that uses other apps pins their compiled modules in its manifest's `[uses]` and leaves
+them out of its `.tapp`: an install fetches them from a registry, or finds them in the store
+already. An image or a development store has no registry, so each package installs after the
+packages it uses that are among the files given. The others keep name order. A `.tapp` is a tar
+archive whose `manifest.toml` entry is the signed manifest; nothing here is trusted beyond
+ordering, since the installer verifies every package it is handed.
+"""
+
+from __future__ import annotations
+
+import sys
+import tarfile
+import tomllib
+
+MANIFEST = "manifest.toml"
+MAX_MANIFEST_BYTES = 1024 * 1024
+
+
+def manifest_of(tapp: str) -> dict:
+    with tarfile.open(tapp, mode="r:") as archive:
+        member = archive.getmember(MANIFEST)
+        if not member.isfile() or member.size > MAX_MANIFEST_BYTES:
+            raise ValueError(f"{tapp}: its {MANIFEST} is not a small file")
+        reader = archive.extractfile(member)
+        assert reader is not None
+        return tomllib.loads(reader.read().decode("utf-8"))
+
+
+def install_order(tapps: list[str], manifests: dict[str, dict]) -> list[str]:
+    by_id = {manifests[tapp]["package"]["id"]: tapp for tapp in tapps}
+    placed: list[str] = []
+
+    def place(tapp: str, visiting: tuple[str, ...]) -> None:
+        if tapp in placed or tapp in visiting:
+            return
+        for used in sorted(manifests[tapp].get("uses", {})):
+            if used in by_id:
+                place(by_id[used], visiting + (tapp,))
+        placed.append(tapp)
+
+    for tapp in tapps:
+        place(tapp, ())
+    return placed
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        print(__doc__, file=sys.stderr)
+        return 2
+    tapps = sorted(argv)
+    manifests = {tapp: manifest_of(tapp) for tapp in tapps}
+    print("\n".join(install_order(tapps, manifests)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

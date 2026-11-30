@@ -1303,6 +1303,30 @@ struct StagedApp {
     stage_tapp: PathBuf,
 }
 
+/// Where a build puts, beside each package that uses other apps, the payload objects of the modules
+/// it pins and its `.tapp` leaves out (`<out>/<name>/objects/<hash>.blob`): uploaded beside the
+/// package, they let a registry review it before it holds those apps' builds.
+pub const IMPORT_OBJECTS_DIR: &str = "objects";
+
+/// The manifest's `[uses]` table: every app whose module `bundle` carries, pinned by the BLAKE3
+/// of that module, so what the package runs is exactly what it was built against.
+fn uses_table(bundle: &Bundle) -> String {
+    let mut table = String::new();
+    if bundle.imports.is_empty() {
+        return table;
+    }
+    table.push_str("\n[uses]\n");
+    for import in &bundle.imports {
+        let _ = writeln!(
+            table,
+            "{} = {}",
+            toml_string(&import.meta.app),
+            toml_string(&tilo_app_package::BlobHash::of(&import.wasm).to_hex())
+        );
+    }
+    table
+}
+
 /// Stage, pack, sign and verify every app in `apps` inside a temporary
 /// directory, then publish all of them into `options.out`. Any failure at any
 /// step leaves `options.out` untouched (and absent when it did not exist).
@@ -1354,13 +1378,22 @@ fn deliver_all(
             .map_err(|error| format!("{}: {error}", app.app))?;
         let stage_tapp = staging.path().join(format!("{name}.tapp"));
         let final_tapp = options.out.join(format!("{name}.tapp"));
+        // The modules of the apps it uses are those apps' own: the package pins them and ships
+        // without them, and they are written beside it as the payload objects a registry
+        // reviewing it reads.
         tilo_app_package::tapp::write_file(
             &stage_tapp,
             &packed.meta,
             Some(&packed as &dyn tilo_app_package::BlobSource),
-            tilo_app_package::tapp::WriteOptions::replace(),
+            tilo_app_package::tapp::WriteOptions::replace().own_payload(),
         )
         .map_err(|error| format!("{}: {error}", final_tapp.display()))?;
+        if !packed.meta.left_out_blobs().is_empty() {
+            let objects = stage_dir.join(IMPORT_OBJECTS_DIR);
+            std::fs::create_dir_all(&objects).map_err(io(&objects))?;
+            tilo_app_package::chunks::write_left_out(&packed.meta, &packed, &objects)
+                .map_err(|error| format!("{}: {error}", app.app))?;
+        }
         staged.push(StagedApp {
             app,
             name,
@@ -1556,6 +1589,7 @@ fn assembled(
             );
             files.push((path, built.program));
         }
+        manifest.push_str(&uses_table(&bundle));
         let digest = digest(&manifest, &bundle, &files)?;
         apps.push(Assembled {
             app: id,
@@ -1677,7 +1711,7 @@ pub fn deliver_compiled(
     let meta = &compiled.meta;
     let publisher = hex::encode(identity.public_key_bytes());
     let bundle = Bundle::new(compiled, imports.iter().copied());
-    let manifest = manifest_text(
+    let mut manifest = manifest_text(
         meta,
         &meta.app,
         None,
@@ -1686,6 +1720,7 @@ pub fn deliver_compiled(
         options,
         Some(publisher.as_str()),
     );
+    manifest.push_str(&uses_table(&bundle));
     let digest = digest(&manifest, &bundle, &[])?;
     let mut apps = deliver_all(
         vec![Assembled {

@@ -297,7 +297,12 @@ fi
 shipped=(); missing=(); failed=()
 
 if [ "$prebuilt" = 1 ]; then
-    for tapp in "$TAPP_DIR"/*.tapp; do
+    # A package that uses other apps pins their modules and leaves them out, and an image has no
+    # registry to fetch them from: each app installs after the apps it uses (its `[uses]`).
+    install_order=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/../../tools/apps/tapp_install_order.py" \
+        "$TAPP_DIR"/*.tapp) || die "cannot read the manifests of $TAPP_DIR"
+    mapfile -t prebuilt_tapps <<<"$install_order"
+    for tapp in "${prebuilt_tapps[@]}"; do
         tapp_bytes=$(wc -c < "$tapp")
         if [ "$tapp_bytes" -gt "$MAX_TAPP_BYTES" ]; then
             failed+=("$(basename "$tapp"): $tapp_bytes bytes exceeds $MAX_TAPP_BYTES")

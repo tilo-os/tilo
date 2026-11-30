@@ -145,6 +145,13 @@ while IFS=$'\t' read -r _id name file; do
   "$cli" compress -o "$twins/$file.zst" "$tapp" >/dev/null
   printf '%s\t%s\n' "$tapp" "$package_api/tilo-app-$name/$version/$file" >> "$uploads"
   printf '%s\t%s\n' "$twins/$file.zst" "$package_api/tilo-app-$name/$version/$file.zst" >> "$uploads"
+  # A package that uses other apps ships without their modules, pinned by hash: they go beside
+  # it as payload objects, which the registry's review reads before it holds those builds.
+  if [[ -d $release/objects/$name ]]; then
+    while IFS= read -r object; do
+      printf '%s\t%s\n' "$release/objects/$name/$object" "$package_api/tilo-app-$name/$version/$object" >> "$uploads"
+    done < <(find "$release/objects/$name" -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)
+  fi
 done < "$plan"
 
 # The store's artwork and copy for each app, keyed by its id's last part (`so.tilo.chat` is
@@ -274,8 +281,10 @@ publish_entry() {
 while IFS=$'\t' read -r id name file; do
   listing=
   [[ -f $metadata/$name.json ]] && listing=$metadata/$name.json
+  objects=()
+  [[ -d $release/objects/$name ]] && objects=(--objects "$release/objects/$name")
   publish_entry "$id" "$release/tapp/$file" "$artifacts/tilo-app-$name/$version/$file" \
-    "$arch" "$listing" || failed+=("$id")
+    "$arch" "$listing" ${objects[@]+"${objects[@]}"} || failed+=("$id")
 done < "$plan"
 
 # Every language other than English, as its language pack: data for every architecture, so one

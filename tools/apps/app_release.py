@@ -359,6 +359,36 @@ def with_used_packages(selected: Iterable[str], catalog: dict[str, dict]) -> set
     return selected
 
 
+def used_first(names: Iterable[str], catalog: dict[str, dict]) -> list[str]:
+    """`names` in name order, but each tilolang package after the packages it uses.
+
+    A package's tapp pins the modules of the apps it uses and leaves them out, so an install
+    with no registry to fetch them from (an image's) installs the used packages first.
+    """
+    names = sorted(names)
+    tilolang_by_id = {
+        catalog[name]["id"]: name
+        for name in names
+        if kind_of(catalog[name]) == "tilolang" and "id" in catalog[name]
+    }
+    ordered: list[str] = []
+    placed: set[str] = set()
+
+    def place(name: str, visiting: frozenset[str]) -> None:
+        if name in placed or name in visiting:
+            return
+        for used in sorted(catalog[name].get("uses", [])):
+            dependency = tilolang_by_id.get(used)
+            if dependency is not None:
+                place(dependency, visiting | {name})
+        placed.add(name)
+        ordered.append(name)
+
+    for name in names:
+        place(name, frozenset())
+    return ordered
+
+
 def changed_paths(base: str, root: Path = ROOT) -> list[str]:
     # Share the NUL-delimited, rename-as-delete/add reader used by check CI.
     return ci_select.changed_files(root, base, "HEAD")
@@ -610,7 +640,7 @@ def plan(args: argparse.Namespace) -> dict:
                 "version": catalog[name]["version"],
                 "runtime": catalog[name]["tilolang_runtime"],
             }
-            for name in selected
+            for name in used_first(selected, catalog)
             if kind_of(catalog[name]) == "tilolang"
         ],
         # Every runtime the selected apps name besides the ones baked beside

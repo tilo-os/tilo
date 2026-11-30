@@ -55,15 +55,31 @@ if [ -f "$store/.image-packages" ] && [ "$(cat "$store/.image-packages")" = "$st
 fi
 
 mkdir -p "$store"
-for tapp in "$@"; do
-  # A package may name an optional runtime this image does not carry (the
-  # Browser's Chromium engine), and installs to say its engine is missing
-  # rather than to refuse: the app offers it for download when it runs.
-  "$install_bin" --offline-store "$store" install "$tapp" --force --ignore-missing-runtime \
-    || fail "could not install $tapp"
+# A package that uses other apps pins their modules and leaves them out, and this store has no
+# registry to fetch them from: it installs once the apps it uses are installed. Each pass installs
+# what it can; a pass that installs nothing ends the install with the installer's own complaint.
+count=$#
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+while [ "$#" -gt 0 ]; do
+  pending=$#
+  for tapp in "$@"; do
+    shift
+    # A package may name an optional runtime this image does not carry (the
+    # Browser's Chromium engine), and installs to say its engine is missing
+    # rather than to refuse: the app offers it for download when it runs.
+    if ! "$install_bin" --offline-store "$store" install "$tapp" --force --ignore-missing-runtime \
+      >"$log" 2>&1; then
+      set -- "$@" "$tapp"
+    fi
+  done
+  if [ "$#" -eq "$pending" ]; then
+    cat "$log" >&2
+    fail "could not install $*"
+  fi
 done
 # The trees are materialised: the installer's staging, content store and
 # writer lock serve nothing a launch reads.
 rm -rf "$store/tmp" "$store/.lock" "$store/content"
 printf '%s\n' "$stamp" > "$store/.image-packages"
-echo "install-apps: installed $# packages into $store"
+echo "install-apps: installed $count packages into $store"

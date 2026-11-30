@@ -352,6 +352,11 @@ install_apps() {
     done
     local tapps=("$out"/*.tapp)
     ((${#tapps[@]})) || die "the tilolang apps built no package"
+    # A package pins the modules of the apps it uses and leaves them out: each installs after them.
+    local order
+    order=$(python3 -I "$repo_root/tools/apps/tapp_install_order.py" "${tapps[@]}") \
+        || die "cannot read the manifests of the tilolang packages"
+    mapfile -t tapps <<<"$order"
     for tapp in "${tapps[@]}"; do
         say "installing $(basename "$tapp")"
         install_tapp "$tapp"

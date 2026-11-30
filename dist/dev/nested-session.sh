@@ -733,6 +733,12 @@ if ((wants_engine)) && [[ -x $engine_tree/tilo-chromium-host ]]; then
     "$bin/app" --offline-store "$TILO_APPS_DATA_DIR" runtime pin "$engine_version" >/dev/null
 fi
 
+# A package pins the modules of the apps it uses and leaves them out: each installs after them.
+if ((${#install_tapps[@]})); then
+    install_order=$(python3 -I "$repo_root/tools/apps/tapp_install_order.py" "${install_tapps[@]}") \
+        || die "cannot read the manifests of the packages to install"
+    mapfile -t install_tapps <<<"$install_order"
+fi
 for tapp in "${install_tapps[@]}"; do
     [[ -f $tapp ]] || die "no package $tapp"
     name=$(basename "$tapp")

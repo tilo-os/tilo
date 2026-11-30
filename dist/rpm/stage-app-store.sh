@@ -105,7 +105,11 @@ export TILO_LAUNCHER_PATH=/usr/libexec/tilo/tilo-launcher
 # the app saying "not installed"; here nothing is installed yet, and the engine
 # arrives the way the app expects it to, fetched from the registry on first use
 # (dist/dev/nested-session.sh installs the same collection the same way).
-for package in "$work"/tapp/*.tapp; do
+# A package that uses other apps pins their modules and leaves them out; with no registry here,
+# each installs after the apps it uses.
+install_order=$(python3 -I "$repo_root/tools/apps/tapp_install_order.py" "$work"/tapp/*.tapp)
+mapfile -t packages <<<"$install_order"
+for package in "${packages[@]}"; do
     # A package build has no device: the store it stages is
     # written in this process.
     "$bin_dir/app" --offline-store "$store" install "$package" --allow-self-signed \

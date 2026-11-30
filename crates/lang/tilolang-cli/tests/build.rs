@@ -276,6 +276,7 @@ fn today_reads_notes(
         "Today's surface declares that it reads Notes' kinds"
     );
     assert!(today.payload.join("imports/so.tilo.notes.wasm").is_file());
+    pins_and_leaves_out_notes(today, notes);
     let installed = tilolang_tilo::bundle::Bundle::read(&today.payload).unwrap();
     assert_eq!(installed.meta.app, "so.tilo.lang.today");
     assert!(
@@ -285,6 +286,42 @@ fn today_reads_notes(
             .any(|import| import.meta.app == "so.tilo.notes")
     );
     installed
+}
+
+/// Today's manifest pins Notes' build by the BLAKE3 of the module Notes ships, its `.tapp`
+/// leaves that module to Notes' package, and the objects beside it hold it for a registry to
+/// review Today before it has Notes.
+fn pins_and_leaves_out_notes(today: &package::BuiltApp, notes: &package::BuiltApp) {
+    let manifest =
+        Manifest::from_toml_str(&std::fs::read_to_string(&today.manifest).unwrap()).unwrap();
+    let notes_module = std::fs::read(notes.payload.join("app.wasm")).unwrap();
+    let pin = tilo_app_package::BlobHash::of(&notes_module);
+    assert_eq!(
+        manifest.uses.get("so.tilo.notes"),
+        Some(&pin.to_hex()),
+        "Today pins the module Notes ships"
+    );
+    let tapp = tilo_app_package::tapp::read(
+        std::fs::File::open(&today.tapp).unwrap(),
+        &mut tilo_app_package::DiscardBlobs,
+    )
+    .unwrap();
+    assert!(
+        tapp.missing().contains(&pin),
+        "the .tapp leaves Notes' module out"
+    );
+    assert!(tapp.is_complete(), "and carries all of its own payload");
+    let object = today
+        .payload
+        .parent()
+        .unwrap()
+        .join(package::IMPORT_OBJECTS_DIR)
+        .join(format!("{}.blob", pin.to_hex()));
+    assert!(
+        object.is_file(),
+        "{} is written beside Today",
+        object.display()
+    );
 }
 
 /// The action API each package's manifest declares: Today's morning cleanup calls Tasks' and
