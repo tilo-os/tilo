@@ -110,3 +110,73 @@ fn one_go_of_presses_fills_the_pane_of_earlier_calculations() {
         assert!(drawn(&mut session, row), "{row} stands in the pane");
     }
 }
+
+/// The shell presses the control `name` of the window's content, as the session presses the
+/// control a walk names: over the window's own host connection, never through its pointer.
+fn press_from_the_shell(session: &mut Session, name: &str) {
+    let message = ui::floating_surface::FloatingSurfaceHostMessage::PressTarget {
+        name: name.to_owned(),
+        role: format!("{:?}", ui::accesskit::Role::Button),
+        identity: None,
+        action: ui::window_targets::TargetAction::Activate,
+        after_input: None,
+    };
+    match &mut session.window {
+        Window::Harness(window) => window.app_mut().test_deliver_host_message(message),
+        Window::Live(app) => app.test_deliver_host_message(message),
+    }
+}
+
+/// What the window's expression field holds, as assistive technology reads it: the field the
+/// person types in, named by the hint it shows while it holds nothing.
+fn expression(session: &mut Session) -> String {
+    session
+        .window
+        .a11y()
+        .into_iter()
+        .find(|(_, node)| {
+            [node.label(), node.description()]
+                .into_iter()
+                .flatten()
+                .any(|said| said.trim() == "Type a calculation")
+        })
+        .and_then(|(_, node)| node.value().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// A person presses Clear and then 7 on the calculator's keys in that order, and the 7 lands
+/// after the Clear: the field holds 7*8 once × and 8 follow, never a calculation missing its
+/// first digit because the window had not drawn what Clear left when 7 arrived.
+#[test]
+fn a_key_pressed_right_after_clear_lands_after_it() {
+    let mut session = Session::new(CALCULATOR, "ada");
+    session.settle();
+    // 9 stands in the field, so Clear changes what the window shows.
+    press_from_the_shell(&mut session, "9");
+    session.settle();
+    assert_eq!(
+        expression(&mut session),
+        "9",
+        "the field holds the key pressed"
+    );
+
+    // Clear is pressed and the app runs it while the window has not drawn what it left; the
+    // keys after it are pressed at the tree the window last drew, as a hand faster than frames.
+    press_from_the_shell(&mut session, "AC");
+    session.window.frame();
+    session.settle_host();
+    press_from_the_shell(&mut session, "7");
+    session.window.frame();
+    session.settle_host();
+    press_from_the_shell(&mut session, "×");
+    session.window.frame();
+    session.settle_host();
+    press_from_the_shell(&mut session, "8");
+    session.settle();
+
+    assert_eq!(
+        expression(&mut session),
+        "7*8",
+        "the field holds the calculation the keys make, in the order they were pressed"
+    );
+}

@@ -178,12 +178,23 @@ pub(super) struct FloatingRuntime {
 #[cfg(feature = "native")]
 pub(super) struct HeldPress {
     /// The serial of the newest input the shell had sent this window before the
-    /// press: the press runs once the window has handled it.
-    pub after: u32,
+    /// press, where it named one: the press runs once the window has handled it.
+    pub after: Option<u32>,
+    /// When the shell pressed it: a press the window shows no control for waits for the frame
+    /// that draws one, and no longer than [`HeldPress::PATIENCE`].
+    pub since: tilo_process_services::time::Instant,
     pub name: String,
     pub role: String,
     pub identity: Option<String>,
     pub action: crate::window_targets::TargetAction,
+}
+
+#[cfg(feature = "native")]
+impl HeldPress {
+    /// How long a press waits for the window to draw the control it names: a press made as the
+    /// window draws is the person's, and one the window never draws is nobody's.
+    const PATIENCE: tilo_process_services::time::Duration =
+        tilo_process_services::time::Duration::from_secs(2);
 }
 
 /// An accessibility action a client of the session's AT-SPI export asked of this
@@ -434,7 +445,8 @@ impl App {
     /// the window's own input: `after_input` names the serial of the input the shell sent the
     /// window before the press ([`FloatingSurfaceHostMessage::PressTarget`]), and while the
     /// window has not handled that input yet the press waits for it, so a save reads every
-    /// character typed before it.
+    /// character typed before it. A press the app has not taken yet holds this one too: the
+    /// shell presses the tree the app has answered, never one it has already left.
     #[cfg(feature = "native")]
     pub(super) fn receive_press(
         &mut self,
@@ -446,45 +458,97 @@ impl App {
     ) {
         if let Some(after) = after_input.filter(|serial| !self.floating.window_bar.handled(*serial))
         {
-            self.floating.held_presses.push_back(HeldPress {
-                after,
-                name: name.to_owned(),
-                role: role.to_owned(),
-                identity: identity.map(str::to_owned),
-                action,
-            });
+            self.hold_press(Some(after), name, role, identity, action);
             return;
         }
-        self.press_window_target(name, role, identity, action);
+        // The app's answer to a press before this one, and the tree it left, may already be in
+        // its connection: take them, so the press is aimed at the control the window shows now,
+        // and run the presses that waited for an answer, in the order they were pressed. One
+        // still unanswered holds this press behind it, as a key typed after an unanswered press
+        // waits, and one the window shows no control for waits for the frame that draws it.
+        self.sync_model(true);
+        self.deliver_held_presses();
+        if self.content_awaits_answer()
+            || !self.floating.held_presses.is_empty()
+            || !self.press_window_target(name, role, identity, action)
+        {
+            self.hold_press(None, name, role, identity, action);
+        }
+    }
+
+    /// Keep a press of the shell's until the window can take it: behind the presses before it,
+    /// under the input serial `after` where it named one.
+    #[cfg(feature = "native")]
+    fn hold_press(
+        &mut self,
+        after: Option<u32>,
+        name: &str,
+        role: &str,
+        identity: Option<&str>,
+        action: crate::window_targets::TargetAction,
+    ) {
+        self.floating.held_presses.push_back(HeldPress {
+            after,
+            since: tilo_process_services::time::now(),
+            name: name.to_owned(),
+            role: role.to_owned(),
+            identity: identity.map(str::to_owned),
+            action,
+        });
     }
 
     /// Run the presses the window can take now: each whose input came before it has been
-    /// handled, oldest first.
+    /// handled and whose app has taken the press before it, oldest first. Whether any ran.
     #[cfg(feature = "native")]
-    pub(super) fn deliver_held_presses(&mut self) {
-        while let Some(next) = self.floating.held_presses.front() {
-            if !self.floating.window_bar.handled(next.after) {
-                return;
+    pub(super) fn deliver_held_presses(&mut self) -> bool {
+        if self.content_awaits_answer() {
+            return false;
+        }
+        let mut ran = false;
+        while let Some(after) = self.floating.held_presses.front().map(|next| next.after) {
+            if after.is_some_and(|serial| !self.floating.window_bar.handled(serial)) {
+                return ran;
             }
             let Some(press) = self.floating.held_presses.pop_front() else {
-                return;
+                return ran;
             };
-            self.press_window_target(
+            let pressed = self.press_window_target(
                 &press.name,
                 &press.role,
                 press.identity.as_deref(),
                 press.action,
             );
+            if !pressed {
+                // The window has not drawn the control the press names: it waits for the frame
+                // that draws it, and a press the window never draws is nobody's.
+                if tilo_process_services::time::now().saturating_duration_since(press.since)
+                    < HeldPress::PATIENCE
+                {
+                    self.floating.held_presses.push_front(press);
+                    return ran;
+                }
+                tracing::warn!(
+                    name = %press.name,
+                    "a press the window never drew a control for is dropped"
+                );
+                continue;
+            }
+            // A press the app has not taken yet holds the next one, as at its own arrival.
+            if self.content_awaits_answer() {
+                return true;
+            }
+            ran = true;
         }
         while let Some(next) = self.floating.held_actions.front() {
             if !self.floating.window_bar.handled(next.after) {
-                return;
+                return ran;
             }
             let Some(action) = self.floating.held_actions.pop_front() else {
-                return;
+                return ran;
             };
             self.perform_accessibility_request(action.request);
         }
+        ran
     }
 
     /// Run an accessibility action a client of the session's export asked of this

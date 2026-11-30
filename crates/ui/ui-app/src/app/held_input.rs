@@ -164,9 +164,22 @@ impl super::App {
     /// with the modifiers held as it was pressed. Whether anything was handed on: the surface draws
     /// again for it.
     pub(crate) fn release_held_input(&mut self, surface: &dyn super::AppSurface) -> bool {
+        // A press the shell sent while the app had not taken the one before it goes now that it
+        // has, before the keys: what the press opens is where the keys typed after it belong.
+        #[cfg(feature = "native")]
+        let pressed = self.deliver_held_presses();
+        #[cfg(not(feature = "native"))]
+        let pressed = false;
+        if pressed {
+            // What the press queued for the app goes to it on the next frame's sync.
+            self.needs_sync = true;
+        }
         let held = self.input.held.release(self.root_widget.as_ref());
         if held.is_empty() {
-            return false;
+            if pressed {
+                surface.request_redraw();
+            }
+            return pressed;
         }
         let now = self.input.modifiers;
         for (event, modifiers) in held {
@@ -176,6 +189,12 @@ impl super::App {
         self.input.modifiers = now;
         surface.request_redraw();
         true
+    }
+
+    /// Whether the window's content stands and its app has taken every press it ran: what the
+    /// shell presses waits while it has not, as a key typed after an unanswered press does.
+    pub(super) fn content_awaits_answer(&mut self) -> bool {
+        self.input.held.holding(self.root_widget.as_ref())
     }
 
     #[cfg(feature = "native")]
