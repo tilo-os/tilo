@@ -1461,6 +1461,9 @@ struct WorkspacesInner {
     /// How many times a workspace replayed what the store keeps for it
     /// ([`Workspaces::replays`]).
     replays: std::sync::atomic::AtomicU64,
+    /// The workspaces a replay runs for, each with whether another was asked for while it runs
+    /// ([`Workspaces::replay_soon`]).
+    replaying: std::sync::Mutex<HashMap<String, bool>>,
     /// When each workspace was last written to, and a ping after each entry
     /// that changed: the directory's own, beside the entries' governance.
     directory: listing::Directory,
@@ -2002,6 +2005,7 @@ impl Workspaces {
                 queued_admissions: std::sync::Mutex::default(),
                 queued_writes: std::sync::Mutex::default(),
                 replays: std::sync::atomic::AtomicU64::default(),
+                replaying: std::sync::Mutex::default(),
                 directory: listing::Directory::default(),
                 host,
                 entry: wait_list::EntrySettings::default(),

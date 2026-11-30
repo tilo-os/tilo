@@ -589,15 +589,46 @@ impl Workspaces {
     /// server's copy is read once every write the host was handed is
     /// durable in it, and before the workspace is locked: their delivery waits
     /// for the host to follow them.
+    ///
+    /// A workspace replays once at a time: each replay walks every write the store keeps, so one
+    /// per write that asked for it costs a workspace taking in its whole history a walk per write.
+    /// One asked while another runs is one more walk after it, however many asked.
     pub(super) fn replay_soon(&self, workspace: String) {
+        {
+            let mut replaying = self.inner.replaying.lock_recover();
+            if let Some(again) = replaying.get_mut(&workspace) {
+                *again = true;
+                return;
+            }
+            replaying.insert(workspace.clone(), false);
+        }
         let workspaces = Arc::downgrade(&self.inner);
         tokio::spawn(async move {
-            let Some(inner) = workspaces.upgrade() else {
-                return;
-            };
-            // What this leaves waiting for a key is taken in by the copy's own wait, once the
-            // group's keys advance ([`Workspaces::take_part_in_keys`]).
-            let _ = (Self { inner }).replay(&workspace).await;
+            loop {
+                let Some(inner) = workspaces.upgrade() else {
+                    return;
+                };
+                // What this leaves waiting for a key is taken in by the copy's own wait, once the
+                // group's keys advance ([`Workspaces::take_part_in_keys`]).
+                let _ = (Self {
+                    inner: Arc::clone(&inner),
+                })
+                .replay(&workspace)
+                .await;
+                let again = {
+                    let mut replaying = inner.replaying.lock_recover();
+                    let again = replaying.get(&workspace).copied().unwrap_or(false);
+                    if again {
+                        replaying.insert(workspace.clone(), false);
+                    } else {
+                        replaying.remove(&workspace);
+                    }
+                    again
+                };
+                if !again {
+                    return;
+                }
+            }
         });
     }
 
@@ -1468,6 +1499,11 @@ impl Workspaces {
         // for lands, long after those followers first read the copy.
         let mut written = std::collections::BTreeSet::new();
         for retained in retained {
+            // Taking each write in again is work for this thread alone, none of it waiting: a
+            // host taking in a large workspace replays for minutes. The device's other work runs
+            // between two of them (the calls it answers, the keys and frames handed to it), so a
+            // device handing it the workspace hears back rather than timing out.
+            tokio::task::yield_now().await;
             let own = retained.author == self.inner.host.cert.device_public_key;
             let Some(message) = retained_message(&retained, own) else {
                 continue;
