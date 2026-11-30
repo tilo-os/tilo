@@ -959,7 +959,6 @@ inputs = [
   "apps/tl/",
   "crates/engines/tilo-chip-design-engine/fixtures/",
   "crates/lang/tilolang/tests/fixtures/",
-  "crates/lang/tilolang-runtime/tests/fixtures/",
   "scripts/headless-examples/agent-tilolang/",
 ]
 readers = [
@@ -1195,12 +1194,11 @@ inputs = [
   "apps/tl/gallery/",
   "crates/lang/tilolang-tilo/tests/native-chat/",
   "crates/lang/tilolang-tilo/tests/native-tasks/surface.json",
-  "crates/lang/tilolang-runtime/tests/fixtures/",
+  "crates/lang/tilolang-tilo/tests/fixtures/",
   "crates/sdk/tilo-app-window/locales/",
   "crates/ui/ui-base/locales/",
   "scripts/headless-examples/agent-tilolang/release.json",
   "crates/core/workspace-records/accounts-package.json",
-  "crates/lang/tilolang-runtime/tests/fixtures/",
 ]
 readers = [
   "crates/lang/tilolang-process/examples/process_cost.rs",
