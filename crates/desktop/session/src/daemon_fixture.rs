@@ -13,6 +13,7 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 
+use crate::documents_api::{DeviceDocuments, DeviceWrites};
 use tilo_app_host::services::{
     AuthenticatedApplicationLaunch, LaunchPlace, LaunchableApplication, LauncherServices,
     ProcessServices,
@@ -20,7 +21,6 @@ use tilo_app_host::services::{
 use tilo_app_host::services::{Caller, PublishedResources, Reading, ResourceWatch};
 use tilo_app_host::shell::{ShellActions, ShellCaller, ShellDispatch, ShellLinks, ShellServices};
 use tilo_desktop_model::WorkspaceId;
-use tilo_peer_state::workspace_documents::{DeviceDocuments, DeviceWrites};
 use tilo_user_identity::DeviceCert;
 use tilo_workspace_service::device_documents::{ServiceDocuments, ServiceWrites};
 use tilo_workspace_service::workspaces::Workspaces;

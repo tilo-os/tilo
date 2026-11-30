@@ -19,8 +19,8 @@ pub(crate) fn session_documents(
     runtime: tokio::runtime::Handle,
     deadline: std::time::Duration,
 ) -> (
-    Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
-    Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>,
+    Arc<dyn crate::documents_api::DeviceDocuments>,
+    Arc<dyn crate::documents_api::DeviceWrites>,
     tilo_session_client::daemon_documents::DaemonWritesFeed,
     tilo_session_client::daemon_documents::DaemonShell,
 ) {
@@ -65,10 +65,10 @@ pub(crate) struct DeviceWorkspaces {
     /// How the person's workspaces stand on the device's daemon, which holds them.
     view: Arc<WorkspaceView>,
     /// The documents of the workspaces this device's service holds.
-    reads: Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
+    reads: Arc<dyn crate::documents_api::DeviceDocuments>,
     /// What this device's service writes into a workspace's documents: where a write of the
     /// session's reaches the workspace, signed, sealed and kept as this device's.
-    writes: Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>,
+    writes: Arc<dyn crate::documents_api::DeviceWrites>,
     /// The stream of record changes, told what the session wrote once the workspace took it.
     changes: crate::platform::records::Changes,
 }
@@ -89,8 +89,8 @@ impl EnginePort {
 }
 
 /// What the service holds of one document, as a store reads it.
-fn wire_read(read: tilo_peer_state::workspace_documents::DocumentRead) -> DocumentRead {
-    use tilo_peer_state::workspace_documents::DocumentRead as Held;
+fn wire_read(read: crate::documents_api::DocumentRead) -> DocumentRead {
+    use crate::documents_api::DocumentRead as Held;
     match read {
         Held::Whole {
             revision,
@@ -193,7 +193,7 @@ impl DocumentPort for EnginePort {
                         .write(
                             &key.0,
                             &changes,
-                            tilo_peer_state::workspace_documents::DocumentWriting {
+                            crate::documents_api::DocumentWriting {
                                 app: &key.1,
                                 kind: Some(&kind),
                                 record: &key.2,
@@ -245,8 +245,8 @@ impl DeviceWorkspaces {
     /// `writes`; a write the workspace took is noted on `changes`.
     pub(crate) fn new(
         view: Arc<WorkspaceView>,
-        reads: Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
-        writes: Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>,
+        reads: Arc<dyn crate::documents_api::DeviceDocuments>,
+        writes: Arc<dyn crate::documents_api::DeviceWrites>,
         changes: crate::platform::records::Changes,
     ) -> Self {
         Self {

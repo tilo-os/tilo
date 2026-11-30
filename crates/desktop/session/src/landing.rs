@@ -120,7 +120,7 @@ impl Landings {
 
 /// What a write came to: done, or why the workspace took nothing of it — a change the
 /// workspace's rules refused named as a server's refusal of a change names it.
-pub(crate) type Written = Result<(), tilo_peer_state::owner::WriteRefusal>;
+pub(crate) type Written = Result<(), crate::WriteRefusal>;
 
 /// Work under way off the loop, answering `T` once it is done.
 pub(crate) struct Polled<T> {
@@ -140,7 +140,7 @@ impl Writing {
         write: impl Future<Output = Written> + tilo_rt::MaybeSend + 'static,
     ) -> Self {
         Self::new(wake, write, || {
-            Err(tilo_peer_state::owner::WriteRefusal::Refused(
+            Err(crate::WriteRefusal::Refused(
                 "the write's task stopped before it answered".to_owned(),
             ))
         })
@@ -245,9 +245,7 @@ mod tests {
         let store = Arc::clone(&turn_back);
         let mut writing = Writing::write(wake, async move {
             store.wait();
-            Err(tilo_peer_state::owner::WriteRefusal::Refused(
-                "refused".to_owned(),
-            ))
+            Err(crate::WriteRefusal::Refused("refused".to_owned()))
         });
         assert!(writing.done().is_none(), "the write is still under way");
         turn_back.wait();
@@ -257,7 +255,7 @@ mod tests {
         assert!(
             matches!(
                 writing.done(),
-                Some(Err(tilo_peer_state::owner::WriteRefusal::Refused(why))) if why == "refused"
+                Some(Err(crate::WriteRefusal::Refused(why))) if why == "refused"
             ),
             "the loop takes the write's answer"
         );

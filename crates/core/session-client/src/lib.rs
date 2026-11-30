@@ -82,6 +82,8 @@ pub use tilo_live::presence::Call as InCall;
 pub use tilo_live::presence::{LiveCall, LiveCaller};
 /// The route a record is opened and written by: what [`Cmd`]s and [`Event`]s name.
 pub use tilo_peer_state::document_frame::DocumentRoute;
+/// The device daemon's documents, and what it answers a write with.
+pub use tilo_peer_state::{owner::WriteRefusal, workspace_documents};
 pub use tilo_server_protocol::DocumentAnswer;
 
 /// Why an enrollment or an entry gave nothing.

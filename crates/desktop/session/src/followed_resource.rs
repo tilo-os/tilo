@@ -168,10 +168,8 @@ impl Readings {
     fn take(&self, readings: &serde_json::Value) {
         let revision = readings["revision"].as_str().map(str::to_owned);
         let copy = match tilo_session_client::daemon_documents::document_read(readings) {
-            Ok(tilo_peer_state::workspace_documents::DocumentRead::Whole { bytes, .. }) => {
-                Reading::Document(bytes)
-            }
-            Ok(tilo_peer_state::workspace_documents::DocumentRead::Absent) => Reading::Absent,
+            Ok(crate::documents_api::DocumentRead::Whole { bytes, .. }) => Reading::Document(bytes),
+            Ok(crate::documents_api::DocumentRead::Absent) => Reading::Absent,
             Ok(_) => Reading::Arriving,
             Err(error) => {
                 tracing::warn!(%error, "a resource's reading does not read");

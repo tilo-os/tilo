@@ -30,9 +30,9 @@ use ui::state::UndoLog;
 
 use tilo_user_identity::DeviceCert;
 
+use crate::WriteRefusal;
 use crate::workspace_view::WorkspaceView;
 use neighbour_wire::RefusalReason;
-use tilo_peer_state::owner::WriteRefusal;
 use tilo_session_core::desktop::state::DesktopHandle;
 
 /// The person `person`, as a history names them.
@@ -390,7 +390,7 @@ impl Save {
     async fn write(
         self,
         certificate: &DeviceCert,
-        writes: &dyn tilo_peer_state::workspace_documents::DeviceWrites,
+        writes: &dyn crate::documents_api::DeviceWrites,
         person: &str,
         closed: &BTreeSet<u64>,
     ) -> Laid {
@@ -486,7 +486,7 @@ impl Save {
             .write(
                 &workspace_id.to_string(),
                 &changes,
-                tilo_peer_state::workspace_documents::DocumentWriting {
+                crate::documents_api::DocumentWriting {
                     app: DESKTOP_APP,
                     kind: Some(DESKTOP_KIND),
                     record: DESKTOP_DOCUMENT,
@@ -756,7 +756,7 @@ pub(crate) struct Layouts {
     notices: RefCell<Option<reads::Notices>>,
     /// What this device's workspace service writes into the workspaces' documents, once the
     /// session opened it: where a layout's write reaches the workspace.
-    writes: RefCell<Option<Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>>>,
+    writes: RefCell<Option<Arc<dyn crate::documents_api::DeviceWrites>>>,
     /// The workspace's own document as the device's daemon holds it, and the standing it was read
     /// at: its governance is read from there, never from a device's copy of it.
     governing: RefCell<HashMap<WorkspaceId, (u64, Option<automerge::AutoCommit>)>>,
@@ -1156,8 +1156,8 @@ impl Layouts {
         &self,
         certificate: &DeviceCert,
         view: &Arc<WorkspaceView>,
-        reads: &Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
-        writes: &Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>,
+        reads: &Arc<dyn crate::documents_api::DeviceDocuments>,
+        writes: &Arc<dyn crate::documents_api::DeviceWrites>,
     ) {
         *self.certificate.borrow_mut() = Some(Arc::new(certificate.clone()));
         *self.view.borrow_mut() = Some(Arc::clone(view));
@@ -1189,7 +1189,7 @@ impl Layouts {
     }
 
     /// The writes into the workspaces' documents, once the session opened its service.
-    fn writes(&self) -> Option<Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>> {
+    fn writes(&self) -> Option<Arc<dyn crate::documents_api::DeviceWrites>> {
         self.writes.borrow().clone()
     }
 
@@ -2726,7 +2726,7 @@ impl Layouts {
                 .write(
                     &workspace,
                     &changes,
-                    tilo_peer_state::workspace_documents::DocumentWriting {
+                    crate::documents_api::DocumentWriting {
                         app,
                         kind: Some(kind),
                         record: &document,
@@ -3455,8 +3455,8 @@ impl crate::activity::History for LayoutHistory {
         &self,
         certificate: &DeviceCert,
         view: &Arc<WorkspaceView>,
-        reads: &Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
-        writes: &Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>,
+        reads: &Arc<dyn crate::documents_api::DeviceDocuments>,
+        writes: &Arc<dyn crate::documents_api::DeviceWrites>,
     ) {
         self.layouts.attach(certificate, view, reads, writes);
     }

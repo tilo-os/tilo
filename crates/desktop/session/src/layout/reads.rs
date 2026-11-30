@@ -15,8 +15,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
+use crate::documents_api::{DeviceDocuments, DocumentRead};
 use runtime_collab::wire::shell::DocumentWritten;
-use tilo_peer_state::workspace_documents::{DeviceDocuments, DocumentRead};
 use tokio::sync::broadcast;
 
 use super::{Key, NotRead};

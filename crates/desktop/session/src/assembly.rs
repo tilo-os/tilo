@@ -422,8 +422,7 @@ pub(crate) struct Shared {
     /// The documents of the workspaces this device's service holds, as the session's own roles
     /// read them.
     #[cfg(target_os = "linux")]
-    pub(crate) document_reads:
-        std::sync::Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
+    pub(crate) document_reads: std::sync::Arc<dyn crate::documents_api::DeviceDocuments>,
     /// The store of a workspace this device's own service holds, once it is open: where the apps
     /// the session runs itself keep their resources, as the apps' windows do.
     #[cfg(target_os = "linux")]

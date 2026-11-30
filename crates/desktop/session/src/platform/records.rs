@@ -500,7 +500,7 @@ impl Records for Memory {
 
 #[cfg(target_os = "linux")]
 pub struct Held {
-    reads: Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
+    reads: Arc<dyn crate::documents_api::DeviceDocuments>,
     changes: Changes,
 }
 
@@ -508,10 +508,7 @@ pub struct Held {
 impl Held {
     /// What `reads` answers, with `changes` saying what moved in it.
     #[must_use]
-    pub fn over(
-        reads: Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
-        changes: Changes,
-    ) -> Self {
+    pub fn over(reads: Arc<dyn crate::documents_api::DeviceDocuments>, changes: Changes) -> Self {
         Self { reads, changes }
     }
 
@@ -525,7 +522,7 @@ impl Held {
         &self,
         (app, workspace, route): (&str, &str, &str),
         heads: Option<&[automerge::ChangeHash]>,
-    ) -> Option<tilo_peer_state::workspace_documents::DocumentRead> {
+    ) -> Option<crate::documents_api::DocumentRead> {
         let held = self
             .changes
             .told_holds(workspace)
@@ -551,7 +548,7 @@ impl Records for Held {
     }
 
     fn document(&self, app: &str, workspace: &str, route: &str) -> Option<AutoCommit> {
-        let Some(tilo_peer_state::workspace_documents::DocumentRead::Whole { bytes, .. }) =
+        let Some(crate::documents_api::DocumentRead::Whole { bytes, .. }) =
             self.read((app, workspace, route), None)
         else {
             return None;
@@ -568,7 +565,7 @@ impl Records for Held {
         route: &str,
         heads: &[automerge::ChangeHash],
     ) -> Since {
-        use tilo_peer_state::workspace_documents::DocumentRead;
+        use crate::documents_api::DocumentRead;
         match self.read((app, workspace, route), Some(heads)) {
             Some(DocumentRead::Unchanged(_)) => Since::Unchanged,
             Some(DocumentRead::Changes { heads, bytes, .. }) => Since::Changes {
@@ -658,16 +655,16 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    impl tilo_peer_state::workspace_documents::DeviceDocuments for Asked {
+    impl crate::documents_api::DeviceDocuments for Asked {
         fn read(
             &self,
             _workspace: &str,
             _app: &str,
             _resource: &str,
             _since: Option<&[[u8; 32]]>,
-        ) -> Result<tilo_peer_state::workspace_documents::DocumentRead, String> {
+        ) -> Result<crate::documents_api::DocumentRead, String> {
             self.reads.fetch_add(1, Ordering::SeqCst);
-            Ok(tilo_peer_state::workspace_documents::DocumentRead::Absent)
+            Ok(crate::documents_api::DocumentRead::Absent)
         }
 
         fn listing(

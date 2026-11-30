@@ -3041,7 +3041,7 @@ impl Session {
         workspace: &str,
         record: &str,
     ) -> Result<Option<Vec<u8>>, String> {
-        use tilo_peer_state::workspace_documents::DocumentRead;
+        use crate::documents_api::DocumentRead;
         match self
             .shared
             .document_reads

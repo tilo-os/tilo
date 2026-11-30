@@ -84,6 +84,7 @@ mod settings_steps;
 // table every host asks.
 pub use tilo_session_client::message_policy;
 // This device's workspaces, and the sealed channels their records travel in.
+pub(crate) use tilo_session_client::{WriteRefusal, workspace_documents as documents_api};
 pub use tilo_session_client::{engine, membership, workspace_keys, workspace_view};
 
 // The Linux host's effects: the compositor, the services it starts, the

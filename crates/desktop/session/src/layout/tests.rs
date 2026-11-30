@@ -65,7 +65,7 @@ tilo_test_env::scenario! {
             writing: crate::landing::Writing::write(
                 std::sync::Arc::new(|| {}) as tilo_service::Wake,
                 async {
-                    Err(tilo_peer_state::owner::WriteRefusal::Refused(
+                    Err(crate::WriteRefusal::Refused(
                         "the test writes nothing".to_owned(),
                     ))
                 },
@@ -341,9 +341,7 @@ fn a_record_skipped_for_its_write_is_read_once_the_write_is_done() {
         held.writing = Some(Going::View(Box::new(Publishing {
             writing: crate::landing::Writing::write(wake, async {
                 let _ = answered.await;
-                Err(tilo_peer_state::owner::WriteRefusal::Refused(
-                    "refused".to_owned(),
-                ))
+                Err(crate::WriteRefusal::Refused("refused".to_owned()))
             }),
             candidate: automerge::AutoCommit::new(),
             replaced: None,
@@ -397,16 +395,16 @@ impl Hold {
 /// A device's workspace service whose every write waits on `hold` before the service takes it.
 struct HeldWrites {
     hold: Arc<Hold>,
-    inner: Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>,
+    inner: Arc<dyn crate::documents_api::DeviceWrites>,
 }
 
-impl tilo_peer_state::workspace_documents::DeviceWrites for HeldWrites {
+impl crate::documents_api::DeviceWrites for HeldWrites {
     fn write(
         &self,
         workspace: &str,
         changes: &[u8],
-        writing: tilo_peer_state::workspace_documents::DocumentWriting<'_>,
-    ) -> tilo_peer_state::workspace_documents::DocumentWrite {
+        writing: crate::documents_api::DocumentWriting<'_>,
+    ) -> crate::documents_api::DocumentWrite {
         let hold = Arc::clone(&self.hold);
         let inner = Arc::clone(&self.inner);
         let (workspace, app, kind, record, changes) = (
@@ -435,7 +433,7 @@ impl tilo_peer_state::workspace_documents::DeviceWrites for HeldWrites {
                 .write(
                     &workspace,
                     &changes,
-                    tilo_peer_state::workspace_documents::DocumentWriting {
+                    crate::documents_api::DocumentWriting {
                         app: &app,
                         kind: kind.as_deref(),
                         record: &record,
@@ -533,8 +531,8 @@ fn a_layout_save_is_made_and_written_off_the_loop() {
     let writes = Arc::new(HeldWrites {
         hold: Arc::clone(&hold),
         inner: service.writes(),
-    }) as Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>;
-    let reads: Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments> = service.reads();
+    }) as Arc<dyn crate::documents_api::DeviceWrites>;
+    let reads: Arc<dyn crate::documents_api::DeviceDocuments> = service.reads();
     service.attach_as(&desktops, &reads, &writes);
     // The workspace's keys, as the key service hands them to this device.
     let layout = (workspace, Route::layout());
@@ -802,7 +800,7 @@ fn a_view_the_session_cannot_write_before_it_ends_is_kept() {
         &(Arc::new(HeldWrites {
             hold: Arc::clone(&hold),
             inner: service.writes(),
-        }) as Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>),
+        }) as Arc<dyn crate::documents_api::DeviceWrites>),
     );
     let mut shown = layout.clone();
     look(&desktops, &mut shown);
@@ -897,7 +895,7 @@ fn a_layout_the_session_cannot_write_before_it_ends_is_kept() {
         &(Arc::new(HeldWrites {
             hold: Arc::clone(&hold),
             inner: service.writes(),
-        }) as Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>),
+        }) as Arc<dyn crate::documents_api::DeviceWrites>),
     );
     let mut shown = layout.clone();
     look(&desktops, &mut shown);
@@ -1054,7 +1052,7 @@ fn a_layout_whose_keys_arrive_late_is_waited_for_and_never_written_over() {
     });
     service.attach_as(
         &after,
-        &(Arc::clone(&opening) as Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>),
+        &(Arc::clone(&opening) as Arc<dyn crate::documents_api::DeviceDocuments>),
         &service.writes(),
     );
     let layout_key = (workspace, Route::layout());
@@ -1097,21 +1095,21 @@ fn a_layout_whose_keys_arrive_late_is_waited_for_and_never_written_over() {
 /// it says of a record whose keys or checkpoint have not arrived.
 struct Opening {
     open: std::sync::atomic::AtomicBool,
-    inner: Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
+    inner: Arc<dyn crate::documents_api::DeviceDocuments>,
 }
 
-impl tilo_peer_state::workspace_documents::DeviceDocuments for Opening {
+impl crate::documents_api::DeviceDocuments for Opening {
     fn read(
         &self,
         workspace: &str,
         app: &str,
         resource: &str,
         since: Option<&[[u8; 32]]>,
-    ) -> Result<tilo_peer_state::workspace_documents::DocumentRead, String> {
+    ) -> Result<crate::documents_api::DocumentRead, String> {
         if self.open.load(std::sync::atomic::Ordering::SeqCst) {
             self.inner.read(workspace, app, resource, since)
         } else {
-            Ok(tilo_peer_state::workspace_documents::DocumentRead::Pending)
+            Ok(crate::documents_api::DocumentRead::Pending)
         }
     }
 
@@ -1139,18 +1137,18 @@ impl tilo_peer_state::workspace_documents::DeviceDocuments for Opening {
 /// A device's workspace service that takes a record's first write and answers every write after it
 /// that the writes wait for changes it does not hold yet, counting the writes it was handed.
 struct WaitingWrites {
-    inner: Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>,
+    inner: Arc<dyn crate::documents_api::DeviceWrites>,
     waited: Arc<std::sync::atomic::AtomicUsize>,
     written: std::sync::atomic::AtomicUsize,
 }
 
-impl tilo_peer_state::workspace_documents::DeviceWrites for WaitingWrites {
+impl crate::documents_api::DeviceWrites for WaitingWrites {
     fn write(
         &self,
         workspace: &str,
         changes: &[u8],
-        writing: tilo_peer_state::workspace_documents::DocumentWriting<'_>,
-    ) -> tilo_peer_state::workspace_documents::DocumentWrite {
+        writing: crate::documents_api::DocumentWriting<'_>,
+    ) -> crate::documents_api::DocumentWrite {
         if self
             .written
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
@@ -1160,11 +1158,9 @@ impl tilo_peer_state::workspace_documents::DeviceWrites for WaitingWrites {
         }
         self.waited
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Box::pin(std::future::ready(Err(
-            tilo_peer_state::owner::WriteRefusal::Waiting(
-                tilo_peer_state::MissingPrerequisite::CausalDependencies,
-            ),
-        )))
+        Box::pin(std::future::ready(Err(crate::WriteRefusal::Waiting(
+            tilo_peer_state::MissingPrerequisite::CausalDependencies,
+        ))))
     }
 }
 
@@ -1191,12 +1187,11 @@ fn a_view_write_that_waits_is_no_refusal_and_waits_for_the_record_to_move() {
         Some(&records),
     );
     let waited = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let writes: Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites> =
-        Arc::new(WaitingWrites {
-            inner: service.writes(),
-            waited: Arc::clone(&waited),
-            written: std::sync::atomic::AtomicUsize::new(0),
-        });
+    let writes: Arc<dyn crate::documents_api::DeviceWrites> = Arc::new(WaitingWrites {
+        inner: service.writes(),
+        waited: Arc::clone(&waited),
+        written: std::sync::atomic::AtomicUsize::new(0),
+    });
     service.attach_as(&desktops, &service.reads(), &writes);
     let patience = std::time::Duration::from_secs(10);
     // The session's looks read the view off the loop before anything of it is written.
@@ -1396,7 +1391,7 @@ fn a_layout_is_read_again_for_a_write_of_it_not_for_a_write_elsewhere() {
 /// The device's daemon, whose every read waits while it is `busy`: a daemon under load.
 struct Busy {
     busy: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
-    inner: Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
+    inner: Arc<dyn crate::documents_api::DeviceDocuments>,
 }
 
 impl Busy {
@@ -1415,14 +1410,14 @@ impl Busy {
     }
 }
 
-impl tilo_peer_state::workspace_documents::DeviceDocuments for Busy {
+impl crate::documents_api::DeviceDocuments for Busy {
     fn read(
         &self,
         workspace: &str,
         app: &str,
         resource: &str,
         since: Option<&[[u8; 32]]>,
-    ) -> Result<tilo_peer_state::workspace_documents::DocumentRead, String> {
+    ) -> Result<crate::documents_api::DocumentRead, String> {
         self.wait();
         self.inner.read(workspace, app, resource, since)
     }
@@ -1477,7 +1472,7 @@ fn a_look_never_waits_on_a_busy_daemon_and_writes_nothing_over_what_it_has_not_r
         &(Arc::new(Busy {
             busy: Arc::clone(&busy),
             inner: service.reads(),
-        }) as Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>),
+        }) as Arc<dyn crate::documents_api::DeviceDocuments>),
         &service.writes(),
     );
     // The first read answers while the daemon is idle: the workspace holds no layout yet.

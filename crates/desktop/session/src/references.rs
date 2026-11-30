@@ -15,7 +15,7 @@ use crate::platform::records::{Changes, Reading, Watch};
 #[must_use]
 pub fn held(
     view: Option<&Arc<crate::workspace_view::WorkspaceView>>,
-    reads: Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
+    reads: Arc<dyn crate::documents_api::DeviceDocuments>,
 ) -> Held {
     let Some(view) = view else {
         return Arc::new(move || reads.workspaces());

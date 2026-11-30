@@ -5,10 +5,10 @@
 
 use std::sync::{Arc, OnceLock};
 
+use crate::documents_api::DeviceDocuments;
 use tilo_actions::remote::{
     ActionCallError, CHANGE_FEED_UNAVAILABLE, Caller, ChangeFeed, ChangePage, Pending,
 };
-use tilo_peer_state::workspace_documents::DeviceDocuments;
 use tilo_workspace_service::change_feed::DocumentsFeed;
 
 /// The feed of the workspaces this device's service holds, once the session reads them.

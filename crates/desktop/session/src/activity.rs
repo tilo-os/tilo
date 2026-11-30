@@ -209,8 +209,8 @@ pub trait History {
         &self,
         certificate: &tilo_user_identity::DeviceCert,
         view: &std::sync::Arc<crate::workspace_view::WorkspaceView>,
-        reads: &std::sync::Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
-        writes: &std::sync::Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>,
+        reads: &std::sync::Arc<dyn crate::documents_api::DeviceDocuments>,
+        writes: &std::sync::Arc<dyn crate::documents_api::DeviceWrites>,
     );
 }
 
@@ -484,8 +484,8 @@ impl Activity {
     pub(crate) fn attach_workspaces(
         &self,
         view: Arc<crate::workspace_view::WorkspaceView>,
-        reads: Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
-        writes: &Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>,
+        reads: Arc<dyn crate::documents_api::DeviceDocuments>,
+        writes: &Arc<dyn crate::documents_api::DeviceWrites>,
     ) {
         if let Some(identity) = tilo_session_client::identity::device_identity() {
             self.0
@@ -499,10 +499,7 @@ impl Activity {
     /// Read what the workspaces hold through `reads`, the session's own read of its device's
     /// workspace service.
     #[cfg(target_os = "linux")]
-    fn attach_documents(
-        &self,
-        reads: Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
-    ) {
+    fn attach_documents(&self, reads: Arc<dyn crate::documents_api::DeviceDocuments>) {
         *self.0.held.borrow_mut() = Some(Arc::new(crate::platform::records::Held::over(
             reads,
             self.0.changes.clone(),
@@ -1655,8 +1652,8 @@ mod tests {
             &self,
             _certificate: &tilo_user_identity::DeviceCert,
             _view: &std::sync::Arc<crate::workspace_view::WorkspaceView>,
-            _reads: &std::sync::Arc<dyn tilo_peer_state::workspace_documents::DeviceDocuments>,
-            _writes: &std::sync::Arc<dyn tilo_peer_state::workspace_documents::DeviceWrites>,
+            _reads: &std::sync::Arc<dyn crate::documents_api::DeviceDocuments>,
+            _writes: &std::sync::Arc<dyn crate::documents_api::DeviceWrites>,
         ) {
         }
     }

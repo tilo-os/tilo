@@ -20,6 +20,7 @@
 //! connection; the daemon writes it into the workspace's accounts as this device's report,
 //! signed with this device's key, for every member's devices to read.
 
+use crate::documents_api::DocumentRead;
 use accounts::email::password_item;
 use accounts::person::AccountList;
 use runtime_collab::wire::shell::{ShellCall, ShellReply, VaultCall};
@@ -27,7 +28,6 @@ use runtime_collab::{
     BrowserServiceSessionCommand as Command, BrowserServiceSessionReply as Reply,
 };
 use tilo_actions::remote::ItemRef;
-use tilo_peer_state::workspace_documents::DocumentRead;
 use tilo_resource::{Id, Replica};
 use tilo_session_client::daemon_documents::{DaemonShell, document_read, whole};
 
