@@ -1639,6 +1639,34 @@ verbs = [
                     .expect("the surface compiles")
                     .as_bytes(),
             );
+            // Each workspace runs that version of the app: a store judges an app's writes by the
+            // version the workspace pins, and a surface on its own declares nothing a write could
+            // name.
+            {
+                let mut running = vec![from_id.clone(), to_id.clone()];
+                if let Some((elsewhere, _)) = &elsewhere
+                    && !running.contains(elsewhere)
+                {
+                    running.push(elsewhere.clone());
+                }
+                let workspaces = device.workspaces().clone();
+                let installed = tilo_rt::app()
+                    .block_on(async move {
+                        for workspace in &running {
+                            tilo_workspace_service::workspaces::fixtures::install_app(
+                                &workspaces,
+                                workspace,
+                                PROBE,
+                            )
+                            .await?;
+                        }
+                        Ok::<(), String>(())
+                    })
+                    .expect("the runtime runs");
+                if let Err(why) = installed {
+                    panic!("each workspace runs the app whose records it holds: {why}");
+                }
+            }
             let link = device.shell_link();
             let state = home.state().to_path_buf();
             let mut environment = tilo_app_launch::SessionEnvironment::from_process();
