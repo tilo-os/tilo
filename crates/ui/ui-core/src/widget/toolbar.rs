@@ -272,17 +272,6 @@ impl Toolbar {
         self.push_command(command)
     }
     #[must_use]
-    pub fn push_glyph(
-        self,
-        paint: GlyphPainter,
-        name: &str,
-        on_click: impl FnMut() + 'static,
-    ) -> Self {
-        let mut command = ToolbarCommand::new(name, Box::new(on_click));
-        command.glyph = Some(paint);
-        self.push_command(command)
-    }
-    #[must_use]
     pub fn push_menu(self, label: &str, items: Vec<MenuItem>) -> Self {
         let mut command = ToolbarCommand::new(label, Box::new(|| {}));
         command.menu = Some(items);
@@ -512,19 +501,6 @@ impl Toolbar {
 
     pub fn open_overflow(&mut self) {
         self.open_menu(false);
-    }
-
-    pub fn shown_menu(&self) -> Option<(Option<usize>, &ContextMenu)> {
-        if let Some((index, menu)) = &self.item_menu {
-            return Some((Some(*index), menu));
-        }
-        self.menu.is_open().then_some((None, &self.menu))
-    }
-
-    pub fn close_menus(&mut self) {
-        self.menu.close();
-        self.item_menu = None;
-        self.pressed = None;
     }
 
     pub fn item_rect(&self, index: usize) -> Option<Rect> {

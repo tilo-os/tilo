@@ -231,12 +231,6 @@ impl HostedWindow {
         Self::wake(wake);
     }
 
-    /// Name the session-supervisor session this tab runs (`None`: none now), as the supervisor answered
-    /// when it opened.
-    pub fn set_session(&self, session: Option<String>) {
-        self.state().session = session;
-    }
-
     /// Put the window in `workspace` (a workspace id).
     pub fn set_workspace(&self, workspace: Option<String>) {
         self.state().workspace = workspace;
@@ -252,11 +246,6 @@ impl HostedWindow {
     #[must_use]
     pub fn app_draws_bar(&self) -> bool {
         self.state().app_draws_bar
-    }
-
-    /// The app's own header row is the window's bar.
-    pub fn set_app_draws_bar(&self, draws: bool) {
-        self.state().app_draws_bar = draws;
     }
 
     /// The slots as last declared.

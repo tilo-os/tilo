@@ -676,13 +676,6 @@ impl FindBar {
         self.pending.closed
     }
 
-    /// Whether the user asked to close the bar, once: the request is
-    /// acknowledged, so the same bar opens again later without being
-    /// rebuilt.
-    pub fn take_close_requested(&mut self) -> bool {
-        std::mem::take(&mut self.pending.closed)
-    }
-
     /// Ask the bar to close (Escape does this).
     pub fn request_close(&mut self) {
         self.pending.closed = true;
