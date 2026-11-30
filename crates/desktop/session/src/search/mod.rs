@@ -1994,7 +1994,7 @@ mod tests {
                 launchable: Vec::new(),
                 files_open: std::collections::BTreeSet::new(),
                 tools: Vec::new(),
-                packages: 0,
+                packages: std::collections::BTreeMap::new(),
             }
         }
     }

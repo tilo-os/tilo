@@ -54,14 +54,24 @@ pub struct AppLists {
     /// every kind in one list: the same apps as above, with where each came
     /// from and so the one way it leaves the list.
     pub tools: Vec<ListedApp>,
-    /// What the installed packages are, as one number: each package's id, version and where its
-    /// manifest and payload lie, with when its manifest was written. It moves on an install, an
-    /// update or a removal, and never on a reading that found the same packages: what a launch
+    /// Each installed package as one number, by package id: its version and where its manifest
+    /// and payload lie, with when its manifest was written. It moves on an install or an update
+    /// of that package and never on a reading that found it as it was: what a launch of the app
     /// decided ahead of an open is kept against.
-    pub packages: u64,
+    pub packages: BTreeMap<String, u64>,
 }
 
 impl AppLists {
+    /// The installed packages as one number: it moves on an install, an update or a removal,
+    /// and never on a reading that found the same packages.
+    #[must_use]
+    pub fn packages_mark(&self) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.packages.hash(&mut hasher);
+        hasher.finish()
+    }
+
     /// Read this device's lists: the installed Tilo apps, the machine's desktop entries, and the
     /// catalogue (the registries' listing as last accepted and Flathub's cached metadata) less what
     /// is here or blocked. Reads the disk only, never the network.
@@ -446,28 +456,28 @@ fn resource_kinds(
         .collect()
 }
 
-/// The number [`AppLists::packages`] is: the installed packages as the daemon decides a launch of
-/// them, in their id's order.
-fn packages(installed: &[app_catalogue::apps::InstalledApp]) -> u64 {
+/// What [`AppLists::packages`] holds: each installed package as the daemon decides a launch of
+/// it.
+fn packages(installed: &[app_catalogue::apps::InstalledApp]) -> BTreeMap<String, u64> {
     use std::hash::{Hash as _, Hasher as _};
-    let mut packages: Vec<&app_catalogue::apps::InstalledApp> = installed.iter().collect();
-    packages.sort_unstable_by(|one, other| one.app_id.cmp(&other.app_id));
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for app in packages {
-        let written = std::fs::metadata(&app.manifest_path)
-            .and_then(|metadata| metadata.modified())
-            .ok();
-        (
-            app.app_id.as_str(),
-            app.version.as_str(),
-            &app.manifest_path,
-            &app.payload_root,
-            app.has_gui,
-            written,
-        )
-            .hash(&mut hasher);
-    }
-    hasher.finish()
+    installed
+        .iter()
+        .map(|app| {
+            let written = std::fs::metadata(&app.manifest_path)
+                .and_then(|metadata| metadata.modified())
+                .ok();
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (
+                app.version.as_str(),
+                &app.manifest_path,
+                &app.payload_root,
+                app.has_gui,
+                written,
+            )
+                .hash(&mut hasher);
+            (app.app_id.to_string(), hasher.finish())
+        })
+        .collect()
 }
 
 /// Each app's declared reach of the action API, from its signed manifest: the ceiling the broker

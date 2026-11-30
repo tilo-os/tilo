@@ -167,13 +167,13 @@ pub struct Launches {
 /// and the daemon checks again then that the app may still start there.
 #[derive(Default)]
 struct Ahead {
-    /// The installed packages the decisions were made for ([`crate::lists::AppLists::packages`]):
-    /// an install, an update or a removal moves it, and every decision kept is let go then and
-    /// made again. Reading the same packages again moves nothing, so an idle device keeps its
-    /// decisions instead of ordering a launch of every app on each reading.
-    packages: u64,
+    /// The package each app the person can open ran from when the decisions were made
+    /// ([`crate::lists::AppLists::packages`]). Only the decisions of an app whose package an
+    /// install or an update changed, or that was removed, are let go, and made again: reading
+    /// the same packages again, or another app changing, keeps them.
+    packages: BTreeMap<String, Option<u64>>,
     /// Each app's decision by app and workspace: `None` while it is asked for, or once it was
-    /// refused, so it is not asked again until the packages change.
+    /// refused, so it is not asked again until its package changes.
     decided: BTreeMap<(String, String), Option<runtime_collab::wire::shell::LaunchOrder>>,
     /// A decision is being asked for: one at a time, off every open's path.
     asking: bool,
@@ -182,33 +182,49 @@ struct Ahead {
 }
 
 impl Ahead {
-    /// The app of `apps` to have decided next in `workspace` for the installed packages
-    /// `packages`, if none is being asked for, and the decisions let go since they changed.
+    /// The app of `apps` to have decided next in `workspace`, if none is being asked for, and
+    /// the decisions let go since their app's package changed. Each app comes with its package
+    /// as one number, when it has one.
     fn next<'a>(
         &mut self,
-        packages: u64,
         workspace: &str,
-        apps: impl IntoIterator<Item = &'a str>,
+        apps: impl IntoIterator<Item = (&'a str, Option<u64>)>,
     ) -> (
         Vec<runtime_collab::wire::shell::LaunchOrder>,
         Option<String>,
     ) {
+        let apps: Vec<(&str, Option<u64>)> = apps.into_iter().collect();
         let mut stale = Vec::new();
-        if self.packages != packages {
-            self.packages = packages;
-            stale.extend(std::mem::take(&mut self.decided).into_values().flatten());
+        let now: BTreeMap<String, Option<u64>> = apps
+            .iter()
+            .map(|(app, package)| ((*app).to_owned(), *package))
+            .collect();
+        if now != self.packages {
+            let before = std::mem::replace(&mut self.packages, now);
+            let now = &self.packages;
+            // A decision outlives a move of the lists that left its app's package as it was: only
+            // an install, an update or a removal of the app itself lets it go.
+            self.decided.retain(|(app, _), order| {
+                let same = before
+                    .get(app)
+                    .is_some_and(|package| now.get(app) == Some(package));
+                if !same && let Some(order) = order.take() {
+                    stale.push(order);
+                }
+                same
+            });
         }
         if self.asking {
             return (stale, None);
         }
         let next = apps
             .into_iter()
-            .find(|app| {
+            .find(|(app, _)| {
                 !self
                     .decided
                     .contains_key(&((*app).to_owned(), workspace.to_owned()))
             })
-            .map(str::to_owned);
+            .map(|(app, _)| (*app).to_owned());
         if let Some(app) = &next {
             self.decided
                 .insert((app.clone(), workspace.to_owned()), None);
@@ -217,17 +233,16 @@ impl Ahead {
         (stale, next)
     }
 
-    /// Keep `order`, the daemon's decision of `app` in `workspace` asked for the installed
-    /// packages `packages`; answered back when they changed since, to be let go.
+    /// Keep `order`, the daemon's decision of `app` in `workspace`; answered back when the app's
+    /// package changed while it was asked for, to be let go.
     fn answered(
         &mut self,
-        packages: u64,
         key: &(String, String),
         order: runtime_collab::wire::shell::LaunchOrder,
     ) -> Option<runtime_collab::wire::shell::LaunchOrder> {
         self.asking = false;
         match self.decided.get_mut(key) {
-            Some(slot @ None) if self.packages == packages => {
+            Some(slot @ None) => {
                 *slot = Some(order);
                 None
             }
@@ -371,7 +386,6 @@ impl Launches {
         else {
             return;
         };
-        let packages = lists.packages;
         let workspace = self.front.lock_recover().clone();
         // A package opens in a workspace: with none in front there is neither an open to decide
         // ahead of nor a launch into nothing that would run.
@@ -379,13 +393,17 @@ impl Launches {
             return;
         }
         let (stale, next) = self.ahead.lock_recover().next(
-            packages,
             &workspace,
             lists
                 .launchable
                 .iter()
                 .filter(|app| !app.unconfined)
-                .map(|app| app.package_id.as_str()),
+                .map(|app| {
+                    (
+                        app.package_id.as_str(),
+                        lists.packages.get(&app.package_id).copied(),
+                    )
+                }),
         );
         for order in stale {
             self.let_go(order.ticket, STALE_AHEAD);
@@ -407,15 +425,8 @@ impl Launches {
             };
             let stale = match answer {
                 Ok(order) => {
-                    tracing::debug!(
-                        app = %key.0,
-                        ticket = order.ticket,
-                        "a launch was decided ahead"
-                    );
-                    launches
-                        .ahead
-                        .lock_recover()
-                        .answered(packages, &key, order)
+                    tracing::debug!(app = %key.0, ticket = order.ticket, "a launch was decided ahead");
+                    launches.ahead.lock_recover().answered(&key, order)
                 }
                 Err(error) => {
                     tilo_failure::ignored!(
@@ -890,8 +901,16 @@ impl Launches {
     /// asking the launcher is told of every app it could open — its name,
     /// what it offers while it is not running, and the capabilities its
     /// signed manifest declares, which decide the reach the device's
-    /// settings app has. Nothing is offered until a session lends them.
-    pub fn watching(&self, lists: crate::lists::Lists) {
+    /// settings app has. Nothing is offered until a session lends them. A change of the lists
+    /// lets go the decisions made ahead for the apps it changed and decides them again at once:
+    /// a session with nothing to draw has no pass that would.
+    pub fn watching(self: &std::sync::Arc<Self>, lists: crate::lists::Lists) {
+        let launches = std::sync::Arc::downgrade(self);
+        lists.on_change(move || {
+            if let Some(launches) = launches.upgrade() {
+                launches.decide_next_ahead();
+            }
+        });
         *self.applications.lock_recover() = Some(lists);
     }
 
@@ -907,15 +926,15 @@ impl Launches {
     }
 
     /// A number that moves on an install, an update or a removal, which may change what an app
-    /// declares it reads ([`crate::lists::AppLists::packages`]); reading the same packages again
-    /// moves nothing. A reading refused at one number is decided again at the next. Zero before
-    /// any lists are read.
+    /// declares it reads ([`crate::lists::AppLists::packages_mark`]); reading the same packages
+    /// again moves nothing. A reading refused at one number is decided again at the next. Zero
+    /// before any lists are read.
     #[must_use]
     pub fn grants(&self) -> u64 {
         self.applications
             .lock_recover()
             .as_ref()
-            .map_or(0, |lists| lists.latest().packages)
+            .map_or(0, |lists| lists.latest().packages_mark())
     }
 
     /// Whether the signed manifest of the app `app` declares the resource kind `kind`
@@ -1713,40 +1732,47 @@ mod tests {
         assert_eq!(launches.take_window_shell_ui("so.tilo.code"), None);
     }
 
-    /// An open of an app takes the launch the daemon decided ahead for it, for the open's own tab,
-    /// and nothing else does: an open naming a record, an agent's or one that shows nothing asks
-    /// the daemon itself. The packages changing lets every decision kept go, to be made again.
-    #[test]
-    fn an_open_takes_the_launch_decided_ahead_for_its_app() {
-        use runtime_collab::wire::shell::{LaunchAsk, LaunchOrder, OrderCommand};
-        let order = |ticket: u64, app: &str| LaunchOrder {
+    fn order(ticket: u64, app: &str) -> runtime_collab::wire::shell::LaunchOrder {
+        runtime_collab::wire::shell::LaunchOrder {
             ticket,
             app: app.to_owned(),
             title: app.to_owned(),
             workspace: "w".to_owned(),
             window: None,
             windowless: false,
-            command: OrderCommand::Hosted,
-        };
-        let key = |app: &str| (app.to_owned(), "w".to_owned());
+            command: runtime_collab::wire::shell::OrderCommand::Hosted,
+        }
+    }
+
+    fn key(app: &str) -> (String, String) {
+        (app.to_owned(), "w".to_owned())
+    }
+
+    /// An open of an app takes the launch the daemon decided ahead for it, for the open's own tab,
+    /// and nothing else does: an open naming a record, an agent's or one that shows nothing asks
+    /// the daemon itself.
+    #[test]
+    fn an_open_takes_the_launch_decided_ahead_for_its_app() {
+        use runtime_collab::wire::shell::LaunchAsk;
         let mut ahead = Ahead::default();
-        let apps = ["so.tilo.notes", "so.tilo.chat"];
-        assert_eq!(ahead.next(1, "w", apps).1.as_deref(), Some("so.tilo.notes"));
+        let (notes, chat) = (1, 1);
+        let apps = [("so.tilo.notes", Some(notes)), ("so.tilo.chat", Some(chat))];
+        assert_eq!(ahead.next("w", apps).1.as_deref(), Some("so.tilo.notes"));
         assert_eq!(
-            ahead.next(1, "w", apps).1,
+            ahead.next("w", apps).1,
             None,
             "one decision is asked at a time"
         );
         assert_eq!(
-            ahead.answered(1, &key("so.tilo.notes"), order(5, "so.tilo.notes")),
+            ahead.answered(&key("so.tilo.notes"), order(5, "so.tilo.notes")),
             None
         );
-        assert_eq!(ahead.next(1, "w", apps).1.as_deref(), Some("so.tilo.chat"));
+        assert_eq!(ahead.next("w", apps).1.as_deref(), Some("so.tilo.chat"));
         assert_eq!(
-            ahead.answered(1, &key("so.tilo.chat"), order(6, "so.tilo.chat")),
+            ahead.answered(&key("so.tilo.chat"), order(6, "so.tilo.chat")),
             None
         );
-        assert_eq!(ahead.next(1, "w", apps).1, None, "every app is decided");
+        assert_eq!(ahead.next("w", apps).1, None, "every app is decided");
 
         let mut open = LaunchAsk::package("so.tilo.notes", "w");
         open.window = Some(42);
@@ -1773,24 +1799,74 @@ mod tests {
         );
         assert_eq!(ahead.take(&open), None, "a decision is taken once");
         assert_eq!(
-            ahead.next(1, "w", apps).1.as_deref(),
+            ahead.next("w", apps).1.as_deref(),
             Some("so.tilo.notes"),
             "the next pass has the app decided again"
         );
+    }
 
-        let (stale, next) = ahead.next(2, "w", apps);
+    /// The lists moving lets go only the decisions of an app installed again or removed, to be
+    /// made again: a move that left an app's package as it was keeps its decision.
+    #[test]
+    fn a_move_of_the_lists_lets_go_only_the_decisions_of_an_app_that_changed() {
+        let mut ahead = Ahead::default();
+        let (notes, chat) = (1, 1);
+        let apps = [("so.tilo.chat", Some(chat)), ("so.tilo.notes", Some(notes))];
+        assert_eq!(ahead.next("w", apps).1.as_deref(), Some("so.tilo.chat"));
+        assert_eq!(
+            ahead.answered(&key("so.tilo.chat"), order(6, "so.tilo.chat")),
+            None
+        );
+        assert_eq!(ahead.next("w", apps).1.as_deref(), Some("so.tilo.notes"));
+
+        // The lists are read again with every app's package as it was, as they are while another
+        // device joins: Chat's decision is kept, and Notes's is still asked for.
+        let (stale, next) = ahead.next("w", apps);
+        assert!(
+            stale.is_empty(),
+            "a move that changed no app's package lets no decision go: {stale:?}"
+        );
+        assert_eq!(next, None, "while one is asked for, no other is");
+
+        // Notes is updated while its decision is asked for, and another app is installed: the
+        // answer is let go and Notes decided again; Chat's decision stays.
+        let updated = [
+            ("so.tilo.notes", Some(2)),
+            ("so.tilo.chat", Some(chat)),
+            ("so.tilo.passwords", Some(1)),
+        ];
+        assert!(ahead.next("w", updated).0.is_empty());
+        assert_eq!(
+            ahead
+                .answered(&key("so.tilo.notes"), order(7, "so.tilo.notes"))
+                .map(|order| order.ticket),
+            Some(7),
+            "a decision asked for before its app was updated is let go"
+        );
+        assert_eq!(
+            ahead.next("w", updated).1.as_deref(),
+            Some("so.tilo.notes"),
+            "the updated app is decided again"
+        );
+        assert_eq!(
+            ahead.answered(&key("so.tilo.notes"), order(8, "so.tilo.notes")),
+            None
+        );
+
+        // Chat is removed: its decision goes, and Notes's stays.
+        let (stale, _) = ahead.next(
+            "w",
+            [("so.tilo.notes", Some(2)), ("so.tilo.passwords", Some(1))],
+        );
         assert_eq!(
             stale.iter().map(|order| order.ticket).collect::<Vec<_>>(),
             vec![6],
-            "an install, update or removal lets every kept decision go"
+            "only the removed app's decision is let go"
         );
-        assert_eq!(next, None, "while one is asked for, no other is");
         assert_eq!(
-            ahead
-                .answered(1, &key("so.tilo.notes"), order(7, "so.tilo.notes"))
-                .map(|order| order.ticket),
-            Some(7),
-            "a decision asked before the lists moved is let go"
+            ahead.decided.values().flatten().count(),
+            1,
+            "Notes's decision stays"
         );
     }
 }
