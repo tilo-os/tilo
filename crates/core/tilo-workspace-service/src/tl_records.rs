@@ -622,7 +622,7 @@ impl Workspaces {
     pub fn record_changes(
         &self,
         workspace: &str,
-        route: &tilo_peer_state::document_frame::DocumentRoute,
+        route: &collab_types::DocumentRoute,
         person: &str,
     ) -> Option<Vec<Json>> {
         let records = self.tilolang()?.records;
@@ -638,7 +638,7 @@ impl Workspaces {
     pub fn record_rows(
         &self,
         workspace: &str,
-        route: &tilo_peer_state::document_frame::DocumentRoute,
+        route: &collab_types::DocumentRoute,
         person: &str,
     ) -> Option<Vec<CatalogueRow>> {
         let records = self.tilolang()?.records;
@@ -653,7 +653,7 @@ impl Workspaces {
     pub fn record_page(
         &self,
         workspace: &str,
-        route: &tilo_peer_state::document_frame::DocumentRoute,
+        route: &collab_types::DocumentRoute,
         person: &str,
         query: &CatalogueQuery,
     ) -> Option<CataloguePage> {
@@ -874,7 +874,7 @@ impl Workspaces {
         let _ = self.running_surface(workspace, app).await;
         let person = hex::encode(self.device_person());
         let records = self.running(app)?;
-        let route = tilo_peer_state::document_frame::DocumentRoute {
+        let route = collab_types::DocumentRoute {
             app_id: app.to_owned(),
             cluster_id: workspace.to_owned(),
             document: String::new(),

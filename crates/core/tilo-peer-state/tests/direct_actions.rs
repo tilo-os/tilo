@@ -6,7 +6,7 @@
 
 use crate::common::{addr, device_with, localhost_endpoint, workspace};
 use serde_json::Value;
-use tilo_peer_state::join::WorkspaceId;
+use tilo_workspace_join::WorkspaceId;
 
 use ed25519_dalek::SigningKey;
 use iroh::endpoint::RecvStream;

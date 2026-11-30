@@ -10,8 +10,8 @@
 )]
 
 use crate::support::{arrive_under, new_key, person_of};
+use collab_types::DocumentRoute;
 use ed25519_dalek::SigningKey;
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_server_client::ServerAddress;
 use tilo_server_protocol::{DocumentAnswer, WorkspaceId};
 use tilo_session_client::{Cmd, Event, Link, Outbox as _};

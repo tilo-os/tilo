@@ -18,11 +18,11 @@ use tilo_session_client::{Cmd, Link, Outbox, TransportPhase};
 
 use automerge::{AutoCommit, ROOT, ReadDoc as _, transaction::Transactable as _};
 use collab_types::DocumentMutation;
+use collab_types::DocumentRoute;
 use collab_types::WorkspaceId;
 use ed25519_dalek::{Signer as _, SigningKey};
 use getrandom::{SysRng, rand_core::UnwrapErr};
 use sha2::{Digest as _, Sha256};
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_peer_state::workspace_documents::{DeviceDocuments as _, DocumentRead};
 use tilo_runtime::device::keep::server::{KeptServer, Server, ServerIdentity};
 use tilo_runtime::device::keep::web::{TlsSource, WebConfig, WebHandle};

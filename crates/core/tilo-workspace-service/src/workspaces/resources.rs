@@ -254,7 +254,7 @@ pub(super) struct Resources {
     /// The store's [`Store::live_revision`] the rows were last shown at.
     live_shown: Option<u64>,
     /// The changes larger than one frame whose segments have not all come yet, by author.
-    transfers: tilo_peer_state::document_frame::Transfers,
+    transfers: collab_types::Transfers,
     /// The writes of actions across several documents that are not all here yet, by the action's
     /// commit id: the store takes an action's writes together, once every one of them is here.
     actions: BTreeMap<[u8; 32], Vec<ActionWrite>>,
@@ -478,7 +478,7 @@ impl Resources {
             workspace: id.to_string(),
             live: None,
             live_shown: None,
-            transfers: tilo_peer_state::document_frame::Transfers::default(),
+            transfers: collab_types::Transfers::default(),
             actions: BTreeMap::new(),
             batch: None,
             apps_moved: false,
@@ -3417,8 +3417,8 @@ fn workspace_members(
             continue;
         }
         let mut pending = collab_types::member::Member::of_person(
-            &tilo_peer_state::join::Person::new(person, name.clone().unwrap_or_default()),
-            Some(tilo_peer_state::join::Role::Editor),
+            &tilo_workspace_join::Person::new(person, name.clone().unwrap_or_default()),
+            Some(tilo_workspace_join::Role::Editor),
         );
         pending.administrator = true;
         let mut row = pending.members_row(false);

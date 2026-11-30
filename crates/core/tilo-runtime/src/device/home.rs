@@ -485,7 +485,7 @@ async fn named_in(own: &ServiceWorkspaces, cert: &DeviceCert) -> Option<Device> 
 /// `this`: a host that keeps the workspace's keys and is not this device, one that runs the
 /// workspace's work first.
 pub(crate) fn server_among(
-    hosts: &[tilo_peer_state::join::TransportHint],
+    hosts: &[tilo_workspace_join::TransportHint],
     this: &[u8; 32],
 ) -> Option<WorkspaceDeviceHintV1> {
     hosts

@@ -38,6 +38,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use collab_types::DocumentRoute;
 use serde_json::{Map, Value, json};
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, ChangeFeed, ChangePage,
@@ -51,7 +52,6 @@ use tilo_mcp::McpServer;
 use tilo_model_gateway::host_backend::protocol::{
     Message, ModelError, ModelRequest, ModelResponse, StreamEvent, ToolCall,
 };
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_agent::{Agent, WorkspaceAgents};
 use tracing::Instrument as _;

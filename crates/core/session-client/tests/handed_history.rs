@@ -6,7 +6,7 @@
 //! once the compaction that carries the writes it folded is kept.
 
 use collab_types::DocumentMutation;
-use tilo_peer_state::document_frame::DocumentRoute;
+use collab_types::DocumentRoute;
 use tilo_session_client::{Cmd, Outbox as _};
 use tilo_user_identity::{DeviceCapabilities, UserIdentity};
 

@@ -29,10 +29,10 @@ use tilo_actions::remote::{
     workspace_governance_child, workspace_governance_resource,
 };
 use tilo_actions::{ActionAddress, InvocationId};
-use tilo_peer_state::join::Role;
 use tilo_runtime::device::keep::server::{KeptServer, Server};
 use tilo_server_protocol::config::ServerConfig;
 use tilo_user_identity::{AgentScope, DeviceCapabilities};
+use tilo_workspace_join::Role;
 use tilo_workspace_service::workspaces::{
     CREATE_WORKSPACE, ENTER_WORKSPACE, HOST_ACTIONS_PROVIDER, HOST_WORKSPACES_RESOURCE,
     IssueInvitationRequest, IssuedInvitation, LIST_WORKSPACES, WorkspaceSummary, Workspaces,

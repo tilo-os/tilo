@@ -18,10 +18,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use collab_types::DocumentRoute;
 use serde::{Deserialize, Serialize};
 use tilo_desktop_model::WorkspaceId;
 use tilo_lock::MutexRecover as _;
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_peer_state::owner::DeviceWorkspaces;
 use tilo_peer_state::store::{Backend, MemoryBackend};
 use tilo_user_identity::DeviceCert;

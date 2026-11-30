@@ -22,10 +22,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use collab_types::DocumentRoute;
 use serde_json::{Map, Value, json};
 use tilo_actions::remote::{Caller, InvokeArgument};
 use tilo_automation::dispatch::DocumentEvent;
-use tilo_peer_state::document_frame::DocumentRoute;
 
 use super::triggered;
 use super::{Outcome, invoke_named, money};

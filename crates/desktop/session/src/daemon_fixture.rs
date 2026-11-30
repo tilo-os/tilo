@@ -275,7 +275,7 @@ impl TestDaemon {
             })
             .expect("the runtime runs")
             .expect("the first device invites its person's second");
-        let invitation = tilo_peer_state::join::encode_invitation_text(&issued.signed_invitation);
+        let invitation = tilo_workspace_join::encode_invitation_text(&issued.signed_invitation);
         let joining = second.workspaces().clone();
         tilo_rt::app()
             .block_on(async move { joining.join_member(&invitation).await })
@@ -873,7 +873,7 @@ impl TestDaemon {
             signer: Arc::new(daemon.key.clone()),
         }));
         for workspace in workspaces {
-            let route = tilo_peer_state::document_frame::DocumentRoute {
+            let route = collab_types::DocumentRoute {
                 app_id: tilo_session_search::references::REFERENCES_APP.into(),
                 cluster_id: (*workspace).to_owned(),
                 document: String::new(),

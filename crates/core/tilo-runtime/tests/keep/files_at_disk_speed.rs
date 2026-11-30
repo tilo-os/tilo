@@ -181,7 +181,7 @@ async fn host_hint(
     hosted: &tilo_workspace_service::workspaces::Workspaces,
     workspace: &str,
     server_key: [u8; 32],
-) -> tilo_peer_state::join::TransportHint {
+) -> tilo_workspace_join::TransportHint {
     hosted
         .hosts(workspace)
         .await

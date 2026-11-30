@@ -475,7 +475,7 @@ async fn the_owner_takes_a_stopped_server_out_through_the_one_that_remains() {
         workspaces,
         &main,
         &workspace.workspace,
-        tilo_peer_state::join::Role::Editor,
+        tilo_workspace_join::Role::Editor,
         &key,
     )
     .await;

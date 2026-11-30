@@ -99,7 +99,7 @@ pub(super) async fn write_answer(
     place: &Where,
     words: &str,
 ) -> Result<(), String> {
-    let route = |app: &str| tilo_peer_state::document_frame::DocumentRoute {
+    let route = |app: &str| collab_types::DocumentRoute {
         app_id: app.to_owned(),
         cluster_id: workspace.to_owned(),
         document: String::new(),

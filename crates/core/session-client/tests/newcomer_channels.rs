@@ -19,7 +19,7 @@ use tilo_session_client::{Cmd, Link, Outbox};
 
 use collab_types::DocumentMutation;
 
-use tilo_peer_state::document_frame::DocumentRoute;
+use collab_types::DocumentRoute;
 use tilo_session_client::PeerFiles;
 use tilo_session_client::device::{Entering, entry_request};
 use tilo_user_identity::{DeviceCert, UserIdentity};

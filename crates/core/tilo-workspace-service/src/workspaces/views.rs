@@ -1,9 +1,9 @@
 //! Exact-source discovery using the host's already-owned channel state.
 use super::readings::Governance;
 use super::{HostedWorkspace, SystemTime, Workspaces};
+use collab_types::DocumentRoute;
 use tilo_action_policy::MemberAccess;
 use tilo_actions::remote::Caller;
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_server_protocol::WorkspaceId;
 
 /// The policy a workspace's records are read under, as its governance decides it at the
@@ -206,7 +206,7 @@ fn replay_source(
     primary_host: Option<[u8; 32]>,
     retained: Vec<crate::workspace_documents::RetainedBody>,
 ) -> Result<Vec<u8>, String> {
-    let mut transfers = tilo_peer_state::document_frame::Transfers::default();
+    let mut transfers = collab_types::Transfers::default();
     let mut doc = automerge::AutoCommit::new();
     let mut bytes = 0usize;
     let mut found = false;

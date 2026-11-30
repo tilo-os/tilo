@@ -354,7 +354,7 @@ async fn a_workspace_asked_for_on_a_device_that_founds_none_is_made_on_the_one_t
             &devices.first_cert,
             tilo_workspace_service::workspaces::IssueInvitationRequest {
                 request_id: rand::random(),
-                role: tilo_peer_state::join::Role::Editor,
+                role: tilo_workspace_join::Role::Editor,
                 recipient_user_public_key: Some(stranger.user_public_key),
                 invitee_name: None,
                 expires_at_ns: tilo_clock::unix_now_ns().saturating_add(3_600_000_000_000),
@@ -1016,7 +1016,7 @@ async fn an_agents_make_at_a_site_is_founded_on_the_persons_device_once_they_say
     );
     let invitation =
         hex::decode(made.invitation.expect("the agent's entry").invitation).expect("an invitation");
-    let entry = tilo_peer_state::join::decode_and_verify_invitation(
+    let entry = tilo_workspace_join::decode_and_verify_invitation(
         &invitation,
         Some(person),
         &tilo_user_identity::RevocationList::new(),

@@ -18,7 +18,7 @@ use tilo_session_client::{Cmd, Event, Events, Link, Outbox};
 
 use automerge::AutoCommit;
 use collab_types::DocumentMutation;
-use tilo_peer_state::document_frame::DocumentRoute;
+use collab_types::DocumentRoute;
 use tilo_user_identity::{DeviceCapabilities, UserIdentity};
 
 use crate::support::{

@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use automerge::{AutoCommit, ReadDoc as _};
 use collab_types::DocumentMutation;
 
-use tilo_peer_state::document_frame::DocumentRoute;
+use collab_types::DocumentRoute;
 use tilo_peer_state::workspace_documents::DocumentRead;
 use tilo_server_client::ServerAddress;
 use tilo_session_client::{Cmd, Link, Outbox as _};

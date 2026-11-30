@@ -10,13 +10,13 @@ use serde_json::{Map, Value};
 use tilo_actions::remote::session_actions::INVITE_RESOURCE;
 use tilo_actions::{ActionAddress, ApiError, ResourceSpec};
 use tilo_desktop_model::{Layout, Workspace, WorkspaceId};
-use tilo_peer_state::join::Role;
 use tilo_service::{Service, Started, decode, offer, reading};
 use tilo_session_core::desktop::host::chrome::ChromeIntent;
 use tilo_session_core::desktop::host::contract::DesktopAsk;
 use tilo_session_core::desktop::navigation::ChromeEffect;
 use tilo_session_core::desktop::overlays::{Overlay, Overlays, Part, SwitcherScope};
 use tilo_session_core::desktop::state::DesktopHandle;
+use tilo_workspace_join::Role;
 
 use crate::windows::{reaching, windows};
 use tilo_session_client::followed_reading::FollowedReading as Followed;
@@ -1133,7 +1133,7 @@ impl DeviceLists {
                 .get("native_link")
                 .and_then(Value::as_str)
                 .map_or_else(
-                    || tilo_peer_state::join::native_invitation_link(&signed),
+                    || tilo_workspace_join::native_invitation_link(&signed),
                     str::to_owned,
                 );
             if let Ok(mut held) = kept.lock() {
@@ -1142,7 +1142,7 @@ impl DeviceLists {
             Ok(serde_json::json!({
                 "invite": issued.get("invite"),
                 "link": link,
-                "invitation": tilo_peer_state::join::encode_invitation_text(&signed),
+                "invitation": tilo_workspace_join::encode_invitation_text(&signed),
                 "role": role,
                 "administrator": makes_administrator,
                 "expires_at_ns": issued.get("expires_at_ns"),

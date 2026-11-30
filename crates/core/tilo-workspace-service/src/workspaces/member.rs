@@ -29,16 +29,16 @@ use tilo_peer_state::MissingPrerequisite;
 use tilo_peer_state::StatePeer;
 use tilo_peer_state::TransportOrigin;
 use tilo_peer_state::direct::{Answered, DirectSync, Kept};
-use tilo_peer_state::join::{
-    JoinBootstrap, JoinChallengeRequest, JoinCompleteRequest, JoinProof, JoinTransportRequest,
-    JoinTransportResponse, TRANSPORT_IROH_WORKSPACE_HOST_ENDPOINT_ADDR_V1, TransportHint,
-};
 use tilo_peer_state::join_transport::WorkspaceJoinClient;
 use tilo_peer_state::owner::WriteRefusal;
 use tilo_peer_state::owner::session::hosted_by;
 use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::refusal::Refusal;
 use tilo_user_identity::DeviceCert;
+use tilo_workspace_join::{
+    JoinBootstrap, JoinChallengeRequest, JoinCompleteRequest, JoinProof, JoinTransportRequest,
+    JoinTransportResponse, TRANSPORT_IROH_WORKSPACE_HOST_ENDPOINT_ADDR_V1, TransportHint,
+};
 
 use super::actions::NAME;
 use super::resources::Restored;
@@ -58,7 +58,7 @@ pub const CONFINED_HOLDS_NONE: &str =
 /// keys where the invitation names one, since only such a device lets a new member in, else the
 /// first it names.
 fn invitation_route(
-    join: &tilo_peer_state::join::VerifiedJoin,
+    join: &tilo_workspace_join::VerifiedJoin,
 ) -> Result<(TransportHint, WorkspaceDeviceHintV1), String> {
     let routes: Vec<_> = join
         .grant()
@@ -747,7 +747,7 @@ impl Workspaces {
         let device = self.member_identity()?;
         holds_copies(&device.cert)?;
         let now_ns = tilo_clock::try_unix_now_ns().ok_or("the clock is before the Unix epoch")?;
-        let join = tilo_peer_state::join::decode_and_verify_invitation_text(
+        let join = tilo_workspace_join::decode_and_verify_invitation_text(
             invitation,
             Some(device.cert.user_public_key),
             &tilo_user_identity::RevocationList::new(),
@@ -788,7 +788,7 @@ impl Workspaces {
         let key = device.cert.device_public_key;
         let turn = tilo_peer_state::own_admission::signing_turn(&workspace.to_string(), key).await;
         let now = tilo_clock::wall();
-        let redemption = tilo_peer_state::join::verify_connection_redemption(
+        let redemption = tilo_workspace_join::verify_connection_redemption(
             join.signed_invitation(),
             &device.cert,
             request_id,
@@ -804,8 +804,7 @@ impl Workspaces {
             now,
         )
         .await?;
-        let proof =
-            tilo_peer_state::join::sign_join_proof(answer.challenge, device.signer.as_ref())?;
+        let proof = tilo_workspace_join::sign_join_proof(answer.challenge, device.signer.as_ref())?;
         let bootstrap =
             Self::complete_join(&client, &address.endpoint_addr, proof, admission.clone()).await?;
         self.keep_own_admission(workspace, &key, &admission)?;
@@ -1013,7 +1012,7 @@ impl Workspaces {
         };
         // A device that let the workspace go names the devices keeping it now: entered at the
         // first of them that answers, one step on and no further.
-        let Some(keeping) = tilo_peer_state::join::kept_elsewhere(&refused) else {
+        let Some(keeping) = tilo_workspace_join::kept_elsewhere(&refused) else {
             return Err(refused);
         };
         let mut why = "none of the devices keeping it now answered".to_owned();
@@ -1057,7 +1056,7 @@ impl Workspaces {
         host: &iroh::EndpointAddr,
         workspace: WorkspaceId,
         held: &[Vec<u8>],
-    ) -> Result<tilo_peer_state::join::JoinBootstrap, String> {
+    ) -> Result<tilo_workspace_join::JoinBootstrap, String> {
         let key = device.cert.device_public_key;
         let _turn = tilo_peer_state::own_admission::signing_turn(&workspace.to_string(), key).await;
         let (bootstrap, signed) = tilo_peer_state::owner::enroll::prove_membership(

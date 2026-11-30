@@ -10,9 +10,9 @@ use tilo_actions::remote::{
     ActionCallError, InvokeRequest, WORKSPACE_AGENT_CREATE, WORKSPACE_AGENT_DELETE,
     WORKSPACE_AGENT_UPDATE,
 };
-use tilo_peer_state::join::Role;
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_agent::WorkspaceAgents;
+use tilo_workspace_join::Role;
 use tilo_workspace_service::work::{self, Ineligible, NotTaken};
 use tilo_workspace_service::workspaces::Workspaces;
 use tilo_workspace_service::workspaces::fixtures::{

@@ -27,12 +27,12 @@ use tilo_user_identity::{
     DeviceCapabilities, DeviceCert, DeviceIdentity, RevocationList, UserIdentity,
 };
 
-use tilo_peer_state::join::{Role, decode_and_verify_invitation};
 use tilo_peer_state::join_transport::WorkspaceJoinClient;
 use tilo_runtime::device::keep::server::{KeptServer, Server, ServerIdentity};
 use tilo_server_protocol::WorkSetting;
 use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::config::ServerConfig;
+use tilo_workspace_join::{Role, decode_and_verify_invitation};
 use tilo_workspace_service::app_serving::AppActionServer;
 use tilo_workspace_service::service::{ServiceConfig, ServiceIdentity, WorkspaceService};
 use tilo_workspace_service::workspaces::fixtures::TestHost;
@@ -1303,7 +1303,7 @@ pub async fn lounge(
     // here, as for a record no device wrote yet.
     if let Some(Err(error)) = workspaces
         .own_route_keys(
-            &tilo_peer_state::document_frame::DocumentRoute {
+            &collab_types::DocumentRoute {
                 app_id: CHAT.into(),
                 cluster_id: workspace.clone(),
                 document: String::new(),
@@ -1351,7 +1351,7 @@ pub async fn keys_of(
     workspace: WorkspaceId,
     (app, record): (&str, &str),
 ) -> key_group::ContentKeys {
-    let route = tilo_peer_state::document_frame::DocumentRoute {
+    let route = collab_types::DocumentRoute {
         app_id: app.into(),
         cluster_id: workspace.to_string(),
         document: record.into(),

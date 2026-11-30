@@ -243,7 +243,7 @@ impl NativeDevice {
     /// carries, a checkpoint's naming no earlier write it holds.
     pub fn seal(
         &self,
-        route: &tilo_peer_state::document_frame::DocumentRoute,
+        route: &collab_types::DocumentRoute,
         frame: &[u8],
     ) -> (EncryptionMetadata, Vec<u8>) {
         let retention = collab_types::ContentRetention::of_frame(frame);
@@ -265,7 +265,7 @@ impl NativeDevice {
     }
 
     /// Publish `op`, signed by this device, as its write of `route`.
-    pub fn write(&self, route: &tilo_peer_state::document_frame::DocumentRoute, mut op: SignedOp) {
+    pub fn write(&self, route: &collab_types::DocumentRoute, mut op: SignedOp) {
         collab_types::sign_op(&mut op, &self.device.key).unwrap();
         self.link
             .publish(&NeighbourMsg::AppDocument {
@@ -286,7 +286,7 @@ impl NativeDevice {
     pub async fn written(
         &mut self,
         author: [u8; 32],
-        route: &tilo_peer_state::document_frame::DocumentRoute,
+        route: &collab_types::DocumentRoute,
     ) -> DocumentFrame {
         let artifact = document_artifact_id(&route.app_id, &route.cluster_id, &route.document);
         let author = Ed25519PublicKey::from_bytes(author);

@@ -90,8 +90,8 @@ async fn opened(sync: &DirectSync, channel: [u8; 32]) -> Result<(), String> {
 }
 
 /// The workspace id the store keeps the frames of.
-fn workspace_id() -> tilo_peer_state::join::WorkspaceId {
-    tilo_peer_state::join::WorkspaceId::parse(WORKSPACE).unwrap()
+fn workspace_id() -> tilo_workspace_join::WorkspaceId {
+    tilo_workspace_join::WorkspaceId::parse(WORKSPACE).unwrap()
 }
 
 /// The workspace's host, a device keeping its store, and a member that takes

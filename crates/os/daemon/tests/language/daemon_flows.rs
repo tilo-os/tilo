@@ -143,7 +143,7 @@ fn a_device_of_the_person_is_answered_and_a_visitor_is_refused_over_the_device_l
 }
 
 /// Whether a signed address names a relay: what reaches a device from another network.
-fn relayed(hint: &tilo_peer_state::join::TransportHint) -> bool {
+fn relayed(hint: &tilo_workspace_join::TransportHint) -> bool {
     let named: Value = serde_json::from_str(&hint.opaque_json).unwrap();
     named["endpoint_addr"]["addrs"]
         .as_array()
@@ -172,7 +172,7 @@ fn an_invitation_made_at_start_names_the_relay_and_another_person_joins_with_it(
         };
         let answer = output.value.as_ref().expect("the invitation");
         let signed = hex::decode(answer["invitation"].as_str().expect("its bytes")).unwrap();
-        let verified = tilo_peer_state::join::decode_and_verify_invitation(
+        let verified = tilo_workspace_join::decode_and_verify_invitation(
             &signed,
             None,
             &tilo_user_identity::RevocationList::new(),

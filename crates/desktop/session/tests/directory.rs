@@ -27,13 +27,13 @@ use tilo_session_client::{Cmd, Link, Outbox};
 use automerge::ReadDoc as _;
 use automerge::transaction::Transactable as _;
 use collab_types::DocumentMutation;
+use collab_types::DocumentRoute;
 use test_http::{Reply, Responder};
 use tilo_desktop_model::ownership::{DESKTOP_APP, DESKTOP_DOCUMENT, SharedDesktop};
 use tilo_desktop_model::{
     GroupId, Strip, StripId, Tab, TabId, TileContent, WindowGroup, WindowWidth, Workspace,
     WorkspaceId, shared_resource,
 };
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_server_client::ServerAddress;
 use tilo_server_protocol::directory::{DirectoryEntry, DirectoryPage, Face, entry_path};
 use tilo_server_protocol::workspaces::Role;

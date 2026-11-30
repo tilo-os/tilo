@@ -17,13 +17,13 @@
 use std::collections::BTreeSet;
 
 use tilo_action_policy::roles::governance;
-use tilo_peer_state::join::VerifiedRedemption;
 use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
 use tilo_server_protocol::workspaces::{
     DocumentAccess, Inviter, JoinReply, PendingInvite, PreAdmission, Role, ServerEntry,
     WaitListEntry, Workspace, WorkspaceHolder, WorkspacesReply, WorkspacesRequest,
 };
 use tilo_user_identity::DeviceCert;
+use tilo_workspace_join::VerifiedRedemption;
 
 use super::admitting::Admitting;
 use super::authority::WorkspaceOp;
@@ -1436,7 +1436,7 @@ mod tests {
     use super::*;
     use collab_types::Person;
     use ed25519_dalek::SigningKey;
-    use tilo_peer_state::Member;
+    use tilo_workspace_join::Member;
 
     /// A workspace of one person the page has no name for: the row stays without a name, never
     /// what their device or a key of theirs is called.

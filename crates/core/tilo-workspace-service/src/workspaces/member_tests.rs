@@ -128,7 +128,7 @@ async fn an_invitation_for_another_person_is_never_redeemed_here() {
         )
         .await
         .expect("the serving device issues an invitation");
-    let invitation = tilo_peer_state::join::encode_invitation_text(&issued.signed_invitation);
+    let invitation = tilo_workspace_join::encode_invitation_text(&issued.signed_invitation);
     let member = member_service(member_state.path(), device).await;
     assert!(
         member.workspaces().join_member(&invitation).await.is_err(),
@@ -2008,7 +2008,7 @@ async fn a_copy_taking_in_its_kept_writes_lets_the_devices_other_work_run_meanwh
     catching_up(&copies, workspace_id).await;
     let records = ["first", "second", "third"];
     for record in records {
-        let route = tilo_peer_state::document_frame::DocumentRoute {
+        let route = collab_types::DocumentRoute {
             app_id: "test.app".into(),
             cluster_id: workspace.clone(),
             document: record.into(),
@@ -2179,7 +2179,7 @@ async fn a_member_copies_layout_write_is_read_back_and_survives_a_restart() {
         )
         .await
         .expect("the serving device issues an invitation");
-    let invitation = tilo_peer_state::join::encode_invitation_text(&issued.signed_invitation);
+    let invitation = tilo_workspace_join::encode_invitation_text(&issued.signed_invitation);
 
     // This device's service acts as this device, as a desktop's does, and takes part in the
     // workspace's groups with the keys its key service hands it.
@@ -2197,7 +2197,7 @@ async fn a_member_copies_layout_write_is_read_back_and_survives_a_restart() {
             .to_string(),
         workspace
     );
-    let route = tilo_peer_state::document_frame::DocumentRoute {
+    let route = collab_types::DocumentRoute {
         app_id: DESKTOP_APP.into(),
         cluster_id: workspace.clone(),
         document: DESKTOP_DOCUMENT.into(),
@@ -2321,7 +2321,7 @@ async fn a_copied_disk_holds_its_workspace_as_a_member_copy_once_the_source_admi
         )
         .await
         .expect("the source issues an invitation");
-    let invitation = tilo_peer_state::join::encode_invitation_text(&issued.signed_invitation);
+    let invitation = tilo_workspace_join::encode_invitation_text(&issued.signed_invitation);
     copy_dir(source_state.path(), copy_state.path());
 
     // The copy comes up as a device of its own, as a branched machine does.

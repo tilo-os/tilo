@@ -13,7 +13,7 @@ use crate::support::{arrive_on, new_key};
 use automerge::AutoCommit;
 use collab_types::DocumentMutation;
 
-use tilo_peer_state::document_frame::DocumentRoute;
+use collab_types::DocumentRoute;
 use tilo_server_client::ServerAddress;
 use tilo_session_client::{Cmd, Link, Outbox as _, PeerFiles};
 use tilo_user_identity::UserIdentity;

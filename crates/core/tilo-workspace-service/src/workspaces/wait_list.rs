@@ -730,7 +730,7 @@ impl super::Workspaces {
             .invitations
             .get()
             .map_or(PUBLIC_INVITE_ENTRY, String::as_str);
-        let secret = tilo_peer_state::join::native::bearer_text(invitation);
+        let secret = tilo_workspace_join::native::bearer_text(invitation);
         // A page served by this host names no host: the workspace is its own.
         let own =
             tilo_reference::link::WebEntry::new(entry).is_ok_and(|entry| *entry.origin() == host);
@@ -752,7 +752,7 @@ impl super::Workspaces {
             .invitations
             .get()
             .map_or(PUBLIC_INVITE_ENTRY, String::as_str);
-        let text = tilo_peer_state::join::encode_invitation_text(invitation);
+        let text = tilo_workspace_join::encode_invitation_text(invitation);
         format!("{entry}#/w/{workspace}?invite={text}")
     }
 

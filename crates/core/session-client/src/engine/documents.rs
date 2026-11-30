@@ -42,7 +42,7 @@ impl DeviceWrites for EngineWrites {
                 Err(WriteRefusal::Refused(format!("{named} is not a workspace")))
             });
         };
-        let route = tilo_peer_state::document_frame::DocumentRoute {
+        let route = collab_types::DocumentRoute {
             app_id: writing.app.to_owned(),
             cluster_id: workspace.to_owned(),
             document: writing.record.to_owned(),

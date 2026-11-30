@@ -1084,7 +1084,7 @@ impl Host {
     /// which the owner names them.
     pub async fn other_person(&self, label: &str, workspace: &str) -> (Member, [u8; 32]) {
         let (member, cert, _) = self
-            .other_member(label, workspace, tilo_peer_state::join::Role::Editor)
+            .other_member(label, workspace, tilo_workspace_join::Role::Editor)
             .await;
         (member, cert.user_public_key)
     }
@@ -1096,7 +1096,7 @@ impl Host {
         &self,
         label: &str,
         workspace: &str,
-        role: tilo_peer_state::join::Role,
+        role: tilo_workspace_join::Role,
     ) -> (Member, DeviceCert, SigningKey) {
         let (key, cert, root) = self.other_person_as(label, workspace, role).await;
         (
@@ -1112,7 +1112,7 @@ impl Host {
         &self,
         label: &str,
         workspace: &str,
-        role: tilo_peer_state::join::Role,
+        role: tilo_workspace_join::Role,
     ) -> (SigningKey, DeviceCert, SigningKey) {
         use tilo_workspace_service::workspaces::{AddMemberRequest, MemberPlace};
 

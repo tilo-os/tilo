@@ -161,7 +161,7 @@ impl Directory {
 
 /// The people of `members` in the workspace now, by `online` user roots: their
 /// faces (at most [`MAX_FACES`]) and how many there are.
-fn faces(members: &[tilo_peer_state::Member], online: &BTreeSet<[u8; 32]>) -> (Vec<Face>, u32) {
+fn faces(members: &[tilo_workspace_join::Member], online: &BTreeSet<[u8; 32]>) -> (Vec<Face>, u32) {
     let here: Vec<_> = members
         .iter()
         .filter(|member| {
@@ -738,10 +738,10 @@ impl Workspaces {
 pub(super) mod tests {
     use super::*;
 
-    fn member(key: u8, name: &str, removed: bool) -> tilo_peer_state::Member {
-        let mut row = tilo_peer_state::Member::of_person(
-            &tilo_peer_state::join::Person::new(hex::encode([key; 32]), name),
-            Some(tilo_peer_state::join::Role::Commenter),
+    fn member(key: u8, name: &str, removed: bool) -> tilo_workspace_join::Member {
+        let mut row = tilo_workspace_join::Member::of_person(
+            &tilo_workspace_join::Person::new(hex::encode([key; 32]), name),
+            Some(tilo_workspace_join::Role::Commenter),
         );
         row.removed = removed;
         row
@@ -774,11 +774,11 @@ pub(crate) mod entry_tests {
         ActionProvider as _, Caller, InvokeArgument, InvokeRequest, Pending, ReceiptStatus,
         RemoteActionTarget,
     };
-    use tilo_peer_state::join::Role;
     use tilo_server_protocol::WorkspaceId;
     use tilo_server_protocol::directory::EntryJoin;
     use tilo_server_protocol::workspaces::{JoinReply, WorkspacesReply, WorkspacesRequest};
     use tilo_user_identity::{DeviceCapabilities, DeviceCert};
+    use tilo_workspace_join::Role;
 
     use super::super::actions::{PUBLISH, UNPUBLISH};
     use super::Listed;

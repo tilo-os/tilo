@@ -136,7 +136,7 @@ async fn the_owner_shares_one_note_with_everyone_until_they_take_it_back() {
             (&owner, [40; 32]),
             tilo_action_policy::Change::SetRole {
                 person: hex::encode(bo.user_public_key),
-                role: tilo_peer_state::join::Role::Viewer,
+                role: tilo_workspace_join::Role::Viewer,
             },
         )
         .await

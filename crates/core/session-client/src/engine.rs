@@ -17,14 +17,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use collab_types::DocumentRoute;
 use tilo_action_policy::WorkspacePolicy;
 use tilo_desktop_model::WorkspaceId;
 use tilo_identity::identity_store::DeviceIdentity;
 use tilo_lock::MutexRecover as _;
-use tilo_peer_state::Member;
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_peer_state::owner::DeviceWorkspaces;
 use tilo_user_identity::RevocationList;
+use tilo_workspace_join::Member;
 use tilo_workspace_keys::{KeyAccess, KeyProvider};
 
 mod documents;
@@ -353,8 +353,7 @@ impl Engine {
         if collab_types::reader_group(workspace, original) == Some(group) {
             return self.reader_keys(workspace, original);
         }
-        if route
-            .key_scope_for(readers.as_deref())
+        if tilo_peer_state::document_frame::key_scope_for(route, readers.as_deref())
             .map_err(|error| error.to_string())?
             .group()
             != group
@@ -389,8 +388,7 @@ impl Engine {
         route: &DocumentRoute,
         readers: Option<&str>,
     ) -> Result<SealKeys, String> {
-        let scope = route
-            .key_scope_for(readers)
+        let scope = tilo_peer_state::document_frame::key_scope_for(route, readers)
             .map_err(|error| error.to_string())?;
         let service = self
             .keys
@@ -445,7 +443,7 @@ impl Engine {
     ///
     /// # Errors
     /// The workspace is not held here, or its governance cannot be read.
-    pub fn members(&self, workspace: &str) -> Result<tilo_peer_state::MemberList, String> {
+    pub fn members(&self, workspace: &str) -> Result<tilo_workspace_join::MemberList, String> {
         let workspace = WorkspaceId::parse(workspace).ok_or("that is not a workspace")?;
         self.owner.with_current(workspace, |view| {
             view.peer().governance().member_list(tilo_clock::wall())

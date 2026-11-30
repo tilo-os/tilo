@@ -17,10 +17,10 @@ use std::time::{Duration, SystemTime};
 use ed25519_dalek::SigningKey;
 use tilo_compositor::InputEvent;
 use tilo_desktop_model::WorkspaceId;
-use tilo_peer_state::join::Role;
 use tilo_session::Session;
 use tilo_ui_base::a11y::Action as A11yAction;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert};
+use tilo_workspace_join::Role;
 
 use crate::common::held::{certified, this_computer_with_an_identity};
 use crate::common::{HEIGHT, WIDTH};

@@ -19,8 +19,8 @@ use std::{
 use tilo_actions::remote::Caller;
 use tilo_desktop_model::WorkspaceId;
 use tilo_lock::MutexRecover as _;
-use tilo_peer_state::join::TransportHint;
 use tilo_user_identity::DeviceCert;
+use tilo_workspace_join::TransportHint;
 
 use super::{Workspaces, system_time};
 

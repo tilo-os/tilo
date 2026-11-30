@@ -122,7 +122,7 @@ impl ListFrom {
         (workspace_id, request_id): (WorkspaceId, [u8; 32]),
         held: &[Vec<u8>],
     ) -> Result<Vec<Vec<u8>>, String> {
-        let hint: tilo_peer_state::join::TransportHint =
+        let hint: tilo_workspace_join::TransportHint =
             postcard::from_bytes(at).map_err(|error| {
                 format!("the host's address for the workspace does not read: {error}")
             })?;

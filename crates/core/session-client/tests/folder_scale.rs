@@ -26,10 +26,10 @@ use std::time::Instant;
 
 use automerge::AutoCommit;
 use collab_types::DocumentMutation;
+use collab_types::DocumentRoute;
 use ed25519_dalek::SigningKey;
 use fs_protocol::{TreeChunk, TreeChunks};
 use tilo_fs::namespace::{Namespace, ROOT_INO};
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_peer_state::workspace_documents::DocumentRead;
 use tilo_server_client::ServerAddress;
 use tilo_session_client::{Cmd, Link, Outbox as _};

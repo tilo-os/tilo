@@ -128,7 +128,7 @@ pub(crate) struct DocumentKeyAsk {
     named: Option<String>,
     scoped: bool,
     workspace: String,
-    route: tilo_peer_state::document_frame::DocumentRoute,
+    route: collab_types::DocumentRoute,
 }
 
 impl DocumentKeyAsk {
@@ -141,7 +141,7 @@ impl DocumentKeyAsk {
         scoped: bool,
         named: Option<String>,
     ) -> Result<Self, String> {
-        let route = tilo_peer_state::document_frame::DocumentRoute {
+        let route = collab_types::DocumentRoute {
             app_id: app.to_owned(),
             cluster_id: workspace.to_owned(),
             document: document.to_owned(),
@@ -157,8 +157,7 @@ impl DocumentKeyAsk {
             None
         };
         let group = if scoped {
-            route
-                .key_scope_for(named.as_deref())
+            tilo_peer_state::document_frame::key_scope_for(&route, named.as_deref())
                 .map_err(|error| error.to_string())?
                 .to_string()
         } else {

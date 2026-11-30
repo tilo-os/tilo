@@ -116,7 +116,8 @@ pub use crypto::{
 };
 pub use direct::{canonical_pair, direct_pair_id, direct_resource};
 pub use document_transfer::{
-    DocumentFrame, DocumentMutationKind, DocumentSegment, MAX_DOCUMENT_TRANSFER_BYTES,
+    DocumentError, DocumentFrame, DocumentMutationKind, DocumentRoute, DocumentSegment,
+    MAX_DOCUMENT_TRANSFER_BYTES, Transfers,
 };
 pub use identity::{AttestationId, AvatarBytes};
 pub use member::{Member, Person};

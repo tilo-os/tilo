@@ -166,6 +166,7 @@ jiff.workspace = true
 uuid.workspace = true
 tilo-action-policy = { path = "../../core/action-policy" }
 collab-types = { package = "tilo-collab-types", path = "../../core/collab-types" }
+tilo-workspace-join = { path = "../../core/workspace-join" }
 tilo-identity = { path = "../../core/tilo-identity" }
 tilo-automerge-isolate.workspace = true
 tilo-paths.workspace = true

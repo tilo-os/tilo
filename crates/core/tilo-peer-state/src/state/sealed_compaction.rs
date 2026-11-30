@@ -363,7 +363,7 @@ fn opened_whole(
     ops: &[SignedOp],
     open: &mut dyn FnMut(&SignedOp) -> Result<Vec<u8>, String>,
 ) -> Result<Option<DocumentMutation>, String> {
-    let mut transfers = crate::document_frame::Transfers::default();
+    let mut transfers = collab_types::Transfers::default();
     let mut whole = None;
     for op in ops {
         whole = transfers.take(*op.author.as_bytes(), &open(op)?)?;
@@ -687,7 +687,7 @@ fn holds_every_change(
     if holds_after(&mut folded, &DocumentMutation::Snapshot(snapshot))?.is_none() {
         return Err("the sealed compaction's snapshot is not complete".into());
     }
-    let mut transfers = crate::document_frame::Transfers::default();
+    let mut transfers = collab_types::Transfers::default();
     let mut refused = RefusedChanges::of(document);
     let mut writes = Vec::new();
     for (index, write) in replaced.iter().enumerate() {
@@ -787,7 +787,7 @@ pub(super) fn merge_sealed_reading(
     let mut refused = RefusedChanges::of(document);
     // A write too large for one op, a compaction's snapshot among them, is
     // read once all of its segments are.
-    let mut transfers = crate::document_frame::Transfers::default();
+    let mut transfers = collab_types::Transfers::default();
     for (index, write) in document.sealed.iter().enumerate() {
         let Some(mutation) = transfers.take(*write.author.as_bytes(), &open(write)?)? else {
             continue;
@@ -1601,7 +1601,7 @@ pub(super) fn open_sealed_after(
     // Writes the checkpoint stands in for that the workspace's rules refuse: no write of the
     // history, so named apart.
     let mut beside = Vec::new();
-    let mut transfers = crate::document_frame::Transfers::default();
+    let mut transfers = collab_types::Transfers::default();
     // From a write whose action is not whole here on, the record reads without its writes, as a
     // read in turns does ([`super::document_capture`]).
     let mut waiting: Option<String> = None;
@@ -1921,7 +1921,7 @@ impl PeerPublication<'_> {
         let document = self.peer.core.documents.get(&route)?;
         let writes = if document.encryption_required {
             // A write in segments is one write, read where its last segment is.
-            let mut transfers = crate::document_frame::Transfers::default();
+            let mut transfers = collab_types::Transfers::default();
             document
                 .sealed
                 .iter()

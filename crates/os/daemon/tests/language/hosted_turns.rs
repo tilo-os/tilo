@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tilo_actions::ActionAddress;
 use tilo_actions::remote::{ActionCallError, ActionProvider as _, Caller, ReceiptStatus};
-use tilo_peer_state::join::Role;
 use tilo_person_services::model_answers::scripted::{Reply, ScriptedProvider};
+use tilo_workspace_join::Role;
 use tilo_workspace_service::workspaces::{AddMemberRequest, MemberPlace};
 use tilolang_workspace as tl;
 
@@ -71,8 +71,8 @@ fn chat_rows(
         .unwrap_or_default()
 }
 
-fn route(workspace: &str) -> tilo_peer_state::document_frame::DocumentRoute {
-    tilo_peer_state::document_frame::DocumentRoute {
+fn route(workspace: &str) -> collab_types::DocumentRoute {
+    collab_types::DocumentRoute {
         app_id: CHAT.to_owned(),
         cluster_id: workspace.to_owned(),
         document: String::new(),

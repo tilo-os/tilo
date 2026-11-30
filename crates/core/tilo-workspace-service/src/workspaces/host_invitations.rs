@@ -1,5 +1,5 @@
 //! An owner invitation is an invitation whose grant names the owner's place
-//! ([`tilo_peer_state::join::InviteGrant::makes_owner`]): a device of the workspace's owner
+//! ([`tilo_workspace_join::InviteGrant::makes_owner`]): a device of the workspace's owner
 //! signs it, and whoever redeems it takes the workspace over as they join. This is where the
 //! workspace's owner is read, and where it is handed over.
 
@@ -45,12 +45,12 @@ mod tests {
     use crate::workspaces::listing::entry_tests::walk_in_as;
     use crate::workspaces::tests::{device_cert, guest_device, hosting_device, test_host};
     use ed25519_dalek::SigningKey;
-    use tilo_peer_state::join::Role;
     use tilo_server_protocol::directory::EntryJoin;
     use tilo_server_protocol::workspaces::{
         IssueInvitationRequest, JoinReply, Workspace, WorkspacesReply, WorkspacesRequest,
     };
     use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList};
+    use tilo_workspace_join::Role;
 
     const DAY_NS: u64 = 24 * 3600 * 1_000_000_000;
 
@@ -90,8 +90,8 @@ mod tests {
 
     /// What the link `signed` says to whoever opens it, its signature
     /// checked.
-    fn opens(signed: &[u8]) -> tilo_peer_state::join::VerifiedJoin {
-        tilo_peer_state::join::decode_and_verify_invitation(
+    fn opens(signed: &[u8]) -> tilo_workspace_join::VerifiedJoin {
+        tilo_workspace_join::decode_and_verify_invitation(
             signed,
             None,
             &RevocationList::new(),

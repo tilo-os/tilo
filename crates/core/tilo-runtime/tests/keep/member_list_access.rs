@@ -12,9 +12,9 @@
 use std::time::Duration;
 
 use tilo_peer_state::direct::Kept;
-use tilo_peer_state::join::Role;
 use tilo_server_protocol::config::ServerConfig;
 use tilo_user_identity::DeviceCapabilities;
+use tilo_workspace_join::Role;
 
 use crate::keep::common::{
     KEYS, Linked, RECORDS_APP as APP, TestUser, copy_says, hold_workspace, invitation, opened,

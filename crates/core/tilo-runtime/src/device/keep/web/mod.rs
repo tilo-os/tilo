@@ -1404,7 +1404,7 @@ async fn route(
                 .await
                 .ok_or_else(|| status(StatusCode::GONE, "that invitation is gone"))?;
             Ok(json(&tilo_server_protocol::web::OpenedInvitation {
-                invitation: tilo_peer_state::join::encode_invitation_text(&signed),
+                invitation: tilo_workspace_join::encode_invitation_text(&signed),
             }))
         }
         tilo_server_protocol::directory::DIRECTORY_PATH => {

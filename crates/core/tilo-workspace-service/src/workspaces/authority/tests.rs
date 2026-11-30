@@ -5,11 +5,11 @@
 use ed25519_dalek::SigningKey;
 use tilo_action_policy::{Answer, Grant, Grantee, roles, roles::governance};
 use tilo_action_types::KindSet;
-use tilo_peer_state::join::Role;
 use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
 use tilo_server_protocol::operator::WaitListStatus;
 use tilo_server_protocol::workspaces::{JoinReply, WorkspacesReply, WorkspacesRequest};
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, sign_device_cert};
+use tilo_workspace_join::Role;
 
 use crate::workspaces::PersonNames as _;
 use crate::workspaces::actions::tests::grant;
@@ -1046,7 +1046,7 @@ async fn an_invitation_asked_without_a_name_names_the_inviter_as_the_workspace_s
     let ada = admit(workspaces, &workspace, &owner, 1).await;
     grant(workspaces, &workspace, &owner, &ada, governance::ADD_MEMBER).await;
     let inviter = |issued: crate::workspaces::IssuedInvitation| {
-        tilo_peer_state::join::decode_and_verify_invitation(
+        tilo_workspace_join::decode_and_verify_invitation(
             &issued.signed_invitation,
             None,
             &tilo_user_identity::RevocationList::new(),
@@ -1154,7 +1154,7 @@ async fn a_declared_owner_carries_the_name_they_were_declared_with() {
         )
         .await
         .unwrap();
-    let named = |members: &[tilo_peer_state::Member]| {
+    let named = |members: &[tilo_workspace_join::Member]| {
         members
             .iter()
             .find(|member| member.root() == Some(root) && !member.removed)
@@ -1167,7 +1167,7 @@ async fn a_declared_owner_carries_the_name_they_were_declared_with() {
     assert!(
         summary
             .devices
-            .get(&tilo_peer_state::MemberId::person(hex::encode(root)))
+            .get(&tilo_workspace_join::MemberId::person(hex::encode(root)))
             .is_none_or(Vec::is_empty),
         "no device of theirs has arrived yet: {:?}",
         summary.devices
@@ -1186,7 +1186,7 @@ async fn a_declared_owner_carries_the_name_they_were_declared_with() {
         .issue(&workspace, &device, invitation(30, Role::Viewer))
         .await
         .unwrap();
-    let from = tilo_peer_state::join::decode_and_verify_invitation(
+    let from = tilo_workspace_join::decode_and_verify_invitation(
         &issued.signed_invitation,
         None,
         &tilo_user_identity::RevocationList::new(),

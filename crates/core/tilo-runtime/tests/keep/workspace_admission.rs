@@ -8,11 +8,11 @@
     reason = "relays, fixtures and guards deliberately stay alive until each test ends"
 )]
 
-use tilo_peer_state::join::Role;
 use tilo_runtime::device::keep::server::KeptServer;
 use tilo_server_protocol::config::ServerConfig;
 use tilo_server_protocol::policy::TrustPolicy;
 use tilo_user_identity::DeviceCapabilities;
+use tilo_workspace_join::Role;
 
 use crate::keep::common::{
     Linked, TestDevice, TestUser, hold_workspace, invitation, member_devices, redeem,

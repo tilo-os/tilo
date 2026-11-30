@@ -10,13 +10,13 @@ use tilo_actions::remote::{
     ActionCallError, ActionProvider as _, Caller, CatalogueQuery, InvokeRequest, ReceiptStatus,
     RemoteActionMessage, RemoteActionTarget,
 };
-use tilo_peer_state::join::{Role, decode_and_verify_invitation};
 use tilo_server_protocol::workspaces::{
     CREATE_WORKSPACE, CreatedWorkspace, DELETE_WORKSPACE, ENTER_WORKSPACE, EnteredWorkspace,
     HOST_ACTIONS_PROVIDER, HOST_WORKSPACE, HOST_WORKSPACES_RESOURCE, LIST_REVOCATIONS,
     LIST_WORKSPACES, UNHOST_WORKSPACE, WorkspaceListing,
 };
 use tilo_user_identity::{DeviceCert, RevocationList, sign_device_cert};
+use tilo_workspace_join::{Role, decode_and_verify_invitation};
 
 use super::super::tests::{caller, settled};
 use super::super::{HostActionServer, ServiceWorkspaceActions};
@@ -261,7 +261,7 @@ async fn the_servers_person_creates_a_workspace_with_an_administrators_invitatio
     .unwrap();
     let first = created.invitation.expect("asked for").decode().unwrap();
     assert!(
-        tilo_peer_state::join::makes_administrator(&first.signed_invitation),
+        tilo_workspace_join::makes_administrator(&first.signed_invitation),
         "the first invitation makes its holder an administrator"
     );
     let verified = decode_and_verify_invitation(

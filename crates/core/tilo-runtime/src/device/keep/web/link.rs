@@ -97,8 +97,8 @@ async fn serve_join(protocol: &ServerProtocol, session: tilo_net::webtransport::
     use tilo_delivery_protocol::workspace_join::{
         MAX_WORKSPACE_JOIN_REQUEST_BYTES, MAX_WORKSPACE_JOIN_RESPONSE_BYTES, WorkspaceJoinService,
     };
-    use tilo_peer_state::join::{JoinTransportRequest, JoinTransportResponse};
     use tilo_server_client::frame::{read_frame, write_frame};
+    use tilo_workspace_join::{JoinTransportRequest, JoinTransportResponse};
 
     let link = Link::web(session);
     let Ok((mut send, mut recv)) = link.accept_bi().await else {

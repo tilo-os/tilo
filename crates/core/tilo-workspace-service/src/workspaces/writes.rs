@@ -254,7 +254,7 @@ mod tests {
             signer: Arc::new(member_key),
         }));
         // The document's group keys, as the device's key service hands them out.
-        let route = tilo_peer_state::document_frame::DocumentRoute {
+        let route = collab_types::DocumentRoute {
             app_id: DESKTOP_APP.into(),
             cluster_id: workspace.clone(),
             document: DESKTOP_DOCUMENT.into(),

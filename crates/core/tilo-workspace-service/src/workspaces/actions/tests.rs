@@ -12,9 +12,9 @@ use tilo_actions::remote::{
     WORKSPACE_INVITE, WORKSPACE_MEMBER_PLACED, WORKSPACE_MEMBER_REMOVED, WORKSPACE_MEMBERS,
     workspace_governance_child, workspace_governance_operation, workspace_member,
 };
-use tilo_peer_state::join::Role;
 use tilo_server_protocol::workspaces::{JoinReply, WorkspacesReply, WorkspacesRequest};
 use tilo_user_identity::DeviceCert;
+use tilo_workspace_join::Role;
 
 use super::{
     ADD_ATTESTOR, ADD_REGISTRY, CANCEL_INVITATION, DISABLE_REGISTRY, ENABLE_REGISTRY,
@@ -597,10 +597,10 @@ async fn an_administrator_is_an_editor_the_invitation_also_governs() {
     assert_eq!(issued["administrator"], json!(true));
     let signed = hex::decode(issued["invitation"].as_str().unwrap()).unwrap();
     assert!(
-        tilo_peer_state::join::makes_administrator(&signed),
+        tilo_workspace_join::makes_administrator(&signed),
         "the invitation is laid out as an administrator's"
     );
-    let verified = tilo_peer_state::join::decode_and_verify_invitation(
+    let verified = tilo_workspace_join::decode_and_verify_invitation(
         &signed,
         None,
         &tilo_user_identity::RevocationList::new(),
@@ -707,7 +707,7 @@ async fn an_invitation_at_the_owners_place_makes_its_opener_the_owner() {
     assert_eq!(issued["owner"], json!(true));
     assert_eq!(issued["administrator"], json!(true));
     assert!(
-        tilo_peer_state::join::decode_and_verify_invitation(
+        tilo_workspace_join::decode_and_verify_invitation(
             &hex::decode(issued["invitation"].as_str().unwrap()).unwrap(),
             None,
             &tilo_user_identity::RevocationList::new(),

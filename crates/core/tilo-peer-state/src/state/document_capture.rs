@@ -336,7 +336,7 @@ struct Opened {
     /// The bytes opened, counted against a read's maximum.
     size: usize,
     /// Segments of writes not yet complete.
-    transfers: crate::document_frame::Transfers,
+    transfers: collab_types::Transfers,
     document: AutoCommit,
     /// The bytes the last whole capture of `document` handed out, and the heads they stand at,
     /// with their load hint: the changes written after it are appended to the same bytes, and the
@@ -847,7 +847,7 @@ fn opened_history(
                 count: 0,
                 last: None,
                 size: base,
-                transfers: crate::document_frame::Transfers::default(),
+                transfers: collab_types::Transfers::default(),
                 captured: None,
                 stuck: Vec::new(),
                 waiting: Vec::new(),

@@ -18,9 +18,9 @@ use tilo_actions::remote::{
     ActionCallError, ActionProvider as _, Caller, CatalogueQuery, InvokeArgument, InvokeRequest,
     RemoteActionTarget, WORKSPACE_GOVERNANCE_PROVIDER, workspace_governance_child,
 };
-use tilo_peer_state::join::Role;
 use tilo_server_protocol::WorkspaceId;
 use tilo_user_identity::DeviceCert;
+use tilo_workspace_join::Role;
 
 use crate::fixtures::{
     admit, ask_own, caller, hosted, hosting_device, request, settled, test_host,

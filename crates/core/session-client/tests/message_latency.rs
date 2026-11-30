@@ -15,10 +15,10 @@ use std::time::{Duration, Instant};
 
 use automerge::AutoCommit;
 use collab_types::DocumentMutation;
+use collab_types::DocumentRoute;
 use tilo_desktop_model::layout::{Strip, Tab, TileContent, WindowGroup};
 use tilo_desktop_model::ownership::{DESKTOP_APP, DESKTOP_DOCUMENT, SharedDesktop};
 use tilo_desktop_model::{StripId, WindowWidth, Workspace};
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_session_client::{Cmd, Link, Outbox};
 
 use tilo_user_identity::{DeviceCapabilities, UserIdentity};

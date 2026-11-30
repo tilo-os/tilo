@@ -640,7 +640,7 @@ impl Entering {
     pub(crate) async fn enter(
         &self,
         workspace: &str,
-        placement: Option<&tilo_peer_state::join::TransportHint>,
+        placement: Option<&tilo_workspace_join::TransportHint>,
     ) -> Result<(), String> {
         let Some(workspace) = tilo_desktop_model::WorkspaceId::parse(workspace) else {
             return Err("the action service named no workspace".into());
@@ -677,7 +677,7 @@ impl Entering {
     async fn hold_from(
         &self,
         workspace: tilo_desktop_model::WorkspaceId,
-        placement: Option<&tilo_peer_state::join::TransportHint>,
+        placement: Option<&tilo_workspace_join::TransportHint>,
     ) -> Result<(), String> {
         let placement = placement.ok_or("the server named no address for the workspace")?;
         if placement.host.device_public_key != self.server() {

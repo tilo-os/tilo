@@ -19,10 +19,10 @@
 
 use automerge::AutoCommit;
 use collab_types::DocumentMutation;
+use collab_types::DocumentRoute;
 use ed25519_dalek::SigningKey;
 use serde_json::json;
 use tilo_peer_state::CopyRole;
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_server_client::https::HttpClient as _;
 use tilo_server_protocol::WorkspaceId as ServerWorkspaceId;
 use tilo_server_protocol::servers::person_workspace_id;

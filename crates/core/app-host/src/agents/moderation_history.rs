@@ -17,6 +17,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use collab_types::DocumentRoute;
 use serde_json::{Map, Value, json};
 use tilo_action_policy::{Answer, Context};
 use tilo_actions::remote::{
@@ -24,7 +25,6 @@ use tilo_actions::remote::{
     Pending, RemoteActionTarget,
 };
 use tilo_actions::{ActionKind, ActionOutput, InvocationUpdate};
-use tilo_peer_state::document_frame::DocumentRoute;
 
 use super::turn_provider::{Ending, Rows};
 use super::{Ask, Turn, TurnProvider, WorkspaceId};

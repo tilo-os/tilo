@@ -349,7 +349,7 @@ fn merged_writes(
                 .map_err(|error| cannot(error.to_string()))
         })
         .transpose()?;
-    let mut transfers = crate::document_frame::Transfers::default();
+    let mut transfers = collab_types::Transfers::default();
     let mut writes = Vec::new();
     let mut refused = RefusedChanges::of(document);
     let mut named = Vec::new();
@@ -656,7 +656,7 @@ impl PeerPublication<'_> {
             .take_while(|op| op.signature == head.signature || segment_of(op, &wrapper))
             .cloned()
             .collect();
-        let mut transfers = crate::document_frame::Transfers::default();
+        let mut transfers = collab_types::Transfers::default();
         let mut opened = None;
         for piece in &pieces {
             opened = transfers

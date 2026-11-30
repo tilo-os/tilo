@@ -46,9 +46,9 @@ use tokio::sync::mpsc;
 use crate::link::Held;
 use crate::membership_check::PeerFiles;
 use crate::workspace_keys::OwnerDirectory;
+use collab_types::DocumentRoute;
 use tilo_lock::MutexRecover as _;
 use tilo_peer_state::direct::{self, Answered, DirectSync, Kept as Answer};
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_peer_state::owner::{DeviceWorkspaces, NativeCommittedView};
 use tilo_peer_state::transport::Transport;
 use tilo_server_client::LinkError;
@@ -307,7 +307,7 @@ pub trait MemberLinks: collab_types::signer::MaybeSendSync {
     /// Take `workspace` in as a member copy, synced with the device `host` signed it is served
     /// at: what a host answered as it let this device in. The session's join waits for that
     /// copy's link, so the service takes it in now rather than once the join returned.
-    fn take_in(&self, workspace: WorkspaceId, host: tilo_peer_state::join::TransportHint);
+    fn take_in(&self, workspace: WorkspaceId, host: tilo_workspace_join::TransportHint);
 
     /// `workspace`'s member copy coming up, for a session that waits on the device service
     /// rather than dialling a link of its own: the signal is `true` while the copy's link is up.
@@ -1465,7 +1465,7 @@ impl Task {
     ) -> Result<
         (
             tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1,
-            tilo_peer_state::join::TransportHint,
+            tilo_workspace_join::TransportHint,
         ),
         LinkError,
     > {
@@ -1525,7 +1525,7 @@ impl Task {
                 ));
             }
         };
-        let hint: tilo_peer_state::join::TransportHint =
+        let hint: tilo_workspace_join::TransportHint =
             postcard::from_bytes(&host).map_err(|error| {
                 LinkError::Malformed(format!(
                     "the host's address for the workspace does not read: {error}"
@@ -2545,7 +2545,7 @@ impl Task {
         }
         let changed = matches!(&report, Ok(report) if report.changed);
         // What a record's write named, for its readers and its outcome.
-        if let Some(route) = DocumentRoute::of_message(&message) {
+        if let Some(route) = tilo_peer_state::document_frame::route_of_message(&message) {
             // A record only some members read is sealed to that set's group, which the write
             // names: this is where a device that did not make it learns that group.
             self.note_readers(&route, &message);
@@ -3167,7 +3167,7 @@ fn within(scope: Option<&BTreeSet<WorkspaceId>>, route: &DocumentRoute) -> bool 
 /// The document a write in this device's ownership was written to, where its bytes say.
 fn written_to(bytes: &[u8]) -> Option<(DocumentRoute, Vec<[u8; 32]>)> {
     let message = neighbour_wire::NeighbourMsg::decode(bytes).ok()?;
-    let route = DocumentRoute::of_message(&message)?;
+    let route = tilo_peer_state::document_frame::route_of_message(&message)?;
     Some((
         route,
         tilo_peer_state::document_frame::claimed_changes(bytes),
@@ -3322,7 +3322,8 @@ impl Task {
     fn follow_report(&mut self, cluster: &str, report: &tilo_peer_state::AdmissionReport) {
         for still in report.still_held() {
             if let neighbour_wire::NeighbourMsg::AppDocument { envelope, .. } = &still.message
-                && let Some(route) = DocumentRoute::of_message(&still.message)
+                && let Some(route) =
+                    tilo_peer_state::document_frame::route_of_message(&still.message)
             {
                 let surface = (envelope.kind == collab_types::OpKind::Change)
                     .then_some(envelope.surface)
@@ -3350,7 +3351,7 @@ impl Task {
             .iter()
             .filter_map(|released| match &released.message {
                 neighbour_wire::NeighbourMsg::AppDocument { envelope, .. } => {
-                    DocumentRoute::of_message(&released.message)
+                    tilo_peer_state::document_frame::route_of_message(&released.message)
                         .map(|route| (route, *envelope.author.as_bytes()))
                 }
                 _ => None,
@@ -5597,8 +5598,8 @@ async fn ask_entry_once(
 /// device proved itself on: a stream of its own, and the host's answer on it.
 async fn ask_join(
     link: &tilo_server_client::link::Link,
-    request: tilo_peer_state::join::JoinTransportRequest,
-) -> Result<tilo_peer_state::join::JoinTransportResponse, String> {
+    request: tilo_workspace_join::JoinTransportRequest,
+) -> Result<tilo_workspace_join::JoinTransportResponse, String> {
     use tilo_delivery_protocol::workspace_join::MAX_WORKSPACE_JOIN_RESPONSE_BYTES;
     let unreached = |error: &dyn std::fmt::Display| format!("the host's join service: {error}");
     let bytes = postcard::to_allocvec(&request).map_err(|error| unreached(&error))?;

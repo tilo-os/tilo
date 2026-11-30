@@ -7,8 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use collab_types::DocumentRoute;
 use serde::Serialize;
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_peer_state::owner::DocumentWrites;
 
 use crate::link::{Entry, Failure, FailureKind, LocalState, PeerStatus, TransportPhase};

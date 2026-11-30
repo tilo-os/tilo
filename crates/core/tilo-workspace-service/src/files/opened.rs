@@ -16,13 +16,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use collab_types::DocumentRoute;
 use fs_protocol::tree::{self, FILES_APP};
 use serde_json::{Map, Value, json};
 use tilo_actions::ActionContext;
 use tilo_broker_core::services::CONTENT_PUT_SCOPE;
 use tilo_fs::content::{ChunkRef, Manifest, SealedChunks, Streamed};
 use tilo_fs::namespace::FileToPut;
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_server_protocol::WorkspaceId;
 
 use crate::content::{ContentScope, ContentShelf, RouteContent};

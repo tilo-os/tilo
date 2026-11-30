@@ -16,13 +16,13 @@
 
 use tilo_session_client::{Cmd, Outbox};
 
+use collab_types::DocumentRoute;
 use collab_types::{
     DocumentFrame, Ed25519PublicKey, OpKind, SignedOp, document_artifact_id,
     document_attestation_id,
 };
 use ed25519_dalek::SigningKey;
 use getrandom::{SysRng, rand_core::UnwrapErr};
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_server_client::invite::guest_certificate;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, UserIdentity};
 

@@ -53,7 +53,7 @@ async fn device_without_the_app(scratch: &Path, home: &Path) -> (TestHost, Devic
         .offer_own_workspaces(crate::workspaces::OwnWorkspaceOffer::free("tilo.test"))
         .unwrap();
     let workspace = workspaces.create("Notes").await.unwrap().workspace;
-    let route = tilo_peer_state::document_frame::DocumentRoute {
+    let route = collab_types::DocumentRoute {
         app_id: APP.into(),
         cluster_id: workspace.clone(),
         document: String::new(),

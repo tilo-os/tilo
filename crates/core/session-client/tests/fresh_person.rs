@@ -14,9 +14,9 @@
     reason = "in a test these are the assertion, not a hazard"
 )]
 
+use collab_types::DocumentRoute;
 use ed25519_dalek::SigningKey;
 use getrandom::{SysRng, rand_core::UnwrapErr};
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_session_client::{Cmd, Outbox};
 use tilo_user_identity::DeviceCapabilities;
 

@@ -15,15 +15,13 @@ use std::time::{Duration, SystemTime};
 use tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1;
 use tilo_desktop_model::WorkspaceId;
 use tilo_peer_state::StatePeer;
-use tilo_peer_state::join::invitations::{IssueInvitationRequest, IssuedInvitation};
-use tilo_peer_state::join::{
-    self, JoinTransportRequest, JoinTransportResponse, Role, TransportHint,
-};
 use tilo_peer_state::join_answer::{JoinAnswer, JoinWorkspaces, WorkspaceTxn};
 use tilo_peer_state::join_log::{GovernanceMessages, JoinError, JoinLog, Listed, Signer};
 use tilo_peer_state::owner::testing::{self, WORKSPACE};
 use tilo_peer_state::owner::{VerifiedNativeEnrollmentIntent, open_file};
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList, sign_device_cert};
+use tilo_workspace_join::invitations::{IssueInvitationRequest, IssuedInvitation};
+use tilo_workspace_join::{self, JoinTransportRequest, JoinTransportResponse, Role, TransportHint};
 
 use tilo_peer_state::fixture::primary_cert;
 /// The workspace's admitted state, which also gives the governance a joining

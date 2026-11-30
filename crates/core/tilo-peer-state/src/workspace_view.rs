@@ -11,9 +11,9 @@
 use std::collections::BTreeMap;
 
 use crate::join::Role;
-use crate::{Member, MemberList};
 use serde::{Deserialize, Serialize};
 use tilo_action_policy::WorkspacePolicy;
+use tilo_workspace_join::{Member, MemberList};
 
 /// The person's workspaces on this device: a list of [`Listed`].
 pub const LIST: &str = "account/workspaces";

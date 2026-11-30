@@ -161,7 +161,7 @@ impl ReplicaFiles {
             }
         })?;
         let keys = {
-            let route = tilo_peer_state::document_frame::DocumentRoute {
+            let route = collab_types::DocumentRoute {
                 cluster_id: parts.workspace.to_owned(),
                 app_id: FILES_APP.to_owned(),
                 document: fs_protocol::tree::document_id(),

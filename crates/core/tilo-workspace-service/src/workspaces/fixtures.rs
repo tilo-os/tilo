@@ -457,7 +457,7 @@ pub async fn list_workspace(
     writer: &Workspaces,
     workspace: &str,
     name: &str,
-    hint: &tilo_peer_state::join::TransportHint,
+    hint: &tilo_workspace_join::TransportHint,
 ) {
     let person = writer.device_cert().user_public_key;
     let own = tilo_server_protocol::servers::person_workspace_id(&person);
@@ -1526,8 +1526,8 @@ pub async fn entry_join(
     (device, device_cert): (&SigningKey, &DeviceCert),
     seed: u8,
 ) -> (
-    tilo_peer_state::join::JoinTransportRequest,
-    tilo_peer_state::join::JoinTransportResponse,
+    tilo_workspace_join::JoinTransportRequest,
+    tilo_workspace_join::JoinTransportResponse,
 ) {
     let role = tilo_server_protocol::workspaces::Role::Editor;
     entry_join_as(
@@ -1557,11 +1557,11 @@ pub async fn entry_join_as(
     seed: u8,
     role: tilo_server_protocol::workspaces::Role,
 ) -> (
-    tilo_peer_state::join::JoinTransportRequest,
-    tilo_peer_state::join::JoinTransportResponse,
+    tilo_workspace_join::JoinTransportRequest,
+    tilo_workspace_join::JoinTransportResponse,
 ) {
     use tilo_delivery_protocol::workspace_join::WorkspaceJoinService as _;
-    use tilo_peer_state::join::{
+    use tilo_workspace_join::{
         JoinChallengeRequest, JoinCompleteRequest, JoinTransportRequest, JoinTransportResponse,
         sign_join_proof,
     };
@@ -1595,7 +1595,7 @@ pub async fn entry_join_as(
         panic!("no challenge");
     };
     // The device signs its own admission, as a joining device does.
-    let redemption = tilo_peer_state::join::verify_connection_redemption(
+    let redemption = tilo_workspace_join::verify_connection_redemption(
         &issued.signed_invitation,
         device_cert,
         request_id,
@@ -1710,7 +1710,7 @@ impl Workspaces {
             .peer()
             .governance_messages()
             .unwrap();
-        let redemption = tilo_peer_state::join::verify_connection_redemption(
+        let redemption = tilo_workspace_join::verify_connection_redemption(
             invitation,
             cert,
             request_id,
@@ -1886,7 +1886,7 @@ async fn invitation_by_as(
 /// [`Workspaces::join_member`].
 #[must_use]
 pub fn invitation_text(signed_invitation: &[u8]) -> String {
-    tilo_peer_state::join::encode_invitation_text(signed_invitation)
+    tilo_workspace_join::encode_invitation_text(signed_invitation)
 }
 
 /// The membership a replica holding nothing but `workspace`'s membership log, as `workspaces`
@@ -3256,7 +3256,7 @@ pub async fn let_in(workspaces: &Workspaces, home: &str, person: [u8; 32]) -> Ve
             workspaces.device_cert(),
             super::IssueInvitationRequest {
                 request_id: rand::random(),
-                role: tilo_peer_state::join::Role::Viewer,
+                role: tilo_workspace_join::Role::Viewer,
                 recipient_user_public_key: Some(person),
                 invitee_name: None,
                 expires_at_ns: tilo_clock::unix_now_ns().saturating_add(3_600_000_000_000),

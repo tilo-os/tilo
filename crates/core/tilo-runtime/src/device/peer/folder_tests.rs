@@ -38,8 +38,8 @@ fn enrol(
 }
 
 /// The route record `chunk` of `workspace`'s tree is kept under.
-fn tree_route(workspace: &str, chunk: TreeChunk) -> tilo_peer_state::document_frame::DocumentRoute {
-    tilo_peer_state::document_frame::DocumentRoute {
+fn tree_route(workspace: &str, chunk: TreeChunk) -> collab_types::DocumentRoute {
+    collab_types::DocumentRoute {
         app_id: FILES_APP.into(),
         cluster_id: workspace.to_owned(),
         document: fs_protocol::tree::chunk_document_id(chunk),

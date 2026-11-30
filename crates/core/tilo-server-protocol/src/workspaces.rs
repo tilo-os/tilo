@@ -1191,7 +1191,7 @@ pub struct KeepingDeviceAddress {
     /// label of the person's device that hosts it.
     pub name: String,
     /// The host's own signed address for the workspace
-    /// (`tilo_peer_state::join::TransportHint`), postcard in hex: what a
+    /// (`tilo_workspace_join::TransportHint`), postcard in hex: what a
     /// device dials, checked against the host's certificate it carries.
     /// `None` for a workspace the host that answered the list keeps itself:
     /// the reader reaches it where it asked, and a person with hundreds of

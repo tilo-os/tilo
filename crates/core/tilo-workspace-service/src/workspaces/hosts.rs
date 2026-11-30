@@ -31,13 +31,13 @@ use tilo_actions::{ActionAddress, InvocationId};
 use tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1;
 use tilo_peer_state::CopyRole;
 use tilo_peer_state::actions::RemoteDevice;
-use tilo_peer_state::join::{Role, TransportHint};
 use tilo_server_protocol::workspaces::WorkspaceHolder;
 use tilo_server_protocol::workspaces::{
     HOST_ACTIONS_PROVIDER, HOST_FRAMES, HOST_WORKSPACE, HOST_WORKSPACES_RESOURCE, UNHOST_WORKSPACE,
     WorkspaceHosted,
 };
 use tilo_user_identity::DeviceCert;
+use tilo_workspace_join::{Role, TransportHint};
 
 use super::{CollaborationError, HostedWorkspace, Workspaces};
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
@@ -1894,7 +1894,7 @@ impl Workspaces {
     pub(super) fn transport_hint(
         &self,
         workspace: &HostedWorkspace,
-    ) -> Result<tilo_peer_state::join::TransportHint, CollaborationError> {
+    ) -> Result<tilo_workspace_join::TransportHint, CollaborationError> {
         self.transport_hint_as(workspace, self.own_role(workspace))
     }
 
@@ -1947,7 +1947,7 @@ impl Workspaces {
         &self,
         workspace: &HostedWorkspace,
         addr: &EndpointAddr,
-    ) -> Result<tilo_peer_state::join::TransportHint, CollaborationError> {
+    ) -> Result<tilo_workspace_join::TransportHint, CollaborationError> {
         self.signed_hint(workspace.workspace_id(), self.own_role(workspace), addr)
     }
 
@@ -1957,7 +1957,7 @@ impl Workspaces {
         &self,
         workspace: &HostedWorkspace,
         role: CopyRole,
-    ) -> Result<tilo_peer_state::join::TransportHint, CollaborationError> {
+    ) -> Result<tilo_workspace_join::TransportHint, CollaborationError> {
         let addr = self.endpoint_addr();
         self.signed_hint(workspace.workspace_id(), role, &addr)
     }

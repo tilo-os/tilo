@@ -5,8 +5,8 @@
 //! and membership proofs, owner transport hints, and the rows a join bootstrap
 //! and the member list carry. Pure types and
 //! signature checks over [`tilo_user_identity`] certificates: no Automerge, no
-//! admission, no transport. `tilo-peer-state` re-exports this crate as
-//! `tilo_peer_state::join`.
+//! admission, no transport. The shell, the runtime and `tilo-peer-state` all
+//! speak it from here.
 //!
 //! [`delegation`] holds the root-signed agent delegations; it is
 //! re-exported by `tilo-server-protocol`.

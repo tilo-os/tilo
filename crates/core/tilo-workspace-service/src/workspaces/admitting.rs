@@ -24,10 +24,10 @@ use tilo_actions::remote::{
     WORKSPACE_MEMBERS, workspace_governance_child,
 };
 use tilo_actions::{ActionAddress, InvocationId, InvocationUpdate};
-use tilo_peer_state::join::{JoinBootstrap, JoinProof, VerifiedRedemption};
 use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::workspaces::{JoinReply, Role, WorkspaceNotice};
 use tilo_user_identity::DeviceCert;
+use tilo_workspace_join::{JoinBootstrap, JoinProof, VerifiedRedemption};
 
 use super::authority::WorkspaceOp;
 use super::collaboration::{

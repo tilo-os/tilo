@@ -76,8 +76,8 @@ impl WorkspaceContent for Keeps {
 }
 
 /// The tracker's issues record this test's history is written to.
-fn issues_route() -> tilo_peer_state::document_frame::DocumentRoute {
-    tilo_peer_state::document_frame::DocumentRoute {
+fn issues_route() -> collab_types::DocumentRoute {
+    collab_types::DocumentRoute {
         app_id: "so.tilo.tasks".into(),
         ..crate::support::route()
     }
@@ -100,7 +100,7 @@ fn held(peer: &Link) -> Option<String> {
 /// The document the history makes.
 fn write_history(
     laptop: &NativeDevice,
-    note: &tilo_peer_state::document_frame::DocumentRoute,
+    note: &collab_types::DocumentRoute,
     surface: &[u8],
 ) -> automerge::AutoCommit {
     let artifact = document_artifact_id(&note.app_id, &note.cluster_id, &note.document);
@@ -308,7 +308,7 @@ async fn the_server_s_own_device_decides_what_an_older_version_wrote_from_its_se
     let laptop = Box::pin(joined(&started, laptop)).await;
     let notes: Vec<_> = ["note-1", "note-2"]
         .into_iter()
-        .map(|document| tilo_peer_state::document_frame::DocumentRoute {
+        .map(|document| collab_types::DocumentRoute {
             document: document.into(),
             ..issues_route()
         })

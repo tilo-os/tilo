@@ -16,15 +16,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tilo_action_policy::WorkspacePolicy;
 use tilo_desktop_model::WorkspaceId;
 use tilo_lock::MutexRecover as _;
-use tilo_peer_state::join::Role;
 use tilo_peer_state::workspace_view::{CallGateReading, part_of, workspace_of};
 pub use tilo_peer_state::workspace_view::{
     DeviceChoiceReading, Holder, Hosting, LIST, Listed, NotDeletable, PLACE, Part, RENAME, SHOW,
     UNLIST, WorkspaceReading,
 };
-use tilo_peer_state::{Member, MemberList};
 use tilo_server_protocol::device_tickets::{ISSUE, target as device_ticket};
 use tilo_server_protocol::workspaces::{HOST_ACTIONS_PROVIDER, HOST_WORKSPACES_RESOURCE};
+use tilo_workspace_join::{Member, MemberList, Role};
 
 use crate::engine::ServiceAnswer;
 
@@ -243,7 +242,7 @@ impl WorkspaceView {
 
     /// Where the devices keeping `workspace` are reached, as each signed it.
     #[must_use]
-    pub fn keeping(&self, workspace: WorkspaceId) -> Vec<tilo_peer_state::join::TransportHint> {
+    pub fn keeping(&self, workspace: WorkspaceId) -> Vec<tilo_workspace_join::TransportHint> {
         self.part(workspace, Part::Keeping).unwrap_or_default()
     }
 

@@ -1085,10 +1085,10 @@ mod tests {
         reason = "one entry's list asked for every way a device may ask it, each refusal named"
     )]
     async fn the_member_list_goes_only_to_the_device_its_entry_answered() {
-        use tilo_peer_state::join::{
+        use tilo_peer_state::member_list_since;
+        use tilo_workspace_join::{
             JoinTransportRequest, JoinTransportResponse, MembershipChallengeRequest,
         };
-        use tilo_peer_state::member_list_since;
         let dir = tempfile::tempdir().unwrap();
         let (key, owner) = hosting_device();
         let server = test_host(dir.path(), &key, &owner).await;

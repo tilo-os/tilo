@@ -4,91 +4,56 @@
 //! reader of retained or live document frames (a native device, a page, a
 //! host serving a member's view) opens them here.
 
-use std::collections::BTreeMap;
-
-use crate::join::WorkspaceId;
 use collab_types::{
-    DocumentFrame, DocumentMutation, DocumentMutationKind, SignedOp, document_artifact_id,
+    DocumentError, DocumentFrame, DocumentMutation, DocumentRoute, SignedOp, Transfers,
 };
 use key_group::ContentKeys;
 use neighbour_wire::NeighbourMsg;
 
-/// One document route: application, workspace (cluster) and record.
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub struct DocumentRoute {
-    /// Application id.
-    pub app_id: String,
-    /// Workspace uuid, as text.
-    pub cluster_id: String,
-    /// Record wire name; empty when the app announced none.
-    pub document: String,
+/// The record an app document message writes to; `None` for any other message.
+#[must_use]
+pub fn route_of_message(message: &neighbour_wire::NeighbourMsg) -> Option<DocumentRoute> {
+    let neighbour_wire::NeighbourMsg::AppDocument {
+        app_id,
+        cluster_id,
+        document_id,
+        ..
+    } = message
+    else {
+        return None;
+    };
+    Some(DocumentRoute {
+        app_id: app_id.clone(),
+        cluster_id: cluster_id.clone(),
+        document: document_id.clone(),
+    })
 }
 
-impl DocumentRoute {
-    /// The record an app document message writes to; `None` for any other message.
-    #[must_use]
-    pub fn of_message(message: &neighbour_wire::NeighbourMsg) -> Option<Self> {
-        let neighbour_wire::NeighbourMsg::AppDocument {
-            app_id,
-            cluster_id,
-            document_id,
-            ..
-        } = message
-        else {
-            return None;
-        };
-        Some(Self {
-            app_id: app_id.clone(),
-            cluster_id: cluster_id.clone(),
-            document: document_id.clone(),
-        })
-    }
-    /// The workspace that carries this route.
-    pub fn workspace_id(&self) -> Result<WorkspaceId, DocumentError> {
-        WorkspaceId::parse(&self.cluster_id)
-            .ok_or_else(|| DocumentError::Route("workspace is not a uuid".into()))
-    }
-
-    /// The artifact every frame of this route is signed for.
-    #[must_use]
-    pub fn artifact(&self) -> collab_types::ArtifactId {
-        document_artifact_id(&self.app_id, &self.cluster_id, &self.document)
-    }
-
-    /// The independent group for sealing this document.
-    pub fn key_scope(&self) -> Result<neighbour_wire::KeyScope, DocumentError> {
-        self.key_scope_for(None)
-    }
-
-    /// The independent key group for this route and its declared readers.
-    pub fn key_scope_for(
-        &self,
-        readers: Option<&str>,
-    ) -> Result<neighbour_wire::KeyScope, DocumentError> {
-        neighbour_wire::KeyScope::document(
-            self.workspace_id()?,
-            &self.app_id,
-            &self.document,
-            readers,
-        )
-        .ok_or_else(|| DocumentError::Route("readers do not match the document".into()))
-    }
+/// The independent group for sealing this document.
+///
+/// # Errors
+///
+/// The route is no workspace uuid, or its declared readers do not match it.
+pub fn key_scope(route: &DocumentRoute) -> Result<neighbour_wire::KeyScope, DocumentError> {
+    key_scope_for(route, None)
 }
 
-/// Why a document envelope was not produced or accepted.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum DocumentError {
-    /// The route or artifact does not match.
-    #[error("document route: {0}")]
-    Route(String),
-    /// Signing or signature verification failed.
-    #[error("document signature: {0}")]
-    Signature(String),
-    /// The payload is not a document frame, or does not open.
-    #[error("document payload: {0}")]
-    Payload(String),
+/// The independent key group for this route and its declared readers.
+///
+/// # Errors
+///
+/// The route is no workspace uuid, or its declared readers do not match it.
+pub fn key_scope_for(
+    route: &DocumentRoute,
+    readers: Option<&str>,
+) -> Result<neighbour_wire::KeyScope, DocumentError> {
+    neighbour_wire::KeyScope::document(
+        route.workspace_id()?,
+        &route.app_id,
+        &route.document,
+        readers,
+    )
+    .ok_or_else(|| DocumentError::Route("readers do not match the document".into()))
 }
 
 /// A verified inbound document frame.
@@ -117,106 +82,6 @@ impl OpenedDocument {
             DocumentFrame::Whole(mutation) => Some(mutation),
             DocumentFrame::Segment(_) => None,
         }
-    }
-}
-
-struct Transfer {
-    kind: DocumentMutationKind,
-    total_len: u64,
-    segment_len: u32,
-    segments: BTreeMap<u32, Vec<u8>>,
-}
-
-/// Puts segmented document transfers (a snapshot or change set larger than
-/// one frame, see `collab_types::document_transfer`) back together from a
-/// record's opened writes: each segment is a write of its own, signed and
-/// admitted alone, and a reader takes the transfer once it holds all of them.
-/// A transfer is its author's and digest's, so segments of different authors
-/// or transfers never mix.
-///
-/// A writer sends a transfer's segments one after another, before anything
-/// else it writes to the record. One that wrote anything else after some of
-/// them stopped that transfer (it ended, or the record refused a segment), and
-/// its other segments never come: the transfer is let go, and the record reads
-/// without it, as the writer's own later writes do. Kept, every reader waited
-/// for the rest for good and was refused the whole record as incomplete.
-#[derive(Default)]
-pub struct Transfers(BTreeMap<([u8; 32], [u8; 32]), Transfer>);
-
-impl Transfers {
-    /// The mutation `plaintext`, a write of `author`, carries whole or
-    /// completes; `None` while its transfer waits for more segments.
-    ///
-    /// # Errors
-    ///
-    /// The payload does not decode, a segment contradicts its transfer, or
-    /// the complete transfer fails its digest or does not read as its kind.
-    pub fn take(
-        &mut self,
-        author: [u8; 32],
-        plaintext: &[u8],
-    ) -> Result<Option<DocumentMutation>, String> {
-        let frame = DocumentFrame::decode(plaintext).map_err(|error| error.to_string())?;
-        let going_on = match &frame {
-            DocumentFrame::Whole(_) => None,
-            DocumentFrame::Segment(segment) => Some(segment.digest),
-        };
-        self.0
-            .retain(|(writer, digest), _| *writer != author || Some(*digest) == going_on);
-        let segment = match frame {
-            DocumentFrame::Whole(mutation) => return Ok(Some(mutation)),
-            DocumentFrame::Segment(segment) => segment,
-        };
-        let key = (author, segment.digest);
-        let transfer = self.0.entry(key).or_insert_with(|| Transfer {
-            kind: segment.kind,
-            total_len: segment.total_len,
-            segment_len: segment.segment_len,
-            segments: BTreeMap::new(),
-        });
-        if transfer.kind != segment.kind
-            || transfer.total_len != segment.total_len
-            || transfer.segment_len != segment.segment_len
-        {
-            self.0.remove(&key);
-            return Err("document segment contradicts its transfer".into());
-        }
-        let count = segment.count() as usize;
-        transfer
-            .segments
-            .entry(segment.index)
-            .or_insert(segment.data);
-        if transfer.segments.len() < count {
-            return Ok(None);
-        }
-        let Some(transfer) = self.0.remove(&key) else {
-            return Ok(None);
-        };
-        let data: Vec<u8> = transfer.segments.into_values().flatten().collect();
-        if u64::try_from(data.len()).ok() != Some(transfer.total_len)
-            || collab_types::document_transfer::transfer_digest(transfer.kind, &data) != key.1
-        {
-            return Err("reassembled document does not match its transfer digest".into());
-        }
-        // Joined, the segments are the body their writer cut up: collab-types reads it,
-        // as it reads the body of a whole frame.
-        DocumentMutation::of_transfer(transfer.kind, &data)
-            .map(Some)
-            .map_err(|error| error.to_string())
-    }
-
-    /// Whether a transfer of changes still waits for segments: a record read
-    /// without it lacks what it writes. A whole record (a key holder's
-    /// checkpoint) only states again what the record's writes hold.
-    pub fn waits_for_changes(&self) -> bool {
-        self.0
-            .values()
-            .any(|transfer| transfer.kind == DocumentMutationKind::Incremental)
-    }
-
-    /// Whether a transfer still waits for segments.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
     }
 }
 

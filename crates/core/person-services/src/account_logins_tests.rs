@@ -171,7 +171,7 @@ impl Members {
             )
             .await
             .unwrap();
-        let invitation = tilo_peer_state::join::encode_invitation_text(&issued.signed_invitation);
+        let invitation = tilo_workspace_join::encode_invitation_text(&issued.signed_invitation);
         let (joined, member_keys) = test_host_keyed(member_dir.path(), &key, &cert).await;
         let member = &crate::PersonServices::of(joined.workspaces());
         member.set_member_device(Arc::new(MemberDevice {
@@ -251,7 +251,7 @@ impl Members {
                 .unwrap();
             replica.save()
         };
-        let route = tilo_peer_state::document_frame::DocumentRoute {
+        let route = collab_types::DocumentRoute {
             app_id: accounts::person::ACCOUNTS_OWNER.into(),
             cluster_id: self.workspace.clone(),
             document: document.clone(),
@@ -800,8 +800,8 @@ async fn an_account_a_providers_page_signed_in_is_released_its_access_token_alon
 }
 
 /// The vault's route, as each device seals and opens it.
-fn vault_route(workspace: &str) -> tilo_peer_state::document_frame::DocumentRoute {
-    tilo_peer_state::document_frame::DocumentRoute {
+fn vault_route(workspace: &str) -> collab_types::DocumentRoute {
+    collab_types::DocumentRoute {
         app_id: tilo_app_id::apps::PASSWORDS.into(),
         cluster_id: workspace.to_owned(),
         document: tilo_actions::remote::VAULT_RECORD.into(),

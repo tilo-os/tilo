@@ -16,17 +16,17 @@
 )]
 
 use crate::common::localhost_endpoint;
-use tilo_peer_state::join::WorkspaceId;
+use tilo_workspace_join::WorkspaceId;
 
 use std::time::Duration;
 
 use ed25519_dalek::SigningKey;
 use tilo_identity::identity_store::DeviceIdentity;
-use tilo_peer_state::join::{self, Role};
 use tilo_peer_state::join_transport::WorkspaceJoinClient;
 use tilo_runtime::device::keep::server::KeptServer;
 use tilo_server_protocol::config::ServerConfig;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList, sign_device_cert};
+use tilo_workspace_join::{self, Role};
 use tilo_workspace_service::workspaces::IssueInvitationRequest;
 
 const SECOND: u64 = 1_000_000_000;

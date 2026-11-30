@@ -130,7 +130,7 @@ pub async fn guest(host: &host::Host, owner: &host::Member, role: &str, name: &s
             .unwrap_or_else(|| panic!("the invitation is in the answer: {answered}")),
     )
     .unwrap();
-    let verified = tilo_peer_state::join::decode_and_verify_invitation(
+    let verified = tilo_workspace_join::decode_and_verify_invitation(
         &signed,
         None,
         &RevocationList::new(),

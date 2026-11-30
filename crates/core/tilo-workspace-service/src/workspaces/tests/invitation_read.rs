@@ -3,9 +3,9 @@
 
 use std::time::{Duration, Instant};
 
-use tilo_peer_state::join::Role;
 use tilo_server_protocol::workspaces::{JoinReply, WorkspacesReply, WorkspacesRequest};
 use tilo_user_identity::DeviceCert;
+use tilo_workspace_join::Role;
 
 use crate::workspaces::tests::{hosting_device, test_host};
 use crate::workspaces::{WaitListSecrets, Workspaces};

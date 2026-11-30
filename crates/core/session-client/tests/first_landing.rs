@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use collab_types::DocumentMutation;
 
-use tilo_peer_state::document_frame::DocumentRoute;
+use collab_types::DocumentRoute;
 use tilo_server_client::ServerAddress;
 use tilo_server_protocol::WorkspaceId;
 use tilo_session_client::{Cmd, Event, Events, Link, Outbox as _};

@@ -355,7 +355,7 @@ fn an_editor_founds_a_public_workspace_tree_and_a_viewer_does_not() {
             .found_entry(&lounge, host.daemon().workspaces().device_cert(), |entry| {
                 entry.listing = Some(tilo_action_policy::ListingPolicy {
                     description: "Everyone".into(),
-                    default_role: tilo_peer_state::join::Role::Editor,
+                    default_role: tilo_workspace_join::Role::Editor,
                 });
             })
             .await
@@ -419,7 +419,7 @@ fn a_tree_a_computers_mount_founds_is_one_a_page_opens() {
                 |entry| {
                     entry.listing = Some(tilo_action_policy::ListingPolicy {
                         description: "Everyone".into(),
-                        default_role: tilo_peer_state::join::Role::Editor,
+                        default_role: tilo_workspace_join::Role::Editor,
                     });
                 },
             )

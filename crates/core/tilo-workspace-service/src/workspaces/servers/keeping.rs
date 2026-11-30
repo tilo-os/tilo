@@ -33,10 +33,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tilo_peer_state::join::TransportHint;
 use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::workspaces::IDENTITY_LIST;
 use tilo_user_identity::WorkspaceList;
+use tilo_workspace_join::TransportHint;
 
 use super::{SERVERS, person_workspace_id, read};
 use crate::workspaces::person_list::{KeptAt, listing, showing, unlisting};

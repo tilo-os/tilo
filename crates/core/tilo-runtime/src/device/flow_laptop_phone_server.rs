@@ -197,7 +197,7 @@ async fn admit_by_invitation(
     seed: u8,
 ) {
     use tilo_delivery_protocol::workspace_join::WorkspaceJoinService as _;
-    use tilo_peer_state::join::{
+    use tilo_workspace_join::{
         JoinChallengeRequest, JoinCompleteRequest, JoinTransportRequest, JoinTransportResponse,
         sign_join_proof,
     };
@@ -232,7 +232,7 @@ async fn admit_by_invitation(
         panic!("the invitation is challenged");
     };
     // The machine signs its own admission on the governance the challenge carried.
-    let redemption = tilo_peer_state::join::verify_connection_redemption(
+    let redemption = tilo_workspace_join::verify_connection_redemption(
         &answer.challenge.signed_invitation,
         cert,
         answer.challenge.request_id,
@@ -1354,7 +1354,7 @@ async fn a_removed_owners_server_writes_nothing_into_the_workspace() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_removed_server_is_told_it_was_removed_and_servers_add_brings_it_back() {
     use tilo_delivery_protocol::workspace_join::WorkspaceJoinService as _;
-    use tilo_peer_state::join::{
+    use tilo_workspace_join::{
         JoinTransportRequest, JoinTransportResponse, MembershipChallengeRequest, WorkspaceId,
     };
 
@@ -1535,7 +1535,7 @@ async fn a_removed_server_is_told_it_was_removed_and_servers_add_brings_it_back(
 async fn a_removed_invited_server_writes_nothing_and_re_enters_by_a_deliberate_admission() {
     use tilo_delivery_protocol::workspace_join::WorkspaceJoinService as _;
     use tilo_peer_state::TransportOrigin;
-    use tilo_peer_state::join::{
+    use tilo_workspace_join::{
         JoinTransportRequest, JoinTransportResponse, MembershipChallengeRequest, WorkspaceId,
     };
 
@@ -1707,7 +1707,7 @@ async fn a_removed_invited_server_writes_nothing_and_re_enters_by_a_deliberate_a
         .join_service()
         .handle(
             device,
-            JoinTransportRequest::Challenge(tilo_peer_state::join::JoinChallengeRequest {
+            JoinTransportRequest::Challenge(tilo_workspace_join::JoinChallengeRequest {
                 signed_invitation: issued.signed_invitation,
                 device_cert: laptop_cert.clone(),
                 request_id: [123; 32],

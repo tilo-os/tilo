@@ -50,7 +50,7 @@ async fn shared(
         )
         .await
         .expect("the serving device issues an invitation");
-    let invitation = tilo_peer_state::join::encode_invitation_text(&issued.signed_invitation);
+    let invitation = tilo_workspace_join::encode_invitation_text(&issued.signed_invitation);
     (serving, device, created, invitation)
 }
 
@@ -110,7 +110,7 @@ async fn a_run_admitted_to_a_member_copy_ends_when_the_copy_is_enrolled_again() 
             )
             .await
             .expect("the serving device issues another invitation");
-        tilo_peer_state::join::encode_invitation_text(&issued.signed_invitation)
+        tilo_workspace_join::encode_invitation_text(&issued.signed_invitation)
     };
     member
         .workspaces()

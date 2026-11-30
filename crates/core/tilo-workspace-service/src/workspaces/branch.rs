@@ -205,8 +205,8 @@ pub(in crate::workspaces) mod copy {
     }
 
     /// The route `workspace`'s Files tree travels on.
-    fn files_route(workspace: &str) -> tilo_peer_state::document_frame::DocumentRoute {
-        tilo_peer_state::document_frame::DocumentRoute {
+    fn files_route(workspace: &str) -> collab_types::DocumentRoute {
+        collab_types::DocumentRoute {
             app_id: tilo_app_id::apps::FILE_EXPLORER.to_owned(),
             cluster_id: workspace.to_owned(),
             document: collab_types::person_document_id(collab_types::FILES_TREE_KIND),

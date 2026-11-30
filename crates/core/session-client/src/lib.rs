@@ -61,6 +61,10 @@ tilo_automerge_isolate::test_worker!();
 
 pub use arrivals::Arrivals;
 pub use client::{Client, Presence};
+/// The route a record is opened and written by: what [`Cmd`]s and [`Event`]s name.
+pub use collab_types::DocumentRoute;
+/// The route a record is opened and written by: what [`Cmd`]s and [`Event`]s name.
+pub use collab_types::DocumentRoute;
 pub use health::{EntryHealth, PeerSnapshot, SessionHealth};
 pub use link::{
     Entry, Events, Failure, FailureKind, Held, Link, LocalState, PAGE_FAILURE_CODES, PeerStatus,
@@ -80,8 +84,6 @@ pub use session::{PeerConfig, start_session};
 pub use states::{SyncState, WorkspaceState};
 pub use tilo_live::presence::Call as InCall;
 pub use tilo_live::presence::{LiveCall, LiveCaller};
-/// The route a record is opened and written by: what [`Cmd`]s and [`Event`]s name.
-pub use tilo_peer_state::document_frame::DocumentRoute;
 /// The device daemon's documents, and what it answers a write with.
 pub use tilo_peer_state::{owner::WriteRefusal, workspace_documents};
 pub use tilo_server_protocol::DocumentAnswer;

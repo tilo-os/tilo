@@ -2906,7 +2906,7 @@ async fn each_of_the_persons_devices_lets_a_held_request_leave_and_another_membe
         workspaces,
         &fixture.host_device,
         WS_NAME,
-        tilo_peer_state::join::Role::Editor,
+        tilo_workspace_join::Role::Editor,
         &beas,
     )
     .await;
@@ -3552,7 +3552,7 @@ async fn an_environment_redeeming_an_invitation_is_refused() {
         .decode()
         .expect("the invitation decodes")
         .signed_invitation;
-    let verified = tilo_peer_state::join::decode_and_verify_invitation(
+    let verified = tilo_workspace_join::decode_and_verify_invitation(
         &signed,
         Some(fixture.user.user_pk),
         &RevocationList::new(),
@@ -3897,7 +3897,7 @@ async fn a_turns_fill_reaches_the_window_as_fill_page_secret_and_lends_its_login
         workspaces,
         &fixture.host_device,
         WS_NAME,
-        tilo_peer_state::join::Role::Editor,
+        tilo_workspace_join::Role::Editor,
         &beas_agent,
     )
     .await;

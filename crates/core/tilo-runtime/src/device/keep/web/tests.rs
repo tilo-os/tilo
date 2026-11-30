@@ -7,9 +7,9 @@ use super::*;
 use crate::device::keep::server::KeptServer;
 use ed25519_dalek::SigningKey;
 use std::sync::Arc;
-use tilo_peer_state::join::Role;
 use tilo_server_protocol::config::ServerConfig;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList};
+use tilo_workspace_join::Role;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 fn device(
@@ -591,7 +591,7 @@ async fn an_invitation_its_workspace_keeps_is_opened_by_its_links_secret() {
         )
         .await
         .unwrap();
-    let secret = tilo_peer_state::join::native::bearer_text(&invitation.signed_invitation);
+    let secret = tilo_workspace_join::native::bearer_text(&invitation.signed_invitation);
     let (addr, serving) = serve_web(Arc::new(web_of(&server, &host))).await;
 
     let ask = |workspace: &str, secret: &str| {
@@ -611,7 +611,7 @@ async fn an_invitation_its_workspace_keeps_is_opened_by_its_links_secret() {
     assert_eq!(status, 200, "{head}");
     let opened: OpenedInvitation = serde_json::from_slice(&body).unwrap();
     assert_eq!(
-        tilo_peer_state::join::invitation_bytes(&opened.invitation).unwrap(),
+        tilo_workspace_join::invitation_bytes(&opened.invitation).unwrap(),
         invitation.signed_invitation,
         "the host answers the invitation the workspace issued, byte for byte"
     );
@@ -820,7 +820,7 @@ async fn the_fetch_proxy_answers_admitted_people_and_refuses_everyone_else() {
         )
         .await
         .unwrap();
-    let verified = tilo_peer_state::join::decode_and_verify_invitation(
+    let verified = tilo_workspace_join::decode_and_verify_invitation(
         &invitation.signed_invitation,
         None,
         &RevocationList::new(),

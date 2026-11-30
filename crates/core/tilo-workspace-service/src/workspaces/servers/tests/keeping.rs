@@ -157,7 +157,7 @@ async fn a_server_keeps_each_listed_workspace_until_its_entry_says_not() {
 struct DeskAndLaptop {
     desk: TestHost,
     made: String,
-    hint: tilo_peer_state::join::TransportHint,
+    hint: tilo_workspace_join::TransportHint,
     laptop: TestHost,
     keys: Arc<TestGroupKeys>,
     _state: [tempfile::TempDir; 2],
@@ -421,7 +421,7 @@ async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_
     let invited = invitation_by(&them, &theirs, &their_cert, &joined, 73, &person).await;
     let (revoked, now) = (RevocationList::new(), tilo_clock::unix_now_ns());
     let join =
-        tilo_peer_state::join::decode_and_verify_invitation_text(&invited, None, &revoked, now);
+        tilo_workspace_join::decode_and_verify_invitation_text(&invited, None, &revoked, now);
     let (request_id, invite_id) = ([74; 32], join.unwrap().invite_id());
     let cancel = crate::workspaces::CancelInvitationRequest {
         request_id,

@@ -228,7 +228,7 @@ impl CallSession {
         let Some((channel, generation)) = self.session.call_keys_wanted() else {
             return;
         };
-        let route = tilo_peer_state::document_frame::DocumentRoute {
+        let route = collab_types::DocumentRoute {
             app_id: collab_types::scope::MEDIA_APP.to_owned(),
             cluster_id: self.workspace.to_string(),
             document: collab_types::calls::media_document(&channel, generation),

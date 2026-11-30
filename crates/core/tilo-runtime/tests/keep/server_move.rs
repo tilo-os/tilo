@@ -31,7 +31,7 @@ use tilo_workspace_service::own_device::{Device, Opened, open_in};
 use tilo_workspace_service::workspaces::OwnWorkspaceOffer;
 use tilo_workspace_service::workspaces::Workspaces;
 
-use tilo_peer_state::join::Role;
+use tilo_workspace_join::Role;
 
 use crate::keep::common::{
     Linked, TestDevice, TestUser, copy_says, device_endpoint, invitation, redeem, servers_action,

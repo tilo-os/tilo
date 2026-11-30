@@ -21,10 +21,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use tilo_peer_state::StatePeer;
 use tilo_peer_state::direct::{DIRECT_ALPN, DirectSync, Kept};
-use tilo_peer_state::join::WorkspaceId;
 use tilo_peer_state::reach::{Reach, RecordReach};
 use tilo_peer_state::store::{Appetite, Store};
 use tilo_user_identity::{DeviceCapabilities, RevocationList};
+use tilo_workspace_join::WorkspaceId;
 use web_time::SystemTime;
 
 use tilo_peer_state::fixture::certify;

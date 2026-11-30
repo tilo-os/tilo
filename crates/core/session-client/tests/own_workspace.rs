@@ -255,7 +255,7 @@ async fn a_device_in_the_lounge_enters_its_persons_own_workspace_with_its_own_ke
         .expect("Bob is in his own workspace");
     assert_eq!(
         bobs.role,
-        Some(tilo_peer_state::join::Role::Owner),
+        Some(tilo_workspace_join::Role::Owner),
         "{members:?}"
     );
 
@@ -303,7 +303,7 @@ async fn a_device_in_the_lounge_enters_its_persons_own_workspace_with_its_own_ke
         )
         .await
         .expect("the site invites the person into its workspace");
-    let link = tilo_peer_state::join::encode_invitation_text(&invitation.signed_invitation);
+    let link = tilo_workspace_join::encode_invitation_text(&invitation.signed_invitation);
     assert_eq!(
         bob_workspaces
             .join_member_as(&link, Some("Bob"))
@@ -841,7 +841,7 @@ async fn an_agent_held_to_one_workspace_makes_another_only_at_its_persons_root()
         .expect("Bob is in the workspace made for him");
     assert_eq!(
         bobs.role,
-        Some(tilo_peer_state::join::Role::Owner),
+        Some(tilo_workspace_join::Role::Owner),
         "{:?}",
         summary.members
     );

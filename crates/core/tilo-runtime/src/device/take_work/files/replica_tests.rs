@@ -15,9 +15,9 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tilo_peer_state::join::Role;
 use tilo_test_env::SpawnUnderEnvLock as _;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList, sign_device_cert};
+use tilo_workspace_join::Role;
 use tilo_workspace_service::workspaces::IssueInvitationRequest;
 
 const TEST: &str = "device::take_work::files::replica::tests::\
@@ -144,7 +144,7 @@ async fn invitation(
         )
         .await
         .unwrap();
-    tilo_peer_state::join::encode_invitation_text(&issued.signed_invitation)
+    tilo_workspace_join::encode_invitation_text(&issued.signed_invitation)
 }
 
 /// Wait until `path` holds exactly `bytes`, failing with what it holds.

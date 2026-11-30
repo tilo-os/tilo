@@ -447,7 +447,7 @@ impl Peer {
         };
         // The keys the files' content is sealed with are the tree's group's, as this device's
         // key service holds them, with the workspace's history beside them.
-        let route = tilo_peer_state::document_frame::DocumentRoute {
+        let route = collab_types::DocumentRoute {
             cluster_id: workspace.to_string(),
             app_id: fs_protocol::tree::FILES_APP.to_owned(),
             document: fs_protocol::tree::document_id(),

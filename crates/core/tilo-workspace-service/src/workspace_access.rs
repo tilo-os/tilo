@@ -302,7 +302,7 @@ pub(crate) struct WorkspaceFacts<'a> {
     access: Option<std::borrow::Cow<'a, tilo_peer_state::MemberListAccess>>,
     /// The devices the workspace's governance names among its hosts: they keep
     /// it and may carry another device's frames to it.
-    keeping: std::borrow::Cow<'a, [tilo_peer_state::join::TransportHint]>,
+    keeping: std::borrow::Cow<'a, [tilo_workspace_join::TransportHint]>,
 }
 
 impl<'a> WorkspaceFacts<'a> {

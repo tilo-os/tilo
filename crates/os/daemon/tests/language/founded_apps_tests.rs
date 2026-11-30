@@ -61,7 +61,7 @@ fn rooted_address(
 ) -> Option<ActionAddress> {
     let (action, _) = first_action(app);
     let root = format!("tl:{app}:root-");
-    let route = tilo_peer_state::document_frame::DocumentRoute {
+    let route = collab_types::DocumentRoute {
         app_id: app.to_owned(),
         cluster_id: workspace.to_owned(),
         document: String::new(),
@@ -136,7 +136,7 @@ fn a_founded_workspace_takes_the_first_write_of_each_installed_default_app() {
             refused.push(format!("the Files tree: {error}"));
         }
         for app in ROOTED {
-            let route = tilo_peer_state::document_frame::DocumentRoute {
+            let route = collab_types::DocumentRoute {
                 app_id: (*app).to_owned(),
                 cluster_id: workspace.clone(),
                 document: String::new(),

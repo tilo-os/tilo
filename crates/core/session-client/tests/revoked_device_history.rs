@@ -23,9 +23,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use collab_types::DocumentMutation;
+use collab_types::DocumentRoute;
 use ed25519_dalek::SigningKey;
 use tilo_peer_state::StatePeer;
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_session_client::{Cmd, Link, Outbox as _, PeerFiles};
 use tilo_user_identity::{DeviceCapabilities, RevocationEntry, RevocationReason, UserIdentity};
 

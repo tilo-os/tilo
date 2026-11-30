@@ -95,6 +95,7 @@ wire-frame = { package = "tilo-wire-frame", path = "../../platform/wire-frame" }
 blake3.workspace = true
 # The bytes and content addresses a joined workspace's files hydrate with.
 collab-types = { package = "tilo-collab-types", path = "../collab-types" }
+tilo-workspace-join = { path = "../workspace-join" }
 fs-protocol = { package = "tilo-fs-protocol", path = "../fs-protocol" }
 ed25519-dalek.workspace = true
 # The random key sealing the channel state.
@@ -166,7 +167,6 @@ tilo-os-search = { path = "../../integrations/os-search" }
 tilo-host-search = { path = "../../integrations/tilo-host-search" }
 tilo-peer-state = { path = "../tilo-peer-state" }
 # The caller a certificate's key acts as, as every host that admits a key builds it.
-tilo-workspace-join = { version = "0.1.0", path = "../workspace-join" }
 # The record commands Terminal's environments are read and written with.
 tilo-resource-store = { path = "../resource-store" }
 # The neighbour wire messages joined workspaces exchange.

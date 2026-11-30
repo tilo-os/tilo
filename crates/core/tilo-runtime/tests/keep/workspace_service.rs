@@ -21,13 +21,13 @@ use tilo_actions::{ActionAddress, InvocationId};
 use tilo_delivery_protocol::workspace_join::ServedWorkspace;
 use tilo_peer_state::actions::{ActionService, NoActions, RemoteDevice};
 use tilo_peer_state::direct::DirectSync;
-use tilo_peer_state::join::{Role, decode_and_verify_invitation};
 use tilo_peer_state::join_transport::WorkspaceJoinClient;
 use tilo_server_client::LinkError;
 use tilo_server_client::ServerAddress;
 use tilo_server_client::link::{Dialer, Link, Purpose};
 use tilo_server_protocol::WorkSetting;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList};
+use tilo_workspace_join::{Role, decode_and_verify_invitation};
 use tilo_workspace_service::own_device::{Device, Opened, open_in};
 use tilo_workspace_service::service::ServiceConfig;
 use tilo_workspace_service::workspaces::{

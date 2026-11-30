@@ -27,7 +27,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use tilo_identity::identity_store::DeviceIdentity;
 use tilo_peer_state::direct::DirectSync;
-use tilo_peer_state::join::{self, Role, TransportHint};
 use tilo_peer_state::join_transport::WorkspaceJoinClient;
 use tilo_peer_state::owner::enroll::prepare_and_complete;
 use tilo_peer_state::owner::session::{
@@ -36,6 +35,7 @@ use tilo_peer_state::owner::session::{
 use tilo_peer_state::owner::{DeviceWorkspaces, open_file};
 use tilo_peer_state::{CLOCK_SKEW_NS, CopyRole, unranked};
 use tilo_user_identity::{DeviceCapabilities, DeviceCert};
+use tilo_workspace_join::{self, Role, TransportHint};
 use tilo_workspace_service::Reaching;
 use tilo_workspace_service::own_device::{self, KeyService, Opened};
 use tilo_workspace_service::service::{ServiceConfig, WorkspaceService};

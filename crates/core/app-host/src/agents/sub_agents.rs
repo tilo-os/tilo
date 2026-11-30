@@ -16,10 +16,10 @@
 //! What a sub-agent may read and change is not decided here: it is one more actor in its
 //! starter's chain ([`tilo_actions::remote::Caller::working_under`]), decided as every action is.
 
+use collab_types::DocumentRoute;
 use serde_json::Map;
 use tilo_actions::remote::Caller;
 use tilo_automation::dispatch::DocumentEvent;
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_workspace_agent::{Agent, Stands, WorkspaceAgents, sub};
 
 use super::{CHAT, Outcome, ServerAgents, Turn, WorkspaceActionProvider, invoke_named, triggered};

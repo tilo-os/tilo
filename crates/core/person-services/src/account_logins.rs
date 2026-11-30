@@ -73,8 +73,8 @@ pub struct AccountLogin {
 }
 
 /// The route the workspace's accounts record travels on in `workspace`.
-fn accounts_route(workspace: &str) -> tilo_peer_state::document_frame::DocumentRoute {
-    tilo_peer_state::document_frame::DocumentRoute {
+fn accounts_route(workspace: &str) -> collab_types::DocumentRoute {
+    collab_types::DocumentRoute {
         app_id: accounts::person::ACCOUNTS_OWNER.to_owned(),
         cluster_id: workspace.to_owned(),
         document: accounts_document(),

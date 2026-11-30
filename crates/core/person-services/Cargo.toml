@@ -57,6 +57,7 @@ tokio = { workspace = true, features = ["full"] }
 tracing.workspace = true
 tilo-history = { path = "../../sdk/tilo-history" }
 collab-types = { package = "tilo-collab-types", path = "../collab-types" }
+tilo-workspace-join = { path = "../workspace-join" }
 tilo-model-gateway = { path = "../../integrations/model-gateway", default-features = false, features = ["host-backend"], optional = true }
 collaboration = { package = "tilo-collaboration", version = "0.1.0", path = "../collaboration", optional = true }
 tilo-app-id = { version = "0.1.0", path = "../tilo-app-id" }

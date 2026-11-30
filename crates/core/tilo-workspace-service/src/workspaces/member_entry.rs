@@ -6,10 +6,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tilo_peer_state::join::TransportHint;
 use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::entering::{Entered, Entering, Through};
 use tilo_server_protocol::web::PageHost;
+use tilo_workspace_join::TransportHint;
 
 use super::holds_copies;
 use crate::workspaces::Workspaces;

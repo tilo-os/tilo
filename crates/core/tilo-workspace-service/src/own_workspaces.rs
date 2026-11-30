@@ -145,7 +145,7 @@ impl WorkspaceService {
                 .await
                 .map_err(|error| error.to_string())?,
         )?;
-        Ok(tilo_peer_state::join::encode_invitation_text(
+        Ok(tilo_workspace_join::encode_invitation_text(
             &entered.invitation.decode()?.signed_invitation,
         ))
     }

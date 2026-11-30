@@ -17,10 +17,10 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use collab_types::DocumentRoute;
 use collab_types::Stamp;
 use collab_types::store::wire::Command;
 use collab_types::store::{Cell, Resource};
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_session_client::{Cmd, Outbox as _};
 use tilo_user_identity::{DeviceCapabilities, UserIdentity};
 

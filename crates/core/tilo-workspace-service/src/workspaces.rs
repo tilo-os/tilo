@@ -24,7 +24,7 @@ pub use actions::agents::FollowedAgents;
 pub use actions::{CANCEL_INVITATION, IF_ABSENT, INVITATIONS, signed_changes};
 /// The route a workspace's record is addressed at, as this service's record reads take it: a
 /// program answers with its app's route without naming the store's own crates.
-pub use tilo_peer_state::document_frame::DocumentRoute;
+pub use collab_types::DocumentRoute;
 mod admissions;
 mod admitting;
 #[cfg(feature = "apps")]
@@ -3956,7 +3956,7 @@ impl Workspaces {
                 // who left the workspace themselves is not kept out of it.
                 author_person = replica.governance().member_list(now).ok().and_then(|list| {
                     list.member_of(&author)
-                        .and_then(tilo_peer_state::Member::root)
+                        .and_then(tilo_workspace_join::Member::root)
                 });
                 Ok((true, true))
             },

@@ -46,7 +46,7 @@ fn vm_login(
 }
 
 /// A hint naming a device that serves `workspace`: what a member copy would be held by.
-fn hint_for(workspace: &str) -> tilo_peer_state::join::TransportHint {
+fn hint_for(workspace: &str) -> tilo_workspace_join::TransportHint {
     let (key, cert) = enrol(
         &SigningKey::from_bytes(&[3; 32]),
         "host",
@@ -59,7 +59,7 @@ fn hint_for(workspace: &str) -> tilo_peer_state::join::TransportHint {
         label: String::new(),
         cloud: false,
         origin: None,
-        workspace_id: tilo_peer_state::join::WorkspaceId::parse(workspace).unwrap(),
+        workspace_id: tilo_workspace_join::WorkspaceId::parse(workspace).unwrap(),
         endpoint_addr: iroh::EndpointAddr::new(
             iroh::EndpointId::from_bytes(&cert.device_public_key).unwrap(),
         ),

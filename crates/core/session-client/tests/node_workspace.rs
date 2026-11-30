@@ -32,13 +32,13 @@ use tilo_session_client::{Cmd, Link, Outbox};
 use tilo_test_env::SpawnUnderEnvLockAsync as _;
 
 use collab_types::DocumentMutation;
+use collab_types::DocumentRoute;
 use ed25519_dalek::SigningKey;
 use getrandom::{SysRng, rand_core::UnwrapErr};
 use neighbour_wire::NeighbourMsg;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use tilo_device_identity::{IdentityPaths, persist};
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_runtime::device::keep::server::{KeptServer, ServerIdentity};
 use tilo_runtime::device::keep::web::install::{InstallListener, SessionDevice};
 use tilo_runtime::device::keep::web::{TlsSource, WebConfig};

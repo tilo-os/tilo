@@ -31,7 +31,7 @@ pub mod membership;
 #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-support")))]
 pub mod sealed_records;
 /// The workspace invitation and join contract (`tilo-workspace-join`).
-pub use tilo_workspace_join as join;
+pub(crate) use tilo_workspace_join as join;
 /// What a device the workspace took out of its roster hears when it presents
 /// the certificate the workspace still holds: it is kept out because it is off
 /// the roster, and only a deliberate admission writes its row back.
@@ -90,19 +90,19 @@ pub use state::WorkspaceApps;
 pub use state::mail_send_lease;
 pub use state::{
     ActionStamp, CLOCK_SKEW_NS, COPY_POLICY_KEY, CopyPolicy, CopyRole, CopyStatus, DONE_KEY,
-    DelegateInactive, DelegateRow, DelegatedAgent, DocumentRow, Done, HELD_COPIES_KEY, HeldCopy,
-    HeldDocument, HolderCopy, InstalledApp, KeptDocument, LEASES_KEY, Lease, LeaseClaim,
-    MAX_HELD_BYTES, MAX_HELD_FOR_GOVERNANCE_PER_WRITER, MAX_HELD_INPUTS, Member, MemberId,
-    MemberList, MemberListAccess, MembershipError, MergedDocument, Missing, NotAdmitted,
-    OpenSealedError, OpenedDocument, OpenedHistory, OpenedWrite, PeerDocumentCapture,
-    PeerDocumentReadError, PeerGovernance, PeerGovernanceMut, PeerOutbox, PeerOutboxMut,
-    PeerPublication, PeerPublicationMut, PeerWorkspace, PeerWorkspaceMut, PlacedDevice,
-    ReceiveOutcome, Reseal, RowError, SCHEDULES_KEY, SealCheckpoint, SeedDocument, SeedState,
-    Shortfall, StatePeer, TransportOrigin, UnmergedReason, UnmergedWrite,
-    WORKSPACE_KEEPING_DEVICES_KEY, committed_document_revision, decide_with_surfaces,
-    default_surfaces, entry_digest, holder_role, keeping_devices_of, peer_handle, seed_workspace,
-    seed_workspace_at, trigger_mark, unranked, workspace_device_actor_at, workspace_grants_of,
-    workspace_host_actor, workspace_host_actor_at, workspace_seed,
+    DelegateInactive, DelegateRow, DelegatedAgent, Done, HELD_COPIES_KEY, HeldCopy, HeldDocument,
+    HolderCopy, InstalledApp, KeptDocument, LEASES_KEY, Lease, LeaseClaim, MAX_HELD_BYTES,
+    MAX_HELD_FOR_GOVERNANCE_PER_WRITER, MAX_HELD_INPUTS, MemberListAccess, MembershipError,
+    MergedDocument, Missing, NotAdmitted, OpenSealedError, OpenedDocument, OpenedHistory,
+    OpenedWrite, PeerDocumentCapture, PeerDocumentReadError, PeerGovernance, PeerGovernanceMut,
+    PeerOutbox, PeerOutboxMut, PeerPublication, PeerPublicationMut, PeerWorkspace,
+    PeerWorkspaceMut, PlacedDevice, ReceiveOutcome, Reseal, RowError, SCHEDULES_KEY,
+    SealCheckpoint, SeedDocument, SeedState, Shortfall, StatePeer, TransportOrigin, UnmergedReason,
+    UnmergedWrite, WORKSPACE_KEEPING_DEVICES_KEY, committed_document_revision,
+    decide_with_surfaces, default_surfaces, entry_digest, holder_role, keeping_devices_of,
+    peer_handle, seed_workspace, seed_workspace_at, trigger_mark, unranked,
+    workspace_device_actor_at, workspace_grants_of, workspace_host_actor, workspace_host_actor_at,
+    workspace_seed,
 };
 pub use state::{CHANNELS as REGISTRY_CHANNELS, PackageRegistry, RevokedPublisher, TrustAttestor};
 pub use state::{CHECKPOINT_CHECKS_KEY, CheckpointCheck};

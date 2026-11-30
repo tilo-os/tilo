@@ -20,11 +20,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use collab_types::DocumentRoute;
 use tilo_live::live_session::Join;
 use tilo_live::live_session::LiveSession;
 use tilo_live::roster::Roster;
 use tilo_live::scope::Scope;
-use tilo_peer_state::document_frame::DocumentRoute;
 
 use tilo_server_client::Carrier;
 use tilo_server_client::link::{Dialer, Purpose};

@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use collab_types::signer::DeviceSigner;
 use tilo_desktop_model::WorkspaceId;
 use tilo_peer_state::StatePeer;
-use tilo_peer_state::join::Role;
 use tilo_peer_state::workspace_view::{Holder, Hosting, NotDeletable, WorkspaceReading};
+use tilo_workspace_join::Role;
 
 /// Who a reading is for: the device's person, the device, and what signs as it.
 pub struct Reader<'a> {
@@ -202,7 +202,7 @@ pub fn host_elsewhere(peer: &StatePeer, own: &[u8; 32]) -> Option<HostElsewhere>
 #[derive(Clone, Debug)]
 pub struct HostElsewhere {
     /// The address the host signed into the workspace's membership.
-    pub hint: tilo_peer_state::join::TransportHint,
+    pub hint: tilo_workspace_join::TransportHint,
     /// The host's device key.
     pub device: [u8; 32],
     /// Where the host is reached.
@@ -213,7 +213,7 @@ impl HostElsewhere {
     /// The host `hint` names, when it is signed by the device it names, runs the workspace's
     /// work, and is another device than `own`.
     #[must_use]
-    pub fn of(hint: tilo_peer_state::join::TransportHint, own: &[u8; 32]) -> Option<Self> {
+    pub fn of(hint: tilo_workspace_join::TransportHint, own: &[u8; 32]) -> Option<Self> {
         let (payload, _) =
             tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::authenticate_transport_hint(
                 &hint,

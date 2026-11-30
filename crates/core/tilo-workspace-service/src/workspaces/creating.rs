@@ -120,13 +120,7 @@ impl super::Workspaces {
         name: &str,
         workspace: Option<&str>,
         at: Option<([u8; 32], iroh_base::EndpointAddr)>,
-    ) -> Result<
-        (
-            WorkspaceSummary,
-            Option<tilo_peer_state::join::TransportHint>,
-        ),
-        String,
-    > {
+    ) -> Result<(WorkspaceSummary, Option<tilo_workspace_join::TransportHint>), String> {
         let person = self.device_cert().user_public_key;
         let Some((device, addr)) = at else {
             let summary = self.create_for(name, workspace, person).await?;
@@ -149,13 +143,7 @@ impl super::Workspaces {
         name: &str,
         workspace: Option<&str>,
         at: Option<([u8; 32], iroh_base::EndpointAddr)>,
-    ) -> Result<
-        (
-            WorkspaceSummary,
-            Option<tilo_peer_state::join::TransportHint>,
-        ),
-        String,
-    > {
+    ) -> Result<(WorkspaceSummary, Option<tilo_workspace_join::TransportHint>), String> {
         let person = self.device_cert().user_public_key;
         let Some((device, addr)) = at else {
             let summary = self.create_for(name, workspace, person).await?;
@@ -184,7 +172,7 @@ impl super::Workspaces {
         summary: &WorkspaceSummary,
         device: [u8; 32],
         addr: iroh_base::EndpointAddr,
-    ) -> Result<tilo_peer_state::join::TransportHint, String> {
+    ) -> Result<tilo_workspace_join::TransportHint, String> {
         self.attach_server(
             &summary.workspace,
             device,
@@ -202,7 +190,7 @@ impl super::Workspaces {
         summary: &WorkspaceSummary,
         person: [u8; 32],
         device: [u8; 32],
-        hint: &tilo_peer_state::join::TransportHint,
+        hint: &tilo_workspace_join::TransportHint,
     ) -> bool {
         let Ok(host_hint) = postcard::to_allocvec(hint) else {
             return false;

@@ -1095,7 +1095,7 @@ impl Workspaces {
             collab_types::ROLE_READERS,
             tilo_action_policy::Role::Owner.key()
         );
-        let route = tilo_peer_state::document_frame::DocumentRoute {
+        let route = collab_types::DocumentRoute {
             app_id: PLANS.0.to_owned(),
             cluster_id: workspace.to_owned(),
             document: format!("{}/{}#0", collab_types::reader_set_name(&readers), PLANS.1),
@@ -1253,7 +1253,7 @@ impl Workspaces {
                 member_log,
             ));
         }
-        let files_route = tilo_peer_state::document_frame::DocumentRoute {
+        let files_route = collab_types::DocumentRoute {
             app_id: tilo_app_id::apps::FILE_EXPLORER.to_owned(),
             cluster_id: workspace.to_owned(),
             document: collab_types::person_document_id(collab_types::FILES_TREE_KIND),

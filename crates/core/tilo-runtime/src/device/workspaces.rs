@@ -1123,7 +1123,7 @@ impl PeerWorkspaces for Reads {
     fn read_for<'a>(
         &'a self,
         asker: [u8; 32],
-        placement: Option<&'a tilo_peer_state::join::TransportHint>,
+        placement: Option<&'a tilo_workspace_join::TransportHint>,
         workspace: &'a str,
         read: &'a mut (dyn FnMut(&StatePeer) + Send),
     ) -> ReadFuture<'a> {
@@ -1488,7 +1488,7 @@ impl tilo_session_client::MemberLinks for MemberLinks {
         self.0.workspaces().member_link(workspace)
     }
 
-    fn take_in(&self, workspace: WorkspaceId, host: tilo_peer_state::join::TransportHint) {
+    fn take_in(&self, workspace: WorkspaceId, host: tilo_workspace_join::TransportHint) {
         let copies = self.0.workspaces().clone();
         tokio::spawn(async move {
             // A workspace the person is let into is theirs on every device: listed, and taken in

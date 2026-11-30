@@ -489,7 +489,7 @@ async fn notes_written_long_ago(
 ) -> (
     crate::keep::common::TestServer,
     TestDevice,
-    tilo_peer_state::join::TransportHint,
+    tilo_workspace_join::TransportHint,
 ) {
     let long_ago = tilo_clock::wall()
         .checked_sub(Duration::from_secs(40 * 60))
@@ -604,7 +604,7 @@ async fn an_invited_device_reads(process: tilo_clock::testing::OwnProcess) {
         hosted,
         &issuer,
         &WORKSPACE.to_string(),
-        tilo_peer_state::join::Role::Editor,
+        tilo_workspace_join::Role::Editor,
         &desktop,
     )
     .await;
@@ -614,7 +614,7 @@ async fn an_invited_device_reads(process: tilo_clock::testing::OwnProcess) {
     assert_eq!(
         tilo_test_env::within(
             "the invited device joins",
-            copies.join_member(&tilo_peer_state::join::encode_invitation_text(
+            copies.join_member(&tilo_workspace_join::encode_invitation_text(
                 &invited.signed_invitation
             )),
         )
@@ -671,7 +671,7 @@ async fn a_removed_member_opens_nothing(process: tilo_clock::testing::OwnProcess
         hosted,
         &issuer,
         &WORKSPACE.to_string(),
-        tilo_peer_state::join::Role::Editor,
+        tilo_workspace_join::Role::Editor,
         &desktop,
     )
     .await;
@@ -680,7 +680,7 @@ async fn a_removed_member_opens_nothing(process: tilo_clock::testing::OwnProcess
     let copies = service.workspaces().clone();
     tilo_test_env::within(
         "the invited device joins",
-        copies.join_member(&tilo_peer_state::join::encode_invitation_text(
+        copies.join_member(&tilo_workspace_join::encode_invitation_text(
             &invited.signed_invitation,
         )),
     )

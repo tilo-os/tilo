@@ -10,7 +10,6 @@ use collab_types::signer::DeviceSigner;
 use collab_types::workspace_grant::WorkspaceGrant;
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
-use tilo_peer_state::join::{JoinBootstrap, JoinCompleteRequest};
 use tilo_peer_state::join_answer::{JoinWorkspaces, WorkspaceTxn};
 use tilo_peer_state::join_log::{Administered, Listed, Signer};
 pub use tilo_peer_state::join_log::{JoinError as CollaborationError, Redeeming};
@@ -19,6 +18,7 @@ use tilo_server_protocol::workspaces::{
     PreAdmission,
 };
 use tilo_user_identity::DeviceCert;
+use tilo_workspace_join::{JoinBootstrap, JoinCompleteRequest};
 
 use tilo_action_policy::Role;
 use tilo_action_policy::roles::governance;
@@ -138,7 +138,7 @@ where
 /// by, where they chose one an invitation may sign.
 pub(super) fn carried(name: &str) -> Option<String> {
     let name = name.trim();
-    (!name.is_empty() && name.chars().count() <= tilo_peer_state::join::MAX_INVITER_NAME_CHARS)
+    (!name.is_empty() && name.chars().count() <= tilo_workspace_join::MAX_INVITER_NAME_CHARS)
         .then(|| name.to_owned())
 }
 
@@ -253,7 +253,7 @@ pub(super) enum InvitedAt {
     /// This device, at its address.
     Here(iroh_base::EndpointAddr),
     /// Another device that holds the workspace, at the address it signed for it.
-    There(Box<tilo_peer_state::join::TransportHint>),
+    There(Box<tilo_workspace_join::TransportHint>),
 }
 
 impl Workspaces {
@@ -475,7 +475,7 @@ impl Workspaces {
         workspace: &mut HostedWorkspace,
         administrator: &DeviceCert,
         (request, makes_administrator): (IssueInvitationRequest, bool),
-        transport: Vec<tilo_peer_state::join::TransportHint>,
+        transport: Vec<tilo_workspace_join::TransportHint>,
         now: u64,
     ) -> Result<IssuedInvitation, CollaborationError> {
         let role = request.role;
@@ -533,12 +533,12 @@ impl Workspaces {
     }
 
     /// The signed invitation `workspace` keeps under the secret a short link
-    /// carries ([`tilo_peer_state::join::native::bearer_text`]), while it may
+    /// carries ([`tilo_workspace_join::native::bearer_text`]), while it may
     /// still be redeemed: what this host answers whoever follows the link,
     /// before they are anyone it knows. `None` for a secret that names
     /// nothing here, or an invitation spent, lapsed or taken back.
     pub async fn kept_invitation(&self, workspace: &str, secret: &str) -> Option<Vec<u8>> {
-        let bearer = tilo_peer_state::join::native::parse_bearer(secret)?;
+        let bearer = tilo_workspace_join::native::parse_bearer(secret)?;
         let workspace = self.workspace(workspace).await.ok()?;
         let workspace = workspace.lock().await;
         workspace
@@ -1148,7 +1148,7 @@ impl Workspaces {
             let Ok(rule) = workspaces.call_rule(&workspace, &channel).await else {
                 return;
             };
-            let route = tilo_peer_state::document_frame::DocumentRoute {
+            let route = collab_types::DocumentRoute {
                 app_id: collab_types::scope::MEDIA_APP.to_owned(),
                 cluster_id: workspace,
                 document: collab_types::calls::media_document(&channel, rule.generation),
@@ -1602,10 +1602,10 @@ impl Workspaces {
         let own = self.device_cert().device_public_key;
         let mut keeping = kept.peer().governance().keeping_devices();
         keeping.retain(|hint| hint.host.device_public_key != own);
-        let message = tilo_peer_state::join::kept_elsewhere_at(&keeping);
+        let message = tilo_workspace_join::kept_elsewhere_at(&keeping);
         Some(CollaborationError::coded(
             message,
-            tilo_peer_state::join::JOIN_KEPT_ELSEWHERE,
+            tilo_workspace_join::JOIN_KEPT_ELSEWHERE,
         ))
     }
 }

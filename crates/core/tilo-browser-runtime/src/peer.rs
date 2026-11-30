@@ -23,11 +23,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use collab_types::DocumentRoute;
 use js_sys::{Function, Promise, Reflect, Uint8Array};
 use serde::{Deserialize, Serialize};
 use tilo_device_identity::login::{Approved, Asked};
 use tilo_live::live::Track;
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_server_client::https::{HttpClient, HttpFuture};
 use tilo_server_client::{Answer, AnswerFuture};
 use tilo_server_client::{DeviceSigner, ServerAddress, SignError, SignFuture};

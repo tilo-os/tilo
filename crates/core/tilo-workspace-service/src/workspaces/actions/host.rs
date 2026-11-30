@@ -20,7 +20,6 @@ use serde_json::Value;
 use tilo_action_policy::{Answer, roles};
 use tilo_actions::remote::{ActionCallError, Caller, CatalogueRow, InvokeRequest};
 use tilo_actions::{ActionDescriptor, ActionKind, ActionParam, ParamType};
-use tilo_peer_state::join::Role;
 use tilo_server_protocol::workspaces::BRANCH_OWN_WORKSPACE;
 use tilo_server_protocol::workspaces::{
     ActionInvitation, AdminRefusal, CREATE_OWN_WORKSPACE, CREATE_WORKSPACE, CreatedWorkspace,
@@ -30,6 +29,7 @@ use tilo_server_protocol::workspaces::{
     administered_answer, administered_request, check_labels, labelled, root_here_statement,
 };
 use tilo_user_identity::DeviceCert;
+use tilo_workspace_join::Role;
 
 use super::{
     Args, DEFAULT_INVITATION_HOURS, HOUR_NS, Publisher, ROLES, SECOND_NS, Verb, agents, request_id,
@@ -40,8 +40,8 @@ use crate::workspaces::blocked::Blocked;
 use crate::workspaces::collaboration::{InvitedAt, Issuing};
 use crate::workspaces::providers::Answered;
 use crate::workspaces::{IssueInvitationRequest, WorkspaceSummary, Workspaces};
-use tilo_peer_state::join::TransportHint;
 use tilo_server_protocol::WorkspaceId;
+use tilo_workspace_join::TransportHint;
 
 mod founding;
 mod machine;

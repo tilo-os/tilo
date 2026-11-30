@@ -805,7 +805,7 @@ fn a_press_on_the_page_is_decided_as_whoever_signed_it() {
 
         // Bo's signed press is decided as Bo, on his browser: Migrations drives this computer on
         // her grant, not his, so what his press asks of it waits for his yes, never hers.
-        let member = tilo_peer_state::join::Role::Editor;
+        let member = tilo_workspace_join::Role::Editor;
         let (_, bo, bo_root) = host.other_member("Bo", host.workspace(), member).await;
         let capabilities = tilo_user_identity::DeviceCapabilities::member();
         let bos = host::certified(&bo_root, bo.user_public_key, "Bo's browser", capabilities);

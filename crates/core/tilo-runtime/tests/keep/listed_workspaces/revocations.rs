@@ -93,7 +93,7 @@ async fn join(
 async fn redeem(
     invitation: &IssuedInvitation,
     device: &TestDevice,
-) -> Result<tilo_peer_state::join::JoinBootstrap, String> {
+) -> Result<tilo_workspace_join::JoinBootstrap, String> {
     let verified = decode_and_verify_invitation(
         &invitation.signed_invitation,
         None,

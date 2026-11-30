@@ -440,7 +440,7 @@ impl Device {
         let (Some(host), Some(links)) = (&admission.host, &self.links) else {
             return;
         };
-        match postcard::from_bytes::<tilo_peer_state::join::TransportHint>(host) {
+        match postcard::from_bytes::<tilo_workspace_join::TransportHint>(host) {
             Ok(hint) => links.take_in(admission.workspace_id, hint),
             Err(error) => {
                 tracing::warn!(workspace = %admission.workspace_id, %error, "the host's address for a workspace does not read; this device's service does not hold it");

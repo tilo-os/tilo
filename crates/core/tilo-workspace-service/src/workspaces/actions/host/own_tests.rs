@@ -15,7 +15,6 @@ use tilo_actions::remote::{
     ActionCallError, ActionProvider as _, Caller, CatalogueQuery, InvokeArgument, InvokeRequest,
     ReceiptStatus, RemoteActionTarget,
 };
-use tilo_peer_state::join::Role;
 use tilo_server_protocol::workspaces::JoinReply;
 use tilo_server_protocol::workspaces::{
     AdminRefusal, BRANCH_OWN_WORKSPACE, CREATE_OWN_WORKSPACE, CreatedWorkspace, DELETE_WORKSPACE,
@@ -25,6 +24,7 @@ use tilo_user_identity::{
     AgentScope, DeviceCapabilities, DeviceCert, RevocationList, prepare_minted_grant,
     sign_device_cert,
 };
+use tilo_workspace_join::Role;
 
 use super::super::ServiceWorkspaceActions;
 use super::super::tests::{Answering, answered, caller, settled};

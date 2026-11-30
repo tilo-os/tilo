@@ -31,7 +31,7 @@ use crate::support::changes_since;
 use crate::support::{arrive, new_key};
 use std::time::{Duration, Instant};
 
-use tilo_peer_state::document_frame::DocumentRoute;
+use collab_types::DocumentRoute;
 use tilo_peer_state::workspace_documents::DocumentRead;
 use tilo_server_client::ServerAddress;
 use tilo_session_client::{Cmd, Event, Link, Outbox as _};

@@ -472,7 +472,7 @@ impl Served {
 
     /// The workspace's people as the device's daemon holds them: the workspace's own governance,
     /// which every change the session makes is written to.
-    fn people(&self, workspace_id: WorkspaceId) -> Vec<tilo_peer_state::Member> {
+    fn people(&self, workspace_id: WorkspaceId) -> Vec<tilo_workspace_join::Member> {
         let view = self
             .session
             .shared
@@ -714,7 +714,7 @@ fn the_shell_shows(session: &mut crate::Session, person: &str, expected: Option<
 
 /// The part the workspace holds `person` in, among `people`: the person's own acts at their
 /// device are the workspace's, so what its governance has is what every copy of it has.
-fn held_role(people: &[tilo_peer_state::Member], person: &str) -> Option<Role> {
+fn held_role(people: &[tilo_workspace_join::Member], person: &str) -> Option<Role> {
     people
         .iter()
         .find(|held| held.id.person_id() == Some(person) && !held.removed)

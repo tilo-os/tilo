@@ -26,6 +26,7 @@ oneshot.workspace = true
 # people in.
 tilo-desktop-model = { path = "../../desktop/desktop-model" }
 collab-types = { package = "tilo-collab-types", path = "../collab-types" }
+tilo-workspace-join = { path = "../workspace-join" }
 # The workspace's live session: the board of who is here, and the tracks presence travels on,
 # over WebTransport or, to a server that takes none, over iroh through its packet relay (a page
 # too).
@@ -115,8 +116,6 @@ tilo-surface-compile = { version = "0.1.0", path = "../tilo-surface-compile" }
 # core over the replica the peer's session admits into, as a page reads it.
 tilo-workspace-service = { path = "../tilo-workspace-service", features = ["device-keys", "session-pages", "test-support"] }
 tilo-app-host = { path = "../app-host", features = ["test-support"] }
-# An invitation read as a device that follows its link reads it: the server it names, from it alone.
-tilo-workspace-join = { path = "../workspace-join" }
 # The laptop serving a ticket that the phone's flows, which these tests run too, start.
 # A synced folder's tree written through a session, as a computer's folder writes it.
 tilo-fs = { package = "tilo-fs", path = "../fs" }

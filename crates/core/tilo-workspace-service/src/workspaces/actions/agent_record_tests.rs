@@ -9,8 +9,8 @@ use serde_json::json;
 use tilo_actions::remote::{
     ActionCallError, WORKSPACE_AGENT_CREATE, WORKSPACE_AGENT_DELETE, WORKSPACE_AGENT_UPDATE,
 };
-use tilo_peer_state::join::Role;
 use tilo_workspace_agent::{OWNER, WorkspaceAgents};
+use tilo_workspace_join::Role;
 
 use super::super::tests::admit;
 use crate::workspaces::Workspaces;

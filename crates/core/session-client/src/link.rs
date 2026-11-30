@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
+use collab_types::DocumentRoute;
 use tilo_lock::MutexRecover as _;
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_session_actions::Heard;
 
 use crate::engine::Engine;

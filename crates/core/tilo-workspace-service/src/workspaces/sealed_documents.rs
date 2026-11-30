@@ -488,7 +488,7 @@ impl Workspaces {
     /// workspace.
     pub async fn own_route_keys(
         &self,
-        route: &tilo_peer_state::document_frame::DocumentRoute,
+        route: &collab_types::DocumentRoute,
         create: bool,
     ) -> GroupKeysAnswer {
         self.own_route_keys_read_by(route, None, create).await
@@ -496,12 +496,12 @@ impl Workspaces {
 
     pub(super) async fn own_route_keys_read_by(
         &self,
-        route: &tilo_peer_state::document_frame::DocumentRoute,
+        route: &collab_types::DocumentRoute,
         readers: Option<&str>,
         create: bool,
     ) -> GroupKeysAnswer {
         let device = self.device_keys()?;
-        let scope = match route.key_scope_for(readers) {
+        let scope = match tilo_peer_state::document_frame::key_scope_for(route, readers) {
             Ok(scope) => scope,
             Err(reason) => return Some(Err(reason.to_string())),
         };

@@ -181,7 +181,7 @@ async fn a_crowd_of_pre_admitted_guests_signs_its_own_way_in_and_a_bad_token_is_
     let members: Vec<_> = summary
         .members
         .iter()
-        .filter_map(tilo_peer_state::Member::root)
+        .filter_map(tilo_workspace_join::Member::root)
         .collect();
     for person in people.iter().take(5) {
         assert!(members.contains(person));
@@ -351,7 +351,7 @@ async fn assert_view_reader_refused(
     workspaces: &Workspaces,
     workspace: WorkspaceId,
     caller: &tilo_actions::remote::Caller,
-    source: &tilo_peer_state::document_frame::DocumentRoute,
+    source: &collab_types::DocumentRoute,
 ) {
     assert!(
         workspaces
@@ -378,7 +378,7 @@ async fn publish_a_revocation_with_a_reader_waiting(
     workspace: &str,
     workspace_id: WorkspaceId,
     caller: &tilo_actions::remote::Caller,
-    source: &tilo_peer_state::document_frame::DocumentRoute,
+    source: &collab_types::DocumentRoute,
     revoked: tilo_user_identity::RevocationEntry,
     key: &SigningKey,
 ) {
@@ -453,7 +453,7 @@ async fn view_read_policy_requires_current_certified_person_and_observes_revocat
             .role_of(policy.access.person_id().unwrap_or_default()),
         Some(collab_types::Role::Owner)
     );
-    let source = tilo_peer_state::document_frame::DocumentRoute {
+    let source = collab_types::DocumentRoute {
         app_id: "so.tilo.chat".into(),
         cluster_id: created.workspace.clone(),
         document: "@tilo:package-primary".into(),
@@ -1061,7 +1061,7 @@ async fn another_persons_server_keeps_the_ciphertext_and_is_refused_a_channels_k
 
     // It keeps the workspace's ciphertext, which is sealed with a group's keys: it is
     // handed none of them, so the frames stored there open nowhere on it.
-    let route = tilo_peer_state::document_frame::DocumentRoute {
+    let route = collab_types::DocumentRoute {
         app_id: "test.app".into(),
         cluster_id: created.workspace.clone(),
         document: "notes".into(),
@@ -1182,7 +1182,7 @@ async fn every_decision_is_kept_and_carried_once_it_is_answered() {
 #[tokio::test]
 async fn a_proof_whose_challenge_the_host_no_longer_holds_is_answered_as_lapsed() {
     use tilo_delivery_protocol::workspace_join::WorkspaceJoinService as _;
-    use tilo_peer_state::join::{
+    use tilo_workspace_join::{
         JOIN_PROOF_LAPSED, JoinChallengeRequest, JoinCompleteRequest, JoinTransportRequest,
         JoinTransportResponse, sign_join_proof,
     };
@@ -1766,7 +1766,7 @@ async fn a_listed_workspace_keeps_sharing_its_windows_after_a_restart() {
 #[tokio::test]
 async fn a_join_the_host_completed_before_the_workspace_moved_on_is_finished_through_membership() {
     use tilo_delivery_protocol::workspace_join::WorkspaceJoinService as _;
-    use tilo_peer_state::join::{
+    use tilo_workspace_join::{
         JOIN_COMPLETED_REFRESH, JoinTransportRequest, JoinTransportResponse,
         MembershipChallengeRequest, MembershipCompleteRequest, sign_membership_proof,
     };
@@ -2000,7 +2000,7 @@ async fn a_workspace_made_with_no_catalogue_starts_with_the_defaults_the_cache_h
 #[tokio::test]
 async fn a_member_with_a_renewed_certificate_stays_the_same_member() {
     use tilo_delivery_protocol::workspace_join::WorkspaceJoinService as _;
-    use tilo_peer_state::join::{
+    use tilo_workspace_join::{
         JoinTransportRequest, JoinTransportResponse, MembershipChallengeRequest,
         MembershipCompleteRequest, sign_membership_proof,
     };
@@ -2425,7 +2425,7 @@ async fn people_join_leave_and_rejoin_through_the_workspaces_log() {
     let server = test_host(dir.path(), &key, &cert).await;
     let workspaces = server.workspaces().clone();
     let workspace = workspaces.create("Plans").await.unwrap().workspace;
-    let live = |members: &[tilo_peer_state::Member], person: [u8; 32]| {
+    let live = |members: &[tilo_workspace_join::Member], person: [u8; 32]| {
         members
             .iter()
             .any(|member| member.root() == Some(person) && !member.removed)

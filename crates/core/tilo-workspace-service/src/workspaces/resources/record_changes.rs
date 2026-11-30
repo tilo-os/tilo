@@ -1483,7 +1483,7 @@ mod tests {
         crate::workspaces::fixtures::install_app(workspaces, &workspace, NOTES)
             .await
             .unwrap();
-        let route = tilo_peer_state::document_frame::DocumentRoute {
+        let route = collab_types::DocumentRoute {
             app_id: NOTES.into(),
             cluster_id: workspace.clone(),
             document: String::new(),
@@ -4134,9 +4134,7 @@ mod tests {
                 crate::workspaces::AddMemberRequest {
                     request_id: [seed; 32],
                     user_public_key: root.verifying_key().to_bytes(),
-                    place: crate::workspaces::MemberPlace::Role(
-                        tilo_peer_state::join::Role::Editor,
-                    ),
+                    place: crate::workspaces::MemberPlace::Role(tilo_workspace_join::Role::Editor),
                     name: None,
                 },
             )

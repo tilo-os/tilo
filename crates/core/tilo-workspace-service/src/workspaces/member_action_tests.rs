@@ -11,7 +11,7 @@
 use tilo_action_policy::Change;
 use tilo_action_policy::roles::governance;
 use tilo_member_types::{Actor, MemberId, PersonId};
-use tilo_peer_state::join::Role;
+use tilo_workspace_join::Role;
 
 use super::tests::{guest_device, hosting_device, test_host};
 use super::*;

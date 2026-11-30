@@ -13,12 +13,12 @@ use std::time::SystemTime;
 use automerge::{AutoCommit, ROOT, ReadDoc, transaction::Transactable};
 use collab_types::CommitNamed as _;
 use neighbour_wire::NeighbourMsg;
-use tilo_peer_state::join::{Role, decode_and_verify_invitation};
 use tilo_peer_state::join_transport::WorkspaceJoinClient;
 use tilo_peer_state::{StatePeer, TransportOrigin};
 use tilo_runtime::device::keep::server::{KeptServer, Server};
 use tilo_server_protocol::config::ServerConfig;
 use tilo_user_identity::{DeviceCapabilities, RevocationList};
+use tilo_workspace_join::{Role, decode_and_verify_invitation};
 use tilo_workspace_service::workspaces::{
     CREATE_WORKSPACE, CreatedWorkspace, ENTER_WORKSPACE, EnteredWorkspace, IssueInvitationRequest,
     IssuedInvitation, WorkspaceListing,

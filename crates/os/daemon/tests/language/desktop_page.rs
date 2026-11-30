@@ -983,11 +983,7 @@ fn a_members_run_changes_only_what_its_person_may() {
     host::run_with(&["tasks"], |host| async move {
         let workspace = host.workspace().to_owned();
         let (viewer, _, _) = host
-            .other_member(
-                "Bo's laptop",
-                &workspace,
-                tilo_peer_state::join::Role::Viewer,
-            )
+            .other_member("Bo's laptop", &workspace, tilo_workspace_join::Role::Viewer)
             .await;
         let refused = asks_layout(&viewer, "place", &json!({ "app": TASKS })).await;
         assert!(
@@ -1115,11 +1111,7 @@ fn a_removed_persons_keys_act_on_nothing_here() {
     host::run_with(&["shell", "tasks"], |host| async move {
         let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
         let (laptop, cert, root) = host
-            .other_member(
-                "Bo's laptop",
-                &workspace,
-                tilo_peer_state::join::Role::Editor,
-            )
+            .other_member("Bo's laptop", &workspace, tilo_workspace_join::Role::Editor)
             .await;
         assert!(
             reads_layout(&laptop).await,
@@ -1174,11 +1166,7 @@ fn another_persons_agent_key_reaches_no_host_action() {
     host::run_with(&["shell", "tasks"], |host| async move {
         let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
         let (laptop, _, root) = host
-            .other_member(
-                "Bo's laptop",
-                &workspace,
-                tilo_peer_state::join::Role::Editor,
-            )
+            .other_member("Bo's laptop", &workspace, tilo_workspace_join::Role::Editor)
             .await;
         let (key, agent) = host::certified(
             &root,
@@ -1977,11 +1965,7 @@ fn a_pages_launcher_lists_exactly_the_apps_its_person_may_open() {
         // A second person, who may open Notes but not Tasks: their page lists exactly theirs,
         // read from their laptop, the device the workspace knows them by.
         let (_, bo, _) = host
-            .other_member(
-                "Bo's laptop",
-                &workspace,
-                tilo_peer_state::join::Role::Editor,
-            )
+            .other_member("Bo's laptop", &workspace, tilo_workspace_join::Role::Editor)
             .await;
         let workspaces = daemon.workspaces();
         workspaces

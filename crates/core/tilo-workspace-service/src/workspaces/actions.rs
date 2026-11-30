@@ -67,13 +67,13 @@ use tilo_actions::{
     ActionAddress, ActionContract, ActionDescriptor, ActionKind, ActionParam, ExecutionLocus,
     InputSpec, InvocationId, InvocationUpdate, OperationKind, ParamType, RiskLevel,
 };
-use tilo_peer_state::join::Role;
 use tilo_peer_state::signed_actions::Arguments;
 use tilo_server_protocol::workspaces::{
     ADMINISTER_WORKSPACES, CREATE_WEBHOOK, DELETE_WEBHOOK, FETCH_GRANT, HOST_ACTIONS_PROVIDER,
     HOST_WORKSPACES_RESOURCE, LIST_WEBHOOKS as WEBHOOKS,
 };
 use tilo_user_identity::DeviceCert;
+use tilo_workspace_join::Role;
 use tokio::sync::Mutex as AsyncMutex;
 
 #[cfg(not(target_arch = "wasm32"))]

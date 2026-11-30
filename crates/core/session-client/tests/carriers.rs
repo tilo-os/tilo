@@ -23,11 +23,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tilo_session_client::{CallFrame, Cmd, Event, Events, InCall, Link, Outbox, TransportPhase};
 
+use collab_types::DocumentRoute;
 use collab_types::presence::Presence;
 use ed25519_dalek::SigningKey;
 use getrandom::{SysRng, rand_core::UnwrapErr};
 use key_group::{ContentKeys, KeyGroup, MemberKey};
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_server_client::{Carrier, ServerAddress};
 use tilo_session_client::PeerFiles;
 use tilo_session_client::session::TicketLink;

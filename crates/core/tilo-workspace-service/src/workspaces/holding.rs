@@ -38,10 +38,10 @@ use std::sync::{Arc, Weak};
 
 use neighbour_wire::NeighbourMsg;
 use tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1;
-use tilo_peer_state::join::{JoinBootstrap, TransportHint};
 use tilo_peer_state::{CopyRole, StatePeer, TransportOrigin};
 use tilo_server_protocol::{Whose, WorkSetting, WorkspaceId};
 use tilo_user_identity::DeviceCert;
+use tilo_workspace_join::{JoinBootstrap, TransportHint};
 use tokio::sync::Mutex as AsyncMutex;
 use web_time::SystemTime;
 

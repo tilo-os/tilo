@@ -150,7 +150,7 @@ async fn a_sealed_write_to_a_shared_record_never_keeps_the_next_person_out() {
     let tablet_link = joined(&server, &laptop, &workspace, &carol, &tablet, [8; 32])
         .await
         .expect("a sealed record write keeps nobody out");
-    let is_member = |members: &[tilo_peer_state::Member], person: [u8; 32]| {
+    let is_member = |members: &[tilo_workspace_join::Member], person: [u8; 32]| {
         members
             .iter()
             .any(|member| member.root() == Some(person) && !member.removed)

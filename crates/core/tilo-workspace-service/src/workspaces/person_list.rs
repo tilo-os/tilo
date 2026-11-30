@@ -17,11 +17,11 @@
 //! complete without a desktop session, and a workspace removed is remembered as gone so a device
 //! that was away lets it go too.
 
-use tilo_peer_state::join::TransportHint;
 use tilo_resource::Invoke;
 use tilo_server_protocol::servers::person_workspace_id;
 use tilo_server_protocol::workspaces::{IDENTITY_LIST, KeptWorkspace};
 use tilo_user_identity::WorkspaceList;
+use tilo_workspace_join::TransportHint;
 
 use super::{Workspaces, person_workspace};
 

@@ -23,10 +23,10 @@ use std::time::Duration;
 use automerge::transaction::Transactable as _;
 use automerge::{AutoCommit, ROOT, ReadDoc as _};
 use collab_types::DocumentMutation;
+use collab_types::DocumentRoute;
 use serde_json::{Map, Value};
 use tilo_actions::remote::RemoteActionTarget;
 use tilo_actions::{ActionAddress, InvocationId};
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_server_protocol::WorkspaceId;
 use tilo_session_client::device::{Device, DeviceRefusal};
 use tilo_session_client::{Cmd, Link, Outbox as _};
@@ -120,7 +120,7 @@ pub async fn admit_agent(inviter: &Device, agent: &Device, workspace: &str, name
         .ask_workspaces(WorkspacesRequest::Invite {
             workspace: workspace.to_owned(),
             request_id: rand::random(),
-            role: tilo_peer_state::join::Role::Editor,
+            role: tilo_workspace_join::Role::Editor,
             expires_at_ns: tilo_clock::unix_now_ns().saturating_add(600_000_000_000),
             inviter_name: None,
             wait_list_entry: None,

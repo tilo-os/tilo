@@ -26,7 +26,7 @@
 use crate::support::changes_since;
 use automerge::AutoCommit;
 use collab_types::DocumentMutation;
-use tilo_peer_state::document_frame::DocumentRoute;
+use collab_types::DocumentRoute;
 use tilo_session_client::{Cmd, Kept, Link, Outbox as _, Topic, TryRecvError, Waits};
 use tilo_test_env::within;
 use tilo_user_identity::{DeviceCapabilities, UserIdentity};
