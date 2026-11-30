@@ -83,7 +83,13 @@ impl Described for Scrollable {
         if shows_bar {
             scroll = scroll.always_visible();
         }
-        if !fill_height {
+        if fill_height {
+            // A scroller that fills a column keeps its bar's gutter whether or not its content
+            // happens to overflow this frame: that content's height follows its width, so a gutter
+            // that comes and goes with the overflow makes the width, the content's height and the
+            // overflow chase each other, and the frame never rests.
+            scroll = scroll.with_stable_vertical_gutter();
+        } else {
             // The rule every box follows: it stands as tall as what it holds unless it is asked to
             // fill the room. A scroller that fills is the exception, not the first shape.
             scroll = scroll.fit_content_height();

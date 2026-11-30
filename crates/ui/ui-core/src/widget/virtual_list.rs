@@ -981,8 +981,18 @@ impl VirtualRows {
 
     /// Whether the rows stand clear of the scroll bar's gutter: while the content overflows,
     /// beside a bar in its own gutter, and beside an overlay bar that never fades (reduced
-    /// motion), which would otherwise rest over the rows' trailing edge.
+    /// motion), which would otherwise rest over the rows' trailing edge. A list that fills its
+    /// place and is not held to a height keeps the gutter whether or not it overflows this frame:
+    /// it is as tall as its rows where the place hugs it and scrolls where the place bounds it,
+    /// and asking which makes the width, the rows' heights and the extent chase each other, so
+    /// the frame never rests.
     pub(super) fn keeps_bar_gutter(&self) -> bool {
+        if self.fill_height && self.most.is_none() {
+            return self
+                .overlay_bar
+                .as_ref()
+                .is_none_or(crate::widget::OverlayScrollbar::shown_at_rest);
+        }
         self.scroll_metrics().overflows()
             && self
                 .overlay_bar
