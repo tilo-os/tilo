@@ -601,11 +601,6 @@ const QUIET_ENTRY_POINTS: &[QuietEntry] = &[
         why: "sets the retention bound a later invocation record hits; reads nothing.",
     },
     QuietEntry {
-        file: "app/driver/session.rs",
-        entry: "set_keyboard_held",
-        why: "releases the scene caches of the caret and seats the keyboard where the app's entry takes it; the caller redraws the frames it changed.",
-    },
-    QuietEntry {
         file: "app/driver.rs",
         entry: "state_mut",
         why: "hands the document out; the caller runs the frame that shows the change it made.",
