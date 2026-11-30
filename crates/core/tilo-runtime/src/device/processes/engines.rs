@@ -56,9 +56,10 @@ impl Engines {
     }
 }
 
-/// The storage the engine host keeps what it compiles in, beside every workspace's processes: no
-/// app id starts with a dot.
-pub(super) const ENGINE_STORAGE: &str = ".engines";
+/// The storage the engine host keeps what it compiles in: a directory of its own beside every
+/// workspace's processes (no workspace id starts with a dot), in the two parts, a workspace's and
+/// a name, that the launcher hands a process its own storage as.
+pub(super) const ENGINE_STORAGE: &str = ".engines/storage";
 
 /// The key the device's job records name the process `key` (its start `generation`) by.
 fn process_key(key: &HostKey, generation: u64) -> ProcessKey {

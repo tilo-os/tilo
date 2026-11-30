@@ -138,7 +138,7 @@ fn run_app(processes: &Processes, app: &str) -> (HostKey, u64, Descriptor) {
 
 /// A device whose launcher starts this test binary as its engine host.
 struct Device {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     processes: Arc<Processes>,
     jobs: Arc<DeviceJobs>,
     effects: Arc<Effects>,
@@ -166,7 +166,7 @@ impl Device {
         jobs.serve_effects(Arc::clone(&effects) as Arc<dyn JobEffects>);
         processes.serving_jobs(Arc::clone(&jobs));
         Self {
-            _dir: dir,
+            dir,
             processes,
             jobs,
             effects,
@@ -464,4 +464,30 @@ fn a_process_reports_moves_only_of_jobs_the_device_admitted_for_it() {
     let record = device.record("theirs").unwrap();
     assert_eq!(record["state"], "running", "{record}");
     assert_eq!(record["app"], NOTES);
+}
+
+/// The engine host runs every workspace's shared work, so it has no workspace of its own: what it
+/// compiles is kept beside the workspaces' directories, inside the device's own processes
+/// storage, never at a path an empty workspace name escapes from.
+#[test]
+fn the_engine_host_keeps_its_storage_beside_the_workspaces() {
+    let device = Device::new();
+    let key = HostKey {
+        workspace: String::new(),
+        app: String::new(),
+        alone: Some(Alone::Engines),
+        session: None,
+        runtime: "tilolang@1".to_owned(),
+        app_runtime: "tilo@1".to_owned(),
+    };
+    assert_eq!(
+        device.processes.storage(&key),
+        device
+            .dir
+            .path()
+            .join("data/tilo/tilolang-processes/.engines/storage"),
+    );
+    // Where the device's app host starts it, it is handed that storage by name, in the two plain
+    // parts, a workspace's and a name, that the launcher takes.
+    assert_eq!(key.storage_named().split('/').count(), 2);
 }

@@ -214,7 +214,8 @@ struct HostKey {
 
 impl HostKey {
     /// The name of what the process keeps within its workspace's storage: its app's id, or the
-    /// name of what runs alone.
+    /// name of what runs alone, which for the engine host is named beside the workspaces' since
+    /// it serves every one of them.
     fn storage_name(&self) -> &str {
         match &self.alone {
             Some(Alone::Task(_)) => TASK_STORAGE,
@@ -224,13 +225,15 @@ impl HostKey {
         }
     }
 
-    /// Where within the processes' storage this process keeps what it keeps: its workspace's
-    /// directory for its app or what runs alone, or for a page session a spare's own directory,
-    /// which is removed with the process ([`remove_storage`]).
+    /// Where within the processes' storage this process keeps what it keeps: the engine host's
+    /// own directory beside the workspaces' (it runs every workspace's shared work, so it has
+    /// none of its own), its workspace's directory for its app or what runs alone, or for a page
+    /// session a spare's own directory, which is removed with the process ([`remove_storage`]).
     fn storage_named(&self) -> String {
-        match &self.session {
-            Some(session) => format!("{SPARE_STORAGE}/{session}"),
-            None => format!("{}/{}", self.workspace, self.storage_name()),
+        match (&self.alone, &self.session) {
+            (Some(Alone::Engines), _) => self.storage_name().to_owned(),
+            (_, Some(session)) => format!("{SPARE_STORAGE}/{session}"),
+            (_, None) => format!("{}/{}", self.workspace, self.storage_name()),
         }
     }
 
