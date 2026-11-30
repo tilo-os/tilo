@@ -3799,6 +3799,7 @@ fn a_founding_link_is_never_an_apps_or_another_programs() {
 /// person's services started. The link it asks for is the one that waits for them.
 struct Founded {
     native: std::sync::Arc<super::Native>,
+    answers: crate::device::unclaimed::DeviceOnly,
     socket: std::path::PathBuf,
     uid: u32,
     person: [u8; 32],
@@ -3862,7 +3863,11 @@ fn founded_daemon(certified: bool) -> Founded {
     // The daemon's other half, which this fixture stands in for: this computer's person's services
     // run, as they do once a daemon starts serving them. A founding call is answered when they do.
     answers.founding_record().person_serves();
-    let native = std::sync::Arc::new(super::Native::new(answers, founding_peer, admission));
+    let native = std::sync::Arc::new(super::Native::new(
+        answers.clone(),
+        founding_peer,
+        admission,
+    ));
     let sockets = root.join("sockets");
     std::fs::create_dir_all(&sockets).unwrap();
     let listener =
@@ -3916,6 +3921,7 @@ fn founded_daemon(certified: bool) -> Founded {
         .expect("the person is their root key");
     Founded {
         native,
+        answers,
         socket,
         uid: ADA,
         person,
@@ -4000,6 +4006,77 @@ fn a_follow_that_arrives_in_two_parts_is_still_recognised() {
     assert!(
         !line.contains("isn't ready for its person yet"),
         "the follow was refused as a connection the person's part had not taken: {answer}"
+    );
+}
+
+/// A founding link's ask that arrives in two parts still reaches the device's own actions, never
+/// the person's part: the connection's first message is read, and the split, later than a look at
+/// the socket would wait, changes nothing. What the person's part answers is not the device's, so
+/// an ask that reached it is answered as taken, never with what the device says.
+#[test]
+fn a_founding_links_ask_that_arrives_in_two_parts_reaches_the_device() {
+    use io::{BufRead as _, Write as _};
+    use serde_json::json;
+    use std::sync::atomic::Ordering;
+
+    let founded = founded_daemon(true);
+    FOUNDING_PEER.store(founded.uid, Ordering::SeqCst);
+    let frames = crate::device::local::Frames::of_the_device(
+        founded.answers.clone(),
+        tilo_actions::remote::Caller::local_system(),
+    );
+    founded.native.serve_the_person(super::Endpoint {
+        session_factory: std::sync::Arc::new(|_| {
+            Ok(tilo_mcp::McpServer::for_agent(
+                PageHost::default(),
+                String::new(),
+                "agent",
+                "",
+            ))
+        }),
+        status: std::sync::Arc::new(|| super::Status {
+            version: 1,
+            pid: std::process::id(),
+            workspace: "home".into(),
+        }),
+        search: std::sync::Arc::new(std::sync::OnceLock::new()),
+        media: None,
+        other_devices: None,
+        agents: None,
+        frames,
+        to_agents: None,
+        launch: None,
+        connections: None,
+        acting: None,
+    });
+    let stream = std::os::unix::net::UnixStream::connect(&founded.socket).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut writer = stream.try_clone().unwrap();
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "tilo_do",
+            "arguments": {"path": "devices#info", "args": {}, "wait_ms": 100},
+            "_meta": {"so.tilo.mcp": {"structured": true}}},
+    })
+    .to_string();
+    // The first part stops before the path it asks is whole; the rest comes later than a
+    // second-long look at the socket would have waited.
+    let at = request
+        .find("\"path\"")
+        .expect("the request names the path it asks");
+    let (head, tail) = request.split_at(at);
+    write!(writer, "{head}").unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    writeln!(writer, "{tail}").unwrap();
+    let mut line = String::new();
+    io::BufReader::new(stream)
+        .read_line(&mut line)
+        .expect("the device answers the ask it was sent");
+    let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        answer["result"]["structuredContent"]["status"], "ok",
+        "the device's own actions answered the founding link's ask: {answer}"
     );
 }
 

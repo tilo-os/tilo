@@ -2077,11 +2077,6 @@ impl Native {
         {
             return self.device_only(stream, slot, seated);
         }
-        // The session a sign-in answered a founding link reaches the device's setup actions
-        // about its person, whatever it acts as now: making one, joining one, what the device is.
-        if seated.seat.founding && asks_the_founding(&stream) {
-            return self.device_only(stream, slot, seated);
-        }
         // Another person than the device's acts as their own key, and is never served the
         // person's endpoint: until it runs, the device's own actions answer them.
         if matches!(seated.seat.admitted, Admitted::Key { .. }) {
@@ -2117,9 +2112,11 @@ impl Native {
         }
     }
 
-    /// Serve `stream` as the person's, unless its first line asks what the device key does: the
-    /// device's own actions answer that. Runs on a thread of the connection's own, so the listener
-    /// never waits on its first line.
+    /// Serve `stream` as the person's, unless its first message asks what the device key does or
+    /// what a founding link asks about its person: the device's own actions answer those. What it
+    /// asks is read from its first message, with the descriptors sent with it, and the line is
+    /// handed on as it came. Runs on a thread of the connection's own, so the listener never waits
+    /// on its first line.
     fn open_with_person(
         self: &Arc<Self>,
         person: &Arc<Take>,
@@ -2127,14 +2124,19 @@ impl Native {
         slot: ConnectionSlot,
         seated: Seated,
     ) {
-        let served = if asks_the_device_key(&stream)
-            || (seated.seat.founding && asks_the_founding(&stream))
-        {
-            self.device_only(stream, slot, seated)
-        } else {
-            person(stream, None, slot, seated)
+        let (first, rest, descriptors) = match first_line(&stream, Vec::new()) {
+            Ok(read) => read,
+            Err(error) => {
+                tracing::debug!(%error, "a native connection was not read");
+                return;
+            }
         };
-        if let Err(error) = served {
+        let line = first.strip_suffix(b"\n").unwrap_or(&first);
+        if asks_the_device_key(line) || (seated.seat.founding && asks_the_founding(line)) {
+            self.device_answered(stream, &seated, (first, rest, descriptors));
+            return;
+        }
+        if let Err(error) = person(stream, Some((first, rest, descriptors)), slot, seated) {
             tracing::debug!(%error, "a native connection was not served");
         }
     }
@@ -2174,7 +2176,8 @@ impl Native {
         // daemon took: never after the person's services start or a workspace is admitted, which
         // a signature does not depend on.
         if follows_a_call(line)
-            || asks_the_device_key_in(line)
+            || asks_the_device_key(line)
+            || (seated.seat.founding && asks_the_founding(line))
             || (personal && asks_the_devices_own_actions(line))
         {
             self.device_answered(stream, &seated, (first, rest, descriptors));
@@ -3231,23 +3234,10 @@ fn follows_a_call(line: &[u8]) -> bool {
     })
 }
 
-/// Whether `stream`'s first line asks what the device key does ([`crate::device::key_use`]): one
-/// the device's own actions answer. Looked at without being read, so whoever serves the
-/// connection reads it, descriptors and all, as it always has.
 /// Whether a connection from the session a sign-in answered a founding link asks one of the
 /// device's actions that session makes or joins its person with, even once it is the person's:
 /// the setup's way into a device whose services answer as them.
-fn asks_the_founding(stream: &Stream) -> bool {
-    /// How long a request has to say itself on the connection it opens.
-    const SAYS_WITHIN: Duration = Duration::from_secs(1);
-    let mut line = vec![0_u8; 64 * 1024];
-    let read = tilo_socket::peek(stream, &mut line, SAYS_WITHIN).unwrap_or(0);
-    let Some(line) = line
-        .get(..read)
-        .and_then(|read| read.split(|byte| *byte == b'\n').next())
-    else {
-        return false;
-    };
+fn asks_the_founding(line: &[u8]) -> bool {
     let Ok(request) = serde_json::from_slice::<Value>(line) else {
         return false;
     };
@@ -3279,23 +3269,10 @@ fn asks_the_founding(stream: &Stream) -> bool {
             })
 }
 
-fn asks_the_device_key(stream: &Stream) -> bool {
-    // A program asking the key writes its whole request as it connects: one that says nothing
-    // within this is no such request, and is served as any other.
-    const SAYS_WITHIN: Duration = Duration::from_secs(1);
-    let mut line = vec![0_u8; 64 * 1024];
-    let read = tilo_socket::peek(stream, &mut line, SAYS_WITHIN).unwrap_or(0);
-    let Some(line) = line
-        .get(..read)
-        .and_then(|read| read.split(|byte| *byte == b'\n').next())
-    else {
-        return false;
-    };
-    asks_the_device_key_in(line)
-}
-
-/// Whether `line`, a native connection's first line, asks what the device key does.
-fn asks_the_device_key_in(line: &[u8]) -> bool {
+/// Whether `line`, a native connection's first line, asks what the device key does
+/// ([`crate::device::key_use`]): one the device's own actions answer, from the key the daemon
+/// took, whichever part answers the connection.
+fn asks_the_device_key(line: &[u8]) -> bool {
     let Ok(request) = serde_json::from_slice::<Value>(line) else {
         return false;
     };
