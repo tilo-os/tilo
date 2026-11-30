@@ -1431,6 +1431,12 @@ file = "apps/tl/shell/0125-your-devices-not-reachable.scenario.tl"
 title = "your devices not reachable"
 
 [[scenario]]
+name = "shell/three-strips-of-places"
+app = "shell"
+file = "apps/tl/shell/0137-three-strips-of-places.scenario.tl"
+title = "three strips of places"
+
+[[scenario]]
 name = "shortcuts/a-shortcut-being-written"
 app = "shortcuts"
 file = "apps/tl/shortcuts/0001-a-shortcut-being-written.scenario.tl"

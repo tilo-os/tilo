@@ -409,7 +409,7 @@ view strips(a: Layout) {
                 row(at: .leading, align: .center, padding: .tight) {
                     strip_before(a)
                 }
-                row(at: .trailing, align: .center, padding: .tight) {
+                row(at: .trailing, align: .center, padding: .group) {
                     strip_count(a)
                 }
             }

@@ -2192,8 +2192,12 @@ view strip_count(a: Layout) {
             ) {
             let at = rows.index_of(current) ?? 0
             let number = at + 1
+            // The count and the new-strip press stand on one card: the band's windows run under
+            // it, so it needs a ground of its own to cover their words, and the two read as the
+            // one control the band keeps at its trailing edge. It hangs from that edge, so a
+            // longer count takes room from the band and never moves the press.
             ui.Card {
-                stack(gap: .tight, align: .center) {
+                row(gap: .tight, align: .center) {
                     ui.Text(
                         "{number} of {rows.len()}",
                         role: .caption,
