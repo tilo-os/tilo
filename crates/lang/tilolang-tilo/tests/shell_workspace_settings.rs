@@ -153,17 +153,29 @@ tilo_test_env::scenario! {
     phase servers_are_removed_by_key_and_added_by_what_was_typed;
     {
         let (_host, called, mut sheet) = settings("workspace settings, servers");
+        let servers = sheet
+            .tree()
+            .of_kind("ui.Section")
+            .into_iter()
+            .find(|section| section.props.get("title") == Some(&Value::text("Servers")))
+            .expect("the servers section");
         assert_eq!(
-            sheet
-                .tree()
+            servers
                 .of_kind("ui.Button")
                 .into_iter()
-                .filter(|button| button.props.get("label") == Some(&Value::text("Remove")))
+                .filter(|button| button.props.get("label") == Some(&Value::text("Delete")))
                 .count(),
             1,
             "the server here is the one the workspace is kept on: only the other is removed"
         );
-        press(&mut sheet, "Remove");
+        let remove = servers
+            .of_kind("ui.Button")
+            .into_iter()
+            .find(|button| button.props.get("label") == Some(&Value::text("Delete")))
+            .expect("the other server's Delete")
+            .key
+            .clone();
+        sheet.press(&remove).expect("the server's Delete runs");
         assert_eq!(argument(&called, "server"), Value::text("relay.example"));
         let host = node(sheet.tree(), "ui.TextInput", "placeholder", "Server address")
             .key
@@ -231,7 +243,7 @@ tilo_test_env::scenario! {
             1,
             "the owner's role is a fact of her row: only Bo's offers roles"
         );
-        press(&mut sheet, "Remove");
+        press(&mut sheet, "Delete");
         assert!(holds(sheet.tree(), "ui.ModalDialog", "title", "Remove Bo Lindqvist?"));
         answer(&mut sheet, "Remove Bo Lindqvist?", "act_primary");
         assert_eq!(asked_names(&called), ["remove_member"]);
@@ -241,7 +253,7 @@ tilo_test_env::scenario! {
     phase the_removal_question_leads_to_the_activity_instead;
     {
         let (_host, called, mut sheet) = settings("workspace settings, people");
-        press(&mut sheet, "Remove");
+        press(&mut sheet, "Delete");
         answer(&mut sheet, "Remove Bo Lindqvist?", "act_tertiary");
         assert_eq!(asked_names(&called), ["review_activity"]);
     }
@@ -287,7 +299,7 @@ tilo_test_env::scenario! {
     {
         let (_host, called, mut sheet) = settings("workspace settings, agents");
         press(&mut sheet, "Review access");
-        press(&mut sheet, "Remove");
+        press(&mut sheet, "Delete");
         assert_eq!(asked_names(&called), ["review_agent", "remove_agent"]);
         assert_eq!(argument(&called, "agent"), Value::text("analyst"));
     }

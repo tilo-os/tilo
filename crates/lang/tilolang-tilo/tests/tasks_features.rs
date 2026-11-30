@@ -1128,10 +1128,22 @@ fn the_line_beside_a_project_pages_title_wraps() {
         .into_iter()
         .find(|row| row.key.ends_with("~line"))
         .unwrap_or_else(|| panic!("the title's line: {:#?}", view.tree()));
+    // The title spans the line and wraps its own words, so the views and the "…" beside it stay
+    // at the line's end at every width: the line itself never wraps under them.
+    let title = line
+        .of_kind("ui.TextInput")
+        .into_iter()
+        .find(|input| input.props.get("title") == Some(&Value::Bool(true)))
+        .unwrap_or_else(|| panic!("the title's own field on its line: {line:#?}"));
     assert_eq!(
+        title.props.get("fill"),
+        Some(&Value::Float(1.0)),
+        "the title spans its line: {title:#?}"
+    );
+    assert_ne!(
         line.props.get("wrap"),
         Some(&Value::Bool(true)),
-        "the title's line wraps: {line:#?}"
+        "the line does not wrap, so what stands beside the title keeps to its end: {line:#?}"
     );
     for kind in ["ui.ViewTabs", "ui.MenuButton"] {
         assert!(

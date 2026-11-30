@@ -502,7 +502,7 @@ mod cases {
             assert_eq!(s.rt.read(&copy, "fill").unwrap(), Value::text("accent"));
 
             // A paste carries an element whole, as another deck's copy wrote it.
-            let held = r#"{"id":"elsewhere","kind":"rect","x":32.0,"y":48.0,"w":220.0,"h":140.0,"text":"","src":"","fill":"success","stroke":"warning","stroke_width":4.0,"font_size":32.0,"align":"center","bold":false,"italic":false,"radius":12.0}"#;
+            let held = r#"{"element_id":"elsewhere","kind":"rect","x":32.0,"y":48.0,"w":220.0,"h":140.0,"text":"","src":"","fill":"success","stroke":"warning","stroke_width":4.0,"font_size":32.0,"align":"center","bold":false,"italic":false,"radius":12.0}"#;
             let before = s.elements(&slide).len();
             s.call(
                 "insert_element",
@@ -1243,29 +1243,11 @@ mod cases {
                 "under the shell's compact width the notes stand under the slide"
             );
             // There the properties are a drawer over the slide: the window keeps the slide whole
-            // until the person pulls them in, and the columns' own state stays as it was.
+            // until the person pulls them in from the window's own bar.
             assert_eq!(
                 prop_flag(nav_shell(&view), "inspector_open"),
                 Some(false),
                 "a narrow window opens with no drawer over the slide"
-            );
-            let toggle = button_named(&view, "Properties").key.clone();
-            view.press(&toggle).unwrap();
-            view.poll_patches().unwrap();
-            assert_eq!(
-                prop_flag(nav_shell(&view), "inspector_open"),
-                Some(true),
-                "the button pulls the properties in over the slide"
-            );
-            assert_eq!(
-                notes_editors(&view),
-                2,
-                "and the drawer holds the notes too"
-            );
-            assert_eq!(
-                state_flag(&view, "properties_drawer"),
-                Some(true),
-                "the drawer keeps its own state, beside the docked column's"
             );
             assert!(
                 view.set_space("", Space::from_rem(31.0, 40.0)),
@@ -1279,10 +1261,12 @@ mod cases {
             );
         }
 
-        phase the_slide_list_toggle_opens_and_closes_the_rail;
+        phase a_narrow_window_lays_the_rail_and_the_properties_over_the_slide;
         {
+            // The window's own bar draws the toggles that close them; the deck names the
+            // drawers and leaves the toggling to the shell, so it repeats neither.
             let s = Slides::new();
-            let mut view = s.window();
+            let view = s.window();
             let shell = nav_shell(&view);
             assert_eq!(
                 shell.props.get("sidebar_collapse"),
@@ -1294,40 +1278,6 @@ mod cases {
                 Some(true),
                 "the rail is open as the window opens"
             );
-
-            let toggle = button_named(&view, "Slide list").key.clone();
-            view.press(&toggle).unwrap();
-            view.poll_patches().unwrap();
-            assert_eq!(
-                state_flag(&view, "rail_open"),
-                Some(false),
-                "the button hides the rail"
-            );
-            assert_eq!(
-                prop_flag(nav_shell(&view), "sidebar_open"),
-                Some(false),
-                "the shell closes the rail it was asked to"
-            );
-
-            view.press(&toggle).unwrap();
-            view.poll_patches().unwrap();
-            assert_eq!(
-                state_flag(&view, "rail_open"),
-                Some(true),
-                "and shows it again"
-            );
-            assert_eq!(
-                prop_flag(nav_shell(&view), "sidebar_open"),
-                Some(true),
-                "the shell shows the rail again"
-            );
-        }
-
-        phase the_properties_toggle_opens_and_closes_the_inspector_drawer;
-        {
-            let s = Slides::new();
-            let mut view = s.window();
-            let shell = nav_shell(&view);
             assert_eq!(
                 shell.props.get("inspector_collapse"),
                 Some(&Value::text("drawer")),
@@ -1338,32 +1288,15 @@ mod cases {
                 Some(true),
                 "the properties are open as the window opens"
             );
-
-            let toggle = button_named(&view, "Properties").key.clone();
-            view.press(&toggle).unwrap();
-            view.poll_patches().unwrap();
-            assert_eq!(
-                state_flag(&view, "properties"),
-                Some(false),
-                "the button hides the properties"
-            );
-            assert_eq!(
-                prop_flag(nav_shell(&view), "inspector_open"),
-                Some(false),
-                "the shell closes the drawer it was asked to"
-            );
-
-            view.press(&toggle).unwrap();
-            view.poll_patches().unwrap();
-            assert_eq!(
-                state_flag(&view, "properties"),
-                Some(true),
-                "and shows them again"
-            );
-            assert_eq!(
-                prop_flag(nav_shell(&view), "inspector_open"),
-                Some(true),
-                "the shell opens the drawer again"
+            assert!(
+                view.tree()
+                    .of_kind("ui.Button")
+                    .into_iter()
+                    .all(|button| {
+                        button.props.get("label") != Some(&Value::text("Slide list"))
+                            && button.props.get("label") != Some(&Value::text("Properties"))
+                    }),
+                "the deck leaves the shell's toggles to the window's bar"
             );
         }
 

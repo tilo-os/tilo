@@ -1273,7 +1273,7 @@ tilo_test_env::scenario! {
     {
         let source = format!(
             "{COUNTER}\n\n/// A step the app's own views run; no person's list offers it.\n\
-             agents action scrub(c: Counter) {{\n    c.count -= c.count\n}}\n"
+             agents action scrub(c: Counter) {{\n    c.value -= c.value\n}}\n"
         );
         let (_, packages) = Replica::new("ada", Workspace::new(), &[(&source, "")]);
         let meta = packages[0].meta.clone();

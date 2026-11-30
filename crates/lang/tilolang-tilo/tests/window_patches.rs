@@ -25,7 +25,7 @@ type Card {
 
 type Desk {
     open: Bool = false
-    count: Int = 0
+    count: Int merge counter
     first: Card
     cards: Collection<Card>
 }
@@ -67,7 +67,7 @@ action close_it(d: Desk) {
 }
 
 action count_on(d: Desk) {
-    d.count = d.count + 1
+    d.count += 1
 }
 
 action add(d: Desk, title: Text) -> Card {
