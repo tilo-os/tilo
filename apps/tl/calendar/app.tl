@@ -1310,6 +1310,9 @@ destructive action discard_draft(c: Calendars, e: Event) (
     icon: .trash,
     label: "Discard this event",
 ) {
+    // Only an event nothing was written in has a draft to let go: one with words is the
+    // person's work, and deleting it is Delete event.
+    applies pristine(e) "The event has something in it"
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require pristine(e) "The event has something in it"
     c.events.remove(e)
