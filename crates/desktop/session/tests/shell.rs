@@ -4080,3 +4080,23 @@ fn bar_band_controls(session: &Session) -> Vec<(String, (f64, f64, f64, f64))> {
 fn settle(session: &mut Session) {
     drawn(session);
 }
+/// Run the session at its display's refresh until the screen stops changing: the panel has drawn
+/// the frame its last action asked for.
+fn drawn(session: &mut Session) -> tilo_compositor::Screenshot {
+    let mut last = session.compositor().screenshot("HEADLESS-1").expect("shot");
+    let deadline = tilo_test_env::hang_deadline();
+    loop {
+        session.settle_services();
+        session.step(Duration::from_millis(16)).expect("step");
+        let frame = session.compositor().screenshot("HEADLESS-1").expect("shot");
+        if frame.rgba == last.rgba {
+            return frame;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the screen never settled; the parts say: {:?}",
+            session.shell_parts()
+        );
+        last = frame;
+    }
+}
