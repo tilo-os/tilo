@@ -4716,11 +4716,13 @@ fn search_node(tree: &UiNode) -> Option<String> {
 }
 
 /// The resource an action returned, as itself or inside an optional: an action that may make
-/// nothing (`-> Option<Book>`) still opens what it made when it made one.
+/// nothing (`-> Option<Book>`) still opens what it made when it made one. An action that made
+/// several (`-> List<Book>`) shows the first: a window shows one page, never a pile of them.
 fn made_resource(value: &Value) -> Option<&ResourceRef> {
     match value {
         Value::Ref(made) => Some(&made.target),
         Value::Opt(Some(held)) => made_resource(held),
+        Value::List(made) => made.first().and_then(made_resource),
         _ => None,
     }
 }

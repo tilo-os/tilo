@@ -62,38 +62,109 @@ fn a_delivered_call_answers_the_record_the_app_made() {
     );
 }
 
-/// A delivered action that answers several resources moves no window: the caller is answered with
-/// both, and the window the app shows stays on the place it showed, as an agent's call does.
-#[test]
-fn a_delivered_call_that_answers_several_moves_no_window() {
-    let mut session = Session::new(HANDMADE, "ada");
-    let root = format!("tl:{HANDMADE}:{}", root_id(&session, HANDMADE));
-    let pair = crate::change_marks::action_id(&mut session, &root, "New pair");
-    let before = session.instance().instance().level_resources();
-    let title = session.hosted().window_title().map(str::to_owned);
-    let made = session
-        .invoke(None, None, &root, &pair, &serde_json::Map::new())
-        .expect("the pair is made");
-    assert_eq!(
-        made.resources.len(),
-        2,
-        "the answer names both books: {:?}",
-        made.resources
-    );
+const PAIR: &str = "New pair";
+
+/// The shelf's root and its "New pair": an action that is not the app's primary and answers both
+/// books it puts on the shelf.
+fn pair_of(session: &mut Session) -> (String, String) {
+    let root = format!("tl:{HANDMADE}:{}", root_id(session, HANDMADE));
+    let pair = crate::change_marks::action_id(session, &root, PAIR);
+    (root, pair)
+}
+
+/// What the window shows: its title and the places of its page.
+fn shown(session: &mut Session) -> (Option<String>, std::collections::BTreeSet<String>) {
     session.settle();
+    let title = session.hosted().window_title().map(str::to_owned);
+    (title, session.instance().instance().level_resources())
+}
+
+/// Assert the window shows the first of the books `made` names, and no page for the second: a
+/// window shows one page, and a bulk answer opens no pile of them.
+fn shows_the_first_book(session: &mut Session, made: &[String]) {
+    let (title, places) = shown(session);
     assert_eq!(
-        session.hosted().window_title().map(str::to_owned),
-        title,
-        "the window stays where it was"
+        title.as_deref(),
+        Some("One"),
+        "the window shows the first book"
     );
-    let shown = session.instance().instance().level_resources();
-    for named in &made.resources {
-        assert!(
-            !shown.contains(named),
-            "the call opened no page for {named}: {shown:?}"
-        );
+    let [first, second] = made else {
+        panic!("the answer names both books: {made:?}");
+    };
+    assert!(places.contains(first), "its page is the first: {places:?}");
+    assert!(
+        !places.contains(second),
+        "and no page for the second: {places:?}"
+    );
+}
+
+/// Press "New pair" where the window stands it: on the bar, or behind its More when the bar
+/// folds it away, as a person reaches it.
+fn press_pair(session: &mut Session) {
+    let on_bar = session
+        .window
+        .node_named(PAIR)
+        .is_some_and(|(_, node)| node.bounds().is_some());
+    if !on_bar {
+        session.window.press_named("More actions");
+        session.settle();
     }
-    assert_eq!(shown, before, "the window shows the place it showed");
+    session.window.press_named(PAIR);
+}
+
+/// The books the window's app publishes, by title, with their addresses.
+fn books(session: &mut Session) -> Vec<(String, String)> {
+    let prefix = format!("tl:{HANDMADE}:");
+    let resources = crate::change_marks::Driven::harness(session).resources();
+    let mut books = crate::change_marks::flattened(&resources)
+        .into_iter()
+        .filter(|resource| resource.label == "One" || resource.label == "Two")
+        .filter(|resource| resource.id.as_str().starts_with(&prefix))
+        .map(|resource| (resource.label.clone(), resource.id.as_str().to_owned()))
+        .collect::<Vec<_>>();
+    books.sort();
+    books
+}
+
+/// The titles of [`books`].
+fn titles(session: &mut Session) -> Vec<String> {
+    books(session).into_iter().map(|(title, _)| title).collect()
+}
+
+// USER REQUIREMENT: what a person's own press made comes up in front of them, and a press that
+// makes several things shows the first rather than a pile of pages.
+#[test]
+fn pressing_new_pair_in_the_window_shows_the_first_book() {
+    let mut session = Session::new(HANDMADE, "ada");
+    session.settle();
+    press_pair(&mut session);
+    session.settle();
+    let made = books(&mut session)
+        .into_iter()
+        .map(|(_, address)| address)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        titles(&mut session),
+        ["One", "Two"],
+        "the press put both books on the shelf"
+    );
+    shows_the_first_book(&mut session, &made);
+}
+
+// USER REQUIREMENT: the person's press on the system's surfaces (the shell's palette, a search
+// hit's action) is theirs too: the window comes up on what it made, its first page alone.
+#[test]
+fn a_pressed_new_pair_delivered_from_the_system_shows_the_first_book() {
+    let mut session = Session::new(HANDMADE, "ada");
+    let (root, pair) = pair_of(&mut session);
+    let pressed = ui::tilo_actions::ActionContext {
+        pressed: true,
+        ..ui::tilo_actions::ActionContext::default()
+    };
+    let made = session
+        .invoke(None, Some(&pressed), &root, &pair, &serde_json::Map::new())
+        .expect("the pair is made");
+    shows_the_first_book(&mut session, &made.resources);
     // The window that ran the call showed the place itself: no second window was asked for.
     assert!(
         !session.sent.borrow().iter().any(|request| matches!(
@@ -286,4 +357,107 @@ fn what_an_agents_open_leads_to_is_not_the_persons_press() {
     };
     let signpost = format!("tl:{HANDMADE}:{}", signpost.target.id_string());
     agent_opens_after_a_press(&mut session, &signpost);
+// USER REQUIREMENT: an agent's or a script's call never moves the window someone is looking at:
+// it answers its caller what it made, and the person reading stays where they were.
+#[test]
+fn an_agents_new_pair_leaves_the_window_where_it_was() {
+    let mut session = Session::new(HANDMADE, "ada");
+    let (root, pair) = pair_of(&mut session);
+    let before = shown(&mut session);
+    let agent = ui::tilo_actions::ActionInvoker::agent("helper", "ada").acting_for("ada");
+    let made = session
+        .invoke(Some(agent), None, &root, &pair, &serde_json::Map::new())
+        .expect("the agent's pair is made");
+    assert_eq!(
+        made.resources.len(),
+        2,
+        "the agent hears both books: {made:?}"
+    );
+    assert_eq!(
+        titles(&mut session),
+        ["One", "Two"],
+        "both books are on the shelf"
+    );
+    let after = shown(&mut session);
+    assert_eq!(after, before, "the window stays as it was");
+    assert!(
+        made.resources.iter().all(|book| !after.1.contains(book)),
+        "no book of the agent's opened: {after:?}"
+    );
+}
+
+// USER REQUIREMENT: a call delivered to the window itself (its app running in the window's own
+// process) keeps the same rule as one its workspace's host delivers: an agent's call leaves the
+// window as it was.
+#[test]
+fn an_agents_new_pair_delivered_to_the_window_leaves_it_where_it_was() {
+    use tilolang_process::window::hosted::HostedWindow;
+    let route = collaboration::RouteSpec::app(HANDMADE, uuid::Uuid::new_v4());
+    let spec =
+        tilolang_process::hosted::Spec::new(HANDMADE, route.cluster_id.to_string(), 1, "ada")
+            .in_language("en-US");
+    let window = HostedWindow::in_process(spec, route, package(package_of(HANDMADE)), None)
+        .expect("the app's instance starts");
+    let mut driver = Driver::new(ui::State::new(), Box::new(window), (1280, 800));
+    driver.connect_peer();
+    let root_prefix = format!("tl:{HANDMADE}:root-");
+    let root_of = |driver: &Driver| {
+        crate::change_marks::flattened(&driver.resources())
+            .into_iter()
+            .find(|resource| resource.id.as_str().starts_with(&root_prefix))
+            .map(|resource| {
+                let pair = resource
+                    .actions
+                    .iter()
+                    .find(|action| action.label == PAIR)
+                    .map(|action| action.id.clone());
+                (resource.id.as_str().to_owned(), pair)
+            })
+    };
+    assert!(
+        driver.wait_until(std::time::Duration::from_secs(10), |driver| {
+            root_of(driver).is_some_and(|(_, pair)| pair.is_some())
+        }),
+        "the shelf publishes its New pair"
+    );
+    let (root, pair) = root_of(&driver).expect("the shelf");
+    let pair = pair.expect("its New pair");
+    let title = |driver: &Driver| {
+        driver
+            .root_widget()
+            .as_any()
+            .and_then(|any| any.downcast_ref::<HostedWindow>())
+            .expect("the window is the hosted window")
+            .window_title()
+            .map(str::to_owned)
+    };
+    let before = title(&driver);
+    let agent = tilo_actions::Actor::Member(tilo_actions::MemberId::agent("helper", "ada"));
+    let invocation = driver.deliver_call(&root, &pair, &serde_json::json!({}), agent, None);
+    assert!(
+        driver.wait_until(std::time::Duration::from_secs(10), |driver| {
+            driver
+                .call_updates(invocation)
+                .iter()
+                .any(InvocationUpdate::is_terminal)
+        }),
+        "the app answers: {:?}",
+        driver.call_updates(invocation)
+    );
+    let updates = driver.call_updates(invocation);
+    let [InvocationUpdate::Succeeded { output, .. }] = updates.as_slice() else {
+        panic!("the app succeeded: {updates:?}");
+    };
+    assert_eq!(
+        output.resources.len(),
+        2,
+        "the agent hears both books: {output:?}"
+    );
+    driver.settle();
+    assert_eq!(title(&driver), before, "the window stays as it was");
+    assert_ne!(
+        title(&driver).as_deref(),
+        Some("One"),
+        "no book of the agent's opened"
+    );
 }

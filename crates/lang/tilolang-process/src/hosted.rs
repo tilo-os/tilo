@@ -3063,6 +3063,8 @@ impl Hosted {
     /// Show what a call delivered from outside made or opened where a person sees it: the first
     /// resource its answer names. A window shows one page, so an action answering several (a bulk
     /// import) opens no pile of them, and one answering none opens nothing.
+    ///
+    /// Whether it shows at all is [`Self::shows_answer`]'s.
     fn show_what_it_opened(&mut self, output: &tilo_actions::ActionOutput) {
         if let Some(anchor) = output.resources.first() {
             self.reveal(anchor.clone());
@@ -3172,9 +3174,9 @@ impl Hosted {
         match outcome {
             // What a person's press made shows in the window; a call delivered from outside
             // answers the caller what it made and leaves the window as it was, as a search hit
-            // or an agent's call does.
+            // or an agent's call does ([`Self::shows_answer`]).
             Ok(Ran::Done(output)) => {
-                if pressed || self.returns_page(address) {
+                if self.shows_answer(address, pressed) {
                     self.show_what_it_opened(&output);
                 }
                 Ok(output)
@@ -4840,13 +4842,7 @@ impl Hosted {
         pressed: bool,
         output: &tilo_actions::ActionOutput,
     ) {
-        let windowless = self.spec.shows == Shows::Nothing;
-        let primary = self.is_primary(address);
-        if !self.shows_asked(asked, output)
-            && (self.returns_page(address)
-                || (pressed && (windowless || !primary))
-                || (windowless && !primary))
-        {
+        if !self.shows_asked(asked, output) && self.shows_answer(address, pressed) {
             self.show_what_it_opened(output);
         }
     }
@@ -6764,8 +6760,9 @@ impl Hosted {
                 // What a press made shows, as the person asked for it: a primary action's opens
                 // beside the list as a page of its own where the window has no place for its
                 // kind, and any other action's where the window shows what it made — a note made
-                // under the open one, or a page imported, opens in the notebook's tree.
-                for anchor in output.resources {
+                // under the open one, or a page imported, opens in the notebook's tree. A window
+                // shows one page, so a press that made several shows the first.
+                if let Some(anchor) = output.resources.into_iter().next() {
                     if opens_what_it_made {
                         self.instance.opens_what_it_made(press, anchor);
                     } else {
@@ -6943,6 +6940,24 @@ impl Hosted {
                 press: serial,
             })
             .then_some(call)
+    }
+
+    /// Whether the answer of a call delivered to this instance at `address` moves a window, for
+    /// every way a call is delivered: only a person's own press (`pressed`) shows what it made.
+    /// A call delivered from outside never moves the window someone is looking at; an agent's or
+    /// a script's call answers its caller and leaves the window as it was. An app with no window
+    /// shows the place another action opened in the window the system opens on it (setup's
+    /// hand-off and a search hit's page run `open_pane` on a closed app), and the press that ran
+    /// another action shows its answer in the window: the conversation a Join joined. A primary
+    /// action's made item is the person's own new item, and opens beside the list for their
+    /// press at the window itself. A page an action returns needs a window of its own, and
+    /// always shows.
+    fn shows_answer(&self, address: &ActionAddress, pressed: bool) -> bool {
+        let windowless = self.spec.shows == Shows::Nothing;
+        let primary = self.is_primary(address);
+        self.returns_page(address)
+            || (pressed && (windowless || !primary))
+            || (windowless && !primary)
     }
 
     /// Whether the app declares the action `address` names `primary`: what it made opens as a
