@@ -56,6 +56,9 @@ pub trait Progress: Sync {
     /// A sibling answered this boot: `allowed` released the half, otherwise
     /// the owner denied the unlock and nobody is asked for it again.
     fn decided(&self, sibling: &Sibling, allowed: bool);
+    /// How reaching the person's devices goes, step by step: what a machine with nobody at its
+    /// screen says on its console while it is not asking yet.
+    fn note(&self, line: &str);
 }
 
 pub struct Peers<'a, P: Progress> {
@@ -134,16 +137,31 @@ async fn read_frame(recv: &mut RecvStream) -> Result<SiblingFrame> {
     decode_frame(&body).map_err(|error| anyhow!("{error}"))
 }
 
-async fn dial(endpoint: &Endpoint, sibling: &Sibling) -> Result<Connection> {
+async fn dial(
+    endpoint: &Endpoint,
+    sibling: &Sibling,
+    note: &(dyn Fn(&str) + Sync),
+) -> Result<Connection> {
     let addr = address(sibling)?;
+    note(&format!(
+        "dialling {} ({})",
+        addr.id.fmt_short(),
+        if sibling.endpoint.trim().is_empty() {
+            "found by its key"
+        } else {
+            "at its recorded address"
+        }
+    ));
     let started = tokio::time::Instant::now();
     loop {
         match tokio::time::timeout(DIAL_FOR, endpoint.connect(addr.clone(), UNLOCK_ALPN)).await {
             Ok(Ok(connection)) => return Ok(connection),
             Ok(Err(error)) if started.elapsed() >= REACH_FOR => bail!("{error}"),
             Err(_) if started.elapsed() >= REACH_FOR => bail!("no answer"),
-            _ => tokio::time::sleep(REDIAL_AFTER).await,
+            Ok(Err(error)) => note(&format!("not reached yet: {error}")),
+            Err(_) => note(&format!("no answer within {}s yet", DIAL_FOR.as_secs())),
         }
+        tokio::time::sleep(REDIAL_AFTER).await;
     }
 }
 
@@ -164,7 +182,8 @@ async fn ask(
     attestation: Option<&AttestationSource>,
     transcript: &mut Transcript,
 ) -> Result<Result<Half, Refusal>> {
-    let connection = dial(endpoint, sibling).await?;
+    let connection = dial(endpoint, sibling, &|line| progress.note(line)).await?;
+    progress.note("reached; asking");
     let (mut send, mut recv) = connection
         .open_bi()
         .await
@@ -259,9 +278,15 @@ impl<P: Progress> Siblings for Peers<'_, P> {
         boot_id: BootId,
         slot: SlotId,
     ) -> Result<Half, Refusal> {
+        self.progress
+            .note("opening this boot's peer-network endpoint");
         let endpoint = Endpoint::bind(presets::N0)
             .await
             .map_err(|error| Refusal::Unreachable(format!("no peer-network endpoint: {error}")))?;
+        self.progress.note(&format!(
+            "this boot is {} on the peer network",
+            endpoint.id().fmt_short()
+        ));
         let early = Ask {
             cert,
             key: boot_key,
@@ -331,7 +356,7 @@ pub async fn replay(transcript: &Transcript) -> Result<String> {
     let endpoint = Endpoint::bind(presets::N0)
         .await
         .context("no peer-network endpoint")?;
-    let connection = dial(&endpoint, &sibling).await?;
+    let connection = dial(&endpoint, &sibling, &|_| {}).await?;
     let (mut send, mut recv) = connection
         .open_bi()
         .await

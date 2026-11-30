@@ -211,6 +211,10 @@ impl Progress for BootScreen {
         say(&message);
         screen(&message);
     }
+
+    fn note(&self, line: &str) {
+        say(line);
+    }
 }
 
 struct RealVolume<'a> {
