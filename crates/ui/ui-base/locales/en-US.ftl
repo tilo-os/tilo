@@ -824,10 +824,6 @@ send-to-message-placeholder = Write a message
 send-to-report-placeholder = What went wrong?
 send-to-send = Send
 
-    [one] 1 frame was skipped: the disk was too slow
-   *[other] { $count } frames were skipped: the disk was too slow
-}
-
 ## Block editor
 block-a11y-formula-source = Source editor
 block-a11y-formula-visual = Visual editor
