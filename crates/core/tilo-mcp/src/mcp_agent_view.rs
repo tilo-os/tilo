@@ -67,7 +67,15 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             .await
         {
             Ok((_, instance)) => instance,
-            Err(_) if self.tree.app_of_type(&app).await.is_some() => None,
+            // A path naming a kind, not an app, is read where the app serving it runs. One that
+            // names an app the caller may not start, or whose start was refused, says so: read
+            // elsewhere, it would only answer that no window shows the app.
+            Err(_)
+                if self.tree.app_ref(&app).await.is_err()
+                    && self.tree.app_of_type(&app).await.is_some() =>
+            {
+                None
+            }
             Err(why) => return Err(why.into()),
         };
         // The app `path` names, and the item it names in it: the view is of that item where it

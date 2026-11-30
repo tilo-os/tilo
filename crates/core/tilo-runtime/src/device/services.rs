@@ -5336,9 +5336,16 @@ impl RuntimeServices for Daemon {
     ) -> io::Result<tilo_mcp::SessionFactory<RuntimeActionProvider>> {
         let workspace = self.mcp_workspace(Some(requested))?;
         let host = self.action_provider()?;
+        // The agent acts as the person this workspace knows the device as: a device certified
+        // again for another person acts in the workspaces it joined under the first as the one
+        // it joined as, as its person's own connections do there ([`Self::connection_caller`]).
+        let person = self
+            .workspaces
+            .known_person(&workspace)
+            .map_or_else(|| self.actor.clone(), hex::encode);
         Ok(host.session_factory(
             workspace,
-            self.actor.clone(),
+            person,
             self.policy_origin.capture().map_err(io::Error::other)?,
         ))
     }
