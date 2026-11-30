@@ -905,7 +905,13 @@ impl Source for Content {
         // A provider still answering keeps the moment it was first asked: a query that asks it
         // again (a frame that asks the source again) does not start its patience over, so an
         // answer nothing brings still stops being waited for.
-        let before = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        // Read and let go: the same lock is taken again below to keep what is still coming, and
+        // a guard held across the providers deadlocked the thread that asked (the session's loop).
+        let before = self
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let first_asked = |at: usize| {
             before
                 .iter()
