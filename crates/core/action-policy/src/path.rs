@@ -125,11 +125,6 @@ impl Segment {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TreePath(Vec<Segment>);
 
-/// How specific a grant's node is. Greater is more specific: names beat open
-/// levels position by position, and a deeper node beats its ancestors.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Specificity(Vec<u8>);
-
 impl TreePath {
     /// The root of the tree: covers every workspace.
     #[must_use]
@@ -352,11 +347,6 @@ impl TreePath {
         ancestor.covers(self)
     }
 
-    #[must_use]
-    pub fn specificity(&self) -> Specificity {
-        Specificity(self.trimmed().iter().map(Segment::weight).collect())
-    }
-
     /// How many segments the path has.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -379,7 +369,9 @@ impl TreePath {
         self.0.push(Segment::Name(level, id.into()));
     }
 
-    /// `self.specificity().cmp(&other.specificity())`, without building either.
+    /// How specific `self` is beside `other`: greater is more specific, as
+    /// names beat open levels position by position and a deeper node beats its
+    /// ancestors.
     pub(crate) fn cmp_specificity(&self, other: &Self) -> std::cmp::Ordering {
         let theirs = other.trimmed().iter().map(Segment::weight);
         self.trimmed().iter().map(Segment::weight).cmp(theirs)

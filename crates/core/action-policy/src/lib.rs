@@ -80,7 +80,7 @@ pub fn session_answers<'g>(
 
 pub use grant::{Answer, Context, Grant, GrantId, Grantee, Role};
 pub use member_access::MemberAccess;
-pub use path::{Level, PathError, Segment, Specificity, TreePath};
+pub use path::{Level, PathError, Segment, TreePath};
 pub use policy_edit::{PolicyEdit, PresetMutationError, sort_presets, until_secs};
 pub use readers::ReaderRule;
 pub use roles::{Preset, PresetError, Rule};

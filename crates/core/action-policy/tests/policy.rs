@@ -481,10 +481,6 @@ tilo_test_env::scenario! {
                 .rest()
                 .covers(&TreePath::workspace("r"))
         );
-        assert_eq!(
-            TreePath::workspace("r").rest().specificity(),
-            TreePath::workspace("r").specificity()
-        );
     }
 
     phase overlapping_nodes_share_a_descendant;
@@ -1079,12 +1075,22 @@ tilo_test_env::scenario! {
             workspace.clone(),
             Acting::agent("ag", BOB).acting_for(Acting::person(BOB)),
         )
-        .granted(roles::agent_default(&[mail()]).assign(
-            "ag",
-            &Grantee::agent("ag", BOB),
-            &alice(),
-            &Lifetime::UntilRevoked,
-        ));
+        .granted(
+            Preset::new(
+                "Agent default",
+                "Can read and make undoable changes; outside effects ask first.",
+                vec![
+                    Rule::new(mail(), KindSet::READ_UNDOABLE, Answer::Allow),
+                    Rule::new(mail(), KindSet::OUTSIDE, Answer::Ask),
+                ],
+            )
+            .assign(
+                "ag",
+                &Grantee::agent("ag", BOB),
+                &alice(),
+                &Lifetime::UntilRevoked,
+            ),
+        );
         assert_eq!(agent.people(), vec![BOB]);
         assert_eq!(
             agent.answer(&archive(), ActionKind::Undoable, &cx()),
@@ -1877,9 +1883,16 @@ tilo_test_env::scenario! {
         );
     }
 
-    phase the_agent_default_reads_and_changes_but_asks_outside;
+    phase an_agents_default_grants_read_and_change_but_ask_outside;
     {
-        let preset = roles::agent_default(&[mail()]);
+        let preset = Preset::new(
+            "Agent default",
+            "Can read and make undoable changes; outside effects ask first.",
+            vec![
+                Rule::new(mail(), KindSet::READ_UNDOABLE, Answer::Allow),
+                Rule::new(mail(), KindSet::OUTSIDE, Answer::Ask),
+            ],
+        );
         preset.validate().expect("valid");
         let grants = preset.assign(
             "agent:ag",

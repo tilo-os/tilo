@@ -75,17 +75,6 @@ fn answer(scope: &AnswerScope, kind: ActionKind, answer: Answer) -> Grant {
 tilo_test_env::scenario! {
     fn a_persons_answers_decide_their_agent;
 
-    phase defaults_allow_reading_and_changes_and_ask_before_outside_or_consequential_actions;
-    {
-        use agent_answers::default_answer;
-        assert_eq!(default_answer(ActionKind::Read, false), Answer::Allow);
-        assert_eq!(default_answer(ActionKind::Undoable, false), Answer::Allow);
-        assert_eq!(default_answer(ActionKind::Outside, false), Answer::Ask);
-        // Deleting for good is an undoable-kind action whose contract confirms.
-        assert_eq!(default_answer(ActionKind::Undoable, true), Answer::Ask);
-        assert_eq!(default_answer(ActionKind::Read, true), Answer::Ask);
-    }
-
     phase an_operator_agent_reads_changes_and_asks_before_sending;
     {
         let grants = grants(Vec::new());

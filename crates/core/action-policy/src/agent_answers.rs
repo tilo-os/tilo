@@ -7,8 +7,8 @@
 //! These are ordinary grants on the workspace, named so that setting an answer
 //! again replaces it instead of adding a second one. Without one, a run a
 //! person started takes the agent delegation's answer
-//! ([`tilo_member_types::Acting::handed_preset`]), which is [`default_answer`], the
-//! default a person sees before choosing; an agent acting inside a turn is
+//! ([`tilo_member_types::Acting::handed_preset`]), reading and undoable changes
+//! allowed and outside effects asking first; an agent acting inside a turn is
 //! decided the same way, bounded by the cap its resource narrows.
 //!
 //! An action whose contract asks for confirmation (it sends, publishes or
@@ -308,20 +308,6 @@ pub fn answer_grant(
         answer,
         granted_by,
     )
-}
-
-/// The answer an agent starts with for an action of `kind`, before anyone
-/// chose: reading and undoable changes are allowed, reaching outside the
-/// document asks first, and an action whose contract asks for confirmation
-/// (`consequential`: it deletes for good, publishes, crosses a security
-/// boundary) asks first whatever its kind.
-#[must_use]
-pub const fn default_answer(kind: ActionKind, consequential: bool) -> Answer {
-    match kind {
-        _ if consequential => Answer::Ask,
-        ActionKind::Read | ActionKind::Undoable => Answer::Allow,
-        ActionKind::Outside => Answer::Ask,
-    }
 }
 
 /// How a person admits one of their agents to a workspace, as one plain choice: what it may

@@ -1311,25 +1311,6 @@ pub fn current_role_grants(grants: Vec<Grant>) -> Vec<Grant> {
     out.into_iter().flatten().collect()
 }
 
-/// An agent's default delegation within the scope a person gives it: Read and
-/// Undoable allowed, Outside asks.
-#[must_use]
-pub fn agent_default(scope: &[TreePath]) -> Preset {
-    Preset::new(
-        "Agent default",
-        "Can read and make undoable changes; outside effects ask first.",
-        scope
-            .iter()
-            .flat_map(|node| {
-                [
-                    Rule::new(node.clone(), KindSet::READ_UNDOABLE, Answer::Allow),
-                    Rule::new(node.clone(), KindSet::OUTSIDE, Answer::Ask),
-                ]
-            })
-            .collect(),
-    )
-}
-
 /// What an agent is in a workspace, decided in one place.
 ///
 /// An agent acts inside a turn ([`crate::turn::Turn`]), for the person whose
