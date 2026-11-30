@@ -1628,7 +1628,10 @@ def press(session: Session, selector, verb: str = "activate") -> dict:
     if name:
         return session.click_named(name, verb)
     identity = target.get("identity") or ""
-    if ID_SEP in identity:
+    # Two controls run one action with different arguments (a question's Allow and Don't
+    # allow both answer its record's `resolve`): the identity names either, and the press goes
+    # by the control's own name instead.
+    if ID_SEP in identity and len(session.targets(identities=[identity])) == 1:
         return session.click_doing(identity, verb)
     raise Failed(f"the control {selector!r} is neither named nor does an action")
 
@@ -4012,7 +4015,7 @@ class Walk:
         answer = self.session.invoke_row(rows[0], args)
         if isinstance(answer, dict) and ("Failed" in answer or "Refused" in answer):
             raise Failed(f"{app} {operation} answered {json.dumps(answer)[:500]}")
-        return {"did": f"{app} {operation}", "args": args}
+        return {"did": f"{app} {operation}", "args": args, "answered": json.dumps(answer)[:2000]}
 
     def op_press_when_any(self, value) -> dict:
         """Press the first of `selectors` drawn within `within` seconds (ten by
@@ -5385,6 +5388,17 @@ def main() -> int:
                               if path.stem == options.only_walk]
                     if not walked:
                         raise Failed(f"the {name} family has no walk {options.only_walk!r}")
+            elif options.only_walk and not options.file:
+                # A walk of no family, named in place of the check's own (`--input walk=` on
+                # app-walk/passwords): the step file it names, walked alone as the check's.
+                path = WALKS / f"{options.only_walk}.json"
+                if not path.is_file() or path == MOVED:
+                    raise Failed(f"no walk {options.only_walk!r}: {path} is not a walk")
+                spec = json.loads(path.read_text())
+                if spec.get("family"):
+                    raise Failed(f"the walk {options.only_walk!r} is one of the "
+                                 f"{spec['family']} family: its family's check walks it")
+                walked = [(path, spec)]
             else:
                 path, spec = load_walk(options.app, options.file)
                 name = name or path.stem

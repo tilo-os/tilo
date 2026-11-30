@@ -201,6 +201,12 @@
             "press": "Cancel"
           },
           {
+            "must_not": [
+              "No storage connected yet",
+              "Choose a folder"
+            ]
+          },
+          {
             "must": {
               "see": [
                 "No backups yet"
@@ -237,6 +243,9 @@
               "app": "so.tilo.backups",
               "operation": "finish_setup"
             }
+          },
+          {
+            "wait_for": "Back up now"
           },
           {
             "press": "Back up now"
