@@ -6,7 +6,7 @@
 What a person does, on real booted boxes (tools/ci/e2e-remote.sh makes the host):
 
 1. Box A is created from this tree's dev disk and its person made the way a device's first
-   login makes one (`tilo-vm slot create --identity device`). A is then branched into box B
+   login makes one (`tilo-vm account create --identity device`). A is then branched into box B
    (`tilo-vm vm branch`, which boots B once beside A to have it taken in), which comes up as
    a new device of the same person. Box C is another person's. The boxes meet only on the
    network tilo-vm gives the VMs of one host (`tilolan0`, 198.18.0.0/16).
@@ -359,7 +359,7 @@ class Run:
         except VmError:
             pass
         try:
-            text = box.vm.run("logs", SLOT, "-n", "20000", timeout=120, check=False, slot=False)
+            text = box.vm.run("logs", SLOT, "-n", "20000", timeout=120, check=False, account=False)
         except VmError as exc:
             text = f"tilo-vm logs failed: {exc}"
         noise = ("FRAME-LIFECYCLE", "paint-stats:", "HEAP-MILESTONE", "DEVICE-MEMORY", "frames=")
@@ -408,7 +408,7 @@ class Run:
     def exec_for(box: Box, script: str, seconds: float, check: bool = True) -> str:
         """Run `script` in `box` as its person for up to `seconds`: a command there is stopped
         after a minute unless it is given longer."""
-        return box.vm.run("slot", "exec", "--timeout", str(int(seconds)), "--", "sh", "-c", script,
+        return box.vm.run("account", "exec", "--timeout", str(int(seconds)), "--", "sh", "-c", script,
                           timeout=seconds + 30, check=check)
 
     def agent_beside(self, box: Box, scenario: str, command: list[str], timeout: float = 600,
@@ -608,8 +608,8 @@ class Run:
         outlast tilo-vm's wait; the same create again carries on with it."""
         for attempt in range(1, 4):
             try:
-                box.vm.run("slot", "create", SLOT, "--headful", "--outputs", f"{OUTPUT}@1",
-                           "--identity", "device", timeout=900, slot=False)
+                box.vm.run("account", "create", SLOT, "--headful", "--outputs", f"{OUTPUT}@1",
+                           "--identity", "device", timeout=900, account=False)
                 res.facts[f"onboarding_{box.letter}_attempts"] = attempt
                 return
             except VmError as exc:
