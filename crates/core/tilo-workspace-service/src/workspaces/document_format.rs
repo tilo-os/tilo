@@ -1,9 +1,10 @@
 //! A hosted workspace record: one postcard struct whose field order is the
-//! format, holding what the files beside it do not.
+//! format, its workspace named by its id as a UUID ([`WorkspaceId`]) throughout.
 //!
-//! The record ([`StoredResource`]) holds the join receipts not in the file
-//! beside it yet ([`super::appended`]), and how many that file holds, its
-//! workspace named by its id as a UUID ([`WorkspaceId`]) throughout.
+//! The record ([`StoredResource`]) is the workspace file, written whole as the
+//! change log's compaction; a change of its join log between two such writes is
+//! a record of the log ([`LoggedReceipts::change`]), its join receipts those
+//! added since the change before.
 
 use serde::{Deserialize, Serialize};
 use tilo_files::native::migration::Format;
@@ -60,8 +61,7 @@ fn without_what_it_sent(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     .map_err(|error| error.to_string())
 }
 
-/// The record as it is written: the join receipts not in the file beside it
-/// yet, and how many that holds.
+/// The record as it is written.
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct StoredResource {
     pub(super) version: u32,
@@ -69,29 +69,101 @@ pub(super) struct StoredResource {
     pub(super) workspace_id: WorkspaceId,
     pub(super) owner: DeviceCert,
     pub(super) peer: Vec<super::peer_parts::PeerPart>,
-    /// The log, its join receipts those after the receipts file's.
     pub(super) collaboration: JoinLog,
-    /// How many join receipts the receipts file holds, the first of the
-    /// log's.
+    /// How many join receipts a file beside the record held, as a build that kept them there
+    /// wrote: this build writes 0, and refuses a record that names any.
     pub(super) filed_receipts: u64,
 }
 
 impl WorkspaceDocumentEntry {
-    /// The record `stored` names: `receipted`, the receipts file's, before
-    /// the receipts its log holds.
-    pub(super) fn read(stored: StoredResource, mut receipted: Vec<JoinCompletionRecord>) -> Self {
-        let mut collaboration = stored.collaboration;
-        receipted.append(&mut collaboration.join_completions);
-        collaboration.join_completions = receipted;
-        Self {
+    /// The record `stored` names.
+    ///
+    /// # Errors
+    /// Its join receipts are in a file beside it, which this build does not read.
+    pub(super) fn read(stored: StoredResource) -> Result<Self, String> {
+        if stored.filed_receipts != 0 {
+            return Err(format!(
+                "the record keeps {} join receipts in a file beside it, a layout this build \
+                 does not read",
+                stored.filed_receipts
+            ));
+        }
+        Ok(Self {
             version: DOCUMENT_VERSION,
             workspace: stored.workspace,
             workspace_id: stored.workspace_id,
             owner: stored.owner,
             peer: stored.peer,
-            collaboration,
+            collaboration: stored.collaboration,
+        })
+    }
+}
+
+/// A change of the record's join log as the change log keeps it: the log whole but its join
+/// receipts, of which those from `receipts_from` on.
+#[derive(Serialize, Deserialize)]
+struct LogChange<L> {
+    receipts_from: u64,
+    log: L,
+}
+
+/// How far the change log holds the record's join receipts: how many, and the last of them.
+#[derive(Default)]
+pub(super) struct LoggedReceipts {
+    count: usize,
+    last: Option<JoinCompletionRecord>,
+}
+
+impl LoggedReceipts {
+    /// The change log, or the workspace file, holds every receipt of `log`.
+    pub(super) fn of(log: &JoinLog) -> Self {
+        Self {
+            count: log.join_completions.len(),
+            last: log.join_completions.last().cloned(),
         }
     }
+
+    /// `log` as a change of the record: its receipts since those the change log holds, every
+    /// one of them when the list was changed otherwise than added to.
+    pub(super) fn change(&mut self, log: &JoinLog) -> Result<Vec<u8>, String> {
+        let receipts = &log.join_completions;
+        let from =
+            if self.count > 0 && receipts.get(self.count.wrapping_sub(1)) == self.last.as_ref() {
+                self.count
+            } else {
+                0
+            };
+        let change = postcard::to_stdvec(&LogChange {
+            receipts_from: from as u64,
+            log: LogRef::of(log, from),
+        })
+        .map_err(|error| error.to_string())?;
+        *self = Self::of(log);
+        Ok(change)
+    }
+
+    /// Forget what the change log was known to hold: a change appended may not have reached it.
+    pub(super) fn unsure(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Take `change`, a change of the record's join log ([`LoggedReceipts::change`]), into `log`.
+pub(super) fn take_change(log: &mut JoinLog, change: &[u8]) -> Result<(), String> {
+    let LogChange {
+        receipts_from,
+        log: mut changed,
+    } = postcard::from_bytes::<LogChange<JoinLog>>(change).map_err(|error| error.to_string())?;
+    let mut receipts = std::mem::take(&mut log.join_completions);
+    let from = usize::try_from(receipts_from)
+        .ok()
+        .filter(|from| *from <= receipts.len())
+        .ok_or("a change of the join log follows receipts the log does not hold")?;
+    receipts.truncate(from);
+    receipts.append(&mut changed.join_completions);
+    changed.join_completions = receipts;
+    *log = changed;
+    Ok(())
 }
 
 /// [`StoredResource`] borrowed from the record held, as it is written.
@@ -106,8 +178,8 @@ pub(super) struct StoredDocumentRef<'a> {
     pub(super) filed_receipts: u64,
 }
 
-/// The join log as a written record holds it, borrowed: its receipts
-/// those the receipts file does not hold. The log's own layout.
+/// The join log as a written record holds it, borrowed: its receipts from one on. The log's
+/// own layout.
 #[derive(Serialize)]
 pub(super) struct LogRef<'a> {
     pub(super) invitations: &'a [InvitationEntry],
@@ -115,6 +187,19 @@ pub(super) struct LogRef<'a> {
     pub(super) join_completions: &'a [JoinCompletionRecord],
     pub(super) membership_challenges: &'a [MembershipChallengeRecord],
     pub(super) administration: &'a [AdministrationRecord],
+}
+
+impl<'a> LogRef<'a> {
+    /// `log`, its receipts from the one at `from` on.
+    pub(super) fn of(log: &'a JoinLog, from: usize) -> Self {
+        Self {
+            invitations: &log.invitations,
+            join_challenges: &log.join_challenges,
+            join_completions: log.join_completions.get(from..).unwrap_or_default(),
+            membership_challenges: &log.membership_challenges,
+            administration: &log.administration,
+        }
+    }
 }
 
 /// Why the workspace kept at `path` under the state directory `dir` does not open: its own words,

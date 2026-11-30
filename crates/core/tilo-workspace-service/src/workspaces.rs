@@ -30,7 +30,6 @@ mod admitting;
 #[cfg(feature = "apps")]
 mod agents_list;
 pub mod app_files;
-mod appended;
 #[cfg(feature = "agents")]
 mod applications;
 // The grant a person gives with an approve of an asked record.
@@ -312,11 +311,10 @@ const DOCUMENT_VERSION: u32 = 6;
 /// what the server retains brings them back.
 const KEEP_FOLLOWED: Duration = Duration::from_secs(1);
 
-/// Everything a hosted workspace keeps across restarts. Written atomically
-/// after each decision, before it is carried or answered; the large parts
-/// of `peer` are files of their own ([`peer_parts`]), and the join receipts
-/// are in a file appended to beside it ([`appended`]), all written before it
-/// ([`document_format::StoredResource`]).
+/// Everything a hosted workspace keeps across restarts: each decision's change appended to the
+/// workspace's change log before it is carried or answered, and the whole written into the
+/// workspace file as the log's compaction ([`document_format::StoredResource`]), the large parts
+/// of `peer` files of their own ([`peer_parts`]).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct WorkspaceDocumentEntry {
     version: u32,
@@ -326,13 +324,6 @@ struct WorkspaceDocumentEntry {
     peer: Vec<peer_parts::PeerPart>,
     collaboration: collaboration::CollaborationState,
 }
-
-/// The extension of the file beside a workspace record holding its join
-/// receipts ([`appended`]).
-const RECEIPTS: &str = "joins";
-
-/// The file of a workspace's join receipts.
-type Receipts = appended::Appended<tilo_peer_state::join_log::JoinCompletionRecord>;
 
 /// A workspace this server hosts.
 pub struct HostedWorkspace {
@@ -345,8 +336,11 @@ pub struct HostedWorkspace {
     path: PathBuf,
     /// The files of `record.peer`'s large parts.
     parts: peer_parts::PeerParts,
-    /// The join receipts of `record.collaboration`, in their own file.
-    receipts: Receipts,
+    /// How far the change log holds the join receipts of `record.collaboration`.
+    receipts: document_format::LoggedReceipts,
+    /// The bytes of the last change of the record appended to the change log.
+    #[cfg(test)]
+    record_change: usize,
     /// The channel keys of the device this host runs on, asked for the
     /// records of this workspace: `None` when that device keeps no channel
     /// keys, and the workspace's records are then held in the clear.
@@ -526,7 +520,7 @@ pub(crate) fn kept_report(
     // today's layout and the file that names them.
     let reading = peer_parts::PeerParts::reading(path);
     reading
-        .logged(&blake3::hash(&bytes), &mut stored.peer)
+        .logged(&blake3::hash(&bytes), &mut stored.peer, &mut |_| Ok(()))
         .map_err(|error| format!("{}: {error}", path.display()))?;
     let kept = reading
         .load(&stored.peer)
@@ -612,17 +606,19 @@ impl HostedWorkspace {
                     document_format::FORMAT.name
                 )
             })?;
-        let mut parts = peer_parts::PeerParts::open(&path)?;
-        let (receipts, receipted) =
-            appended::Appended::open(&path, RECEIPTS, stored.filed_receipts)?;
         // The record names the workspace's owner, a fact of its membership
         // that every holder keeps as it was handed over; the device opening
         // it only writes what this host changes, and is never taken for the
         // owner.
-        let mut record = WorkspaceDocumentEntry::read(stored, receipted);
+        let mut record = WorkspaceDocumentEntry::read(stored)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let mut parts = peer_parts::PeerParts::open(&path)?;
         // The changes kept after the file was last written whole.
+        let collaboration = &mut record.collaboration;
         let logged = parts
-            .logged(&file, &mut record.peer)
+            .logged(&file, &mut record.peer, &mut |change| {
+                document_format::take_change(collaboration, change)
+            })
             .map_err(|error| format!("workspace change log: {error}"))?;
         let kept = parts
             .load(&record.peer)
@@ -656,11 +652,11 @@ impl HostedWorkspace {
             // Parts an interrupted write left behind.
             parts.collect(&record.peer);
         }
-        let mut workspace = Self::assemble(record, peer, path, parts, receipts, device)?;
+        let mut workspace = Self::assemble(record, peer, path, parts, device)?;
         if again {
             workspace.record.peer = today;
             workspace
-                .persist()
+                .write_whole()
                 .map_err(|error| format!("workspace written again whole: {error}"))?;
         } else {
             workspace.parts.written(&workspace.record.peer);
@@ -669,13 +665,12 @@ impl HostedWorkspace {
     }
 
     /// A workspace of `entry` and its replica `peer`, kept at `path` with
-    /// its `parts` and its receipts' file.
+    /// its `parts`.
     fn assemble(
         entry: WorkspaceDocumentEntry,
         peer: StatePeer,
         path: PathBuf,
         parts: peer_parts::PeerParts,
-        receipts: Receipts,
         device: Option<&DeviceKeys>,
     ) -> Result<Self, String> {
         let kept_heads = peer.workspace_heads();
@@ -692,11 +687,13 @@ impl HostedWorkspace {
             removals: removals::Removals::open(&path)
                 .map_err(|error| format!("removals: {error}"))?,
             resources,
+            receipts: document_format::LoggedReceipts::of(&entry.collaboration),
+            #[cfg(test)]
+            record_change: 0,
             record: entry,
             peer: Replica::new(peer),
             made_at_ms,
             parts,
-            receipts,
             // Read before the path moves into the workspace.
             handed_by: holding::handed_by(&path),
             member: member::member_of(&path),
@@ -722,17 +719,49 @@ impl HostedWorkspace {
         Ok(workspace)
     }
 
-    /// Write the record as it stands ([`document_format::StoredResource`]): the
-    /// join receipts added since the last write appended to their file, then
-    /// the workspace file naming how many it holds. A write costs what the
-    /// change added, not the workspace's size.
+    /// Keep the record as it stands, its copy the replica as it stands ([`Self::keep_record`]).
     fn persist(&mut self) -> Result<(), String> {
+        let shared = self.peer.shared();
+        let peer = shared.lock();
+        self.keep_record(&peer)
+    }
+
+    /// Keep the record as it stands, `peer` its copy: what changed since it was last kept, the
+    /// copy and the join log, appended to the change log as one change, on disk before this
+    /// answers. A change costs what it changed, not the workspace's size. A record whose copy
+    /// the log cannot follow is written whole instead ([`Self::write_whole`]).
+    fn keep_record(&mut self, peer: &StatePeer) -> Result<(), String> {
+        let change = self.receipts.change(&self.record.collaboration)?;
+        #[cfg(test)]
+        {
+            self.record_change = change.len();
+        }
+        match self.parts.log(peer, &mut self.record.peer, Some(&change)) {
+            Ok(Some(change)) => {
+                let kept = self.kept(change).finish();
+                kept.inspect_err(|error| self.not_kept(error))?;
+                self.publish_invitations();
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            Err(error) => {
+                tracing::debug!(workspace = %self.workspace(), %error, "the record is written whole");
+                self.record.peer = self.parts.stage(peer)?;
+                self.write_whole()
+            }
+        }
+    }
+
+    /// Write the record whole into the workspace file, the parts it names before it: the
+    /// change log's compaction, made where a workspace starts and where its log cannot follow.
+    fn write_whole(&mut self) -> Result<(), String> {
         let write = self.file_write()?;
         if let Err(error) = self.parts.files().write(&write) {
             self.unsure();
             return Err(error);
         }
         self.parts.written(&self.record.peer);
+        self.receipts = document_format::LoggedReceipts::of(&self.record.collaboration);
         self.publish_invitations();
         Ok(())
     }
@@ -771,35 +800,22 @@ impl HostedWorkspace {
         });
     }
 
-    /// The files a write of the workspace file found appended may hold
-    /// entries the workspace file on disk does not name.
+    /// A change of the record may not have reached the change log: the next names every join
+    /// receipt again.
     fn unsure(&mut self) {
         self.receipts.unsure();
     }
 
-    /// The workspace file as the record stands, to write: the join receipts
-    /// added since the last write are appended to their file first.
+    /// The workspace file as the record stands, to write.
     fn file_write(&mut self) -> Result<peer_parts::FileWrite, String> {
-        let log = &self.record.collaboration;
-        let filed_receipts = self.receipts.file(&log.join_completions)?;
-        let beyond = |filed: u64| usize::try_from(filed).map_err(|error| error.to_string());
         let record = document_format::StoredDocumentRef {
             version: DOCUMENT_VERSION,
             workspace: &self.record.workspace,
             workspace_id: self.record.workspace_id,
             owner: &self.record.owner,
             peer: &self.record.peer,
-            collaboration: document_format::LogRef {
-                invitations: &log.invitations,
-                join_challenges: &log.join_challenges,
-                join_completions: log
-                    .join_completions
-                    .get(beyond(filed_receipts)?..)
-                    .unwrap_or_default(),
-                membership_challenges: &log.membership_challenges,
-                administration: &log.administration,
-            },
-            filed_receipts,
+            collaboration: document_format::LogRef::of(&self.record.collaboration, 0),
+            filed_receipts: 0,
         };
         let bytes = postcard::to_stdvec(&record).map_err(|error| error.to_string())?;
         Ok(self.parts.file_write(&self.path, bytes, &self.record.peer))
@@ -980,15 +996,13 @@ impl HostedWorkspace {
         // disk can take seconds, and every read of the workspace, the broker's among them,
         // answers meanwhile from the state as it stood.
         replica.unlocked(|| {
-            let mut record = self.record.clone();
-            record.peer = self.parts.stage(&candidate)?;
-            record.collaboration = state(&record, &candidate)?;
-            let prior = std::mem::replace(&mut self.record, record);
-            let persisted = self.persist();
-            if persisted.is_err() {
-                self.record = prior;
+            let collaboration = state(&self.record, &candidate)?;
+            let prior = std::mem::replace(&mut self.record.collaboration, collaboration);
+            let kept = self.keep_record(&candidate);
+            if kept.is_err() {
+                self.record.collaboration = prior;
             }
-            persisted
+            kept
         })?;
         self.kept_heads = candidate.workspace_heads();
         **replica = candidate;

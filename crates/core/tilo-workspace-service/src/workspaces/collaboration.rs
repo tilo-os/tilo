@@ -1534,7 +1534,7 @@ impl<'a, 'b> HeldWorkspace<'a, 'b> {
                 log(&hosted(record, peer.into(), self.answering)).map_err(|error| error.to_string())
             },
         )?;
-        // The commit wrote the whole record, the log staged before
+        // The commit kept the whole record, the log staged before
         // included.
         self.staged = false;
         self.committed = true;

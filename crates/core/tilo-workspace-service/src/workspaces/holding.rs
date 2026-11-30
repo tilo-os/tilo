@@ -46,7 +46,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use web_time::SystemTime;
 
 use super::links::{Link, Links};
-use super::{HostedWorkspace, Workspaces, appended, peer_parts};
+use super::{HostedWorkspace, Workspaces, peer_parts};
 
 /// How long a holder of a workspace's keys handed the workspace waits to open what it holds
 /// before it refuses the hand-over: the frames that admit it travel with it, so it is a bound on
@@ -287,9 +287,8 @@ impl HostedWorkspace {
             peer: parts.stage(&peer)?,
             collaboration: super::collaboration::CollaborationState::default(),
         };
-        let (receipts, _) = appended::Appended::open(&path, super::RECEIPTS, 0)?;
-        let mut this = Self::assemble(entry, peer, path, parts, receipts, device)?;
-        this.persist()?;
+        let mut this = Self::assemble(entry, peer, path, parts, device)?;
+        this.write_whole()?;
         Ok(this)
     }
 }

@@ -30,6 +30,13 @@ fn write(
     record: &str,
     large: bool,
 ) -> Result<(), String> {
+    publish(workspace, key, record, large);
+    workspace.unkept = true;
+    workspace.keep_followed()
+}
+
+/// Write `record` into `workspace`'s copy, in memory.
+fn publish(workspace: &HostedWorkspace, key: &SigningKey, record: &str, large: bool) {
     use automerge::transaction::Transactable as _;
     let mut doc = automerge::AutoCommit::new();
     let text = if large {
@@ -48,8 +55,6 @@ fn write(
         .publication_mut()
         .publish_document(APP, record, doc.save(), key, SystemTime::now())
         .unwrap();
-    workspace.unkept = true;
-    workspace.keep_followed()
 }
 
 /// The records `path`'s workspace holds once it opens again.
@@ -212,4 +217,46 @@ fn a_copy_let_go_writes_nothing_and_its_writer_hears_so() {
     assert!(write(&mut workspace, &key, "late", false).is_err());
     let opened = opened(&workspace.path, &["kept"]);
     assert!(opened.peer().document(APP, "late").is_none());
+}
+
+/// A change of the record, of its copy and its join log at once, is one change of the log: a
+/// part stopped at any step of keeping it opens with all of it or none of it, and with all of it
+/// when it was answered.
+#[test]
+fn a_change_of_the_record_opens_whole_or_not_at_all_wherever_it_stopped() {
+    use crate::workspaces::change_log::stops;
+    for stop in 0u8.. {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut workspace, key) = made(dir.path());
+        let path = workspace.path.clone();
+        write(&mut workspace, &key, "first", false).unwrap();
+        publish(&workspace, &key, "second", false);
+        let mut state = workspace.collaboration().clone();
+        state.record_administration([stop; 32], [1; 32], 7);
+        stops::after(usize::from(stop));
+        let kept = workspace.commit_state(state);
+        let stopped = stops::release();
+        // The part ends as a killed process does.
+        drop(workspace);
+
+        let opened = opened(&path, &["first"]);
+        let logged = opened
+            .collaboration()
+            .administration
+            .iter()
+            .any(|record| record.request_id == [stop; 32]);
+        let copied = opened.peer().document(APP, "second").is_some();
+        assert_eq!(
+            logged, copied,
+            "stopped at step {stop}: the change opens whole or not at all"
+        );
+        assert!(
+            kept.is_err() || logged,
+            "stopped at step {stop}: an answered change is kept"
+        );
+        if !stopped {
+            kept.unwrap();
+            break;
+        }
+    }
 }

@@ -26,12 +26,13 @@ use std::sync::{Arc, Mutex};
 
 use tilo_lock::MutexRecover as _;
 
-/// The bit of a record's length that marks it as the store's: the host's copy's records leave
-/// it clear, as every log written before the store's records were kept here does.
+/// The bits of a record's length that say what it keeps: the store's documents, frames the
+/// device's store keeps, or a change of the host's record. A record with none of them is of the
+/// layout before the host's record was kept with its copy, which this build refuses.
 const DOCUMENTS: u32 = 1 << 31;
-
-/// The bit of a record's length that marks it as frames the device's store keeps.
 const FRAMES: u32 = 1 << 30;
+const RECORD: u32 = 1 << 29;
+const KINDS: u32 = DOCUMENTS | FRAMES | RECORD;
 
 /// Why a write of a workspace this device let go is refused.
 pub(super) const LET_GO: &str = "the workspace was let go on this device";
@@ -99,7 +100,8 @@ pub(super) enum Holder {
 /// What a record keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
-    /// A change of the host's copy of the members' history.
+    /// A change of the host's record of the workspace: its copy of the members' history, its
+    /// join log, or both.
     Peer,
     /// What a store document took.
     Documents,
@@ -148,15 +150,15 @@ pub(super) struct Record {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Appended(pub(super) u64);
 
-/// The frame of `body` as the log keeps it: its length (four bytes, little-endian, the top bit
-/// set for the store's), the first eight bytes of its BLAKE3 hash, then the body.
+/// The frame of `body` as the log keeps it: its length (four bytes, little-endian, its top bits
+/// its kind), the first eight bytes of its BLAKE3 hash, then the body.
 pub(super) fn frame(kind: Kind, body: &[u8]) -> Result<Vec<u8>, String> {
     let len = u32::try_from(body.len())
         .ok()
-        .filter(|len| len & (DOCUMENTS | FRAMES) == 0)
+        .filter(|len| len & KINDS == 0)
         .ok_or("a change is too large for the workspace's change log")?;
     let len = match kind {
-        Kind::Peer => len,
+        Kind::Peer => len | RECORD,
         Kind::Documents => len | DOCUMENTS,
         Kind::Frames => len | FRAMES,
     };
@@ -174,63 +176,48 @@ fn check(body: &[u8]) -> [u8; 8] {
     hash.first_chunk::<8>().copied().unwrap_or_default()
 }
 
-/// What a segment holds: its whole records, and where the first that is not whole starts, if
-/// one is.
-struct Read {
-    records: Vec<Record>,
-    /// Where the first record that does not read starts, and whether it runs to the segment's
-    /// end: a record a crash cut short does, one damaged with others after it does not.
-    cut: Option<(u64, bool)>,
+/// How a segment's whole records end.
+#[derive(Clone, Copy)]
+enum End {
+    /// At the segment's end.
+    Whole,
+    /// At a record that does not read, from this byte on: one a crash cut short runs to the
+    /// segment's end (`true`), one damaged with others after it does not.
+    Cut(u64, bool),
+    /// At a whole record, from this byte on, of a kind this build does not read.
+    Foreign(u64),
 }
 
-/// The records of `bytes`, segment `segment`.
-fn read(segment: u64, bytes: &[u8]) -> Read {
+/// The whole records of `bytes`, segment `segment`, and how they end.
+fn read(segment: u64, bytes: &[u8]) -> (Vec<Record>, End) {
     let mut records = Vec::new();
     let mut at = 0usize;
     loop {
         let rest = bytes.get(at..).unwrap_or_default();
         if rest.is_empty() {
-            return Read { records, cut: None };
+            return (records, End::Whole);
         }
-        let cut = |to_end: bool| Some((at as u64, to_end));
-        let Some((len, rest)) = rest.split_first_chunk::<4>() else {
-            return Read {
-                records,
-                cut: cut(true),
-            };
-        };
-        let len = u32::from_le_bytes(*len);
-        let kind = if len & DOCUMENTS != 0 {
-            Kind::Documents
-        } else if len & FRAMES != 0 {
-            Kind::Frames
-        } else {
-            Kind::Peer
-        };
-        let Ok(body_len) = usize::try_from(len & !(DOCUMENTS | FRAMES)) else {
-            return Read {
-                records,
-                cut: cut(true),
-            };
-        };
-        let Some((hash, rest)) = rest.split_first_chunk::<8>() else {
-            return Read {
-                records,
-                cut: cut(true),
-            };
-        };
-        let Some((body, after)) = rest.split_at_checked(body_len) else {
-            return Read {
-                records,
-                cut: cut(true),
-            };
+        let header = rest.split_first_chunk::<4>().and_then(|(len, rest)| {
+            let len = u32::from_le_bytes(*len);
+            let (hash, rest) = rest.split_first_chunk::<8>()?;
+            Some((
+                len,
+                hash,
+                rest.split_at_checked(usize::try_from(len & !KINDS).ok()?)?,
+            ))
+        });
+        let Some((len, hash, (body, after))) = header else {
+            return (records, End::Cut(at as u64, true));
         };
         if check(body) != *hash {
-            return Read {
-                records,
-                cut: cut(after.is_empty()),
-            };
+            return (records, End::Cut(at as u64, after.is_empty()));
         }
+        let kind = match len & KINDS {
+            DOCUMENTS => Kind::Documents,
+            FRAMES => Kind::Frames,
+            RECORD => Kind::Peer,
+            _ => return (records, End::Foreign(at as u64)),
+        };
         at = bytes.len().saturating_sub(after.len());
         records.push(Record {
             kind,
@@ -320,9 +307,9 @@ fn read_all(dir: &Path) -> Result<(Vec<Record>, Cuts), String> {
     for segment in found {
         let path = dir.join(segment.to_string());
         let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let read = read(segment, &bytes);
+        let (read, end) = read(segment, &bytes);
         if let Some((cut, at)) = torn
-            && !read.records.is_empty()
+            && !read.is_empty()
         {
             return Err(format!(
                 "{}: segment {cut} of the workspace's change log does not read from byte {at} \
@@ -330,18 +317,25 @@ fn read_all(dir: &Path) -> Result<(Vec<Record>, Cuts), String> {
                 dir.display()
             ));
         }
-        records.extend(read.records);
-        match read.cut {
-            None if torn.is_some() => cuts.push((segment, 0)),
-            None => {}
-            Some((at, true)) => {
+        records.extend(read);
+        match end {
+            End::Whole if torn.is_some() => cuts.push((segment, 0)),
+            End::Whole => {}
+            End::Cut(at, true) => {
                 torn.get_or_insert((segment, at));
                 cuts.push((segment, if torn == Some((segment, at)) { at } else { 0 }));
             }
-            Some((at, false)) => {
+            End::Cut(at, false) => {
                 return Err(format!(
                     "{}: segment {segment} of the workspace's change log does not read at byte \
                      {at}, and holds changes after it that may have been answered",
+                    path.display()
+                ));
+            }
+            End::Foreign(at) => {
+                return Err(format!(
+                    "{}: segment {segment} of the workspace's change log holds a change at byte \
+                     {at} of a layout this build does not read",
                     path.display()
                 ));
             }

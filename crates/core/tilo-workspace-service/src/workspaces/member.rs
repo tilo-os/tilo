@@ -42,7 +42,7 @@ use tilo_user_identity::DeviceCert;
 
 use super::actions::NAME;
 use super::resources::Restored;
-use super::{Held, HostedWorkspace, Workspaces, appended, peer_parts};
+use super::{Held, HostedWorkspace, Workspaces, peer_parts};
 
 /// How long naming the person in a workspace they just joined may take.
 const NAMING_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
@@ -639,9 +639,8 @@ impl HostedWorkspace {
             peer: parts.stage(&peer)?,
             collaboration: super::collaboration::CollaborationState::default(),
         };
-        let (receipts, _) = appended::Appended::open(&path, super::RECEIPTS, 0)?;
-        let mut this = Self::assemble(entry, peer, path, parts, receipts, device)?;
-        this.persist()?;
+        let mut this = Self::assemble(entry, peer, path, parts, device)?;
+        this.write_whole()?;
         Ok(this)
     }
 }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::workspace_documents::Carrying;
 use neighbour_wire::NeighbourMsg;
 
-use super::{HostedWorkspace, KEEP_FOLLOWED, WeakWorkspaces, Workspaces, peer_parts};
+use super::{HostedWorkspace, KEEP_FOLLOWED, WeakWorkspaces, Workspaces, change_log, peer_parts};
 use ed25519_dalek::SigningKey;
 use tilo_lock::MutexRecover as _;
 use tilo_server_protocol::WorkspaceId;
@@ -298,9 +298,9 @@ impl HostedWorkspace {
         kept.finish().inspect_err(|error| self.not_kept(error))
     }
 
-    /// A change [`Self::keep_later`] appended was not flushed, for `error`: the copy is written
+    /// A change appended to the change log was not flushed, for `error`: the copy is written
     /// whole with the next write it takes.
-    fn not_kept(&mut self, error: &str) {
+    pub(super) fn not_kept(&mut self, error: &str) {
         self.unsure();
         self.unkept = true;
         self.parts.unbase();
@@ -319,33 +319,37 @@ impl HostedWorkspace {
         self.unkept = false;
         let logged = {
             let peer = self.peer.lock();
-            self.parts.log(&peer, &mut self.record.peer)
+            self.parts.log(&peer, &mut self.record.peer, None)
         };
         match logged {
             Ok(None) => Ok(None),
-            Ok(Some(change)) => {
-                let whole = if self.parts.whole_due() {
-                    self.file_write()
-                        .inspect_err(|error| {
-                            self.parts.whole_dropped();
-                            tracing::warn!(workspace = %self.workspace(), %error, "a workspace file was not named whole; its change log keeps its changes");
-                        })
-                        .ok()
-                } else {
-                    None
-                };
-                Ok(Some(peer_parts::Kept {
-                    files: self.parts.files(),
-                    change,
-                    whole,
-                }))
-            }
+            Ok(Some(change)) => Ok(Some(self.kept(change))),
             Err(error) => {
                 tracing::debug!(workspace = %self.workspace(), %error, "the copy is written whole");
                 self.keep_whole()
                     .inspect_err(|error| self.not_kept(error))?;
                 Ok(None)
             }
+        }
+    }
+
+    /// What is left to do once `change` was appended: flush it, and write the file whole when
+    /// its log holds as much as it does.
+    pub(super) fn kept(&mut self, change: change_log::Appended) -> peer_parts::Kept {
+        let whole = if self.parts.whole_due() {
+            self.file_write()
+                .inspect_err(|error| {
+                    self.parts.whole_dropped();
+                    tracing::warn!(workspace = %self.workspace(), %error, "a workspace file was not named whole; its change log keeps its changes");
+                })
+                .ok()
+        } else {
+            None
+        };
+        peer_parts::Kept {
+            files: self.parts.files(),
+            change,
+            whole,
         }
     }
 
@@ -357,7 +361,7 @@ impl HostedWorkspace {
             self.parts.name(&peer)?
         };
         let prior = std::mem::replace(&mut self.record.peer, named);
-        self.persist().inspect_err(|_| self.record.peer = prior)
+        self.write_whole().inspect_err(|_| self.record.peer = prior)
     }
 
     /// Take a member's write into the host's copy, in memory:

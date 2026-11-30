@@ -147,10 +147,9 @@ async fn letting_one_more_person_in_costs_the_same_however_many_are_in() {
     );
 }
 
-/// The size of a workspace's record as written for the last of `members`
-/// people coming through the entry, without the peer state's parts it holds
-/// inline, and of the files beside it.
-async fn document_after(members: u32) -> (usize, u64) {
+/// The bytes of the change of its record a workspace appended to its change log for the last
+/// of `members` people coming through the entry.
+async fn change_after(members: u32) -> usize {
     let dir = tempfile::tempdir().unwrap();
     let (key, cert) = hosting_device();
     let server = test_host(dir.path(), &key, &cert).await;
@@ -159,39 +158,22 @@ async fn document_after(members: u32) -> (usize, u64) {
     for n in 0..members {
         entry_arrival(&workspaces, &cert, &workspace, n).await;
     }
-    let path = workspaces
-        .workspace(&workspace)
-        .await
-        .unwrap()
-        .lock()
-        .await
-        .path
-        .clone();
-    let mut record: super::super::document_format::StoredResource =
-        postcard::from_bytes(&std::fs::read(&path).unwrap()).unwrap();
-    record.peer.clear();
-    let own = postcard::to_stdvec(&record).unwrap().len();
-    let size = |path: &std::path::Path| std::fs::metadata(path).map_or(0, |file| file.len());
-    let beside = size(&path.with_extension(super::super::RECEIPTS));
+    let held = workspaces.workspace(&workspace).await.unwrap();
+    let change = held.lock().await.record_change;
     drop(workspaces);
     server.shutdown().await;
-    (own, beside)
+    change
 }
 
-/// The record a workspace writes with every change holds no more of its own
-/// for 40 people than for 10: their join receipts are appended to the file
-/// beside it, and the record names how many it holds. (The peer state's parts it names are the peer
-/// state's own layout.)
+/// The change of its record a workspace appends for an arrival holds no more for 40 people than
+/// for 10: it names the newcomer's join receipt, not the receipt of everyone admitted before.
 #[tokio::test]
-async fn the_record_written_for_an_arrival_does_not_grow_with_the_workspace() {
-    let (small, small_beside) = document_after(10).await;
-    let (large, large_beside) = document_after(40).await;
+async fn the_change_appended_for_an_arrival_does_not_grow_with_the_workspace() {
+    let small = change_after(10).await;
+    let large = change_after(40).await;
+    assert!(small > 0, "an arrival appends a change of the record");
     assert!(
         large <= small + 8,
-        "the record of 40 people holds {large} B of its own, of 10 people {small} B"
-    );
-    assert!(
-        large_beside > small_beside,
-        "what the 30 more people added is kept beside the record"
+        "the change of 40 people holds {large} B, of 10 people {small} B"
     );
 }

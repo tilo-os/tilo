@@ -10,12 +10,13 @@
 //! hash. A part is written once, before the workspace file or change that names
 //! it, and removed once nothing written names it any more.
 //!
-//! A member's write changes a few parts of thousands. It is kept by appending what changed to
-//! the workspace's change log (`<workspace>.changes/`), beside the workspace file: the parts
-//! the list holds now, as runs of the list before it and the parts it did not hold, each of
-//! those with its bytes, large or not. The appended change is on disk before the write is
-//! answered, and one flush keeps every change appended while the one before it was flushed
-//! ([`ChangeLog::sync`]): a write writes no file of its own. Once the log holds as much as the
+//! A member's write changes a few parts of thousands, and a governance change a few parts and
+//! the workspace's join log. Either is kept by appending what changed to the workspace's change
+//! log (`<workspace>.changes/`), beside the workspace file: the parts the list holds now, as
+//! runs of the list before it and the parts it did not hold, each of those with its bytes, large
+//! or not, and what the record above the copy changed ([`Self::log`]). The appended change is on
+//! disk before the write is answered, and one flush keeps every change appended while the one
+//! before it was flushed ([`ChangeLog::sync`]): a write writes no file of its own. Once the log holds as much as the
 //! workspace file, the file is written again whole, away from the writes, with the files of the
 //! large parts it names, and the log's segments it holds are removed ([`PartFiles::write`]).
 //!
@@ -67,6 +68,21 @@ pub(super) enum PeerPart {
 enum Step {
     Same { from: u64, len: u64 },
     Part(PeerPart),
+}
+
+/// A change of the record as the log keeps it: the copy's list of parts after it, and the
+/// record's own change, opaque here.
+#[derive(Deserialize)]
+struct Change {
+    peer: Vec<Step>,
+    record: Option<Vec<u8>>,
+}
+
+/// A [`Change`] as it is appended.
+#[derive(Serialize)]
+struct AppendingChange<'a> {
+    peer: Vec<Appending<'a>>,
+    record: Option<Bytes<'a>>,
 }
 
 /// A [`Step`] as a change is appended: a part it did not hold with its bytes, large or not, so
@@ -324,11 +340,13 @@ impl PeerParts {
     }
 
     /// `parts`, the list the workspace file of hash `file` names, as the changes its log kept
-    /// after that file leave it. Whether the log held any.
+    /// after that file leave it, each change of the record above it handed to `take` in order.
+    /// Whether the log held any.
     pub(super) fn logged(
         &self,
         file: &blake3::Hash,
         parts: &mut Vec<PeerPart>,
+        take: &mut dyn FnMut(&[u8]) -> Result<(), String>,
     ) -> Result<bool, String> {
         let dir = self.files.log.dir();
         let (_, marked) = change_log::segments(&dir)?;
@@ -346,10 +364,13 @@ impl PeerParts {
                 continue;
             }
             let segment = record.at.segment;
-            let change: Vec<Step> = postcard::from_bytes(&record.body)
-                .map_err(|error| format!("{}: segment {segment}: {error}", dir.display()))?;
-            apply(parts, change)
-                .map_err(|error| format!("{}: segment {segment}: {error}", dir.display()))?;
+            let at = |error: String| format!("{}: segment {segment}: {error}", dir.display());
+            let change: Change =
+                postcard::from_bytes(&record.body).map_err(|error| at(error.to_string()))?;
+            apply(parts, change.peer).map_err(at)?;
+            if let Some(change) = change.record {
+                take(&change).map_err(at)?;
+            }
             any = true;
         }
         // The file holds every change of the segments it was marked in, and of every segment
@@ -421,8 +442,9 @@ impl PeerParts {
                 });
     }
 
-    /// Append what `peer` changed since the state last named or logged to the change log, and
-    /// take it into `list`, the record's list of parts. `None` when nothing changed.
+    /// Append what `peer` changed since the state last named or logged to the change log, with
+    /// `record`, what the record above it changed, and take it into `list`, the record's list of
+    /// parts. `None` when nothing changed.
     ///
     /// # Errors
     /// The list does not name the last state ([`Self::written`]), or the change could not be
@@ -431,6 +453,7 @@ impl PeerParts {
         &mut self,
         peer: &StatePeer,
         list: &mut Vec<PeerPart>,
+        record: Option<&[u8]>,
     ) -> Result<Option<Appended>, String> {
         if !self.based {
             return Err("the workspace file does not name the state its changes follow".into());
@@ -444,7 +467,7 @@ impl PeerParts {
                 runs.as_slice(),
                 [tilo_peer_state::PartRun::Same { from: 0, .. }] | []
             );
-        if unchanged {
+        if unchanged && record.is_none() {
             return Ok(None);
         }
         let mut staged = HashMap::new();
@@ -466,8 +489,11 @@ impl PeerParts {
             }
         }
         self.based = false;
-        let body = postcard::to_stdvec(&appending).map_err(|error| error.to_string())?;
-        drop(appending);
+        let body = postcard::to_stdvec(&AppendingChange {
+            peer: appending,
+            record: record.map(Bytes),
+        })
+        .map_err(|error| error.to_string())?;
         let framed = change_log::frame(change_log::Kind::Peer, &body)?;
         let appended = {
             let (appended, _) = self.files.log.append(&framed)?;

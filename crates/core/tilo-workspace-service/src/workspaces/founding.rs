@@ -18,8 +18,8 @@ use tilo_user_identity::{DeviceCert, RevocationList};
 use web_time::SystemTime;
 
 use super::{
-    DOCUMENT_VERSION, DeviceKeys, HostedWorkspace, RECEIPTS, WorkspaceDocumentEntry, appended,
-    collaboration, peer_parts, select_exact_admission,
+    DOCUMENT_VERSION, DeviceKeys, HostedWorkspace, WorkspaceDocumentEntry, collaboration,
+    peer_parts, select_exact_admission,
 };
 
 impl HostedWorkspace {
@@ -107,10 +107,9 @@ impl HostedWorkspace {
             peer: parts.stage(&peer)?,
             collaboration: collaboration::CollaborationState::default(),
         };
-        let (receipts, _) = appended::Appended::open(&path, RECEIPTS, 0)?;
-        let mut this = Self::assemble(record, peer, path, parts, receipts, Some(device))?;
+        let mut this = Self::assemble(record, peer, path, parts, Some(device))?;
         this.unsent.push(founding);
-        this.persist()?;
+        this.write_whole()?;
         Ok(this)
     }
 }

@@ -54,13 +54,7 @@ fn written(record: &StoredResource) -> Vec<u8> {
         workspace_id: record.workspace_id,
         owner: &record.owner,
         peer: &record.peer,
-        collaboration: LogRef {
-            invitations: &record.collaboration.invitations,
-            join_challenges: &record.collaboration.join_challenges,
-            join_completions: &record.collaboration.join_completions,
-            membership_challenges: &record.collaboration.membership_challenges,
-            administration: &record.collaboration.administration,
-        },
+        collaboration: LogRef::of(&record.collaboration, 0),
         filed_receipts: record.filed_receipts,
     })
     .unwrap()
