@@ -269,6 +269,32 @@ tilo_test_env::scenario! {
                 .unwrap_or_else(|| panic!("the menu offers {name}: {:?}", menu.children))
         };
         let _ = row("Paste without formatting");
+        // Every row the menu draws is one a reader, a walk and an agent find, the last two
+        // among them: a row below the menu's first viewport is still a row of the menu.
+        for name in [
+            "Cut",
+            "Copy",
+            "Paste",
+            "Paste without formatting",
+            "Select all",
+            "Bold",
+            "Italic",
+            "Underline",
+            "Strikethrough",
+            "Heading 1",
+            "Heading 2",
+            "Heading 3",
+            "Body text",
+            "Bulleted list",
+            "Numbered list",
+        ] {
+            let node = row(name);
+            let bounds = node.bounds.unwrap_or_else(|| panic!("{name} stands nowhere"));
+            assert!(
+                bounds.x1 > bounds.x0 && bounds.y1 > bounds.y0,
+                "{name} is drawn: {bounds:?}"
+            );
+        }
         let copy = row("Copy")
             .action_target
             .clone()
