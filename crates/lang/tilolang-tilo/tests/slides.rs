@@ -1037,7 +1037,9 @@ mod cases {
                 &[("kind", s.case("ElementKind", "ElementKind.rect"))],
             );
             assert_eq!(s.elements(&slide).len(), held + 1);
-            let before = s.changes();
+            // The removal is a version of the slide whose elements the item left, not of the
+            // deck: the deck's history names no field of a slide's.
+            let before = s.rt.versions(&slide).expect("the slide's versions read").len();
 
             s.call(
                 "delete_element",
@@ -1046,12 +1048,13 @@ mod cases {
             assert_eq!(s.elements(&slide).len(), held, "the deletion lands at once");
 
             // Every change the deletion made is one invocation: one step for a person to undo.
-            let made = &s.changes()[before.len()..];
-            assert!(!made.is_empty(), "the deletion changed the deck");
+            let versions = s.rt.versions(&slide).expect("the slide's versions read");
+            let made = &versions[before..];
+            assert!(!made.is_empty(), "the deletion changed the slide");
             let invocation = made[0].invocation.clone();
             assert!(invocation.is_some(), "the deletion is a run of its own");
             assert!(
-                made.iter().all(|note| note.invocation == invocation),
+                made.iter().all(|version| version.invocation == invocation),
                 "the deletion is one step: {made:?}"
             );
         }
