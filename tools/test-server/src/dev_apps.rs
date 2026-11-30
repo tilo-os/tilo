@@ -515,6 +515,21 @@ pub fn install_named(store: &Path, apps: &[&str]) -> Vec<String> {
     installed
 }
 
+/// Install the apps `apps` names into the store the device of `home` reads, with the runtimes
+/// they run on: what a person's computer holds once they installed the apps, before its daemon
+/// starts. A daemon reads its store once, as it starts, so a test that launches one of these apps
+/// installs it before its daemon is started.
+///
+/// # Panics
+/// The run built no app of a name, the store refuses one, or a file cannot be written.
+pub fn install_into_device_store(home: &tilo_test_env::TestHome, apps: &[&str]) {
+    let store = home.data().join("tilo-apps");
+    let installed = install_named(&store, apps);
+    let ids: Vec<&str> = installed.iter().map(String::as_str).collect();
+    assert_eq!(ids, apps, "the device's store holds the apps it starts");
+    install_runtimes(&store.join("runtimes"));
+}
+
 /// Build the tilolang package written at `dir` (a directory of `.tl` files) and install it into
 /// the store `store`, signing it with the test process's publisher key. A shell-style package in
 /// a test is written into a scratch directory and installed here, exactly as a person installs

@@ -103,8 +103,23 @@ fn fixture() -> Fixture {
         "Shell",
         &keys.cert,
         &keys.device,
-        async |_| {},
+        async |service| {
+            // The apps the tests play are installed in the workspace, as the person installs
+            // them there: the person's own Browser and Mail keep their records in it.
+            for app in [BROWSER, MAIL] {
+                tilo_workspace_service::workspaces::fixtures::install_app(
+                    service.workspaces(),
+                    WORKSPACE,
+                    app,
+                )
+                .await
+                .expect("the workspace installs the app");
+            }
+        },
     );
+    // The apps these tests play are installed on this computer, as the person installed them:
+    // its daemon decides their launches from the store it reads as it starts.
+    crate::common::dev_apps::install_into_device_store(&home, &[BROWSER, MAIL]);
     Fixture {
         keys,
         state: home.state().to_path_buf(),
@@ -276,15 +291,19 @@ fn a_persons_own_session_has_no_vault_item_used_for_a_page_and_says_why() {
         "{:?}",
         replies[0]
     );
-    assert!(
-        matches!(
-            &replies[1],
-            Ok(Reply::ItemRefused { invocation, reason })
-                if *invocation == fill && reason.contains("holds no Browser of that workspace")
-        ),
-        "{:?}",
-        replies[1]
-    );
+    match &replies[1] {
+        Ok(Reply::ItemRefused { invocation, reason }) => {
+            assert_eq!(
+                *invocation, fill,
+                "the ask is answered in its own invocation"
+            );
+            assert!(
+                reason.contains("holds no Browser of that workspace"),
+                "the refusal says why: {reason}"
+            );
+        }
+        other => panic!("the ask for an item's text is refused with its reason: {other:?}"),
+    }
 }
 
 /// Only Browser asks about vault items: another app's question is refused, and its ask for
@@ -294,13 +313,17 @@ fn an_app_that_is_not_browser_is_told_that_only_browser_has_a_page_filled() {
     let fill = tilo_actions::InvocationId::new();
     let replies = asked_of_the_session(&fixture(), MAIL, item_asks(fill));
     assert!(replies[0].is_err(), "{:?}", replies[0]);
-    assert!(
-        matches!(
-            &replies[1],
-            Ok(Reply::ItemRefused { invocation, reason })
-                if *invocation == fill && reason.contains("Only Browser")
-        ),
-        "{:?}",
-        replies[1]
-    );
+    match &replies[1] {
+        Ok(Reply::ItemRefused { invocation, reason }) => {
+            assert_eq!(
+                *invocation, fill,
+                "the ask is answered in its own invocation"
+            );
+            assert!(
+                reason.contains("Only Browser"),
+                "the refusal says why: {reason}"
+            );
+        }
+        other => panic!("the ask for an item's text is refused with its reason: {other:?}"),
+    }
 }
