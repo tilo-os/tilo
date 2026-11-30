@@ -11,7 +11,6 @@ name = "tilo_agent_session"
 path = "src/lib.rs"
 
 [dependencies]
-tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
 tilo-action-services = { version = "0.1.0", path = "../action-services" }
 tilo-peer-state = { path = "../tilo-peer-state" }
 # Each record is a framework member of its app's resource kind; the
@@ -27,6 +26,7 @@ agent-provider-config = { package = "tilo-agent-provider-config", path = "../../
 serde.workspace = true
 serde_json.workspace = true
 blake3.workspace = true
+tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
 # Agents' sessions do their I/O on the host's runtime, or one of their own.
 tracing.workspace = true
 
@@ -43,7 +43,6 @@ tilo-server-protocol = { path = "../tilo-server-protocol" }
 tilo-session-client = { path = "../session-client", features = ["toolkit"] }
 tilo-server-client = { path = "../tilo-server-client" }
 tilo-user-identity = { path = "../tilo-user-identity" }
-tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 # The bounds and fixtures a unit test waits and builds with.
 tilo-test-env = { path = "../../../tools/test-env", features = ["tokio"] }

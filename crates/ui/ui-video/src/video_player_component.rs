@@ -784,11 +784,11 @@ impl tilo_ui_base::widget::Widget for DeclaredVideo {
     }
 
     /// The next picture of what plays, and the fade of its controls.
-    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_clock::time::Instant> {
         self.player.next_wake_deadline()
     }
 
-    fn serve_deadline(&mut self, now: tilo_process_services::time::Instant) -> bool {
+    fn serve_deadline(&mut self, now: tilo_clock::time::Instant) -> bool {
         self.player.serve_deadline(now)
     }
 
@@ -1097,9 +1097,9 @@ mod tests {
         );
         assert!(fading < until, "the controls fade before they go");
         let into_the_fade = until
-            .checked_sub(tilo_process_services::time::Duration::from_millis(5))
+            .checked_sub(tilo_clock::time::Duration::from_millis(5))
             .expect("the last moments of the fade");
-        tilo_process_services::time::testing::with_monotonic_time(into_the_fade, || {
+        tilo_clock::time::testing::with_monotonic_time(into_the_fade, || {
             assert!(
                 video.player.controls_opacity() < 0.9,
                 "mid-fade, the controls are mostly gone"

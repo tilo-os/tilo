@@ -1,13 +1,13 @@
 use vello::kurbo::{Point, Rect};
 
 use super::{Anchor, Drawing, Ink, Shape, Weight};
-use tilo_process_services::time::Duration;
+use tilo_clock::time::Duration;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{component::PropType, component::Value};
 use tilo_ui_base::{tokens::EffectiveMotion, tokens::Motion, tokens::TextRole};
 
 /// The `to` of the drawing's second arc as drawn at `at`.
-fn drawn_to(drawing: &Drawing, at: tilo_process_services::time::Instant) -> f64 {
+fn drawn_to(drawing: &Drawing, at: tilo_clock::time::Instant) -> f64 {
     let _frame = tilo_ui_base::motion::pin_frame_at(at);
     let shapes = drawing
         .shapes_at(at)
@@ -190,7 +190,7 @@ tilo_test_env::scenario! {
     phase a_new_reading_moves_from_where_it_is_drawn_and_comes_to_rest;
     {
         let mut drawing = drawn_ring(EffectiveMotion::new(Motion::default(), false));
-        let start = tilo_process_services::time::now();
+        let start = tilo_clock::time::now();
         {
             let _frame = tilo_ui_base::motion::pin_frame_at(start);
             drawing.set_shapes(ring(0.8));
@@ -209,7 +209,7 @@ tilo_test_env::scenario! {
     phase a_reading_taken_mid_flight_goes_on_from_where_it_is_drawn;
     {
         let mut drawing = drawn_ring(EffectiveMotion::new(Motion::default(), false));
-        let start = tilo_process_services::time::now();
+        let start = tilo_clock::time::now();
         {
             let _frame = tilo_ui_base::motion::pin_frame_at(start);
             drawing.set_shapes(ring(0.8));
@@ -230,7 +230,7 @@ tilo_test_env::scenario! {
 
     phase reduced_motion_and_a_still_feel_land_at_once;
     {
-        let start = tilo_process_services::time::now();
+        let start = tilo_clock::time::now();
         let _frame = tilo_ui_base::motion::pin_frame_at(start);
         let mut reduced = drawn_ring(EffectiveMotion::new(Motion::default(), true));
         reduced.set_shapes(ring(0.8));
@@ -410,7 +410,7 @@ tilo_test_env::scenario! {
 
     phase the_first_reading_and_a_new_form_land_at_once;
     {
-        let start = tilo_process_services::time::now();
+        let start = tilo_clock::time::now();
         let _frame = tilo_ui_base::motion::pin_frame_at(start);
         let mut first = Drawing::default();
         first.set_shapes(ring(0.2));

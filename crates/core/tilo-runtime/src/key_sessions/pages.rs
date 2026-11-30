@@ -195,7 +195,7 @@ struct CallRoute {
     signs: Vec<OwnRecordAsk>,
     /// When the view last said which call pictures it shows: the tiles it draws just changed, so
     /// the page follows its window closely for a while instead of every couple of seconds.
-    tiles_at: Option<tilo_process_services::time::Instant>,
+    tiles_at: Option<tilo_clock::time::Instant>,
 }
 
 enum Held {
@@ -906,7 +906,7 @@ impl Inner {
         );
         if let Some(route) = calls.routes.get_mut(&page) {
             if tiles {
-                route.tiles_at = Some(tilo_process_services::time::now());
+                route.tiles_at = Some(tilo_clock::time::now());
             }
             route.steps.push((request_id, request));
         }
@@ -948,9 +948,8 @@ impl Inner {
             .routes
             .get(&page)
             .and_then(|route| route.tiles_at);
-        let showing = asked_at.is_some_and(|at| {
-            tilo_process_services::time::now().saturating_duration_since(at) < TILES_SETTLE
-        });
+        let showing = asked_at
+            .is_some_and(|at| tilo_clock::time::now().saturating_duration_since(at) < TILES_SETTLE);
         if showing {
             LIVE_FOLLOW_EVERY
         } else {

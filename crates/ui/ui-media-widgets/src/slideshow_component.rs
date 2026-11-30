@@ -3,7 +3,7 @@
 //! the view's; the advance is a frame's, never a change to the workspace.
 
 use crate::image_viewer_component::{ImageViewerProps, ZoomableImage};
-use tilo_process_services::time::{Duration, Instant};
+use tilo_clock::time::{Duration, Instant};
 use tilo_ui::pictures::Pictures;
 use tilo_ui::widget::PictureSource;
 use tilo_ui_base::widget::Widget;

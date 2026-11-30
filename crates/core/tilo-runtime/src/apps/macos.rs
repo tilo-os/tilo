@@ -140,17 +140,17 @@ pub(super) fn launch(
         // The process draws nothing, takes the app's actions and publishes what it offers, and
         // ends after the idle time a tilolang process does; the dispatch starts it again.
         env.push((
-            OsString::from(tilo_process_services::process::NO_WINDOW_ENV),
+            OsString::from(tilo_process::environment::NO_WINDOW_ENV),
             OsString::from("1"),
         ));
         env.push((
-            OsString::from(tilo_process_services::process::NO_WINDOW_IDLE_ENV),
+            OsString::from(tilo_process::environment::NO_WINDOW_IDLE_ENV),
             OsString::from(crate::IDLE.as_secs().to_string()),
         ));
     } else if shows == super::Shows::Connection {
         // It keeps the app's connection, with no idle end, until the device stops it.
         env.push((
-            OsString::from(tilo_process_services::process::NO_WINDOW_ENV),
+            OsString::from(tilo_process::environment::NO_WINDOW_ENV),
             OsString::from("1"),
         ));
     }

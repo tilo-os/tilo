@@ -8,7 +8,7 @@
 )]
 
 use std::f64::consts::{FRAC_PI_2, TAU};
-use tilo_process_services::time::{Duration, Instant};
+use tilo_clock::time::{Duration, Instant};
 
 use vello::Scene;
 use vello::kurbo::{Affine, Circle, Point, Rect};
@@ -181,7 +181,7 @@ impl PieChart {
             legend_detail_w: 0.0,
             frame: PlotFrame::fill(80.0),
             transition_from: None,
-            transition_started: tilo_process_services::time::now(),
+            transition_started: tilo_clock::time::now(),
             lifts: Vec::new(),
             reduce_motion: false,
             legend: false,
@@ -384,7 +384,7 @@ impl PieMarks {
         let previous = std::mem::replace(&mut self.slices, slices);
         if self.style.animate_changes && !self.reduce_motion {
             self.transition_from = Some(previous);
-            self.transition_started = tilo_process_services::time::now();
+            self.transition_started = tilo_clock::time::now();
         } else {
             self.transition_from = None;
         }
@@ -406,8 +406,7 @@ impl PieMarks {
         (!self.reduce_motion
             && self.style.animate_changes
             && self.transition_from.is_some()
-            && tilo_process_services::time::now()
-                .saturating_duration_since(self.transition_started)
+            && tilo_clock::time::now().saturating_duration_since(self.transition_started)
                 < data_change_time())
             || self
                 .lifts
@@ -898,7 +897,7 @@ mod tests {
                     PieSlice::new("b", "B", 3.0, Color::BLACK),
                     PieSlice::new("c", "C", 2.0, Color::from_rgb8(1, 2, 3)),
                 ]);
-                let midpoint = tilo_process_services::time::now();
+                let midpoint = tilo_clock::time::now();
                 chart.marks.transition_started =
                     midpoint.checked_sub(Duration::from_millis(100)).unwrap();
                 let progress = chart.marks.animation_progress_at(midpoint);
@@ -1012,7 +1011,7 @@ mod tests {
                 PieSlice::new("b", "B", 1.0, Color::BLACK),
             ]);
             let motion = EffectiveMotion::new(theme.tokens.motion, false);
-            let start = tilo_process_services::time::now();
+            let start = tilo_clock::time::now();
             chart.marks.frame.inspection.hovered = Some(1);
             chart.marks.advance_lifts(start, motion);
             assert!(

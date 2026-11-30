@@ -139,7 +139,7 @@ impl Magnify {
     }
 
     /// Follow the pointer: set the growth's target and lay the child at what that is now.
-    fn follow(&mut self, now: tilo_process_services::time::Instant) {
+    fn follow(&mut self, now: tilo_clock::time::Instant) {
         let timing = ControlChange::magnify(self.motion);
         self.extra.set(self.target(), timing, now);
         let scale = self.extra.get(now);

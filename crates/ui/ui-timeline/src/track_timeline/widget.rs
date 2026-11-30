@@ -249,7 +249,7 @@ pub struct TrackTimeline {
     bar: Scrollbar,
     /// The spans let go of, by their keys, held where they were dropped until the view says
     /// where they stand, or until each one's moment passes with no answer: then they glide back.
-    pending: Vec<(String, tilo_process_services::time::Instant)>,
+    pending: Vec<(String, tilo_clock::time::Instant)>,
 }
 
 impl TrackTimeline {
@@ -838,14 +838,13 @@ impl TrackTimeline {
         }
         // Nothing will answer a change no view handles: it glides back at once.
         let wait = if unanswered {
-            tilo_process_services::time::Duration::ZERO
+            tilo_clock::time::Duration::ZERO
         } else {
-            tilo_process_services::time::Duration::from_millis(ANSWER_WAIT_MS)
+            tilo_clock::time::Duration::from_millis(ANSWER_WAIT_MS)
         };
-        self.pending
-            .push((key, tilo_process_services::time::now() + wait));
+        self.pending.push((key, tilo_clock::time::now() + wait));
         if unanswered {
-            self.settle_pending(tilo_process_services::time::now());
+            self.settle_pending(tilo_clock::time::now());
         }
         let Some(span) = self.tracks.get(track).and_then(|t| t.spans.get(index)) else {
             return;
@@ -869,10 +868,10 @@ impl TrackTimeline {
 
     /// A dropped span the view has not answered for by `now` glides back to where it stands,
     /// and so does every span dropped with it.
-    fn settle_pending(&mut self, now: tilo_process_services::time::Instant) -> bool {
+    fn settle_pending(&mut self, now: tilo_clock::time::Instant) -> bool {
         let (due, waiting): (
-            Vec<(String, tilo_process_services::time::Instant)>,
-            Vec<(String, tilo_process_services::time::Instant)>,
+            Vec<(String, tilo_clock::time::Instant)>,
+            Vec<(String, tilo_clock::time::Instant)>,
         ) = self.pending.drain(..).partition(|(_, by)| *by <= now);
         self.pending = waiting;
         if due.is_empty() {
@@ -2070,11 +2069,11 @@ impl Widget for TrackTimeline {
             || self.lift.values().any(|v| v.is_moving(now))
     }
 
-    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_clock::time::Instant> {
         self.pending.iter().map(|(_, by)| *by).min()
     }
 
-    fn serve_deadline(&mut self, now: tilo_process_services::time::Instant) -> bool {
+    fn serve_deadline(&mut self, now: tilo_clock::time::Instant) -> bool {
         self.settle_pending(now)
     }
 

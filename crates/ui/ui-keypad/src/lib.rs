@@ -92,7 +92,7 @@
     )
 )]
 
-use tilo_process_services::time::{Duration, Instant, now};
+use tilo_clock::time::{Duration, Instant, now};
 
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};

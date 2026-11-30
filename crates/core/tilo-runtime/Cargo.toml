@@ -51,7 +51,7 @@ required-features = ["test-support"]
 
 [dependencies]
 tilo-capabilities = { version = "0.1.0", path = "../capabilities" }
-tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
+tilo-process = { version = "0.1.0", path = "../../platform/tilo-process" }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 tilo-action-types.workspace = true
 tilo-member-types.workspace = true

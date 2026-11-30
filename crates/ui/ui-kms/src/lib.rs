@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::os::fd::{AsFd as _, OwnedFd};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use tilo_process_services::time::Instant;
+use tilo_clock::time::Instant;
 
 use rustix::event::{EventfdFlags, PollFd, PollFlags};
 use tilo_ui_base::{InputDevice as Device, InteractionEnvironment};
@@ -232,10 +232,10 @@ impl Host {
         let mut damage = SurfaceDamage::default();
         let mut scene = vello::Scene::new();
         let mut wants = true;
-        let mut next_frame = tilo_process_services::time::now();
+        let mut next_frame = tilo_clock::time::now();
         app.set_interaction_environment(self.environment(app.interaction_environment()));
         loop {
-            let now = tilo_process_services::time::now();
+            let now = tilo_clock::time::now();
             let asked = std::mem::take(
                 &mut *self
                     .shared
@@ -336,7 +336,7 @@ impl Host {
     /// Sleep until a device, the display or the wake has something, or the
     /// next deadline.
     fn wait(&mut self, app: &App, wants: bool, next_frame: Instant) -> Result<(), HostError> {
-        let now = tilo_process_services::time::now();
+        let now = tilo_clock::time::now();
         let deadline = if wants && !self.display.flip_pending() {
             Some(next_frame)
         } else {
@@ -387,7 +387,7 @@ impl Host {
 #[must_use]
 pub fn next_deadline(app: &App) -> Option<Instant> {
     [
-        app.surface_next_frame(tilo_process_services::time::now()),
+        app.surface_next_frame(tilo_clock::time::now()),
         app.screen_reader_deadline(),
     ]
     .into_iter()

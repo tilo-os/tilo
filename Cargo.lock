@@ -15207,7 +15207,6 @@ dependencies = [
  "tilo-automation",
  "tilo-clock",
  "tilo-peer-state",
- "tilo-process-services",
  "tilo-resource",
  "tilo-server-client",
  "tilo-server-protocol",
@@ -15493,7 +15492,6 @@ dependencies = [
  "tilo-peer-facts",
  "tilo-peer-state",
  "tilo-person-services",
- "tilo-process-services",
  "tilo-recurrence",
  "tilo-reference",
  "tilo-registry-types",
@@ -20352,7 +20350,7 @@ dependencies = [
  "tilo-peer-facts",
  "tilo-peer-state",
  "tilo-person-services",
- "tilo-process-services",
+ "tilo-process",
  "tilo-reference",
  "tilo-registry-types",
  "tilo-remote-actions",
@@ -22054,8 +22052,8 @@ dependencies = [
  "serde_json",
  "tilo-actions",
  "tilo-automerge-fork",
+ "tilo-clock",
  "tilo-component-scan",
- "tilo-process-services",
  "tilo-taffy",
  "tilo-test-env",
  "tilo-ui",
@@ -22191,8 +22189,8 @@ dependencies = [
 name = "tilo-ui-charts"
 version = "0.1.0"
 dependencies = [
+ "tilo-clock",
  "tilo-component-scan",
- "tilo-process-services",
  "tilo-sort",
  "tilo-taffy",
  "tilo-test-env",
@@ -22327,8 +22325,8 @@ dependencies = [
 name = "tilo-ui-drawing"
 version = "0.1.0"
 dependencies = [
+ "tilo-clock",
  "tilo-component-scan",
- "tilo-process-services",
  "tilo-taffy",
  "tilo-test-env",
  "tilo-ui",
@@ -22349,8 +22347,9 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tilo-automerge-fork",
+ "tilo-clock",
  "tilo-component-scan",
- "tilo-process-services",
+ "tilo-rt",
  "tilo-sort",
  "tilo-taffy",
  "tilo-test-env",
@@ -22401,8 +22400,8 @@ dependencies = [
 name = "tilo-ui-keypad"
 version = "0.1.0"
 dependencies = [
+ "tilo-clock",
  "tilo-component-scan",
- "tilo-process-services",
  "tilo-taffy",
  "tilo-test-env",
  "tilo-ui",
@@ -22422,8 +22421,8 @@ dependencies = [
  "drm-ffi",
  "input",
  "rustix 1.1.6",
+ "tilo-clock",
  "tilo-cpu-raster",
- "tilo-process-services",
  "tilo-settings-store",
  "tilo-ui-app",
  "tilo-ui-base",
@@ -22448,9 +22447,9 @@ dependencies = [
 name = "tilo-ui-map"
 version = "0.1.0"
 dependencies = [
+ "tilo-clock",
  "tilo-component-scan",
  "tilo-cpu-raster",
- "tilo-process-services",
  "tilo-taffy",
  "tilo-test-env",
  "tilo-ui",
@@ -22479,9 +22478,10 @@ dependencies = [
  "base64 0.22.1",
  "fluent",
  "tilo-actions",
+ "tilo-clock",
  "tilo-component-scan",
  "tilo-media",
- "tilo-process-services",
+ "tilo-rt",
  "tilo-taffy",
  "tilo-test-env",
  "tilo-ui",
@@ -22566,8 +22566,8 @@ dependencies = [
  "serde_json",
  "tilo-actions",
  "tilo-automerge-fork",
+ "tilo-clock",
  "tilo-component-scan",
- "tilo-process-services",
  "tilo-settings-model",
  "tilo-sort",
  "tilo-taffy",
@@ -22652,8 +22652,8 @@ name = "tilo-ui-secret"
 version = "0.1.0"
 dependencies = [
  "tilo-automerge-fork",
+ "tilo-clock",
  "tilo-component-scan",
- "tilo-process-services",
  "tilo-taffy",
  "tilo-test-env",
  "tilo-ui",
@@ -22670,8 +22670,8 @@ name = "tilo-ui-timeline"
 version = "0.1.0"
 dependencies = [
  "jiff 0.2.37",
+ "tilo-clock",
  "tilo-component-scan",
- "tilo-process-services",
  "tilo-taffy",
  "tilo-test-env",
  "tilo-ui",
@@ -22689,9 +22689,9 @@ name = "tilo-ui-video"
 version = "0.1.0"
 dependencies = [
  "tilo-automerge-fork",
+ "tilo-clock",
  "tilo-component-scan",
  "tilo-media",
- "tilo-process-services",
  "tilo-sort",
  "tilo-taffy",
  "tilo-test-env",
@@ -22712,10 +22712,10 @@ dependencies = [
  "image",
  "serde_json",
  "serial_test",
+ "tilo-clock",
  "tilo-lock",
  "tilo-page-engine",
  "tilo-paint-stream",
- "tilo-process-services",
  "tilo-test-env",
  "tilo-ui",
  "tilo-ui-base",
@@ -22732,10 +22732,10 @@ dependencies = [
  "serde_json",
  "tilo-actions",
  "tilo-automerge-fork",
+ "tilo-clock",
  "tilo-collaboration",
  "tilo-component-scan",
  "tilo-presentation",
- "tilo-process-services",
  "tilo-taffy",
  "tilo-test-env",
  "tilo-ui",

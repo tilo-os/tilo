@@ -102,7 +102,7 @@ pub struct PeerPointers {
 
 impl PeerPointers {
     fn take(&mut self, props: PeerPointersProps) {
-        let now = tilo_process_services::time::now();
+        let now = tilo_clock::time::now();
         if self.place != props.place {
             if let Some(wells) = &self.wells {
                 wells.point(&self.place, self.rect, Vec::new());
@@ -281,7 +281,7 @@ impl Widget for PeerPointers {
         )]
         let (scene, transform, text, theme, mut env) = ctx.parts();
         self.dirty = false;
-        let now = tilo_process_services::time::now();
+        let now = tilo_clock::time::now();
         self.chats.prune(now);
         let window = self.window();
         if self.pointers.is_empty() || window.width() <= 0.0 || window.height() <= 0.0 {
@@ -324,7 +324,7 @@ impl Widget for PeerPointers {
     /// A pointer at rest asks for no frame: only something moved, or a bubble or a reaction on its
     /// way, does.
     fn needs_redraw(&self) -> bool {
-        self.dirty || self.chats.animating(tilo_process_services::time::now())
+        self.dirty || self.chats.animating(tilo_clock::time::now())
     }
 
     fn is_layout_dirty(&self) -> bool {

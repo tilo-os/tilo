@@ -25,7 +25,7 @@ lazy-adblock = ["webview-adblock", "tilo-webview/lazy-adblock"]
 local-daemons = ["tilo-webview/local-daemons"]
 
 [dependencies]
-tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
+tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
 tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false }
 tilo-ui-base = { version = "0.1.0", path = "../ui-base", default-features = false }
 tilo-webview = { version = "0.1.0", path = "../../engines/tilo-webview" }
@@ -39,6 +39,7 @@ tracing.workspace = true
 vello.workspace = true
 
 [dev-dependencies]
+tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock", features = ["test-support"] }
 tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false, features = ["test-support"] }
 # Its own tests drive a page without Chromium.
 tilo-webview = { version = "0.1.0", path = "../../engines/tilo-webview", features = ["test-support"] }

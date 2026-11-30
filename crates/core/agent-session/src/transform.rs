@@ -27,7 +27,7 @@
 
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tilo_process_services::time::Duration;
+use tilo_clock::time::Duration;
 
 /// The kinds of work a model is chosen by: what [`TransformModel`] is asked
 /// for and [`Transform::kind`] answers.
@@ -1060,7 +1060,7 @@ pub fn run_until(
     model: &dyn TransformModel,
     stop: &AtomicBool,
 ) -> Result<ActionOutput, Failure> {
-    let began = tilo_process_services::time::now();
+    let began = tilo_clock::time::now();
     let budget = call.transform.budget();
     let max_output_tokens = call.transform.max_output_tokens();
     let instructions = call.transform.instructions();
@@ -1472,7 +1472,7 @@ mod tests {
         ) -> Result<String, String> {
             let _ = self.began.send(());
             let deadline = tilo_test_env::hang_deadline();
-            while !stop.load(Ordering::Relaxed) && tilo_process_services::time::now() < deadline {
+            while !stop.load(Ordering::Relaxed) && tilo_clock::time::now() < deadline {
                 std::thread::sleep(Duration::from_millis(5));
             }
             let _ = self.told.send(stop.load(Ordering::Relaxed));

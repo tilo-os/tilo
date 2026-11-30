@@ -91,8 +91,8 @@ fn on_worker<T: Send + 'static>(
     waker: Option<Waker>,
     job: impl FnOnce() -> T + Send + 'static,
 ) -> Option<Pending<T>> {
-    let (send, answer) = tilo_process_services::wake::waking_channel();
-    tilo_process_services::background::Background::current()
+    let (send, answer) = tilo_rt::wake::waking_channel();
+    tilo_rt::background::Background::current()
         .spawn(name, move || {
             let _ = send.send(job());
             if let Some(waker) = waker {

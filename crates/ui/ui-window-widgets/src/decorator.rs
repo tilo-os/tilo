@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use taffy::{NodeId, TaffyTree};
 use winit::event::WindowEvent;
 
-use tilo_process_services::time::Instant;
+use tilo_clock::time::Instant;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{
