@@ -372,7 +372,13 @@ impl SectionApi {
     fn apply(&self, encoded: &EncodedAction, invoker: &ActionInvoker) -> Result<(), ActionError> {
         let decoded = self.kind.decode(encoded)?;
         let id = action_id(&encoded.payload);
-        self.kind.apply(&decoded, &id, &invoker.acting.by)?;
+        // The settings are the person's own: an app that changes one is the means of their
+        // act, so the change is theirs and is kept by their grants in their workspace, never
+        // by the app's install. A development build is an untrusted package the workspace
+        // hands no records, so a write it made as itself would be refused as not installed
+        // even though the person is changing their own theme.
+        let by = writer(&invoker.acting, self.me.as_ref());
+        self.kind.apply(&decoded, &id, &by)?;
         self.notice();
         Ok(())
     }
@@ -689,6 +695,21 @@ pub fn section_surface<T: Resource + Fields>() -> tilo_resource::Surface {
     surface
 }
 
+/// Who made a change to a section a person keeps: `acting`, the invoker, but as `me` — the
+/// person whose settings these are — when an app made it. An app is the means of the person's
+/// act, and a development build keeps no records in a workspace, so the change is theirs.
+fn writer(
+    acting: &tilo_member_types::Acting,
+    me: Option<&tilo_resource::MemberId>,
+) -> tilo_actions::Actor {
+    match &acting.by {
+        tilo_actions::Actor::App(_) => me
+            .cloned()
+            .map_or_else(|| acting.by.clone(), tilo_actions::Actor::Member),
+        other => other.clone(),
+    }
+}
+
 /// The public id of the action whose encoded payload is `payload`.
 fn action_id(payload: &[u8]) -> String {
     tilo_failure::ignored!(
@@ -704,4 +725,31 @@ fn action_id(payload: &[u8]) -> String {
             })
             .unwrap_or_else(|| "action".to_owned())
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_apps_change_to_a_persons_setting_is_the_persons() {
+        let ada = tilo_resource::MemberId::person("ada");
+        let acting = tilo_member_types::Acting::by_app("so.tilo.settings");
+        assert_eq!(
+            writer(&acting, Some(&ada)),
+            tilo_actions::Actor::Member(ada.clone()),
+            "an app changing a person's setting is the person's change"
+        );
+        assert_eq!(
+            writer(&acting, None),
+            tilo_actions::Actor::App("so.tilo.settings".into()),
+            "an app with no person at it keeps its own change"
+        );
+        let person = tilo_member_types::Acting::person("ada");
+        assert_eq!(
+            writer(&person, Some(&ada)),
+            tilo_actions::Actor::Member(ada),
+            "a person's own change stays theirs"
+        );
+    }
 }
