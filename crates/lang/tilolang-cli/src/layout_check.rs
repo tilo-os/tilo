@@ -343,6 +343,7 @@ pub fn check(options: &Options) -> Result<Report, String> {
     for (at, result) in results.into_iter().enumerate() {
         match result {
             Ok(found) => phase.push(found),
+            Err(why) if an_option_refused(&why) => return Err(why),
             Err(why) => {
                 failed.push((at / 3, why));
                 phase.push(Found::default());
@@ -563,6 +564,34 @@ fn gather(
         merge(held, std::mem::take(&mut push.gathered));
     }
     (layouts, work, gathered)
+}
+
+/// Whether `why` is the run's own mistake — a value given to an option no window can take, or a
+/// file it names and no package declares — rather than one scene that could not be laid out. The
+/// command's mistakes fail the run; a scene's are findings, so the scenes around it still report.
+fn an_option_refused(why: &str) -> bool {
+    [
+        "--state ",
+        "--locale ",
+        "--scenario ",
+        "--scenario-file ",
+        "--root ",
+        "--theme ",
+        "--shot-height ",
+        "--press ",
+    ]
+    .iter()
+    .any(|option| why.contains(option))
+}
+
+/// Fail the run where one of `failures` is the run's own mistake rather than a scene's
+/// ([`an_option_refused`]): the scenes around it are not the point of a command that names a value
+/// no window can take.
+fn refuse_an_option_refused_in(failures: &[(usize, String)]) -> Result<(), String> {
+    match failures.iter().find(|(_, why)| an_option_refused(why)) {
+        Some((_, why)) => Err(why.clone()),
+        None => Ok(()),
+    }
 }
 
 /// Refuse a `--press` label no window carried anywhere: a control a scenario shows and the next
@@ -1116,13 +1145,21 @@ pub(crate) const WORKER_STACK: usize = 32 * 1024 * 1024;
 
 /// Start `worker` on a thread of the scope with a window's stack, and say why one could not start:
 /// the work it would have taken then has nobody to run it.
+///
+/// The worker runs its app's background work itself, on a pump the window's frames drive: a timer
+/// or a decode lands where its frames put it, not where the machine's threads got to it, so two
+/// runs of one check do the same work.
 fn spawn_worker<'scope, 'env>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
     worker: impl FnOnce() + Send + 'scope,
 ) -> Result<(), String> {
+    let pumped = tilo_ui_base::background::Pumped::new();
     std::thread::Builder::new()
         .stack_size(WORKER_STACK)
-        .spawn_scoped(scope, worker)
+        .spawn_scoped(scope, move || {
+            let _background = pumped.background().enter();
+            worker();
+        })
         .map(drop)
         .map_err(|error| format!("a worker could not start: {error}"))
 }
@@ -1201,7 +1238,9 @@ fn run(
                     let Some(unit) = units.get(at) else {
                         break;
                     };
-                    let found = worker.check(unit);
+                    let found = worker
+                        .check(unit)
+                        .map_err(|why| format!("{}: {why}", unit.named(apps)));
                     if let Some(result) = taken.get(at) {
                         *result.lock().unwrap_or_else(PoisonError::into_inner) = Some(found);
                     }
@@ -1544,6 +1583,7 @@ fn run_coverage(
     let failures = failures
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner);
+    refuse_an_option_refused_in(&failures)?;
     Ok((opened, shown, failures))
 }
 
@@ -1656,6 +1696,7 @@ fn run_opens(
     let failures = failures
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner);
+    refuse_an_option_refused_in(&failures)?;
     Ok((opened, shown, failures))
 }
 
