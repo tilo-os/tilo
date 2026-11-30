@@ -2,21 +2,15 @@
 """The workspace's package sets that CI lints and builds.
 
   package_sets.py browser   crates that build for the browser (wasm-bindgen)
-  package_sets.py wasm      the crates t.toml's clippy-page family lints for
-                            wasm32-unknown-unknown
 
-prints the `-p NAME` arguments of one set, over every workspace package.
+prints the `-p NAME` arguments of the set, over every workspace package.
 """
 from __future__ import annotations
 
 import json
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[2]
-T_CONFIG = ROOT / "t.toml"
 
 # Patched vendored crates with test suites of their own, mapped to the paths
 # those tests read. The workspace builds them only as path dependencies, so its
@@ -37,14 +31,6 @@ def browser_crates(packages: dict[str, dict]) -> set[str]:
     }
 
 
-def wasm_crates() -> set[str]:
-    """The crates the page's lints and builds cover for wasm32-unknown-unknown: t.toml's
-    clippy-page family, which is the list nextest's and the page's own build agree on."""
-    families = {family["name"]: family
-                for family in tomllib.loads(T_CONFIG.read_text(encoding="utf-8"))["cargo"]}
-    return set(families["clippy-page"]["packages"])
-
-
 def metadata_packages() -> dict[str, dict]:
     metadata = json.loads(subprocess.run(
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
@@ -52,7 +38,7 @@ def metadata_packages() -> dict[str, dict]:
     return {package["name"]: package for package in metadata["packages"]}
 
 
-SETS = {"browser": lambda: browser_crates(metadata_packages()), "wasm": wasm_crates}
+SETS = {"browser": lambda: browser_crates(metadata_packages())}
 
 
 def main(argv: list[str]) -> int:

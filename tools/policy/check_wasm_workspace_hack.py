@@ -12,7 +12,7 @@ unconditionally to a new member, so this check names any member the browser
 builds reach that picked it up.
 
 The graph is resolved for the selection the page and browser families build:
-the packages ``tools/ci/package_sets.py wasm`` names, cargo tree's
+the packages the root's t.toml ``clippy-page`` family names, cargo tree's
 ``--workspace --exclude`` form, for ``wasm32-unknown-unknown`` without proc
 macros (they build for the host). Resolving one root alone misses what a
 sibling member in the selection pulls in, which is how a native dependency
@@ -25,12 +25,12 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WASM = "wasm32-unknown-unknown"
 HACK = "workspace-hack"
-PACKAGE_SETS = Path(__file__).resolve().parents[1] / "ci/package_sets.py"
 
 
 def run(root: Path, command: list[str]) -> str:
@@ -52,14 +52,11 @@ def members_of(root: Path) -> dict[str, str]:
 
 def wasm_selection(root: Path) -> set[str]:
     """The packages the page and browser families build for wasm32."""
-    printed = run(root, [sys.executable, str(PACKAGE_SETS), "wasm"])
-    names = set()
-    tokens = printed.split()
-    for index, token in enumerate(tokens):
-        if token in ("-p", "--package") and index + 1 < len(tokens):
-            names.add(tokens[index + 1])
+    families = {family["name"]: family
+                for family in tomllib.loads((root / "t.toml").read_text(encoding="utf-8"))["cargo"]}
+    names = set(families["clippy-page"]["packages"])
     if not names:
-        raise RuntimeError(f"no wasm packages: {printed.strip()}")
+        raise RuntimeError("t.toml's clippy-page family names no package")
     return names
 
 

@@ -54,6 +54,9 @@ class Fixture:
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
+        # The page family's selection, which the check reads from the root it judges.
+        (root / "t.toml").write_text(
+            '[[cargo]]\nname = "clippy-page"\npackages = ["page", "session"]\n')
         for name in MEMBERS:
             (root / name / "src").mkdir(parents=True, exist_ok=True)
             (root / name / "src/lib.rs").write_text("")

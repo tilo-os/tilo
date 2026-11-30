@@ -398,7 +398,7 @@ matrix = { arch = ["x86_64", "aarch64"] }
 # the root clippy.toml cannot ban for every target (tools/ci/wasm_clippy_conf.py says why).
 # tools/ci/page-clippy.sh, this family's wrapper, writes that configuration and exports it, so
 # every build here is linted under it. The crates are this list, which
-# `python3 -I tools/ci/package_sets.py wasm` also reads. No `unify`: workspace-unify is a host
+# the page's wasm32 workspace-hack check and its build read. No `unify`: workspace-unify is a host
 # crate that builds nothing for wasm32, no native family shares a unit with these, and the page's
 # own build compiles each of them with the features cargo resolves for it.
 [[cargo]]
