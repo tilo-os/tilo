@@ -854,9 +854,10 @@ mod tests {
         }
     }
 
-    /// Build a session-action invoke request for `(resource, action)` with `arguments`.
+    /// Build an invoke request for `(resource, action)` with `arguments`, at `provider`.
     #[cfg(target_os = "linux")]
-    fn session_step(
+    fn session_step_at(
+        provider: &str,
         resource: &str,
         action: &str,
         arguments: serde_json::Map<String, serde_json::Value>,
@@ -865,12 +866,28 @@ mod tests {
             argument: tilo_actions::remote::InvokeArgument::Json(arguments),
             ..tilo_actions::remote::InvokeRequest::plain(
                 tilo_actions::remote::RemoteActionTarget {
-                    provider: tilo_actions::remote::session_actions::PROVIDER.to_owned(),
+                    provider: provider.to_owned(),
                     address: tilo_actions::ActionAddress::new(resource, action),
                 },
                 serde_json::Map::new(),
             )
         }
+    }
+
+    /// Build a session-action invoke request for `(resource, action)` with `arguments`, at the
+    /// session's own provider: a surface it draws.
+    #[cfg(target_os = "linux")]
+    fn session_step(
+        resource: &str,
+        action: &str,
+        arguments: serde_json::Map<String, serde_json::Value>,
+    ) -> tilo_actions::remote::InvokeRequest {
+        session_step_at(
+            tilo_actions::remote::session_actions::PROVIDER,
+            resource,
+            action,
+            arguments,
+        )
     }
 
     /// Give the session a real device identity and put `workspace` under it so the broker
@@ -915,29 +932,81 @@ mod tests {
             .expect("this device's certificate")
             .expect("the owner's certificate");
         drop(taken_key);
+        workspace_held_here(state, workspace, &cert, &device);
+        (env, root, hex::encode(cert.user_public_key))
+    }
+
+    /// Found `workspace` on this computer's own workspace service, below the state home, and
+    /// install it in the owner store: the copy this device's daemon opens when it starts, and
+    /// holds from then on, and the workspace the shell's membership is read against.
+    #[cfg(target_os = "linux")]
+    fn workspace_held_here(
+        state: &std::path::Path,
+        workspace: &str,
+        cert: &tilo_user_identity::DeviceCert,
+        key: &ed25519_dalek::SigningKey,
+    ) {
         let owner = tilo_peer_state::owner::open_file(&tilo_peer_state::owner::owner_file_of(
             &state.join("tilo").join("workspaces.json"),
         ))
         .expect("an owner for this device's workspace");
-        let workspace_id =
-            tilo_desktop_model::WorkspaceId::parse(workspace).expect("a workspace id");
-        let hosting = tilo_peer_state::owner::testing::add_interactive_device_in(
-            &owner, &device, &cert, workspace,
-        )
-        .expect("this device hosts the workspace");
-        let host = hosting.device().device_public_key;
-        let frames: Vec<Vec<u8>> = hosting.outgoing().map(|(bytes, _)| bytes).collect();
-        for frame in frames {
-            owner
-                .receive(
-                    workspace_id,
-                    tilo_peer_state::TransportOrigin::RetainedServerDelta(host),
-                    postcard::from_bytes(frame.as_slice()).expect("a publication is a message"),
-                    std::time::SystemTime::now(),
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("a runtime for this device's own workspace service");
+        runtime.block_on(async {
+            let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+                .relay_mode(iroh::RelayMode::Disabled)
+                .secret_key(iroh::SecretKey::from_bytes(&key.to_bytes()))
+                .bind()
+                .await
+                .expect("this device's endpoint");
+            let signer: std::sync::Arc<dyn collab_types::signer::DeviceSigner> =
+                std::sync::Arc::new(key.clone());
+            let tilo_workspace_service::own_device::Opened { service, keys: _ } =
+                tilo_workspace_service::own_device::open_in(
+                    &state.join("tilo").join("device").join("own"),
+                    tilo_workspace_service::own_device::Device {
+                        cert,
+                        signer: &signer,
+                        itself: None,
+                    },
+                    tilo_workspace_service::own_device::vault_key(key),
+                    endpoint.clone(),
+                    std::sync::Arc::new(tilo_workspace_keys::NoSealChecks),
+                    |config| tilo_workspace_service::service::ServiceConfig {
+                        reaching: tilo_endpoint_reachability::Reaching::WhenNeeded,
+                        founding_registries:
+                            tilo_workspace_service::service::RegistriesFile::default(),
+                        ..config
+                    },
                 )
-                .expect("the host admits the workspace's people");
-        }
-        (env, root, hex::encode(cert.user_public_key))
+                .await
+                .expect("this device's own workspace service opens");
+            let invitation = service
+                .place_own_workspace(workspace, "Shell", cert)
+                .await
+                .expect("this device's service places the workspace");
+            let enrollment = tilo_peer_state::owner::enroll::prepare_and_complete(
+                tilo_peer_state::join_transport::WorkspaceJoinClient::local(
+                    service.join_service(),
+                    cert.device_public_key,
+                ),
+                tilo_identity::identity_store::DeviceIdentity::kept(cert.clone(), key.clone()),
+                tilo_desktop_model::WorkspaceId::parse(workspace).expect("a workspace id"),
+                None,
+                invitation,
+                owner.clone(),
+            )
+            .await
+            .expect("this device's service admits it");
+            owner
+                .install(&enrollment, std::time::SystemTime::now())
+                .expect("the founding installs here");
+            drop(service);
+            endpoint.close().await;
+        });
     }
 
     /// Step `session` until `power` has no pending action left and return its reading.
@@ -1076,6 +1145,28 @@ mod tests {
         })
     }
 
+    /// Invoke a service's action on the device's dispatch as `person`, where the person's
+    /// listing names it: the services' provider, which is where the shell's own press of it
+    /// goes ([`crate::services::app_wire::SERVICES_PROVIDER`]). The session's own provider
+    /// lists the surfaces it draws, never a second copy of a service's.
+    #[cfg(target_os = "linux")]
+    fn invoke_service_step(
+        device: &mut Device,
+        person: &Caller,
+        resource: &str,
+        action: &str,
+        arguments: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<tilo_actions::remote::InvocationReceipt, ActionCallError> {
+        let dispatch = device.dispatch();
+        let request = session_step_at(
+            crate::services::app_wire::SERVICES_PROVIDER,
+            resource,
+            action,
+            arguments,
+        );
+        answered(device, || dispatch.invoke(person, request))
+    }
+
     /// Build a `PowerLink` populated with the three standard power-profiles-daemon profiles.
     #[cfg(target_os = "linux")]
     fn populated_power_link() -> tilo_session_power::PowerLink {
@@ -1089,10 +1180,10 @@ mod tests {
         link
     }
 
-    /// With both the power service and the system service mounted, the session's own
-    /// provider publishes exactly one power-profile action on `power` / `power:*`:
-    /// `power#set-power-mode`. Invoking it changes the profile through the system service's
-    /// test double, and a device refusal surfaces in `problem`.
+    /// With both the power service and the system service mounted, the listing offers exactly
+    /// one power-profile action on `power` / `power:*`: `power#set-power-mode`. Invoking it
+    /// where the listing names it — the services' provider — changes the profile through the
+    /// system service's test double, and a device refusal surfaces in `problem`.
     #[cfg(target_os = "linux")]
     #[test]
     fn the_session_publishes_one_power_profile_action_and_invoking_it_switches_the_profile() {
@@ -1136,7 +1227,7 @@ mod tests {
             "power:sleep#set-profile is unknown on Session::invoke"
         );
         assert_eq!(
-            invoke_session_step(
+            invoke_service_step(
                 &mut session,
                 &person,
                 tilo_session_power::SLEEP,
@@ -1149,7 +1240,7 @@ mod tests {
         assert!(power_link.bridge().drain_commands().is_empty());
 
         // Invoking the one published action switches the profile through the system service.
-        invoke_session_step(
+        invoke_service_step(
             &mut session,
             &person,
             tilo_system_service::POWER,
@@ -1169,7 +1260,7 @@ mod tests {
         // A refusal from the device surfaces in `problem` and leaves the mode unchanged.
         *fake_system.refusal.lock().expect("refusal lock") =
             Some("power-profiles-daemon denied the switch".into());
-        invoke_session_step(
+        invoke_service_step(
             &mut session,
             &person,
             tilo_system_service::POWER,
@@ -1198,8 +1289,8 @@ mod tests {
     }
 
     /// With only the system service mounted (no power service / no `PowerLink`),
-    /// `power#set-power-mode` is still offered under the session's provider and switches
-    /// the profile through the system service's test double.
+    /// `power#set-power-mode` is still offered and switches the profile through the system
+    /// service's test double.
     #[cfg(target_os = "linux")]
     #[test]
     fn without_the_power_service_the_session_still_offers_and_runs_set_power_mode() {
@@ -1232,7 +1323,7 @@ mod tests {
         );
 
         let person = Caller::local_person(person_id).in_workspace(WORKSPACE);
-        invoke_session_step(
+        invoke_service_step(
             &mut session,
             &person,
             tilo_system_service::POWER,
@@ -1486,7 +1577,7 @@ mod tests {
         );
 
         let person = Caller::local_person(person_id).in_workspace(WORKSPACE);
-        invoke_session_step(
+        invoke_service_step(
             &mut session,
             &person,
             tilo_system_service::POWER,
