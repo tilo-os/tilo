@@ -437,16 +437,23 @@ pub fn this_computer_with_an_identity(
     tilo_identity::sources::test_trust::install();
     let identity_dir =
         tilo_identity::store::account_identity_dir(&home.config().join("tilo").join("identity"));
-    // Provisioned as the device's daemon provisions: with the device key taken, and let go
-    // of at once, for the daemon this test starts takes it itself.
-    drop(
-        tilo_identity::provisioning::provisioned_as_its_daemon(
-            &identity_dir,
-            &tilo_device_identity::IdentityPaths::under(&root),
-            tilo_identity::provisioning::IdentityStorage::Files,
-        )
-        .expect("this computer's identity"),
-    );
+    // Provisioned as the device's daemon makes a person: with the device key taken, and let go
+    // of at once, for the daemon this test starts takes it itself. The person is named here, as
+    // their own card holds their name: the session reads the identity record, never a name
+    // installed beside it, so a person made unnamed stays "Unknown member" on their bar.
+    let taken = tilo_identity::provisioning::device_key_taken_as_daemon(
+        &tilo_device_identity::IdentityPaths::under(&root),
+    )
+    .expect("this computer's device key, as its daemon takes it");
+    tilo_identity::provisioning::create_person(
+        &identity_dir,
+        &tilo_device_identity::IdentityPaths::under(&root),
+        "Ada",
+        "Ada's computer",
+        tilo_identity::provisioning::IdentityStorage::Files,
+    )
+    .expect("this computer's person, named");
+    drop(taken);
     let person = tilo_identity::store::list_identities(&identity_dir)
         .expect("this computer's identities")
         .into_iter()

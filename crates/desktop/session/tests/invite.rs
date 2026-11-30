@@ -100,13 +100,10 @@ fn joins_with(
     Ok(owner)
 }
 
-/// Where the bar's invite control stands, when the person may invite here.
+/// Where the bar's invite control stands, when the person may invite here: the bar draws it
+/// beside the faces, and pressing it opens the invite sheet.
 fn bar_control(session: &Session) -> Option<(f64, f64, f64, f64)> {
-    session
-        .controls()
-        .into_iter()
-        .find(|control| control.name == "Invite" || control.name == "topbar:invite")
-        .map(|control| control.rect)
+    session.shell_control("Invite someone")
 }
 
 /// A press at the centre of `rect` , through the compositor's own input.
