@@ -50,7 +50,7 @@ async fn shell_on_a_joined_workspace(
                         member.workspaces().clone(),
                     ),
                 ),
-                writes: Arc::new(crate::service_writes::ServiceWrites::of(
+                writes: Arc::new(tilo_workspace_service::device_documents::ServiceWrites::of(
                     member.workspaces().clone(),
                 )),
                 document_writes: Arc::new({

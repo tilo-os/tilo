@@ -61,17 +61,17 @@ pub use tilo_broker_core::{collab_core, collab_history};
 pub mod clipboard_continuity;
 pub mod collab_inbound;
 pub mod collab_outbound;
-pub mod commits;
 pub mod local_document_action;
 pub mod nearby_send;
 /// What a host answers for this device's writes, shared with the hosts that run the broker.
 pub use tilo_broker_core::workspace_commits;
 pub mod policy_clock;
-pub mod published_authorization;
+#[cfg(test)]
+#[path = "collab_app_broker/published_authorization_tests.rs"]
+mod published_authorization_tests;
 pub mod seat;
 /// The route an app's traffic is addressed on, the same on every host.
 pub use tilo_broker_core::route;
-pub mod service_writes;
 pub mod services;
 pub mod shell;
 
