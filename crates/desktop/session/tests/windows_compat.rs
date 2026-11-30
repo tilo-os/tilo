@@ -1650,48 +1650,89 @@ fn a_windows_programs_sound_lives_as_long_as_the_program() {
     }
 }
 
-/// Grant the program a filtered network for `name`, through the session's shell, and let the
-/// session publish it before the compatibility service is asked to start it.
+/// Write `change` to the program's grants in `workspace`, as the person does in the workspace's
+/// grants: the workspace's governance keeps it, signed as them, and every desktop of the
+/// workspace reads its sandbox from there. Waits until `session` shows the workspace's grants as
+/// `shown` says.
+fn govern_sandbox(
+    session: &mut tilo_session::Session,
+    computer: &crate::common::Device,
+    workspace: &str,
+    change: tilo_peer_state::workspace_membership::SettingsChange,
+    shown: impl Fn(&[tilo_capabilities::CapOverride]) -> bool,
+) {
+    let shell = crate::common::person_shell(computer);
+    crate::common::govern(
+        &shell,
+        workspace,
+        tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Settings(change),
+    );
+    crate::common::wait_for(session, "the workspace's grants on the desktop", |session| {
+        session
+            .handle()
+            .read(|tree| {
+                tree.workspaces
+                    .iter()
+                    .find(|held| held.id().to_string() == workspace)
+                    .is_some_and(|held| shown(&held.sandbox))
+            })
+            .then_some(())
+    });
+}
+
+/// Grant the program `capability` in `workspace` as the person ([`govern_sandbox`]), under the id
+/// `id` it is taken back by.
+fn grant_program(
+    session: &mut tilo_session::Session,
+    computer: &crate::common::Device,
+    workspace: &str,
+    capability: tilo_capabilities::CapOverride,
+    id: &str,
+) {
+    let capability = capability.with_id(id);
+    govern_sandbox(
+        session,
+        computer,
+        workspace,
+        tilo_peer_state::workspace_membership::SettingsChange::GrantSandbox { capability },
+        |sandbox| sandbox.iter().any(|held| held.id == id),
+    );
+}
+
+/// The id the program's network grant is written and taken back under.
+const NETWORK_GRANT: &str = "probe-network";
+
+/// Grant the program a filtered network for `name`, as the person, before the compatibility
+/// service is asked to start it.
 fn grant_network(desktop: &mut KeptDesktop, rig: &KeptRig, name: &str) {
     use tilo_action_policy::Grantee;
-    use tilo_capabilities::Access;
-    use tilo_capabilities::CapOverride;
-    use tilo_capabilities::Scope;
-    let handle = desktop.session.handle();
-    let mut tree: tilo_desktop_model::Layout = handle.read(Clone::clone);
-    let workspace = tree
-        .workspaces
-        .iter_mut()
-        .find(|workspace| workspace.id().to_string() == desktop.workspace)
-        .expect("the workspace in front");
-    workspace.sandbox.push(
+    use tilo_capabilities::{Access, CapOverride, Scope};
+    grant_program(
+        &mut desktop.session,
+        &rig.computer,
+        &desktop.workspace.clone(),
         CapOverride::grant(
             Grantee::person(rig.computer.person.as_str()),
             Scope::NetHost(name.to_owned()),
             Access::Write,
         )
         .through(rig.app_id.clone()),
+        NETWORK_GRANT,
     );
-    handle.replace_tree(tree);
-    for _ in 0..50 {
-        desktop
-            .session
-            .step(Duration::from_millis(1))
-            .expect("step");
-    }
 }
 
-/// Take the program's network grants back, as the person revoking them in the workspace's grants
+/// Take the program's network grant back, as the person revoking it in the workspace's grants
 /// does.
-fn revoke_network(desktop: &KeptDesktop) {
-    let handle = desktop.session.handle();
-    let mut tree: tilo_desktop_model::Layout = handle.read(Clone::clone);
-    for workspace in &mut tree.workspaces {
-        workspace
-            .sandbox
-            .retain(|grant| !matches!(grant.scope, tilo_capabilities::Scope::NetHost(_)));
-    }
-    handle.replace_tree(tree);
+fn revoke_network(desktop: &mut KeptDesktop, rig: &KeptRig) {
+    govern_sandbox(
+        &mut desktop.session,
+        &rig.computer,
+        &desktop.workspace.clone(),
+        tilo_peer_state::workspace_membership::SettingsChange::RevokeSandbox {
+            capability: NETWORK_GRANT.to_owned(),
+        },
+        |sandbox| sandbox.iter().all(|held| held.id != NETWORK_GRANT),
+    );
 }
 
 /// Ask the program at `probe` to `request` through its network proxy, and wait for its answer,
@@ -1817,7 +1858,7 @@ fn a_kept_program_keeps_its_filtered_network_through_a_restart_and_a_revoked_gra
         fs::read_to_string(rig.probe.join(ANSWER)).ok(),
         fs::read_to_string(rig.probe.join("proxy.log")).ok()
     );
-    revoke_network(&second);
+    revoke_network(&mut second, &rig);
     crate::common::wait_for(
         &mut second.session,
         "the revoked grant cuts the tunnel",
@@ -2938,7 +2979,8 @@ fn a_windows_program_reads_its_grant_and_nothing_outside_it() {
     use tilo_action_policy::Grantee;
     use tilo_capabilities::{Access, CapOverride, Scope};
 
-    let home = tilo_test_env::TestHome::new().expect("a home");
+    let mut home = tilo_test_env::TestHome::new().expect("a home");
+    let computer = computer(&mut home);
     let (catalogue, entry, app_id) = set_up_probe(home.data());
     let granted = home.home().join("granted");
     fs::create_dir_all(&granted).unwrap();
@@ -2971,12 +3013,8 @@ fn a_windows_program_reads_its_grant_and_nothing_outside_it() {
         Some(std::env::current_exe().expect("this test binary")),
     ));
     let launches = Arc::new(Launches::default());
-    // The session serves its apps over the device daemon's link, as every session does.
-    let daemon = tilo_session::daemon_fixture::TestDaemon::deciding();
-    let mut session = crate::common::headless(Options {
+    let mut session = computer.session_with(Options {
         collab: false,
-        shell_link: Some(daemon.shell_link()),
-        shell_daemon: Some(Box::new(daemon)),
         launch: Some(Rc::clone(&apps)),
         launches: Arc::clone(&launches),
         app_socket: AppSocket::At(home.runtime().join("app_wire.sock")),
@@ -2990,22 +3028,18 @@ fn a_windows_program_reads_its_grant_and_nothing_outside_it() {
     let workspace = in_front(&session);
 
     // The workspace grants the program the folder, read only, as the person does in its grants.
-    let handle = session.handle();
-    let mut tree: tilo_desktop_model::Layout = handle.read(Clone::clone);
-    tree.workspaces
-        .iter_mut()
-        .find(|held| held.id().to_string() == workspace)
-        .expect("the workspace in front")
-        .sandbox
-        .push(
-            CapOverride::grant(
-                Grantee::person("tester"),
-                Scope::FsPath(granted.display().to_string()),
-                Access::Read,
-            )
-            .through(app_id),
-        );
-    handle.replace_tree(tree);
+    grant_program(
+        &mut session,
+        &computer,
+        &workspace,
+        CapOverride::grant(
+            Grantee::person(computer.person.as_str()),
+            Scope::FsPath(granted.display().to_string()),
+            Access::Read,
+        )
+        .through(app_id),
+        "probe-letters",
+    );
     let socket = launcher::services::socket_for(launcher::services::COMPAT_SERVICE);
     crate::common::wait_for(&mut session, "the compatibility service", |_| {
         socket.exists().then_some(())

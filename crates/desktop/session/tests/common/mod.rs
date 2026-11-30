@@ -1213,8 +1213,26 @@ pub fn admit(
     workspace: &str,
     grant: tilo_action_policy::Grant,
 ) {
-    let command =
-        tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Grant { grant };
+    govern(
+        shell,
+        workspace,
+        tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Grant { grant },
+    );
+}
+
+/// Write `command` into `workspace`'s governance over `shell`, the person's own link, as the
+/// person's own desktop writes their changes to the workspace: every member's shell reads what
+/// the workspace keeps.
+///
+/// # Panics
+/// The workspace refuses the change.
+#[cfg(target_os = "linux")]
+#[track_caller]
+pub fn govern(
+    shell: &tilo_session_client::daemon_documents::DaemonShell,
+    workspace: &str,
+    command: tilo_peer_state::workspace_membership::WorkspaceMembershipCommand,
+) {
     let arguments = Map::from_iter([(
         "command".to_owned(),
         serde_json::to_value(command).expect("the change writes"),
@@ -1237,13 +1255,13 @@ pub fn admit(
     };
     let receipt = shell
         .invoke_receipt_blocking(Some(workspace), request)
-        .expect("the workspace takes the admission");
+        .expect("the workspace takes the change");
     assert!(
         matches!(
             receipt.status,
             tilo_actions::remote::ReceiptStatus::Completed { .. }
         ),
-        "the workspace took the admission: {receipt:?}"
+        "the workspace took the change: {receipt:?}"
     );
 }
 
