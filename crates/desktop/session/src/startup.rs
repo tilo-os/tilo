@@ -476,7 +476,8 @@ fn certify_this_computers_key(identity_path: &Path) {
 /// founded for the account already (asked by another of its programs before this session
 /// started) is taken up the same way: the daemon, not this account's store, says whether the
 /// person exists. An account that signed in as a person whose identity another device of theirs
-/// holds makes none.
+/// holds makes none. A sign-in that makes the account the computer's own person while its person
+/// is founded here takes the person up too, and leaves no key of the account's to certify.
 ///
 /// The session after a login that made no identity reads and writes nothing of a person's, so
 /// that is logged as the error it is (a session logs errors alone unless asked for more), and
@@ -555,7 +556,15 @@ pub(crate) fn found_and_certify(identity_dir: &Path) -> Result<bool, String> {
             tilo_api::daemon::who::certify_my_key(&signer)?;
         }
         None => {
-            tilo_api::daemon::who::certify_here()?;
+            if let Err(refused) = tilo_api::daemon::who::certify_here() {
+                // The same sign-in may land between the two answers: the account acts as the
+                // computer's person then, and no key of its own was left uncertified.
+                let serves_the_person = tilo_api::daemon::who::who()
+                    .is_ok_and(|who| who.certify_person.is_none() && who.person == Some(person));
+                if !serves_the_person {
+                    return Err(refused);
+                }
+            }
         }
     }
     record_setup_backup();
@@ -720,6 +729,134 @@ mod tests {
         assert!(
             setup_due_now(false, false).is_none(),
             "a person who finished first use is not asked again"
+        );
+    }
+
+    /// A sign-in by the machine's daemon may make this account the computer's person between the
+    /// answer that names the key it waits for and the certification: the daemon then has no key
+    /// of the account's left to certify, and serves it as that person. The refusal must not leave
+    /// the login showing that Tilo did not start while the account acts as the person already.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one daemon's answers, the founding they answer, and what the session asks, read top to bottom"
+    )]
+    fn a_sign_in_that_made_the_account_the_person_midway_is_no_failure() {
+        use std::io::{BufRead as _, Write as _};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        use serde_json::json;
+
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let config = root.path().join("config");
+        let system = root.path().join("system");
+        let runtime = root.path().join("run");
+        let profile = root.path().join("profile");
+        for dir in [&home, &config, &system, &runtime, &profile] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set("HOME", &home)
+            .set("XDG_CONFIG_HOME", &config)
+            .set("XDG_STATE_HOME", home.join(".local/state"))
+            .set("XDG_RUNTIME_DIR", &runtime)
+            .set("TILO_IDENTITY_ROOT", &system)
+            .set(tilo_identity::provisioning::FILE_SECRETS_ENV, "1")
+            .set(tilo_machine::DAEMON_PROFILE_VAR, &profile)
+            .remove(tilo_machine::DAEMON_NATIVE_VAR);
+        tilo_identity::sources::test_trust::install();
+        // This computer enrolled the person, and the account holds no identity of its own yet.
+        let paths = firstboot::collaboration_identity_paths();
+        let identity_dir = tilo_identity::store::account_identity_dir(&profile.join("identity"));
+        let _taken = tilo_identity::provisioning::provisioned_as_its_daemon(
+            &identity_dir,
+            &paths,
+            tilo_identity::provisioning::IdentityStorage::Files,
+        )
+        .expect("this computer's identity");
+        let cert = tilo_device_identity::persist::read_owner_cert(&paths)
+            .expect("this device's certificate")
+            .expect("the owner's certificate");
+        let person = cert.user_public_key;
+        let device = cert.device_public_key;
+        std::fs::remove_dir_all(&identity_dir).expect("the account's identity is not made yet");
+        // The daemon's answers, one connection each: the key it waits for the account to certify
+        // (both the founding's answer and the certification's own question), the refusal a
+        // sign-in that made the account the person leaves, and then the account served as that
+        // person.
+        let socket = tilo_api::daemon::this_computer()
+            .expect("the daemon's place")
+            .native();
+        if let Some(directory) = socket.parent() {
+            std::fs::create_dir_all(directory).expect("the daemon's socket directory");
+        }
+        let listener =
+            std::os::unix::net::UnixListener::bind(&socket).expect("the daemon's socket");
+        let waiting = json!({
+            "device": hex::encode(device), "claimed": true,
+            "certify": {"person": hex::encode(person), "key": hex::encode([9_u8; 32])},
+        });
+        let answers = [
+            waiting.clone(),
+            waiting,
+            json!({"device": hex::encode(device),
+                   "error": "this account is to certify no key on this computer"}),
+            json!({"device": hex::encode(device), "claimed": true, "person": hex::encode(person),
+                   "holds_root": true}),
+        ];
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let answering = {
+            let asked = Arc::clone(&asked);
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                listener.set_nonblocking(true).expect("a socket looked at");
+                let mut given = 0;
+                while !stop.load(Ordering::SeqCst) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            stream.set_nonblocking(false).expect("a socket answered");
+                            let mut request = String::new();
+                            std::io::BufReader::new(stream.try_clone().expect("its reading half"))
+                                .read_line(&mut request)
+                                .expect("the daemon reads the request");
+                            asked.lock().unwrap().push(request.trim().to_owned());
+                            let answer = answers.get(given).cloned().unwrap_or_else(
+                                || json!({"device": hex::encode(device), "error": "asked more than who"}),
+                            );
+                            given += 1;
+                            writeln!(stream, "{answer}").expect("the daemon answers");
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(2));
+                        }
+                        Err(error) => panic!("the daemon's endpoint failed: {error}"),
+                    }
+                }
+            })
+        };
+        let made = found_and_certify(&identity_dir);
+        stop.store(true, Ordering::SeqCst);
+        answering.join().expect("the daemon's endpoint");
+        assert_eq!(
+            made,
+            Ok(true),
+            "the account acts as the person the sign-in made it"
+        );
+        let asked = asked.lock().unwrap().clone();
+        assert_eq!(
+            asked,
+            [
+                r#"{"native":"account#who"}"#.to_owned(),
+                r#"{"native":"account#who"}"#.to_owned(),
+                r#"{"native":"seats#certified"}"#.to_owned(),
+                r#"{"native":"account#who"}"#.to_owned(),
+            ],
+            "the certification was not asked of the seats, or the refusal was not checked: {asked:?}"
         );
     }
 }
