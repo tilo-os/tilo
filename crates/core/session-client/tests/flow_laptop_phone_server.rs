@@ -326,10 +326,12 @@ async fn flow_server_serves_its_web_ui_by_default_and_a_setting_turns_it_off() {
         "the server has a published setting that stops it serving its web UI, which a \
          device of the person's turns off: {turned_off:?}"
     );
-    assert!(
-        web.post_answer("/", Vec::new()).await.is_err(),
-        "the server's web UI is off once its setting says so"
-    );
+    // The listener stops as the setting is taken: a page asked while it lets go is answered
+    // once more, and none is after.
+    crate::support::wait_for("the server's web UI off", || async {
+        web.post_answer("/", Vec::new()).await.err().map(|_| ())
+    })
+    .await;
 }
 
 /// The phone joins like any other device: the person's laptop prints a ticket, and the phone's
@@ -492,17 +494,17 @@ async fn flow_laptop_picks_the_canvas_shell_and_it_is_their_layout() {
     .await
     .unwrap_or_else(|error| panic!("the laptop stands the window on the canvas: {error:?}"));
 
-    // The phone reads the same layout, with the laptop's window on it.
+    // The phone reads the same layout, with the laptop's window on it: the laptop's change
+    // reaches the phone's copy of the layout a moment after it answers.
     let phone = f.client(&f.phone_session, &f.phone, "android-phone");
-    let seen = layout(&phone, "read", json!({}))
-        .await
-        .unwrap_or_else(|error| panic!("the phone reads the layout: {error:?}"));
-    assert!(
+    crate::support::wait_for("the phone reads the laptop's canvas", || async {
+        let seen = layout(&phone, "read", json!({})).await.ok()?;
         seen["windows"]
             .as_array()
-            .is_some_and(|windows| windows.iter().any(|shown| shown["key"] == window.as_str())),
-        "the phone reads the laptop's canvas: {seen}"
-    );
+            .is_some_and(|windows| windows.iter().any(|shown| shown["key"] == window.as_str()))
+            .then_some(seen)
+    })
+    .await;
 }
 
 /// A chat turn writes a view: the person writes to their agent in Chat from the laptop, as any
