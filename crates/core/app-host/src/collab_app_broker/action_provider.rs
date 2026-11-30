@@ -1412,7 +1412,7 @@ impl AppBrokerState {
                             launcher.closes_applications(),
                         )
                     });
-                    Self::offered_catalogue(
+                    self.offered_catalogue(
                         (&workspace, &policy, now),
                         (&live_apps, &retained),
                         &applications.0,
@@ -1958,14 +1958,16 @@ impl AppBrokerState {
         retained
     }
 
-    /// The actions installed applications' signed manifests offer while
-    /// they are closed (`[[offers]]`), for the apps not running in
-    /// `workspace`, offered on the same terms as an action they published:
-    /// the caller may launch the app and use the action. An action the app
-    /// already published there, retained in the launchable catalogue, is
-    /// listed from that instead. Invoking one launches the app, and the
-    /// action it publishes admits the invocation.
+    /// The actions installed applications offer while they are closed, for the apps not running
+    /// in `workspace`, offered on the same terms as an action they published: the caller may
+    /// launch the app and use the action. A manifest's `[[offers]]` are listed as they are
+    /// declared; a signed package's compiled surface adds the verbs its package kind declares,
+    /// which take no record, so an app's own actions are known from the moment it is installed
+    /// rather than from its first published surface. An action the app already published there,
+    /// retained in the launchable catalogue, is listed from that instead. Invoking one launches
+    /// the app, and the action it publishes admits the invocation.
     fn offered_catalogue(
+        &self,
         (workspace, policy, now): (&Workspace, &BrokerActor, u64),
         (live_apps, retained): (&std::collections::HashSet<String>, &RetainedAddresses),
         applications: &[crate::services::LaunchableApplication],
@@ -1975,7 +1977,7 @@ impl AppBrokerState {
         for app in applications.iter().filter(|app| {
             scope.wants_app(&app.package_id)
                 && !app.unconfined
-                && !app.offers.is_empty()
+                && (!app.offers.is_empty() || app.surface.is_some())
                 && !live_apps.contains(&app.package_id)
                 && policy.may_in(
                     workspace,
@@ -1994,24 +1996,58 @@ impl AppBrokerState {
             if !scope.wants(&provider) {
                 continue;
             }
-            rows.extend(
-                app.offers
-                    .iter()
-                    .filter(|offer| {
-                        !retained.contains(&(
-                            app.package_id.clone(),
-                            offer.resource.clone(),
-                            offer.action.clone(),
-                        ))
-                    })
-                    .map(|offer| app.offered(offer))
-                    .filter_map(|action| {
-                        Self::offered_to(workspace, policy, now, &app.package_id, action)
-                    })
-                    .map(|action| {
-                        CatalogueRow::for_action(provider.clone(), &app.package_id, action)
-                    }),
-            );
+            let mut offered: Vec<(String, String)> = Vec::new();
+            for action in app
+                .offers
+                .iter()
+                .filter(|offer| {
+                    !retained.contains(&(
+                        app.package_id.clone(),
+                        offer.resource.clone(),
+                        offer.action.clone(),
+                    ))
+                })
+                .map(|offer| app.offered(offer))
+            {
+                offered.push((
+                    action.address.resource.clone(),
+                    action.address.action.clone(),
+                ));
+                if let Some(action) =
+                    Self::offered_to(workspace, policy, now, &app.package_id, action)
+                {
+                    rows.push(CatalogueRow::for_action(
+                        provider.clone(),
+                        &app.package_id,
+                        action,
+                    ));
+                }
+            }
+            let Some(surface) = app.surface.as_deref() else {
+                continue;
+            };
+            let package =
+                self.launchable
+                    .installed_actions(&app.package_id, &app.display_name, surface);
+            for action in package.into_iter().filter(|action| {
+                !retained.contains(&(
+                    app.package_id.clone(),
+                    action.address.resource.clone(),
+                    action.address.action.clone(),
+                )) && !offered.iter().any(|(resource, named)| {
+                    *resource == action.address.resource && *named == action.address.action
+                })
+            }) {
+                if let Some(action) =
+                    Self::offered_to(workspace, policy, now, &app.package_id, action)
+                {
+                    rows.push(CatalogueRow::for_action(
+                        provider.clone(),
+                        &app.package_id,
+                        action,
+                    ));
+                }
+            }
         }
     }
 
@@ -2771,19 +2807,30 @@ impl AppBrokerState {
                         && action.address.action == address.action
                 })
             })
-            .or_else(|| self.manifest_offer(&app_id, address));
+            .or_else(|| self.installed_offer(&app_id, address));
         Some((workspace.to_owned(), app_id, offered))
     }
 
-    fn manifest_offer(&self, app_id: &str, address: &ActionAddress) -> Option<ActionDescriptor> {
-        let applications = self.services.launcher.as_ref()?.applications();
-        let app = applications
-            .iter()
+    /// The action the installed app `app_id` offers at `address` while no instance of it runs:
+    /// one its manifest declares, or a verb its signed package's surface declares on its package
+    /// kind. What a launch is admitted against until the app publishes its own.
+    fn installed_offer(&self, app_id: &str, address: &ActionAddress) -> Option<ActionDescriptor> {
+        let launcher = self.services.launcher.as_ref()?;
+        let app = launcher
+            .applications_for(app_id)
+            .into_iter()
             .find(|app| app.package_id == app_id && !app.unconfined)?;
-        app.offers
+        if let Some(offer) = app
+            .offers
             .iter()
             .find(|offer| offer.resource == address.resource && offer.action == address.action)
-            .map(|offer| app.offered(offer))
+        {
+            return Some(app.offered(offer));
+        }
+        self.launchable
+            .installed_actions(app_id, &app.display_name, app.surface.as_deref()?)
+            .into_iter()
+            .find(|action| action.address == *address)
     }
 
     /// Recheck the original signed ownership while an asynchronous launch waits.

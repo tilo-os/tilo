@@ -539,6 +539,18 @@ fn tag_asks(
     }
 }
 
+/// Who `action` is listed for, as its declaration's role says: agents where it is declared an
+/// `agents action`, and everyone else. The one place the role is read as an audience, for the
+/// live contract ([`described`]) and the compiled surface ([`crate::surface::verb`]) alike.
+#[must_use]
+pub fn audience_of(action: &ActionMeta) -> tilo_actions::Audience {
+    if action.role.as_deref() == Some("agents") {
+        tilo_actions::Audience::Agents
+    } else {
+        tilo_actions::Audience::Everyone
+    }
+}
+
 fn described(
     meta: &Meta,
     spec: ActionSpec,
@@ -576,9 +588,7 @@ fn described(
     if is_destructive(action) {
         spec = spec.destructive();
     }
-    if action.role.as_deref() == Some("agents") {
-        spec = spec.for_audience(tilo_actions::Audience::Agents);
-    }
+    spec = spec.for_audience(audience_of(action));
     // What a change of it says it by: the id the declaration keeps, which is not the name it is
     // published under.
     action.id.clone_into(&mut spec.type_mut().declared);

@@ -413,10 +413,19 @@ fn verb(meta: &Meta, action: &ActionMeta, types: &mut TypeSet, targeted: bool) -
         // `field: comments`: the field of its resource the action writes, so a call and its
         // change are judged under it, as a native action declaring `field = "..."` is.
         field: action.field.clone(),
-        tags: if action.calls_by_address {
-            vec![tilo_actions::CALLS_BY_ADDRESS_TAG.to_owned()]
-        } else {
-            Vec::new()
+        tags: {
+            let mut tags = if action.calls_by_address {
+                vec![tilo_actions::CALLS_BY_ADDRESS_TAG.to_owned()]
+            } else {
+                Vec::new()
+            };
+            // Who it is listed for, recorded as the live contract records it: a surface read
+            // before the app runs offers it to the same people and agents the instance's row
+            // does.
+            if let Some(audience) = crate::publish::audience_of(action).tag() {
+                tags.push(audience.to_owned());
+            }
+            tags
         },
         // What its code can queue outside the workspace and whether it tells a person something,
         // as the compiler read its `outside(...)` and `notify(...)` calls (and the effects it

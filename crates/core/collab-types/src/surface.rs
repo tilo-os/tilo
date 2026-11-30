@@ -19,8 +19,11 @@ use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 use tilo_action_types::ActionKind;
-use tilo_actions::PathStep;
-use tilo_actions::surface::Surface;
+use tilo_actions::surface::{FieldType, NamedType, ParamSurface, Surface, VerbSurface};
+use tilo_actions::{
+    ActionAddress, ActionContract, ActionDescriptor, ActionParam, ActionState, Collects,
+    ExecutionLocus, InputSpec, OperationKind, ParamType, PathStep, RiskLevel,
+};
 use tilo_lock::MutexRecover;
 
 use crate::claim::{ClaimedAction, UnitPath};
@@ -105,6 +108,143 @@ impl SurfaceFile {
     #[must_use]
     pub fn own_resource(&self) -> Option<&Surface> {
         self.resources.first()
+    }
+
+    /// The actions the package `app` offers with no record in hand: the verbs its surface
+    /// declares on its package kind (`tl.<app>`), which the build writes from the actions that
+    /// take no target. These are what a catalogue can list before any instance of the app has
+    /// run. An action on a record of the app's names a record the instance has and is the
+    /// running instance's to publish, with what its code says applies there; this is what the
+    /// install already knows. `app_name` labels the rows as the app does.
+    #[must_use]
+    pub fn package_actions(&self, app: &str, app_name: &str) -> Vec<ActionDescriptor> {
+        let package_kind = format!("tl.{app}");
+        let Some(package) = self
+            .resources
+            .iter()
+            .find(|surface| surface.kind == package_kind)
+        else {
+            return Vec::new();
+        };
+        let mut named = std::collections::BTreeSet::new();
+        package
+            .verbs
+            .iter()
+            .filter(|verb| named.insert(verb.offered()))
+            .map(|verb| package_action(app, app_name, package, verb))
+            .collect()
+    }
+}
+
+/// One action the package `app` offers with no record in hand, addressed on the package's own
+/// resource: what [`SurfaceFile::package_actions`] lists before an instance of the app runs.
+fn package_action(
+    app: &str,
+    app_name: &str,
+    package: &Surface,
+    verb: &VerbSurface,
+) -> ActionDescriptor {
+    let label = if verb.label.is_empty() {
+        verb.offered().to_owned()
+    } else {
+        verb.label.clone()
+    };
+    let params: Vec<ActionParam> = verb
+        .params
+        .iter()
+        .map(|param| owned_param(param, &package.types))
+        .collect();
+    // The instance's own row is a document action under the contract its class names, which a
+    // destructive one settles as the deletion it is; the same here, so publishing changes the
+    // row's state and not what the action is.
+    let mut contract = ActionContract::for_operation(OperationKind::Document);
+    contract.kind = verb.kind;
+    if verb.destructive {
+        contract.risk = RiskLevel::Destructive;
+        contract.kind = contract.deletion_kind();
+        contract.settle_confirmation();
+    }
+    // The tags its declaration carries, as the instance's own contract carries them: among them
+    // who it is listed for, so a listing offers this row to the same people and agents.
+    contract.tags.clone_from(&verb.tags);
+    ActionDescriptor {
+        address: ActionAddress::new(format!("tl:{app}"), verb.offered()),
+        semantic_identity: None,
+        resource_kind: package.kind.clone(),
+        resource_label: app_name.to_owned(),
+        action_label: label.clone(),
+        keywords: Vec::new(),
+        did: None,
+        icon: None,
+        description: verb.description.clone(),
+        state: ActionState::default(),
+        locus: ExecutionLocus::ClientLocal,
+        kind: OperationKind::Document,
+        contract,
+        input: if params.is_empty() {
+            InputSpec::None
+        } else {
+            InputSpec::Text {
+                prompt: label,
+                placeholder: String::new(),
+                collects: Collects::Words,
+            }
+        },
+        params,
+        view: None,
+    }
+}
+
+/// One parameter of an offered action, typed as its surface declares it.
+fn owned_param(param: &ParamSurface, types: &[NamedType]) -> ActionParam {
+    let ty = param_type(&param.ty, &param.schema, types);
+    let description = param
+        .schema
+        .get("description")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let mut owned = if param.required {
+        ActionParam::required_owned(param.name.clone(), ty, description)
+    } else {
+        ActionParam::optional_owned(param.name.clone(), ty, description)
+    };
+    if !param.schema.is_null() {
+        owned.schema = Some(Arc::new(param.schema.clone()));
+    }
+    owned
+}
+
+/// The parameter type a surface field type stands for; a value the surface describes no type
+/// for is read from its schema.
+fn param_type(ty: &FieldType, schema: &serde_json::Value, types: &[NamedType]) -> ParamType {
+    match ty {
+        FieldType::Any | FieldType::Json => tilo_actions::params::param_type_of(schema),
+        FieldType::Secret => ParamType::Secret,
+        FieldType::Int => ParamType::Integer,
+        FieldType::Float | FieldType::Duration => ParamType::Number,
+        FieldType::Bool => ParamType::Boolean,
+        FieldType::Resource(_) => ParamType::Resource,
+        FieldType::List(_)
+        | FieldType::Set(_)
+        | FieldType::Collection(_)
+        | FieldType::Union(_)
+        | FieldType::Reactions
+        | FieldType::Outbox(_) => ParamType::Array,
+        FieldType::Map(_) => ParamType::Object,
+        FieldType::Option(inner) => param_type(inner, schema, types),
+        // A named value's shape is its declaration's: an enum is typed in, a record filled.
+        FieldType::Named(name) => types
+            .iter()
+            .find(|named| named.name == *name)
+            .filter(|named| !named.is_enum())
+            .map_or(ParamType::Text, |_| ParamType::Object),
+        FieldType::Text
+        | FieldType::RichText
+        | FieldType::Date
+        | FieldType::Time
+        | FieldType::Identifier
+        | FieldType::Actor => ParamType::Text,
     }
 }
 
@@ -724,6 +864,89 @@ writes = ["document", "comments.*"]
                 .surface(&record("test.squatter"), Some(VAULT), Some(&squatter_hash))
                 .is_none(),
             "another app's record of the vault's kind is judged by nothing"
+        );
+    }
+
+    #[test]
+    fn a_packages_surface_lists_the_actions_that_take_no_record() {
+        let json = canonical(&serde_json::json!({
+            "resources": [
+                {
+                    "kind": "tl.so.tilo.mail",
+                    "label": "Mail",
+                    "version": 1,
+                    "verbs": [
+                        {
+                            "id": "ejo2352x",
+                            "name": "set_signature",
+                            "kind": "undoable",
+                            "label": "Signature",
+                            "params": [{"name": "signature", "required": true, "type": "text"}],
+                        },
+                        {
+                            "id": "hxawl5lh",
+                            "name": "empty_trash",
+                            "kind": "outside",
+                            "label": "Empty trash",
+                            "destructive": true,
+                        },
+                        {
+                            "id": "revise",
+                            "name": "revise",
+                            "kind": "undoable",
+                            "label": "Revise",
+                            "tags": ["audience:agents"],
+                        },
+                    ],
+                },
+                {
+                    "kind": "tl.so.tilo.mail.Account",
+                    "label": "Account",
+                    "version": 1,
+                    "verbs": [{"id": "q", "kind": "read", "label": "Read the account"}],
+                },
+            ],
+        }));
+        let file = SurfaceFile::from_json(&json).expect("a compiled surface");
+        let actions = file.package_actions("so.tilo.mail", "Mail");
+        let named = |action: &str| {
+            actions
+                .iter()
+                .find(|found| found.address.action == action)
+                .unwrap_or_else(|| panic!("{action} is offered: {actions:?}"))
+        };
+
+        let signature = named("set_signature");
+        assert_eq!(signature.address.resource, "tl:so.tilo.mail");
+        assert_eq!(signature.resource_kind, "tl.so.tilo.mail");
+        assert_eq!(signature.resource_label, "Mail");
+        assert_eq!(signature.action_label, "Signature");
+        assert_eq!(signature.contract.kind, ActionKind::Undoable);
+        let param = &signature.params[0];
+        assert_eq!(param.name, "signature");
+        assert_eq!(param.ty, ParamType::Text);
+        assert!(param.required);
+
+        let empty = named("empty_trash");
+        assert_eq!(empty.contract.kind, ActionKind::Outside);
+        assert_eq!(empty.contract.risk, RiskLevel::Destructive);
+        assert_eq!(
+            empty.contract.confirmation,
+            tilo_actions::ConfirmationPolicy::Confirm
+        );
+
+        // The audience the surface carries is the contract's own, so a listing that offers
+        // people's rows never shows an agents-only verb before the app runs.
+        let revise = named("revise");
+        assert_eq!(revise.contract.audience(), tilo_actions::Audience::Agents);
+        assert!(!revise.contract.reaches_people() && revise.contract.reaches_agents());
+        assert!(!revise.contract.a_person_can_take_now());
+        assert!(signature.contract.a_person_can_take_now());
+
+        assert_eq!(
+            actions.len(),
+            3,
+            "an action on a record of the app's is the running instance's to list"
         );
     }
 }

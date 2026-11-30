@@ -1266,4 +1266,49 @@ tilo_test_env::scenario! {
             "an action that waits on nothing answers at once"
         );
     }
+
+    phase an_agents_action_has_one_audience_on_the_surface_and_the_running_row;
+    // `agents action` is declared once: the compiled surface a listing reads before the app
+    // runs and the contract its instance publishes must offer it to the same listings.
+    {
+        let source = format!(
+            "{COUNTER}\n\n/// A step the app's own views run; no person's list offers it.\n\
+             agents action scrub(c: Counter) {{\n    c.count -= c.count\n}}\n"
+        );
+        let (_, packages) = Replica::new("ada", Workspace::new(), &[(&source, "")]);
+        let meta = packages[0].meta.clone();
+        let scrub = meta
+            .actions
+            .iter()
+            .find(|action| action.name == "scrub")
+            .expect("the declaration is an action")
+            .id
+            .clone();
+        let surfaces = package_surfaces(&meta, &SourceWords);
+        let counter = surfaces
+            .iter()
+            .find(|surface| surface.kind == meta.kind_of("Counter"))
+            .expect("the counter's surface");
+        let verb = counter
+            .verbs
+            .iter()
+            .find(|verb| verb.id == scrub)
+            .expect("the surface declares the action");
+        assert_eq!(verb.tags, [tilo_actions::AGENTS_AUDIENCE_TAG]);
+
+        let planner: Arc<dyn Planner> = Arc::new(Recording);
+        let live = publish_resource(
+            &ActionTypes::new(&meta, &planner, &SourceWords),
+            "Counter",
+            "c1",
+            "Counter",
+        );
+        let spec = live
+            .actions
+            .iter()
+            .find(|spec| spec.id == "scrub")
+            .expect("the running row publishes it");
+        assert_eq!(spec.contract.audience(), tilo_actions::Audience::Agents);
+        assert!(!spec.contract.reaches_people());
+    }
 }

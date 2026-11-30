@@ -161,8 +161,9 @@ pub struct VerbSurface {
     /// comment verb under the comments it writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
-    /// The tags its declaration carries ([`crate::SECRET_ANSWER_TAG`]): what a host reading the
-    /// surface knows of the action without running the app.
+    /// The tags its declaration carries ([`crate::SECRET_ANSWER_TAG`], the audience's
+    /// [`crate::AGENTS_AUDIENCE_TAG`]): what a host reading the surface knows of the action
+    /// without running the app.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     /// The outside capabilities its code can queue (`smtp.send`), as its `outside(...)` calls

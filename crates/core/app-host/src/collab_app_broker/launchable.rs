@@ -296,6 +296,18 @@ pub(super) struct LaunchableCatalogue {
     windowless: Mutex<Option<WindowlessStarter>>,
     delivery_timeout: Mutex<Duration>,
     views: Mutex<ActorViews>,
+    /// The package actions each installed app's compiled surface declares, parsed once per
+    /// surface: what a catalogue lists for an app no instance of which has run here yet, so a
+    /// palette keystroke does not parse every installed surface again.
+    installed: Mutex<HashMap<String, InstalledActions>>,
+}
+
+/// One installed app's package actions, and the surface and name they were read from so an
+/// update or a language change reads them anew.
+struct InstalledActions {
+    surface: String,
+    app_name: String,
+    actions: Arc<Vec<ActionDescriptor>>,
 }
 
 impl LaunchableCatalogue {
@@ -308,7 +320,45 @@ impl LaunchableCatalogue {
             windowless: Mutex::new(None),
             delivery_timeout: Mutex::new(DELIVERY_TIMEOUT),
             views: Mutex::new(ActorViews::default()),
+            installed: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The actions the installed package `app` offers with no record in hand, from the compiled
+    /// surface `surface` its package ships: the verbs its package kind declares, listed before
+    /// any instance of the app has run. A surface that does not parse offers none.
+    pub(super) fn installed_actions(
+        &self,
+        app: &str,
+        app_name: &str,
+        surface: &str,
+    ) -> Vec<ActionDescriptor> {
+        if let Ok(installed) = self.installed.lock()
+            && let Some(parsed) = installed.get(app)
+            && parsed.surface == surface
+            && parsed.app_name == app_name
+        {
+            return parsed.actions.as_ref().clone();
+        }
+        let actions = match collab_types::surface::SurfaceFile::compiled(surface.as_bytes()) {
+            Ok(file) => file.package_actions(app, app_name),
+            Err(error) => {
+                tracing::warn!(app, %error, "an installed app's surface does not parse; it offers no actions before it runs");
+                Vec::new()
+            }
+        };
+        let actions = Arc::new(actions);
+        if let Ok(mut installed) = self.installed.lock() {
+            installed.insert(
+                app.to_owned(),
+                InstalledActions {
+                    surface: surface.to_owned(),
+                    app_name: app_name.to_owned(),
+                    actions: Arc::clone(&actions),
+                },
+            );
+        }
+        actions.as_ref().clone()
     }
 
     /// `actor` just ran an action of `app_id` in `workspace`: that view is
@@ -3132,6 +3182,216 @@ mod tests {
                 launches.lock().expect("launches").is_empty(),
                 "an expired queued invocation cannot launch the app"
             );
+        }
+    }
+
+    /// The compiled surface the fixture app's package ships: its package kind's verbs, which
+    /// take no record, and a verb on a record kind, which only a running instance can list.
+    fn compiled_surface() -> String {
+        let package_kind = format!("tl.{APP}");
+        collab_types::surface::canonical(&serde_json::json!({
+            "reads": [],
+            "resources": [
+                {
+                    "kind": package_kind,
+                    "label": "Files",
+                    "version": 1,
+                    "verbs": [
+                        {
+                            "id": "create-window",
+                            "name": "new-window",
+                            "kind": "undoable",
+                            "label": "New window",
+                        },
+                        {
+                            "id": "purge",
+                            "name": "empty-trash",
+                            "kind": "outside",
+                            "label": "Empty trash",
+                            "destructive": true,
+                        },
+                        {
+                            "id": "stamp",
+                            "name": "stamp",
+                            "kind": "undoable",
+                            "label": "Stamp",
+                            "tags": [tilo_actions::AGENTS_AUDIENCE_TAG],
+                        },
+                    ],
+                },
+                {
+                    "kind": format!("tl.{APP}.Entry"),
+                    "label": "Entry",
+                    "version": 1,
+                    "verbs": [
+                        {"id": "rename", "kind": "undoable", "label": "Rename"},
+                    ],
+                },
+            ],
+        }))
+    }
+
+    /// [`broker_with_installed_files`] for an app that declares no `[[offers]]` and ships a
+    /// compiled surface: what a tilolang package installs.
+    fn host_with_installed_surface(workspace: &Workspace) -> (Arc<AppBrokerState>, String) {
+        let workspace_id = workspace.id().to_string();
+        let mut tree = WorkspaceTree::default();
+        tree.desktop.workspaces.push(workspace.clone());
+        let tree = tree.shared();
+        let installed = Installed(vec![crate::services::LaunchableApplication {
+            capabilities: Vec::new(),
+            package_id: APP.into(),
+            display_name: "Files".into(),
+            unconfined: false,
+            offers: Vec::new(),
+            surface: Some(compiled_surface()),
+        }]);
+        let (state, _bridge) = AppBrokerState::test_state(
+            Some(tree.authority()),
+            crate::services::ProcessServices {
+                launcher: Some(Arc::new(installed)),
+                ..tree.services()
+            },
+        );
+        (state, workspace_id)
+    }
+
+    /// The catalogue's row for `name` as the fixture app publishes it on its package resource.
+    fn package_action(name: &str) -> ActionDescriptor {
+        let mut action = action(name, tilo_actions::ConfirmationPolicy::None);
+        action.address = tilo_actions::ActionAddress::new(format!("tl:{APP}"), name);
+        action.resource_kind = format!("tl.{APP}");
+        action
+    }
+
+    /// [`package_action`] as the app publishes it to agents alone.
+    fn agents_action(name: &str) -> ActionDescriptor {
+        let mut action = package_action(name);
+        action.contract.set_audience(tilo_actions::Audience::Agents);
+        action
+    }
+
+    /// What a person's listing shows of `rows`: the actions the palette and menus offer them.
+    fn listed_to_people(rows: &[(String, ActionDescriptor)]) -> Vec<&str> {
+        rows.iter()
+            .filter(|(_, action)| action.contract.a_person_can_take_now())
+            .map(|(_, action)| action.address.action.as_str())
+            .collect()
+    }
+
+    /// What an agent's listing shows of `rows`: the actions an agent may pick.
+    fn listed_to_agents(rows: &[(String, ActionDescriptor)]) -> Vec<&str> {
+        rows.iter()
+            .filter(|(_, action)| action.contract.offered_to_agents())
+            .map(|(_, action)| action.address.action.as_str())
+            .collect()
+    }
+
+    tilo_test_env::scenario! {
+        fn an_installed_apps_actions_are_listed_before_it_runs;
+
+        phase an_installed_packages_surface_verbs_are_listed_before_it_runs;
+        // The verbs an installed package's surface declares on its package kind are listed from
+        // the moment it is installed, and invoking one launches the app; a verb on a record is
+        // the running instance's to list, holding the record it acts on.
+        {
+            let (state, workspace) = host_with_installed_surface(&workspace());
+            let (streams, launches, _places) =
+                app_comes_up_placed_publishing(&state, 8, vec![package_action("new-window")]);
+            let owner = Caller::local_person("owner").in_workspace(&workspace);
+            assert!(state.launchable.surfaces().is_empty(), "it never ran here");
+
+            let rows = offered_rows(&state, &owner, "new-window");
+            let [(provider, descriptor)] = rows.as_slice() else {
+                panic!("the installed surface's action is offered once: {rows:?}");
+            };
+            assert_eq!(
+                tilo_actions::remote::application_provider(provider),
+                Some((workspace.as_str(), APP)),
+            );
+            assert_eq!(descriptor.address.resource, format!("tl:{APP}"));
+            assert_eq!(descriptor.resource_kind, format!("tl.{APP}"));
+            assert_eq!(descriptor.action_label, "New window");
+            assert_eq!(descriptor.contract.kind, tilo_actions::ActionKind::Undoable);
+            assert!(
+                offered_rows(&state, &owner, "rename").is_empty(),
+                "an action on a record waits for the instance that holds one"
+            );
+            assert!(launches.lock().expect("launches").is_empty());
+
+            // A destructive verb reads as what it is before the app runs, and asks first.
+            let rows = offered_rows(&state, &owner, "empty-trash");
+            let [(_, descriptor)] = rows.as_slice() else {
+                panic!("offered once: {rows:?}");
+            };
+            assert_eq!(descriptor.contract.risk, tilo_actions::RiskLevel::Destructive);
+            assert_eq!(descriptor.contract.kind, tilo_actions::ActionKind::Outside);
+            assert_eq!(
+                descriptor.contract.confirmation,
+                tilo_actions::ConfirmationPolicy::Confirm
+            );
+
+            // An agents-only verb is listed as the instance lists it: a person's listing never
+            // shows it, an agent's does, before the app has run.
+            let rows = offered_rows(&state, &owner, "stamp");
+            let [(_, descriptor)] = rows.as_slice() else {
+                panic!("the agents-only action is offered once: {rows:?}");
+            };
+            assert_eq!(
+                descriptor.contract.audience(),
+                tilo_actions::Audience::Agents
+            );
+            assert!(listed_to_people(&rows).is_empty(), "a person never sees it");
+            assert_eq!(listed_to_agents(&rows), ["stamp"], "an agent is offered it");
+
+            invoke(&state, &owner, provider, "new-window", None).expect("admitted once launched");
+            assert_eq!(*launches.lock().expect("launches"), [APP]);
+            let mut stream = streams.try_recv().expect("the app came up");
+            assert_eq!(
+                stream
+                    .try_recv()
+                    .expect("the invocation reached the app")
+                    .action,
+                "new-window"
+            );
+        }
+
+        phase the_running_instances_publish_replaces_the_installed_row_without_a_second;
+        // Once the app publishes its own surface, that is what the catalogue lists: the same
+        // action at the same address, once, and not the installed copy beside it.
+        {
+            let (state, workspace) = host_with_installed_surface(&workspace());
+            let owner = Caller::local_person("owner").in_workspace(&workspace);
+            let _stream = serve(
+                &state,
+                PublishedSurface {
+                    peer_id: 8,
+                    app_id: APP.into(),
+                    route: CrdtRoute::app(APP, &workspace),
+                    actions: vec![package_action("new-window"), agents_action("stamp")],
+                    live: true,
+                },
+            );
+
+            let rows = offered_rows(&state, &owner, "new-window");
+            let [(provider, descriptor)] = rows.as_slice() else {
+                panic!("the running app's action is listed once, not twice: {rows:?}");
+            };
+            assert_eq!(provider, "8", "the instance's surface supersedes the installed one");
+            assert_eq!(descriptor.address.resource, format!("tl:{APP}"));
+
+            // The instance's own row is still agents' alone, as the installed one was.
+            let rows = offered_rows(&state, &owner, "stamp");
+            let [(provider, descriptor)] = rows.as_slice() else {
+                panic!("the published agents-only action is listed once: {rows:?}");
+            };
+            assert_eq!(provider, "8");
+            assert_eq!(
+                descriptor.contract.audience(),
+                tilo_actions::Audience::Agents
+            );
+            assert!(listed_to_people(&rows).is_empty(), "a person never sees it");
+            assert_eq!(listed_to_agents(&rows), ["stamp"], "an agent is offered it");
         }
     }
 }
