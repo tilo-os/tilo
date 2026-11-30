@@ -61,6 +61,15 @@ struct Launch {
     tab: Option<u64>,
 }
 
+/// Why a launch the daemon decided ahead of an open is let go: the apps the person can open moved
+/// before an open took it, and it is decided again.
+const STALE_AHEAD: &str = "it was decided ahead of an open that never came, and the apps the \
+                           person can open changed since: it is decided again";
+
+/// Why an order the session answered without starting its process is let go.
+pub(crate) const ANSWERED_WITHOUT_PROCESS: &str = "the session started no process for it: what of the app already runs here answered it, or \
+     the window it opens is decided again as it is placed";
+
 /// One instance of a running app the session is connecting: a window's own, or one that shows no
 /// window, and the launch whose process it opens in.
 struct Window {
@@ -376,7 +385,7 @@ impl Launches {
                 .map(|app| app.package_id.as_str()),
         );
         for order in stale {
-            self.never_started(order.ticket, String::new());
+            self.let_go(order.ticket, STALE_AHEAD);
         }
         let Some(app) = next else {
             return;
@@ -406,7 +415,7 @@ impl Launches {
                 }
             };
             if let Some(order) = stale {
-                launches.never_started(order.ticket, String::new());
+                launches.let_go(order.ticket, STALE_AHEAD);
             }
             launches.decide_next_ahead();
         });
@@ -586,7 +595,10 @@ impl Launches {
                 if let Some(launches) = launches.upgrade()
                     && launches.left_unstarted(ticket)
                 {
-                    launches.never_started(ticket, result.err().unwrap_or_default());
+                    match result {
+                        Err(why) => launches.never_started(ticket, why),
+                        Ok(()) => launches.let_go(ticket, ANSWERED_WITHOUT_PROCESS),
+                    }
                 }
             }),
         };
@@ -605,11 +617,26 @@ impl Launches {
         ordered.len() != before
     }
 
-    /// Tell the device's daemon its order `ticket` started no process, and why.
+    /// Tell the device's daemon its order `ticket` started no process because starting it
+    /// failed, and why.
     pub(crate) fn never_started(&self, ticket: u64, why: String) {
-        if !why.is_empty() {
-            tracing::warn!(ticket, %why, "a launch the daemon ordered did not start");
-        }
+        tracing::warn!(ticket, %why, "a launch the daemon ordered did not start");
+        self.tell_unstarted(ticket, why);
+    }
+
+    /// Tell the device's daemon its order `ticket` is let go with no process started, as nothing
+    /// went wrong: `why` says what took its place.
+    pub(crate) fn let_go(&self, ticket: u64, why: &str) {
+        tracing::debug!(
+            ticket,
+            why,
+            "a launch the daemon ordered is let go unstarted"
+        );
+        self.tell_unstarted(ticket, why.to_owned());
+    }
+
+    /// Tell the device's daemon its order `ticket` ended with no process, for `why`.
+    fn tell_unstarted(&self, ticket: u64, why: String) {
         self.tell(
             ticket,
             runtime_collab::wire::shell::LaunchEvent::Ended(
@@ -617,11 +644,7 @@ impl Launches {
                     code: None,
                     signal: None,
                     memory: None,
-                    stderr: if why.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![why]
-                    },
+                    stderr: vec![why],
                     asked_to_end: false,
                 },
             ),

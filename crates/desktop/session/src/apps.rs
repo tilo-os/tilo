@@ -1317,7 +1317,10 @@ impl Apps {
             let deciding = self.state.borrow_mut().deciding.remove(&id);
             let Some(deciding) = deciding else {
                 if let Ok(order) = answer {
-                    launches.never_started(order.ticket, String::new());
+                    launches.let_go(
+                        order.ticket,
+                        "the open that asked for it was given up before the daemon answered",
+                    );
                 }
                 continue;
             };
@@ -1327,7 +1330,7 @@ impl Apps {
                     let made = (deciding.again)(self);
                     let left = self.state.borrow_mut().decided_order.take();
                     if let Some(left) = left {
-                        launches.never_started(left.ticket, String::new());
+                        launches.let_go(left.ticket, crate::launches::ANSWERED_WITHOUT_PROCESS);
                     }
                     made
                 }

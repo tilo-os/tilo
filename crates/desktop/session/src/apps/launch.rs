@@ -392,8 +392,12 @@ impl Apps {
             End::Failed(_) | End::KeeperStopped => (None, None),
         };
         let mut stderr = event.said.stderr.clone();
-        if let End::Failed(why) = &event.end {
-            stderr.push(why.clone());
+        match &event.end {
+            End::Failed(why) => stderr.push(why.clone()),
+            End::KeeperStopped => stderr.push(
+                "the launcher keeping it stopped, so how the app ended is not known".to_owned(),
+            ),
+            End::Exited { .. } | End::Signalled { .. } => {}
         }
         launches.tell(
             ticket,

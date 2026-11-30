@@ -203,11 +203,16 @@ impl Tickets {
             .map(|(ticket, _)| *ticket)
     }
 
-    /// Keep `event` on the launch `ticket` a shell started, and answer how it ended when it did.
+    /// Keep `event` on the launch `ticket` a shell started, and answer how it ended when it did:
+    /// its app, its end, and whether a process ever ran it.
     ///
     /// # Errors
     /// No launch with that ticket runs.
-    fn seen(&self, ticket: u64, event: LaunchEvent) -> Result<Option<(String, LaunchEnd)>, String> {
+    fn seen(
+        &self,
+        ticket: u64,
+        event: LaunchEvent,
+    ) -> Result<Option<(String, LaunchEnd, bool)>, String> {
         let mut decided = self.decided.lock_recover();
         let launch = decided
             .get_mut(&ticket)
@@ -226,9 +231,10 @@ impl Tickets {
             LaunchEvent::Tier(tier) => launch.seen.tier = Some(tier),
             LaunchEvent::Ended(end) => {
                 let app = launch.app.clone();
+                let ran = !matches!(launch.process, Process::Ordered);
                 decided.remove(&ticket);
                 drop(decided);
-                return Ok(Some((app, end)));
+                return Ok(Some((app, end, ran)));
             }
         }
         drop(decided);
@@ -660,8 +666,8 @@ impl super::Apps {
         if let LaunchEvent::Phase { phase, after_ms } = &event {
             tracing::debug!(ticket, phase, after_ms, "a launch's start went on");
         }
-        if let Some((app, end)) = self.tickets.seen(ticket, event)? {
-            said_ended(&app, ticket, &end);
+        if let Some((app, end, ran)) = self.tickets.seen(ticket, event)? {
+            said_ended(&app, ticket, &end, ran);
         }
         Ok(())
     }
@@ -733,10 +739,18 @@ impl super::Apps {
 
 /// Say how the launch `ticket` of `app` ended, as the shell that started it saw it: an end the
 /// person asked for or a clean exit is news to nobody; any other is what a person asking why the
-/// app stopped reads first.
-fn said_ended(app: &str, ticket: u64, end: &LaunchEnd) {
+/// app stopped reads first. An order no process ever ran (`ran` false) stopped nothing: the shell
+/// says why it started none, a window or process of the app answering it already being the usual.
+fn said_ended(app: &str, ticket: u64, end: &LaunchEnd, ran: bool) {
     let said = end.stderr.join(" | ");
-    if end.asked_to_end || end.code == Some(0) {
+    if !ran {
+        tracing::info!(
+            app,
+            ticket,
+            said,
+            "a launch ordered of the shell started no process"
+        );
+    } else if end.asked_to_end || end.code == Some(0) {
         tracing::info!(app, ticket, ?end.code, said, "an app ended");
     } else if let Some(memory) = end.memory {
         tracing::warn!(app, ticket, ?memory, said, "an app was ended for memory");
