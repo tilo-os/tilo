@@ -698,13 +698,19 @@ tilo_test_env::scenario! {
 }
 
 // A date painted on a thread that spoke no words — an app's own window before anything loaded
-// there — still reads in words: the toolkit's own catalogue loads onto the thread that asks.
+// there — still reads in words: the toolkit's own source resolves them, and reading one loads no
+// catalogue onto the thread (a window's own words must find the thread free to choose them).
 #[test]
 fn a_weekdays_words_load_on_a_thread_that_spoke_none() {
     std::thread::spawn(|| {
         assert_eq!(weekday_short(Weekday::Monday), "Mon");
         assert_eq!(weekday_name(Weekday::Sunday), "Sunday");
         assert_eq!(month_short(6), "Jun");
+        assert_eq!(
+            crate::i18n::manager_id(),
+            None,
+            "reading a word installs no catalogue on the thread"
+        );
     })
     .join()
     .expect("the fresh thread reads the toolkit's words");

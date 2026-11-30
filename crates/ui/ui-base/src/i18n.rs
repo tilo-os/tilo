@@ -635,10 +635,14 @@ static WIDGET_CATALOG: EmbeddedCatalog = EmbeddedCatalog::new(
 
 /// Resolve a toolkit message in the host's locale, with its arguments.
 pub fn widget_format(key: &str, args: &[(&str, ArgValue)]) -> String {
-    // The toolkit's own words load onto whatever thread asks for them: a date painted on a path
-    // that loaded no manager (an app's own window before anything spoke there) would otherwise
-    // show its message key.
-    WIDGET_CATALOG.ensure();
+    // A thread that has loaded no catalogue resolves the toolkit's words from its own source
+    // (`I18nManager::finish`): reading a word installs nothing. Loading the catalogue there would
+    // install a manager from the toolkit's labels alone, selecting the system language for the
+    // thread before the window it serves says which language it speaks. A thread with a manager
+    // has its own words, and the toolkit's labels join them.
+    if manager_id().is_some() {
+        WIDGET_CATALOG.ensure();
+    }
     I18nManager::format(key, args)
 }
 
@@ -651,7 +655,9 @@ pub fn widget_text(key: &str) -> String {
 /// [`widget_text`] with the message's arguments.
 #[must_use]
 pub fn widget_text_with(key: &str, args: Option<&fluent::FluentArgs<'_>>) -> String {
-    WIDGET_CATALOG.ensure();
+    if manager_id().is_some() {
+        WIDGET_CATALOG.ensure();
+    }
     I18nManager::lookup(key, args)
 }
 

@@ -1907,6 +1907,12 @@ fn a_row_nobody_named_says_when_they_joined() {
     );
     open_who_is_here(&mut session);
     let unnamed = tilo_ui_base::presence::unnamed_person_label();
+    // A person nobody named is named in words on the roster the person actually opens: the
+    // toolkit's own message, never the key of it.
+    assert_ne!(
+        unnamed, "person-unnamed",
+        "an unnamed person is named in words, never by the message key"
+    );
     let said = crate::common::wait_for(
         &mut session,
         "both unnamed rows to say when they joined",
@@ -1928,6 +1934,16 @@ fn a_row_nobody_named_says_when_they_joined() {
     assert!(
         said.iter().all(|line| line.contains('.')) && said.iter().all(|line| line.contains(':')),
         "the clock carries seconds, and the millisecond where two came within one second: {said:?}"
+    );
+    // Nothing the chooser draws is a message key: every word it says was resolved.
+    let keyed: Vec<String> = session
+        .accessible_labels()
+        .into_iter()
+        .filter(|said| said.contains("person-unnamed"))
+        .collect();
+    assert!(
+        keyed.is_empty(),
+        "the roster shows words, not the keys of them: {keyed:?}"
     );
 }
 
