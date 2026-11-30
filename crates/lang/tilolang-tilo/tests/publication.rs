@@ -1147,14 +1147,22 @@ tilo_test_env::scenario! {
         .expect("a form opens for a Duration parameter");
 
         let shown = form.shown(&replica.host, &tilolang_tilo::names::Installed);
-        assert_eq!(
+        let field = |key: &str| {
             shown
                 .fields
                 .iter()
-                .find(|(key, _)| key == "form~span")
-                .map(|(_, text)| text.as_str()),
+                .find(|(field, _)| field == key)
+                .map(|(_, text)| text.clone())
+        };
+        assert_eq!(
+            field("form~span~text").as_deref(),
             Some("30m"),
-            "the Duration default renders in the form"
+            "the Duration default renders in the form's entry"
+        );
+        assert_eq!(
+            field("form~span").as_deref(),
+            Some("1800"),
+            "the field holds the length it reads as, in whole seconds"
         );
         form.edit("form~span", "1h 30m".to_owned());
         let completed = form
