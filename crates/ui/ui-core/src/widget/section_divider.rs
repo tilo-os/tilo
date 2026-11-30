@@ -32,10 +32,16 @@ impl DividerTone {
                 label: theme.text_dim,
                 rule: tilo_ui_base::surface::edge_on(ground),
             },
+            // The accent ink is held to the floor of a mark, not of words: the label is
+            // stepped until it reads as text on the ground it lands on.
             Self::Accent => {
                 let accent = theme.tokens.colors.intent.accent_ink;
                 DividerInk {
-                    label: accent,
+                    label: theme.tokens.colors.ink_on(
+                        ground,
+                        accent,
+                        tilo_ui_base::tokens::contrast::BODY_TEXT_MIN_CONTRAST,
+                    ),
                     rule: tilo_ui_base::surface::rule_of(accent, ground),
                 }
             }
@@ -393,4 +399,26 @@ impl tilo_ui_base::widget::Widget for SectionDivider {
 /// toolkit's catalogue).
 fn t(key: &str) -> String {
     tilo_ui_base::i18n::widget_format(key, &[])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DividerTone;
+    use tilo_ui_base::theme::Theme;
+
+    /// The "New messages" label reads as text in either theme: at least 4.5:1 on the
+    /// conversation's ground, where the accent alone is held to 3:1.
+    #[test]
+    fn the_unread_label_reads_as_text_in_both_themes() {
+        for theme in [Theme::light(), Theme::dark()] {
+            let ground = theme.tokens.colors.surfaces.content;
+            let ink = DividerTone::Accent.ink(&theme);
+            let ratio = tilo_ui_base::a11y::contrast_ratio(ink.label, ground);
+            assert!(
+                ratio >= tilo_ui_base::tokens::contrast::BODY_TEXT_MIN_CONTRAST,
+                "{}: the unread label stands {ratio:.2}:1 off its ground",
+                theme.name
+            );
+        }
+    }
 }
