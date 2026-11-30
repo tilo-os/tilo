@@ -107,6 +107,7 @@ impl DesktopPass {
         let before = self.handle.shared.borrow().revision;
         let search_revision = self.handle.shared.borrow().search_revision;
         self.apply(tiles);
+        self.apply_sideways();
         // Search opens over the tree as these verbs left it, and what it chose applies in this
         // same pass.
         self.step_search(tiles);
@@ -133,6 +134,44 @@ impl DesktopPass {
     /// turn's frame runs, where [`Self::step`] would run a whole pass of its own.
     pub fn apply_queued(&self, tiles: &mut dyn TileSource) {
         self.apply(tiles);
+    }
+
+    /// Move the shown strip by what the apps of its windows left of their sideways wheels
+    /// ([`super::DesktopHandle::sideways_wheel`]): the app did not scroll the event itself, so its
+    /// window's strip takes the whole gesture, as the strip does when a wheel over the shell pans
+    /// it. A window on a strip this device does not show moves nothing — its strip is not one of
+    /// the pans the shell laid out.
+    fn apply_sideways(&self) {
+        let left = std::mem::take(&mut self.handle.shared.borrow_mut().sideways);
+        if left.is_empty() {
+            return;
+        }
+        let focused = self.handle.shared.borrow().tree.outputs.focused_display();
+        for (tab, travel) in left {
+            let Some(strip) = route_of(&self.handle.shared.borrow().tree, tab).map(|ids| ids.strip)
+            else {
+                continue;
+            };
+            // As far as the row really scrolls from where it stands, so a wheel never pans past
+            // the windows.
+            let max = {
+                let shared = self.handle.shared.borrow();
+                shared
+                    .pans
+                    .iter()
+                    .find(|((panned, display), _)| {
+                        *panned == strip && (display.is_none() || *display == focused)
+                    })
+                    .map(|(_, pan)| super::shown::row_extent(&shared, strip, pan.viewport).1)
+            };
+            let mut shared = self.handle.shared.borrow_mut();
+            for ((panned, display), pan) in &mut shared.pans {
+                if *panned == strip && (display.is_none() || *display == focused) {
+                    pan.scroll = (pan.scroll + travel).clamp(0.0, max.unwrap_or(pan.max));
+                }
+            }
+        }
+        self.handle.shared.borrow().wake.wake();
     }
 
     /// Give every window a display, and the display the person is on the strip it shows: a window
