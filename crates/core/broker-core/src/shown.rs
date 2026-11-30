@@ -43,7 +43,7 @@ impl BrokerActor {
         // workspace's owners where none names one. The person who owns the workspace can allow
         // their own rules themselves.
         let owners = workspace.policy.owner_members();
-        let actor = self.acts_as_person().map(tilo_actions::MemberId::person);
+        let actor = self.member_id().cloned();
         let (answer, spent, allow) = self.with_authority_in(workspace, |authority| {
             let verdict = tilo_action_policy::verdict_at(
                 authority,

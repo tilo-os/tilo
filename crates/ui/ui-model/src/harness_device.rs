@@ -136,15 +136,25 @@ impl HarnessDevice {
                 return verdict;
             }
             let node = access.node(&action.node);
-            match policy::answer_at(
-                &access.authority(),
+            let authority = access.authority();
+            let verdict = policy::verdict_at(
+                &authority,
                 (&node, action.kind_needed, action.privileged),
                 None,
                 &context,
-            ) {
+            );
+            let allow = tilo_ui::shown_actions::allowance(
+                &verdict,
+                access.acting.by.member_id(),
+                access.policy.owner_members(),
+            );
+            match (verdict.answer, verdict.spent()) {
                 (policy::Answer::Allow, spent) if spent.is_empty() => ActionVerdict::Allowed,
                 (policy::Answer::Allow | policy::Answer::Ask, _) => ActionVerdict::AsksFirst,
-                (policy::Answer::Deny, _) => ActionVerdict::Refused(Refusal::unnamed(REFUSED)),
+                (policy::Answer::Deny, _) => ActionVerdict::Refused(Refusal {
+                    why: REFUSED.into(),
+                    allow,
+                }),
             }
         })
     }
