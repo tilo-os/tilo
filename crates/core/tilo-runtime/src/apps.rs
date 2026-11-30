@@ -152,6 +152,9 @@ pub struct Apps {
     /// The stores the profile reads; `None` when no app store can be
     /// located, which is a catalogue with nothing in it.
     catalog: Option<package_store::Catalog>,
+    /// The installed apps last read from `catalog`, kept while nothing they were read from moved:
+    /// the broker asks of them for each command an app sends it.
+    catalogue_read: app_catalogue::apps::KeptApps,
     #[cfg(unix)]
     root: PathBuf,
     /// The daemon's sockets, which a launch attaches the app to.
@@ -338,6 +341,7 @@ impl Apps {
             signs_presses: OnceLock::new(),
             signs_launches: OnceLock::new(),
             catalog,
+            catalogue_read: app_catalogue::apps::KeptApps::default(),
             #[cfg(unix)]
             root: profile.to_path_buf(),
             sockets,
@@ -683,11 +687,24 @@ impl Apps {
 
     /// Every installed package, GUI or not; empty without an app store or
     /// with an unreadable registry.
-    fn installed(&self) -> Vec<InstalledApp> {
+    fn installed(&self) -> Arc<[InstalledApp]> {
         self.catalog
             .as_ref()
-            .and_then(|catalog| app_catalogue::apps::read(catalog).ok())
-            .unwrap_or_default()
+            .and_then(|catalog| self.catalogue_read.read(catalog).ok())
+            .unwrap_or_else(|| Arc::new([]))
+    }
+
+    /// The installed package `app_id`, GUI or not.
+    fn installed_one(&self, app_id: &str) -> Option<InstalledApp> {
+        self.installed_with(app_id, InstalledApp::clone)
+    }
+
+    /// What `read` reads of the installed package `app_id`, without a copy of the rest.
+    fn installed_with<R>(&self, app_id: &str, read: impl FnOnce(&InstalledApp) -> R) -> Option<R> {
+        self.installed()
+            .iter()
+            .find(|app| app.app_id == app_id)
+            .map(read)
     }
 
     /// The installed package `app_id` this device holds, as its store's registry records it: what
@@ -710,20 +727,17 @@ impl Apps {
     /// What the installed package `app_id` declared; nothing for an unknown
     /// package or an unreadable manifest.
     fn declared_access(&self, app_id: &str) -> AppActionAccess {
-        self.installed()
-            .into_iter()
-            .find(|app| app.app_id == app_id)
-            .map(|app| app.declared_actions())
+        self.installed_with(app_id, InstalledApp::declared_actions)
             .unwrap_or_default()
     }
 
     /// Whether the build of `app` installed here declares the session service `service` in its
     /// sandbox.
     pub(crate) fn declares_service(&self, app: &str, service: &str) -> bool {
-        self.installed()
-            .into_iter()
-            .find(|installed| installed.app_id == app)
-            .is_some_and(|installed| installed.manifest.sandbox.services.contains_key(service))
+        self.installed_with(app, |installed| {
+            installed.manifest.sandbox.services.contains_key(service)
+        })
+        .unwrap_or(false)
     }
 
     /// What the launch `ticket` this daemon decided runs as, while it runs.
@@ -736,25 +750,23 @@ impl Apps {
 
     /// Whether the build of `app` installed here declares `capability`.
     pub(crate) fn declares(&self, app: &str, capability: &str) -> bool {
-        self.installed()
-            .into_iter()
-            .find(|installed| installed.app_id == app)
-            .is_some_and(|installed| {
-                installed
-                    .declared_capabilities()
-                    .iter()
-                    .any(|declared| declared == capability)
-            })
+        self.installed_with(app, |installed| {
+            installed
+                .manifest
+                .capabilities
+                .required
+                .iter()
+                .chain(&installed.manifest.capabilities.optional)
+                .any(|declared| declared == capability)
+        })
+        .unwrap_or(false)
     }
 
     /// The resource kinds the installed package `app_id` declared its
     /// records hold; `None` when it is not installed.
     #[must_use]
     pub fn declared_resource_kinds(&self, app_id: &str) -> Option<Vec<String>> {
-        self.installed()
-            .into_iter()
-            .find(|app| app.app_id == app_id)
-            .map(|app| app.declared_resource_kinds())
+        self.installed_with(app_id, InstalledApp::declared_resource_kinds)
     }
 
     /// Whether the windows of the installed app `app_id` are the system's tilolang interpreter
@@ -763,9 +775,7 @@ impl Apps {
     /// installed here.
     #[must_use]
     pub fn window_is_interpreted(&self, app_id: &str) -> bool {
-        self.installed()
-            .into_iter()
-            .find(|app| app.app_id == app_id)
+        self.installed_one(app_id)
             .and_then(|app| launcher::manifest::read_manifest(&app.manifest_path).ok())
             .and_then(|manifest| manifest.entrypoint.runtime)
             .is_some_and(|runtime| launcher::manifest::is_tilolang(&runtime))
@@ -789,13 +799,10 @@ impl Apps {
     /// the id, as the person is asked to confirm a launch grant.
     #[must_use]
     pub fn display_name(&self, app_id: &str) -> String {
-        self.installed()
-            .into_iter()
-            .find(|app| app.app_id == app_id)
-            .map_or_else(
-                || package_store::display_name_for_package_id(app_id),
-                |app| app.display_name,
-            )
+        self.installed_one(app_id).map_or_else(
+            || package_store::display_name_for_package_id(app_id),
+            |app| app.display_name,
+        )
     }
 
     /// The surface the signed package `app` ships, when its signature still
@@ -824,10 +831,7 @@ impl Apps {
         if let Some(bytes) = ui::app_surface::bytes_of(app_id) {
             return Some(bytes.to_vec());
         }
-        let app = self
-            .installed()
-            .into_iter()
-            .find(|app| app.app_id == app_id)?;
+        let app = self.installed_one(app_id)?;
         let bytes = self.signed_surface_of(&app)?;
         tilo_app_host::register_package_surface(app_id, &bytes);
         ui::app_surface::bytes_of(app_id).map(<[u8]>::to_vec)
@@ -837,8 +841,8 @@ impl Apps {
     /// a workspace's agents read and its changes are decided against are there
     /// from the start rather than from an app's first window.
     pub fn register_installed_surfaces(&self) {
-        for app in self.installed() {
-            self.run_with_signed_surface(&app);
+        for app in self.installed().iter() {
+            self.run_with_signed_surface(app);
         }
     }
 
@@ -979,9 +983,7 @@ impl Apps {
             ));
         }
         let app = self
-            .installed()
-            .into_iter()
-            .find(|app| app.app_id == app_id)
+            .installed_one(app_id)
             .ok_or_else(|| format!("{app_id} is not installed"))?;
         if let Some(reason) = self.needs_runtime(app_id) {
             return Err(reason);
@@ -1230,9 +1232,7 @@ impl Apps {
 
     /// The installed package `app_id`, window or none.
     pub(crate) fn installed_app(&self, app_id: &str) -> Result<InstalledApp, String> {
-        self.installed()
-            .into_iter()
-            .find(|app| app.app_id == app_id)
+        self.installed_one(app_id)
             .ok_or_else(|| format!("{app_id} is not installed"))
     }
 
@@ -1734,9 +1734,7 @@ impl tilo_workspace_search::records::RecordReader for Apps {
                 )
             })?;
         let installed = self
-            .installed()
-            .into_iter()
-            .find(|installed| installed.app_id == app)
+            .installed_one(app)
             .ok_or_else(|| Unread::Refused(format!("{app} is not installed here")))?;
         let mut child = Command::new(launcher)
             .args(
@@ -1812,7 +1810,7 @@ impl tilo_workspace_search::records::RecordReader for Apps {
 
 impl LauncherServices for Apps {
     fn applications(&self) -> Vec<LaunchableApplication> {
-        let mut apps = self.installed();
+        let mut apps = self.installed().to_vec();
         apps.retain(|app| app.has_gui);
         apps.sort_by(|a, b| a.display_name.cmp(&b.display_name));
         apps.into_iter()
@@ -1902,11 +1900,7 @@ impl LauncherServices for Apps {
         if self.launched.no_window_running(app, workspace, record) {
             return Ok(Some(ready_when_started()));
         }
-        let Some(installed) = self
-            .installed()
-            .into_iter()
-            .find(|installed| installed.app_id == app)
-        else {
+        let Some(installed) = self.installed_one(app) else {
             return Ok(None);
         };
         if !installed.has_gui {

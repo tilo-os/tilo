@@ -241,6 +241,21 @@ fn asked_of(request: &Operation) -> &'static str {
     }
 }
 
+/// What `request` asks, as the broker counts the time it takes ([`super::load`]): what it asks
+/// (`asked`), and for a command or a shell's call which one.
+fn kind_of(asked: &'static str, request: &Operation) -> String {
+    match request {
+        Operation::Command {
+            service: Service::Resources,
+            body,
+            ..
+        } => format!("{asked} {}", super::load::store_command(body)),
+        Operation::Command { service, .. } => format!("{asked} {}", super::load::variant(service)),
+        Operation::Shell(call) => format!("{asked} {}", super::load::variant(call)),
+        _ => asked.to_owned(),
+    }
+}
+
 /// How long the broker may take over a call before it says which one it was: a call still
 /// unanswered is found by its id along the way.
 const SLOW_CALL: std::time::Duration = std::time::Duration::from_secs(1);
@@ -1770,7 +1785,9 @@ impl WireConnection {
         reason = "one arm per request answered once its work is done"
     )]
     fn answer(self: &Rc<Self>, Call { id, request }: Call) {
+        let started = tilo_clock::now();
         let asked = asked_of(&request);
+        let kind = kind_of(asked, &request);
         let answer: std::pin::Pin<Box<dyn Future<Output = Result<Reply, String>>>> = match request {
             Operation::Workspace { record, seen } => {
                 let memberships = self
@@ -1891,14 +1908,16 @@ impl WireConnection {
             Operation::Shell(call) => super::shell::answer(self.shell.clone(), call),
             request => {
                 let result = self.dispatch(id, request);
+                super::load::noted(&kind, tilo_clock::now().saturating_duration_since(started));
                 let _ = self.frames.send(HostFrame::Reply { id, result });
                 return;
             }
         };
         let frames = self.frames.clone();
+        let before = tilo_clock::now().saturating_duration_since(started);
         tokio::task::spawn_local(async move {
             let began = tilo_clock::now();
-            let result = answer.await;
+            let result = super::load::timed(kind, before, answer).await;
             let took = tilo_clock::now().saturating_duration_since(began);
             // A wait for what changes answers when it changes, however long that takes, and a
             // shell call says its own long waits.

@@ -81,6 +81,19 @@ impl Workspace {
         mpsc::UnboundedReceiver<HostFrame>,
         Record,
     ) {
+        self.connection_of(seed, None)
+    }
+
+    /// [`Self::connection`], its record of the resource kind `resource_type`.
+    fn connection_of(
+        &self,
+        seed: u8,
+        resource_type: Option<&str>,
+    ) -> (
+        Rc<WireConnection>,
+        mpsc::UnboundedReceiver<HostFrame>,
+        Record,
+    ) {
         let root = SigningKey::from_bytes(&[seed; 32]);
         let admitted = admit_verified_join(
             &self.membership.read(),
@@ -101,7 +114,7 @@ impl Workspace {
             peer_id: hold,
             connection_id: hold,
             verified_identity: admitted,
-            resource_type: None,
+            resource_type: resource_type.map(str::to_owned),
             lease: None,
             _hold: None,
         })));
@@ -477,6 +490,49 @@ async fn a_change_crosses_the_wire_to_the_other_windows_on_the_record() {
                 author.record(&changes_after(heads)).await,
                 Ok(Store::RecordChanges { changes, .. }) if changes.0.is_empty()
             ));
+        })
+        .await;
+}
+
+/// Whether an app may found a record is asked of what it installed only for a record's change:
+/// asking it for each read had the broker read every installed app's manifest per command.
+#[tokio::test(flavor = "current_thread")]
+async fn only_a_change_asks_whether_the_app_may_found_its_record() {
+    use collab_types::store::wire::Reply as Store;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let kept = Arc::new(KeptRecord::default());
+            let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let workspace = Workspace::serving(&[4], |services| ProcessServices {
+                resources: Some(Arc::clone(&kept) as Arc<dyn crate::services::ResourceServices>),
+                record_founding: Some({
+                    let asked = Arc::clone(&asked);
+                    Arc::new(move |_: &str, _: &str| {
+                        asked.fetch_add(1, Ordering::Relaxed);
+                        true
+                    })
+                }),
+                ..services
+            });
+            workspace
+                .state
+                .serve_records(Arc::new(Decides(AtomicBool::new(true)))
+                    as Arc<dyn tilo_actions::remote::ResourceReads>);
+            let (connection, outgoing, channel) = workspace.connection_of(4, Some("notes.note"));
+            let mut app = Endpoint::serve(connection, outgoing, channel);
+            for _ in 0..3 {
+                assert!(matches!(
+                    app.record(&changes_after(Vec::new())).await,
+                    Ok(Store::RecordChanges { .. })
+                ));
+            }
+            assert_eq!(asked.load(Ordering::Relaxed), 0, "a read founds nothing");
+            let mut note = automerge::AutoCommit::new();
+            assert!(matches!(
+                app.record(&change(titled(&mut note, "Standup"))).await,
+                Ok(Store::Written)
+            ));
+            assert_eq!(asked.load(Ordering::Relaxed), 1, "a change asks, once");
         })
         .await;
 }

@@ -129,6 +129,18 @@ impl Catalog {
         Ok(out)
     }
 
+    /// What [`Self::list`] reads beyond the system store this catalogue keeps and the manifests
+    /// its rows name: the user's registry, and the roots runtime builds are installed into and
+    /// removed from (each in one rename, which moves the root). While none of them changes, nor
+    /// a listed manifest, the list stays the same.
+    #[must_use]
+    pub fn read_from(&self) -> Vec<PathBuf> {
+        let mut paths = vec![self.user.registry()];
+        paths.extend(runtime_bundle::bundle_root().ok());
+        paths.push(runtime_bundle::system_bundle_path(""));
+        paths
+    }
+
     pub fn layers(&self, app_id: &str) -> Result<Layers, CatalogError> {
         let user = Registry::load_in(&self.user)?.find(app_id).cloned();
         let image = self

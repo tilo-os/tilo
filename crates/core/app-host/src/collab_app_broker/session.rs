@@ -330,7 +330,13 @@ impl JoinedChannel {
         let delivered_to = self.state.delivered_to(self.peer_id);
         let opened_for = self.opened_for();
         let resource_type = self.resource_type.clone();
-        let founding_refusal = self.founding_refusal(&route);
+        // Only a record's change may found it: the refusal reads what the installed app
+        // declares, which no other command needs.
+        let founding = matches!(
+            command,
+            collab_types::store::wire::Command::RecordChange { .. }
+        );
+        let founding_refusal = founding.then(|| self.founding_refusal(&route)).flatten();
         let state = std::sync::Arc::clone(&self.state);
         // The invocations a write's landed changes named: this route may name them for no change
         // after that.
@@ -367,10 +373,7 @@ impl JoinedChannel {
             if let Some(record) = record {
                 context = context.on_record(record).of_kind(resource_type);
             }
-            if matches!(
-                command,
-                collab_types::store::wire::Command::RecordChange { .. }
-            ) {
+            if founding {
                 context = context.refusing_founding(founding_refusal);
             }
             let changes = command.writes() && context.record().is_some();

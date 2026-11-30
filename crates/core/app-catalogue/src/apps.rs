@@ -5,8 +5,8 @@
 //! and so does the device daemon that serves the workspace's app actions.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use package_store::{Catalog, CatalogError, InstalledPackage};
 use tilo_member_types::AppId;
@@ -76,17 +76,9 @@ impl InstalledApp {
     /// broker's thread. Any write moves a file's length or its times, so a manifest written
     /// over is decoded again.
     fn from_package(entry: &InstalledPackage) -> Option<Self> {
-        /// What a manifest file is at one moment, on every platform: its length and its times.
-        /// A write moves the modification time, so a manifest written over is decoded again.
-        type Stamp = (
-            u64,
-            Option<std::time::SystemTime>,
-            Option<std::time::SystemTime>,
-        );
         type Decoded = HashMap<(String, PathBuf, PathBuf), (Stamp, InstalledApp)>;
         static DECODED: Mutex<Option<Decoded>> = Mutex::new(None);
-        let file = std::fs::metadata(&entry.manifest_path).ok()?;
-        let stamp = (file.len(), file.modified().ok(), file.created().ok());
+        let stamp = stamp(&entry.manifest_path)?;
         let key = (
             entry.id.clone(),
             entry.manifest_path.clone(),
@@ -233,6 +225,70 @@ impl InstalledApp {
 /// What an application declared it may do on the action API under its own
 /// identity. A ceiling, never a grant.
 pub use tilo_app_package::manifest::ActionAccess as DeclaredActions;
+
+/// What a file or directory is at one moment, on every platform: its length and its times. A
+/// write moves the modification time, and a rename into a directory moves the directory's, so
+/// what was written over is read again.
+type Stamp = (
+    u64,
+    Option<std::time::SystemTime>,
+    Option<std::time::SystemTime>,
+);
+
+/// `path`'s [`Stamp`]; `None` where nothing is there.
+fn stamp(path: &Path) -> Option<Stamp> {
+    let file = std::fs::metadata(path).ok()?;
+    Some((file.len(), file.modified().ok(), file.created().ok()))
+}
+
+/// [`read`] for a reader that asks again and again, as the device daemon does for each app
+/// command it answers: the apps last read are answered again, shared, while nothing they were
+/// read from moved ([`Catalog::read_from`] and each app's manifest). Reading them again listed
+/// and copied every installed app's manifest for each command, which held the daemon's broker.
+#[derive(Debug, Default)]
+pub struct KeptApps {
+    kept: Mutex<Option<Kept>>,
+}
+
+#[derive(Debug)]
+struct Kept {
+    /// What the apps were read from, as it was before they were read.
+    sources: Vec<Option<Stamp>>,
+    /// Each app's manifest, in the apps' order.
+    manifests: Vec<Option<Stamp>>,
+    apps: Arc<[InstalledApp]>,
+}
+
+impl KeptApps {
+    /// Every package `catalog` holds, GUI or not: the apps last read while nothing they were
+    /// read from moved, or else read again.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`CatalogError`] of a registry that cannot be read.
+    pub fn read(&self, catalog: &Catalog) -> Result<Arc<[InstalledApp]>, CatalogError> {
+        let kept = || self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let sources: Vec<_> = catalog.read_from().iter().map(|path| stamp(path)).collect();
+        if let Some(kept) = kept().as_ref()
+            && kept.sources == sources
+            && kept
+                .apps
+                .iter()
+                .map(|app| stamp(&app.manifest_path))
+                .eq(kept.manifests.iter().copied())
+        {
+            return Ok(Arc::clone(&kept.apps));
+        }
+        let apps: Arc<[InstalledApp]> = read(catalog)?.into();
+        let manifests = apps.iter().map(|app| stamp(&app.manifest_path)).collect();
+        *kept() = Some(Kept {
+            sources,
+            manifests,
+            apps: Arc::clone(&apps),
+        });
+        Ok(apps)
+    }
+}
 
 /// Every package `catalog` holds, GUI or not, freshly read. A package whose
 /// manifest cannot be read is skipped, not a failure of the whole
@@ -749,6 +805,68 @@ mod tests {
         assert_eq!(app.name_in(&["de".to_owned()]), "Aufgaben");
         assert_eq!(app.name_in(&["de-AT".to_owned()]), "Aufgaben");
         assert_eq!(app.name_in(&["en_US".to_owned(), "en".to_owned()]), "Tasks");
+    }
+
+    #[test]
+    fn kept_apps_are_read_again_only_once_what_they_were_read_from_moved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let notes = |name: &str| {
+            manifest(
+                &format!(
+                    "id = \"so.tilo.notes\"\nname = \"{name}\"\nversion = \"1.0.0\"\nkind = \"app\""
+                ),
+                "[entrypoint]\nbin = \"bin/notes\"\ntype = \"gui\"\n",
+            )
+        };
+        let tool = install(
+            tmp.path(),
+            "so.tilo.tool",
+            &manifest(
+                "id = \"so.tilo.tool\"\nversion = \"1.0.0\"\nkind = \"app\"",
+                "[entrypoint]\nbin = \"bin/tool\"\ntype = \"cli\"\n",
+            ),
+        );
+        let notes_row = install(tmp.path(), "so.tilo.notes", &notes("Notes"));
+        let user = tmp.path().join("store");
+        std::fs::create_dir_all(&user).unwrap();
+        let registry = |packages: &[&InstalledPackage]| {
+            let mut rows = String::new();
+            for package in packages {
+                write!(
+                    rows,
+                    "[[entry]]\nid = {:?}\npayload_root = {:?}\nmanifest_path = {:?}\n\n",
+                    package.id,
+                    package.payload_root.display().to_string(),
+                    package.manifest_path.display().to_string(),
+                )
+                .unwrap();
+            }
+            std::fs::write(package_store::Layout::new(&user).registry(), rows).unwrap();
+        };
+        registry(&[&notes_row]);
+        let catalog = Catalog::at(&user, None);
+        let kept = KeptApps::default();
+
+        let first = kept.read(&catalog).unwrap();
+        assert_eq!(first.len(), 1);
+        assert!(
+            Arc::ptr_eq(&first, &kept.read(&catalog).unwrap()),
+            "nothing moved, so the apps read are answered again"
+        );
+
+        registry(&[&notes_row, &tool]);
+        let installed = kept.read(&catalog).unwrap();
+        assert_eq!(installed.len(), 2, "an install is read: {installed:?}");
+
+        std::fs::write(&notes_row.manifest_path, notes("Notebook")).unwrap();
+        let renamed = kept.read(&catalog).unwrap();
+        assert!(
+            renamed
+                .iter()
+                .any(|app| app.app_id == "so.tilo.notes" && app.display_name == "Notebook"),
+            "a manifest written over is read again: {renamed:?}"
+        );
+        assert!(Arc::ptr_eq(&renamed, &kept.read(&catalog).unwrap()));
     }
 
     #[test]

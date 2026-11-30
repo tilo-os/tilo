@@ -17,7 +17,7 @@ use super::{Apps, Launched, Shows};
 impl HostConnections for Apps {
     fn connections(&self) -> Vec<(String, Vec<String>)> {
         self.installed()
-            .into_iter()
+            .iter()
             .filter(|app| {
                 app.manifest
                     .entrypoint
@@ -39,15 +39,7 @@ impl HostConnections for Apps {
 
     /// The build of `app` installed here declares `capability`, so its launch here is given it.
     fn gives(&self, _: &str, app: &str, capability: &str) -> bool {
-        self.installed()
-            .into_iter()
-            .find(|installed| installed.app_id == app)
-            .is_some_and(|installed| {
-                installed
-                    .declared_capabilities()
-                    .iter()
-                    .any(|declared| declared == capability)
-            })
+        self.declares(app, capability)
     }
 
     fn on_power(&self) -> bool {
@@ -185,12 +177,10 @@ impl Apps {
     /// The installed package a start of `app`'s connection runs, as its payload lives: a
     /// reinstall of it is another one, and mends a failure the app stopped here.
     fn package_of(&self, app: &str) -> String {
-        self.installed()
-            .into_iter()
-            .find(|installed| installed.app_id == app)
-            .map_or_else(String::new, |installed| {
-                installed.payload_root.display().to_string()
-            })
+        self.installed_with(app, |installed| {
+            installed.payload_root.display().to_string()
+        })
+        .unwrap_or_default()
     }
 
     /// Start `app`'s connection in `workspace` on behalf of `holder`, the person who holds it:
@@ -255,10 +245,7 @@ impl Apps {
     /// The runtime the signed manifest of `app` names that this device does not have, or `None`
     /// when it has every one it names.
     pub(super) fn missing_runtime(&self, app: &str) -> Option<String> {
-        let installed = self
-            .installed()
-            .into_iter()
-            .find(|installed| installed.app_id == app)?;
+        let installed = self.installed_one(app)?;
         let package = &installed.manifest.package;
         let entrypoint = installed
             .manifest
@@ -278,11 +265,14 @@ impl Apps {
     /// (`[entrypoint] script`) runs that program as the connection, beside the module its code
     /// runs from, where a tilolang app's connection is its origin's connector.
     pub(super) fn keeps_its_own_process(&self, app: &str) -> bool {
-        self.installed()
-            .into_iter()
-            .find(|installed| installed.app_id == app)
-            .and_then(|installed| installed.manifest.entrypoint)
-            .is_some_and(|entrypoint| entrypoint.script.is_some())
+        self.installed_with(app, |installed| {
+            installed
+                .manifest
+                .entrypoint
+                .as_ref()
+                .is_some_and(|entrypoint| entrypoint.script.is_some())
+        })
+        .unwrap_or(false)
     }
 }
 

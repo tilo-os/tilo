@@ -234,6 +234,47 @@ fn beat_beside_the_local_set(quit: &Arc<std::sync::atomic::AtomicBool>) {
     }
 }
 
+/// Serve each local worker admitted since the last turn on a connection of its own.
+fn serve_admitted_workers(
+    state: &Arc<AppBrokerState>,
+    directories: &Rc<LocalActionDirectoryRegistry>,
+) {
+    let workers = state
+        .workers
+        .lock()
+        .map(|mut workers| std::mem::take(&mut *workers))
+        .unwrap_or_default();
+    for worker in workers {
+        let state = Arc::clone(state);
+        let directories = Rc::clone(directories);
+        let peer_id = state.next_peer_id();
+        tokio::task::spawn_local(async move {
+            let result = async {
+                let stream =
+                    tilo_socket::tokio::from_std(worker.stream).map_err(BrokerError::from)?;
+                drive_connection(
+                    stream,
+                    state,
+                    directories,
+                    peer_id,
+                    Some(worker.binding),
+                    None,
+                )
+                .await
+            }
+            .await;
+            if let Err(error) = result {
+                tracing::warn!(
+                    peer_id,
+                    phase = "local_worker_rpc",
+                    error_class = error.kind.as_str(),
+                    "collaboration broker: local worker disconnected"
+                );
+            }
+        });
+    }
+}
+
 /// One run of the broker thread: start the broker's own services, then
 /// accept and drive connections until asked to quit.
 #[expect(
@@ -275,42 +316,10 @@ pub(super) async fn serve_broker_thread(
             let clocked = state.refresh_policy_surfaces();
             policy.checked(now, epoch, clocked);
         }
-        let workers = state
-            .workers
-            .lock()
-            .map(|mut workers| std::mem::take(&mut *workers))
-            .unwrap_or_default();
-        for worker in workers {
-            let state = state.clone();
-            let directories = directories.clone();
-            let peer_id = state.next_peer_id();
-            tokio::task::spawn_local(async move {
-                let result = async {
-                    let stream =
-                        tilo_socket::tokio::from_std(worker.stream).map_err(BrokerError::from)?;
-                    drive_connection(
-                        stream,
-                        state,
-                        directories,
-                        peer_id,
-                        Some(worker.binding),
-                        None,
-                    )
-                    .await
-                }
-                .await;
-                if let Err(error) = result {
-                    tracing::warn!(
-                        peer_id,
-                        phase = "local_worker_rpc",
-                        error_class = error.kind.as_str(),
-                        "collaboration broker: local worker disconnected"
-                    );
-                }
-            });
-        }
+        serve_admitted_workers(&state, &directories);
         state.take_turn(&directories);
         state.drain_offloads();
+        super::load::noted_since("turn", now);
         if quit.load(Ordering::Relaxed) {
             break;
         }
@@ -336,7 +345,7 @@ pub(super) async fn serve_broker_thread(
                 // Expiration must not depend on a caller polling
                 // status: completion waiters deserve a terminal
                 // answer even after an app goes silent.
-                state.expire_stale_invocations();
+                super::load::counted("expiry", || state.expire_stale_invocations());
                 continue;
             },
             conn = listener.accept() => conn,
