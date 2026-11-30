@@ -46,7 +46,8 @@ use crate::desktop::navigation::{
     ChromeEffect, Destination, LayoutEffect, RouteIds, Verb, WidthPreset,
 };
 
-use super::{DesktopHandle, Shared, WorkspaceShare};
+use super::{DesktopHandle, Shared};
+use tilo_desktop_model::window_share::WorkspaceShare;
 
 impl DesktopHandle {
     /// The windows whose bar was asked for its menu since the last call — a secondary click — in
@@ -1404,6 +1405,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, HashMap};
     use std::rc::Rc;
+    use tilo_desktop_model::window_share::WorkspaceShares;
     use tilo_desktop_model::{Display, IdMinter, WindowWidth};
     use ui::widget::TabHolder;
     use ui::window_share::OpenWindow;
@@ -2301,7 +2303,7 @@ mod tests {
         /// The reading as `handle` 's shell is given it.
         fn read_by(self: &Rc<Self>, handle: &DesktopHandle) {
             let shares = Rc::clone(self);
-            let reading: crate::desktop::state::WorkspaceShares = Rc::new(move |tab, window| {
+            let reading: WorkspaceShares = Rc::new(move |tab, window| {
                 let workspace = window.workspace;
                 shares.asked.borrow_mut().push((tab, workspace.to_owned()));
                 if !shares.takes_part.borrow().iter().any(|id| id == workspace) {

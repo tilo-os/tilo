@@ -5,7 +5,8 @@
 //! its process here needs it: a Tilo app's window opens on every device on the record it shows, so
 //! the session reads no share for it and its menu offers none. The share is the host session's
 //! (its window-share resource): the shell keeps nothing of it. What a window's menu says is what
-//! the session reads of the share when the menu is asked for ([`WorkspaceShares`]), and choosing
+//! the session reads of the share when the menu is asked for
+//! ([`tilo_desktop_model::window_share::WorkspaceShares`]), and choosing
 //! the row leaves the ask for the session ([`DesktopHandle::take_workspace_share_asks`]), which
 //! invokes the share's own action with the tab: the action that checks the workspace's
 //! governance is the only way a window is shared.
@@ -15,30 +16,10 @@
 //! session takes part in, of an app whose window the others cannot open themselves. Another device's window, the picture of one, and a shell whose host
 //! shares nothing offer no such row.
 
-use std::rc::Rc;
-
-use tilo_desktop_model::window_share::{MappedWindow, mapped_window};
+use tilo_desktop_model::window_share::{WorkspaceShare, WorkspaceShares, mapped_window};
 use tilo_desktop_model::{TabId, peer_salt_of};
 
 use super::DesktopHandle;
-
-/// What the host's session reads of one window's share with the workspace it stands in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WorkspaceShare {
-    /// The session shares the window, or is starting to.
-    pub shared: bool,
-    /// How many devices of the workspace asked to see it.
-    pub viewers: usize,
-    /// Whether anything of the window goes out to those devices now, as the share's reading says
-    /// (`streaming`). While nothing does they wait for it, and the row says so: it counts nobody
-    /// as watching who sees nothing.
-    pub streaming: bool,
-}
-
-/// The host session's reading of its window shares: what it says now of the window this device
-/// maps in the tab. `None` when the session shares nothing of it: it takes no part in the
-/// window's workspace, or the window opens on every device of it anyway.
-pub type WorkspaceShares = Rc<dyn Fn(TabId, MappedWindow<'_>) -> Option<WorkspaceShare>>;
 
 impl DesktopHandle {
     /// Read the windows' shares with their workspaces from `shares`, the host session's: each

@@ -9,7 +9,7 @@ use tilo_ui_webview::paint::stream::wire::Payload;
 use tilo_webview::test_engine::TestEngine;
 use tilo_webview::{WebViewCommand, WebViewEngine};
 
-use tilo_session_core::desktop::state::WorkspaceShare;
+use tilo_desktop_model::window_share::WorkspaceShare;
 
 use super::menu::{STOP_ROW, label_of, menu_of};
 use super::*;

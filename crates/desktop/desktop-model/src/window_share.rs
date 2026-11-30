@@ -8,6 +8,7 @@
 //! changes.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use tilo_action_policy::{Level, Segment, TreePath, WorkspacePolicy};
 
@@ -90,6 +91,24 @@ pub fn mapped_window(workspaces: &[Workspace], tab: TabId) -> Option<MappedWindo
         workspace: &held.policy.workspace,
     })
 }
+
+/// What the host's session reads of one window's share with the workspace it stands in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorkspaceShare {
+    /// The session shares the window, or is starting to.
+    pub shared: bool,
+    /// How many devices of the workspace asked to see it.
+    pub viewers: usize,
+    /// Whether anything of the window goes out to those devices now, as the share's reading says
+    /// (`streaming`). While nothing does they wait for it, and the row says so: it counts nobody
+    /// as watching who sees nothing.
+    pub streaming: bool,
+}
+
+/// The host session's reading of its window shares: what it says now of the window this device
+/// maps in the tab. `None` when the session shares nothing of it: it takes no part in the
+/// window's workspace, or the window opens on every device of it anyway.
+pub type WorkspaceShares = Rc<dyn Fn(TabId, MappedWindow<'_>) -> Option<WorkspaceShare>>;
 
 /// The resource kind a window's node names under its app.
 pub const WINDOW_KIND: &str = "window";

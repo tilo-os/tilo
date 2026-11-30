@@ -17,6 +17,7 @@ use std::rc::Rc;
 pub use shown::ShownTabs;
 
 use collab_types::presence::PresencePayload;
+use tilo_desktop_model::window_share::WorkspaceShares;
 use tilo_desktop_model::{
     GroupId, IdMinter, Layout, StripId, Tab, TabId, TileContent, Workspace, WorkspaceId,
 };
@@ -70,7 +71,6 @@ pub use search::{
 pub use tile_content::{app_name_of, build_tile, descriptor, placeholder};
 pub use tile_content::{tile_app_kind, window_name, window_title};
 pub use window_menu::Row as WindowMenuRow;
-pub use workspace_share::{WorkspaceShare, WorkspaceShares};
 
 /// The app that shows a workspace's history.
 pub const ACTIVITY_APP: &str = crate::desktop::activity::vocabulary::APP_ID;
