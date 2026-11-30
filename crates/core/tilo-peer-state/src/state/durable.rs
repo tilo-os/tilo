@@ -19,15 +19,17 @@ use automerge::transaction::Transactable as _;
 /// stored bumps this: a build refuses state of another version by name
 /// rather than reading it as this one's, except the versions from 10 on,
 /// which it brings up ([`brought_up`]).
-pub const DURABLE_VERSION: u32 = 26;
+pub const DURABLE_VERSION: u32 = 27;
 
-/// The version before [`DURABLE_VERSION`]: this build's layout under another number, a piece's
-/// bytes written as one byte string rather than a sequence, which changes no byte a state holds,
-/// so a state of version 25 reads as this one's once relabelled ([`brought_up`]).
-pub(super) const PREVIOUS: u32 = 25;
+/// The version before [`DURABLE_VERSION`]: this build's layout under another number, a
+/// document's bytes and its coverage snapshot read as one byte string rather than a sequence,
+/// which changes no byte a state holds, so a state of version 26 reads as this one's once
+/// relabelled ([`brought_up`]).
+pub(super) const PREVIOUS: u32 = 26;
 
 /// The oldest version before [`PREVIOUS`] that reads as this build's layout once its version is
-/// relabelled and its exact admission index put in runs: version 24 differs from version 25 only
+/// relabelled and its exact admission index put in runs: version 25 differs from version 26 only
+/// in how a piece's bytes are written (one byte string, which changes no byte); version 24 differs from version 25 only
 /// in how its exact admission index keeps its settled entries (one map where this build keeps
 /// runs); version 23 differs from version 24
 /// only in a message a waiting write may be; version 22 differs only in the reason an app may name that it runs not yet;
@@ -43,11 +45,13 @@ pub(super) const RELABELLED: u32 = 14;
 /// ([`exact_index_in_runs`]).
 pub(super) const RUNS: u32 = 25;
 
-/// `bytes`, a durable state, in this build's layout: versions 25 ([`PREVIOUS`]) to 14
+/// `bytes`, a durable state, in this build's layout: versions 26 ([`PREVIOUS`]) to 14
 /// ([`RELABELLED`]) relabelled, the exact admission index of a version before 25 made its one
 /// run, any other as it is, for [`Durable::read`] to read or refuse.
 ///
-/// Version 25 is this build's layout under another number: a piece's bytes are written as one
+/// Version 26 is this build's layout under another number: a document's bytes and its coverage
+/// snapshot are read as one byte string rather than a sequence, which changes no byte a state
+/// holds. Version 25 is this build's layout under another number: a piece's bytes are written as one
 /// byte string rather than a sequence, which changes no byte a state holds. Version 24 differs
 /// from version 25 only in its exact admission index, which keeps its settled
 /// entries in one map ([`exact_index_in_runs`]). Version 23 differs from version 24 only in
