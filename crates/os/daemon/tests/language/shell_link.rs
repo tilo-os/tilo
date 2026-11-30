@@ -997,7 +997,6 @@ fn an_agent_its_person_starts_here_reaches_this_device_until_they_keep_it_off() 
                 SETTINGS,
                 &page,
                 Arc::clone(&settings) as _,
-                tilo_action_calls::serve,
             )
             .await
             .unwrap();
@@ -1008,7 +1007,6 @@ fn an_agent_its_person_starts_here_reaches_this_device_until_they_keep_it_off() 
                 BOARD,
                 &board_page,
                 Arc::clone(&board) as _,
-                tilo_action_calls::serve,
             )
             .await
             .unwrap();
@@ -1097,7 +1095,6 @@ fn an_agent_cannot_let_itself_onto_the_device() {
                 ACCESS,
                 &page,
                 Arc::clone(&access) as _,
-                tilo_action_calls::serve,
             )
             .await
             .unwrap();
@@ -1108,7 +1105,6 @@ fn an_agent_cannot_let_itself_onto_the_device() {
                 BOARD,
                 &board_page,
                 Arc::clone(&board) as _,
-                tilo_action_calls::serve,
             )
             .await
             .unwrap();
@@ -1194,7 +1190,6 @@ fn an_agent_reaches_this_device_only_by_its_persons_grant_here() {
                 SETTINGS,
                 &page,
                 Arc::clone(&settings) as _,
-                tilo_action_calls::serve,
             )
             .await
             .unwrap();
