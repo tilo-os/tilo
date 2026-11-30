@@ -953,9 +953,10 @@ mod tests {
                 .app_api(&person, SETTINGS, &RemoteActionMessage::Invoke(other.clone()))
                 .expect("the call is admitted and the grant decides it");
             match invoked(&state, &other_caller, &other) {
-                Err(ActionCallError::Refused { reason }) => assert!(
-                    reason.contains("no grant") && reason.contains("Settings › Access"),
-                    "the refusal names the missing grant: {reason}"
+                Err(ActionCallError::Refused { reason }) => assert_eq!(
+                    reason,
+                    own_device::missing_drive_grant(SETTINGS, false),
+                    "the refusal names the missing grant"
                 ),
                 other => panic!("expected a refusal naming the grant, got {other:?}"),
             }
@@ -1105,9 +1106,10 @@ mod tests {
             match invoked(&state, &caller, &asked).map(|receipt| receipt.status) {
                 Ok(tilo_actions::remote::ReceiptStatus::Rejected {
                     error: ActionCallError::Refused { reason },
-                }) => assert!(
-                    reason.contains("no grant") && reason.contains("Settings › Access"),
-                    "the refusal names the missing grant: {reason}"
+                }) => assert_eq!(
+                    reason,
+                    own_device::missing_drive_grant(SETTINGS, false),
+                    "the refusal names the missing grant"
                 ),
                 other => panic!("expected a refusal naming the grant, got {other:?}"),
             }
