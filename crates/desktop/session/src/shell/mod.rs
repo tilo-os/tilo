@@ -67,6 +67,12 @@ pub fn shell_packages() -> Result<(Vec<tilolang_tilo::tilolang::Compiled>, bool)
     }
 }
 
+/// The shell's control that opens a window's menu: the "…" in the window's own bar. The
+/// Super+F10 chord and a controller's Actions button press it as a person's click does, so every
+/// input and every agent reaches the one menu (`apps/tl/shell/strips.tl` , `this_window_menu`).
+/// A style that replaces the shell draws the same control, named as this one is.
+pub const WINDOW_MENU_CONTROL: &str = "This window";
+
 /// A window the compositor holds, as it stands on its display: its id and `x, y, width, height`.
 pub(crate) type WindowPlace = (u64, (i32, i32, i32, i32));
 

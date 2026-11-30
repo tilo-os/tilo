@@ -167,6 +167,16 @@ pub trait Published {
         Err(format!("no control named {name} answers {action:?}"))
     }
 
+    /// Press the control `name` that stands inside `area` — logical `(x, y, w, h)` of the
+    /// desktop — as assistive technology presses it, for a name more than one control goes by
+    /// (each window's menu). The same route [`Self::press`] takes, to the one that stands there.
+    ///
+    /// # Errors
+    /// It shows no control of that name inside `area`, or the control refused.
+    fn press_inside(&mut self, name: &str, _area: (f64, f64, f64, f64)) -> Result<(), String> {
+        Err(format!("no control named {name} stands there"))
+    }
+
     /// What an assistive technology reads of it now: its semantic tree, the
     /// same one the toolkit exports for an app's window. `None` while it
     /// shows nothing (down, gone, or a surface with no tree of its own).
@@ -498,6 +508,34 @@ impl Surfaces {
             }
         }
         Err(format!("no control named {name}"))
+    }
+
+    /// Press the control `name` that stands inside `area` — logical `(x, y, w, h)` of the
+    /// desktop — as assistive technology presses it: the frontmost surface showing one of that
+    /// name there, and on it the control that stands there. What a name more than one control
+    /// goes by is told apart by where each stands.
+    ///
+    /// # Errors
+    /// No offered surface shows it there, or the control refused.
+    pub fn press_inside(&self, name: &str, area: (f64, f64, f64, f64)) -> Result<(), String> {
+        let inside = |(x, y, w, h): (f64, f64, f64, f64)| {
+            let (across, down) = (x + w / 2.0, y + h / 2.0);
+            across >= area.0
+                && across <= area.0 + area.2
+                && down >= area.1
+                && down <= area.1 + area.3
+        };
+        for (_, surface) in self.offered().into_iter().rev() {
+            let mut surface = surface.borrow_mut();
+            let stands = surface
+                .controls()
+                .iter()
+                .any(|control| control.name == name && inside(control.rect));
+            if stands {
+                return surface.press_inside(name, area);
+            }
+        }
+        Err(format!("no control named {name} stands there"))
     }
 
     /// Act on the control that does `identity` on the surface showing it, as

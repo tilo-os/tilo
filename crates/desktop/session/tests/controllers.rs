@@ -179,9 +179,9 @@ fn tap(session: &mut Session, keycode: u32) {
     key(session, keycode, false);
 }
 
-/// Whether the window menu of the window in front is up.
+/// Whether the window menu of the window in front is up: the shell draws its rows while it is.
 fn window_menu_up(session: &Session) -> bool {
-    !session.window_menu_rows().is_empty()
+    session.shell_control("Close this window").is_some()
 }
 
 /// One shortcut of a navigation row, as the guide publishes it.
@@ -489,9 +489,8 @@ fn the_menu_button_opens_the_window_in_fronts_menu() {
     // X, west on an Xbox pad, is the menu of the window in front.
     fake.press(GamepadButton::West);
     until(&mut session, window_menu_up);
-    let rows = session.window_menu_rows();
     for row in [
-        "Name this window…",
+        "Full screen",
         "Fill the strip",
         "Half the strip",
         "Every window the same",
@@ -499,7 +498,11 @@ fn the_menu_button_opens_the_window_in_fronts_menu() {
         "Narrower",
         "Close this window",
     ] {
-        assert!(rows.iter().any(|shown| shown == row), "{row}: {rows:?}");
+        assert!(
+            session.shell_control(row).is_some(),
+            "{row}: {:?}",
+            session.accessible_labels()
+        );
     }
 
     // The same button closes it again.

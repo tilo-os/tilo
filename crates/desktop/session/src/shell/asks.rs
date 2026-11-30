@@ -882,9 +882,13 @@ impl Shared {
             ShortcutAction::Search => {
                 invocations.push(Invocation::new(SHELL_RESOURCE, "search"));
             }
-            ShortcutAction::TabMenu => {
-                invocations.push(Invocation::new(crate::shell::state::WINDOW_MENU, "open"));
-            }
+            // The window in front's menu, opened through the shell's own control for it: the
+            // same action a press on the window's "…" runs, so a key, a controller, an agent and
+            // `tilo-control` reach the one menu.
+            ShortcutAction::TabMenu => self
+                .commands
+                .borrow_mut()
+                .push(SessionCommand::OpenWindowMenu),
             ShortcutAction::Lock => self.commands.borrow_mut().push(SessionCommand::Lock),
             ShortcutAction::PowerMenu => self
                 .commands

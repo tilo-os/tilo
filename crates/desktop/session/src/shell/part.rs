@@ -1904,6 +1904,12 @@ impl tilo_session_core::surfaces::Published for ShellPart {
         tilo_session_core::surfaces::Published::press(&mut self.widgets, name)
     }
 
+    fn press_inside(&mut self, name: &str, area: (f64, f64, f64, f64)) -> Result<(), String> {
+        // The press takes the part into its turn, as a press of the pointer does.
+        self.input = true;
+        tilo_session_core::surfaces::Published::press_inside(&mut self.widgets, name, area)
+    }
+
     fn a11y_tree(&mut self) -> Option<ui::accesskit::TreeUpdate> {
         tilo_session_core::surfaces::Published::a11y_tree(&mut self.widgets)
     }

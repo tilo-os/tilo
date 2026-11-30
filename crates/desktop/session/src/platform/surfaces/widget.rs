@@ -1028,6 +1028,33 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
         self.owe();
         Ok(())
     }
+
+    /// The control `name` that stands inside `area`, pressed as assistive technology presses it:
+    /// for a name more than one control goes by — each window's menu — the one the area holds.
+    fn press_inside(&mut self, name: &str, area: (f64, f64, f64, f64)) -> Result<(), String> {
+        let inside = |node: &ui::accesskit::Node| {
+            node.bounds().is_some_and(|b| {
+                let (x, y, w, h) = self.logical(vello::kurbo::Rect::new(b.x0, b.y0, b.x1, b.y1));
+                let (across, down) = (x + w / 2.0, y + h / 2.0);
+                across >= area.0
+                    && across <= area.0 + area.2
+                    && down >= area.1
+                    && down <= area.1 + area.3
+            })
+        };
+        let node = self
+            .host
+            .a11y_nodes()
+            .into_iter()
+            .filter(|(_, node)| !node.is_hidden() && node.label() == Some(name))
+            .find(|(_, node)| inside(node))
+            .map(|(node, _)| node)
+            .ok_or_else(|| format!("no control named {name} stands there"))?;
+        self.host
+            .perform_a11y_action(node, &tilo_ui_base::a11y::Action::Activate)?;
+        self.owe();
+        Ok(())
+    }
 }
 
 impl ShellSurface for WidgetSurface {

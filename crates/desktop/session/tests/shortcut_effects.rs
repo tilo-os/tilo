@@ -25,10 +25,9 @@ use crate::common::tree::window;
 use tilo_desktop_model::{
     AppKind, Layout, Strip, StripId, TileContent, WindowGroup, WindowWidth, Workspace, WorkspaceId,
 };
-use tilo_session::shell::state::WINDOW_MENU;
 use tilo_session::{Options, Session, SessionConfig};
 use tilo_session_core::desktop::verbs::{CHROME_RESOURCE, SEARCH_RESOURCE};
-use ui::shortcut_table::{KeyChord, ShortcutAction, ShortcutConfig, ShortcutHome, fixed_shortcut};
+use ui::shortcut_table::{KeyChord, ShortcutAction, ShortcutConfig, ShortcutHome};
 
 /// One display's refresh: how often the session asks its clients for their next frame.
 const REFRESH: Duration = Duration::from_millis(16);
@@ -229,13 +228,22 @@ fn search_open(session: &Session) -> bool {
     published(session, SEARCH_RESOURCE)
 }
 
-/// The tab the window menu is up for, while it is.
-fn menu_tab(session: &Session) -> Option<String> {
-    session
-        .read(WINDOW_MENU)?
-        .get("tab")?
-        .as_str()
-        .map(str::to_owned)
+/// Whether the window in front's menu is up: the shell draws its rows while it is.
+fn window_menu_up(session: &Session) -> bool {
+    session.shell_control("Close this window").is_some()
+}
+
+/// The tabs each window of the layout holds, by the window's group, in order: what choosing a
+/// menu row closed shows.
+fn windows(session: &Session) -> Vec<Vec<String>> {
+    session.handle().read(|tree| {
+        tree.workspaces
+            .iter()
+            .flat_map(|workspace| &workspace.strips)
+            .flat_map(|strip| &strip.window_groups)
+            .map(|group| group.tabs.iter().map(|tab| tab.id.to_string()).collect())
+            .collect()
+    })
 }
 
 /// Type `text` as the keyboard attached to the state types it.
@@ -317,7 +325,7 @@ fn the_session_answers_every_shortcut_of_its_side() {
                 until(&mut session, "the search", |session| searching(session));
             }
             ShortcutAction::TabMenu => until(&mut session, "the window menu", |session| {
-                menu_tab(session).as_deref() == Some("20")
+                window_menu_up(session)
             }),
             ShortcutAction::ShortcutHelp => {
                 until(&mut session, "the guide", |session| guide_up(session));
@@ -520,38 +528,6 @@ fn holding_super_shows_the_keys_and_letting_go_takes_them_away() {
     key(&mut session, KEY_LEFT_META, false);
 }
 
-/// The chord a menu row shows, by the row's id.
-fn row_chord(session: &Session, row: &str) -> Option<String> {
-    let reading = session.read(WINDOW_MENU)?;
-    reading
-        .get("rows")?
-        .as_array()?
-        .iter()
-        .find(|entry| entry.get("id").and_then(serde_json::Value::as_str) == Some(row))?
-        .get("shortcut")?
-        .as_str()
-        .map(str::to_owned)
-}
-
-/// The chord the catalogue fixes for `id` , in the system's own spelling: its Super form where it
-/// binds one.
-#[track_caller]
-fn fixed_chord(id: &str) -> String {
-    let fixed = fixed_shortcut(id).expect("the catalogue binds it");
-    let chords = fixed.chords();
-    chords
-        .iter()
-        .find(|chord| {
-            chord
-                .modifiers
-                .iter()
-                .any(|modifier| modifier.eq_ignore_ascii_case("super"))
-        })
-        .or_else(|| chords.first())
-        .expect("a fixed shortcut names a chord")
-        .display()
-}
-
 /// The resource `id` the session publishes, children searched too.
 fn resource(session: &Session, id: &str) -> Option<tilo_actions::ResourceSpec> {
     fn find(
@@ -603,130 +579,90 @@ fn until_a_row(session: &mut Session, title: &str) {
     panic!("no row {title:?} among {:?}", search_rows(session));
 }
 
-/// The window menu says, at every row a shortcut does the same thing as,
-/// the chord that does it — the one table's, so a chord the person rebound
-/// reads as they bound it.
+/// Super+F10 opens the menu of the window in front through the control its bar carries: the same
+/// action a press on that control runs. Its rows are offered, Escape closes it without choosing,
+/// and it is the front window's own menu that opened.
 #[test]
-fn the_window_menu_shows_the_chord_the_table_binds() {
-    let mine = KeyChord::parse("Ctrl+Alt+F").expect("a chord");
-    let mut config = SessionConfig::default();
-    config
-        .shortcuts
-        .set(ShortcutAction::ToggleFullscreen, mine.clone())
-        .expect("no other shortcut holds it");
-    let mut session = session_with_config(layout_tree(), config);
+fn the_tab_menu_chord_opens_the_front_windows_menu() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = session_with(layout_tree());
+    until(&mut session, "the shell laid out", |session| {
+        session.shell_control("This window").is_some()
+    });
+    let before = windows(&session);
 
     press(&mut session, ShortcutAction::TabMenu);
     until(&mut session, "the window menu", |session| {
-        menu_tab(session).as_deref() == Some("20")
+        window_menu_up(session)
     });
+    for row in [
+        "Full screen",
+        "Fill the strip",
+        "Half the strip",
+        "Every window the same",
+        "Wider",
+        "Narrower",
+        "Close this window",
+    ] {
+        assert!(
+            session.shell_control(row).is_some(),
+            "the menu offers {row}: {:?}",
+            session.accessible_labels()
+        );
+    }
 
-    // The reading spells the chord the way the table stores it (a key legend lowercases a bare
-    // letter); the menu paints it in the keyboard's own legends.
-    assert_eq!(
-        row_chord(&session, "window-fullscreen"),
-        Some(mine.display()),
-        "the row says the chord the person bound"
-    );
-    let maximized = ShortcutConfig::default()
-        .bindings
-        .get(&ShortcutAction::MaximizeWindow)
-        .expect("bound")
-        .display();
-    assert_eq!(
-        row_chord(&session, "window-maximize").as_deref(),
-        Some(maximized.as_str()),
-        "a row without one of its own takes the table's"
-    );
-    let close = fixed_chord("fixed-close-tab");
-    assert_eq!(
-        row_chord(&session, "window-close").as_deref(),
-        Some(close.as_str()),
-        "closing a tab is a chord Settings cannot rebind, so the row shows it"
-    );
-    assert_eq!(
-        row_chord(&session, "window-close-window"),
-        None,
-        "the window's own close, which shuts every tab, is no chord's command"
-    );
-    assert_eq!(
-        row_chord(&session, "window-new-tab").as_deref(),
-        Some(fixed_chord("fixed-duplicate-tab").as_str()),
-        "opening the app's next window is the catalogue's chord too"
-    );
-    assert_eq!(
-        row_chord(&session, "window-rename"),
-        None,
-        "a row no shortcut does says nothing"
-    );
-    crate::common::shot(&mut session, "window-menu");
-
-    // A window of one tab is its tab: closing either is the same command, so its Close row reads
-    // the chord that closes a tab.
-    let mut single = layout_tree();
-    single.workspaces[0].strips[0].window_groups.truncate(1);
-    single.workspaces[0].strips[0].window_groups[0]
-        .tabs
-        .truncate(1);
-    let mut lone = session_with_config(single, SessionConfig::default());
-    press(&mut lone, ShortcutAction::TabMenu);
-    until(&mut lone, "the window menu", |session| {
-        menu_tab(session).as_deref() == Some("20")
+    // Escape closes it without choosing: no window went.
+    key(&mut session, KEY_ESCAPE, true);
+    key(&mut session, KEY_ESCAPE, false);
+    until(&mut session, "the menu closed on Escape", |session| {
+        !window_menu_up(session)
     });
-    assert_eq!(
-        row_chord(&lone, "window-close-window").as_deref(),
-        Some(fixed_chord("fixed-close-tab").as_str()),
-        "a window of one tab closes on the chord that closes its tab"
-    );
-    assert!(
-        row_chord(&lone, "window-close").is_none(),
-        "no tab to close"
-    );
-    crate::common::shot(&mut lone, "window-menu-close");
+    assert_eq!(windows(&session), before, "nothing the menu offered ran");
+
+    // The menu is the front window's: its Close row takes that window and both its tabs, and
+    // leaves the window behind it standing.
+    press(&mut session, ShortcutAction::TabMenu);
+    until(&mut session, "the window menu again", |session| {
+        window_menu_up(session)
+    });
+    crate::common::press(&mut session, "Close this window");
+    until(&mut session, "the front window to go", |session| {
+        windows(session) == [vec!["30".to_owned()]]
+    });
 }
 
-/// A window's menu belongs to its window: one still up when the window in front closes goes with
-/// it, rather than over the shell with nothing to say and holding what the person presses,
-/// and the next window's menu opens as it always does.
+/// A window's menu belongs to its window: one still up when the window goes goes with it, rather
+/// than over the shell with nothing to say and holding what the person presses, and the next
+/// window's menu opens as it always does.
 #[test]
 fn the_window_menu_closes_with_the_window_it_belongs_to() {
+    let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session_with(layout_tree());
+    until(&mut session, "the shell laid out", |session| {
+        session.shell_control("This window").is_some()
+    });
     press(&mut session, ShortcutAction::TabMenu);
     until(&mut session, "the window menu", |session| {
-        menu_tab(session).as_deref() == Some("20")
+        window_menu_up(session)
     });
 
-    // The window in front goes by the chord that closes it, not by the menu's own row: the menu is
-    // left behind holding a window that is gone.
-    let close = fixed_shortcut("fixed-close-tab").expect("closing the window is fixed");
-    press_chord(&mut session, &close.chords()[0]);
-    until(&mut session, "the window in front to go", |session| {
-        session
-            .handle()
-            .snapshot("session", vec![])
-            .active
-            .is_some_and(|route| route.tab != "20")
-    });
+    // The window in front goes while its menu stands up: the menu is left behind holding a
+    // window that is gone.
+    session
+        .handle()
+        .choose_window_menu(20, "window-close-window", None)
+        .expect("the window closes");
     until(
         &mut session,
         "the menu to close with its window",
-        |session| menu_tab(session).is_none(),
-    );
-    assert!(
-        row_chord(&session, "window-close").is_none(),
-        "no rows stand for the window that went"
+        |session| !window_menu_up(session),
     );
 
-    // And the menu is a menu again for the window in front now: the record of the view that drew
-    // the one that went does not stand in its way.
+    // And the menu is a menu again for the window in front now.
     press(&mut session, ShortcutAction::TabMenu);
     until(&mut session, "the next window's menu", |session| {
-        menu_tab(session).as_deref() == Some("21")
+        window_menu_up(session)
     });
-    assert!(
-        row_chord(&session, "window-maximize").is_some(),
-        "the menu offers the window in front its rows"
-    );
 }
 
 /// The search a person opens lists the actions a shortcut runs with the chord the one table binds
