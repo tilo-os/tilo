@@ -87,18 +87,26 @@ async fn answered<T: Send + 'static>(pending: Pending<T>) -> T {
     .unwrap()
 }
 
-/// A browser of the person's: a device their root certified, as a page's reader is, and the
-/// certificate it proved on the page's link.
 /// The person's browser, listed in `workspace` as a web sign-in lists the device it makes the
 /// browser: a page's app runs as the device that reads it, so the workspace must know it.
 async fn browser(host: &host::Host, workspace: &str) -> (Caller, DeviceCert) {
     let (key, cert) = host.browser_key();
+    listed(host, workspace, (&key, &cert)).await;
+    host::linked(&cert, workspace)
+}
+
+/// `cert`, a device the person's root certified, listed in `workspace` as a web sign-in lists the
+/// browser it makes.
+async fn listed(
+    host: &host::Host,
+    workspace: &str,
+    (key, cert): (&ed25519_dalek::SigningKey, &DeviceCert),
+) {
     host.daemon()
         .workspaces()
-        .enter(workspace, (&cert, &key))
+        .enter(workspace, (cert, key))
         .await
         .expect("the browser lists itself in the workspace");
-    host::linked(&cert, workspace)
 }
 
 /// The workspace's desktop page, opened by `reader` in that workspace, as the server opens it
@@ -780,6 +788,7 @@ fn a_signed_act_on_an_apps_page_makes_what_it_asks() {
             "Ada's browser",
             tilo_user_identity::DeviceCapabilities::member(),
         );
+        listed(&host, &workspace, (&key, &cert)).await;
         let caller =
             tilo_workspace_service::service::local_caller(&cert).in_workspace(workspace.clone());
         let page = Page::at(&daemon, &workspace, &(caller, cert.clone()), "notes").await;
@@ -1059,10 +1068,11 @@ fn a_revoked_browser_key_acts_on_no_desktop_page() {
         let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
         let computer = Computer::of(&daemon, &workspace);
         computer.open_first(host.person(), (TASKS, "Tasks")).await;
-        let (_, cert) = host.certify(
+        let (key, cert) = host.certify(
             "Ada's old browser",
             tilo_user_identity::DeviceCapabilities::member(),
         );
+        listed(&host, &workspace, (&key, &cert)).await;
         // The key is kept in the record of the person's devices, as every key their root
         // certifies is: where its revocation is written.
         tilo_workspace_service::workspaces::person_workspace::devices::keep(
