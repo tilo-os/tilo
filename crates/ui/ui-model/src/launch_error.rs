@@ -80,12 +80,12 @@ impl fmt::Display for LaunchError {
             Self::ConflictingModes => {
                 write!(
                     f,
-                    "choose only one of --shots, --shots-dir, --responsive-matrix, --headless-drive, or --native-audit (--shots-dir captures every scenario, so it takes no --scenario)"
+                    "choose only one of --shots, --shots-dir, --responsive-matrix, --headless-drive, or --first-frame (--shots-dir captures every scenario, so it takes no --scenario)"
                 )
             }
             Self::ShotsOnly(arg) => write!(
                 f,
-                "{arg} is only meaningful with a capture or native-audit mode"
+                "{arg} is only meaningful with a capture or first-frame mode"
             ),
             Self::ShotsUnsupported => write!(f, "this application does not support --shots"),
             Self::HeadlessUnsupported => {

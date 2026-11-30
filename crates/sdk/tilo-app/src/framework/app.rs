@@ -900,10 +900,8 @@ fn prepare_hooked(
     let mut prepared = prepare_named(definition, args, named, private, kept_here.as_deref())?;
     // A window someone looks at shows before its record. What drives or photographs one acts
     // on the record from its first step: it waits for it.
-    let drives = args.headless.is_some()
-        || args.shots.is_some()
-        || args.responsive_matrix.is_some()
-        || args.native_audit;
+    let drives =
+        args.headless.is_some() || args.shots.is_some() || args.responsive_matrix.is_some();
     if drives && let Some(record) = prepared.context.resource_opening() {
         record.take_in(true).map_err(LaunchError::Record)?;
     }
@@ -1137,14 +1135,13 @@ fn captured(args: &LaunchArgs) -> bool {
         || (args.headless.is_some() && args.scenario.is_some())
 }
 
-/// Whether the launch runs on a private profile removed with the process: captures, audits,
+/// Whether the launch runs on a private profile removed with the process: captures,
 /// headless driving, first-frame measurements and private windows never touch the person's, unless
 /// a headless drive or a measurement names its profile with `--data-dir`.
 #[cfg(tilo_native_runner)]
 fn isolated(args: &LaunchArgs, private: bool) -> bool {
     private
         || captured(args)
-        || args.native_audit
         || ((args.headless.is_some() || args.first_frame) && args.value("--data-dir").is_none())
 }
 

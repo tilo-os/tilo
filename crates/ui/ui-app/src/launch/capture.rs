@@ -12,7 +12,6 @@ pub(super) fn captures_frames(args: &LaunchArgs) -> bool {
     args.shots.is_some()
         || args.shots_dir.is_some()
         || args.responsive_matrix.is_some()
-        || args.native_audit
         || args.first_frame
 }
 
@@ -58,7 +57,7 @@ pub(super) fn capture_directory(
 /// GPU or runtime.
 #[allow(
     clippy::print_stdout,
-    reason = "the measurement is this mode's output, as --native-audit prints its audit"
+    reason = "the measurement is this mode's output"
 )]
 #[cfg(feature = "native")]
 pub(super) fn first_frame(spec: &LaunchSpec, args: &LaunchArgs) -> Result<(), LaunchError> {

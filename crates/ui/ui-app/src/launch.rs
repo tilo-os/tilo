@@ -139,8 +139,6 @@ pub struct LaunchArgs {
     pub viewport: Option<(u32, u32)>,
     pub scenario: Option<String>,
     pub headless: Option<headless::Spec>,
-    /// Lay out the production root and print its Tilo-native certification.
-    pub native_audit: bool,
     /// `--first-frame`: construct the app as a live launch does, lay out and draw its first frame as
     /// its window would, without a window or a GPU, and print where the time went since the process
     /// started.
@@ -176,7 +174,7 @@ pub struct LaunchArgs {
 }
 
 impl LaunchArgs {
-    /// The arguments of a component mounted by an in-process host: no screenshot, headless or audit
+    /// The arguments of a component mounted by an in-process host: no screenshot or headless
     /// mode and no app-specific arguments.
     pub fn component() -> Self {
         Self::default()
@@ -320,8 +318,7 @@ impl LaunchSpec {
     }
 
     /// Apply capture-only interactions after the normal factory and restoration. Runs for captures and
-    /// for headless drives that name a scenario; never for live launches or native certification
-    /// audits.
+    /// for headless drives that name a scenario; never for live launches.
     #[must_use]
     pub fn capture_scenario(mut self, scenario: ComponentCaptureScenario) -> Self {
         self.component_capture_scenario = Some(scenario);
@@ -703,14 +700,12 @@ fn capture_every_scenario(
     Ok(())
 }
 
-/// Whether these arguments run the app in a live native window, rather than headless, as captures or as
-/// an audit.
+/// Whether these arguments run the app in a live native window, rather than headless or as captures.
 #[cfg(feature = "host")]
 fn opens_native_window(args: &LaunchArgs) -> bool {
     args.headless.is_none()
         && args.shots.is_none()
         && args.responsive_matrix.is_none()
-        && !args.native_audit
         && !args.first_frame
 }
 
@@ -839,10 +834,6 @@ fn run_parsed(
                 close_component_capture(&mut driver)?;
                 return Ok(());
             }
-            DefinitionDispatch::Audit(mut driver) => {
-                finish_component_audit(&mut driver, spec.app_id)?;
-                return Ok(());
-            }
         };
         #[cfg(any(windows, target_os = "linux"))]
         let app = Box::new((*app).with_startup_renderer(renderer.take()));
@@ -891,30 +882,10 @@ fn close_component_capture(driver: &mut Driver) -> Result<(), LaunchError> {
 }
 
 #[cfg(feature = "host")]
-fn finish_component_audit(driver: &mut Driver, app_id: &str) -> Result<(), LaunchError> {
-    driver.prepare_component_output();
-    let audit = driver.native_app_audit();
-    let report = serde_json::to_string_pretty(&audit)
-        .map_err(|error| LaunchError::Operation(error.to_string()));
-    if let Ok(report) = &report {
-        println!("{report}");
-    }
-    close_component_capture(driver)?;
-    report?;
-    if !audit.is_certified() {
-        return Err(LaunchError::Operation(format!(
-            "{app_id} does not satisfy the Tilo-native application contract"
-        )));
-    }
-    Ok(())
-}
-
-#[cfg(feature = "host")]
 pub(crate) enum DefinitionDispatch {
     Native(Box<App>),
     Headless(i32),
     Rendered(Box<Driver>),
-    Audit(Box<Driver>),
 }
 
 #[cfg(feature = "host")]
@@ -1025,7 +996,7 @@ fn dispatch_definition_with(
             },
         )));
     }
-    if args.shots.is_some() || args.responsive_matrix.is_some() || args.native_audit {
+    if args.shots.is_some() || args.responsive_matrix.is_some() {
         let viewport = args.viewport.unwrap_or_else(|| (spec.shot_viewport)(args));
         let mut driver = Box::new(Driver::from_component(
             component,
@@ -1040,8 +1011,7 @@ fn dispatch_definition_with(
                 tilo_ui_base::interaction::InteractionEnvironment::TOUCH,
             );
         }
-        if !args.native_audit
-            && let Some(scenario) = spec.component_capture_scenario
+        if let Some(scenario) = spec.component_capture_scenario
             && let Err(source) = scenario(&mut driver, args)
         {
             driver.close_components();
@@ -1052,9 +1022,7 @@ fn dispatch_definition_with(
             .into());
         }
         driver.present_history_in_header();
-        if !args.native_audit
-            && let Err(source) = show_history_for_capture(&mut driver, args)
-        {
+        if let Err(source) = show_history_for_capture(&mut driver, args) {
             driver.close_components();
             return Err(LaunchError::ComponentCapture {
                 source: Box::new(source),
@@ -1062,11 +1030,7 @@ fn dispatch_definition_with(
             }
             .into());
         }
-        return Ok(if args.native_audit {
-            DefinitionDispatch::Audit(driver)
-        } else {
-            DefinitionDispatch::Rendered(driver)
-        });
+        return Ok(DefinitionDispatch::Rendered(driver));
     }
     let app = ::collaboration::native_initial::transfer_to_app(|| {
         native(
@@ -1391,12 +1355,6 @@ fn parse_args_extended(
                     .map_err(|error| LaunchError::Scenario(format!("{flag}: {error}")))?;
                 set_once(&mut parsed.headless, value, flag)?;
             }
-            "--native-audit" if inline.is_none() => {
-                if parsed.native_audit {
-                    return Err(LaunchError::Duplicate(flag.to_owned()));
-                }
-                parsed.native_audit = true;
-            }
             "--first-frame" if inline.is_none() => {
                 if parsed.first_frame {
                     return Err(LaunchError::Duplicate(flag.to_owned()));
@@ -1461,7 +1419,6 @@ fn parse_args_extended(
         .saturating_add(usize::from(parsed.shots_dir.is_some()))
         .saturating_add(usize::from(parsed.responsive_matrix.is_some()))
         .saturating_add(usize::from(parsed.headless.is_some()))
-        .saturating_add(usize::from(parsed.native_audit))
         .saturating_add(usize::from(parsed.first_frame));
     if mode_count > 1 {
         return Err(LaunchError::ConflictingModes);
@@ -1504,7 +1461,6 @@ fn parse_args_extended(
     if parsed.shots.is_none()
         && parsed.shots_dir.is_none()
         && parsed.responsive_matrix.is_none()
-        && !parsed.native_audit
         && !parsed.first_frame
     {
         if parsed.viewport.is_some() {
@@ -1978,7 +1934,7 @@ mod tests {
                 let parsed = parse_args(
                     &strings(&[
                         "app",
-                        "--native-audit",
+                        "--first-frame",
                         "--viewport",
                         "390x844",
                         "--text-scale",
@@ -1989,14 +1945,14 @@ mod tests {
                     &[],
                 )
                 .unwrap();
-                assert!(parsed.native_audit);
+                assert!(parsed.first_frame);
                 assert_eq!(parsed.viewport, Some((390, 844)));
                 assert_eq!(parsed.text_scale, Some(2.0));
                 assert!(parsed.pseudo_locale);
 
                 assert!(matches!(
                     parse_args(
-                        &strings(&["app", "--native-audit", "--headless-drive", "{}"]),
+                        &strings(&["app", "--first-frame", "--headless-drive", "{}"]),
                         &[],
                         &[]
                     ),
@@ -2004,7 +1960,7 @@ mod tests {
                 ));
                 assert!(matches!(
                     parse_args(
-                        &strings(&["app", "--native-audit", "--native-audit"]),
+                        &strings(&["app", "--first-frame", "--first-frame"]),
                         &[],
                         &[]
                     ),
@@ -2719,7 +2675,7 @@ mod prepared_launch_tests {
     #[test]
     fn definition_preparation_resolves_wakes_scale_and_services_once() {
         {
-            for mode in ["audit", "shots"] {
+            {
                 let temp = tempfile::tempdir().unwrap();
                 let spec = LaunchSpec::from_definition(runner_probe_definition())
                     .component_host(prepare)
@@ -2729,18 +2685,13 @@ mod prepared_launch_tests {
                     "--fixture-root".into(),
                     temp.path().join("state").to_string_lossy().into_owned(),
                 ];
-                if mode == "audit" {
-                    values.push("--native-audit".into());
-                } else {
-                    values.extend([
-                        "--shots".into(),
-                        temp.path().join("shot.png").to_string_lossy().into_owned(),
-                    ]);
-                }
+                values.extend([
+                    "--shots".into(),
+                    temp.path().join("shot.png").to_string_lossy().into_owned(),
+                ]);
                 let observed = observe_presentation();
                 let args = parsed(&spec, &values);
-                let (DefinitionDispatch::Audit(mut driver)
-                | DefinitionDispatch::Rendered(mut driver)) =
+                let DefinitionDispatch::Rendered(mut driver) =
                     dispatch_definition(&spec, &args).unwrap()
                 else {
                     panic!("expected prepared output driver");
@@ -2766,28 +2717,9 @@ mod prepared_launch_tests {
                     "read-only inspection remains a snapshot"
                 );
                 assert_eq!(observed.borrow().local_draws.len(), draws);
-                if mode == "audit" {
-                    observed.borrow_mut().local_resource_reads.clear();
-                    let error = finish_component_audit(&mut driver, APP).unwrap_err();
-                    assert_eq!(
-                        error.to_string(),
-                        format!("{APP} does not satisfy the Tilo-native application contract")
-                    );
-                    let observation = observed.borrow();
-                    assert!(!observation.local_resource_reads.is_empty());
-                    assert!(
-                        observation
-                            .local_resource_reads
-                            .iter()
-                            .all(|value| value == "queued final output"),
-                        "final audit read a stale resource snapshot: {:?}",
-                        observation.local_resource_reads
-                    );
-                } else {
-                    driver.prepare_component_output();
-                    assert_eq!(description(&driver), "queued final output");
-                    close_component_capture(&mut driver).unwrap();
-                }
+                driver.prepare_component_output();
+                assert_eq!(description(&driver), "queued final output");
+                close_component_capture(&mut driver).unwrap();
                 let observation = observed.borrow();
                 assert!(
                     observation.local_draws.len() > draws,
@@ -2803,7 +2735,7 @@ mod prepared_launch_tests {
         }
 
         {
-            for mode in ["native", "headless", "shots", "matrix", "audit"] {
+            for mode in ["native", "headless", "shots", "matrix"] {
                 for cli_scale in [None, Some("0.75")] {
                     let temp = tempfile::tempdir().unwrap();
                     let spec = LaunchSpec::from_definition(runner_probe_definition())
@@ -2824,7 +2756,6 @@ mod prepared_launch_tests {
                             "--responsive-matrix".into(),
                             temp.path().join("matrix").to_string_lossy().into_owned(),
                         ]),
-                        "audit" => values.push("--native-audit".into()),
                         _ => {}
                     }
                     if let Some(scale) = cli_scale {
@@ -2840,8 +2771,7 @@ mod prepared_launch_tests {
                             app.close_components();
                         }
                         DefinitionDispatch::Headless(status) => assert_eq!(status, 0),
-                        DefinitionDispatch::Rendered(mut driver)
-                        | DefinitionDispatch::Audit(mut driver) => driver.close_components(),
+                        DefinitionDispatch::Rendered(mut driver) => driver.close_components(),
                     }
                     let observation = observed.borrow();
                     assert!(!observation.layouts.is_empty());
@@ -2863,7 +2793,7 @@ mod prepared_launch_tests {
 
         {
             for enabled in [false, true] {
-                for mode in ["native", "headless", "shots", "matrix", "audit"] {
+                for mode in ["native", "headless", "shots", "matrix"] {
                     let temp = tempfile::tempdir().unwrap();
                     let mut spec = LaunchSpec::from_definition(runner_probe_definition())
                         .component_host(prepare)
@@ -2878,7 +2808,6 @@ mod prepared_launch_tests {
                     ];
                     match mode {
                         "headless" => values.extend(["--headless-drive".into(), "{}".into()]),
-                        "audit" => values.push("--native-audit".into()),
                         "shots" => values.extend([
                             "--shots".into(),
                             temp.path().join("out.png").to_string_lossy().into_owned(),
@@ -2908,8 +2837,7 @@ mod prepared_launch_tests {
                     assert_eq!(calls(), before + 1);
                     match dispatched {
                         DefinitionDispatch::Native(mut app) => app.close_components(),
-                        DefinitionDispatch::Rendered(mut driver)
-                        | DefinitionDispatch::Audit(mut driver) => {
+                        DefinitionDispatch::Rendered(mut driver) => {
                             close_component_capture(&mut driver).unwrap();
                         }
                         DefinitionDispatch::Headless(status) => assert_eq!(status, 0),
@@ -3071,19 +2999,21 @@ mod prepared_launch_tests {
                     "app".into(),
                     "--fixture-root".into(),
                     root.to_string_lossy().into_owned(),
-                    "--native-audit".into(),
+                    "--shots".into(),
+                    temp.path().join("shot.png").to_string_lossy().into_owned(),
                 ],
             );
-            let DefinitionDispatch::Audit(mut driver) = dispatch_definition(&spec, &args).unwrap()
+            let DefinitionDispatch::Rendered(mut driver) =
+                dispatch_definition(&spec, &args).unwrap()
             else {
-                panic!("expected prepared audit driver");
+                panic!("expected prepared capture driver");
             };
             crate::launch::fixture_workspace::refuse_views(true);
             let writer = local_state().writer();
-            let error = finish_component_audit(&mut driver, APP).unwrap_err();
+            let error = close_component_capture(&mut driver).unwrap_err();
             assert_eq!(error.to_string(), "component capture close failed");
             assert_eq!(super::exit_code(&error), 1);
-            assert!(!writer.try_set("stale audit result".into()));
+            assert!(!writer.try_set("stale capture result".into()));
             let mut reports = driver.take_component_close_reports();
             assert_eq!(reports.len(), 1);
             assert!(reports[0].view_error.is_some());
