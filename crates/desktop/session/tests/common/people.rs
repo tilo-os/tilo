@@ -1205,6 +1205,17 @@ impl Person {
     /// (`devices#rename`), which only a device their record of their devices lists takes: that
     /// device's daemon as it is, running for a test that started it, else started until then.
     pub fn device(&self, label: &str) -> Device {
+        let first = self.first.lock().expect("the person's first device").take();
+        let first = first.map(|mut first| {
+            label.clone_into(&mut first.label);
+            // The person names the device their root made: their root certifies it again under
+            // that name, keeping what the founding let it do. A founding names a device nobody
+            // named after the machine it runs on, and the name the person gives it is the one
+            // every list of theirs shows.
+            let capabilities = first.cert.capabilities.clone();
+            first.cert = self.certify_with(&first.identity(), label, Some(capabilities));
+            first
+        });
         let mut founder = Device::at(
             &self.name,
             "their first device",
@@ -1215,14 +1226,7 @@ impl Person {
         if founder_was_off {
             founder.restart_daemon();
         }
-        let first = self.first.lock().expect("the person's first device").take();
-        let device = first.map_or_else(
-            || self.let_in(&mut founder, label),
-            |mut first| {
-                label.clone_into(&mut first.label);
-                first
-            },
-        );
+        let device = first.unwrap_or_else(|| self.let_in(&mut founder, label));
         founder.call_until_answered(
             tilo_device_identity::login::RENAME,
             &json!({ "device": hex::encode(device.cert.device_public_key), "name": label }),
@@ -1560,17 +1564,17 @@ impl Device {
                         "A device action",
                     )
                     .await?;
-                // Its record is named by the call: this connection is a program of theirs, which
-                // never answers its own question.
-                if started["status"] == "pending" || started["status"] == "asked" {
-                    if seatless {
-                        return Ok(None);
-                    }
-                    let run = started["invocation"].as_str().unwrap_or_default();
-                    device.approve(run);
+                // Its record is named by the call, with the workspace it waits in: this
+                // connection is a program of theirs, which never answers its own question, so the
+                // person answers it on their session, in the workspace the record names.
+                if (started["status"] == "pending" || started["status"] == "asked") && seatless {
+                    return Ok(None);
                 }
                 calls
-                    .follow_asked(None, started, async |_: &str| Ok(()))
+                    .follow_asked(None, started, async |record: &str| {
+                        device.approve(record);
+                        Ok(())
+                    })
                     .await
                     .map(Some)
             });
@@ -3018,7 +3022,8 @@ impl Device {
     /// it), as the person's own connection does: answered once their session took the record's
     /// workspace in, since a card is drawn where its answer goes, and asked again until then.
     fn approve(&self, record: &str) {
-        let record = record.split_once('/').map_or(record, |(_, record)| record);
+        // The record is named with the workspace it waits in, as the call's progress names it:
+        // the session admits the answer there, whichever workspace is in front.
         let target = RemoteActionTarget {
             provider: tilo_action_services::workspace_invocations::PROVIDER.to_owned(),
             address: tilo_actions::ActionAddress::new(record, tilo_actions::remote::asked::RESOLVE),
@@ -3044,7 +3049,11 @@ impl Device {
                     std::thread::sleep(Duration::from_millis(100));
                 }
                 ReceiptStatus::Rejected { .. } | ReceiptStatus::Failed { .. } => {
-                    panic!("{} approves {record}: {answer:?}", self.label);
+                    panic!(
+                        "{} approves {record}: {answer:?}\n{}",
+                        self.label,
+                        self.diagnostic()
+                    );
                 }
                 _ => return,
             }
