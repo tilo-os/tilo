@@ -50,6 +50,11 @@ fn take_turns() -> MutexGuard<'static, ()> {
     let guard = SHORTCUTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The test process stands for the person's process beside the session, saving the table
+    // before any session of its own installs settings: it registers the source such a process's
+    // starter registers ([`settings_store::register_outside`]), so the save is kept on the device
+    // for the session the test starts next.
+    settings_store::register_outside();
     ShortcutConfig::default()
         .save()
         .expect("a fresh shortcut table");
