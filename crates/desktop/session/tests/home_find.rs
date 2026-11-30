@@ -1,7 +1,8 @@
 //! The person's home folder, found through the device's one search. The daemon runs kept out of
 //! home folders, so the session, the person's own, keeps the index of theirs and answers the
 //! daemon's `find` with the files a caller's grant reaches: the person finds their files by name,
-//! by what they hold and as they are made. (What a caller with no grant to the home folder finds,
+//! by what they hold and as they are made, and by what a file holds now as it is written, edited
+//! and removed. (What a caller with no grant to the home folder finds,
 //! and that the session is not asked for it, is the daemon's own test of its search.)
 
 #![cfg(target_os = "linux")]
@@ -121,7 +122,7 @@ fn home_session(root: &Path, home: &Path) -> (Session, DaemonSearch) {
                 app_socket: tilo_session::AppSocket::At(root.join("app_wire.sock")),
                 api_socket: Some(root.join("api.sock")),
                 search: tilo_session::search::SearchOptions {
-                    home: Some(HomeFiles::open(home.to_owned())),
+                    home: Some(HomeFiles::open_in(home.to_owned(), &root.join("files-index"))),
                     ..tilo_session::search::SearchOptions::default()
                 },
                 ..tilo_session::Options::default()
@@ -182,4 +183,40 @@ fn the_person_finds_their_home_files_through_the_daemon_by_name_contents_and_as_
     found_once(&mut session, &search, "xylophone", |found| {
         named(found, "xylophone-tuning.txt").is_some()
     });
+}
+
+/// Words a file is written with while the session runs, then edited to: neither is in its name.
+const FIRST_WRITTEN: &str = "ocelot";
+const EDITED_TO: &str = "pangolin";
+
+/// A file written while the session runs is found through the daemon by what it holds, without
+/// the session starting again; edited, by its new words and not its old; removed, not at all.
+#[test]
+fn a_file_written_edited_and_removed_while_the_session_runs_is_found_by_what_it_holds_now() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = private_home();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join("Documents")).unwrap();
+    let (mut session, search) = home_session(root.path(), home.path());
+    let journal = home.path().join("Documents/journal.txt");
+    let the_journal = |found: &[Found]| named(found, "journal.txt").is_some();
+
+    // Written: found by what it holds.
+    std::fs::write(&journal, format!("The {FIRST_WRITTEN} sleeps all day.\n")).unwrap();
+    found_once(&mut session, &search, FIRST_WRITTEN, the_journal);
+
+    // Edited in place: found by its new words, and no longer by its old.
+    std::fs::write(&journal, format!("The {EDITED_TO} wakes at night.\n")).unwrap();
+    found_once(&mut session, &search, EDITED_TO, the_journal);
+    let old = looked(&mut session, &search, FIRST_WRITTEN);
+    assert!(
+        !the_journal(&old),
+        "what the file held before its edit no longer finds it: {old:?}"
+    );
+
+    // Removed: found by neither its name nor what it held.
+    std::fs::remove_file(&journal).unwrap();
+    found_once(&mut session, &search, EDITED_TO, |found| !the_journal(found));
+    let by_name = looked(&mut session, &search, "journal");
+    assert!(!the_journal(&by_name), "a removed file is not found: {by_name:?}");
 }

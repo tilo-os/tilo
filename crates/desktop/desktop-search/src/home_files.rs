@@ -10,8 +10,10 @@
 //! Names come from a walk of the home folder on a thread of its own ([`FileNames::scan`]), so
 //! the session never waits for the disk; until the walk is done, a search finds what it has
 //! reached. A watch on the same folders, armed before the walk, keeps the names current after it:
-//! a file or folder made, removed or renamed is found (or no longer found) at the next search. A
-//! result opens the file where the host opens files, as its `file://` address.
+//! a file or folder made, removed or renamed is found (or no longer found) at the next search. The
+//! same watch reports writes to the content index, which reads a written file again: what it
+//! holds now finds it, what it held before no longer does. A result opens the file where the host
+//! opens files, as its `file://` address.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -62,6 +64,9 @@ impl Drop for Held {
     }
 }
 
+/// Who else takes each batch of changes the watch delivers: the content index.
+type Follower = Box<dyn Fn(&[WatchEvent]) + Send>;
+
 /// What the thread that keeps the names is told.
 enum Message {
     /// Changes the watch delivered together, in order.
@@ -76,6 +81,12 @@ impl FileNames {
     /// from then on.
     #[must_use]
     pub fn scan(home: PathBuf) -> Self {
+        Self::scan_with(home, None)
+    }
+
+    /// [`Self::scan`], handing every change the watch delivers to `follower` as well.
+    #[must_use]
+    pub fn scan_with(home: PathBuf, follower: Option<Follower>) -> Self {
         let (sender, messages) = mpsc::channel();
         let names = Self(Arc::new(Held {
             names: RwLock::default(),
@@ -84,7 +95,7 @@ impl FileNames {
         let kept = Arc::downgrade(&names.0);
         let spawned = std::thread::Builder::new()
             .name("tilo-file-names".into())
-            .spawn(move || keep(&home, &kept, &sender, &messages));
+            .spawn(move || keep(&home, &kept, &sender, &messages, follower));
         if let Err(error) = spawned {
             tracing::warn!(%error, "the file names are not walked");
         }
@@ -114,8 +125,9 @@ fn keep(
     kept: &Weak<Held>,
     sender: &mpsc::Sender<Message>,
     messages: &mpsc::Receiver<Message>,
+    follower: Option<Follower>,
 ) {
-    let _watch = watch(home, sender.clone());
+    let _watch = watch(home, sender.clone(), follower);
     let mut batch = Names::new();
     walk(home, home, MAX_NAMES, &mut batch, Some(kept));
     let Some(held) = kept.upgrade() else {
@@ -140,15 +152,29 @@ fn keep(
 }
 
 /// A watch on every folder the walk reaches, reporting names made, removed
-/// and renamed (not writes) to `sender`. Without one the walk's names stay
-/// as they were found.
-fn watch(home: &Path, sender: mpsc::Sender<Message>) -> Option<ChangeWatch> {
+/// and renamed to `sender`, and those and writes to `follower`. Without one
+/// the walk's names stay as they were found.
+fn watch(
+    home: &Path,
+    sender: mpsc::Sender<Message>,
+    follower: Option<Follower>,
+) -> Option<ChangeWatch> {
     let skipped = home.to_path_buf();
-    Watcher::tree(home)
-        .presence()
+    let watcher = Watcher::tree(home)
         // A folder whose entries the walk does not reach is not watched.
-        .skip(move |folder| should_skip(folder, &skipped) || depth(folder, &skipped) >= MAX_DEPTH)
+        .skip(move |folder| should_skip(folder, &skipped) || depth(folder, &skipped) >= MAX_DEPTH);
+    // Writes are reported only to who reads what files hold: names alone are told what is made,
+    // removed and renamed.
+    let watcher = if follower.is_some() {
+        watcher
+    } else {
+        watcher.presence()
+    };
+    watcher
         .start(move |events| {
+            if let Some(follower) = &follower {
+                follower(events);
+            }
             let _ = sender.send(Message::Changes(events.to_vec()));
         })
         .map_err(|error| tracing::warn!(%error, "the file names do not follow changes"))
@@ -202,6 +228,10 @@ fn take(home: &Path, held: &Arc<Held>, event: &WatchEvent) {
         return;
     }
     if !reached(path, home) {
+        return;
+    }
+    // A write to a file, or a folder's own attributes changing, brings no name.
+    if event.kind == ChangeKind::Changed && held.read().contains_key(path) {
         return;
     }
     // A creation where the platform does not tell one apart arrives as a
@@ -279,11 +309,31 @@ impl HomeFiles {
     /// files are still found by name, and the log says why.
     #[must_use]
     pub fn open(home: PathBuf) -> Self {
-        let content = FilesIndex::open_or_create(&home)
+        let content = FilesIndex::open_or_create(&home);
+        Self::with_content(home, content)
+    }
+
+    /// [`Self::open`], the content index kept in `index`.
+    #[must_use]
+    pub fn open_in(home: PathBuf, index: &Path) -> Self {
+        let content = FilesIndex::open_in(&home, index);
+        Self::with_content(home, content)
+    }
+
+    fn with_content(
+        home: PathBuf,
+        content: Result<FilesIndex, tilo_search::TantivyError>,
+    ) -> Self {
+        let content = content
             .inspect_err(|error| tracing::warn!(%error, "files are found by name alone"))
             .ok()
             .map(Arc::new);
-        let names = FileNames::scan(home.clone());
+        let names = FileNames::scan_with(
+            home.clone(),
+            content
+                .as_ref()
+                .map(|content| Box::new(content.follow()) as Follower),
+        );
         Self::new(home, names, content)
     }
 

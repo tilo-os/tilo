@@ -2,7 +2,10 @@
 //!
 //! Owns a persistent on-disk index at `~/.cache/tilo/files-index` with BM25
 //! scoring over file bodies. A background walker rebuilds only what
-//! changed since the last commit, using each doc's stored `mtime`. A small
+//! changed since the last commit, using each doc's stored `mtime`, then keeps
+//! its writer open and takes in the paths a watch reports as written, made or
+//! removed ([`FilesIndex::follow`]): a file written while the session runs is
+//! found by what it holds now, and one removed is no longer found. A small
 //! LRU query cache, keyed by the searcher generation each result was read
 //! from, absorbs repeated keystrokes; the writer commits every
 //! `COMMIT_BATCH` docs or `COMMIT_INTERVAL_SECS` seconds, whichever is
@@ -12,10 +15,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use tilo_files::ChangeKind;
+use tilo_files::native::WatchEvent;
 use tilo_search::{DiskIndex, DiskWriter};
 use walkdir::WalkDir;
 
@@ -57,6 +62,11 @@ const MAX_ENTRIES: usize = 50_000;
 const COMMIT_BATCH: usize = 512;
 const COMMIT_INTERVAL_SECS: u64 = 3;
 const QUERY_CACHE_CAPACITY: usize = 32;
+/// How long the writer waits for a write to be followed by more before it reads the file: an
+/// editor's save is many writes, read once when they stop.
+const SETTLE: Duration = Duration::from_millis(150);
+/// The longest the writer puts off reading what is written, however busy the folder is.
+const SETTLE_AT_MOST: Duration = Duration::from_secs(1);
 /// Cap on docs per segment — without one, tantivy's default merge policy
 /// eventually reads the whole index into memory. Caps a segment's text at ~32 MB.
 const MAX_DOCS_BEFORE_MERGE: usize = 2_000;
@@ -108,12 +118,37 @@ impl QueryCache {
     }
 }
 
+/// What the writer's thread is told once its first walk is done.
+enum Told {
+    /// Read these paths again as they are now: a file written, made or moved in, a folder made or
+    /// moved in, or something removed.
+    Paths(Vec<PathBuf>),
+    /// Changes were missed: walk the whole home folder again.
+    Rescan,
+    /// The index is dropped: commit and let go of the writer.
+    Stop,
+}
+
 /// Public façade over the content index; cheap to construct.
 pub struct FilesIndex {
     index: Arc<DiskIndex>,
     cache: Arc<Mutex<QueryCache>>,
-    /// Kept alive so the writer thread doesn't drop while in use.
-    _writer_handle: Arc<RwLock<Option<thread::JoinHandle<()>>>>,
+    /// What the writer's thread takes in, in order.
+    told: mpsc::Sender<Told>,
+    /// The writer's thread, joined on drop so the next writer of the same directory finds its
+    /// lock released.
+    writer: Option<thread::JoinHandle<()>>,
+    /// Whether the first walk has committed.
+    walked: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for FilesIndex {
+    fn drop(&mut self) {
+        let _ = self.told.send(Told::Stop);
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+    }
 }
 
 /// Scales a BM25 score into the small integer rank
@@ -138,16 +173,25 @@ impl FilesIndex {
     /// `~/.cache/tilo/files-index` can't be opened or created (a missing
     /// schema field, a corrupt directory, or similar).
     pub fn open_or_create(home: &Path) -> Result<Self, tilo_search::TantivyError> {
-        let index = Arc::new(DiskIndex::open_or_create(&files_index_dir()?)?);
-        let cache = Arc::new(Mutex::new(QueryCache::new(QUERY_CACHE_CAPACITY)));
+        Self::open_in(home, &files_index_dir()?)
+    }
 
-        // Owns the writer for its lifetime; queries only read the index.
-        let writer_handle = Arc::new(RwLock::new(None));
-        {
-            let writer_handle = Arc::clone(&writer_handle);
+    /// [`Self::open_or_create`], the index kept in `dir`. One writer holds a directory while its
+    /// index is open.
+    ///
+    /// # Errors
+    ///
+    /// The `tantivy` error when the index in `dir` can't be opened or created.
+    pub fn open_in(home: &Path, dir: &Path) -> Result<Self, tilo_search::TantivyError> {
+        let index = Arc::new(DiskIndex::open_or_create(dir)?);
+        let cache = Arc::new(Mutex::new(QueryCache::new(QUERY_CACHE_CAPACITY)));
+        let walked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (told, taken) = mpsc::channel();
+        let writer = {
             let index = Arc::clone(&index);
+            let walked = Arc::clone(&walked);
             let home = home.to_owned();
-            let handle = thread::Builder::new()
+            thread::Builder::new()
                 .name("tilo-files-index-walker".into())
                 .spawn(move || {
                     // Bounded heap + a merge policy capping segment size —
@@ -156,35 +200,54 @@ impl FilesIndex {
                     else {
                         return;
                     };
-                    let existing = index.versions().unwrap_or_default();
-                    walk_and_index(&home, &existing, &mut writer);
+                    let mut known = index.versions().unwrap_or_default();
                     // Each commit reloads the reader on this worker, so the
                     // reconciled generation is published here and never on
-                    // the compositor's per-keystroke query path. Closing
-                    // lets the walk's last merges finish instead of
+                    // the compositor's per-keystroke query path.
+                    walk_and_index(&home, &mut known, &mut writer);
+                    writer.commit().ok();
+                    walked.store(true, std::sync::atomic::Ordering::Release);
+                    keep_up(&home, &taken, &mut known, &mut writer);
+                    // Closing lets the last merges finish instead of
                     // abandoning them to the next session's writer.
                     if let Err(error) = writer.close() {
                         tracing::warn!(%error, "could not finish the Files body index");
                     }
-                });
-            let handle = match handle {
-                Ok(handle) => Some(handle),
-                Err(error) => {
-                    // Search still finds names without a body index; the log
-                    // says why its contents are not there.
-                    tracing::warn!(%error, "the Files body index was not started");
-                    None
-                }
-            };
-            if let Ok(mut slot) = writer_handle.write() {
-                *slot = handle;
-            }
-        }
+                })
+                // Search still finds names without a body index; the log
+                // says why its contents are not there.
+                .inspect_err(|error| tracing::warn!(%error, "the Files body index was not started"))
+                .ok()
+        };
         Ok(Self {
             index,
             cache,
-            _writer_handle: writer_handle,
+            told,
+            writer,
+            walked,
         })
+    }
+
+    /// What a watch on the home folder hands its changes to, so the index reads a file again when
+    /// it is written, made or moved in, and forgets it when it is removed. Follow changes
+    /// (writes, not only names): a watch that reports only names misses a file written in place.
+    pub fn follow(&self) -> impl Fn(&[WatchEvent]) + Send + 'static {
+        let told = self.told.clone();
+        move |events| {
+            let told_now = if events.iter().any(|event| event.kind == ChangeKind::Rescan) {
+                Told::Rescan
+            } else {
+                Told::Paths(events.iter().map(|event| event.path.clone()).collect())
+            };
+            // Once the index is dropped nothing reads this; the watch is going too.
+            let _ = told.send(told_now);
+        }
+    }
+
+    /// Whether the first walk of the home folder has committed.
+    #[must_use]
+    pub fn walked(&self) -> bool {
+        self.walked.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Blocks; returns up to `limit` hits sorted by BM25 score descending.
@@ -257,7 +320,147 @@ fn read_head(path: &Path, known_len: u64, cap: u64) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn walk_and_index(home: &Path, existing: &HashMap<String, u64>, writer: &mut DiskWriter) {
+/// Take in what the watch reports until the index is dropped: each burst of changes, once it
+/// settles, read again as the paths are now and committed together.
+fn keep_up(
+    home: &Path,
+    taken: &mpsc::Receiver<Told>,
+    known: &mut HashMap<String, u64>,
+    writer: &mut DiskWriter,
+) {
+    while let Ok(first) = taken.recv() {
+        let mut paths = std::collections::BTreeSet::new();
+        let mut rescan = false;
+        let mut stop = false;
+        let until = Instant::now()
+            .checked_add(SETTLE_AT_MOST)
+            .unwrap_or_else(Instant::now);
+        let mut next = Some(first);
+        while let Some(told) = next.take() {
+            match told {
+                Told::Paths(changed) => paths.extend(changed),
+                Told::Rescan => rescan = true,
+                Told::Stop => {
+                    stop = true;
+                    break;
+                }
+            }
+            let wait = SETTLE.min(until.saturating_duration_since(Instant::now()));
+            next = taken.recv_timeout(wait).ok();
+        }
+        if rescan {
+            walk_and_index(home, known, writer);
+        } else {
+            for path in &paths {
+                read_again(home, path, known, writer);
+            }
+        }
+        writer.commit().ok();
+        if stop {
+            return;
+        }
+    }
+}
+
+/// Take in `path` as it is now: a file is read again when its mtime moved, a folder is walked
+/// for what it brings, and something no longer there is forgotten with everything below it.
+fn read_again(home: &Path, path: &Path, known: &mut HashMap<String, u64>, writer: &mut DiskWriter) {
+    let Ok(below) = path.strip_prefix(home) else {
+        return;
+    };
+    let depth = below.components().count();
+    if depth == 0 || depth > MAX_DEPTH || should_skip(path, home) {
+        return;
+    }
+    match fs::symlink_metadata(path) {
+        Err(_) => {
+            let key = path.to_string_lossy().into_owned();
+            let folder = format!("{key}/");
+            let gone: Vec<String> = known
+                .keys()
+                .filter(|known| **known == key || known.starts_with(&folder))
+                .cloned()
+                .collect();
+            for gone in gone {
+                writer.remove(&gone);
+                known.remove(&gone);
+            }
+        }
+        Ok(meta) if meta.is_dir() => {
+            for entry in WalkDir::new(path)
+                .max_depth(MAX_DEPTH.saturating_sub(depth))
+                .follow_links(false)
+                .into_iter()
+                .filter_entry(|e| !should_skip(e.path(), home))
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_type().is_file())
+            {
+                if index_file(entry.path(), false, known, writer).is_err() {
+                    return;
+                }
+            }
+        }
+        Ok(meta) if meta.is_file() => {
+            let _ = index_file(path, true, known, writer);
+        }
+        Ok(_) => {}
+    }
+}
+
+/// Read `path` into the index unless it is binary, the index is full, or (unless `changed`, which
+/// a watch says it is) its mtime is the one indexed: whether the index changed, `Err` when the
+/// writer failed.
+fn index_file(
+    path: &Path,
+    changed: bool,
+    known: &mut HashMap<String, u64>,
+    writer: &mut DiskWriter,
+) -> Result<bool, ()> {
+    if is_binary(path) {
+        return Ok(false);
+    }
+    let key = path.to_string_lossy().into_owned();
+    if known.len() >= MAX_ENTRIES && !known.contains_key(&key) {
+        return Ok(false);
+    }
+    let Ok(meta) = fs::metadata(path) else {
+        return Ok(false);
+    };
+    let mtime = mtime_of(&meta);
+    if !changed && known.get(&key).copied() == Some(mtime) {
+        return Ok(false);
+    }
+    let Some(bytes) = read_head(path, meta.len(), MAX_FILE_BYTES) else {
+        return Ok(false);
+    };
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    if let Ok(body) = std::str::from_utf8(&bytes) {
+        writer.upsert(&key, mtime, stem, body).map_err(|_| ())?;
+        known.insert(key, mtime);
+        Ok(true)
+    } else {
+        // Written over with what is no text: what it held before no longer finds it.
+        let was = known.remove(&key).is_some();
+        if was {
+            writer.remove(&key);
+        }
+        Ok(was)
+    }
+}
+
+/// A file's version: its mtime in nanoseconds, so a write in the same second as the last one
+/// is still a new version.
+fn mtime_of(meta: &fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
+}
+
+fn walk_and_index(home: &Path, known: &mut HashMap<String, u64>, writer: &mut DiskWriter) {
     let mut seen = HashSet::new();
     let mut reached_limit = false;
     let mut since_commit = 0usize;
@@ -271,45 +474,19 @@ fn walk_and_index(home: &Path, existing: &HashMap<String, u64>, writer: &mut Dis
         let Ok(entry) = entry else {
             continue;
         };
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let path = entry.path();
-        if is_binary(path) {
+        if !entry.file_type().is_file() || is_binary(entry.path()) {
             continue;
         }
         if seen.len() >= MAX_ENTRIES {
             reached_limit = true;
             break;
         }
-        let key = path.to_string_lossy().into_owned();
-        seen.insert(key.clone());
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs());
-        if existing.get(&key).copied() == Some(mtime) {
-            continue;
+        seen.insert(entry.path().to_string_lossy().into_owned());
+        match index_file(entry.path(), false, known, writer) {
+            Ok(true) => since_commit = since_commit.saturating_add(1),
+            Ok(false) => continue,
+            Err(()) => return,
         }
-        let Some(bytes) = read_head(path, meta.len(), MAX_FILE_BYTES) else {
-            continue;
-        };
-        let Ok(body) = std::str::from_utf8(&bytes) else {
-            continue;
-        };
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        if writer.upsert(&key, mtime, stem, body).is_err() {
-            return;
-        }
-
-        since_commit = since_commit.saturating_add(1);
         if since_commit >= COMMIT_BATCH
             || last_commit.elapsed().map_or(0, |d| d.as_secs()) >= COMMIT_INTERVAL_SECS
         {
@@ -323,8 +500,14 @@ fn walk_and_index(home: &Path, existing: &HashMap<String, u64>, writer: &mut Dis
     // capped walk: paths beyond the bound were not observed and deleting them
     // would turn a performance ceiling into silent index data loss.
     if !reached_limit {
-        for stale in existing.keys().filter(|key| !seen.contains(*key)) {
-            writer.remove(stale);
+        let stale: Vec<String> = known
+            .keys()
+            .filter(|key| !seen.contains(*key))
+            .cloned()
+            .collect();
+        for stale in stale {
+            writer.remove(&stale);
+            known.remove(&stale);
         }
     }
 }
@@ -464,7 +647,7 @@ mod content_index_integration {
             let mut writer = index
                 .writer(WRITER_HEAP_BYTES, MAX_DOCS_BEFORE_MERGE)
                 .unwrap();
-            walk_and_index(home, &HashMap::new(), &mut writer);
+            walk_and_index(home, &mut HashMap::new(), &mut writer);
             writer.commit().unwrap();
             drop(writer);
             index.reload().unwrap();
@@ -518,10 +701,6 @@ mod content_index_integration {
     /// from the cache without touching the index.
     #[test]
     #[serial]
-    #[expect(
-        clippy::used_underscore_binding,
-        reason = "the test observes the writer thread the index otherwise only keeps alive"
-    )]
     fn a_repeated_query_is_answered_from_the_cache() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
@@ -545,13 +724,7 @@ mod content_index_integration {
         });
         // The walker may still be committing; a commit moves the generation
         // and rightly empties the cache, so count once it has finished.
-        tilo_test_env::wait_until("the walker to finish", || {
-            idx._writer_handle
-                .read()
-                .ok()
-                .and_then(|handle| handle.as_ref().map(thread::JoinHandle::is_finished))
-                .unwrap_or(false)
-        });
+        tilo_test_env::wait_until("the walker to finish", || idx.walked());
 
         let before = INDEX_SEARCHES.get();
         let hits = idx.query("bravo", 10);
@@ -576,10 +749,6 @@ mod content_index_integration {
 
     #[test]
     #[serial]
-    #[expect(
-        clippy::used_underscore_binding,
-        reason = "the test observes the writer thread the index otherwise only keeps alive"
-    )]
     fn incremental_reindex_skips_untouched_and_removes_deleted_files() {
         {
             let tmp = tempfile::tempdir().unwrap();
@@ -623,14 +792,7 @@ mod content_index_integration {
                 tilo_test_env::wait_until("the first scan to index the fixture", || {
                     !index.query("uniquely retired", 10).is_empty()
                 });
-                tilo_test_env::wait_until("the first scan's writer to finish", || {
-                    index
-                        ._writer_handle
-                        .read()
-                        .ok()
-                        .and_then(|handle| handle.as_ref().map(thread::JoinHandle::is_finished))
-                        .unwrap_or(false)
-                });
+                tilo_test_env::wait_until("the first scan to finish", || index.walked());
             }
 
             fs::remove_file(&deleted_path).unwrap();
