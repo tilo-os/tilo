@@ -2330,7 +2330,11 @@ impl Task {
             });
         }
         match refusal {
-            Some(tilo_server_protocol::refusal::Refusal::WorkspaceDeleted) => {
+            // A session keeps no copy of the workspace: whatever says it is deleted ends its link.
+            Some(
+                tilo_server_protocol::refusal::Refusal::WorkspaceDeleted
+                | tilo_server_protocol::refusal::Refusal::Deleted(_),
+            ) => {
                 self.left(workspace_id, WORKSPACE_DELETED);
             }
             // The host ended the link with the root's entry that retires this device's key, or

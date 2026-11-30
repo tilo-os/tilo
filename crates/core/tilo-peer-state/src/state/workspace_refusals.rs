@@ -81,9 +81,10 @@ impl ChangeRefused {
     pub const fn reason_class(&self) -> RefusalReason {
         use tilo_server_protocol::refusal::Refusal;
         match &self.refusal {
-            Refusal::NotGranted(_) | Refusal::NotAllowed(_) | Refusal::WorkspaceDeleted => {
-                RefusalReason::Forbidden
-            }
+            Refusal::NotGranted(_)
+            | Refusal::NotAllowed(_)
+            | Refusal::WorkspaceDeleted
+            | Refusal::Deleted(_) => RefusalReason::Forbidden,
             Refusal::NotAMember(_)
             | Refusal::Revoked(_)
             | Refusal::DeviceRevoked

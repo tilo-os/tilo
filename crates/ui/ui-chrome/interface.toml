@@ -746,5 +746,6 @@ ActionRequest = "accesskit::ActionRequest: one assistive action a client takes o
 "WorkspaceUnavailable::holders_unreadable" = "unit"
 "WorkspaceUnavailable::no_holders" = "unit"
 "WorkspaceUnavailable::no_identity" = "unit"
+"WorkspaceUnavailable::not_admitted" = "unit"
 "WorkspaceUnavailable::not_renewed" = "unit"
 "WorkspaceUnavailable::own_service_stopped" = "unit"

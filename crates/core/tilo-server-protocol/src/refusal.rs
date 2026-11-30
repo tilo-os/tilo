@@ -60,6 +60,11 @@ pub enum Refusal {
     /// the device is told it was removed, and no more. Its own key is the one
     /// revoked, so this says nothing it cannot know of itself.
     DeviceRevoked,
+    /// The workspace's owner deleted it, as the deletion one of their devices signed says: a
+    /// device holding a copy checks the signature against the owner its copy names and lets the
+    /// copy go once it verifies ([`crate::ended`]). [`Self::WorkspaceDeleted`] says the same
+    /// with nothing to check, and a device keeps its copy on it.
+    Deleted(Box<crate::ended::WorkspaceDeletion>),
 }
 
 /// A person's own workspace keeps as much as the host keeps for them, so the
@@ -100,7 +105,7 @@ impl Refusal {
             Self::NotAMember(_) | Self::Revoked(_) => "not_a_member",
             Self::DeviceRevoked => "device_revoked",
             Self::NotAdmitted => "not_admitted",
-            Self::WorkspaceDeleted => "workspace_deleted",
+            Self::WorkspaceDeleted | Self::Deleted(_) => "workspace_deleted",
             Self::Offline => "offline",
             Self::Invalid(_) => "invalid_request",
             Self::Conflict => "conflict",
@@ -118,7 +123,7 @@ impl Refusal {
             Self::NotAllowed(_) => PLAIN_NOT_ALLOWED.into(),
             Self::NotAMember(_) | Self::Revoked(_) | Self::NotAdmitted => PLAIN_NOT_A_MEMBER.into(),
             Self::DeviceRevoked => PLAIN_DEVICE_REVOKED.into(),
-            Self::WorkspaceDeleted => PLAIN_DELETED.into(),
+            Self::WorkspaceDeleted | Self::Deleted(_) => PLAIN_DELETED.into(),
             Self::NotReady
             | Self::Offline
             | Self::Invalid(_)
@@ -144,6 +149,11 @@ impl std::fmt::Display for Refusal {
             ),
             Self::NotAdmitted => f.write_str("not a member here"),
             Self::WorkspaceDeleted => f.write_str("workspace deleted"),
+            Self::Deleted(deletion) => write!(
+                f,
+                "workspace deleted by its owner's device {}",
+                hex::encode(deletion.signer.device_public_key)
+            ),
             Self::Offline => f.write_str("the device is not connected to the workspace"),
             Self::Invalid(detail) => write!(f, "invalid request: {detail}"),
             Self::Conflict => f.write_str("operation id already committed with different content"),

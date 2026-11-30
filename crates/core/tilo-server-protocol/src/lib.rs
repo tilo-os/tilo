@@ -35,6 +35,7 @@ pub mod config;
 pub mod device_tickets;
 pub mod devices;
 pub mod directory;
+pub mod ended;
 pub mod entering;
 pub mod hosted;
 pub mod hosted_vm;

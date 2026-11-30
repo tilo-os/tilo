@@ -305,6 +305,30 @@ where
     Ok(peer)
 }
 
+/// The most bytes the frame a host sends after refusing a person it admits nowhere may hold: what
+/// ended each workspace they were in ([`tilo_server_protocol::ended::Endings`]).
+const MAX_ENDINGS_BYTES: usize = 4 * 1024 * 1024;
+
+/// Why a host refused a member's proof ([`Link::prove_member_hearing`]), and what it said ended
+/// for the member's person, unchecked.
+#[derive(Debug)]
+pub struct MemberRefused {
+    /// Why the proof failed.
+    pub error: LinkError,
+    /// What the host said ended each workspace the person was in, as it said it: nothing here is
+    /// believed until its signature is checked against the workspace the device holds.
+    pub ended: Vec<tilo_server_protocol::ended::Ended>,
+}
+
+impl From<LinkError> for MemberRefused {
+    fn from(error: LinkError) -> Self {
+        Self {
+            error,
+            ended: Vec::new(),
+        }
+    }
+}
+
 /// A WebTransport session at `purpose`'s path on `web`.
 async fn web_session(
     web: &WebLink,
@@ -531,7 +555,26 @@ impl Link {
         signer: &dyn crate::signer::DeviceSigner,
         server: &tilo_user_identity::DeviceCert,
     ) -> Result<(), LinkError> {
-        use tilo_server_protocol::auth::{self, Hello, HelloAck, HelloRefused};
+        self.prove_member_hearing(cert, signer, server)
+            .await
+            .map_err(|refused| refused.error)
+    }
+
+    /// [`Self::prove_member`], hearing what the host says ended for this device's person when it
+    /// refuses them as admitted nowhere ([`tilo_server_protocol::ended::Endings`]): each
+    /// workspace's deletion or removal, signed by whoever ended it, which the device checks before
+    /// it believes any of it. A host that says nothing more ended nothing it can show.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::prove_member`], with what the host said ended.
+    pub async fn prove_member_hearing(
+        &self,
+        cert: &tilo_user_identity::DeviceCert,
+        signer: &dyn crate::signer::DeviceSigner,
+        server: &tilo_user_identity::DeviceCert,
+    ) -> Result<(), MemberRefused> {
+        use tilo_server_protocol::auth::{self, Hello, HelloAck, HelloRefusal, HelloRefused};
 
         let (mut send, mut recv) = self.open_bi().await?;
         let client_nonce: [u8; 32] = rand::random();
@@ -562,26 +605,55 @@ impl Link {
                     .map_err(|error| LinkError::Malformed(error.to_string()))?;
                 // A refusal is believed where its server's ack would be: it is the pinned host's,
                 // signing this hello.
-                return Err(
-                    match auth::verify_pinned_host_ack(&refused, &revocations, now, &client_nonce) {
-                        Ok(peer) if peer.device_public_key == server.device_public_key => {
-                            LinkError::Refused(refused.refusal.code().to_owned())
-                        }
-                        Ok(_) => LinkError::ServerChanged,
-                        Err(_) => {
-                            LinkError::Malformed("a refusal that proves no pinned host".into())
-                        }
-                    },
-                );
+                let error = match auth::verify_pinned_host_ack(
+                    &refused,
+                    &revocations,
+                    now,
+                    &client_nonce,
+                ) {
+                    Ok(peer) if peer.device_public_key == server.device_public_key => {
+                        LinkError::Refused(refused.refusal.code().to_owned())
+                    }
+                    Ok(_) => return Err(LinkError::ServerChanged.into()),
+                    Err(_) => {
+                        return Err(LinkError::Malformed(
+                            "a refusal that proves no pinned host".into(),
+                        )
+                        .into());
+                    }
+                };
+                // A host that admits the person nowhere says next what ended the workspaces they
+                // were in. One that says nothing, or something that does not read, ended nothing
+                // this device can check.
+                let ended = if refused.refusal == HelloRefusal::NotAdmitted {
+                    n0_future::time::timeout(
+                        DIAL_DEADLINE,
+                        crate::frame::read_frame_or_eof(&mut recv, MAX_ENDINGS_BYTES),
+                    )
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .flatten()
+                    .and_then(|bytes| {
+                        postcard::from_bytes::<tilo_server_protocol::ended::Endings>(&bytes).ok()
+                    })
+                    .map(|endings| endings.ended)
+                    .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                return Err(MemberRefused { error, ended });
             }
-            None => return Err(LinkError::Unavailable("the host answered nothing".into())),
+            None => {
+                return Err(LinkError::Unavailable("the host answered nothing".into()).into());
+            }
         };
         // The same proof a session's handshake takes of its server: the pinned host's device, its
         // certificate and its signature over this hello.
         let peer = auth::verify_pinned_host_ack(&ack, &revocations, now, &client_nonce)
             .map_err(|error| LinkError::Malformed(error.to_string()))?;
         if peer.device_public_key != server.device_public_key {
-            return Err(LinkError::ServerChanged);
+            return Err(LinkError::ServerChanged.into());
         }
         let ack2 = crate::signer::signed_ack2(signer, &ack.server_nonce)
             .await
