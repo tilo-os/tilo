@@ -179,6 +179,7 @@ impl Shared {
                 }
             }
         }
+        tilo_startup_metrics::launch_present_phase("desktop asks");
         // One anchored surface at a time, whichever side opened it.
         self.lone_surface();
         // What the person chose where only a host performs it: search and a banner hand their host
@@ -187,6 +188,7 @@ impl Shared {
             self.host_action(&choice);
         }
         self.follow_sheets(look);
+        tilo_startup_metrics::launch_present_phase("sheets");
         self.follow_search_choices(look);
     }
 

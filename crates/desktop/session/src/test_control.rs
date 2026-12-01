@@ -904,7 +904,16 @@ fn serve_connection(stream: UnixStream, ctx: &Context, shared: &Shared, first: O
             Err(error) => refusal("parse_error", &error.to_string()),
             // A frame of the action model's own wire: the one call, as every other caller makes it.
             Ok(request) if request.get("op").is_none() && request.get("version").is_some() => {
-                if talk(&writer, &frame_answer(&line, &shared.actions, ctx)).is_err() {
+                let began = tilo_clock::now();
+                let answer = frame_answer(&line, &shared.actions, ctx);
+                let took = tilo_clock::now().saturating_duration_since(began);
+                if took >= SLOW_FRAME {
+                    tracing::info!(
+                        took_ms = took.as_millis(),
+                        "a frame the socket asked was slow"
+                    );
+                }
+                if talk(&writer, &answer).is_err() {
                     break;
                 }
                 continue;
@@ -1568,6 +1577,9 @@ struct Actions {
 
 /// How long a host may take to answer a request at all.
 const HOST_WAIT: Duration = Duration::from_secs(30);
+
+/// How long a frame's answer may take before the session's log says so.
+const SLOW_FRAME: Duration = Duration::from_millis(30);
 
 /// The workspace in front, as the loop last served the session, and the wait for a request that
 /// arrives before the session holds one.
