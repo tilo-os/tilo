@@ -602,6 +602,14 @@ action settle_send(w: Workspace, state: Text) -> Text uses time {
     }
 }
 
+/// Sends the request again: a send whose job ended without the window hearing it is let go
+/// first.
+action send_again(w: Workspace) {
+    w.sending = false
+    w.job = ""
+    start_send(w)
+}
+
 /// Stops waiting for the service to answer.
 action cancel_send(w: Workspace) (icon: .x, label: "Cancel request") {
     if w.sending and w.job != "" { engine.cancel(w.job) }
@@ -1268,15 +1276,7 @@ view tester(w: Workspace) {
             }
         }
         actions: {
-            if w.sending {
-                ui.Button("Cancel request", icon: .x) {
-                    on press: cancel_send(w)
-                }
-            } else {
-                ui.Button("Send", icon: .send, role: .primary) {
-                    on press: start_send(w)
-                }
-            }
+            send_or_cancel(w)
             save_menu(w, sheet, target_sent)
             request_menu(w, sheet, typed_name, target_sent)
         }
@@ -1698,6 +1698,63 @@ action set_body_mode(w: Workspace, mode: BodyMode) {
     w.builder.body_mode = mode
 }
 
+/// Send, or Cancel while the request is on its way: sent, and its job, as its device records it,
+/// not ended.
+view send_or_cancel(w: Workspace) {
+    if w.sending and not ended(w) {
+        ui.Button("Cancel request", icon: .x) {
+            on press: cancel_send(w)
+        }
+    } else if w.sending {
+        ui.Button("Send", icon: .send, role: .primary) {
+            on press: send_again(w)
+        }
+    } else {
+        ui.Button("Send", icon: .send, role: .primary) {
+            on press: start_send(w)
+        }
+    }
+}
+
+/// Whether the send's job ended without the window hearing it, as its device records the job.
+fn ended(w: Workspace) -> Bool {
+    if let j = engine.job(w.job) {
+        j.state == .failed or j.state == .cancelled
+    } else { false }
+}
+
+/// Why the send's job ended without an answer, in the words its device recorded.
+fn why_ended(j: host.Job) -> Text {
+    if j.state == .cancelled {
+        "The request was cancelled."
+    } else if j.error != "" { j.error } else { "The request failed" }
+}
+
+/// The request is on its way: the window waits, and the person can stop waiting.
+view waiting_for_answer(w: Workspace) {
+    row(gap: .related, align: .center) {
+        ui.Spinner(label: "Waiting for the server to respond")
+        spacer
+        ui.Button("Cancel request", icon: .x) {
+            on press: cancel_send(w)
+        }
+    }
+}
+
+/// The request got no answer: why, and a way to send it again.
+view send_failure(w: Workspace, why: Text) {
+    ui.EmptyState(
+        "Couldn't complete the request",
+        message: why,
+        icon: .triangle_alert,
+        action: "Try again",
+        inline: true,
+        error: true,
+    ) {
+        on act: send_again(w)
+    }
+}
+
 /// What the service answered: how it went and how it read, its body or its headers, and the
 /// commands that take it out of the app.
 view response_pane(w: Workspace, response_view: State<Int>) {
@@ -1709,24 +1766,20 @@ view response_pane(w: Workspace, response_view: State<Int>) {
             inline: true,
         )
     } else if w.sending {
-        row(gap: .related, align: .center) {
-            ui.Spinner(label: "Waiting for the server to respond")
-            spacer
-            ui.Button("Cancel request", icon: .x) {
-                on press: cancel_send(w)
+        // The send's job is a record of its device's: it says whether the request is still on
+        // its way, and why it ended where the job ended without the window hearing it, as a job
+        // the device refused to run does.
+        if let j = engine.job(w.job) {
+            if j.state == .failed or j.state == .cancelled {
+                send_failure(w, why_ended(j))
+            } else {
+                waiting_for_answer(w)
             }
+        } else {
+            waiting_for_answer(w)
         }
     } else if w.failure != "" {
-        ui.EmptyState(
-            "Couldn't complete the request",
-            message: w.failure,
-            icon: .triangle_alert,
-            action: "Try again",
-            inline: true,
-            error: true,
-        ) {
-            on act: start_send(w)
-        }
+        send_failure(w, w.failure)
     } else {
         row(gap: .related, align: .center, wrap: true) {
             ui.Badge(

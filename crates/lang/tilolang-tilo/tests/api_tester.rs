@@ -674,6 +674,48 @@ mod cases {
             );
         }
 
+        // USER REQUIREMENT: a send the device refuses to run stops waiting and says why, in the
+        // words the device recorded on the job, though no `done:` handler ever ran for it.
+        phase a_send_its_device_refused_says_why_and_stops_waiting;
+        {
+            let s = Tester::new();
+            let mut window = s.window();
+            Tester::type_url(&window, "https://api.example.com/users");
+            s.done("start_send", vec![Value::resource(&s.root)]);
+            window.poll_patches().unwrap();
+            let waiting = dump(window.tree());
+            assert!(
+                waiting.contains("Waiting for the server to respond"),
+                "the window waits while the job runs: {waiting}"
+            );
+            s.rt.set_job(
+                "job-1",
+                &serde_json::json!({
+                    "id": "job-1",
+                    "app": "so.tilo.api-tester",
+                    "op": "send",
+                    "state": "failed",
+                    "detail": {"why": "the call that started the job no longer runs"},
+                }),
+            );
+            window.poll_patches().unwrap();
+            let words = dump(window.tree());
+            assert!(
+                words.contains("Couldn't complete the request")
+                    && words.contains("the call that started the job no longer runs"),
+                "the refusal shows in its words: {words}"
+            );
+            assert!(
+                !words.contains("Waiting for the server to respond"),
+                "the window stops waiting: {words}"
+            );
+            assert!(
+                buttons(window.tree()).iter().any(|label| label == "Send"),
+                "the request can be sent again: {:?}",
+                buttons(window.tree())
+            );
+        }
+
         phase a_send_answers_its_caller_with_the_response;
         {
             let s = Tester::new();

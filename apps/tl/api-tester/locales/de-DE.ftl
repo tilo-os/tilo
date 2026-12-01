@@ -777,8 +777,6 @@ d-6z4z4ef7 = Tester
     .w-collections = Sammlungen
     .w-no-collections-yet = Noch keine Sammlungen
     .w-history = Verlauf
-    .w-cancel-request = Anfrage abbrechen
-    .w-send = Senden
     .w-save-request = Anfrage speichern
     .w-the-sent-request-into = Die gesendete Anfrage nach { $name }
     .w-new-collection-2 = Neue Sammlung…
@@ -800,9 +798,6 @@ d-6z4z4ef7 = Tester
     .w-no-headers = Keine Kopfzeilen
     .w-no-response-yet = Noch keine Antwort
     .w-send-the-request-to-see-what = Sende die Anfrage, um zu sehen, was zurückkommt.
-    .w-waiting-for-the-server-to-respond = Warte auf die Antwort des Dienstes
-    .w-couldn-t-complete-the-request = Die Anfrage ließ sich nicht abschließen
-    .w-try-again = Erneut versuchen
     .w-dismiss = Ausblenden
     .w-copy-body = Rumpf kopieren
     .w-copy-headers = Kopfzeilen kopieren
@@ -912,3 +907,22 @@ d-vyss2ux2-filter-builder = Builder
 d-obhk4ydu-answer = Antwort
 
 d-54zyn23o-answer = Antwort
+
+d-hwhqnu7i = Erneut senden
+    .doc = Sendet die Anfrage erneut: ein Senden, dessen Auftrag endete, ohne dass das Fenster es hörte, wird zuerst losgelassen.
+
+d-yaject3s = Grund des Endes
+    .w-the-request-was-cancelled = Die Anfrage wurde abgebrochen.
+    .w-the-request-failed = Die Anfrage ist fehlgeschlagen
+
+d-uei4l3lf = Senden oder abbrechen
+    .w-cancel-request = Anfrage abbrechen
+    .w-send = Senden
+
+d-4xwn24lq = Warten auf die Antwort
+    .w-waiting-for-the-server-to-respond = Warte auf die Antwort des Dienstes
+    .w-cancel-request = Anfrage abbrechen
+
+d-igvbkzyr = Sendefehler
+    .w-couldn-t-complete-the-request = Die Anfrage ließ sich nicht abschließen
+    .w-try-again = Erneut versuchen
