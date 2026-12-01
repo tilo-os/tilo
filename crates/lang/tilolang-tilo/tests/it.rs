@@ -57,7 +57,6 @@ mod scratchpad;
 mod settings_sound;
 mod settings_storage;
 mod sheets;
-mod shell_compiles;
 mod shell_display_sheet;
 mod shell_displays_shot;
 mod shell_magnify_shot;

@@ -173,6 +173,12 @@ path = "tests/it_more.rs"
 name = "rust_types"
 path = "tests/rust_types.rs"
 
+# Standalone 44-LOC binary for the `shell-compiles` pre-push check so it never compiles the 28k-LOC
+# `it` binary just to verify `apps/tl/shell` compiles against `apps/tl/session/surface.json`.
+[[test]]
+name = "shell_compiles"
+path = "tests/shell_compiles.rs"
+
 
 [lints]
 workspace = true

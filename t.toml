@@ -1017,8 +1017,8 @@ heavy = true
 name = "shell-compiles"
 requires = ["arch=x86_64"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
-cargo = "test --no-run --locked -p tilolang-tilo --test it"
-run = "cargo test --locked -p tilolang-tilo --test it -- shell_compiles::"
+cargo = "test --no-run --locked -p tilolang-tilo --test shell_compiles"
+run = "cargo test --locked -p tilolang-tilo --test shell_compiles"
 env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 
 # Each tilolang app's own check, one t job each: its code is type-checked against the platform's
@@ -1173,6 +1173,7 @@ requires = ["arch=x86_64"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 cargo = "build --locked -p tilolang-cli --no-default-features --bin tilolang"
 run = "cargo build --locked -p tilolang-cli --no-default-features --bin tilolang"
+on = ["main", "warm"]
 outputs = ["/target/debug/tilolang"]
 env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 default = false

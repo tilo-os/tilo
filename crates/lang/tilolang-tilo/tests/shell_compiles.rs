@@ -2,6 +2,12 @@
 //! `apps/tl/session/surface.json` declares them, the same compile a session starting it runs.
 //! A shell calling an action the session no longer declares fails here, by its diagnostic,
 //! instead of as every session test and walk dying at startup.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a failed unwrap or expect in a test is its assertion"
+)]
 
 #[test]
 fn the_shell_compiles_over_the_session_s_declared_actions() {
