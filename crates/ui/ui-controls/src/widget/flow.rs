@@ -50,6 +50,8 @@ pub struct Flow {
     pub updated: bool,
     cache_present: bool,
     descendant_caches_released: bool,
+    /// The cache holds floating material or a part over the windows: it is drawn again on every
+    /// recorded frame, so the material takes what lies under it and the part leaves the frame.
     cache_carries_material: bool,
     cache_parts: Option<tilo_ui_base::scene_parts::SectionParts>,
     cache_shows_secret: bool,

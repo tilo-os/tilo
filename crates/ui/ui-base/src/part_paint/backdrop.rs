@@ -1019,8 +1019,11 @@ pub fn layer_scene(scene: &Scene, layer: u32) {
 /// `child` is a scene a widget draws now and composes into another scene
 /// afterwards with [`append_nested`] (a subtree cache). Floating surfaces
 /// drawn into it wait there and take what lies below them once it is
-/// appended. `child` must not move until then. A no-op outside a recording.
+/// appended, as parts over the windows drawn into it wait to leave the frame
+/// where it lands ([`crate::lift::nest_scene`]). `child` must not move until
+/// then. A no-op outside a recording.
 pub fn nest_scene(child: &Scene) {
+    crate::lift::nest_scene(child);
     let address = std::ptr::from_ref(child) as usize;
     RECORDING.with(|slot| {
         if let Some(recording) = slot.borrow_mut().as_mut()
@@ -1031,8 +1034,10 @@ pub fn nest_scene(child: &Scene) {
     });
 }
 
-/// Forget the floating surfaces drawn into `child` since [`nest_scene`]: it is about to be drawn again.
+/// Forget the floating surfaces and the parts over the windows drawn into `child` since
+/// [`nest_scene`]: it is about to be drawn again.
 pub fn forget_nested(child: &Scene) {
+    crate::lift::forget_nested(child);
     let address = std::ptr::from_ref(child) as usize;
     RECORDING.with(|slot| {
         if let Some(recording) = slot.borrow_mut().as_mut() {
@@ -1043,9 +1048,11 @@ pub fn forget_nested(child: &Scene) {
 
 /// `scene.append(child, Some(transform))`, carrying the floating surfaces
 /// drawn into `child` since [`nest_scene`] onto `scene`: what `scene` has
-/// so far lies below them. Returns how many surfaces `child` carried. A
-/// cache that carried any must be redrawn on every recorded frame: reused,
-/// its surfaces would show the opaque material.
+/// so far lies below them. The parts over the windows drawn into it stand
+/// where it landed ([`crate::lift::append_nested`]). Returns how many
+/// surfaces and parts `child` carried. A cache that carried any must be
+/// redrawn on every recorded frame: reused, its surfaces would show the
+/// opaque material, and its parts would leave the frame no more.
 pub fn append_nested(scene: &mut Scene, child: &Scene, transform: Affine) -> usize {
     let carried = RECORDING.with(|slot| {
         let mut slot = slot.borrow_mut();
@@ -1085,7 +1092,7 @@ pub fn append_nested(scene: &mut Scene, child: &Scene, transform: Affine) -> usi
         count
     });
     scene.append(child, Some(transform));
-    carried
+    carried + crate::lift::append_nested(scene, child, transform)
 }
 
 fn record(

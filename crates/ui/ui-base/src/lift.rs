@@ -3,6 +3,10 @@
 //! of everything it covers on every frame when its pose is drawn into the frame. Everywhere else
 //! ([`lifted`] outside a recording) the part is drawn into the frame in its pose, as it always was: the
 //! widget draws it one way.
+//!
+//! A part over the windows ([`over_windows`]) leaves the frame wherever it is drawn, a scene the
+//! frame composes later included: a subtree's cache, or the widgets of a frame that draws only its
+//! damage ([`nest_scene`], [`append_nested`]). It reaches the frame where that scene lands.
 
 use std::cell::RefCell;
 
@@ -72,7 +76,7 @@ pub struct Lifted {
     pub pose: Pose,
     /// What it draws, at rest.
     pub scene: Box<Scene>,
-    /// Its damage parts, when the frame's were recorded ([`tilo_ui_base::scene_parts`]).
+    /// Its damage parts, when the frame's were recorded ([`crate::scene_parts`]).
     pub parts: Option<SectionParts>,
     /// It stands over the windows ([`over_windows`]): a host whose frame is drawn under them
     /// composites this part above them instead.
@@ -82,6 +86,11 @@ pub struct Lifted {
 struct Active {
     root: usize,
     lifted: Vec<Lifted>,
+    /// The scenes drawn now and composed into the frame later ([`nest_scene`]).
+    nested: Vec<usize>,
+    /// The parts over the windows drawn into a nested scene, in its coordinates, waiting for it
+    /// to be composed.
+    pending: Vec<(usize, Lifted)>,
 }
 
 thread_local! {
@@ -102,6 +111,8 @@ impl Recording {
         let active = Active {
             root: std::ptr::from_ref(root) as usize,
             lifted: Vec::new(),
+            nested: Vec::new(),
+            pending: Vec::new(),
         };
         Self {
             previous: RECORDING.with(|slot| slot.replace(Some(active))),
@@ -146,8 +157,8 @@ pub fn lifted(
     }) && scene.encoding().draw_tags.is_empty();
     if lifts {
         let mut layer = Box::new(Scene::new());
-        if tilo_ui_base::scene_parts::is_tracked(scene) {
-            tilo_ui_base::scene_parts::track(&layer);
+        if crate::scene_parts::is_tracked(scene) {
+            crate::scene_parts::track(&layer);
         }
         draw(&mut layer, transform);
         let lifted = Lifted {
@@ -185,10 +196,11 @@ pub fn lifted(
 }
 
 /// Draw a part that stands over the windows wherever the frame stands (other people's pointers
-/// over the window each is on): `draw` paints it with the transform it is handed, inside `bounds`
-/// (in the coordinates `transform` maps from). A host whose frame is drawn under the windows (a
-/// shell's) composites the part above them; everywhere else it is drawn into the frame where it
-/// stands, over what was drawn before it.
+/// over the window each is on, the readout a key raises): `draw` paints it with the transform it
+/// is handed, inside `bounds` (in the coordinates `transform` maps from). A host whose frame is
+/// drawn under the windows (a shell's) composites the part above them, whatever scene of the
+/// frame it was drawn into; everywhere else it is drawn into the frame where it stands, over what
+/// was drawn before it.
 pub fn over_windows(
     scene: &mut Scene,
     transform: Affine,
@@ -196,18 +208,24 @@ pub fn over_windows(
     draw: impl FnOnce(&mut Scene, Affine),
 ) {
     let address = std::ptr::from_ref(scene) as usize;
-    let lifts = RECORDING.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .is_some_and(|active| active.root == address)
+    let taken = RECORDING.with(|slot| {
+        slot.borrow().as_ref().and_then(|active| {
+            if active.root == address {
+                Some(None)
+            } else if active.nested.contains(&address) {
+                Some(Some(address))
+            } else {
+                None
+            }
+        })
     });
-    if !lifts {
+    let Some(nested) = taken else {
         draw(scene, transform);
         return;
-    }
+    };
     let mut layer = Box::new(Scene::new());
-    if tilo_ui_base::scene_parts::is_tracked(scene) {
-        tilo_ui_base::scene_parts::track(&layer);
+    if crate::scene_parts::is_tracked(scene) {
+        crate::scene_parts::track(&layer);
     }
     draw(&mut layer, transform);
     let lifted = Lifted {
@@ -220,9 +238,89 @@ pub fn over_windows(
     };
     RECORDING.with(|slot| {
         if let Some(active) = slot.borrow_mut().as_mut() {
-            active.lifted.push(lifted);
+            match nested {
+                None => active.lifted.push(lifted),
+                Some(nested) => active.pending.push((nested, lifted)),
+            }
         }
     });
+}
+
+/// `child` is a scene drawn now and composed into the frame afterwards with [`append_nested`] (a
+/// subtree's cache, a culled frame's widgets): a part over the windows drawn into it waits there,
+/// and leaves the frame where `child` lands. `child` must not move until then. A no-op outside a
+/// recording.
+pub fn nest_scene(child: &Scene) {
+    let address = std::ptr::from_ref(child) as usize;
+    RECORDING.with(|slot| {
+        if let Some(active) = slot.borrow_mut().as_mut()
+            && !active.nested.contains(&address)
+        {
+            active.nested.push(address);
+        }
+    });
+}
+
+/// Forget the parts over the windows drawn into `child` since [`nest_scene`]: it is about to be
+/// drawn again.
+pub fn forget_nested(child: &Scene) {
+    let address = std::ptr::from_ref(child) as usize;
+    RECORDING.with(|slot| {
+        if let Some(active) = slot.borrow_mut().as_mut() {
+            active.pending.retain(|(known, _)| *known != address);
+        }
+    });
+}
+
+/// `child` was appended to `scene` with `transform`: the parts over the windows drawn into it
+/// since [`nest_scene`] stand where it landed, lifted out of the frame when `scene` is the frame
+/// or waiting in `scene` when that is nested in turn, and drawn over `scene` otherwise. Returns
+/// how many parts `child` carried. A cache that carried any must be drawn again on every recorded
+/// frame: reused, it lifts none of them.
+pub fn append_nested(scene: &mut Scene, child: &Scene, transform: Affine) -> usize {
+    let child_address = std::ptr::from_ref(child) as usize;
+    let parent = std::ptr::from_ref(&*scene) as usize;
+    let (carried, root, parent_nested) = RECORDING.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some(active) = slot.as_mut() else {
+            return (Vec::new(), false, false);
+        };
+        active.nested.retain(|&known| known != child_address);
+        let (carried, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut active.pending)
+            .into_iter()
+            .partition(|(address, _)| *address == child_address);
+        active.pending = kept;
+        (
+            carried,
+            active.root == parent,
+            active.nested.contains(&parent),
+        )
+    });
+    let count = carried.len();
+    for (_, mut part) in carried {
+        let mut moved = Box::new(Scene::new());
+        if crate::scene_parts::is_tracked(&part.scene) {
+            crate::scene_parts::track(&moved);
+        }
+        moved.append(&part.scene, Some(transform));
+        part.scene = moved;
+        part.bounds = transform.transform_rect_bbox(part.bounds);
+        part.pose = part.pose.mapped(transform);
+        if root || parent_nested {
+            RECORDING.with(|slot| {
+                if let Some(active) = slot.borrow_mut().as_mut() {
+                    if root {
+                        active.lifted.push(part);
+                    } else {
+                        active.pending.push((parent, part));
+                    }
+                }
+            });
+        } else {
+            scene.append(&part.scene, None);
+        }
+    }
+    count
 }
 
 #[cfg(test)]
@@ -361,5 +459,72 @@ mod tests {
             square,
         );
         assert!(!plain.encoding().draw_tags.is_empty(), "drawn in the frame");
+    }
+
+    /// A part over the windows drawn into a scene the frame composes later (a subtree's cache, a
+    /// culled frame's widgets) leaves the frame where that scene lands, through every scene it is
+    /// nested in; one drawn again before it lands is lifted once.
+    #[test]
+    fn a_part_over_the_windows_in_a_nested_scene_leaves_the_frame_where_it_lands() {
+        let mut frame = Scene::new();
+        let recording = Recording::begin(&frame);
+        let mut outer = Scene::new();
+        let mut inner = Scene::new();
+        nest_scene(&outer);
+        nest_scene(&inner);
+        over_windows(
+            &mut inner,
+            Affine::translate((1.0, 1.0)),
+            (PartKey::new(KEY, 2), Rect::new(0.0, 0.0, 10.0, 10.0)),
+            square,
+        );
+        assert!(
+            inner.encoding().draw_tags.is_empty(),
+            "the cache keeps none of it"
+        );
+        // Drawn again before it lands, as a culled frame draws its widgets again in full.
+        forget_nested(&inner);
+        over_windows(
+            &mut inner,
+            Affine::translate((1.0, 1.0)),
+            (PartKey::new(KEY, 2), Rect::new(0.0, 0.0, 10.0, 10.0)),
+            square,
+        );
+        assert_eq!(
+            append_nested(&mut outer, &inner, Affine::translate((4.0, 2.0))),
+            1,
+            "the cache carried the part: it is drawn again on every recorded frame"
+        );
+        assert_eq!(
+            append_nested(&mut frame, &outer, Affine::translate((6.0, 3.0))),
+            1
+        );
+        let lifted = recording.finish();
+        let [part] = lifted.as_slice() else {
+            panic!("the part is lifted once: {}", lifted.len());
+        };
+        assert!(part.over_windows);
+        assert_eq!(
+            part.bounds,
+            Rect::new(11.0, 6.0, 21.0, 16.0),
+            "where the scenes it was drawn into landed"
+        );
+        assert!(
+            frame.encoding().draw_tags.is_empty(),
+            "the frame keeps none of it"
+        );
+
+        // Outside a recording the part is drawn where it stands, and its scene carries none.
+        let mut plain = Scene::new();
+        let mut cache = Scene::new();
+        nest_scene(&cache);
+        over_windows(
+            &mut cache,
+            Affine::IDENTITY,
+            (PartKey::new(KEY, 3), Rect::new(0.0, 0.0, 10.0, 10.0)),
+            square,
+        );
+        assert!(!cache.encoding().draw_tags.is_empty(), "drawn in place");
+        assert_eq!(append_nested(&mut plain, &cache, Affine::IDENTITY), 0);
     }
 }

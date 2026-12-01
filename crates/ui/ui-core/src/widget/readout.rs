@@ -495,7 +495,20 @@ impl Widget for Readout {
         self.follow(now);
         self.refresh();
         if self.presence.is_visible(now) && !self.props.name.is_empty() {
-            self.paint(scene, transform, text, theme, now, &env);
+            // A readout answers a key whatever the person looks at, a window filling the screen
+            // included: it stands over the windows, as a shell drawn under them composites it.
+            // Its part reaches as far below its rest as it slides in from.
+            let rise = f64::from(tilo_ui_base::tokens::Spacing::BASE.s2);
+            let reach = Rect::new(
+                self.bounds.x0,
+                self.bounds.y0,
+                self.bounds.x1,
+                self.bounds.y1 + rise,
+            );
+            let key = tilo_ui_base::scene_parts::PartKey::new("ui.readout", ());
+            crate::lift::over_windows(scene, transform, (key, reach), |scene, transform| {
+                self.paint(scene, transform, text, theme, now, &env);
+            });
         }
         self.drawn = Some(self.drawn_key());
     }

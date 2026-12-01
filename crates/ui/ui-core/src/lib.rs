@@ -136,7 +136,8 @@ pub mod hosted_window;
 /// What a frame shows an inspector, a screen reader and an automated check: the widget and
 /// semantic tree, the named targets a caller addresses, and the accessibility issues it reports.
 pub mod inspection;
-pub mod lift;
+/// Parts of a frame the host composites itself ([`tilo_ui_base::lift`]).
+pub use tilo_ui_base::lift;
 pub mod live_activity;
 pub mod live_pictures;
 #[cfg(feature = "model")]

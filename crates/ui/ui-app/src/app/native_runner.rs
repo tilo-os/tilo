@@ -3027,7 +3027,9 @@ impl AppHandler {
         // alone. Otherwise its widgets are drawn again in full. Then its
         // scenes are composed into the frame's.
         let mut partial = false;
-        if let Some(mut culling) = culling {
+        // Composed where they were drawn: a nested scene is known by its place, so moved it
+        // would carry none of the material or parts drawn into it.
+        if let Some(culling) = culling.as_mut() {
             let left_out = cull_frame
                 .as_ref()
                 .is_some_and(tilo_ui_base::draw_cull::Frame::skipped_any);
@@ -3056,11 +3058,13 @@ impl AppHandler {
                 );
             }
             culling.repainted(&damage_regions, !scroll_copies.is_empty());
-            app.layout.cull = culling;
         } else if !full_redraw_required {
             app.layout
                 .cull
                 .repainted(&damage_regions, !scroll_copies.is_empty());
+        }
+        if let Some(culling) = culling {
+            app.layout.cull = culling;
         }
         if !app.capture_frame_ready() {
             scene.reset();

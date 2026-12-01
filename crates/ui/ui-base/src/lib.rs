@@ -147,6 +147,7 @@ pub mod jpeg;
 pub mod keycaps;
 pub mod keys;
 pub mod latin_chord;
+pub mod lift;
 pub mod local_state;
 #[cfg(feature = "native")]
 pub mod native;

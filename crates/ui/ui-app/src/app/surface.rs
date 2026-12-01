@@ -1824,7 +1824,10 @@ impl App {
         #[cfg(test)]
         drop(damage_probe);
         let copied = damage.copies.len() != copies_before;
-        if let Some(mut culling) = culling {
+        // The culled scenes are composed where they were drawn: a scene nested in the frame
+        // ([`tilo_ui_base::part_paint::backdrop::nest_scene`]) is known by its place, so moved
+        // it would carry none of the material or parts drawn into it.
+        if let Some(culling) = culling.as_mut() {
             let left_out = cull_frame
                 .as_ref()
                 .is_some_and(tilo_ui_base::draw_cull::Frame::skipped_any);
@@ -1845,11 +1848,13 @@ impl App {
                 scene.append(peers.layer.scene(), None);
             }
             culling.repainted(damage.pending.as_deref().unwrap_or_default(), copied);
-            self.layout.cull = culling;
         } else if damage.culls {
             self.layout
                 .cull
                 .repainted(damage.pending.as_deref().unwrap_or_default(), copied);
+        }
+        if let Some(culling) = culling {
+            self.layout.cull = culling;
         }
         if let Some(mut peers) = peer_layer {
             peers.layer.presented();
