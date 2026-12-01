@@ -39,11 +39,9 @@ pub use opening::ResourceOpening;
 mod history_access;
 mod mutation_merge;
 mod replication;
-pub mod sync;
 
 pub use actions::{ResourceActions, ToolkitActions};
 pub use history_access::HistoryUnavailable;
-pub use sync::{DocumentSync, Outbound};
 
 /// How long a flush waits for the workspace to take what the store wrote.
 const FLUSH_WAIT: crate::time::Duration = crate::time::Duration::from_secs(10);

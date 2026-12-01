@@ -1284,7 +1284,7 @@ fn a_windows_change_goes_to_the_workspace_once() {
     let mut owners = ResourceOwners::reading(port);
     let store = owners.open(APP, &workspace).unwrap();
     store.try_open_resource(&note).unwrap();
-    let mut route = DocumentSync::new();
+    let mut frontier = crate::state::DocumentFrontier::default();
     let mut published = Vec::new();
     for body in ["typed", "typed more"] {
         store.with(&note.id, |doc| {
@@ -1294,9 +1294,15 @@ fn a_windows_change_goes_to_the_workspace_once() {
         for _ in 0..3 {
             store.tick();
             store.try_flush().unwrap();
-            if let Some(outbound) = route.take_own(&store, &note.id).unwrap() {
-                route.advance(outbound.heads.clone());
-                published.push(outbound.mutation);
+            if published.is_empty() {
+                let (bytes, heads) = store.replication_snapshot(&note.id).unwrap();
+                frontier.advance(heads);
+                published.push(collab_types::DocumentMutation::Snapshot(bytes));
+            } else if let Ok((delta, heads)) = store.own_delta(&note.id, &mut frontier)
+                && !delta.is_empty()
+            {
+                frontier.advance(heads);
+                published.push(collab_types::DocumentMutation::Incremental(delta));
             }
         }
     }
