@@ -4218,6 +4218,217 @@ fn a_founding_links_ask_that_arrives_in_two_parts_reaches_the_device() {
     );
 }
 
+/// The account and process a program's connection comes from in
+/// [`a_programs_ask_what_the_device_is_reaches_the_device_not_an_agents_key`], apart from
+/// [`FOUNDING_PEER`]: this test's own, so another test's sign-in is never taken for its own.
+static PROGRAM_UID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The process, when the test names one: `0` for the kernel's, as this test's session is.
+static PROGRAM_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn programs_peer(stream: &std::os::unix::net::UnixStream) -> io::Result<crate::seats::Peer> {
+    let process = PROGRAM_PID.load(std::sync::atomic::Ordering::SeqCst);
+    let pid = if process == 0 {
+        crate::seats::peer_of(stream)?.pid
+    } else {
+        Some(process)
+    };
+    Ok(crate::seats::Peer {
+        uid: PROGRAM_UID.load(std::sync::atomic::Ordering::SeqCst),
+        pid,
+    })
+}
+
+/// One request on the native endpoint at `socket`, from the account `uid` and the process this
+/// test named last, as the daemon answers it.
+#[track_caller]
+fn program_ask(
+    uid: u32,
+    socket: &std::path::Path,
+    request: &serde_json::Value,
+) -> serde_json::Value {
+    use io::{BufRead as _, Write as _};
+    use std::sync::atomic::Ordering;
+    PROGRAM_UID.store(uid, Ordering::SeqCst);
+    let stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    writeln!(&stream, "{request}").unwrap();
+    let mut line = String::new();
+    io::BufReader::new(stream)
+        .read_line(&mut line)
+        .expect("the daemon answers");
+    serde_json::from_str(&line).unwrap()
+}
+
+/// A service of the device's asks what this device is before it acts: the files mount learns
+/// which key its certificate must name, so it can mount the workspace as the device. The
+/// person's MCP endpoint admits every client it serves as an agent under a key only their root
+/// certifies — a computer that joined with a ticket keeps none — so the device's own program
+/// asking the device about itself there is refused for a key it never needed. The device
+/// answers what it is itself, whichever seat asks.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one sign-in, one mount's ask and one refusal, read top to bottom"
+)]
+fn a_programs_ask_what_the_device_is_reaches_the_device_not_an_agents_key() {
+    use serde_json::json;
+    use std::sync::atomic::Ordering;
+
+    const DAEMON: u32 = 991;
+    const ADA: u32 = 1001;
+    const PROGRAM: u32 = 30_001;
+
+    let mut home = tilo_test_env::TestHome::new().unwrap();
+    home.env()
+        .set(tilo_identity::provisioning::FILE_SECRETS_ENV, "1");
+    let root = home.root().to_owned();
+    let keys = tilo_api::calls::device_keys();
+    let (key, _) = tilo_device_identity::persist::load_or_create_device_key(&keys).unwrap();
+    let device = key.verifying_key().to_bytes();
+    let key_taken = tilo_device_identity::persist::take_device_key(&keys).unwrap();
+    let place = tilo_device_identity::login::Place::at(root.join("login"), keys);
+    let admission: &'static tilo_api::daemon::admission::Admission = Box::leak(Box::new(
+        tilo_api::daemon::admission::Admission::new(DAEMON, true),
+    ));
+    let answers = crate::device::unclaimed::DeviceOnly::at(key, place, root.clone(), DAEMON);
+    answers.founding_record().person_serves();
+    // The setup is the session's own: its connections come from this process, as the link's.
+    PROGRAM_PID.store(0, Ordering::SeqCst);
+    let native = std::sync::Arc::new(super::Native::new(
+        answers.clone(),
+        programs_peer,
+        admission,
+    ));
+    let sockets = root.join("sockets");
+    std::fs::create_dir_all(&sockets).unwrap();
+    let listener =
+        tilo_files::native::private::bind_socket(&sockets.join(tilo_machine::DAEMON_NATIVE))
+            .unwrap();
+    {
+        let native = std::sync::Arc::clone(&native);
+        std::thread::spawn(move || native.accept(&listener));
+    }
+    let socket = sockets.join(tilo_machine::DAEMON_NATIVE);
+    // Root says Ada's account signed in with no identity: her session is answered the founding
+    // link's secret, redeems it, and makes her.
+    let signed = program_ask(
+        0,
+        &socket,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "tilo_do", "arguments": {"path": "seats#signed-in",
+                "args": {"uid": ADA}}}}),
+    );
+    let said = signed["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    let token = said
+        .split("\"token\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the sign-in answers the founding link's secret")
+        .to_owned();
+    let linked = program_ask(
+        ADA,
+        &socket,
+        &json!({"native": "shells#link", "token": token}),
+    );
+    assert_eq!(linked["founding"], true, "{linked}");
+    let made = program_ask(
+        ADA,
+        &socket,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "tilo_do",
+                "arguments": {"path": "devices#found", "args": {}, "wait_ms": 25_000}}}),
+    );
+    assert_ne!(made["result"]["isError"], true, "the person is made: {made}");
+
+    // The person's part serves as a computer that keeps no root of theirs serves: every MCP
+    // client of it is admitted as an agent whose key no root here certifies.
+    let frames = crate::device::local::Frames::of_the_device(
+        answers,
+        tilo_actions::remote::Caller::local_system(),
+    );
+    native.serve_the_person(super::Endpoint {
+        session_factory: std::sync::Arc::new(|_| -> io::Result<tilo_mcp::McpServer<PageHost>> {
+            Err(io::Error::other(
+                "this computer keeps no root of this person's, so it cannot certify a key for \
+                 their agent",
+            ))
+        }),
+        status: std::sync::Arc::new(|| super::Status {
+            version: 1,
+            pid: std::process::id(),
+            workspace: "home".into(),
+        }),
+        search: std::sync::Arc::new(std::sync::OnceLock::new()),
+        media: None,
+        other_devices: None,
+        agents: None,
+        frames,
+        to_agents: None,
+        launch: None,
+        connections: None,
+        acting: None,
+    });
+
+    // The device's own account, as its files daemon runs: its own program, not the session the
+    // link was made for, asking which device it is.
+    PROGRAM_PID.store(PROGRAM, Ordering::SeqCst);
+    let answer = program_ask(
+        DAEMON,
+        &socket,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "tilo_do",
+                "arguments": {"path": "devices#info", "args": {}, "wait_ms": 25_000},
+                "_meta": {"so.tilo.mcp": {"structured": true}}}}),
+    );
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert_ne!(
+        answer["result"]["isError"], true,
+        "the device answers what it is, with no agent's key: {answer}"
+    );
+    assert_eq!(
+        answer["result"]["structuredContent"]["status"], "ok",
+        "the device's own action answered: {answer}"
+    );
+    assert_eq!(
+        answer["result"]["structuredContent"]["result"]["device"],
+        hex::encode(device),
+        "the device says which it is, as the mount reads it: {answer}"
+    );
+    assert!(
+        text.contains(&hex::encode(device)),
+        "the device says which it is, as the mount reads it: {answer}"
+    );
+
+    // What the device is is all the device answers: the same program's call into the workspace
+    // is the person's, and a computer that keeps no root of theirs says so in words rather
+    // than opening a path to what the mount reaches by its grants alone.
+    let refused = program_ask(
+        DAEMON,
+        &socket,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "tilo_do",
+                "arguments": {"path": "notes#create", "args": {"title": "a note"}}}}),
+    );
+    assert_eq!(
+        refused["result"]["isError"], true,
+        "a program of the account reads no workspace where the device keeps no root: {refused}"
+    );
+    let why = refused["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        why.contains("keeps no root of this person's"),
+        "the refusal says why in words: {refused}"
+    );
+    drop(key_taken);
+}
+
 /// A link is asked while the person's services start, as a sign-in as the computer boots asks
 /// one: the daemon holds that one request, without refusing it or holding anything else, and
 /// answers it once they run, in the person's seat.

@@ -2233,7 +2233,10 @@ impl Native {
             }
         };
         let line = first.strip_suffix(b"\n").unwrap_or(&first);
-        if asks_the_device_key(line) || (seated.seat.founding && asks_the_founding(line)) {
+        if asks_what_the_device_is(line)
+            || asks_the_device_key(line)
+            || (seated.seat.founding && asks_the_founding(line))
+        {
             self.device_answered(stream, &seated, (first, rest, descriptors));
             return;
         }
@@ -2277,6 +2280,7 @@ impl Native {
         // daemon took: never after the person's services start or a workspace is admitted, which
         // a signature does not depend on.
         if follows_a_call(line)
+            || asks_what_the_device_is(line)
             || asks_the_device_key(line)
             || (seated.seat.founding && asks_the_founding(line))
             || (personal && asks_the_devices_own_actions(line))
@@ -3423,6 +3427,32 @@ fn asks_the_founding(line: &[u8]) -> bool {
                     _ => false,
                 }
             })
+}
+
+/// Whether `line`, a native connection's first line, asks what this device is
+/// ([`crate::device::ticket::INFO`]): the device's own answer about itself.
+///
+/// A service of the device's asks it before it acts: the files mount learns which key its
+/// certificate must name before it mounts anything. That is the device's own business, not a
+/// person's agent acting for them, so the answer comes from the device whichever seat asks and
+/// whatever root the device keeps — including none, as a computer that joined with a ticket has.
+fn asks_what_the_device_is(line: &[u8]) -> bool {
+    let Ok(request) = serde_json::from_slice::<Value>(line) else {
+        return false;
+    };
+    let params = request.get("params");
+    request.get("method").and_then(Value::as_str) == Some("tools/call")
+        && params
+            .and_then(|params| params.get("name"))
+            .and_then(Value::as_str)
+            == Some("tilo_do")
+        && params
+            .and_then(|params| params.get("arguments"))
+            .and_then(|arguments| arguments.get("path"))
+            .and_then(Value::as_str)
+            .and_then(|path| path.strip_prefix(tilo_device_identity::login::RESOURCE))
+            .and_then(|action| action.strip_prefix('#'))
+            == Some(crate::device::ticket::INFO)
 }
 
 /// Whether `line`, a native connection's first line, asks what the device key does
