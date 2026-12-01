@@ -1432,6 +1432,10 @@ fn listed_beside(
                 listed_ms = done_at.saturating_duration_since(began).as_millis(),
                 continues = !asked.cursor.is_empty(),
                 unavailable_only = asked.unavailable_only,
+                rows = asked.max_results,
+                searched = !asked.needle.is_empty(),
+                app = asked.app_id.as_deref().unwrap_or_default(),
+                provider = asked.provider.as_deref().unwrap_or_default(),
                 "a page of the shell's listing was slow"
             );
         }
