@@ -71,6 +71,30 @@ impl Write<'_> {
         }
     }
 
+    /// About how many bytes [`Self::encode`] adds: the blobs' and keys' at least, so a frame is
+    /// allocated once.
+    fn encoded_len(&self) -> usize {
+        let blobs = |list: &[(AreaKey, Cow<'_, [u8]>)]| {
+            list.iter()
+                .map(|(_, value)| value.len().saturating_add(48))
+                .sum::<usize>()
+                .saturating_add(9)
+        };
+        match self {
+            Self::Inline(list) | Self::Entries(list) => blobs(list),
+            Self::Outboard(_, data) => data.len().saturating_add(41),
+            Self::Chunks(_, chunks) => chunks.len().saturating_mul(44).saturating_add(41),
+            Self::Batch(writes) => writes
+                .iter()
+                .map(Write::encoded_len)
+                .sum::<usize>()
+                .saturating_add(9),
+            Self::RemoveInline(_) | Self::Reference(..) | Self::Origin(..) | Self::Unpersist(_) => {
+                64
+            }
+        }
+    }
+
     /// Encode the write onto `out`, noting in `inline_at` where in `out` each inline blob's
     /// bytes are, in the order the write lists them.
     fn encode(&self, out: &mut Vec<u8>, inline_at: &mut Vec<usize>) {
@@ -382,15 +406,19 @@ impl CommitLog {
     /// Adds `write` to the log, in one `write` of the file. Where in the log each inline blob's
     /// bytes are, in the order the write lists them.
     pub(super) fn append(&mut self, write: &Write<'_>) -> io::Result<Vec<u64>> {
-        let mut writes = Vec::new();
+        // The writes are encoded once, straight after room for the frame's header, which is
+        // filled in once their length and checksum are known: a blob's bytes are copied once.
+        let mut frame = Vec::with_capacity(HEADER.saturating_add(write.encoded_len()));
+        frame.resize(HEADER, 0);
         let mut inline_at = Vec::new();
-        write.encode(&mut writes, &mut inline_at);
+        write.encode(&mut frame, &mut inline_at);
+        let (header, writes) = frame.split_at_mut(HEADER);
         let len = u32::try_from(writes.len())
             .map_err(|_| io::Error::other("a commit too large for the log"))?;
-        let mut frame = Vec::with_capacity(writes.len().saturating_add(HEADER));
-        frame.extend_from_slice(&len.to_le_bytes());
-        frame.extend_from_slice(&checksum(&writes));
-        frame.extend_from_slice(&writes);
+        let sum = checksum(writes);
+        let (at_len, at_sum) = header.split_at_mut(4);
+        at_len.copy_from_slice(&len.to_le_bytes());
+        at_sum.copy_from_slice(&sum);
         if let Err(error) = (&*self.file).write_all(&frame) {
             // Whatever part of the frame got out is cut off again: a frame after it would read as
             // the end of the log.
@@ -402,7 +430,7 @@ impl CommitLog {
         self.frames = self.frames.saturating_add(1);
         Ok(inline_at
             .into_iter()
-            .map(|at| base.saturating_add(at as u64))
+            .map(|at| base.saturating_add(at.saturating_sub(HEADER) as u64))
             .collect())
     }
 

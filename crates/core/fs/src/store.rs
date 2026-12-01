@@ -752,8 +752,7 @@ impl ContentStore {
             actual == hash,
             "fetched blob hash mismatch: expected {hash}, got {actual}"
         );
-        let actual = self.persist_owned(data).await?;
-        debug_assert_eq!(actual, hash);
+        self.persist_owned_batch(vec![(hash, data)]).await?;
         Ok(())
     }
 
@@ -773,7 +772,7 @@ impl ContentStore {
                 "fetched blob hash mismatch: expected {hash}, got {actual}"
             );
             if seen.insert(hash) {
-                unique.push(data);
+                unique.push((hash, data));
             }
         }
         self.persist_owned_batch(unique).await?;
@@ -841,32 +840,32 @@ impl ContentStore {
     }
 
     async fn persist_owned(&self, data: Bytes) -> Result<Hash> {
-        self.persist_owned_batch(vec![data])
-            .await?
-            .into_iter()
-            .next()
-            .ok_or_else(|| anyhow::anyhow!("owned blob batch unexpectedly returned no hash"))
+        let hash = Hash::new(&data);
+        self.persist_owned_batch(vec![(hash, data)]).await?;
+        Ok(hash)
     }
 
-    async fn persist_owned_batch(&self, data: Vec<Bytes>) -> Result<Vec<Hash>> {
+    /// Store `data`, each blob with its hash, which the caller computed from exactly those bytes.
+    async fn persist_owned_batch(&self, data: Vec<(Hash, Bytes)>) -> Result<()> {
         let files = Arc::clone(&self.files);
         let stored = tokio::task::spawn_blocking(move || store_owned(&files, data)).await??;
-        Ok(self.owned_stored(stored))
+        self.owned_stored(stored);
+        Ok(())
     }
 
     /// [`Self::persist_owned_batch`] on the calling thread, one that may wait on the disk.
-    pub(crate) fn persist_owned_now(&self, data: Vec<Bytes>) -> Result<Vec<Hash>> {
+    pub(crate) fn persist_owned_now(&self, data: Vec<(Hash, Bytes)>) -> Result<()> {
         let stored = store_owned(&self.files, data)?;
-        Ok(self.owned_stored(stored))
+        self.owned_stored(stored);
+        Ok(())
     }
 
     /// What a batch of owned blobs stored: its writes noted and its blobs cached.
-    fn owned_stored(&self, stored: Vec<(Hash, Bytes)>) -> Vec<Hash> {
+    fn owned_stored(&self, stored: Vec<(Hash, Bytes)>) {
         self.note_write_durability();
-        for (hash, bytes) in &stored {
-            self.cache_insert(*hash, bytes.clone());
+        for (hash, bytes) in stored {
+            self.cache_insert(hash, bytes);
         }
-        stored.into_iter().map(|(hash, _)| hash).collect()
     }
 
     pub async fn has(&self, hash: Hash) -> bool {
@@ -1661,13 +1660,18 @@ pub const MAX_BLOB_LOOKUP_CHUNKS_PER_RECORD: usize = 100_000;
 /// so the two never collide.
 pub const INLINE_MAX: usize = 1024 * 1024;
 
-/// Store `data`, blobs this store owns, in `files` in one commit: inline, or as a whole blob with
-/// its outboard when too large to inline. Each blob with its hash.
-fn store_owned(files: &FileArea, data: Vec<Bytes>) -> io::Result<Vec<(Hash, Bytes)>> {
+/// Store `data`, blobs this store owns, each with the hash its caller computed from its bytes, in
+/// `files` in one commit: inline, or as a whole blob with its outboard when too large to inline.
+/// Each blob with its hash.
+fn store_owned(files: &FileArea, data: Vec<(Hash, Bytes)>) -> io::Result<Vec<(Hash, Bytes)>> {
     let mut inline = Vec::new();
     let mut stored = Vec::with_capacity(data.len());
-    for bytes in data {
-        let hash = Hash::new(&bytes);
+    for (hash, bytes) in data {
+        debug_assert_eq!(
+            hash,
+            Hash::new(&bytes),
+            "a blob is stored under its own hash"
+        );
         let key = *hash.as_bytes();
         // A manifest shares its content id with the file-backed entry of the same content, so
         // it stays inline even beyond the inline size rather than replacing that entry.

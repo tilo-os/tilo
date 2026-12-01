@@ -67,35 +67,26 @@ fn link_staged(
     })
 }
 
-/// The chunks of `data`, which `manifest` lists, and the manifest after them: one batch, which is
-/// one commit of the store, for a version kept as loose blobs.
-fn loose_batch(manifest: &Manifest, data: &[u8]) -> Vec<Bytes> {
+/// The chunks of `data`, which `manifest` lists, and the manifest after them, each with the hash
+/// the manifest already holds for it: one batch, which is one commit of the store, for a version
+/// kept as loose blobs. Nothing is hashed again.
+fn loose_batch(manifest: &Manifest, data: &[u8]) -> Vec<(Hash, Bytes)> {
     let mut batch = manifest
         .chunks()
         .iter()
         .enumerate()
-        .filter_map(|(index, _)| {
+        .filter_map(|(index, chunk)| {
             let range = manifest.chunk_range(index)?;
             let bytes =
                 data.get(usize::try_from(range.start).ok()?..usize::try_from(range.end).ok()?)?;
-            Some(Bytes::copy_from_slice(bytes))
+            Some((Hash::from_bytes(chunk.hash), Bytes::copy_from_slice(bytes)))
         })
         .collect::<Vec<_>>();
-    batch.push(Bytes::from(manifest.encode()));
+    batch.push((
+        Hash::from_bytes(manifest.id()),
+        Bytes::from(manifest.encode()),
+    ));
     batch
-}
-
-/// The content id a [`loose_batch`] of `manifest` was stored under: its last blob's.
-fn stored_manifest(manifest: &Manifest, stored: &[Hash]) -> Result<Hash> {
-    let hash = stored
-        .last()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("the stored manifest went missing"))?;
-    anyhow::ensure!(
-        hash.as_bytes() == &manifest.id(),
-        "stored manifest has another hash"
-    );
-    Ok(hash)
 }
 
 /// The largest file that is published by reading it into memory rather than chunking it as a
@@ -143,10 +134,9 @@ impl ContentStore {
                 )?;
             }
         } else {
-            let stored = self
-                .persist_owned_batch(loose_batch(&manifest, data))
+            self.persist_owned_batch(loose_batch(&manifest, data))
                 .await?;
-            return stored_manifest(&manifest, &stored).map(Some);
+            return Ok(Some(Hash::from_bytes(manifest.id())));
         }
         self.persist_manifest(&manifest).await.map(Some)
     }
@@ -160,12 +150,15 @@ impl ContentStore {
     ///
     /// Returns an error if the content cannot be stored.
     pub(crate) fn write_new_content_inline(&self, data: &[u8]) -> Result<Option<Hash>> {
-        let (manifest, _) = content::build(data, None);
-        if data.is_empty() || content::is_file_backed(&manifest) {
+        // Plain content this large is kept as a file of its own, which the async path chunks: it
+        // is told so before any of it is hashed here.
+        if data.is_empty() || data.len() as u64 > content::FILE_BACKED_MIN {
             return Ok(None);
         }
-        let stored = self.persist_owned_now(loose_batch(&manifest, data))?;
-        stored_manifest(&manifest, &stored).map(Some)
+        let (manifest, _) = content::build(data, None);
+        debug_assert!(!content::is_file_backed(&manifest));
+        self.persist_owned_now(loose_batch(&manifest, data))?;
+        Ok(Some(Hash::from_bytes(manifest.id())))
     }
 
     /// A staged file becomes the entry itself on the calling thread: its bytes are read for their
