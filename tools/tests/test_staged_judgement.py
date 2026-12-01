@@ -146,6 +146,8 @@ class Case:
             return [v.path for v in module.audit(repository.root, staged)]
         if self.check == "check_settings_writes":
             return [v.path for v in module.audit(repository.root, staged)]
+        if self.check == "check_device_self":
+            return [v.path for v in module.audit(repository.root, staged)]
         if self.check == "check_catalogue_coverage":
             if staged:
                 return [
@@ -257,6 +259,17 @@ CASES = (
             "app/locales/de-DE.ftl": "a = Titel\n",
         },
         violation={"app/locales/en-US.ftl": "a = Title\n\nb = Settings\n"},
+    ),
+    Case(
+        check="check_device_self",
+        files={"crates/core/broker-core/src/services.rs": "pub struct DeviceSelf;\n"},
+        violation={
+            "crates/core/tilo-runtime/src/device/away.rs": (
+                "pub fn make(key: t::SigningKey) {\n"
+                "    let _ = DeviceSelf::of_the_device_key(key);\n"
+                "}\n"
+            ),
+        },
     ),
 )
 
@@ -484,6 +497,7 @@ class HookWiringTests(unittest.TestCase):
         "check_formats",
         "check_settings_writes",
         "check_swallowed_failures",
+        "check_device_self",
         "check_module_reachability",
         "check_catalogue_coverage",
     )

@@ -191,6 +191,11 @@ label = "No shipping build compiles in the daemon's unconfined test start"
 run = "python3 tools/policy/check_test_support_shipping.py"
 
 [[step]]
+name = "device-self"
+label = "The device's own capability is made only from its key, at its starts"
+run = "python3 tools/policy/check_device_self.py"
+
+[[step]]
 name = "app-window-inputs-contract"
 label = "app window-inputs contract"
 run = "python3 tools/policy/check_app_window_inputs_contract.py"

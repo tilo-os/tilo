@@ -103,6 +103,7 @@ run_staged_check python3 "$root/tools/policy/check_clock_contract.py" --staged
 run_staged_check python3 "$root/tools/policy/check_formats.py" --staged
 run_staged_check python3 "$root/tools/policy/check_settings_writes.py" --staged
 run_staged_check python3 "$root/tools/policy/check_swallowed_failures.py" --staged
+run_staged_check python3 "$root/tools/policy/check_device_self.py" --staged
 run_staged_check python3 "$root/tools/policy/check_module_reachability.py" --staged
 run_staged_check python3 "$root/tools/policy/check_words_that_go.py" --staged
 
