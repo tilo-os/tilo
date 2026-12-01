@@ -33,6 +33,11 @@
           "wait_for": "window"
         },
         {
+          "wait_for": {
+            "shown": "Displays"
+          }
+        },
+        {
           "press": "Displays"
         },
         {

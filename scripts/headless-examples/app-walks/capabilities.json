@@ -269,6 +269,11 @@
           }
         },
         {
+          "wait_for": {
+            "shown": "Sub-agents"
+          }
+        },
+        {
           "press_any": [
             "Sub-agents"
           ]
