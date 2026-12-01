@@ -85,9 +85,11 @@ pub const WORKSPACE_DOCUMENTS: &[WorkspaceDocument] = &[
     // What a workspace's VM session keeps for its next one, its settings by name: the one
     // record its device writes besides its window's (`tilo-workspace-service::environment`).
     WorkspaceDocument::kept("so.tilo.browser", "browser.environment"),
-    // The workspace's own emoji, which any view draws for `:name:`
-    // (`tilo-workspace-emoji`).
-    WorkspaceDocument::kept("so.tilo.chat", "tilo.workspace.emoji"),
+    // The workspace's own emoji, which any view draws for `:name:`: the workspace's record, not
+    // an app's, so they stay whatever apps it runs (`tilo-workspace-emoji`). Its kind is not the
+    // one Chat kept them under: that document holds changes made as Chat, which no device judges
+    // now, and every later change of it would be held back with them.
+    WorkspaceDocument::kept("tilo.workspace", "workspace.emoji"),
     WorkspaceDocument::kept("so.tilo.chat", "chat.skills"),
     // The workspace's agents: their names, colours, models and who added them,
     // which the workspace settings sheet, the apps and their devices all

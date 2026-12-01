@@ -117,7 +117,7 @@ fn probe_on(beside: bool, opens: bool) -> Probe {
             workspace.clone(),
             crate::application_test_support::author(),
         )
-        .open_resource("so.tilo.chat", "tilo.workspace.emoji", &|_| Ok(()))
+        .open_resource("tilo.workspace", "workspace.emoji", &|_| Ok(()))
         .unwrap()
     });
     if let Some(record) = &beside {

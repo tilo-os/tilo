@@ -14,7 +14,7 @@ const TO: &str = "3f2b1c00-0000-4000-8000-00000000000b";
 /// A workspace's emoji type, as the record's app declares it: the emoji are kept in a map.
 fn emoji_type() -> tilo_actions::surface::Surface {
     serde_json::from_value(serde_json::json!({
-        "kind": "tilo.workspace.emoji",
+        "kind": "workspace.emoji",
         "label": "Workspace emoji",
         "version": 1,
         "fields": [{ "path": "emoji", "type": { "map": "any" } }],
@@ -34,8 +34,8 @@ tilo_test_env::scenario! {
     // branch's, and the two met as a resource of no identity, its history blocked.
     {
 
-        const CHAT: &str = tilo_app_id::apps::CHAT;
-        const EMOJI: &str = "tilo.workspace.emoji";
+        const WORKSPACE: &str = "tilo.workspace";
+        const EMOJI: &str = "workspace.emoji";
         let initialize = |doc: &mut AutoCommit| {
             doc.put_object(ROOT, "emoji", ObjType::Map)
                 .map(drop)
@@ -47,11 +47,11 @@ tilo_test_env::scenario! {
                 workspace.into(),
                 tilo_ui_base::MemberId::person("ada"),
             );
-            // The app keeps its record of the workspace's emoji by its declared type: the type
+            // The workspace keeps its emoji by their declared type: the type
             // founds its container alike on every device.
             records
-                .store_of(CHAT)
-                .expect("the chat app's store in the workspace")
+                .store_of(WORKSPACE)
+                .expect("the workspace's own store")
                 .declare_type(EMOJI, emoji_type);
             records
         };
@@ -64,7 +64,7 @@ tilo_test_env::scenario! {
                 _ => None,
             }
         };
-        let source = resources(FROM).open_resource(CHAT, EMOJI, &initialize).unwrap();
+        let source = resources(FROM).open_resource(WORKSPACE, EMOJI, &initialize).unwrap();
         source
             .edit(true, |doc| {
                 let Ok(Some((_, map))) = doc.get(ROOT, "emoji") else {
@@ -85,7 +85,7 @@ tilo_test_env::scenario! {
         );
         assert_eq!(emoji(&copy).as_deref(), Some("parrot.png"));
         let made = resources(TO)
-            .open_resource(CHAT, EMOJI, &initialize)
+            .open_resource(WORKSPACE, EMOJI, &initialize)
             .unwrap()
             .read(AutoCommit::clone)
             .unwrap();

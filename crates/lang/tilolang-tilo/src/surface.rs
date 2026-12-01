@@ -1104,7 +1104,6 @@ struct SurfaceFileResources {
 /// as their surfaces: a change to one is decided by its app's surface, so the package of an app
 /// that keeps one publishes it beside its own types.
 fn kept_for_workspace(app: &str) -> Vec<Surface> {
-    use tilo_resource::Resource as _;
     let committed: Vec<Surface> = tilo_failure::ignored!(
         "the committed moderation surface is the compiled form of a record this host publishes: \
          a file that does not read names no record in a build that was already broken",
@@ -1112,17 +1111,14 @@ fn kept_for_workspace(app: &str) -> Vec<Surface> {
             .map(|file| file.resources)
             .unwrap_or_default()
     );
-    [
-        vec![tilo_workspace_emoji::WorkspaceEmoji::surface()],
-        committed,
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|surface| {
-        collab_types::workspace_document_of_kind(&surface.kind).is_some_and(|kept| kept.app == app)
-    })
-    .chain(environments_kept_by(app))
-    .collect()
+    committed
+        .into_iter()
+        .filter(|surface| {
+            collab_types::workspace_document_of_kind(&surface.kind)
+                .is_some_and(|kept| kept.app == app)
+        })
+        .chain(environments_kept_by(app))
+        .collect()
 }
 
 /// The environments' record kind, as their model declares it, when `app` is the one whose records

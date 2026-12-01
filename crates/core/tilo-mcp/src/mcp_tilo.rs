@@ -348,7 +348,7 @@ impl tilo_actions::tree::TypeNames for ProgramForms {
 /// The names a package reading a surface gives the type of resources of `kind`
 /// (`tilolang_tilo::catalogue::kind_type_name`): a tilolang kind's own type (`tl.<app>.<Type>`),
 /// else its last segment in upper camel case, or its last two when that one is taken
-/// (`tilo.workspace.emoji` is `Emoji` or `WorkspaceEmoji`).
+/// (`workspace.emoji` is `Emoji` or `WorkspaceEmoji`).
 fn kind_type_names(kind: &str) -> Vec<String> {
     if let Some((_, ty)) = kind
         .strip_prefix("tl.")

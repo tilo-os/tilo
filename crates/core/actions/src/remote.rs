@@ -518,6 +518,17 @@ pub fn workspace_governance_address(workspace: &str, operation: &str) -> ActionA
     }
 }
 
+/// Whether `address` is in a workspace's governance tree (`workspace.permissions:<id>` and
+/// below): what the tree answers for the workspace's own app, beside the records that app keeps
+/// for every app of the workspace (its agents, its emoji), which their own providers answer.
+#[must_use]
+pub fn in_workspace_tree(address: &ActionAddress) -> bool {
+    address
+        .resource
+        .strip_prefix(WORKSPACE_GOVERNANCE_KIND)
+        .is_some_and(|rest| rest.starts_with(':'))
+}
+
 /// The workspace and the operation `address` asks of that workspace's
 /// governance, when its tree publishes one there: what
 /// [`workspace_governance_address`] maps back. An operation published
@@ -2761,6 +2772,35 @@ mod tests {
                 Some("uuid:7")
             );
             assert_eq!(target.address, ActionAddress::new("notes.page:1", "open"));
+        }
+    }
+
+    /// A call of the workspace's own app is its governance tree's where the tree publishes the
+    /// address, as every operation on its agents is: creating one stays where it was decided. A
+    /// record the app keeps for every app (its emoji) is not in the tree, and neither is a
+    /// resource whose name only starts like it.
+    #[test]
+    fn the_workspaces_tree_is_told_from_the_records_its_app_keeps() {
+        let workspace = "4f2c1a64-0d7e-4b8e-9b55-2a6f3c9d1e10";
+        let create_agent = workspace_governance_address(workspace, WORKSPACE_AGENT_CREATE);
+        assert!(
+            workspace_governance_operation(&create_agent).is_some()
+                && in_workspace_tree(&create_agent),
+            "creating an agent is the tree's: {create_agent:?}"
+        );
+        for operation in ["member.add", "rename"] {
+            let address = workspace_governance_address(workspace, operation);
+            assert!(in_workspace_tree(&address), "{address:?}");
+        }
+        for record in [
+            "workspace.emoji",
+            "tilo.workspace.agent",
+            "workspace.permissionsx",
+        ] {
+            assert!(
+                !in_workspace_tree(&ActionAddress::new(record, "add-emoji")),
+                "{record} is no address of the tree"
+            );
         }
     }
 

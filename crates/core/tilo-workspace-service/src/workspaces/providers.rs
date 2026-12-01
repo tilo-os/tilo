@@ -867,8 +867,8 @@ impl Providers {
     /// The provider answering `target` for a caller from `from`: one registered for the app the
     /// call names whose published tree holds the resource its address names, else the one
     /// registered under the name it names ([`Self::get`]). An app's records are told apart by
-    /// their paths, never by a name of their own: Chat's emoji are `so.tilo.chat` as Chat's own
-    /// record is, at the emoji's resource. The resource decides it, not the action: an action the
+    /// their paths, never by a name of their own: the workspace's emoji are `tilo.workspace` as
+    /// its members are, at the emoji's resource. The resource decides it, not the action: an action the
     /// record has not is its provider's to refuse, but for a record published to be read alone,
     /// whose app answers the rest ([`takes`]). A call from another device ([`Reach::Devices`])
     /// reaches only a provider that reaches devices.

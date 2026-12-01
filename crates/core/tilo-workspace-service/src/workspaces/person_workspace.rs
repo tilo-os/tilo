@@ -427,9 +427,10 @@ pub(crate) fn declare_kinds(surfaces: &collab_types::app_surface::Surfaces) -> R
             tilo_desktop_model::record::window_view(),
         );
     }
-    // The workspace's own record of its agents: its kinds and verbs, kept as an installed
-    // package's surface is, so this device decides the changes that name them. The agent kind
-    // itself is the system's, declared from its type above, and is left out of this file's kinds.
+    // The workspace's own records of its agents and emoji: their kinds and verbs, kept as an
+    // installed package's surface is, so this device decides the changes that name them. Those
+    // kinds themselves are the system's, declared from their types above, and are left out of
+    // this file's kinds.
     #[cfg(feature = "agents")]
     super::keep_surface(
         surfaces,

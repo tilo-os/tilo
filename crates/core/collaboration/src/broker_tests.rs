@@ -1464,9 +1464,9 @@ fn a_refused_route_join_says_why() {
     let workspace = Uuid::new_v4();
     let primary = RouteSpec::document("so.tilo.notes", workspace, "tab:0000000000000001");
     let beside = RouteSpec::document(
-        "so.tilo.chat",
+        "tilo.workspace",
         workspace,
-        collab_types::workspace_document_id("tilo.workspace.emoji"),
+        collab_types::workspace_document_id("workspace.emoji"),
     );
     let (mut manager, _) = CollaborationManager::native_initial_named_invocation_fixture_for_test(
         primary.clone(),

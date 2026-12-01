@@ -2355,7 +2355,6 @@ doc = false
 "tilo-wasm-host" = { path = "../../crates/core/tilo-wasm-host", default-features = false, features = [] }
 "tilo-wire-frame" = { path = "../../crates/platform/wire-frame", default-features = false, features = ["canonical", "postcard", "serde_json", "tokio"] }
 "tilo-words" = { path = "../../crates/core/tilo-words", default-features = false, features = [] }
-"tilo-workspace-emoji" = { path = "../../crates/core/tilo-workspace-emoji", default-features = false, features = [] }
 "tilolang" = { path = "../../crates/lang/tilolang", default-features = false, features = [] }
 "tilolang-engine" = { path = "../../crates/lang/tilolang-engine", default-features = false, features = [] }
 "tilolang-lex" = { path = "../../crates/lang/tilolang-lex", default-features = false, features = [] }
@@ -5577,7 +5576,6 @@ doc = false
 "tilo-wire-frame" = { path = "../../crates/platform/wire-frame", default-features = false, features = ["canonical", "postcard", "serde_json", "tokio"] }
 "tilo-words" = { path = "../../crates/core/tilo-words", default-features = false, features = [] }
 "tilo-workspace-directory" = { path = "../../crates/core/workspace-directory", default-features = false, features = [] }
-"tilo-workspace-emoji" = { path = "../../crates/core/tilo-workspace-emoji", default-features = false, features = [] }
 "tilo-workspace-join" = { path = "../../crates/core/workspace-join", default-features = false, features = [] }
 "tilo-workspace-records" = { path = "../../crates/core/workspace-records", default-features = false, features = [] }
 "tilo-workspace-service" = { path = "../../crates/core/tilo-workspace-service", default-features = false, features = [] }

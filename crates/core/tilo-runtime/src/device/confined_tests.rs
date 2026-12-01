@@ -392,13 +392,13 @@ async fn a_workspaces_vm_keeps_nothing_and_its_host_decides_its_calls() {
     assert_eq!(issued.err(), Some(ActionCallError::NotPermitted));
 
     // A typed action of a record its certificate does not name is refused at the host.
-    let emoji = "tilo.workspace.emoji";
+    let emoji = "workspace.emoji";
     let record = collab_types::workspace_document_id(emoji);
     let added = asked(
         &host,
         &workspace,
         call(
-            tilo_app_id::apps::CHAT,
+            "tilo.workspace",
             (emoji, "add-emoji"),
             json!({ "name": "vm_party", "image": PNG }),
         ),
@@ -407,7 +407,7 @@ async fn a_workspaces_vm_keeps_nothing_and_its_host_decides_its_calls() {
     assert_eq!(added.err(), Some(ActionCallError::NotPermitted));
     assert!(
         hosted
-            .resource_document(&workspace, tilo_app_id::apps::CHAT, &record)
+            .resource_document(&workspace, "tilo.workspace", &record)
             .await
             .unwrap()
             .is_none(),
@@ -688,7 +688,7 @@ async fn a_workspaces_vm_keeps_nothing_and_its_host_decides_its_calls() {
                 &Caller::authenticated(laptop_cert.user_public_key, laptop_cert.device_public_key)
                     .in_workspace(workspace.clone()),
                 call(
-                    tilo_app_id::apps::CHAT,
+                    "tilo.workspace",
                     (emoji, "add-emoji"),
                     json!({ "name": "offline_party", "image": PNG }),
                 ),

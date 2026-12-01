@@ -8128,6 +8128,28 @@ impl RuntimeActionProvider {
             .resolve_asked(session.acting(), request)
     }
 
+    /// Whether `target` is the workspace's own tree's to answer: a call of the workspace's own
+    /// app at an address in its governance tree, at its record of agents (whose agents are made,
+    /// changed and retired through the tree), or at one no record that app keeps publishes,
+    /// which the tree then refuses. A call at a record the workspace's app keeps for every app
+    /// (its emoji) is that record's, answered by its own provider as any app's record is.
+    fn asks_workspace_tree(&self, target: &RemoteActionTarget) -> bool {
+        target.provider == tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER
+            && (tilo_actions::remote::in_workspace_tree(&target.address)
+                || target.address.resource == tilo_actions::remote::WORKSPACE_AGENTS_KIND
+                || !self
+                    .workspaces
+                    .copies()
+                    .providers()
+                    .answering(
+                        target,
+                        tilo_workspace_service::workspaces::providers::Reach::ThisDevice,
+                    )
+                    .is_some_and(|registered| {
+                        *registered.provider != *tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER
+                    }))
+    }
+
     /// A call from an admitted session: the person's own call, or one of an agent the device
     /// admitted to, answered as that session's run, and kept as its asked record where it waits
     /// for the person.
@@ -8150,7 +8172,7 @@ impl RuntimeActionProvider {
         // The person's own act on the workspace's tree (adding to its vault, installing an
         // app), answered as this device ([`Self::workspace_tree`]) and recorded as theirs, so
         // following it reaches what took it.
-        if request.target.provider == tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER
+        if self.asks_workspace_tree(&request.target)
             && self.is_the_person(caller)
             && let Some((tree, device)) = self.workspace_tree(caller)
         {
@@ -8185,9 +8207,7 @@ impl RuntimeActionProvider {
         // is answered where they pressed it. A key's call on the workspace's own tree is not
         // an agent's: this device answers it as the key, and what the tree offers it is
         // decided by the key's own grant.
-        let key_tree = request.target.provider
-            == tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER
-            && session.is_key_run();
+        let key_tree = self.asks_workspace_tree(&request.target) && session.is_key_run();
         if !key_tree
             && let (Some(asked), Some(agent)) = (&self.asked, &session.agent)
             && let (Some(id), Some(name)) = (agent.acting().agent_id(), agent.agent_called())
@@ -8206,9 +8226,7 @@ impl RuntimeActionProvider {
         // same; what it asks of the workspace's own tree is decided by its grant below.
         if let Some(asked) = &self.asked
             && session.agent.as_ref().is_none_or(|key| {
-                key.acting().agent_id().is_none()
-                    && request.target.provider
-                        != tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER
+                key.acting().agent_id().is_none() && !self.asks_workspace_tree(&request.target)
             })
         {
             let run = self.own_run(session, &request);
@@ -8218,7 +8236,7 @@ impl RuntimeActionProvider {
         // A key or an agent of the person's asks the workspace's own tree as itself, where a
         // device of the workspace asks it: the workspace's governance decides it by that run's
         // own grants, and its stores by that run's own certificate ([`Self::workspace_tree`]).
-        if request.target.provider == tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER
+        if self.asks_workspace_tree(&request.target)
             && let Some((_, asked)) = self.workspace_tree(caller)
         {
             let answers = self.workspaces.copies().device_actions();
@@ -9007,7 +9025,7 @@ impl ActionProvider for RuntimeActionProvider {
             // The workspace's own tree is no action of this computer's: it is decided by the
             // workspace's grants for the device, which this person's own call carries below
             // ([`Self::admitted_session`]) as one of their devices'.
-            && request.target.provider != tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER
+            && !self.asks_workspace_tree(&request.target)
             && let Some(registered) = self.workspaces.copies().providers().answering(
                 &request.target,
                 tilo_workspace_service::workspaces::providers::Reach::ThisDevice,

@@ -2243,7 +2243,7 @@ async fn a_look_at_a_source_sends_nothing_to_a_proxy_the_environment_names() {
     host.shutdown().await;
 }
 
-/// The workspace's own emoji, as Chat's record holds them in the workspace's store: a `party`.
+/// The workspace's own emoji, as its record holds them in the workspace's store: a `party`.
 async fn found_party_emoji(
     workspaces: &Workspaces,
     workspace: &str,
@@ -2358,7 +2358,7 @@ async fn a_host_fills_the_workspace_emoji_and_context_inputs_a_shortcut_declares
     fixtures::made_as(workspaces, &workspace, &cert, name_self)
         .await
         .unwrap();
-    // The workspace's own emoji, as Chat's record holds them: founded from the same genesis
+    // The workspace's own emoji, as its record holds them: founded from the same genesis
     // every reader of the workspace's records checks.
     found_party_emoji(workspaces, &workspace, &cert, PNG).await;
 

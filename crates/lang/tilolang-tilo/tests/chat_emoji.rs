@@ -208,7 +208,7 @@ fn a_workspace_emoji_is_added_reacted_with_drawn_offered_and_kept_from_others() 
             Replica::<Record>::new()
                 .in_app("so.tilo.model", "Model")
                 .as_author("ada")
-                .in_app(tilo_workspace_emoji::OWNER, "Chat"),
+                .in_app(tilo_workspace_emoji::OWNER, "Workspace"),
         ),
         revision: Cell::new(0),
     });

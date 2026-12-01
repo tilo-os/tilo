@@ -530,8 +530,8 @@ export function membersChanged(event) {
 export function emojiChanged(event) {
   return (event?.resources ?? []).some(
     (r) =>
-      r?.app === "so.tilo.chat" &&
-      (String(r.record ?? "").includes("tilo.workspace.emoji") ||
-        String(r.path ?? "").includes("tilo.workspace.emoji")),
+      r?.app === "tilo.workspace" &&
+      (String(r.record ?? "").includes("workspace.emoji") ||
+        String(r.path ?? "").includes("workspace.emoji")),
   );
 }

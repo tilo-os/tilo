@@ -2,8 +2,9 @@
 //! every app of the workspace opens, so `:name:` draws the same picture in a
 //! reaction, a chat message or a note.
 //!
-//! The record is Chat's ([`OWNER`]): any Editor adds emoji and removes their
-//! own, removing someone else's is moderation. The picture is kept inside the
+//! The record is the workspace's own ([`OWNER`]), kept by the system for every
+//! app, so no app's install or removal reaches it: any Editor adds emoji and
+//! removes their own, removing someone else's is moderation. The picture is kept inside the
 //! record, not in a content store, because content is kept per workspace *and app*:
 //! an emoji added from Notes would be unreadable to Chat. [`MAX_IMAGE_BYTES`]
 //! keeps it below the size at which an action's payload moves to content.
@@ -15,10 +16,11 @@ use tilo_resource::{ActionCx, Doc, Map, Model, ModelError, Refusal, Settable, Sl
 #[cfg(test)]
 mod tests;
 
-/// The app that owns the record and decides its changes: Chat ships wherever a workspace is used.
-pub use tilo_app_id::apps::CHAT as OWNER;
+/// The app whose record this is, and whose surface decides its changes: the workspace's own
+/// service, which keeps the record for every app of the workspace.
+pub const OWNER: &str = "tilo.workspace";
 
-pub const KIND: &str = "tilo.workspace.emoji";
+pub const KIND: &str = "workspace.emoji";
 
 /// The largest picture an emoji keeps, in bytes. An action's text or byte
 /// runs of 16 KiB or more are kept apart as content of the app invoking it
@@ -126,7 +128,7 @@ pub struct WorkspaceEmoji {
 }
 
 #[resource(
-    kind = "tilo.workspace.emoji",
+    kind = "workspace.emoji",
     read_content = tilo_resource::read::fields
 )]
 impl WorkspaceEmoji {

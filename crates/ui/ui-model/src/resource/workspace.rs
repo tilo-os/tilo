@@ -325,17 +325,17 @@ mod tests {
         {
             let owners = ResourceOwners::in_memory();
             let record = records(&owners, "alice")
-                .open_resource("so.tilo.chat", "tilo.workspace.emoji", &|_| Ok(()))
+                .open_resource("tilo.workspace", "workspace.emoji", &|_| Ok(()))
                 .unwrap();
             let route = record.route().expect("a workspace's record syncs");
-            assert_eq!(route.app_id, "so.tilo.chat");
+            assert_eq!(route.app_id, "tilo.workspace");
             assert_eq!(
                 route.document.as_deref(),
-                Some(collab_types::workspace_document_id("tilo.workspace.emoji").as_str())
+                Some(collab_types::workspace_document_id("workspace.emoji").as_str())
             );
             assert!(
                 records(&owners, "alice")
-                    .open_resource("so.tilo.notes", "tilo.workspace.emoji", &|_| Ok(()))
+                    .open_resource("so.tilo.notes", "workspace.emoji", &|_| Ok(()))
                     .is_err(),
                 "only the owner named keeps it"
             );
@@ -378,11 +378,11 @@ mod tests {
                 WorkspaceResources::in_workspace(owners.clone(), workspace.clone(), MemberId::person("a"));
             let chat = WorkspaceResources::in_workspace(owners, workspace, MemberId::person("a"));
             let written = notes
-                .open_resource("so.tilo.chat", "tilo.workspace.emoji", &|_| Ok(()))
+                .open_resource("tilo.workspace", "workspace.emoji", &|_| Ok(()))
                 .unwrap();
             written.edit(true, |doc| put(doc, "from notes")).unwrap();
             let read = chat
-                .open_resource("so.tilo.chat", "tilo.workspace.emoji", &|_| Ok(()))
+                .open_resource("tilo.workspace", "workspace.emoji", &|_| Ok(()))
                 .unwrap();
             let value = read.read(|doc| {
                 use automerge::ReadDoc as _;

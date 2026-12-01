@@ -13,7 +13,7 @@ import { sidebarOf } from "../src/plan.js";
 
 const CAT = "tl:so.tilo.chat:c0";
 const CH = "tl:so.tilo.chat:c1";
-const EMOJI_RECORD = "so.tilo.chat/derived:tilo.workspace.emoji@tab:0000000000000000";
+const EMOJI_RECORD = "tilo.workspace/derived:workspace.emoji@tab:0000000000000000";
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
 
 /// The workspace's conversations: one category holding one text channel, unless the test says
@@ -318,7 +318,7 @@ test("the workspace's emoji are uploaded, renamed and deleted to match, and sett
   workspace.say({
     kind: "change",
     path: "chat",
-    resources: [{ path: "chat", app: "so.tilo.chat", record: "derived:tilo.workspace.emoji", item: "emoji" }],
+    resources: [{ path: "workspace", app: "tilo.workspace", record: "derived:workspace.emoji", item: "emoji" }],
   });
   await until(() => workspace.done.some((call) => call.address === "so.tilo.discord#settle_emoji"), "the settle");
 

@@ -3,7 +3,7 @@
 //!
 //! A resource is named as every caller names one: its app, and its path in the caller's workspace
 //! (`so.tilo.devices` `devices#name-device`). Its type is the one its owner declares for it ([`Declared`]): the list of a workspace's
-//! agents (the workspace's), its emoji (Chat's), its contact directory (Contacts'), the person's
+//! agents and emoji (the workspace's), its contact directory (Contacts'), the person's
 //! settings, their list of workspaces and the record of their devices in the workspace whose only
 //! member is them (the settings', the identity's and the devices'). Any app's record also moves
 //! to another workspace by the system's `move` ([`Workspaces::move_record`]). The workspace's

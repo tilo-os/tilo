@@ -1,19 +1,18 @@
 //! A tilolang app the build carries writes its record on the host that mounted the language.
 //!
-//! The app's surface names the workspace record the system keeps for it beside its own kinds,
-//! as Chat's names the workspace's emoji: the system declares that record from its type as the
-//! service starts. The package's other kinds must still be declared, or the app's root is never
-//! made and its record never read. No test declares the app's surface here: the mount does, as
-//! the daemon's program does.
+//! The app's surface names the workspace record it keeps beside its own kinds, as Chat's names the
+//! workspace's moderation record. The package's kinds must be declared by the mount, or the app's
+//! root is never made and its record never read. No test declares the app's surface here: the
+//! mount does, as the daemon's program does.
 
 use tilo_actions::MemberId;
 use tilolang_workspace::records::{built_in, member, with_tl_record};
 
-/// Chat, whose app keeps the workspace's emoji (`collab_types::WORKSPACE_DOCUMENTS`).
+/// Chat, whose app keeps the workspace's moderation record (`collab_types::WORKSPACE_DOCUMENTS`).
 const APP: &str = tilo_app_id::apps::CHAT;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_app_that_names_the_workspaces_emoji_still_has_its_own_kinds_declared() {
+async fn an_app_that_names_a_workspace_record_still_has_its_own_kinds_declared() {
     let device = super::Device::start("Chat", None).await;
     let workspaces = device.workspaces();
     let workspace = device.workspace.clone();
@@ -27,8 +26,8 @@ async fn an_app_that_names_the_workspaces_emoji_still_has_its_own_kinds_declared
             .expect("the built-in surface is the compiled form")
             .resources
             .iter()
-            .any(|resource| resource.kind == "tilo.workspace.emoji"),
-        "Chat's surface names the workspace's emoji beside its own kinds"
+            .any(|resource| resource.kind == "tilo.moderation"),
+        "Chat's surface names the workspace's moderation record beside its own kinds"
     );
     // The version the workspace runs names Chat's surface by its hash: the record's writes name
     // it, and one nobody installed is held rather than judged.

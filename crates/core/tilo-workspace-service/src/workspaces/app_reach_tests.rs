@@ -84,8 +84,8 @@ fn workspace_records_are_the_apps_own_or_declared_reads() {
         "nor another app's record it declares no read of"
     );
     let emoji = ResourceAddress {
-        record: collab_types::workspace_document_id("tilo.workspace.emoji"),
-        ..workspace_record("so.tilo.chat")
+        record: collab_types::workspace_document_id("workspace.emoji"),
+        ..workspace_record("tilo.workspace")
     };
     assert_eq!(
         app_reach("test.lang-board", &emoji, false),

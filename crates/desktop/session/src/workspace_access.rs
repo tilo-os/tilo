@@ -660,16 +660,15 @@ impl Served {
             name.trim().to_owned()
         };
         let image = EmojiImage(png).to_base64();
-        record
-            .invoke(&EmojiRecord::ADD_EMOJI.with(emoji_actions::AddEmoji {
-                name: name.clone(),
-                image,
-            }))
-            .map_err(ApiError::Failed)?;
-        Ok(Started::Done(tilo_actions::ActionOutput {
-            value: Some(serde_json::json!({ "emoji": name })),
-            resources: Vec::new(),
-        }))
+        let invoke = EmojiRecord::ADD_EMOJI.with(emoji_actions::AddEmoji {
+            name: name.clone(),
+            image,
+        });
+        Ok(answered_by_the_write(
+            &record,
+            &invoke,
+            serde_json::json!({ "emoji": name }),
+        ))
     }
 
     /// Remove the workspace's emoji `name`, as the person at this desktop: their own, or anyone's
@@ -701,11 +700,11 @@ impl Served {
                 "the workspace does not let this person remove that emoji".to_owned(),
             ));
         };
-        record.invoke(&invoke).map_err(ApiError::Failed)?;
-        Ok(Started::Done(tilo_actions::ActionOutput {
-            value: Some(serde_json::json!({ "removed": name })),
-            resources: Vec::new(),
-        }))
+        Ok(answered_by_the_write(
+            &record,
+            &invoke,
+            serde_json::json!({ "removed": name }),
+        ))
     }
 
     /// The reading, read again when what it is made from moved since it was last read.
@@ -1619,6 +1618,34 @@ fn chosen_id(id: &str) -> Option<(String, String, String)> {
     let (app, token) = rest.split_once(':')?;
     (!workspace.is_empty() && !app.is_empty() && !token.is_empty())
         .then(|| (workspace.to_owned(), app.to_owned(), token.to_owned()))
+}
+
+/// `invoke` on the workspace's emoji, answered once the daemon says how it went: a refused
+/// write reaches whoever asked in the daemon's words, never as done.
+fn answered_by_the_write(
+    record: &FollowedResource<EmojiRecord>,
+    invoke: &tilo_resource::Invoke<EmojiRecord>,
+    value: Value,
+) -> Started {
+    let (went, answer) = tokio::sync::oneshot::channel();
+    if let Some(refusal) = invoke.refusal() {
+        let _ = went.send(Err(refusal.to_owned()));
+    } else {
+        record.invoke_unwaited(invoke, move |how| {
+            let _ = went.send(how);
+        });
+    }
+    Started::Later(crate::landing::off_loop(async move {
+        answer
+            .await
+            .map_err(|_| "this device's daemon did not answer".to_owned())
+            .and_then(|how| how)
+            .map_err(ApiError::Failed)?;
+        Ok(tilo_actions::ActionOutput {
+            value: Some(value),
+            resources: Vec::new(),
+        })
+    }))
 }
 
 /// The grants the workspaces of `tree` give, as the Permissions tab lists them, each with the app
@@ -2969,6 +2996,65 @@ mod tests {
                 .iter()
                 .all(|grant| grant.id != capability)),
             "the denial is taken back"
+        );
+    }
+
+    /// Adding an emoji answers with how the daemon took the write: the first `:dot:` is added,
+    /// and a second one by the same name is refused in the record's own words, never answered
+    /// as done.
+    #[test]
+    fn an_emoji_the_workspace_refuses_is_answered_refused() {
+        use crate::daemon_fixture::TestDaemon;
+        use tilo_resource::Effect as _;
+        let daemon = TestDaemon::start();
+        let workspace = tilo_desktop_model::WorkspaceId::from_u128(7);
+        daemon.found(workspace, "settings-access-test");
+        let person = hex::encode(daemon.certificate().user_public_key);
+        let mut tree = workspace_owned_by(&person);
+        tree.active = workspace;
+        let mut served = Served::new(
+            DesktopHandle::new(tree, 1),
+            person,
+            Some(daemon.view()),
+            None,
+            no_outside(),
+            MountMoves::default(),
+            Some(daemon.shell()),
+            test_wake(),
+        );
+        let pictures = tempfile::tempdir().expect("a directory for the picture");
+        let path = pictures.path().join("dot.png");
+        image::RgbaImage::from_pixel(32, 32, image::Rgba([200, 40, 90, 255]))
+            .save(&path)
+            .expect("the picture is written");
+        let add = AccessEffect::AddEmoji {
+            name: "dot".to_owned(),
+            path: path.to_string_lossy().into_owned(),
+        };
+        let answer = |started| match started {
+            Started::Later(pending) => tilo_rt::app()
+                .block_on(pending)
+                .expect("the runtime runs")
+                .expect("the daemon answers the add"),
+            Started::Done(_) | Started::Accepted => {
+                panic!("an add is answered once the daemon took it")
+            }
+        };
+        let added = answer(
+            served
+                .invoke(RESOURCE, add.id(), &add.arguments())
+                .expect("the add is asked"),
+        )
+        .expect("the first :dot: is added");
+        assert_eq!(added.value, Some(serde_json::json!({ "emoji": "dot" })));
+        let refused = answer(
+            served
+                .invoke(RESOURCE, add.id(), &add.arguments())
+                .expect("the second add is asked"),
+        );
+        assert!(
+            matches!(&refused, Err(ApiError::Failed(why)) if why.contains("already an emoji :dot:")),
+            "a second :dot: is refused in words: {refused:?}"
         );
     }
 

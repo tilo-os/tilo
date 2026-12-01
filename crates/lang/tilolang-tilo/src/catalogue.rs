@@ -492,7 +492,7 @@ pub fn kind_type_name(kind: &str) -> String {
         .collect()
 }
 
-/// The type name of the resource kind `kind` from its last two segments: `tilo.workspace.emoji`
+/// The type name of the resource kind `kind` from its last two segments: `workspace.emoji`
 /// is `WorkspaceEmoji`.
 fn longer_type_name(kind: &str) -> String {
     let mut segments = kind.rsplit('.');
@@ -600,7 +600,7 @@ fn package_with(
 
 /// The type name of each resource kind of `surfaces`. A resource with stored fields is a type;
 /// one without is where loose verbs are. A resource whose name a document or enum of the app
-/// already has is named by more of its kind (`tilo.workspace.emoji`, holding `Emoji` documents, is
+/// already has is named by more of its kind (`workspace.emoji`, holding `Emoji` documents, is
 /// `WorkspaceEmoji`). A resource of a kind of `instances` is a type too, though it stores no
 /// fields: its verbs act on the one resource they are called on.
 fn kind_names(surfaces: &[Surface], instances: &[String]) -> BTreeMap<String, String> {

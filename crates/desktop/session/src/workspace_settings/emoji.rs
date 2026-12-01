@@ -1,8 +1,8 @@
 //! The Emoji tab: the workspace's own emoji, which every app of the workspace draws for `:name:` .
-//! They are one resource of the workspace, kept by Chat ([`tilo_app::tilo_workspace_emoji::OWNER`])
+//! They are one resource of the workspace, its own ([`tilo_app::tilo_workspace_emoji::OWNER`]),
 //! and followed here through the device's daemon ([`FollowedResource`]), as the person sitting
 //! here. Adding and removing are the resource's own actions, which the daemon runs as the person
-//! and decides by the workspace's grants on Chat's node, so the tab, the apps and the person's
+//! and decides by the workspace's grants on the record, so the tab, the apps and the person's
 //! other devices see the one resource, and the tab decides nothing of its own.
 //! The picture is chosen as any program's file is: asked of the person as an asked record their
 //! file picker answers ([`tilo_service::AskSender`]), and added from what they chose, as a

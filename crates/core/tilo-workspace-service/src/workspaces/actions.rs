@@ -5883,6 +5883,12 @@ mod surface_tests {
             >())
             .expect("a surface writes as JSON"),
         );
+        resources.push(
+            serde_json::to_value(tilo_resource::surface::surface_of::<
+                tilo_workspace_emoji::WorkspaceEmoji,
+            >())
+            .expect("a surface writes as JSON"),
+        );
         let resources: Vec<Value> = resources
             .iter()
             .map(tilo_surface_compile::file::filed)

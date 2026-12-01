@@ -20,20 +20,21 @@ use crate::device::ticket_tests::{Studio, enrol, login_to, studio};
 use crate::device::workspaces::ServiceWorkspaces;
 
 /// A picture an emoji keeps: a PNG's signature and a few bytes, base64.
-const PNG: &str =
+pub(crate) const PNG: &str =
     "iVBORw0KGgoBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ==";
 
 /// A workspace's built-in record: the app it is of and its type.
-struct Record {
-    app: &'static str,
-    kind: &'static str,
+pub(crate) struct Record {
+    pub(crate) app: &'static str,
+    pub(crate) kind: &'static str,
 }
 
-const EMOJI: Record = Record {
-    app: tilo_app_id::apps::CHAT,
-    kind: "tilo.workspace.emoji",
+pub(crate) const EMOJI: Record = Record {
+    // The workspace's own record, as its agents are (`tilo_workspace_emoji::OWNER`).
+    app: "tilo.workspace",
+    kind: "workspace.emoji",
 };
-const AGENTS: Record = Record {
+pub(crate) const AGENTS: Record = Record {
     // The workspace's own service keeps its agents (`tilo_workspace_agent::OWNER`).
     app: "tilo.workspace",
     kind: "tilo.workspace.agent",
@@ -44,13 +45,13 @@ const CONTACTS: Record = Record {
 };
 
 impl Record {
-    fn id(&self) -> String {
+    pub(crate) fn id(&self) -> String {
         collab_types::workspace_document_id(self.kind)
     }
 
     /// Every key and string `device`'s copy of `workspace` reads in this record, opened with its
     /// keys; `Err` says why it reads none.
-    async fn texts(
+    pub(crate) async fn texts(
         &self,
         device: &ServiceWorkspaces,
         workspace: &str,
@@ -68,7 +69,12 @@ impl Record {
     }
 
     /// Whether `device`'s copy of `workspace`, opened with its keys, holds `text` in this record.
-    async fn reads(&self, device: &ServiceWorkspaces, workspace: &str, text: &str) -> bool {
+    pub(crate) async fn reads(
+        &self,
+        device: &ServiceWorkspaces,
+        workspace: &str,
+        text: &str,
+    ) -> bool {
         self.texts(device, workspace)
             .await
             .is_ok_and(|texts| texts.iter().any(|kept| kept.contains(text)))
@@ -296,6 +302,8 @@ async fn a_member_device_makes_its_workspaces_built_in_records_offline_and_membe
         &login,
     )
     .await;
+    // Grace becomes a member only now, after the emoji were added to the workspace's own record:
+    // her device takes each record with all its history, and reads what was made before she came.
     let (grace, _) = UserIdentity::generate("Grace", 1);
     let (grace_key, grace_cert) = enrol(&grace, "grace-laptop", DeviceCapabilities::primary());
     hosted

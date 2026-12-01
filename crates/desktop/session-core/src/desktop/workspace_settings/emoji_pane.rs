@@ -1,7 +1,7 @@
 //! The Emoji tab's words: the record's actions, how an emoji is removed, and what the person is
 //! told when a picture is not added or an emoji is not removed. The workspace's emoji are one
-//! record, kept by Chat and opened by every device the way the apps open it; the tab reads and acts
-//! on that record, so nothing here decides anything.
+//! record, the workspace's own, opened by every device the way the apps open it; the tab reads and
+//! acts on that record, so nothing here decides anything.
 
 use crate::desktop::i18n::{t, t_args};
 

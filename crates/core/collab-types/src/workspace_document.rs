@@ -268,10 +268,22 @@ mod tests {
 
     #[test]
     fn only_a_listed_document_of_its_owner_is_a_workspace_document() {
-        let emoji = workspace_document_id("tilo.workspace.emoji");
+        let emoji = workspace_document_id("workspace.emoji");
         assert_eq!(
-            workspace_document("so.tilo.chat", &emoji).map(|document| document.kind),
-            Some("tilo.workspace.emoji")
+            workspace_document("tilo.workspace", &emoji).map(|document| document.kind),
+            Some("workspace.emoji"),
+            "the workspace keeps its emoji for every app of the workspace"
+        );
+        assert!(
+            workspace_document("so.tilo.chat", &emoji).is_none(),
+            "Chat, which once kept them, keeps no document of the type"
+        );
+        let chats = workspace_document_id("tilo.workspace.emoji");
+        assert!(
+            workspace_document("tilo.workspace", &chats).is_none()
+                && workspace_document("so.tilo.chat", &chats).is_none(),
+            "the document Chat kept the emoji in is no one's workspace record: its changes, which \
+             no device judges now, are never a dependency of the workspace's"
         );
         assert!(
             workspace_document("so.tilo.notes", &emoji).is_none(),

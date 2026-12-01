@@ -3473,26 +3473,26 @@ mod tests {
         }
     }
 
-    /// Chat keeps the workspace's emoji, a record the system reads for search, beside its own
-    /// conversations: a document of its conversations is no system record, and is left to Chat's
-    /// own reader rather than refused, so its messages are found.
+    /// Contacts keeps the workspace's directory, a record the system reads for search, beside its
+    /// own people: a document of its people is no system record, and is left to Contacts' own
+    /// reader rather than refused, so they are found.
     #[tokio::test(flavor = "current_thread")]
     async fn an_apps_own_document_beside_a_system_record_is_read_as_the_apps() {
         let dir = tempfile::tempdir().unwrap();
         let (host, workspace) = kitchen(dir.path()).await;
-        let chat = tilo_app_id::apps::CHAT;
+        let contacts = tilo_app_id::apps::CONTACTS;
         assert!(
-            crate::workspaces::system_records::keeps(chat),
-            "the workspace's emoji are a system record Chat keeps"
+            crate::workspaces::system_records::keeps(contacts),
+            "the workspace's directory is a system record Contacts keeps"
         );
         let read = host.workspaces().system_record_entries(
             &workspace,
-            chat,
-            "*/tl.so.tilo.chat.Conversations#0",
+            contacts,
+            "*/tl.so.tilo.contacts.People#0",
         );
         assert!(
             matches!(read, Ok(None)),
-            "Chat's conversations are Chat's to read: {read:?}"
+            "Contacts' people are Contacts' to read: {read:?}"
         );
     }
 

@@ -3361,8 +3361,8 @@ impl Workspaces {
                     .collect()
             } else {
                 // A record's own name: the one resource it is. An app that keeps a system record
-                // keeps its own documents beside it (Chat's conversations beside the workspace's
-                // emoji): a name the store holds no system kind of is the app's, read through the
+                // keeps its own documents beside it (Contacts' people beside the workspace's
+                // directory): a name the store holds no system kind of is the app's, read through the
                 // app as every app's document is.
                 let Some(kind) =
                     record_changes::kind_of(&self.inner.host.surfaces, &store, app, None, record)
@@ -3378,7 +3378,7 @@ impl Workspaces {
                 .collect::<Vec<_>>()
         };
         // A store places each kind in its own documents: one that holds no system kind holds
-        // the app's own (Chat's conversations beside the workspace's emoji), read through the
+        // the app's own (Contacts' people beside the workspace's directory), read through the
         // app as every app's document is.
         if named.is_empty() {
             return Ok(None);

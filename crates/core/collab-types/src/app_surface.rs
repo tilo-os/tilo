@@ -683,16 +683,16 @@ mod tests {
         {
             // A record the system keeps, declared here as the device declares it.
             let system = compiled(
-                "[[resources]]\nkind = \"tilo.workspace.emoji\"\nlabel = \"Workspace emoji\"\nversion = 1\n",
+                "[[resources]]\nkind = \"workspace.emoji\"\nlabel = \"Workspace emoji\"\nversion = 1\n",
             );
             let kept = crate::surface::SurfaceFile::compiled(system.as_bytes()).expect("a surface");
-            Surfaces::process().declare_system("so.tilo.chat", kept.resources[0].clone());
+            Surfaces::process().declare_system("tilo.workspace", kept.resources[0].clone());
 
             // A package that publishes the record beside its own kinds keeps its bytes — the
             // hash its changes name — and its own kinds, while the system's declaration is the
             // one that judges the record.
             let package = compiled(
-                "[[resources]]\nkind = \"test.keeps\"\nlabel = \"Mine\"\nversion = 1\n\n[[resources]]\nkind = \"tilo.workspace.emoji\"\nlabel = \"Emoji\"\nversion = 1\n",
+                "[[resources]]\nkind = \"test.keeps\"\nlabel = \"Mine\"\nversion = 1\n\n[[resources]]\nkind = \"workspace.emoji\"\nlabel = \"Emoji\"\nversion = 1\n",
             );
             register_package("test.keeps-system", package.as_bytes());
             assert_eq!(
@@ -770,19 +770,19 @@ mod tests {
             // A package naming the workspace's emoji beside its own kind, as the tilolang host
             // names the record of the app that keeps it.
             let file = compiled(
-                "[[resources]]\nkind = \"tilo.workspace.emoji\"\nlabel = \"Emoji\"\nversion = 1\n\n[[resources]]\nkind = \"test.system-beside-own.kind\"\nlabel = \"Own\"\nversion = 1\n",
+                "[[resources]]\nkind = \"workspace.emoji\"\nlabel = \"Emoji\"\nversion = 1\n\n[[resources]]\nkind = \"test.system-beside-own.kind\"\nlabel = \"Own\"\nversion = 1\n",
             );
             let parsed =
                 crate::surface::SurfaceFile::compiled(file.as_bytes()).expect("the compiled form");
             let owner = crate::WORKSPACE_DOCUMENTS
                 .iter()
-                .find(|kept| kept.kind == "tilo.workspace.emoji")
+                .find(|kept| kept.kind == "workspace.emoji")
                 .expect("the emoji is a record the system keeps")
                 .app;
             for resource in parsed
                 .resources
                 .into_iter()
-                .filter(|resource| resource.kind == "tilo.workspace.emoji")
+                .filter(|resource| resource.kind == "workspace.emoji")
             {
                 Surfaces::process().declare_system(owner, resource);
             }
@@ -793,7 +793,7 @@ mod tests {
                 "the system's declaration from its type judges the emoji, never the package's copy"
             );
             assert!(
-                Surfaces::process().keeps_system("tilo.workspace.emoji"),
+                Surfaces::process().keeps_system("workspace.emoji"),
                 "the system's emoji stays declared"
             );
             assert!(

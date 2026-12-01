@@ -198,3 +198,9 @@ kind = "discord.guild"
 app = "discord"
 change = "removed"
 lost = "The server the Rust app kept and everything in it: its channels, threads, messages, webhooks, roles and emoji, the accounts people linked, the blocked accounts, and the one channel the bridge was confined to. The bridge reads the server from Discord and the record carries what the workspace shows, so the old record is no longer read."
+
+[[change]]
+kind = "tilo.workspace.emoji"
+app = "chat"
+change = "moved"
+lost = "The workspace's emoji. They are the workspace's own record now (`workspace.emoji`, kept by `tilo.workspace`), not Chat's, so no app's install or removal reaches them. The record Chat kept holds changes made as Chat, which no device judges now, and a member who joined later would have held back every change built on them, so it is not carried: a workspace adds its emoji again."

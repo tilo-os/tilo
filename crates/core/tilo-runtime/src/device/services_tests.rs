@@ -5445,3 +5445,187 @@ fn offered_to_open(daemon: &Daemon, workspace: &str, app: &str) -> (Option<Calle
         .collect();
     (dispatch.admission_caller(), opened)
 }
+
+const WORKSPACE_RECORD_CALL_TEST: &str = "device::services::tests::the_workspaces_record_is_changed_through_its_own_provider_and_its_tree_decides_as_before";
+
+/// The person's call on the record the workspace keeps for every app (its emoji), named under
+/// the workspace's own app, reaches that record's provider through the daemon and changes the
+/// record; what the workspace's own tree publishes (making an agent) is still decided there; an
+/// address neither publishes is refused in words; and a viewer of the workspace adds no emoji.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one person's calls at the workspace's app, each beside the last, read top to bottom"
+)]
+fn the_workspaces_record_is_changed_through_its_own_provider_and_its_tree_decides_as_before() {
+    use crate::device::record_actions_tests::{AGENTS, EMOJI, PNG, Record};
+    use tilo_actions::remote::{ActionProvider as _, ReceiptStatus};
+
+    let Some(root) = isolated_root(WORKSPACE_RECORD_CALL_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    // The daemon's connections call from its runtime, where its providers spawn their work.
+    let _runtime = tilo_rt::app().handle().enter();
+    let workspace = daemon.workspace().unwrap();
+    let (tree, caller) = daemon.connection_tree_in(Some(&workspace)).unwrap();
+    let request = |target: RemoteActionTarget, argument: serde_json::Value| InvokeRequest {
+        asks: false,
+        on_behalf_of: None,
+        invocation: tilo_actions::InvocationId::new(),
+        target,
+        argument: InvokeArgument::Json(argument.as_object().cloned().unwrap()),
+        context: None,
+        confirmation: None,
+        revision: None,
+        wait_ms: Some(20_000),
+        appearance: None,
+        signed: None,
+    };
+    let at = |record: &Record, action: &str| RemoteActionTarget {
+        provider: record.app.to_owned(),
+        address: tilo_actions::ActionAddress::new(record.kind, action),
+    };
+    let reads = |record: &Record, text: &str| {
+        let deadline = Instant::now() + tilo_test_env::hang_bound();
+        loop {
+            let read = tilo_rt::app().handle().block_on(record.reads(
+                &daemon.workspaces,
+                &workspace,
+                text,
+            ));
+            if read || Instant::now() > deadline {
+                return read;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    // What the record holds now: a write refused has nothing to wait for.
+    let holds = |record: &Record, text: &str| {
+        tilo_rt::app()
+            .handle()
+            .block_on(record.reads(&daemon.workspaces, &workspace, text))
+    };
+
+    let added = tree
+        .invoke(
+            &caller,
+            request(
+                at(&EMOJI, "add-emoji"),
+                json!({"name": "dot", "image": PNG}),
+            ),
+        )
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten();
+    assert!(
+        matches!(&added, Some(Ok(receipt)) if matches!(receipt.status, ReceiptStatus::Completed { .. })),
+        "the person's add reaches the emoji record: {added:?}"
+    );
+    assert!(reads(&EMOJI, "dot"), "the record holds the emoji added");
+
+    let made = tree
+        .invoke(
+            &caller,
+            request(
+                RemoteActionTarget::workspace_governance(
+                    &workspace,
+                    tilo_actions::remote::WORKSPACE_AGENT_CREATE,
+                ),
+                json!({"name": "Ranger"}),
+            ),
+        )
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten();
+    assert!(
+        matches!(&made, Some(Ok(receipt)) if matches!(receipt.status, ReceiptStatus::Completed { .. })),
+        "the workspace's tree still makes the person's agent: {made:?}"
+    );
+    assert!(
+        reads(&AGENTS, "Ranger"),
+        "the agent is in the workspace's record"
+    );
+    // The record of agents is changed through the tree alone: asked at the record itself, the
+    // person's call makes no agent.
+    let beside = tree
+        .invoke(
+            &caller,
+            request(at(&AGENTS, "create-agent"), json!({"name": "Beside"})),
+        )
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten();
+    assert!(
+        !matches!(&beside, Some(Ok(receipt)) if matches!(receipt.status, ReceiptStatus::Completed { .. })),
+        "the record of agents makes none beside the tree: {beside:?}"
+    );
+    assert!(!holds(&AGENTS, "Beside"), "and holds none of it");
+
+    let nowhere = tree
+        .invoke(
+            &caller,
+            request(
+                RemoteActionTarget {
+                    provider: tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER.to_owned(),
+                    address: tilo_actions::ActionAddress::new("workspace.nothing", "add"),
+                },
+                json!({}),
+            ),
+        )
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten();
+    assert!(
+        matches!(&nowhere, Some(Err(error)) if !error.to_string().is_empty()),
+        "an address nothing of the workspace publishes is refused in words: {nowhere:?}"
+    );
+
+    // A person the workspace lets only view adds nothing to its emoji.
+    let viewer = ed25519_dalek::SigningKey::from_bytes(&[0x76; 32]);
+    let viewer_device = ed25519_dalek::SigningKey::from_bytes(&[0x77; 32]);
+    let owner = daemon.workspaces.device_cert();
+    tilo_rt::app()
+        .handle()
+        .block_on(daemon.workspaces.copies().add_member(
+            &workspace,
+            &owner,
+            tilo_workspace_service::workspaces::AddMemberRequest {
+                request_id: [0x76; 32],
+                user_public_key: viewer.verifying_key().to_bytes(),
+                place: tilo_workspace_service::workspaces::MemberPlace::Role(
+                    tilo_server_protocol::workspaces::Role::Viewer,
+                ),
+                name: Some("Vera".into()),
+            },
+        ))
+        .expect("the owner adds a viewer");
+    let as_viewer = Caller::authenticated(
+        viewer.verifying_key().to_bytes(),
+        viewer_device.verifying_key().to_bytes(),
+    )
+    .in_workspace(workspace.clone());
+    let refused = daemon
+        .workspaces
+        .copies()
+        .providers()
+        .invoke(
+            &as_viewer,
+            request(
+                at(&EMOJI, "add-emoji"),
+                json!({"name": "vera", "image": PNG}),
+            ),
+        )
+        .and_then(|pending| {
+            pending
+                .wait_timeout(tilo_test_env::hang_bound())
+                .ok()
+                .flatten()
+        });
+    assert!(
+        !matches!(&refused, Some(Ok(receipt)) if matches!(receipt.status, ReceiptStatus::Completed { .. })),
+        "a viewer's add is refused: {refused:?}"
+    );
+    assert!(!holds(&EMOJI, "vera"), "and the record holds none of it");
+}

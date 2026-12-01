@@ -488,7 +488,7 @@ impl Resolver<'_> {
 
 /// The type name of a resource kind: its last segment in upper camel case (`chat.workspace`
 /// is `Workspace`), or its last two when a record or enum of the app already has that name
-/// (`tilo.workspace.emoji` is `WorkspaceEmoji`).
+/// (`workspace.emoji` is `WorkspaceEmoji`).
 fn class_names(surfaces: &[&Surface]) -> BTreeMap<String, String> {
     let declared: Vec<&str> = surfaces
         .iter()

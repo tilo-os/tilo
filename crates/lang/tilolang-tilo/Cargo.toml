@@ -66,12 +66,10 @@ collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../..
 tilo-resource-store = { version = "0.1.0", path = "../../core/resource-store" }
 tilo-app-id = { version = "0.1.0", path = "../../core/tilo-app-id" }
 wire-frame = { package = "tilo-wire-frame", version = "0.1.0", path = "../../platform/wire-frame" }
-# The workspace's emoji, a native record an app keeps for its whole workspace, whose surface a
-# package keeping it publishes beside its own (the moderation record's surface is the file beside
-# its model, which this host reads without linking that app's crate).
-tilo-workspace-emoji = { version = "0.1.0", path = "../../core/tilo-workspace-emoji" }
 
 [dev-dependencies]
+# The workspace's emoji, which Chat's tests add, react with and draw.
+tilo-workspace-emoji = { version = "0.1.0", path = "../../core/tilo-workspace-emoji" }
 # The `--rust` template's crate, built for this machine in its tests: what a package's Rust
 # declares with `#[tilolang_rust::package]`.
 tilolang-rust = { version = "0.1.0", path = "../tilolang-rust" }

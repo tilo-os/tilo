@@ -1006,14 +1006,14 @@ fn a_package_keeping_a_workspace_record_publishes_its_surface() {
         "{chat:?}"
     );
     assert!(
-        chat.iter().any(|kind| kind == "tilo.workspace.emoji"),
-        "{chat:?}"
+        !chat.iter().any(|kind| kind == "workspace.emoji"),
+        "the workspace's emoji are the workspace's own record, not Chat's: {chat:?}"
     );
     let counter = kinds(&counter());
     assert!(
         !counter
             .iter()
-            .any(|kind| kind == "tilo.moderation" || kind == "tilo.workspace.emoji"),
+            .any(|kind| kind == "tilo.moderation" || kind == "workspace.emoji"),
         "another app publishes none of Chat's records: {counter:?}"
     );
 }

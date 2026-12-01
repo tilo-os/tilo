@@ -1601,7 +1601,7 @@ async function applyChannelOne({ calls, account, item, queued, log }) {
 /// The workspace's emoji as Discord takes them: each name, the content address of its picture and
 /// the picture itself.
 export async function wantedEmoji(calls, log = () => {}) {
-  const record = "so.tilo.chat/derived:tilo.workspace.emoji@tab:0000000000000000";
+  const record = "tilo.workspace/derived:workspace.emoji@tab:0000000000000000";
   let read;
   try {
     read = await calls.state(record);
