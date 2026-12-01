@@ -19,7 +19,7 @@ use winit::event::{ElementState, WindowEvent};
 
 use crate::headless::{Driver, Framed};
 use crate::state::State;
-use crate::{widget::Column, widget::Text};
+use crate::{widget::Button, widget::Column, widget::Text};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{widget::TaffyTreeExt as _, widget::Widget};
 
@@ -596,5 +596,71 @@ fn a_part_laid_out_and_never_drawn_asks_once_for_its_measure() {
         0,
         "the layout pass answered it; no draw has to: {:?}",
         driver.last_relayout()
+    );
+}
+
+// ---- a shot that outlines what a press reaches ----
+
+/// A shot can outline the area each control takes a press in, and only the shot carries the ink:
+/// the frame the layout check reads its pixels from is the window's own drawing with outlines on,
+/// so a finding never comes from the outline, and a shot with outlines off is the plain frame.
+#[cfg(feature = "native")]
+#[test]
+fn a_shot_outlines_press_targets_and_the_frame_the_checks_read_stays_plain() {
+    let mut driver = Driver::for_root(
+        State::new(),
+        Column::new().push(Box::new(Button::new("press", "Press"))),
+        (240, 120),
+        Theme::dark(),
+    );
+    let plain = driver.render_rgba();
+    let (width, height) = driver.device_size();
+    let scale = driver.input_scale();
+    let target = driver
+        .targets()
+        .into_values()
+        .next()
+        .expect("the button takes a press");
+    let dir = tempfile::tempdir().unwrap();
+    let shot = |driver: &Driver, name: &str| {
+        let file = dir.path().join(name);
+        driver.render_png(&file);
+        image::open(&file).unwrap().to_rgb8()
+    };
+    let bare = shot(&driver, "bare.png");
+
+    assert!(driver.outline_targets(true), "the outlines turn on");
+    assert_eq!(
+        driver.render_rgba(),
+        plain,
+        "the frame the checks read carries no outline"
+    );
+    let outlined = shot(&driver, "outlined.png");
+    // On the middle of the target's top edge the shot carries the outline's ink: a pixel there
+    // that was not before, which the plain shot does not have.
+    let x = tilo_ui_base::num::u32_of_f64((target.center().x * scale).round()).min(width - 1);
+    let edge = tilo_ui_base::num::u32_of_f64((target.y0 * scale).round()).min(height - 1);
+    let inked = (edge.saturating_sub(1)..=(edge + 1).min(height - 1))
+        .filter(|&y| outlined.get_pixel(x, y) != bare.get_pixel(x, y))
+        .count();
+    assert!(
+        inked > 0,
+        "the outline lies on the target's top edge at ({x}, {edge})"
+    );
+    // The drawing under the outline is the frame's own.
+    let centre = (
+        x,
+        tilo_ui_base::num::u32_of_f64((target.center().y * scale).round()).min(height - 1),
+    );
+    assert_eq!(
+        outlined.get_pixel(centre.0, centre.1),
+        bare.get_pixel(centre.0, centre.1)
+    );
+
+    assert!(driver.outline_targets(false), "the outlines turn off");
+    assert_eq!(
+        shot(&driver, "again.png"),
+        bare,
+        "a shot with no outlines is the plain shot again"
     );
 }
