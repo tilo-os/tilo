@@ -60,11 +60,9 @@ impl DesktopHandle {
     /// # Errors
     /// Why it could not, which the action that asked answers as a refusal.
     pub fn perform_verb(&self, verb: &ChromeEffect) -> Result<Carried, String> {
-        if let Some(carried) = self.perform_workspace_verb(verb) {
-            return Ok(carried);
-        }
         if let Some(carried) = self
-            .perform_strip_verb(verb)
+            .perform_workspace_verb(verb)
+            .or_else(|| self.perform_strip_verb(verb))
             .or_else(|| self.perform_bar_verb(verb))
             .or_else(|| self.perform_shortcut_verb(verb))
         {
@@ -322,14 +320,10 @@ impl DesktopHandle {
     }
 
     /// What the desktop does to its workspaces and strips by address: `None` for a verb of another
-    /// kind. A refusal is said at once, as the person's own gesture would be.
-    fn perform_workspace_verb(&self, verb: &ChromeEffect) -> Option<Carried> {
-        let report = |done: Result<(), String>| {
-            if let Err(refusal) = done {
-                self.acknowledge(refusal);
-            }
-            Some(Carried::Done)
-        };
+    /// kind. A workspace or strip the call names that is not here refuses it, as every other verb
+    /// is refused: the caller hears why, whoever made the call.
+    fn perform_workspace_verb(&self, verb: &ChromeEffect) -> Option<Result<Carried, String>> {
+        let report = |done: Result<(), String>| Some(done.map(|()| Carried::Done));
         match verb {
             ChromeEffect::Rename {
                 strip: Some(strip),
@@ -369,15 +363,15 @@ impl DesktopHandle {
             }
             ChromeEffect::JoinWorkspace => {
                 self.ask(DesktopAsk::HostAction(JOIN_WORKSPACE.to_owned()));
-                Some(Carried::Done)
+                Some(Ok(Carried::Done))
             }
             ChromeEffect::OpenSettings { link } => {
                 self.ask(DesktopAsk::OpenSettings(link.clone()));
-                Some(Carried::Done)
+                Some(Ok(Carried::Done))
             }
             ChromeEffect::ShowInFiles { path } => {
                 self.ask(DesktopAsk::ShowInFiles(path.clone()));
-                Some(Carried::Done)
+                Some(Ok(Carried::Done))
             }
             ChromeEffect::LeaveWorkspace { workspace } => report(
                 workspace
@@ -396,7 +390,7 @@ impl DesktopHandle {
             ),
             ChromeEffect::WorkspaceSettings => {
                 self.ask(DesktopAsk::HostAction(WORKSPACE_SETTINGS.to_owned()));
-                Some(Carried::Done)
+                Some(Ok(Carried::Done))
             }
             _ => None,
         }
