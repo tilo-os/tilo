@@ -1901,6 +1901,36 @@ async fn a_workspace_moved_here_keeps_its_identity() {
     server.shutdown().await;
 }
 
+/// Keep `app` at 3.1.4 in the package cache `store`, as an install leaves it: its entry in the
+/// cache's registry, under the package root `root` and signed by `publisher`, and its manifest,
+/// which a founding reads to learn whether the app changes the system's settings.
+fn cache_package(store: &std::path::Path, app: &str, root: &str, publisher: &str) {
+    let manifest = store.join("pkgs").join(root).join("manifest.toml");
+    std::fs::write(
+        store.join("registry.toml"),
+        format!(
+            "[[entry]]\nid = \"{app}\"\nversion = \"3.1.4\"\n\
+             package_id_hex = \"{root}\"\npublisher_key_hex = \"{publisher}\"\n\
+             payload_root = \"{}\"\nmanifest_path = \"{}\"\n",
+            store.join("payloads").join(root).display(),
+            manifest.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    std::fs::write(
+        &manifest,
+        format!(
+            "[package]\nid = \"{app}\"\nversion = \"3.1.4\"\nkind = \"app\"\n\n\
+             [publisher]\nidentity = \"ed25519:{publisher}\"\nsignature = \"\"\n\n\
+             [sandbox]\nnamespaces = [\"user\"]\nseccomp = \"tilo-default\"\n\
+             landlock = \"strict\"\n\n[sandbox.net]\nmode = \"off\"\n\n\
+             [entrypoint]\nbin = \"bin/app\"\ntype = \"gui\"\n"
+        ),
+    )
+    .unwrap();
+}
+
 /// A workspace made on a device no registry has answered yet — fresh from its install, or offline
 /// at first use — starts with every default app: the ones its package cache already holds,
 /// recorded as the release the cache has (its version, package root and publisher), and the rest
@@ -1914,21 +1944,7 @@ async fn a_workspace_made_with_no_catalogue_starts_with_the_defaults_the_cache_h
     std::fs::create_dir_all(&config).unwrap();
     let app = fleet_catalogue::default_apps()[0];
     let (root, publisher) = ("9a".repeat(32), "2b".repeat(32));
-    std::fs::write(
-        store.join("registry.toml"),
-        format!(
-            "[[entry]]\nid = \"{app}\"\nversion = \"3.1.4\"\n\
-             package_id_hex = \"{root}\"\npublisher_key_hex = \"{publisher}\"\n\
-             payload_root = \"{}\"\nmanifest_path = \"{}\"\n",
-            store.join("payloads").join(&root).display(),
-            store
-                .join("pkgs")
-                .join(&root)
-                .join("manifest.toml")
-                .display(),
-        ),
-    )
-    .unwrap();
+    cache_package(&store, app, &root, &publisher);
     let mut env = tilo_test_env::ScopedEnv::new();
     // The cache is this test's whole store, and no registry is configured to answer.
     env.remove("TILO_APPS_SYSTEM_DIR")
