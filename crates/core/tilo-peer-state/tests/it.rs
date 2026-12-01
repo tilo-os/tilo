@@ -41,3 +41,5 @@ mod direct_two_devices;
 mod private_first_write;
 #[path = "renewed_enrollment.rs"]
 mod renewed_enrollment;
+#[path = "sealed_draft_cost.rs"]
+mod sealed_draft_cost;

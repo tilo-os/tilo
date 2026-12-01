@@ -174,37 +174,39 @@ pub fn draft_local_write(
                 .map_err(|error| error.to_string())
         }
     });
-    // A write of a sealed record is decided over the record its history opens to, as every
-    // reader that opens it decides it.
-    let base = sealed.and_then(|keys| decided_record(peer, keys, (app, document)));
-    let envelopes = frames
-        .into_iter()
-        .zip(0u64..)
-        .map(|(frame, drafted)| {
-            let frame = match commit {
-                Some(commit) => commit
-                    .frame(&frame)
-                    .map_err(|error| WriteRefusal::Refused(error.to_string()))?,
-                None => frame,
-            };
-            peer.draft_checked_write(
-                (app, document),
-                readers,
-                &frame,
-                (
-                    seal.as_mut().map(|seal| seal as &mut SealCheckpoint<'_>),
-                    base.as_ref(),
-                ),
-                *device,
-                drafted,
-                now,
-            )
-            .map_err(|refusal| match refusal {
-                crate::state::DraftRefusal::Change(change) => WriteRefusal::ChangeRefused(change),
-                crate::state::DraftRefusal::Refused(reason) => WriteRefusal::Refused(reason),
+    let draft = |base: Option<&automerge::AutoCommit>| {
+        frames
+            .into_iter()
+            .zip(0u64..)
+            .map(|(frame, drafted)| {
+                let frame = match commit {
+                    Some(commit) => commit
+                        .frame(&frame)
+                        .map_err(|error| WriteRefusal::Refused(error.to_string()))?,
+                    None => frame,
+                };
+                peer.draft_checked_write(
+                    (app, document),
+                    readers,
+                    &frame,
+                    (
+                        seal.as_mut().map(|seal| seal as &mut SealCheckpoint<'_>),
+                        base,
+                    ),
+                    *device,
+                    drafted,
+                    now,
+                )
+                .map_err(|refusal| match refusal {
+                    crate::state::DraftRefusal::Change(change) => {
+                        WriteRefusal::ChangeRefused(change)
+                    }
+                    crate::state::DraftRefusal::Refused(reason) => WriteRefusal::Refused(reason),
+                })
             })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let envelopes = over_decided_record(peer, *device, (app, document), (sealed, now), draft)?;
     // A sealed write split into frames is decided once whole, as the segment that completes it:
     // that one claims the whole write's changes, so a reader that holds the record sealed, and
     // decides it by what its claims name, can decide it.
@@ -224,14 +226,20 @@ pub fn draft_local_write(
     Ok((envelopes, author))
 }
 
-/// `record` of `app` as a device with `keys` opens it, for a write of it to be decided over: `None`
-/// where it is kept in the clear, or a write of its history does not open or cannot be decided
-/// here, and the write is decided where it is read instead.
-fn decided_record(
+/// `draft`, given the record a write of `record` of `app` by `device` is decided over: for a record
+/// sealed under `sealed`, the record its history opens to, as every reader that opens it decides
+/// it, kept opened by this device, which opens only what its history took in since its last
+/// write.
+fn over_decided_record<R>(
     peer: &StatePeer,
-    keys: &key_group::ContentKeys,
+    device: [u8; 32],
     (app, record): (&str, &str),
-) -> Option<automerge::AutoCommit> {
+    (sealed, now): (Option<&key_group::ContentKeys>, SystemTime),
+    draft: impl FnOnce(Option<&automerge::AutoCommit>) -> R,
+) -> R {
+    let Some(keys) = sealed else {
+        return draft(None);
+    };
     let mut open = |op: &collab_types::SignedOp| {
         let metadata = op.encryption.ok_or("the write is not sealed")?;
         let ciphertext = collab_types::sealed_ciphertext(op).map_err(|error| error.to_string())?;
@@ -239,13 +247,7 @@ fn decided_record(
             .map(|plaintext| plaintext.to_vec())
             .map_err(|error| error.to_string())
     };
-    let stored = peer.publication().held_document(app, record)?;
-    tilo_failure::ignored!(
-        "a write whose record does not open here is decided where the record is read",
-        stored.decided_base(&mut open).ok()
-    )
-    .flatten()
-    .map(crate::state::DecidedBase::into_record)
+    peer.over_decided_record(device, (app, record), now, &mut open, draft)
 }
 
 /// The write as it was admitted, for a caller that keeps the frame it was carried as.

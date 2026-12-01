@@ -398,8 +398,9 @@ async fn the_server_s_own_device_decides_what_an_older_version_wrote_from_its_se
 /// decided over the record the history before it opens to: the copy a device keeps of a sealed
 /// record holds none of its writes. An edit outside the version's footprint is refused, kept as
 /// the device's verdict where the shell shows refusals, and the edit after it, which does not
-/// build on it, is decided without it. Two devices receiving the same history read the same
-/// record and reach the same verdict.
+/// build on it, is decided without it. A device that receives the edit as it is written and one
+/// that joins after it and opens it from the history read the same record and reach the same
+/// verdict.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_sealed_record_reads_the_edits_its_version_allows_and_names_the_one_it_does_not() {
     let started = started().await;
@@ -410,24 +411,33 @@ async fn a_sealed_record_reads_the_edits_its_version_allows_and_names_the_one_it
     let note = issues_route();
     let mut document = write_history(&laptop, &note, &started.surface);
     let issues = document.get(automerge::ROOT, "issues").unwrap().unwrap().1;
-
-    // Two members' pages read all three edits.
-    let mut pages = Vec::new();
-    for label in ["browser", "tablet"] {
+    let page_of = |label: &str| {
         let device = enrol(&started.root, label, DeviceCapabilities::member());
         let page = start_peer(
             started.server.iroh(),
             device.cert.clone(),
             started.server_device.cert.clone(),
-            device.key.clone(),
+            device.key,
         );
         page.join_placed(WORKSPACE, "Workspace").unwrap();
-        ready(&[&page]).await;
-        page.send(Cmd::OpenRoute(note.clone())).unwrap();
-        wait_keyed(&page, &note).await;
-        crate::support::holds(&page, &note, &document).await;
-        pages.push(page);
-    }
+        page
+    };
+    let verdict = |page: &Link| {
+        page.engine()
+            .owner()
+            .write_refusals(workspace())
+            .into_iter()
+            .filter(|refusal| refusal.author == writer)
+            .map(|refusal| refusal.seq)
+            .collect::<Vec<_>>()
+    };
+
+    // A member's page reads all three edits.
+    let page = page_of("browser");
+    ready(&[&page]).await;
+    page.send(Cmd::OpenRoute(note.clone())).unwrap();
+    wait_keyed(&page, &note).await;
+    crate::support::holds(&page, &note, &document).await;
 
     // The laptop edits the record's title, outside what editing an issue may write.
     let named = Some(*blake3::hash(&started.surface).as_bytes());
@@ -440,33 +450,37 @@ async fn a_sealed_record_reads_the_edits_its_version_allows_and_names_the_one_it
     );
     send(&laptop, &note, 5, vec![(refused.0, named, refused.1)]);
 
-    // Each page keeps its verdict on the title, which shows until the author's next write lands,
+    // The page keeps its verdict on the title, which shows until the author's next write lands,
     // and reads nothing of it.
-    for page in &pages {
-        wait_for("the page's verdict on the title edit", || {
-            let refused = page
-                .engine()
-                .owner()
-                .write_refusals(workspace())
-                .into_iter()
-                .filter(|refusal| refusal.author == writer)
-                .map(|refusal| refusal.seq)
-                .collect::<Vec<_>>();
-            async move { (refused == [5]).then_some(()) }
-        })
-        .await;
-        let read = crate::support::resource_of(page, &note).unwrap();
-        assert!(
-            read.get(automerge::ROOT, "title").unwrap().is_none(),
-            "nothing of the refused edit reads"
-        );
-    }
+    wait_for("the page's verdict on the title edit", || {
+        let refused = verdict(&page);
+        async move { (refused == [5]).then_some(()) }
+    })
+    .await;
+    let read = crate::support::resource_of(&page, &note).unwrap();
+    assert!(
+        read.get(automerge::ROOT, "title").unwrap().is_none(),
+        "nothing of the refused edit reads"
+    );
+
+    // Another member's page joins after the edit, opens it from the history once its keys
+    // arrive, and keeps the same verdict.
+    let later = page_of("tablet");
+    ready(&[&later]).await;
+    later.send(Cmd::OpenRoute(note.clone())).unwrap();
+    wait_keyed(&later, &note).await;
+    crate::support::holds(&later, &note, &document).await;
+    wait_for("the later page's verdict on the title edit", || {
+        let refused = verdict(&later);
+        async move { (refused == [5]).then_some(()) }
+    })
+    .await;
 
     // A fourth issue on the record without the title is decided without it, alike on both.
     let fourth = edited(&laptop, &mut document, (&issues, "issue-4"), "issue-4");
     send(&laptop, &note, 6, vec![(fourth.0, named, fourth.1)]);
-    let mut here = crate::support::holds(&pages[0], &note, &document).await;
-    let mut there = crate::support::holds(&pages[1], &note, &document).await;
+    let mut here = crate::support::holds(&page, &note, &document).await;
+    let mut there = crate::support::holds(&later, &note, &document).await;
     assert_eq!(
         there.get_heads(),
         here.get_heads(),

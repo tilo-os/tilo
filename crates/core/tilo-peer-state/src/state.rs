@@ -78,7 +78,6 @@ mod schedules_tests;
 pub(crate) mod test_desktops;
 pub use delegates::{ActingAs, DelegateInactive, DelegateRow, DelegatedAgent};
 mod local_admission;
-pub(crate) use document_capture::OpenedRefusal;
 pub(crate) use local_admission::DraftRefusal;
 pub use local_admission::NotAdmitted;
 mod local_outbox;
@@ -119,7 +118,7 @@ pub use checkpoints::CHECKPOINT_CHECKS_KEY;
 pub(crate) use checkpoints::kept_by as checkpoint_check_kept_by;
 mod compaction_set;
 mod decided_base;
-pub(crate) use decided_base::DecidedBase;
+mod decided_records;
 mod quarantine;
 mod sealed_compaction;
 mod sealed_history;
@@ -440,6 +439,9 @@ pub struct StatePeer {
     /// governance change it commits names. Never persisted: it is set for one
     /// administration and cleared when it is committed.
     action_stamp: Option<governance_writes::ActionStamp>,
+    /// The sealed records this device keeps opened to decide its writes and verdicts over,
+    /// shared by every copy of this state. Never persisted.
+    decided: decided_records::DecidedRecords,
 }
 
 /// The Automerge actor a workspace host's own changes to a workspace are made under,

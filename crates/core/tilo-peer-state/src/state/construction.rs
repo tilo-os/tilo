@@ -113,6 +113,7 @@ impl StatePeer {
             governance_now: None,
             copied: std::collections::BTreeMap::new(),
             action_stamp: None,
+            decided: super::decided_records::DecidedRecords::default(),
         })
     }
     /// Write `identity`'s member row and roster name into `doc`, this

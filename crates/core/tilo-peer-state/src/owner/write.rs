@@ -10,6 +10,7 @@
 use crate::AdmissionError;
 use crate::owner::{DeviceWorkspaces, NeighbourMsg, SystemTime, WorkspaceId, stored};
 use collab_types::signer::DeviceSigner;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// Why the device committed none of a write.
@@ -374,17 +375,6 @@ impl DeviceWorkspaces {
                 let mut unkept = Vec::new();
                 for (message, report) in &heard {
                     let verdict = match report {
-                        // This device opened the sealed change and the workspace's rules refuse
-                        // it: its readers read the record without it, and its author is told.
-                        Ok(report) if let Some(refused) = report.opened_refusal() => {
-                            live.workspace_mut().refuse_write(
-                                &device,
-                                message,
-                                &crate::AdmissionError::ChangeRefused(Box::new(refused.clone())),
-                                signed,
-                                now,
-                            )
-                        }
                         Ok(_) => live
                             .workspace_mut()
                             .clear_landed_write(&device, message, signed, now),
@@ -405,6 +395,35 @@ impl DeviceWorkspaces {
                 // the writes are dropped once every device with the record's keys has.
                 let keys = self.0.history_keys.lock().clone();
                 if let Some(keys) = keys {
+                    // A sealed write this device opens and the workspace's rules refuse is read
+                    // without by every reader, and its author is told.
+                    let written: BTreeSet<(String, String)> = heard
+                        .iter()
+                        .filter_map(|(message, report)| match (message, report) {
+                            (
+                                NeighbourMsg::AppDocument {
+                                    app_id,
+                                    document_id,
+                                    envelope,
+                                    ..
+                                },
+                                Ok(_),
+                            ) if envelope.encryption.is_some() => {
+                                Some((app_id.clone(), document_id.clone()))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    let (filed, errors) = file_opened_verdicts(
+                        live,
+                        &device,
+                        keys.as_ref(),
+                        written,
+                        (signed, now),
+                        workspace,
+                    );
+                    kept |= filed;
+                    unkept.extend(errors);
                     let (filed, errors) = check_leading_checkpoints(
                         live,
                         &device,
@@ -417,6 +436,57 @@ impl DeviceWorkspaces {
                     kept |= filed;
                     unkept.extend(errors);
                 }
+                signed.settled()?;
+                for error in unkept {
+                    tracing::warn!(%error, "a document write's verdict was not kept");
+                }
+                if kept {
+                    record.generation = record.generation.checked_add(1).ok_or_else(|| {
+                        WriteRefusal::Refused("native owner generation exhausted".into())
+                    })?;
+                }
+                Ok(kept)
+            })?;
+            if kept {
+                self.publish_document(workspace, &candidate, record, None)?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Keep this device's verdicts on the sealed writes of `workspace` the workspace's rules
+    /// refuse that it opens now and has not said yet, signed by `signer`: a write this device
+    /// kept before it could open it (it joined after it, or its keys came after it, or it waited
+    /// for the app version it names) is decided once it opens, and its author told, as one it
+    /// opened as it arrived is.
+    ///
+    /// # Errors
+    /// This device keeps no such workspace, `signer` is not this device's, signing failed, or
+    /// the verdicts cannot be committed.
+    pub async fn keep_opened_verdicts(
+        &self,
+        workspace: WorkspaceId,
+        signer: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<(), String> {
+        let Some(keys) = self.0.history_keys.lock().clone() else {
+            return Ok(());
+        };
+        signed_turn(signer, |signed| {
+            let _turn = self.0.mutation.lock();
+            let candidate = self.view(workspace)?;
+            let device = candidate.device().clone();
+            let (kept, record) = candidate.change(|live, record| -> Result<bool, String> {
+                let sealed = live.sealed_records().into_iter().collect();
+                let (kept, unkept) = file_opened_verdicts(
+                    live,
+                    &device,
+                    keys.as_ref(),
+                    sealed,
+                    (signed, now),
+                    workspace,
+                );
                 signed.settled()?;
                 for error in unkept {
                     tracing::warn!(%error, "a document write's verdict was not kept");
@@ -930,6 +1000,56 @@ fn refusal_of(refused: crate::NotAdmitted) -> WriteRefusal {
 /// Check each record's leading checkpoint in `live` against the writes it stands in for, once
 /// they are here, and keep that this device did: the writes are dropped once every device with
 /// the record's keys has. Answers what was kept, and why nothing was.
+/// File `device`'s verdict on each sealed write of the `records` (app and record) of `live` the
+/// workspace's rules refuse that it opens with `keys` and has not filed yet, signed by `signed`:
+/// whether the workspace changed, and the verdicts that could not be kept.
+fn file_opened_verdicts(
+    live: &mut crate::StatePeer,
+    device: &tilo_user_identity::DeviceCert,
+    keys: &dyn super::SealedHistoryKeys,
+    records: BTreeSet<(String, String)>,
+    (signed, now): (&dyn DeviceSigner, SystemTime),
+    workspace: WorkspaceId,
+) -> (bool, Vec<String>) {
+    let mut kept = false;
+    let mut unkept = Vec::new();
+    for (app, record) in records {
+        let verdicts = live.opened_verdicts(
+            device.device_public_key,
+            (&app, &record),
+            now,
+            &mut |write| keys.open(workspace, write),
+        );
+        if verdicts.is_empty() {
+            continue;
+        }
+        // A verdict this device filed already is not filed again.
+        let filed = live.workspace().write_refusals();
+        for (write, refused) in verdicts {
+            if filed.iter().any(|said| {
+                said.app == app
+                    && said.record == record
+                    && said.author == *write.author.as_bytes()
+                    && said.seq >= write.seq
+            }) {
+                continue;
+            }
+            match live.workspace_mut().refuse_signed_write(
+                device,
+                (&app, &record),
+                &write,
+                &crate::AdmissionError::ChangeRefused(refused),
+                signed,
+                now,
+            ) {
+                Ok(filed) => kept |= filed,
+                Err(error) => unkept.push(error),
+            }
+        }
+    }
+    (kept, unkept)
+}
+
 fn check_leading_checkpoints(
     live: &mut crate::StatePeer,
     device: &tilo_user_identity::DeviceCert,

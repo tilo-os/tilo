@@ -271,6 +271,18 @@ impl KeptDocument {
         self.0 = None;
     }
 
+    /// The record as the writes opened so far build it, without those the workspace's rules
+    /// refuse: what the next write of its history is decided over.
+    pub(crate) fn record(&self) -> Option<&AutoCommit> {
+        self.0.as_ref().map(|opened| &opened.document)
+    }
+
+    /// The writes the reads of what is kept found the workspace's rules refuse, by their place in
+    /// the history, each with its refusal.
+    pub(crate) fn verdicts(&self) -> &[(usize, Box<crate::ChangeRefused>)] {
+        self.0.as_ref().map_or(&[], |opened| &opened.verdicts)
+    }
+
     /// The sealed writes the reads of what is kept left out because the workspace's rules refuse
     /// them, or because they build on one that is: the record reads without them, and every
     /// reader that opens them leaves out the same.
@@ -355,10 +367,9 @@ struct Opened {
     refusing: super::sealed_compaction::RefusedChanges,
     /// The writes left out for that.
     refused: Vec<super::sealed_compaction::UnmergedWrite>,
-    /// The record the writes opened so far and taken in build, in the history's order: what the
-    /// next write opened is decided over. It goes on from one read to the next as `document`
-    /// does, so a read that stopped when its turn was over decides the rest as one read would.
-    decided: super::decided_base::DecidedBase,
+    /// The writes the workspace's rules refuse, by their place in the history, with the refusal:
+    /// what this device files as its verdict on each.
+    verdicts: Vec<(usize, Box<crate::ChangeRefused>)>,
 }
 
 impl Opened {
@@ -892,7 +903,7 @@ fn opened_history(
                 waiting: Vec::new(),
                 refusing: super::sealed_compaction::RefusedChanges::of(document),
                 refused: Vec::new(),
-                decided: super::decided_base::DecidedBase::over((*document.doc).clone()),
+                verdicts: Vec::new(),
                 // The document's cleartext part as it stands, which is what a sealed history opens
                 // onto ([`super::sealed_compaction::open_sealed_after`]): a compaction folds the
                 // writes it opened into it and leaves the checkpoint it was covered by behind, so
@@ -984,7 +995,6 @@ fn open_history<'a>(
     // write may carry, and the next read goes on from there.
     let in_turns = crate::opening::in_a_turn();
     let mut writes = std::mem::take(&mut opened.waiting);
-    let mut fresh = 0_usize;
     let mut ops = document
         .sealed
         .iter()
@@ -1040,54 +1050,43 @@ fn open_history<'a>(
                 .map_err(checkpoint_refused)?;
                 read.refuse_in(&mut opened.refusing);
                 opened.refused.extend(read.named().iter().cloned());
-                let read = read.instead.unwrap_or(mutation);
-                opened
-                    .decided
-                    .take(&read)
-                    .map_err(PeerDocumentReadError::Opening)?;
-                writes.push((index, read));
-                fresh = fresh.saturating_add(1);
-                opened.count = index.saturating_add(1);
-                opened.last = Some(op.signature);
-                continue;
-            }
-            match peer.check_write_in_log((app, record), op, &mutation, opened.decided.record()) {
-                Ok(()) => {
-                    opened
-                        .decided
-                        .take(&mutation)
-                        .map_err(PeerDocumentReadError::Opening)?;
-                    writes.push((index, mutation));
-                    fresh = fresh.saturating_add(1);
-                }
-                Err(OpenedRefusal::Refused(refused)) => {
-                    opened.refusing.refuse(&mutation);
-                    opened
-                        .refused
-                        .push(super::sealed_compaction::UnmergedWrite {
-                            author: *op.author.as_bytes(),
-                            seq: op.seq,
-                            reason: super::sealed_compaction::UnmergedReason::Refused {
-                                refusal: refused.reason,
-                            },
-                        });
-                }
-                Err(OpenedRefusal::CannotDecide(reason)) => {
-                    return Err(PeerDocumentReadError::Opening(reason));
+                writes.push((index, read.instead.unwrap_or(mutation)));
+            } else {
+                // Decided over the record the writes before it that were taken in build, which
+                // each write taken in is merged into before the next is decided.
+                match peer.check_write_in_log((app, record), op, &mutation, &opened.document) {
+                    Ok(()) => writes.push((index, mutation)),
+                    Err(OpenedRefusal::Refused(refused)) => {
+                        opened.refusing.refuse(&mutation);
+                        opened
+                            .refused
+                            .push(super::sealed_compaction::UnmergedWrite {
+                                author: *op.author.as_bytes(),
+                                seq: op.seq,
+                                reason: super::sealed_compaction::UnmergedReason::Refused {
+                                    refusal: refused.reason.clone(),
+                                },
+                            });
+                        opened.verdicts.push((index, refused));
+                    }
+                    Err(OpenedRefusal::CannotDecide(reason)) => {
+                        return Err(PeerDocumentReadError::Opening(reason));
+                    }
                 }
             }
-        }
-        opened.count = index.saturating_add(1);
-        opened.last = Some(op.signature);
-        if in_turns && fresh >= WRITES_PER_LOOK && ops.peek().is_some() {
-            fresh = 0;
-            if merge_a_look(&mut opened, &mut writes, &signers)? {
+            opened.count = index.saturating_add(1);
+            opened.last = Some(op.signature);
+            if merge_a_look(&mut opened, &mut writes, &signers)? && in_turns && ops.peek().is_some()
+            {
                 opened.waiting = writes;
                 kept.0 = Some(opened);
                 crate::opening::stopped();
                 return Err(PeerDocumentReadError::Incomplete);
             }
+            continue;
         }
+        opened.count = index.saturating_add(1);
+        opened.last = Some(op.signature);
     }
     opened.merge_last(writes, &signers)?;
     Ok(kept.0.insert(opened).read())
@@ -1153,10 +1152,6 @@ impl Opened {
         Ok(())
     }
 }
-
-/// Writes a read within a turn merges between looks at whether the turn is over. Each: merging a
-/// write into a large document costs milliseconds already, and a look costs nothing beside it.
-pub(super) const WRITES_PER_LOOK: usize = 1;
 
 /// Merge `writes`, some of a history whose later writes are still to open, over `document`: the
 /// document, and the writes that wait for a change not in it yet, which a later write may carry.

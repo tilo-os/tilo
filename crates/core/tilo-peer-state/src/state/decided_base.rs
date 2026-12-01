@@ -35,11 +35,6 @@ impl DecidedBase {
         &self.record
     }
 
-    /// The record, to decide writes over apart from this.
-    pub(crate) fn into_record(self) -> AutoCommit {
-        self.record
-    }
-
     /// Take in `mutation`: a write decided and taken in, or what a checkpoint reads as. One that
     /// builds on changes not here yet waits for a later write to bring them. One that does not
     /// merge is read without, as a reader of the record reads it.

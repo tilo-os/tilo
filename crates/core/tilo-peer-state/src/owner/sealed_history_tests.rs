@@ -452,24 +452,14 @@ async fn a_device_with_the_keys_decides_a_sealed_change_it_receives_by_what_it_o
         other => panic!("the forgery is a document write, not {other:?}"),
     };
 
-    // Kept, with the verdict beside it.
+    // Kept, and its verdict kept beside it.
     let heard = owner.receive(
         workspace,
         TransportOrigin::ServerDelta(writer),
         message.clone(),
         now,
     );
-    let refused = heard
-        .as_ref()
-        .expect("a device keeps the change")
-        .opened_refusal()
-        .expect("the report says the workspace's rules refuse what it opens to")
-        .clone();
-    assert!(
-        refused.changes.contains(&forged_change),
-        "the refusal names the change: {:?}",
-        refused.changes
-    );
+    assert!(heard.is_ok(), "a device keeps the change: {heard:?}");
     owner
         .keep_verdicts(workspace, &[(&message, &heard)], &member_key(), now)
         .await

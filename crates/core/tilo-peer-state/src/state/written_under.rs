@@ -389,6 +389,7 @@ impl StatePeer {
                 .or_else(|| self.core.workspace_doc.clone().map(Box::new)),
             copied: self.copied.clone(),
             action_stamp: None,
+            decided: self.decided.clone(),
         }
     }
 

@@ -4,6 +4,7 @@ use super::sealed_compaction_tests::{
     APP, RECORD as RESOURCE, fixture, open, person, sealer, write,
 };
 use super::*;
+use crate::state::document_capture::OpenedRefusal;
 use collab_types::CommitNamed as _;
 
 /// `peer`'s document with `key` set to `value`, sealed as the key holder's next write.

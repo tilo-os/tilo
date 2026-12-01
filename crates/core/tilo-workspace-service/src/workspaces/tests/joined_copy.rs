@@ -1043,6 +1043,8 @@ const ASKED_ON_LINK: std::time::Duration = std::time::Duration::from_secs(20);
 #[cfg(feature = "agents")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_host_asks_again_for_a_surface_it_lacks_when_a_device_links() {
+    use tilo_lock::MutexRecover as _;
+    const OTHER: &str = "test.other";
     // The surfaces a device keeps are the process's: no other test runs here.
     if !tilo_test_env::in_own_process_here(
         module_path!(),
@@ -1050,8 +1052,6 @@ async fn a_host_asks_again_for_a_surface_it_lacks_when_a_device_links() {
     ) {
         return;
     }
-    use tilo_lock::MutexRecover as _;
-    const OTHER: &str = "test.other";
     let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
     let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
     let (home, workspace) = home(dirs[0].path(), Arc::clone(&home_keys)).await;

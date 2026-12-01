@@ -802,6 +802,7 @@ impl StatePeer {
             governance_now: None,
             copied: std::collections::BTreeMap::new(),
             action_stamp: None,
+            decided: super::decided_records::DecidedRecords::default(),
         };
         backend::validate_pending(&peer.core.pending, peer.core.pending_bytes).map_err(err)?;
         peer.core.revocations = backend::restore_revocation_union(

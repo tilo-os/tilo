@@ -440,6 +440,7 @@ fn session_task(
         placing: BTreeMap::new(),
         emptied: false,
         live_sessions_due: BTreeSet::new(),
+        verdicts_due: BTreeSet::new(),
         kept: BTreeMap::new(),
         wants_held: BTreeMap::new(),
         live_sessions: live_session::LiveSessions::default(),
@@ -636,6 +637,10 @@ struct Task {
     /// The joined workspaces whose live session may have to be joined, followed
     /// or left ([`Self::settle_live_sessions`]).
     live_sessions_due: BTreeSet<WorkspaceId>,
+    /// The workspaces whose sealed writes this device may now open for the first time (keys
+    /// that arrived, an app version that let set-aside writes through): it keeps its verdict on
+    /// each its rules refuse ([`DeviceWorkspaces::keep_opened_verdicts`]).
+    verdicts_due: BTreeSet<WorkspaceId>,
     /// What this device keeps of each workspace's content ([`Cmd::KeepContent`]).
     kept: BTreeMap<WorkspaceId, Arc<dyn crate::content::Kept>>,
     /// The asks for content a workspace's link was not up to carry yet
@@ -2821,6 +2826,7 @@ impl Task {
             for route in std::mem::take(&mut self.new_keys) {
                 if let Ok(workspace_id) = route.workspace_id() {
                     self.live_sessions_due.insert(workspace_id);
+                    self.verdicts_due.insert(workspace_id);
                 }
                 self.release_live(&route);
                 if !self.opens_as_before.remove(&route) {
@@ -2853,6 +2859,19 @@ impl Task {
         // What the host brought into a sealed record's history is this device's to fold, as its
         // own writes are before each of them.
         let now = crate::clock::system_time(tilo_clock::unix_now_ns());
+        for workspace_id in std::mem::take(&mut self.verdicts_due) {
+            if !self.engine.holds(workspace_id) {
+                continue;
+            }
+            if let Err(error) = self
+                .engine
+                .owner()
+                .keep_opened_verdicts(workspace_id, self.signer.as_ref(), now)
+                .await
+            {
+                tracing::warn!(%error, "verdicts on sealed writes opened here stay unsaid");
+            }
+        }
         for workspace_id in self.workspaces.clone() {
             if !self.engine.holds(workspace_id) {
                 continue;
@@ -3572,6 +3591,7 @@ impl Task {
         };
         let report = replica.write(|peer| peer.redecide_set_aside(tilo_clock::wall()));
         self.follow_report(&workspace_id.to_string(), &report);
+        self.verdicts_due.insert(workspace_id);
     }
 
     /// What a workspace's content frame becomes here: an ask this device answers from what it

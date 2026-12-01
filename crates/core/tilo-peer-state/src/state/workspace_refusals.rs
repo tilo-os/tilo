@@ -436,13 +436,29 @@ impl PeerWorkspaceMut<'_> {
         else {
             return Err("a refused write is a document".into());
         };
+        self.refuse_signed_write(caller, (app_id, document_id), envelope, refused, key, now)
+    }
+
+    /// [`Self::refuse_write`], for `envelope`, a write of `record` of `app`.
+    ///
+    /// # Errors
+    /// As [`Self::record_own_write_refusal`].
+    pub(crate) fn refuse_signed_write(
+        self,
+        caller: &tilo_user_identity::DeviceCert,
+        (app_id, document_id): (&str, &str),
+        envelope: &collab_types::SignedOp,
+        refused: &crate::AdmissionError,
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
         // A verdict is filed in the workspace that refused the change, which is where its author
         // sent it and reads it, whether or not the document names that workspace: a change of
         // another workspace's document sent here is refused here, and the author is told there.
         let mut refusal = WriteRefusal {
             workspace: self.peer.core.workspace.clone(),
-            app: app_id.clone(),
-            record: document_id.clone(),
+            app: app_id.to_owned(),
+            record: document_id.to_owned(),
             author: *envelope.author.as_bytes(),
             seq: envelope.seq,
             operation: format!("{}:{}", envelope.artifact.0, envelope.seq),

@@ -225,11 +225,6 @@ pub struct NativeCommittedView {
 /// The devices holding a workspace's keys, and the instant (ns) they were
 /// asked for.
 type KeyHolders = (u64, std::collections::BTreeSet<[u8; 32]>);
-
-/// What each sealed record a batch of inputs writes opens to, by app and record, which its
-/// writes are decided over: none for one whose history does not open here. A record not here
-/// yet is opened for its next write.
-type OpenedBases = std::collections::HashMap<(String, String), Option<crate::state::DecidedBase>>;
 impl NativeCommittedView {
     pub(crate) fn new(peer: StatePeer, record: stored::StoredWorkspace) -> Self {
         Self {
@@ -728,12 +723,8 @@ impl DeviceWorkspaces {
         let candidate = self.view(workspace)?;
         let replica = candidate.replica.clone();
         let mut reports = Vec::with_capacity(inputs.len());
-        // Each sealed record's writes in the batch are decided over the record its history opens
-        // to, which each write taken in goes on building: one opening per record, not per write.
-        let mut bases = OpenedBases::default();
         for (origin, message) in inputs {
-            let report = self.admit_opened(&candidate, origin, message, now, &mut bases);
-            reports.push(report);
+            reports.push(Self::admit_with_keys(&candidate, origin, message, now));
         }
         if reports.iter().all(Result::is_err) {
             // Every input was refused: nothing changed to commit.
@@ -771,121 +762,6 @@ impl DeviceWorkspaces {
         now: SystemTime,
     ) -> Result<AdmissionReport, crate::AdmissionError> {
         Self::admit_input(candidate, origin, message, now)
-    }
-    /// [`Self::admit_with_keys`], with a sealed change this device holds the keys of opened and
-    /// decided on its contents first, by the check every reader of the record runs on it
-    /// ([`StatePeer::check_opened_write`]). It is kept, as every device without the keys keeps
-    /// it, and the report says the refusal ([`crate::AdmissionReport::opened_refusal`]), which
-    /// this device keeps as its verdict on the write: no device's admission decides a record's
-    /// history for the others.
-    fn admit_opened(
-        &self,
-        candidate: &NativeCommittedView,
-        origin: TransportOrigin,
-        message: NeighbourMsg,
-        now: SystemTime,
-        bases: &mut OpenedBases,
-    ) -> Result<AdmissionReport, crate::AdmissionError> {
-        let written = match &message {
-            NeighbourMsg::AppDocument {
-                app_id,
-                document_id,
-                ..
-            } => Some((app_id.clone(), document_id.clone())),
-            _ => None,
-        };
-        let (refused, opened) = match self.opened_verdict(candidate, &message, bases) {
-            Some((refused, mutation)) => (refused, Some(mutation)),
-            None => (None, None),
-        };
-        let mut report = Self::admit_with_keys(candidate, origin, message, now)?;
-        if matches!(report.primary, crate::InputDisposition::Accepted(_))
-            && let Some(route) = written
-        {
-            // A write taken in builds the record the next one is decided over; one refused
-            // stays out of it, as its readers read the record without it. One this device did
-            // not open here (a segment, a checkpoint) leaves the record to be opened again.
-            let built = match (&refused, &opened) {
-                (Some(_), _) => true,
-                (None, Some(mutation)) => bases.get_mut(&route).is_none_or(|base| {
-                    base.as_mut().is_none_or(|base| base.take(mutation).is_ok())
-                }),
-                (None, None) => false,
-            };
-            if !built {
-                bases.remove(&route);
-            }
-            report.opened_refusal = refused;
-        }
-        Ok(report)
-    }
-    /// What the workspace's rules refuse in `message`, a sealed change of one frame whose record
-    /// this device holds the keys of, as its readers decide it: over the record its history
-    /// opens to ([`crate::state::DecidedBase`]), opened once into `bases` for the batch. `None`
-    /// for anything else and for a change it cannot open; no refusal for one it cannot decide
-    /// yet: a reader of the record waits for that one as it waits for any write still arriving.
-    /// With the verdict, what the write opened to.
-    fn opened_verdict(
-        &self,
-        candidate: &NativeCommittedView,
-        message: &NeighbourMsg,
-        bases: &mut OpenedBases,
-    ) -> Option<(
-        Option<Box<crate::ChangeRefused>>,
-        collab_types::DocumentMutation,
-    )> {
-        let NeighbourMsg::AppDocument {
-            app_id,
-            document_id,
-            envelope,
-            ..
-        } = message
-        else {
-            return None;
-        };
-        if envelope.kind != collab_types::OpKind::Change || envelope.encryption.is_none() {
-            return None;
-        }
-        let keys = self.0.history_keys.lock().clone()?;
-        let plaintext = keys.open(candidate.workspace_id(), envelope).ok()?;
-        // A segment of a write too large for one frame is decided by the record's readers once
-        // all of it is here.
-        let collab_types::DocumentFrame::Whole(mutation) =
-            collab_types::DocumentFrame::decode(&plaintext).ok()?
-        else {
-            return None;
-        };
-        let route = (app_id.clone(), document_id.clone());
-        // The record is opened apart from the live state, which stays free for others meanwhile.
-        // One whose history does not open here is not opened again for the rest of the batch.
-        if !bases.contains_key(&route)
-            && let Some(stored) = candidate
-                .live()
-                .publication()
-                .held_document(app_id, document_id)
-        {
-            let mut open = |op: &collab_types::SignedOp| keys.open(candidate.workspace_id(), op);
-            let opened = tilo_failure::ignored!(
-                "a write whose record does not open here is decided where it is read",
-                stored.decided_base(&mut open).ok()
-            )
-            .flatten();
-            bases.insert(route.clone(), opened);
-        }
-        let decision = candidate.live().check_opened_write(
-            (app_id.as_str(), document_id.as_str()),
-            envelope,
-            &mutation,
-            bases
-                .get(&route)
-                .and_then(Option::as_ref)
-                .map(crate::state::DecidedBase::record),
-        );
-        let refused = match decision {
-            Err(crate::state::OpenedRefusal::Refused(refused)) => Some(refused),
-            Ok(()) | Err(crate::state::OpenedRefusal::CannotDecide(_)) => None,
-        };
-        Some((refused, mutation))
     }
     /// Decide one input into the workspace's live replica: refused, it changes nothing.
     ///

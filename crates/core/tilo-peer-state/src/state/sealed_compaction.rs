@@ -1601,6 +1601,10 @@ impl From<String> for OpenSealedError {
 /// only an opening of the whole history takes it in then. A checkpoint leading the history is
 /// read against the writes it stands in for ([`super::checkpoints::read_checkpoint`]), `settled`
 /// saying whether every device with the record's keys checked it.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass over the history, each write opened, decided over what the ones before it build, and merged"
+)]
 pub(super) fn open_sealed_after(
     document: &super::Document,
     open: &mut dyn FnMut(&SignedOp) -> Result<Vec<u8>, String>,
@@ -1609,32 +1613,11 @@ pub(super) fn open_sealed_after(
     settled: &dyn Fn(&SignedOp) -> bool,
     waits: &WaitsForAction<'_>,
 ) -> Result<(OpenedDocument, Option<MergedDocument>), OpenSealedError> {
-    open_sealed_deciding(document, open, prior, check, settled, waits)
-        .map(|(opened, next, _)| (opened, next))
-}
-
-/// [`open_sealed_after`], and the record its writes taken in build, which the next write is
-/// decided over: `None` where nothing was written since `prior`, and nothing opened.
-#[allow(
-    clippy::too_many_lines,
-    reason = "one pass over the history, each write opened, decided and taken in turn"
-)]
-fn open_sealed_deciding(
-    document: &super::Document,
-    open: &mut dyn FnMut(&SignedOp) -> Result<Vec<u8>, String>,
-    prior: Option<MergedDocument>,
-    check: &mut CheckOpened<'_>,
-    settled: &dyn Fn(&SignedOp) -> bool,
-    waits: &WaitsForAction<'_>,
-) -> Result<(OpenedDocument, Option<MergedDocument>, Option<DecidedBase>), OpenSealedError> {
     let sealed: Vec<&SignedOp> = document.sealed.iter().collect();
     let base = document.doc.committed_document().get_heads();
     let (from, merged) = match continued(document, &sealed, &base, prior) {
         Ok(continued) => continued,
-        Err(unchanged) => {
-            let (opened, next) = *unchanged;
-            return Ok((opened, next, None));
-        }
+        Err(unchanged) => return Ok(*unchanged),
     };
     let mut decided = DecidedBase::over(merged.clone());
     let mut unmerged = Vec::new();
@@ -1736,7 +1719,7 @@ fn open_sealed_deciding(
             }))
             .collect(),
     };
-    Ok((opened, next, Some(decided)))
+    Ok((opened, next))
 }
 
 /// The write a checkpoint stands in for, its refusals taken: [`OpenSealedError`] where the
@@ -1871,42 +1854,6 @@ impl HeldDocument {
         )
         .map(|(opened, _)| opened)
         .map_err(|error| error.to_string())
-    }
-
-    /// The record a write of the document is decided over, as every reader decides it: its
-    /// plaintext as the writes of its history taken in build it, in the history's order. `None`
-    /// for a document written in the clear, whose writes are decided over the copy itself.
-    ///
-    /// # Errors
-    ///
-    /// A sealed write's opening, or its decision, fails here and now.
-    pub(crate) fn decided_base(
-        &self,
-        open: &mut dyn FnMut(&SignedOp) -> Result<Vec<u8>, String>,
-    ) -> Result<Option<DecidedBase>, String> {
-        if !self.document.encryption_required {
-            return Ok(None);
-        }
-        let (opened, _, decided) = open_sealed_deciding(
-            &self.document,
-            open,
-            None,
-            &mut |write, mutation, base| self.check(write, mutation, base),
-            &|checkpoint| self.settled(checkpoint),
-            &|write, plaintext| self.waits(write, plaintext),
-        )
-        .map_err(|error| error.to_string())?;
-        // A write that does not open here builds the record for its other readers: the record
-        // without it decides nothing as they do.
-        if let Some(unread) = opened.unmerged.iter().find_map(|left| match &left.reason {
-            UnmergedReason::Unreadable(why) => Some(why),
-            _ => None,
-        }) {
-            return Err(format!(
-                "a write of the record does not open here: {unread}"
-            ));
-        }
-        Ok(decided)
     }
 
     /// Whether every device with the record's keys checked `checkpoint`, which leads the document's
