@@ -1033,7 +1033,7 @@ def check_history(session: Session) -> dict:
     name = app_name("tasks")
     workspace = shown_workspace(session)
 
-    made = app_word("tasks", "new_task")
+    made = app_word("tasks", "new_task@Tasks")
 
     def made_in_tasks(entry: dict) -> bool:
         """Whether the change is Tasks' own: the step names the app whose action made it, else
