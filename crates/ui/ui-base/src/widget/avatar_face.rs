@@ -37,7 +37,7 @@ impl AvatarSize {
     }
 }
 
-crate::choice!(AvatarSize, "Avatar size", {
+crate::choice!(AvatarSize, "AvatarSize", {
     Small => "small",
     Regular => "regular",
     Large => "large",

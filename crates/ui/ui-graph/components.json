@@ -163,7 +163,7 @@
           "doc": "How large it stands: `.small`, `.regular`, `.large`, `.hero` or `.portrait`. Unsaid, `.regular`.",
           "type": {
             "choice": {
-              "name": "Avatar size",
+              "name": "AvatarSize",
               "cases": [
                 "small",
                 "regular",
