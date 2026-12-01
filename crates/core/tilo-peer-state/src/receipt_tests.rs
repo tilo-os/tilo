@@ -1316,7 +1316,9 @@ fn value_has_comment(peer: &StatePeer, id: &str) -> bool {
     doc.get(&comments, id).unwrap().is_some()
 }
 
-/// The test app's release whose surface hashes to `surface`.
+/// The test app's release whose surface hashes to `surface`: an ordinary package, which the
+/// workspace gives an app's own records for. A development build keeps none, so a test that
+/// writes an app's records installs this.
 fn release_of(surface: [u8; 32], version: &str) -> crate::workspace_membership::AppRelease {
     crate::workspace_membership::AppRelease {
         app: APP.into(),
@@ -1324,7 +1326,7 @@ fn release_of(surface: [u8; 32], version: &str) -> crate::workspace_membership::
         surface: hex::encode(surface),
         package: hex::encode([9; 32]),
         publisher: hex::encode([10; 32]),
-        dev: true,
+        dev: false,
         payload: crate::workspace_membership::AppPayload::Tapp,
         ..crate::workspace_membership::AppRelease::default()
     }
