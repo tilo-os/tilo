@@ -764,6 +764,7 @@ async fn a_microsoft_mail_account_keeps_the_address_its_person_typed() {
 /// An app's sign-in on the workspace's own path: the page is the provider's, and the grant it
 /// leaves is sealed as that app's item under the person who signed in. The app's own process
 /// reads the grant back, asking nobody.
+#[cfg(feature = "agents")]
 #[tokio::test]
 async fn an_apps_sign_in_seals_its_grant_for_that_app_alone() {
     use account_credentials::{CredentialStore, OAuthIssuer, OAuthUse};
