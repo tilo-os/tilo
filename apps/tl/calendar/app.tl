@@ -3228,8 +3228,9 @@ view timeline(
         period_bar(c, place, picked)
         // A line typed here becomes an event where the window stands: "Lunch with Sam Friday
         // 1pm" names the day and the hour, and the words nothing else takes are its title. It
-        // stands on the page's gutter, the edge the grid's days begin at.
-        stack(padding: .section) {
+        // stands on the page's gutter, the edge the grid's days begin at, with the days' names
+        // right under it: the line belongs to the grid it makes events on.
+        stack(padding: .related) {
             std.add_entry(std.say("New event, such as Lunch with Sam Friday at 1pm"), new_event(c))
         }
         // The timeline draws the hours, the all-day lane, the month's bars and the now line; in a

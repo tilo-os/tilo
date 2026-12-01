@@ -373,6 +373,15 @@ impl TimelineFace<'_> {
         let col_w = column_width(area, self.days.len(), geom);
         let y_at = |minute: f64| geom.body_top + minute / 60.0 * geom.hour_h - offset_y;
         let body = geom.body(area.x0, area.x1);
+        // The day a person is on keeps its column, as its date reads in the accent: the hours
+        // under it stand on the tint, and every chip over it holds the day apart.
+        if let Some(index) = self.column(self.today) {
+            let x0 = grid_x0 + col_w * index as f64;
+            ctx.fill_rect(
+                Rect::new(x0, body.y0, x0 + col_w, body.y1),
+                colors.intent.selection,
+            );
+        }
         for hour in 0..=24 {
             let y = y_at(f64::from(hour) * 60.0);
             hairline(
@@ -494,13 +503,27 @@ impl TimelineFace<'_> {
                 0.22,
                 SMALL_TEXT_MIN_CONTRAST,
             );
-            card(ctx.scene, ctx.transform, block, radius, tinted.fill);
+            // A chip the scroll cuts at its top or bottom stands square there, under the header
+            // or over the last hour, rather than rounding across the edge.
+            let corners = vello::kurbo::RoundedRectRadii::new(
+                if block.y0 < body.y0 { 0.0 } else { radius },
+                if block.y0 < body.y0 { 0.0 } else { radius },
+                if block.y1 > body.y1 { 0.0 } else { radius },
+                if block.y1 > body.y1 { 0.0 } else { radius },
+            );
+            ctx.scene.fill(
+                Fill::NonZero,
+                ctx.transform,
+                tinted.fill,
+                None,
+                &RoundedRect::new(block.x0, block.y0, block.x1, block.y1, corners),
+            );
             ctx.scene.push_layer(
                 Fill::NonZero,
                 vello::peniko::BlendMode::default(),
                 1.0,
                 ctx.transform,
-                &RoundedRect::from_rect(block, radius),
+                &RoundedRect::new(block.x0, block.y0, block.x1, block.y1, corners),
             );
             ctx.fill_rect(
                 Rect::new(block.x0, block.y0, block.x0 + s1, block.y1),
