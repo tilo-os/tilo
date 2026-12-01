@@ -126,7 +126,11 @@ fn the_apps_new_control_is_its_primary_once_in_the_bar_the_palette_and_on_its_ke
         })
         .map(|action| action.action_label)
         .collect();
-    assert_eq!(on_new, ["Add connection"], "the palette lists one command on the key");
+    assert_eq!(
+        on_new,
+        ["Add connection…"],
+        "the palette lists one command on the key, marked as the form it opens"
+    );
 
     session.window.chord(&["ctrl"], "n");
     session.settle();

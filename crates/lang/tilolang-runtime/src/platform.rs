@@ -122,14 +122,13 @@ pub fn label_of(action: &ActionMeta) -> String {
     }
 }
 
-/// `label` as a command for `action` reads where a person picks it, a bar's control and a
-/// palette's row alike: one that still asks for something (`asks`) opens its form, and says so
-/// with "…", as a menu item that opens a dialog does. The app's primary action says its words
-/// whole: it is the window's main command, and the row's one labelled control reads what it does
-/// rather than a form-opening mark beside a key hint.
+/// `label` as a command for `action` reads where a person picks it: one that still asks for
+/// something (`asks`) opens its form, and says so with "…", as a menu item that opens a dialog
+/// does. A caller places a primary in the window's bar beside its key hint, where the row's one
+/// labelled control reads what it does rather than a form-opening mark; it passes `asks` false.
 #[must_use]
-pub fn command_label(action: &ActionMeta, mut label: String, asks: bool) -> String {
-    if asks && action.role.as_deref() != Some("primary") && !label.ends_with('…') {
+pub fn command_label(mut label: String, asks: bool) -> String {
+    if asks && !label.ends_with('…') {
         label.push('…');
     }
     label
@@ -3323,7 +3322,10 @@ impl Core {
             .position(|arg| *arg == Value::Missing)
             .unwrap_or(shown.args.len());
         let role = action.role.clone().unwrap_or_default();
-        let label = command_label(action, label, action.unbound(bound).next().is_some());
+        // The app's primary in the bar says its whole words: the row's one labelled control
+        // reads what it does rather than a form-opening mark beside a key hint.
+        let asks = role != "primary" && action.unbound(bound).next().is_some();
+        let label = command_label(label, asks);
         let params = shown
             .rest
             .iter()
