@@ -786,7 +786,10 @@ async fn holds_keys_of(desktop: &Desktop, workspace: &str, readers: &str) -> boo
         .device_keys()
         .expect("the desktop keeps keys");
     // A lookup alone: it founds nothing and asks no one.
-    matches!(keys.group_keys(workspace, readers, false).await, Some(Ok(_)))
+    matches!(
+        keys.group_keys(workspace, readers, false).await,
+        Some(Ok(_))
+    )
 }
 
 /// A copy a device keeps of a workspace made on another device founds no group of its own
@@ -846,7 +849,7 @@ async fn a_kept_copy_of_a_workspace_made_elsewhere_refuses_to_found_its_persons_
 /// never asks for, founds or holds the keys of the group the person's own record seals under,
 /// nor is that record handed to it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_keeper_another_root_certified_keeps_the_workspace_and_reads_none_of_the_persons_own() {
+async fn a_server_another_root_certified_keeps_the_workspace_and_reads_none_of_the_persons() {
     const OWN: &str = "test.own";
     let directory = tempfile::tempdir().unwrap();
     let root = SigningKey::from_bytes(&[0xa1; 32]);
@@ -924,7 +927,10 @@ async fn a_keeper_another_root_certified_keeps_the_workspace_and_reads_none_of_t
         .filter(|(app, _)| app == "tilo.workspace")
         .cloned()
         .collect();
-    assert!(!workspace_own.is_empty(), "the workspace keeps sealed records of its own");
+    assert!(
+        !workspace_own.is_empty(),
+        "the workspace keeps sealed records of its own"
+    );
     let kept = site.service.workspaces();
     tilo_test_env::within("the server keeps the workspace's sealed records", async {
         loop {
@@ -961,7 +967,7 @@ async fn a_keeper_another_root_certified_keeps_the_workspace_and_reads_none_of_t
 /// no root of the person's, so it never asks for, founds or holds the keys of the group the
 /// person's own records seal under there.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_keeper_another_root_certified_reads_none_of_the_persons_own_workspace() {
+async fn a_server_another_root_certified_reads_none_of_the_persons_workspace() {
     let directory = tempfile::tempdir().unwrap();
     let root = SigningKey::from_bytes(&[0xc1; 32]);
     let operator = SigningKey::from_bytes(&[0xd1; 32]);
@@ -990,7 +996,12 @@ async fn a_keeper_another_root_certified_reads_none_of_the_persons_own_workspace
     .await;
     a1.service
         .workspaces()
-        .attach_server(&own, site.id(), site.service.node_addr(), CopyRole::KeyHolder)
+        .attach_server(
+            &own,
+            site.id(),
+            site.service.node_addr(),
+            CopyRole::KeyHolder,
+        )
         .await
         .expect("the server someone else runs keeps the person's own workspace");
     let kept = site.service.workspaces();
