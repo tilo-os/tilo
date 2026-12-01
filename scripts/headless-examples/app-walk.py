@@ -902,6 +902,9 @@ class MachineDaemon:
                "TILO_APPS_SYSTEM_DIR": str(system),
                "TILO_RUNTIME_BUNDLE_DIR": str(user / "runtimes"),
                "TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE": str(publishers),
+               # The device's data home: the one compiled store its installs fill and the
+               # processes it starts read, as a real device's daemon keeps.
+               "XDG_DATA_HOME": str(user.parent / "data"),
                "XDG_RUNTIME_DIR": str(self.RUNTIME),
                "RUST_LOG": os.environ.get("RUST_LOG", DAEMON_LOG)}
         # What the session is told to read and write the store by, as a device's login is: the
@@ -912,7 +915,6 @@ class MachineDaemon:
             "TILO_RUNTIME_BUNDLE_DIR": str(user / "runtimes"),
             "TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE": str(publishers),
         }
-        env.pop("XDG_DATA_HOME", None)
         self.log = (logs / "machine-daemon.log").open("w")
         self._host_apps(logs)
         self.proc = subprocess.Popen([str(BUILD / "bin/tilo-runtime"),
@@ -993,14 +995,21 @@ class MachineDaemon:
         image may be empty while it starts and be filled under the session's login."""
         if self.IMAGE.exists():
             shutil.rmtree(self.IMAGE)
-        user, system = self.IMAGE / "user", self.IMAGE / "system"
+        user, system, data = self.IMAGE / "user", self.IMAGE / "system", self.IMAGE / "data"
         publishers = self.IMAGE / "keys/runtime-publishers.txt"
         self.IMAGE.mkdir(parents=True, exist_ok=True)
         publishers.parent.mkdir(parents=True, exist_ok=True)
         user.mkdir(parents=True, exist_ok=True)
         system.mkdir(parents=True, exist_ok=True)
+        # The device's data home, which its daemon compiles apps' modules into: the installs
+        # and the daemon read the one compiled store there, as a real device's do.
+        data.mkdir(parents=True, exist_ok=True)
         publishers.touch()
         return system, publishers, user
+
+    def _data_home(self) -> Path:
+        """The device's data home: where its daemon keeps the modules its installs compiled."""
+        return self.IMAGE / "data"
 
     def _own_store(self, system: Path, publishers: Path, user: Path) -> None:
         """Put what the session prepared into the device's stores, as a device's image and the
@@ -1019,7 +1028,9 @@ class MachineDaemon:
             argv += ["--install-tapp", str(tapp)]
         for key in prebuilt_publishers():
             argv += ["--app-publisher", key]
-        run(argv, cwd=real_apps.REPO)
+        # The installs compile into the device's data home, the one its daemon reads them from:
+        # one compiled store, as a real device's installs and daemon share.
+        run(argv, cwd=real_apps.REPO, env={**os.environ, "XDG_DATA_HOME": str(self._data_home())})
         for source, target in ((self.state / "apps", user),
                                (self.state / "system", system)):
             if source.is_dir():
