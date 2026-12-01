@@ -654,11 +654,31 @@ def check_titles(session: Session, out: Path) -> dict:
 def in_front(session: Session, window: dict) -> None:
     """Bring `window` to the front and read the session once it has drawn the window there: a
     window's controls are published with the frames it draws in front, so a listing taken on the
-    press that brought it forward still holds the window the press came from's."""
+    press that brought it forward still holds the window the press came from's.
+
+    The strip pans the window into view: its place holds still, twice over, before what it draws
+    is read, since a read mid-pan holds the controls of where it stood."""
     focus(session, window)
     until(f"window {window['tab']} in front", lambda: any(
         shown.get("tab") == window["tab"] and shown.get("active")
         for shown in session.windows()), 30)
+
+    def rect() -> list[int] | None:
+        row = next((shown for shown in session.windows() if shown.get("tab") == window["tab"]),
+                   None)
+        return None if row is None else row.get("rect")
+
+    last = rect()
+    if last is not None:
+        still = 0
+        deadline = time.monotonic() + 20
+        while still < 2:
+            if time.monotonic() > deadline:
+                raise Failed(f"window {window['tab']}'s place to settle")
+            time.sleep(0.1)
+            now = rect()
+            still = still + 1 if now == last else 0
+            last = now
     drawn = session.presented_frames()
     until(f"the session to draw window {window['tab']} in front",
           lambda: session.presented_frames() > drawn, 30)
