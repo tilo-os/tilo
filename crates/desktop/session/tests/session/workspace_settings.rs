@@ -350,6 +350,32 @@ fn session_on_its_daemon() -> Session {
     session
 }
 
+/// The General tab's name field hands over the name a person typed, and the workspace in front
+/// is named it: the same change the workspace menu's Rename asks for.
+#[test]
+fn workspace_settings_renames_the_workspace() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = session();
+    session.step(Duration::from_millis(1)).unwrap();
+    own_workspace(&session, &[]);
+    open_on(&mut session, "general");
+    assert!(
+        shown(&session).general.can_rename,
+        "the person who owns the workspace may name it"
+    );
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::Rename {
+            name: "Shared lab".to_owned(),
+        },
+    );
+    assert_eq!(
+        shown(&session).name,
+        "Shared lab",
+        "the workspace in front took the typed name"
+    );
+}
+
 /// Leaving from the General tab takes the workspace off this device's shell,
 /// as the same choice in the workspace menu does.
 #[test]
