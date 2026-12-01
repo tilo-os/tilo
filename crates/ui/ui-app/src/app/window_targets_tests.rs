@@ -780,34 +780,59 @@ fn a_drawn_frame_tells_the_shell_the_controls_it_drew() {
     );
 }
 
-/// A tree with a change no frame has drawn is not told: the shell keeps the controls of the
-/// frame the person sees until a frame draws this tree. The frame that drew the window told them
-/// as it completed, so a pass in between has nothing new to say.
+/// A tree a pass has changed and no frame has drawn is told with the controls it shows: the
+/// sheet's Close is found by name from the pass that said the sheet was open, never a frame
+/// later, where the person's second press may already have reached the chrome behind it.
 #[test]
-fn a_change_no_frame_drew_is_not_told() {
-    let (mut app, mut shell, _) = window();
+fn a_tree_no_frame_drew_is_told_with_the_controls_it_shows() {
+    let dialog =
+        crate::widget::ModalDialog::new("Keyboard shortcuts", crate::widget::Text::new("The keys"))
+            .open(true)
+            .secondary_action("Close", || {});
+    let mut app = app_with_root(crate::State::new(), Box::new(dialog));
+    layout(&mut app);
+    let (app_side, mut shell) = UnixStream::pair().unwrap();
+    app.floating.client = Some(FloatingSurfaceServiceClient::from_stream(app_side).unwrap());
+
+    // A pass has changed what the window shows, and the frame that draws it has not come.
+    app.layout.request_rebuild();
+    app.pump_floating_surface_service();
+
+    let frames = sent(&mut shell);
+    let open_dialog = frames.iter().any(|message| {
+        matches!(
+            message,
+            FloatingSurfaceClientMessage::AccessibilityTree { tree, .. }
+                if tree.nodes.iter().any(|(_, node)| {
+                    node.role() == crate::accesskit::Role::Dialog && node.is_modal()
+                })
+        )
+    });
     assert!(
-        sent(&mut shell)
-            .iter()
-            .any(|message| matches!(message, FloatingSurfaceClientMessage::WindowTargets { .. })),
-        "the frame that drew the window told its controls"
+        open_dialog,
+        "the sheet's open dialog is told the shell, though no frame drew it"
     );
-    app.needs_sync = true;
-    assert!(
-        app.window_targets_to_tell().is_none(),
-        "a change no frame drew is not what the window shows"
-    );
-    app.needs_sync = false;
-    assert!(
-        app.window_targets_to_tell().is_none(),
-        "the frame that drew it already told it, so the pass tells nothing again"
+    let closes = frames.iter().find_map(|message| match message {
+        FloatingSurfaceClientMessage::WindowTargets { targets, .. } => Some(
+            targets
+                .iter()
+                .filter(|target| target.name == "Close")
+                .count(),
+        ),
+        _ => None,
+    });
+    assert_eq!(
+        closes,
+        Some(1),
+        "the controls that tree shows go with it: the sheet's Close is found by name"
     );
 }
 
-/// A rebuild a pass has asked for has built nothing yet: the tree still stands as the last frame
-/// drew and placed it, so that frame's controls are what the shell was told, once.
+/// A surface app's window is pressed where its controls stand, so it keeps the controls of the
+/// frame the person sees: a rebuild a pass has asked for has built nothing yet, and an unsynced
+/// change has drawn nothing.
 #[test]
-fn a_rebuild_asked_for_keeps_what_the_drawn_frame_told() {
+fn a_surface_window_keeps_the_controls_its_frame_drew() {
     let (mut app, mut shell, _) = window();
     let told: Vec<_> = sent(&mut shell)
         .into_iter()
@@ -816,8 +841,18 @@ fn a_rebuild_asked_for_keeps_what_the_drawn_frame_told() {
     assert_eq!(told.len(), 1, "the drawn frame told its controls once");
     app.layout.request_rebuild();
     assert!(
-        app.window_targets_to_tell().is_none(),
+        app.window_targets_to_tell_drawn().is_none(),
         "a rebuild asked for changes no pixel: the drawn frame's controls stand, and the pass has nothing new to tell"
+    );
+    app.needs_sync = true;
+    assert!(
+        app.window_targets_to_tell_drawn().is_none(),
+        "an unsynced change is not what the window shows"
+    );
+    app.needs_sync = false;
+    assert!(
+        app.window_targets_to_tell().is_none(),
+        "the frame that drew it already told it, so the pass tells nothing again"
     );
 }
 
@@ -1312,11 +1347,13 @@ fn a_press_by_name_reaches_the_open_dialogs_close_before_the_windows_own() {
     assert_eq!(chrome.get(), 0, "the window's own Close behind it is not");
 }
 
-/// A widget showing one child, replaced for another after `swap` is set, as a view switching
-/// what it shows does: the composition says its structure changed, and the layout is a frame
-/// behind the tree until that frame builds it.
+/// A widget showing one child, replaced for `after` once `swap` is set, as a view switching what
+/// it shows does: the composition says its structure changed, and the layout is a frame behind
+/// the tree until that frame builds it.
 struct Switcher {
     child: Box<dyn tilo_ui_base::widget::Widget>,
+    /// What the next pass shows in place of `child`.
+    after: Box<dyn tilo_ui_base::widget::Widget>,
     swap: Rc<Cell<bool>>,
     changed: bool,
     rect: vello::kurbo::Rect,
@@ -1329,7 +1366,8 @@ impl tilo_ui_base::widget::Widget for Switcher {
         _path: &tilo_ui_base::widget::ModelPath,
     ) {
         if self.swap.replace(false) {
-            self.child = Box::new(crate::widget::Text::new("after"));
+            self.child =
+                std::mem::replace(&mut self.after, Box::new(crate::widget::Text::new("after")));
             self.changed = true;
         }
     }
@@ -1386,6 +1424,7 @@ fn a_press_finds_the_control_the_window_shows_after_its_composition_changed() {
     let count = Rc::clone(&pressed);
     let switcher = Switcher {
         child: Box::new(crate::widget::Text::new("before")),
+        after: Box::new(crate::widget::Text::new("after")),
         swap: Rc::clone(&swap),
         changed: false,
         rect: vello::kurbo::Rect::ZERO,

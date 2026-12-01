@@ -481,25 +481,24 @@ impl App {
     }
 
     /// What this window's content offers by name, when it differs from what
-    /// the shell was told last: `None` for a pass whose tree changed nothing.
-    /// What it answers is what the shell is told from now on.
+    /// the shell was told last: `None` for a pass whose tree and placement changed nothing. What
+    /// it answers is what the shell is told from now on.
+    ///
+    /// The controls go with the tree they are read from: a pass that tells the shell a tree also
+    /// tells it the controls that tree shows, even before a frame has drawn it. The session keeps
+    /// a control that stands past the pixels a window has drawn by its name alone until the frame
+    /// that draws it, and never presses one there; so a press by name reaches a dialog the app has
+    /// told the shell of from the pass that told it, not a frame later, when the person's next
+    /// press may already have arrived.
     #[cfg(feature = "native")]
     fn window_targets_to_tell(&mut self) -> Option<Vec<WindowTarget>> {
-        // A tree with a change no frame has drawn is not what the person sees: the shell keeps
-        // the controls of the frame that was drawn, and is told again once this tree is. What a
-        // pass has only asked for is not such a change: a rebuild it asks for has not built
-        // anything yet, so the tree stands as the last frame drew and placed it — telling that
-        // frame's controls is telling what the person sees.
-        if self.needs_sync || self.layout.layout_dirty || self.rebuilt_since_frame() {
-            return None;
-        }
         // A tree its own consumers already refreshed on this pass is read as
         // it stands; one something marked stale is walked here, as they would.
         if !self.semantic_tree_current() {
             self.refresh_semantic_tree();
         }
         let revision = self.accessibility.semantic_tree_revision;
-        // What the window shows is its tree as the last layout pass placed it: a control stands
+        // What the window shows is its tree as the layout last placed it: a control stands
         // where that pass put it. A pass that laid the tree out again is read again, though the
         // tree says the same words: the shell is told what the window shows, never what it
         // showed before the paint.
@@ -515,6 +514,25 @@ impl App {
         }
         self.floating.window_targets_sent = Told::Was(targets.clone());
         Some(targets)
+    }
+
+    /// What this window's content offers by name, once a frame has drawn the tree it is read from
+    /// ([`Self::window_targets_to_tell`]): a surface app's window, which the session places where
+    /// it says and presses a control where it stands, keeps the controls of the frame the person
+    /// sees until a frame draws this tree.
+    #[cfg(feature = "native")]
+    #[cfg_attr(
+        not(all(feature = "model", feature = "local-daemons")),
+        allow(
+            dead_code,
+            reason = "only a surface app's window, which Tilo's model runs, keeps its drawn frame's controls"
+        )
+    )]
+    fn window_targets_to_tell_drawn(&mut self) -> Option<Vec<WindowTarget>> {
+        if self.needs_sync || self.layout.layout_dirty || self.rebuilt_since_frame() {
+            return None;
+        }
+        self.window_targets_to_tell()
     }
 
     /// Tell the shell what the frame just drawn shows of this window: the controls it offers where
@@ -591,7 +609,7 @@ impl App {
             );
             pressed = true;
         }
-        if let Some(targets) = self.window_targets_to_tell() {
+        if let Some(targets) = self.window_targets_to_tell_drawn() {
             crate::surface_peer::publish_targets(targets);
         }
         pressed
@@ -607,7 +625,7 @@ impl App {
         if !crate::surface_peer::hosted() {
             return;
         }
-        if let Some(targets) = self.window_targets_to_tell() {
+        if let Some(targets) = self.window_targets_to_tell_drawn() {
             crate::surface_peer::publish_targets(targets);
         }
     }
