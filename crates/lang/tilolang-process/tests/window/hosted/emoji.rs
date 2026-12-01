@@ -90,3 +90,54 @@ fn a_toolkit_pick_asks_the_persons_chooser_the_session_opened() {
     };
     assert_eq!(opened.display_name(), "dot.png");
 }
+
+/// The emoji picker a note's Add reaction opens stands over the note's discussion: a click on a
+/// tile drawn over the comment field is the tile's, and picks its emoji, never the field's.
+#[test]
+fn a_click_on_the_pickers_tile_over_the_comment_field_picks_the_tile() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::notes();
+    super::new_note(&mut session, "Party");
+    session.window.press_named("Add reaction");
+    session.settle();
+    let rect = |session: &mut Session, name: &str| {
+        session
+            .window
+            .node_named(name)
+            .and_then(|(_, node)| node.bounds())
+            .unwrap_or_else(|| panic!("the window draws {name:?}"))
+    };
+    let field = rect(&mut session, "Add a comment");
+    // A tile the picker draws over the comment field.
+    let tile = session
+        .window
+        .a11y()
+        .into_iter()
+        .filter(|(_, node)| node.role() == ui::accesskit::Role::Button)
+        .filter_map(|(_, node)| Some((node.label()?.to_owned(), node.bounds()?)))
+        .find(|(_, bounds)| {
+            let (x, y) = (f64::midpoint(bounds.x0, bounds.x1), f64::midpoint(bounds.y0, bounds.y1));
+            x > field.x0 && x < field.x1 && y > field.y0 && y < field.y1
+        });
+    let (name, bounds) = tile.expect("the picker stands over the comment field");
+    session.window.click_at(
+        f64::midpoint(bounds.x0, bounds.x1),
+        f64::midpoint(bounds.y0, bounds.y1),
+    );
+    session.settle();
+    let shown = names(&mut session);
+    assert!(
+        !shown.iter().any(|label| label == "Emoji"),
+        "the click on {name:?} picks it, which closes the picker: {shown:?}"
+    );
+}
+
+/// Every name the window says now.
+fn names(session: &mut Session) -> Vec<String> {
+    session
+        .window
+        .a11y()
+        .into_iter()
+        .filter_map(|(_, node)| node.label().map(str::to_owned))
+        .collect()
+}

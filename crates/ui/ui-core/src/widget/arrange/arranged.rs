@@ -313,6 +313,9 @@ pub struct Arranged<L: Layout> {
     placed: bool,
     /// Its parts on their way after a change the person made.
     motions: PartMotions,
+    /// Where the pointer last stood, in the window's logical pixels: a press carries no place of
+    /// its own, and lands where the pointer stands.
+    pointer: Option<Point>,
 }
 
 impl<L: Layout> Arranged<L> {
@@ -332,6 +335,7 @@ impl<L: Layout> Arranged<L> {
             relaid_from: None,
             placed: false,
             motions: PartMotions::default(),
+            pointer: None,
         }
     }
 
@@ -1085,12 +1089,30 @@ impl<L: Layout + 'static> Widget for Arranged<L> {
                 | winit::event::WindowEvent::MouseInput { .. }
                 | winit::event::WindowEvent::Touch(_)
         );
-        let modal = (!pointing).then(|| {
-            self.parts.iter().enumerate().position(|(index, part)| {
-                !self.layout.hidden(index) && part.element.modal_capture().is_some()
-            })
+        match event {
+            winit::event::WindowEvent::CursorMoved { position, .. } => {
+                self.pointer = Some(Point::new(
+                    position.x / ctx.scale_factor,
+                    position.y / ctx.scale_factor,
+                ));
+            }
+            winit::event::WindowEvent::CursorLeft { .. } => self.pointer = None,
+            winit::event::WindowEvent::Touch(touch) => {
+                self.pointer = Some(Point::new(
+                    touch.location.x / ctx.scale_factor,
+                    touch.location.y / ctx.scale_factor,
+                ));
+            }
+            _ => {}
+        }
+        let pointer = self.pointer;
+        let modal = self.parts.iter().enumerate().position(|(index, part)| {
+            !self.layout.hidden(index)
+                && part.element.modal_capture().is_some_and(|room| {
+                    !pointing || pointer.is_some_and(|point| room.contains(point))
+                })
         });
-        let owner = dragging.or(modal.flatten());
+        let owner = dragging.or(modal);
         for (index, part) in self.parts.iter_mut().enumerate().rev() {
             if self.layout.hidden(index) || owner.is_some_and(|owner| owner != index) {
                 continue;
