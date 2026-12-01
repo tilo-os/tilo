@@ -681,6 +681,18 @@ file = "apps/tl/settings/0003-the-themes-of-a-person.scenario.tl"
 title = "the themes of a person"
 
 [[scenario]]
+name = "settings/the-wallpaper-picker"
+app = "settings"
+file = "apps/tl/settings/0004-the-wallpaper-picker.scenario.tl"
+title = "the wallpaper picker"
+
+[[scenario]]
+name = "settings/the-wallpaper-picker-at-night"
+app = "settings"
+file = "apps/tl/settings/0005-the-wallpaper-picker-at-night.scenario.tl"
+title = "the wallpaper picker at night"
+
+[[scenario]]
 name = "shell/the-default-shell"
 app = "shell"
 file = "apps/tl/shell/0001-the-default-shell.scenario.tl"

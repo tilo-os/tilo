@@ -66,10 +66,6 @@ pub(super) struct ListGrid {
     pub(super) line_estimate: f64,
     /// The node standing in for the lines above the mounted ones.
     pub(super) above: Option<NodeId>,
-    /// Where the solve stood the room below the mounted lines, for the lines mounted then: the
-    /// layout grid places it after the lines as they were laid, a pixel or so off where their
-    /// heights add up to, so the room is sized from there to the heights' end.
-    pub(super) end_laid_at: Option<(Range<usize>, f64)>,
 }
 
 impl VirtualRows {
@@ -85,7 +81,6 @@ impl VirtualRows {
             kept: count,
             line_estimate,
             above: None,
-            end_laid_at: None,
         });
         self
     }
@@ -212,12 +207,26 @@ impl VirtualRows {
         let Some(grid) = self.grid.as_ref() else {
             return style;
         };
+        let columns = columns.max(1);
         style.display = taffy::Display::Grid;
         style.grid_template_columns = vec![taffy::style_helpers::repeat(
             u16::try_from(columns).unwrap_or(u16::MAX),
             vec![minmax(length(0.0_f32), fr(1.0_f32))],
         )];
+        // Each mounted line is as tall as its kept height, so the room below them starts where
+        // those heights end, and the list ends where its rows do rather than a pixel past: the
+        // room above the lines, then a row a line. The room below is an implicit row after them.
+        let mut rows = Vec::with_capacity(self.mounted.len() / columns + 2);
+        rows.push(taffy::style_helpers::auto());
+        for line in self.mounted.chunks(columns) {
+            if let Some(row) = line.first() {
+                rows.push(length(px(self.line_height(columns, row.index))));
+            }
+        }
+        style.grid_template_rows = rows;
         style.grid_auto_rows = vec![taffy::style_helpers::auto()];
+        // The rows stand at the top of the list whatever room it was given.
+        style.align_content = Some(taffy::AlignContent::Start);
         style.gap = taffy::Size {
             width: length(px(grid.columns.gap())),
             height: length(0.0_f32),
@@ -248,14 +257,17 @@ impl VirtualRows {
         }
     }
 
-    /// Where the room below the mounted lines starts: where the solve stood it while the same
-    /// lines are mounted, else where their heights end.
-    pub(super) fn end_room_top(&self) -> f64 {
-        self.grid
-            .as_ref()
-            .and_then(|grid| grid.end_laid_at.as_ref())
-            .filter(|(lines, _)| *lines == self.mounted_range)
-            .map_or_else(|| self.mounted_bottom(), |(_, top)| *top)
+    /// How tall the line the row at `index` stands in is at `columns`, as the kept heights have
+    /// it: the cards of a line each count their share of it, and the line ends where the next one
+    /// starts.
+    fn line_height(&self, columns: usize, index: usize) -> f64 {
+        let first = index - index % columns;
+        let top = self.viewport.item_top(first).unwrap_or_default();
+        let bottom = self
+            .viewport
+            .item_top(first + columns)
+            .unwrap_or_else(|| self.mounted_bottom());
+        (bottom - top).max(0.0)
     }
 
     /// Where the mounted rows of a grid end, as its heights have them.

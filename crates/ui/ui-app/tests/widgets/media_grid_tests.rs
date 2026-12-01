@@ -714,3 +714,241 @@ fn the_wallpaper_grid_lays_out_on_its_own_at_a_narrow_width() {
         .count();
     assert_eq!(line, 2, "two cards to a line at 340px: {shown:?}");
 }
+
+/// The Appearance page with a section after the wallpaper picker, as a settings page holds one:
+/// what stands under the grid tells where the grid's content ends.
+fn page_with_section_after_the_grid(rows: SharedRows, viewport: (u32, u32)) -> Driver {
+    use tilo_ui_app::widget::{Page, Section, Text};
+    let page = Page::new().full_width().section(Box::new(Section::titled(
+        "Wallpaper",
+        vec![Box::new(wallpaper_grid(rows))],
+    )));
+    let page = page.section(Box::new(Section::titled(
+        "Colour",
+        vec![Box::new(Text::new(
+            "Pick a colour for the window's background.",
+        ))],
+    )));
+    Driver::new_with_theme(
+        tilo_ui_app::State::new(),
+        Box::new(page),
+        viewport,
+        Theme::dark(),
+    )
+}
+
+/// The rects of every widget named `name` in the window, the outer before what it holds.
+fn widgets(window: &Driver, name: &str) -> Vec<Rect> {
+    fn walk(node: &InspectionNode, name: &str, out: &mut Vec<Rect>) {
+        if node.widget == name {
+            let [x, y, w, h] = node.rect;
+            out.push(Rect::new(x, y, x + w, y + h));
+        }
+        for child in &node.children {
+            walk(child, name, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&window.inspection().root, name, &mut out);
+    out
+}
+
+/// How many of the cards stand in the first line.
+fn first_line(shown: &[(String, Rect)]) -> usize {
+    let Some((_, first)) = shown.first() else {
+        return 0;
+    };
+    shown
+        .iter()
+        .take_while(|(_, rect)| (rect.y0 - first.y0).abs() < 0.5)
+        .count()
+}
+
+/// The page ends where the pictures end: the grid's box is as tall as its cards, and the
+/// section under it stands the page's section gap below them.
+#[test]
+fn the_page_ends_where_the_wallpaper_grid_does() {
+    // What arrives fades in: the grid is held to its layout settling, not to the fade's clock.
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let gap = f64::from(Theme::dark().tokens.spacing.rhythm.group);
+    for width in [388, 604] {
+        let rows: SharedRows = Rc::new(RefCell::new(Wallpapers::of(6)));
+        let mut window = page_with_section_after_the_grid(rows, (width, 784));
+        assert!(
+            settle_within(&mut window, 60),
+            "the page at {width}px settles"
+        );
+        assert_eq!(window.take_skip_report(), None, "the page at {width}px");
+        let grid = widgets(&window, "MediaGrid");
+        assert_eq!(grid.len(), 1, "one grid on the page at {width}px");
+        let shown = cards(&window);
+        assert!(
+            !shown.is_empty(),
+            "the pictures stand as cards at {width}px"
+        );
+        let pictures_end = shown
+            .iter()
+            .map(|(_, rect)| rect.y1)
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            (grid[0].y1 - pictures_end).abs() < 1.5,
+            "the grid's box ends where its pictures do at {width}px: {:?} then {pictures_end}",
+            grid[0]
+        );
+        let sections = widgets(&window, "Section");
+        assert_eq!(sections.len(), 2, "two sections at {width}px");
+        assert!(
+            (sections[1].y0 - grid[0].y1 - gap).abs() < 1.5,
+            "the section after the grid stands one section gap below it at {width}px: {:?} then {:?}",
+            grid[0],
+            sections[1]
+        );
+    }
+}
+
+/// A library of ten thousand pictures scrolls through line after line in its window: every step
+/// settles, no layout is skipped, and each step lays the window out once more, not once a pass.
+#[test]
+fn a_long_wallpaper_grid_scrolls_without_remounting_each_pass() {
+    // What arrives fades in: the grid is held to its layout settling, not to the fade's clock.
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let rows: SharedRows = Rc::new(RefCell::new(Wallpapers::of(10_000)));
+    let mut window = Driver::for_root(
+        tilo_ui_app::State::new(),
+        wallpaper_grid(rows),
+        (604, 784),
+        Theme::dark(),
+    );
+    assert!(settle_within(&mut window, 60), "the library loads");
+    assert_eq!(window.take_skip_report(), None, "the library is laid out");
+    window.hover_at(302.0, 392.0);
+    let first = cards(&window)
+        .first()
+        .map(|(name, _)| name.clone())
+        .expect("a picture stands");
+    let mut built_most = 0;
+    for step in 0..6 {
+        window.scroll(0.0, -6.0);
+        assert!(
+            settle_within(&mut window, 600),
+            "scroll step {step} settles"
+        );
+        assert_eq!(
+            window.take_skip_report(),
+            None,
+            "scroll step {step} lays the window out"
+        );
+        assert!(!window.frame_owed(), "scroll step {step} rests");
+        built_most = built_most.max(cards(&window).len());
+    }
+    assert!(built_most < 400, "at most {built_most} pictures are built");
+    assert!(
+        cards(&window).iter().all(|(name, _)| *name != first),
+        "the scroll leaves the first pictures behind"
+    );
+}
+
+/// The wallpaper picker's own library scrolls with the page it stands on: every step of the page
+/// settles and nothing is skipped on the way.
+#[test]
+fn a_wallpaper_grid_scrolls_with_the_page_it_stands_on() {
+    // What arrives fades in: the grid is held to its layout settling, not to the fade's clock.
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let rows: SharedRows = Rc::new(RefCell::new(Wallpapers::of(30)));
+    let mut window = appearance_page(rows, (604, 784));
+    assert!(settle_within(&mut window, 60), "the page loads");
+    assert_eq!(window.take_skip_report(), None, "the page is laid out");
+    window.hover_at(302.0, 600.0);
+    let top = widgets(&window, "MediaGrid")[0].y0;
+    for step in 0..3 {
+        window.scroll(0.0, -6.0);
+        assert!(
+            settle_within(&mut window, 600),
+            "page scroll step {step} settles"
+        );
+        assert_eq!(
+            window.take_skip_report(),
+            None,
+            "page scroll step {step} lays the window out"
+        );
+    }
+    let moved = widgets(&window, "MediaGrid")[0].y0;
+    assert!(
+        moved < top,
+        "the page scrolled the grid up: {top} then {moved}"
+    );
+}
+
+/// A window widened from a narrow column to a wider one lays the library out at the columns the
+/// new width holds, and settles there.
+#[test]
+fn a_wallpaper_grid_settles_as_the_window_widens() {
+    // What arrives fades in: the grid is held to its layout settling, not to the fade's clock.
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let rows: SharedRows = Rc::new(RefCell::new(Wallpapers::of(16)));
+    let mut window = appearance_page(rows, (388, 784));
+    assert!(settle_within(&mut window, 60), "the narrow window settles");
+    assert_eq!(
+        window.take_skip_report(),
+        None,
+        "the narrow window is laid out"
+    );
+    let narrow = first_line(&cards(&window));
+    assert!(narrow >= 1, "pictures stand at 388px");
+    window
+        .resize((604, 784))
+        .expect("the window widens to 604px");
+    assert!(settle_within(&mut window, 60), "the wide window settles");
+    assert_eq!(
+        window.take_skip_report(),
+        None,
+        "the wide window is laid out"
+    );
+    let wide = first_line(&cards(&window));
+    assert!(
+        wide > narrow,
+        "the wider window holds {wide} pictures a line, more than {narrow} at 388px"
+    );
+}
+
+/// Run every frame the window owes, as a live window does, checking each lays out: a frame due
+/// now runs at once, and one due later is waited for. How many ran.
+fn live_frames(window: &mut Driver, most: usize) -> usize {
+    let mut frames = 0;
+    loop {
+        assert!(frames < most, "the window rests inside {most} frames");
+        if window.frame_owed() {
+            let _ = window.poll_frame();
+            assert_eq!(
+                window.take_skip_report(),
+                None,
+                "frame {frames} is laid out"
+            );
+            frames += 1;
+            continue;
+        }
+        match window.next_frame() {
+            Some(at) => {
+                let _ = window.park_until(at);
+            }
+            None => return frames,
+        }
+    }
+}
+
+/// A wheel turned over the picker is a run of frames, not a settled step: the grid lays itself
+/// out on every one of them, with no motion held still, and none is skipped.
+#[test]
+fn the_wallpaper_grid_lays_out_on_every_frame_of_a_scroll() {
+    let rows: SharedRows = Rc::new(RefCell::new(Wallpapers::of(30)));
+    let mut window = appearance_page(rows, (604, 784));
+    window.relayout();
+    assert_eq!(window.take_skip_report(), None, "the page is laid out");
+    window.hover_at(302.0, 600.0);
+    window.scroll(0.0, -6.0);
+    let frames = live_frames(&mut window, 600);
+    assert!(
+        frames > 1,
+        "the scroll runs over more than one frame, not {frames}"
+    );
+}
