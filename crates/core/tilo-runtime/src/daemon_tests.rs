@@ -1177,6 +1177,8 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     const DAEMON: u32 = 990;
     const ADA: u32 = 1000;
     const BOB: u32 = 1001;
+    // A process the daemon started as an app of Ada's.
+    const APP_PROCESS: u32 = 4_000_001;
 
     // A device bound to Ada: her root certified its key.
     let home = tilo_test_env::TestHome::new().unwrap();
@@ -1354,8 +1356,79 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     // only the account, and it comes before her services serve her (a box's session starts as
     // her services do): the daemon answers it as her, with the secret her session redeems for
     // her link once they serve her.
-    let (failed, early) = act(ROOT, "seats#signed-in", json!({"uid": ADA, "importing": false}));
-    assert!(!failed && early.contains(&hex::encode(person)), "{early}");
+    let early_sign_in = || {
+        let (failed, early) =
+            act(ROOT, "seats#signed-in", json!({"uid": ADA, "importing": true}));
+        assert!(!failed && early.contains(&hex::encode(person)), "{early}");
+        let answer: Value =
+            serde_json::from_str(early.strip_prefix("ok\n").unwrap_or(&early)).unwrap();
+        answer["token"].as_str().expect("a token").to_owned()
+    };
+    // A session of `uid` showing `token` for its link: the answer, and the link when one came.
+    let present = |uid: u32, token: &str| {
+        PEER.store(uid, Ordering::SeqCst);
+        let stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        writeln!(&stream, "{}", json!({"native": "shells#link", "token": token})).unwrap();
+        stream
+    };
+    let answered = |stream: &std::os::unix::net::UnixStream| {
+        let (line, fd) = runtime_portal::fd_transport::recv_with_fd(stream).unwrap();
+        (serde_json::from_slice::<Value>(&line).unwrap(), fd)
+    };
+    let refused_for = |answer: &Value, words: &str| {
+        answer["error"]
+            .as_str()
+            .is_some_and(|why| why.contains(words))
+    };
+    let early = early_sign_in();
+    // Until her session redeems it, the secret makes nobody her: her account is still a
+    // stranger, served no workspace; another account's session and an app of hers are refused
+    // her link, and leave it hers.
+    assert_eq!(who(ADA)["person"], Value::Null, "{}", who(ADA));
+    assert_eq!(status(ADA)["workspace"], "", "nobody is served her yet");
+    let (taken, fd) = answered(&present(BOB, &early));
+    assert!(refused_for(&taken, "another account") && fd.is_none(), "{taken}");
+    native.seats.follow_launches(std::sync::Arc::new(|pid| {
+        (pid == APP_PROCESS).then(|| {
+            (
+                "so.tilo.notes".to_owned(),
+                "home".to_owned(),
+                crate::seats::ActsFor::App,
+            )
+        })
+    }));
+    PEER_PROCESS.store(APP_PROCESS, Ordering::SeqCst);
+    let (taken, fd) = answered(&present(ADA, &early));
+    PEER_PROCESS.store(0, Ordering::SeqCst);
+    // An app's connection is refused before it reaches the seats, or by them.
+    assert!(
+        (taken["err"].is_object() || refused_for(&taken, "another account")) && fd.is_none(),
+        "{taken}"
+    );
+    // Her session shows it before her services serve her: it waits, and meanwhile neither it nor
+    // any other program of hers is her. Shown twice at once, it is taken once.
+    let (first, second) = (present(ADA, &early), present(ADA, &early));
+    assert_eq!(who(ADA)["person"], Value::Null, "{}", who(ADA));
+    assert_eq!(status(ADA)["workspace"], "", "a waiting secret serves nobody");
+    // Her services do not start: both are answered why, and the secret is spent.
+    native.seats.did_not_start("her services did not start".to_owned());
+    for waiting in [&first, &second] {
+        let (answer, fd) = answered(waiting);
+        assert!(refused_for(&answer, "did not start") && fd.is_none(), "{answer}");
+    }
+    // One such secret stands per account, and it lives as long as her sign-in: it ends with it.
+    assert_eq!(native.seats.arrivals_held(), 0, "a secret shown is spent");
+    early_sign_in();
+    early_sign_in();
+    assert_eq!(native.seats.arrivals_held(), 1, "a sign-in replaces the one before");
+    let (failed, why) = act(ROOT, "seats#left", json!({"uid": ADA}));
+    assert!(!failed, "{why}");
+    assert_eq!(native.seats.arrivals_held(), 0, "it ends with her sign-in");
+    // A sign-in while they are failed is answered a secret again, for when they serve her.
+    let early = early_sign_in();
     // Only root says who signed in: neither Ada herself nor the daemon's own account may.
     for by in [ADA, DAEMON] {
         let (failed, why) = act(by, "seats#signed-in", signing_in.clone());
@@ -1400,9 +1473,25 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
         answer["token"].as_str().expect("a token").to_owned()
     };
     // The session that signed in before her services served her is linked as her now, and the
-    // daemon names her to it.
-    shells.reaches(redeem(token_of(&early)));
+    // daemon names her to it. Shown twice at once, the secret links one session; the other is
+    // refused, and so is any showing after.
+    let (first, second) = (present(ADA, &early), present(ADA, &early));
+    let mut links = Vec::new();
+    for waiting in [&first, &second] {
+        let (answer, fd) = answered(waiting);
+        match fd {
+            Some(link) => links.push(link),
+            None => assert!(answer["error"].is_string(), "{answer}"),
+        }
+    }
+    assert_eq!(links.len(), 1, "one secret, one link");
+    shells.reaches(links.pop().unwrap());
     assert_eq!(who(ADA)["person"], hex::encode(person), "{}", who(ADA));
+    // Her session hands over the workspaces its desktop kept, as its sign-in said: none is
+    // found for her.
+    assert_eq!(shells.arrivals.load(Ordering::SeqCst), 0, "her desktop's are hers");
+    let (again, fd) = answered(&present(ADA, &early));
+    assert!(again["error"].is_string() && fd.is_none(), "{again}");
     let mut importing = signing_in.clone();
     importing["importing"] = json!(true);
     let (signed_in, _) = act_handed(ROOT, "seats#signed-in", importing);

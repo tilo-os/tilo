@@ -437,9 +437,17 @@ enum Services {
     Failed(String),
 }
 
-/// The sign-ins' secrets for links made once the person's services serve them, each with the
-/// account and the person it was answered for.
-type Arriving = HashMap<[u8; 32], (u32, [u8; 32])>;
+/// The sign-ins' secrets for links made once the person's services serve them, by secret.
+type Arriving = HashMap<[u8; 32], Arrival>;
+
+/// A sign-in answered before the person's services served them: the account that signed in, the
+/// person it signed in as, and whether its session hands over the workspaces its desktop kept.
+#[derive(Clone, Copy)]
+struct Arrival {
+    uid: u32,
+    person: [u8; 32],
+    importing: bool,
+}
 
 /// The daemon's seats: its admission, and the device it answers for.
 #[derive(Clone)]
@@ -625,32 +633,40 @@ impl Seats {
     /// A one-use secret the sign-in of the account `uid` as `person` answers while the person's
     /// services do not serve them yet: the session redeems it as soon as it starts, and is linked
     /// once they serve the person, however long their start takes.
-    fn arriving_token(&self, uid: u32, person: [u8; 32]) -> [u8; 32] {
+    /// The account's sign-in before replaces any it was answered before: one stands per account.
+    fn arriving_token(&self, arrival: Arrival) -> [u8; 32] {
         let token: [u8; 32] = rand::random();
-        self.arriving.lock_recover().insert(token, (uid, person));
+        let mut arriving = self.arriving.lock_recover();
+        arriving.retain(|_, held| held.uid != arrival.uid);
+        arriving.insert(token, arrival);
         token
     }
 
-    /// The account and person `token`, a secret of a sign-in that came before the person's
-    /// services served them, was made for, without taking it.
-    fn arriving_holder(&self, token: &[u8; 32]) -> Option<(u32, [u8; 32])> {
-        self.arriving.lock_recover().get(token).copied()
+    /// How many sign-ins' secrets wait for their session now.
+    #[cfg(test)]
+    pub(crate) fn arrivals_held(&self) -> usize {
+        self.arriving.lock_recover().len()
     }
 
-    /// The person's services for the session of `uid` redeeming a sign-in's secret `holder`'s
-    /// sign-in as `person` was answered before they served them: the link is theirs to make once
-    /// they do. Only that account's session redeems it, never an app.
-    async fn arriving_shells(
+    /// The sign-in `token` was answered for, taken as it is shown: by the session of the account
+    /// that signed in, never an app's process and never another account's, and once. `None` when
+    /// it is no such secret.
+    fn take_arriving(
         &self,
+        token: &[u8; 32],
         uid: u32,
         is_app: bool,
-        holder: u32,
-        person: [u8; 32],
-    ) -> Result<Arc<dyn Shells>, String> {
-        if is_app || holder != uid {
-            return Err("this shell link was made for another account's sign-in".to_owned());
+    ) -> Option<Result<Arrival, String>> {
+        let mut arriving = self.arriving.lock_recover();
+        let held = *arriving.get(token)?;
+        if is_app || held.uid != uid {
+            return Some(Err(
+                "this shell link was made for another account's sign-in".to_owned()
+            ));
         }
-        self.shells_serving(person).await
+        arriving.remove(token);
+        drop(arriving);
+        Some(Ok(held))
     }
 
     /// The person's services once they serve `person`: a start that failed answers why.
@@ -1093,10 +1109,16 @@ impl Seats {
             // kept by the person's services, so a token waits for them before it is read; a
             // process with no record is no seat at all, and is refused at once, never after a
             // wait.
-            let arriving = token.and_then(|token| seats.arriving_holder(&token));
-            let (person, shells) = if let Some((holder, person)) = arriving {
-                match seats.arriving_shells(uid, is_app, holder, person).await {
-                    Ok(shells) => (person, shells),
+            // A sign-in's secret answered before the person's services served them is taken as it
+            // is shown, and the link waits for them; a wait that ends without them spends it.
+            let arrival = match token.and_then(|token| seats.take_arriving(&token, uid, is_app)) {
+                Some(Ok(arrival)) => Some(arrival),
+                Some(Err(why)) => return refusal(why),
+                None => None,
+            };
+            let (person, shells) = if let Some(arrival) = arrival {
+                match seats.shells_serving(arrival.person).await {
+                    Ok(shells) => (arrival.person, shells),
                     Err(why) => return refusal(why),
                 }
             } else if let Some(token) = token {
@@ -1137,13 +1159,14 @@ impl Seats {
             if shells.live(seat_id) {
                 return refusal("this seat's shell is linked already".to_owned());
             }
-            let made = match token {
-                Some(token) if arriving.is_some() => {
-                    seats.arriving.lock_recover().remove(&token);
-                    shells.link_for(person, seat_id)
-                }
-                Some(token) => shells.redeem(token, seat_id),
-                None => shells.link_for(person, seat_id),
+            // An arrival's link is the one its sign-in would have been answered had they served
+            // the person then: their own secret, made with its hand-over, redeemed at once.
+            let made = match (arrival, token) {
+                (Some(arrival), _) => shells
+                    .token(arrival.importing)
+                    .and_then(|token| shells.redeem(token, seat_id)),
+                (None, Some(token)) => shells.redeem(token, seat_id),
+                (None, None) => shells.link_for(person, seat_id),
             };
             let stream = match made {
                 Ok(stream) => stream,
@@ -1261,6 +1284,8 @@ impl Seats {
         self.links
             .lock_recover()
             .retain(|(held, _, _), _| *held != uid);
+        // A sign-in's secret lives as long as the sign-in: it ends with it, redeemed or not.
+        self.arriving.lock_recover().retain(|_, held| held.uid != uid);
         let Some(dir) = self
             .seat_record(uid, 0)
             .and_then(|path| path.parent().map(std::path::Path::to_owned))
@@ -1531,7 +1556,11 @@ impl Seats {
             // until theirs does): the session is answered a secret of the daemon's own, which it
             // redeems for their link once they do. Without it a session started now would have
             // no link at all, and read and write none of their workspaces.
-            None => Some(self.arriving_token(uid, held.person)),
+            None => Some(self.arriving_token(Arrival {
+                uid,
+                person: held.person,
+                importing,
+            })),
         };
         let shell = token.is_some();
         Ok(json!({
