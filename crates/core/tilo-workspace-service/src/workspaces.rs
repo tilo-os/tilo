@@ -2940,6 +2940,18 @@ impl Workspaces {
         Ok(reading.fields(&self.inner.host.surfaces, app, record))
     }
 
+    /// The store's document that holds `app`'s record `record` of `workspace` now: a record the
+    /// store keeps with others of its kind is written as that document, so whoever follows the
+    /// record follows its writes. `None` for a record the store holds nothing of, or a workspace
+    /// not kept here.
+    pub async fn resource_holder(&self, workspace: &str, app: &str, record: &str) -> Option<String> {
+        if collab_types::is_store_document(record) {
+            return None;
+        }
+        let reading = self.reading_now(workspace).await.ok()?;
+        reading.holder(&self.inner.host.surfaces, app, record)
+    }
+
     /// Whether `workspace`'s store holds the resource `id` of `kind` now: false for a workspace
     /// not kept here.
     pub async fn store_holds(&self, workspace: &str, kind: &str, id: &str) -> bool {

@@ -312,6 +312,17 @@ impl Reading {
         super::resources::kept_fields(&self.store, surfaces, app, record)
     }
 
+    /// The store's document that holds `app`'s record `record` now, read without the workspace's
+    /// lock. `None` for a record the store holds nothing of.
+    pub(super) fn holder(
+        &self,
+        surfaces: &collab_types::app_surface::Surfaces,
+        app: &str,
+        record: &str,
+    ) -> Option<String> {
+        super::resources::kept_holder(&self.store, surfaces, app, record)
+    }
+
     /// The store, a command at a time, without the workspace's lock. Its lock's waits and
     /// holds are said as the caller's.
     #[track_caller]

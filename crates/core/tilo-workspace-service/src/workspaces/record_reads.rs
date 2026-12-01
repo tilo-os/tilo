@@ -1258,11 +1258,18 @@ impl RecordReads {
             return Ok(());
         }
         let writes = workspaces.document_writes();
+        // A record the store keeps with others of its kind is written as the document that holds
+        // them: its fields change there, its content in its content document.
+        let holder = workspaces.resource_holder(&workspace, &app, &record).await;
         wake_at(
             &runtime,
             writes,
-            // A record the store keeps is written as its content document.
-            move |write| write.is(&workspace, &app, &record),
+            move |write| {
+                write.is(&workspace, &app, &record)
+                    || (holder.as_deref() == Some(write.record.as_str())
+                        && write.workspace == workspace
+                        && write.app == app)
+            },
             wake,
         );
         Ok(())

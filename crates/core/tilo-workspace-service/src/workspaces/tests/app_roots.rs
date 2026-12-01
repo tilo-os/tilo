@@ -98,16 +98,16 @@ async fn make_root(
     app: &str,
     kind: &str,
 ) -> Result<(), String> {
-    write_root(workspaces, workspace, app, kind, "type").await
+    write_root(workspaces, workspace, app, kind, ("type", "root")).await
 }
 
-/// [`make_root`], stamped with the verb `verb`.
+/// [`make_root`], stamped with the verb `verb` and titled `title`.
 async fn write_root(
     workspaces: &super::super::Workspaces,
     workspace: &str,
     app: &str,
     kind: &str,
-    verb: &str,
+    (verb, title): (&str, &str),
 ) -> Result<(), String> {
     workspaces
         .own_resource_command(
@@ -121,7 +121,7 @@ async fn write_root(
                     readers: "*".to_owned(),
                     parent: None,
                     order: None,
-                    fields: [("title".to_owned(), Cell::One(Value::Text("root".into())))].into(),
+                    fields: [("title".to_owned(), Cell::One(Value::Text(title.into())))].into(),
                     read: None,
                 },
                 stamp: Stamp {
@@ -173,7 +173,7 @@ async fn a_write_of_an_undeclared_verb_is_refused_in_words() {
     let surface = surface(&[ROOT]);
     workspaces.declare_package_surface(APP, &surface);
     install(workspaces, &workspace, APP, Some(&surface), "1.0.0").await;
-    let refused = write_root(workspaces, &workspace, APP, ROOT, "cgdzmrum")
+    let refused = write_root(workspaces, &workspace, APP, ROOT, ("cgdzmrum", "root"))
         .await
         .expect_err("no version of the app declares the verb");
     assert_eq!(refused, undeclared(), "the refusal is said in words");
@@ -260,5 +260,41 @@ async fn a_version_that_names_no_surface_declares_what_the_device_runs() {
     make_root(workspaces, &workspace, APP, ROOT)
         .await
         .expect("the surface this device runs the app with judges its record");
+    server.shutdown().await;
+}
+
+/// A reader holding on an app's record is woken when the record's fields are written, though
+/// the store keeps it in a document with the other records of its kind: a native part follows
+/// its package's record by its id, never by the document the store placed it in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watched_record_the_store_keeps_wakes_its_reader_when_it_is_written() {
+    use tilo_actions::remote::ResourceReads as _;
+    const APP: &str = "test.root.watched";
+    const ROOT: &str = "tl.test.watched.App";
+    let (_state, server, workspace) = hosting("Watched").await;
+    let workspaces = server.workspaces();
+    let surface = surface(&[ROOT]);
+    workspaces.declare_package_surface(APP, &surface);
+    install(workspaces, &workspace, APP, Some(&surface), "1.0.0").await;
+    make_root(workspaces, &workspace, APP, ROOT)
+        .await
+        .expect("the root is written");
+    let reads = workspaces.resource_reads();
+    let caller = fixtures::caller(workspaces.device_cert()).in_workspace(&workspace);
+    let address = tilo_actions::remote::ResourceAddress {
+        workspace: workspace.clone(),
+        app: APP.to_owned(),
+        record: format!("root-{ROOT}"),
+    };
+    let (wake, woken) = tilo_actions::remote::ResourceWake::new();
+    reads
+        .watch(&caller, &address, &wake)
+        .await
+        .expect("the device's person watches the record");
+    assert!(wake.waiting(), "nothing woke it before the write");
+    write_root(workspaces, &workspace, APP, ROOT, ("type", "renamed"))
+        .await
+        .expect("the root is written again");
+    tilo_test_env::within("the write wakes the reader", woken).await;
     server.shutdown().await;
 }

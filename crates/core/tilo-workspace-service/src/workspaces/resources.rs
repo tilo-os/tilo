@@ -156,6 +156,19 @@ pub(super) fn kept_fields(
     index.fields_of(&kind, record)
 }
 
+/// The store's document that holds `app`'s record `record` now: the one a write of its fields
+/// changes, beside other records of its kind. `None` for a record the store holds nothing of.
+pub(super) fn kept_holder(
+    store: &std::sync::Arc<super::shared_store::SharedStore>,
+    surfaces: &collab_types::app_surface::Surfaces,
+    app: &str,
+    record: &str,
+) -> Option<String> {
+    let index = store.index();
+    let kind = record_changes::kind_in(surfaces, &index, app, None, record)?;
+    index.get(&kind, record).map(|held| held.doc.clone())
+}
+
 /// Every document kept below `dir`, by its id, with its file: what [`file_name`] named.
 fn kept_docs(dir: &Path, named: &str, docs: &mut Vec<(String, PathBuf)>) {
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
