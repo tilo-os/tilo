@@ -2970,6 +2970,10 @@ pub struct Answering {
     /// Whether the device that asked signs the change their yes lets it make, as its session
     /// does once it follows the call.
     signs: bool,
+    /// The device of their own they answer on, where a test names one: it signs what the host
+    /// asks it to sign with their yes, such as a workspace's deletion. Otherwise they answer on
+    /// the device that asked.
+    on: Option<DeviceCert>,
     asked: Mutex<Vec<tilo_actions::remote::asked::AskedFacts>>,
 }
 
@@ -2977,24 +2981,31 @@ impl Answering {
     /// From now on in this test, the person approves every call that waits for them, and the
     /// device that asked signs what their yes lets it change.
     pub fn approving() -> Arc<Self> {
-        Self::answering_as(true, true)
+        Self::answering_as(true, true, None)
+    }
+
+    /// [`Self::approving`], said on `device`, a device of the person's own whose key the test
+    /// admitted ([`remember_admitted`]): it signs what the host asks it to with their yes.
+    pub fn approving_on(device: &DeviceCert) -> Arc<Self> {
+        Self::answering_as(true, true, Some(device.clone()))
     }
 
     /// [`Self::approving`], the device that asked signing nothing by itself: the test signs in
     /// its place, or leaves it silent.
     pub fn approving_unsigned() -> Arc<Self> {
-        Self::answering_as(true, false)
+        Self::answering_as(true, false, None)
     }
 
     /// From now on in this test, the person declines every call that waits for them.
     pub fn declining() -> Arc<Self> {
-        Self::answering_as(false, false)
+        Self::answering_as(false, false, None)
     }
 
-    fn answering_as(approves: bool, signs: bool) -> Arc<Self> {
+    fn answering_as(approves: bool, signs: bool, on: Option<DeviceCert>) -> Arc<Self> {
         let answering = Arc::new(Self {
             approves,
             signs,
+            on,
             asked: Mutex::default(),
         });
         ANSWERING.set(Some(Arc::clone(&answering)));
@@ -3125,7 +3136,10 @@ async fn answered_as_its_person(
         })?;
     let answering_as = tilo_actions::remote::Caller::authenticated(
         person,
-        caller.device_public_key().copied().unwrap_or(person),
+        answering.on.as_ref().map_or_else(
+            || caller.device_public_key().copied().unwrap_or(person),
+            |on| on.device_public_key,
+        ),
     );
     let resolution = if answering.approves {
         tilo_actions::remote::asked::Offer::Approve
@@ -3161,7 +3175,18 @@ async fn answered_as_its_person(
         appearance: None,
         signed: None,
     };
-    settled(workspaces.resolve_asked(&answering_as, &resolve)).await?;
+    // The yes may wait for the device it was said on to sign what it lets go on: that device
+    // signs it and answers again, as its session does.
+    let unsigned = match settled(workspaces.resolve_asked(&answering_as, &resolve)).await {
+        Err(ActionCallError::SignatureRequired(facts)) if answering.on.is_some() => Some(facts),
+        resolved => {
+            resolved?;
+            None
+        }
+    };
+    if let (Some(facts), Some(on)) = (unsigned, &answering.on) {
+        Box::pin(signed_on(workspaces, (on, &answering_as), &resolve, &facts)).await?;
+    }
     if !answering.approves {
         return Err(ActionCallError::ConfirmationRequired(Box::new(
             waiting.asked.facts.clone(),
@@ -3171,6 +3196,28 @@ async fn answered_as_its_person(
         Box::pin(signed_once_awaited(here, caller, request)).await?;
     }
     ended_as(here, caller, request.invocation).await
+}
+
+/// `resolve`, the person's yes said on `on`, signed by that device as the host asked in `facts`
+/// and answered again.
+async fn signed_on(
+    workspaces: &Workspaces,
+    (on, answering): (&DeviceCert, &tilo_actions::remote::Caller),
+    resolve: &tilo_actions::remote::InvokeRequest,
+    facts: &tilo_actions::remote::SignFacts,
+) -> Result<(), tilo_actions::remote::ActionCallError> {
+    let key = admitted_key(on).expect("the device the person answers on was admitted");
+    let signed = tilo_peer_state::asked_signing::signed_again(
+        resolve,
+        facts,
+        (on, &key),
+        super::system_time(tilo_clock::unix_now_ns()),
+    )
+    .await
+    .map_err(tilo_actions::remote::ActionCallError::refused)?;
+    settled(workspaces.resolve_asked(answering, &signed))
+        .await
+        .map(drop)
 }
 
 /// Follow `request` on `here` until it ends, or until the host waits for the device that asked

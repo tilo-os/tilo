@@ -1632,7 +1632,8 @@ async fn an_agent_asks_before_a_host_operation_its_certificate_does_not_grant() 
 }
 
 /// An agent's key deleting a workspace of its person's, as the host builds its caller from the
-/// key's certificate: it waits for the person's yes, a no deletes nothing, and a yes deletes.
+/// key's certificate: it waits for the person's yes, a no deletes nothing, and a yes, said on a
+/// device of theirs that signs the deletion, deletes.
 #[tokio::test]
 async fn an_agents_key_asks_before_deleting_a_workspace_and_deletes_only_on_yes() {
     let site = Site::new().await;
@@ -1675,7 +1676,7 @@ async fn an_agents_key_asks_before_deleting_a_workspace_and_deletes_only_on_yes(
     assert_eq!(declining.asked().len(), 1, "one question, one answer");
     assert!(workspaces.owns(&person, &workspace), "a no deletes nothing");
 
-    let approving = Answering::approving();
+    let approving = Answering::approving_on(&their_laptop(root));
     let again = delete_request(&workspace);
     let waits = settled(host.as_host(&agent).invoke(&as_agent, again.clone()))
         .await
@@ -1702,7 +1703,8 @@ async fn an_agents_key_asks_before_deleting_a_workspace_and_deletes_only_on_yes(
 }
 
 /// Deleting a workspace is declared destructive: an agent whose grants allow it outright still
-/// waits for its person's confirmation. A no deletes nothing, and only the yes deletes.
+/// waits for its person's confirmation. A no deletes nothing, and only the yes, said on a device
+/// of theirs that signs the deletion, deletes.
 #[tokio::test]
 async fn an_agent_allowed_to_delete_still_waits_for_its_persons_confirmation() {
     use tilo_action_policy::agent_answers::{self, AnswerScope};
@@ -1771,7 +1773,7 @@ async fn an_agent_allowed_to_delete_still_waits_for_its_persons_confirmation() {
     assert!(asked[0].destructive, "asked as a deletion: {asked:?}");
     assert!(workspaces.owns(&person, &workspace), "a no deletes nothing");
 
-    let approving = Answering::approving();
+    let approving = Answering::approving_on(&their_laptop(root));
     let again = delete_request(&workspace);
     let waits = settled(host.as_host(&agent).invoke(&as_agent, again.clone()))
         .await
@@ -2459,6 +2461,17 @@ fn certified_as(
     cert
 }
 
+/// A device of the person whose root is `root`, as their laptop is: one of their own, which
+/// signs what their yes on it lets go on.
+fn their_laptop(root: &SigningKey) -> DeviceCert {
+    certified_as(
+        root,
+        &SigningKey::from_bytes(&rand::random()),
+        DeviceCapabilities::primary(),
+        "laptop",
+    )
+}
+
 /// The caller a key's session with the server makes it: its person's agent.
 fn as_key(cert: &DeviceCert) -> Caller {
     Caller::authenticated(cert.user_public_key, cert.device_public_key).delegated_to("key")
@@ -3123,10 +3136,15 @@ async fn only_its_owner_deletes_a_workspace_and_everything_it_kept_goes_with_it(
     );
     assert!(record.exists(), "a refusal deletes nothing");
 
-    // Its owner's key deletes it.
+    // Its owner's key deletes it once they say yes, on a device of theirs that signs the
+    // deletion: a key for their programs ends nothing by itself.
+    let approving = Answering::approving_on(&their_laptop(root));
     let receipt = on_host(host, &server, &as_key(&server), delete_request(&workspace))
         .await
         .unwrap();
+    let asked = approving.asked();
+    assert_eq!(asked.len(), 1, "its person is asked once: {asked:?}");
+    assert!(asked[0].destructive, "asked as a deletion: {asked:?}");
     let ReceiptStatus::Completed { output } = receipt.status else {
         panic!("the owner deletes their workspace: {receipt:?}");
     };
