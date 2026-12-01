@@ -41,6 +41,7 @@
       "said": "Run a command in the project and read what it answered",
       "ops": [
         { "press": { "tl": "Panel" } },
+        { "wait_for": "Terminal" },
         { "press": { "tl": "Terminal" } },
         { "wait_for": "Run" },
         { "press": { "tl": "Run" } },
@@ -52,6 +53,7 @@
       "said": "Search the project from the window's own search and read the places it found",
       "ops": [
         { "press": { "tl": "Panel" } },
+        { "wait_for": "Search results" },
         { "press": { "tl": "Search results" } },
         { "chord": ["Control", "f"] },
         { "wait_for": "Search" },
