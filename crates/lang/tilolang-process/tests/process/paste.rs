@@ -37,26 +37,31 @@ fn one_paragraph_pasted_past_a_mebibyte_is_kept_and_undoes() {
         .in_place
         .clone()
         .expect("the press showed the note beside the list");
-    let edit = |rich| ToApp::EditRich {
+    // A rich edit says the value the window showed and the value the person's gesture made: the
+    // app keeps whatever else the field came to hold since as another member's words.
+    let edit = |shown, rich| ToApp::EditRich {
         level: Level::Root,
         target: note.clone(),
         key: field.clone(),
         edits: tilo_render_protocol::patch::rich::RichEdits {
-            base: tilo_render_protocol::patch::rich::RichText::default(),
+            base: shown,
             now: rich,
             record: false,
             accepted: false,
         },
         gesture: None,
     };
-    window.send(&[edit(typed_rich("draft"))]);
+    window.send(&[edit(
+        tilo_render_protocol::patch::rich::RichText::default(),
+        typed_rich("draft"),
+    )]);
     settle(&mut host, &mut window);
     assert_eq!(body_of(&host, &note), "draft", "what Ada typed shows");
 
     // Ada pastes one paragraph past a mebibyte over it.
     let pasted = format!("Pasted: {}", "words ".repeat(190_000));
     let before = writes_sent(&sent);
-    window.send(&[edit(typed_rich(&pasted))]);
+    window.send(&[edit(typed_rich("draft"), typed_rich(&pasted))]);
     settle(&mut host, &mut window);
     assert!(
         window.notices.is_empty(),
