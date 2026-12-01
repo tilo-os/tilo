@@ -41,6 +41,10 @@ struct Desktop {
     loop_wake: LoopWake,
     /// Moves with every pass the desktop ran and every action run on it.
     revision: u64,
+    /// A pass since the last frame changed what the shell shows: the next frame is drawn for it.
+    /// A pass that changed nothing (most of them: every wake of the session's loop asks for one)
+    /// draws no frame, so a still desktop presents none.
+    shown_changed: bool,
     /// What the gestures the desktop took asked, for the session to carry out.
     gestures: Vec<ShellGesture>,
     /// How the desktop reads touchpad gestures; `None` leaves every one to the clients.
@@ -211,6 +215,7 @@ fn shelled(policy: DesktopPolicy) -> ShellDesktop {
             asked,
             loop_wake,
             revision: 0,
+            shown_changed: false,
             gestures: Vec::new(),
             gesture_config: Some(GestureConfig::default()),
             monitors: Vec::new(),
@@ -295,7 +300,8 @@ impl ShellDesktop {
         let mut desktop = self.desktop.borrow_mut();
         desktop.asked.store(false, Ordering::Release);
         desktop.revision = desktop.revision.wrapping_add(1);
-        desktop.policy.step();
+        let changed = desktop.policy.step();
+        desktop.shown_changed |= changed;
     }
 
     /// Run the desktop's pass now when something asked for one ([`Self::pass`]): what a press
@@ -711,18 +717,16 @@ impl ShellSurface for ShellDesktop {
         }
     }
 
-    /// Only what is asked of it brings it a pass: a command queued on its handle, or a change
-    /// to its windows. Whether it ran one, so the frame shows what the pass settled.
     fn phase(&self) -> &'static str {
         "the desktop surface"
     }
 
+    /// Only what is asked of it brings it a pass: a command queued on its handle, or a change
+    /// to its windows. Whether a pass since the last frame changed what the shell shows, so the
+    /// frame shows what it settled; a pass that changed nothing draws no frame.
     fn prepare_frame(&mut self) -> bool {
-        let asked = self.desktop.borrow().asked.load(Ordering::Acquire);
-        asked && {
-            self.pass();
-            true
-        }
+        self.pass_if_asked();
+        std::mem::take(&mut self.desktop.borrow_mut().shown_changed)
     }
 }
 
@@ -772,6 +776,32 @@ mod tests {
         handle.open_search(ui::search::Scope::Workspace, None);
         assert!(!handle.search_open(), "the command waits for the pass");
         assert!(desktop.prepare_frame(), "the command asked for a pass");
+        assert!(handle.search_open(), "the pass opened search");
+    }
+
+    /// Every wake of the session's loop asks for the desktop's pass (a control socket's question,
+    /// an app's answer, a search source's rows), and most change nothing the shell shows: those
+    /// draw no frame. A still desktop presents none, so a tool waiting for the screen to come to
+    /// rest after its input sees it rest, however often it asks.
+    #[test]
+    fn a_wake_that_changes_nothing_draws_no_frame() {
+        let mut desktop = desktop(tilo_desktop_model::WorkspaceId::new(), 7);
+        let settled = (0..4).any(|_| !desktop.prepare_frame());
+        assert!(settled, "the first passes settle");
+        let wake = desktop.waking(std::task::Waker::noop().clone());
+        for _ in 0..3 {
+            wake.wake_by_ref();
+            assert!(
+                !desktop.prepare_frame(),
+                "a wake that queued nothing draws no frame"
+            );
+        }
+        let handle = desktop.with_policy(|policy| policy.handle().clone());
+        handle.open_search(ui::search::Scope::Workspace, None);
+        assert!(
+            desktop.prepare_frame(),
+            "a command that changed the shell draws"
+        );
         assert!(handle.search_open(), "the pass opened search");
     }
 
