@@ -15,12 +15,27 @@
 #
 # What differs from that commit (tools/ci/server-plan-retry.py select) is built as tilo-vm
 # layers, the ones `tilo-vm swap` installs (os/components.toml), with the compiler cache and
-# without link-time optimisation. The installed server takes them through the live installer,
-# which copies them into its tilo-vm state before its first boot; tilo-vm-incoming.service merges
-# them there before tilo-server starts. The owner's dev disk takes them the same way before its
-# session starts. A change the base would have to be rebuilt for (a program the sealed medium
-# runs, early boot, the OS images' own files) stops the retry before anything boots, and says
-# which and why.
+# without link-time optimisation, and each side of the proof takes its own:
+#
+#   server  the installed server image's programs. The live installer copies their layers into
+#           the installed server's tilo-vm state, and its first boot merges them before its
+#           services start.
+#   medium  the programs the live medium itself runs. The Imager stages their layers apart
+#           (/etc/tilo/medium-layers), and a development medium applies them to its own root
+#           before its installer starts (os/dev/tilo-medium-layers.service). Only a medium that
+#           trusts development signatures is built with that unit; a release medium is sealed
+#           and never has it.
+#   owner   the OS image's programs, which the owner's dev disk takes through its own steps
+#           before its session starts.
+#
+# A change the base would have to be rebuilt for (a boot component such as the kernel or the
+# installer medium's own UI, a program of the encrypted root's early boot, the layer mechanism
+# itself, the OS images' own files) stops the retry before anything boots, and says which and
+# why. A medium-set change needs a base whose Imager stages the medium's layers: one published
+# from a tree that has this path. An older base's Imager refuses the request, naming the
+# argument, so publish a new base once after landing it. What the retry carries but cannot
+# fully reach (the initramfs copy of the sign-in program) is printed as a note and does not
+# stop it.
 #
 # OUT/timings.tsv records every step's seconds; the log ends with them as a table.
 set -euo pipefail
@@ -75,6 +90,7 @@ if [[ $mode == layers ]]; then
   components=$(jq -r '.components | join(" ")' "$out/selection.json")
   printf 'components: %s\n' "${components:-none}"
   printf 'into the installed server: %s\n' "$(jq -r '.server | join(" ")' "$out/selection.json")"
+  printf 'into the live medium: %s\n' "$(jq -r '.medium | join(" ")' "$out/selection.json")"
   printf 'into the owner device: %s\n' "$(jq -r '.owner | join(" ")' "$out/selection.json")"
   printf 'from the tree as they are: %s\n' "$(jq -r '.direct | join(" ")' "$out/selection.json")"
   if jq -e '.base_drift | length > 0' "$out/selection.json" >/dev/null; then
@@ -82,6 +98,8 @@ if [[ $mode == layers ]]; then
     jq -r '.base_drift[] | "  \(.path // .component)\(if .programs then " (" + (.programs | join(", ")) + ")" else "" end): \(.reason)"' \
       "$out/selection.json" >&2
   fi
+  jq -r '.notes[] | "  note: \(.component)\(if .programs then " (" + (.programs | join(", ")) + ")" else "" end): \(.reason)"' \
+    "$out/selection.json" >&2
   if jq -e '.refused | length > 0' "$out/selection.json" >/dev/null; then
     jq -r '.refused[] | "  \(.path // .component)\(if .programs then " (" + (.programs | join(", ")) + ")" else "" end): \(.reason)"' \
       "$out/selection.json" >&2
@@ -122,13 +140,15 @@ printf 'components swapped: %s\n' "$(jq -r '.components | join(" ")' "$built/sel
 step proof
 layers=$built/layers
 selection=$built/selection.json
-server_layers=$out/server-layers owner_layers=$out/owner-layers
-mkdir -p "$server_layers" "$owner_layers"
+server_layers=$out/server-layers medium_layers=$out/medium-layers owner_layers=$out/owner-layers
+mkdir -p "$server_layers" "$medium_layers" "$owner_layers"
 for component in $(jq -r '.server[]' "$selection"); do cp "$layers/$component".* "$server_layers/"; done
+for component in $(jq -r '.medium[]' "$selection"); do cp "$layers/$component".* "$medium_layers/"; done
 for component in $(jq -r '.owner[]' "$selection"); do cp "$layers/$component".* "$owner_layers/"; done
 args=(--bundle-dir "$base_dir" --imager "$base_dir/imager" --owner-disk "$base_dir/owner-disk.qcow2"
       --release-tag imager-v0.0.0 --out "$out/proof")
 [[ -z $(ls -A "$server_layers") ]] || args+=(--development-layers "$server_layers")
+[[ -z $(ls -A "$medium_layers") ]] || args+=(--medium-layers "$medium_layers")
 [[ -z $(ls -A "$owner_layers") ]] || args+=(--owner-layers "$owner_layers")
 proof_steps() {
   # The proof's own stages, as the seconds since the one before (its evidence/steps.jsonl).

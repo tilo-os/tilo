@@ -11,17 +11,28 @@ difference reaches the proof, and prints it as one JSON document:
   components  rebuilt as tilo-vm layers (os/components.toml) from this tree
   server      of those, the server image's (`images = ["host"]`): the live installer copies
               their layers into the installed server's tilo-vm state, and its first boot merges them
+  medium      of those, the ones the live medium itself runs: the Imager stages their layers
+              for the medium, which applies them to its own root before the installer starts
   owner       of those, the OS image's, which the owner's dev disk takes before its session starts
   direct      files the proof reads straight from this tree (its scripts)
   outside     files no part of this proof builds or reads
   refused     differences the base would have to be rebuilt for, each with the reason
+  notes       what this retry does not reach though it carries on, each with the reason
 
 A difference is refused when it would change what the base holds and a layer cannot
-replace: a program the live installer runs (the medium's root is a sealed image, which
-merges no layer), a program of the encrypted root's early boot (the initramfs), or any
-other part of an OS image (os/: units, image files, Containerfiles, the kernel). A session
-component is refused too: it merges through a machine's own session, and the owner's
-session here is one the proof's driver starts, not a tilo-vm account.
+replace: a boot component (the kernel, the UKI, the bootloader, the installer medium's own
+UI: each takes effect only on a cold boot of a sealed image), a program of the encrypted
+root's early boot (the initramfs), the layer mechanism itself, or any other part of an OS
+image (os/: units, image files, Containerfiles). A session component is refused too: it
+merges through a machine's own session, and the owner's session here is one the proof's
+driver starts, not a tilo-vm account.
+
+A medium component is accepted because a development medium applies the layers it is staged
+with to its own root (os/dev/tilo-medium-layers.service): only a medium that trusts
+development signatures is built with that unit, and only its userspace programs reach it.
+`tilo-auth` is one copy of the userspace component and one of the initramfs: the medium and
+the installed system take the userspace copy, the initramfs keeps the base's, and that gap
+is reported as a note rather than refused.
 
 A change is attributed per program, not per package: a file that is one program's own
 source (its `[[bin]]` path, or the directory a `main.rs` bin owns) reaches only that
@@ -59,13 +70,19 @@ DIRECT = (
 OS_BASE = ("os/", "keys/")
 # Read by the layer packer, not by the base: a change applies through the layers it packs.
 LAYER_INPUTS = ("os/components.toml", "os/scripts/install-components.py")
-# Components whose programs the live installer runs: the medium is sealed and takes no layer.
-MEDIUM_COMPONENTS = {"installer", "install-helpers"}
-# Programs of other components the live installer runs too (the login a ticket makes, and
-# the unlock from another of the person's devices).
-MEDIUM_BINS = {"tilo", "tilo-crypto", "tilo-auth"}
-# Programs of the encrypted root's early boot: in the initramfs, which no layer reaches.
-EARLY_BOOT_BINS = {"tilo-auth", "tilo-boot-signin", "tilo-rollback"}
+# Components whose userspace programs the live medium runs, so a development medium applies
+# their layers to its own root. The `installer` component is a boot one (its UI takes effect
+# only on a cold boot of the medium) and stays refused with every other boot component.
+MEDIUM_COMPONENTS = {"install-helpers"}
+# Programs of other components the live medium runs too: the login a ticket makes, the unlock
+# from another of the person's devices, the CLI the installer calls, and the medium's own
+# daemon (its OS image's `native-runtime-host`).
+MEDIUM_BINS = {"tilo", "tilo-crypto", "tilo-auth", "tilo-runtime"}
+# Programs that run only in the initramfs of the encrypted root, which no layer reaches.
+EARLY_BOOT_BINS = {"tilo-boot-signin", "tilo-rollback"}
+# Programs whose initramfs copy is out of reach while a userspace copy is layered: the note
+# says which part is not tested.
+INITRAMFS_COPIES = {"tilo-auth", "tilo-boot-signin", "tilo-rollback"}
 
 
 def git(root: Path, *args: str) -> bytes:
@@ -161,7 +178,7 @@ def select(root: Path, base: str, allow_base_drift: bool = False) -> dict:
         else:
             outside.append(path)
 
-    chosen, server, owner_side = [], [], []
+    chosen, server, medium, owner_side, notes = [], [], [], [], []
     if affected & unlisted:
         entry = {"component": "server image", "programs": sorted(affected & unlisted),
                  "reason": "the server image builds it outside os/components.toml, so no layer replaces it"}
@@ -172,14 +189,18 @@ def select(root: Path, base: str, allow_base_drift: bool = False) -> dict:
         if not hit:
             continue
         name = component["name"]
-        if name in MEDIUM_COMPONENTS or hit & MEDIUM_BINS:
-            entry = {"component": name, "programs": sorted(hit & (MEDIUM_BINS | bins)),
-                     "reason": "the live installer runs it, and the medium is sealed"}
+        images = set(component.get("images", ["os"]))
+        if component.get("kind") == "boot":
+            # The kernel, the UKI, the bootloader, the installer medium's own UI: each takes
+            # effect only on a cold boot of an image the base holds sealed, and a layer
+            # replaces files, not a boot.
+            entry = {"component": name, "programs": sorted(hit),
+                     "reason": "a boot component: it takes effect only on a cold boot, and the image the base holds is sealed"}
             (base_drift if allow_base_drift else refused).append(entry)
             continue
-        if component.get("kind") == "boot" or hit & EARLY_BOOT_BINS:
+        if hit & EARLY_BOOT_BINS:
             entry = {"component": name, "programs": sorted(hit),
-                     "reason": "it runs in early boot, which no layer reaches"}
+                     "reason": "it runs only in the initramfs of the encrypted root, which no layer reaches"}
             (base_drift if allow_base_drift else refused).append(entry)
             continue
         if any(f.get("layer", component.get("layer", "")).startswith("dev-")
@@ -189,6 +210,27 @@ def select(root: Path, base: str, allow_base_drift: bool = False) -> dict:
                      "reason": "it is the layer mechanism itself"}
             (base_drift if allow_base_drift else refused).append(entry)
             continue
+        # The live medium runs the OS image's copies of these: a development medium applies
+        # their layers to its own root before the installer starts (a host-image component is
+        # the installed server's copy of the same program, never the medium's).
+        if "host" not in images and (name in MEDIUM_COMPONENTS or hit & MEDIUM_BINS):
+            if name not in chosen:
+                chosen.append(name)
+            medium.append(name)
+            if hit & INITRAMFS_COPIES:
+                notes.append({"component": name, "programs": sorted(hit & INITRAMFS_COPIES),
+                              "reason": "its initramfs copy (the encrypted root's unlock) is not layered; the medium's and the installed system's userspace copy is"})
+            # A vm-scope component is the same file the owner's dev disk runs, and the disk
+            # takes it before its session starts; a session-scope one merges through a
+            # session the disk's steps do not know.
+            if "os" in images and component.get("scope") == "vm":
+                owner_side.append(name)
+            continue
+        if "host" in images:
+            if name not in chosen:
+                chosen.append(name)
+            server.append(name)
+            continue
         if component.get("scope") != "vm":
             # A session component merges through a machine's own session (the device
             # account); neither guest of this proof runs one the device's steps know.
@@ -196,17 +238,15 @@ def select(root: Path, base: str, allow_base_drift: bool = False) -> dict:
                      "reason": "a session component, and neither guest's session is a tilo-vm account"}
             (base_drift if allow_base_drift else refused).append(entry)
             continue
-        chosen.append(name)
+        if name not in chosen:
+            chosen.append(name)
         # Each image takes the components os/components.toml places in it (`images`): the
-        # installed server the server image's, the owner's dev disk the OS image's.
-        images = component.get("images", ["os"])
-        if "host" in images:
-            server.append(name)
+        # owner's dev disk the OS image's, the installed server the server image's.
         if "os" in images:
             owner_side.append(name)
-    return {"base": base, "components": chosen, "server": server, "owner": owner_side,
-            "programs": sorted(affected), "direct": direct, "outside": outside,
-            "refused": refused, "base_drift": base_drift}
+    return {"base": base, "components": chosen, "server": server, "medium": medium,
+            "owner": owner_side, "programs": sorted(affected), "direct": direct,
+            "outside": outside, "refused": refused, "base_drift": base_drift, "notes": notes}
 
 
 def main() -> int:

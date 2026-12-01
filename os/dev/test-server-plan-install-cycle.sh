@@ -10,7 +10,8 @@
 #       --owner-disk DEV_DISK \
 #       (--fedora-image PATH | --fedora-url URL) --fedora-sha256 SHA256 \
 #       [--release-tag imager-vX.Y.Z] [--out DIRECTORY] \
-#       [--development-layers DIRECTORY] [--owner-layers DIRECTORY]
+#       [--development-layers DIRECTORY] [--medium-layers DIRECTORY] \
+#       [--owner-layers DIRECTORY]
 #
 # One OVMF guest boots a real retained Fedora (Fedora Cloud Base, UEFI,
 # pinned by SHA-256) with a second, empty disk. The staging helper starts in a
@@ -30,8 +31,12 @@
 # component layers (`tilo-vm layer-pack --incoming`): they ride beside the plan
 # and the token into the staged root, and the installed development server
 # applies them at its first boot, before its services start. With
-# --owner-layers, the owner's device applies such a directory the same way
-# (`tilo-vm --local apply-incoming`) before its session starts.
+# --medium-layers, the request carries another such directory, staged apart, and
+# the development live medium applies it to its own root before its installer
+# starts: a program the installer runs from the medium reaches it without the
+# sealed medium being rebuilt. With --owner-layers, the owner's device applies
+# such a directory the same way (`tilo-vm --local apply-incoming`) before its
+# session starts.
 #
 # Evidence: every stage is recorded under OUT/evidence; serials that may hold
 # a secret are never copied. As the run ends, a failure included, each guest's
@@ -48,9 +53,9 @@ vm="$dev_dir/vm.sh"
 
 die() { printf 'server plan install cycle: %s\n' "$*" >&2; exit 1; }
 note() { printf 'server plan install cycle: %s\n' "$*" >&2; }
-usage() { sed -n '2,35p' "$0" >&2; exit 2; }
+usage() { sed -n '2,47p' "$0" >&2; exit 2; }
 
-bundle_dir="" installer_disk="" imager="" owner_disk="" development_layers="" owner_layers=""
+bundle_dir="" installer_disk="" imager="" owner_disk="" development_layers="" medium_layers="" owner_layers=""
 fedora_image="" fedora_url="" fedora_sha256="" out=""
 release_tag="${TILO_INTERNAL_CYCLE_RELEASE_TAG:-imager-v0.0.0}"
 # The same Fedora Cloud Base the Linux VM end-to-end check pins.
@@ -67,6 +72,7 @@ while [ "$#" -gt 0 ]; do
     --fedora-sha256) fedora_sha256="${2:-}"; shift 2 ;;
     --release-tag) release_tag="${2:-}"; shift 2 ;;
     --development-layers) development_layers="${2:-}"; shift 2 ;;
+    --medium-layers) medium_layers="${2:-}"; shift 2 ;;
     --owner-layers) owner_layers="${2:-}"; shift 2 ;;
     --out) out="${2:-}"; shift 2 ;;
     -h|--help) usage ;;
@@ -436,6 +442,18 @@ if [ -n "$development_layers" ]; then
   [ "$layers_copied" -gt 0 ] \
     || die "--development-layers holds no regular files: $development_layers"
 fi
+if [ -n "$medium_layers" ]; then
+  [ -d "$medium_layers" ] \
+    || die "--medium-layers must name a directory: $medium_layers"
+  mkdir -p "$transfer/medium-layers"
+  for layer in "$medium_layers"/*; do
+    [ -f "$layer" ] && [ ! -L "$layer" ] || continue
+    ln -s "$(realpath "$layer")" "$transfer/medium-layers/$(basename "$layer")"
+  done
+  medium_layers_copied=$(ls -A "$transfer/medium-layers" | wc -l)
+  [ "$medium_layers_copied" -gt 0 ] \
+    || die "--medium-layers holds no regular files: $medium_layers"
+fi
 tar -C "$transfer" --dereference --sparse --owner=0 --group=0 -cf "$cycle_dir/transfer.tar" .
 qemu-img convert -f raw -O qcow2 "$cycle_dir/transfer.tar" "$cycle_dir/transfer.qcow2"
 rm -rf -- "$transfer" "$cycle_dir/transfer.tar"
@@ -506,6 +524,12 @@ if [ -n "$development_layers" ]; then
   layers_flag="--development-layers development-layers"
   note "the machine carries $layers_copied prebuilt development layer(s)"
 fi
+medium_flag=""
+if [ -n "$medium_layers" ]; then
+  server "chmod 0700 $guest_dir/medium-layers && chmod 0600 $guest_dir/medium-layers/*"
+  medium_flag="--medium-layers medium-layers"
+  note "the live medium carries $medium_layers_copied prebuilt layer(s) of its own"
+fi
 missing_libs="$(server "ldd $guest_dir/imager | grep 'not found' || true")"
 [ -z "$missing_libs" ] || die "the imager cannot start on the retained Fedora: $missing_libs"
 note 'the installer, its bundle, the plan and its token are on the machine'
@@ -523,7 +547,7 @@ server "cd $guest_dir && ./imager --tilo-staging-request --action stage \
   --component staging-root=bundle/tilo-internal-installer-$TILO_VM_ARCH-root.img \
   --target-bytes $target_bytes \
   --plan plan.json --token-file machine.token \
-  $layers_flag \
+  $layers_flag $medium_flag \
   --out 06-request.json" > "$evidence/06-request-summary.json" 2>&1 \
   || { cat "$evidence/06-request-summary.json" >&2; die 'the staging request was refused'; }
 server "sudo install -d -m 0700 /var/lib/tilo-imager"
