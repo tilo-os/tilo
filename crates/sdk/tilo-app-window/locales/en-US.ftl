@@ -83,6 +83,9 @@ tilolang-mark-all-seen = Mark all seen
 # The control that opens an item a change removed, whose title cannot be read: what pressing
 # it does, never the id its node stands under.
 tilolang-open-item = Open
+# What assistive technology calls a catch-up row's item: what pressing it does, the item, and what changed of it.
+tilolang-open-named-item = Open { $item }
+tilolang-open-changed-item = Open { $item }, { $fields } changed
 # What the window says once the person marked a catch-up seen; its Undo takes the marks back.
 tilolang-marked-seen = { $count ->
     [one] Marked 1 change seen

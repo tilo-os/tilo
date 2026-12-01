@@ -668,6 +668,44 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_day_aways_catch_up_names_each_row_apart;
+    // A screen reader moving through the catch-up hears each row by what pressing it opens and
+    // what changed of it, so no two rows sound alike.
+    {
+        let (_away, _tasks, window) = a_day_away_at_today();
+        let content = catch_up(&window);
+        let named: Vec<(String, String)> = buttons(&content)
+            .into_iter()
+            .filter(|button| button.key.ends_with("~item"))
+            .map(|button| {
+                let text = |prop: &str| match button.props.get(prop) {
+                    Some(Value::Text(text)) => text.clone(),
+                    other => panic!("the row's {prop} is {other:?}: {button:?}"),
+                };
+                (text("label"), text("accessible_name"))
+            })
+            .collect();
+        assert_eq!(named.len(), 3, "a row per item: {named:?}");
+        for (title, name) in &named {
+            assert!(
+                name.starts_with(&format!("Open {title}, ")) && name.ends_with(" changed"),
+                "the row says what it opens and what changed: {name:?}"
+            );
+        }
+        let survey = named
+            .iter()
+            .find(|(title, _)| title == "Read the survey responses")
+            .map(|(_, name)| name.as_str());
+        assert!(
+            survey.is_some_and(|name| name.contains("due")),
+            "the survey's row says its due date changed: {named:?}"
+        );
+        let mut names: Vec<&String> = named.iter().map(|(_, name)| name).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), named.len(), "no two rows share a name: {named:?}");
+    }
+
     phase a_day_aways_catch_up_puts_the_time_at_the_lines_end;
     // Each row's line reads as a sentence, then when it happened at the line's end, out of its
     // way, led by the changers' faces.

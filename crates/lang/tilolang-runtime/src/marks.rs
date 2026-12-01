@@ -853,6 +853,9 @@ impl Core {
         // itself no way — is named by what pressing it does, the action's own label, never by
         // the id its node stands under.
         let titled = self.item_title(rid, versions.last());
+        // Assistive technology hears the item and what changed of it, after what the press
+        // does, so a catch-up of many rows never reads as the same control again and again.
+        let named = self.catch_up_name(rid, &titled, versions);
         let label = if titled.trim().is_empty() {
             self.word("tilolang-open-item", "Open")
         } else {
@@ -860,6 +863,8 @@ impl Core {
         };
         let mut item = UiNode::empty("ui.Button", &format!("{row_key}~item"));
         item.props.insert("label".to_owned(), Value::Text(label));
+        item.props
+            .insert("accessible_name".to_owned(), Value::Text(named));
         item.props.insert("role".to_owned(), Value::text("plain"));
         item.events.insert(
             "press".to_owned(),

@@ -2761,6 +2761,51 @@ impl Core {
         version.map_or_else(String::new, |v| self.action_label(&v.action))
     }
 
+    /// What assistive technology calls the control a catch-up row opens `at` by: what pressing
+    /// it does, the item it opens by `title` (or by what its type calls one, when its title
+    /// cannot be read), and the fields `versions` changed ("Open Budget 2027, total changed").
+    /// Each row of a catch-up names its own item and change, so a person moving through the
+    /// rows tells them apart.
+    pub(crate) fn catch_up_name(
+        &self,
+        at: &ResourceRef,
+        title: &str,
+        versions: &[crate::store::Version],
+    ) -> String {
+        let item = if title.trim().is_empty() {
+            self.untitled_words(at)
+        } else {
+            title.to_owned()
+        };
+        let mut fields: Vec<String> = Vec::new();
+        if let Ok((_, info)) = self.type_of_ref(&at.ty) {
+            for id in versions.iter().rev().flat_map(|version| &version.fields) {
+                if let Some(field) = info.field(id) {
+                    let named = field_of_sentence(&field_label(field));
+                    if !fields.contains(&named) {
+                        fields.push(named);
+                    }
+                }
+            }
+        }
+        if fields.is_empty() {
+            return self.word_args(
+                "tilolang-open-named-item",
+                &[("item".to_owned(), item.clone())],
+                &format!("Open {item}"),
+            );
+        }
+        let fields = fields.join(", ");
+        self.word_args(
+            "tilolang-open-changed-item",
+            &[
+                ("item".to_owned(), item.clone()),
+                ("fields".to_owned(), fields.clone()),
+            ],
+            &format!("Open {item}, {fields} changed"),
+        )
+    }
+
     /// The newest item's version among `at`'s collections, when it holds any: the time a read
     /// of `at` reaches, found from the end a page at most rather than by walking the items.
     fn newest_item_version(&self, at: &ResourceRef) -> Option<crate::store::Version> {

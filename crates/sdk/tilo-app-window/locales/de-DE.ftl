@@ -61,6 +61,8 @@ tilolang-since-you-looked = Seit Sie zuletzt hinsahen
 tilolang-mark-all-seen = Alle als gesehen markieren
 # The control that opens an item a change removed, whose title cannot be read.
 tilolang-open-item = Öffnen
+tilolang-open-named-item = { $item } öffnen
+tilolang-open-changed-item = { $item } öffnen, { $fields } geändert
 tilolang-marked-seen = { $count ->
     [one] 1 Änderung als gesehen markiert
    *[other] { $count } Änderungen als gesehen markiert
