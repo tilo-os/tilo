@@ -41,9 +41,6 @@ fn reports(
     let bound = value.clone();
     let held = value.state.clone();
     let change = change.clone();
-    let mut run = matches!(&change, Event::Action(_))
-        .then(|| change.clone().handler())
-        .flatten();
     move |time| {
         let said = tilo_ui_base::component::Value::Text(tilo_ui::widget::date_field::with_time(
             &held.get(),
@@ -51,9 +48,6 @@ fn reports(
         ));
         bound.edited(said.clone());
         change.fire(Some(said));
-        if let Some(run) = run.as_mut() {
-            run();
-        }
     }
 }
 
@@ -81,5 +75,98 @@ impl Described for TimeField {
         }
         self.on_change = Some(Box::new(reports(&value, &change)));
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tilo_ui_base::component::{BoundValue, Event, Registry, Source, Value};
+    use tilo_ui_base::widget::{Element, controls};
+
+    use super::TimeField;
+
+    /// A time field as a Rust caller declares it: its `change` runs the app's own action.
+    struct Declared {
+        change: Event,
+    }
+
+    impl Source for Declared {
+        fn key(&self) -> &str {
+            "due"
+        }
+
+        fn prop(&mut self, _name: &str) -> Option<Value> {
+            None
+        }
+
+        fn event(&mut self, name: &str) -> Event {
+            if name == "change" {
+                self.change.clone()
+            } else {
+                Event::None
+            }
+        }
+
+        fn binding(&mut self, _name: &str) -> Option<BoundValue> {
+            None
+        }
+
+        fn children(&mut self, _part: &str) -> Vec<Element> {
+            Vec::new()
+        }
+
+        fn components(
+            &mut self,
+            _part: &str,
+            _read: &mut dyn FnMut(&mut dyn Source) -> Result<(), String>,
+        ) -> Result<usize, String> {
+            Ok(0)
+        }
+    }
+
+    fn reschedule() -> tilo_actions::ActionBinding<()> {
+        let spec = tilo_actions::ResourceSpec::new("task-1", "test.task", "Task").with_action(
+            tilo_actions::ActionSpec::operation(
+                "reschedule",
+                "Reschedule",
+                tilo_actions::OperationKind::Effect,
+                "test.task.effect",
+                &(),
+            )
+            .expect("a test action"),
+        );
+        tilo_actions::ActionBinding::unit_for(&spec, "reschedule").expect("published")
+    }
+
+    /// An action a Rust caller binds to the field's value event runs when a time is picked, as
+    /// the host drains every control's: the field has no action of its own to hold it.
+    #[test]
+    fn an_action_bound_to_a_picked_time_runs_once() {
+        let binding = reschedule();
+        let address = binding.address().clone();
+        let registry = Registry::of(&[&crate::COMPONENTS]);
+        let mut field = registry
+            .build(
+                "TimeField",
+                &mut Declared {
+                    change: Event::Action(tilo_ui_controls::Bind::bound(binding)),
+                },
+            )
+            .expect("a time field builds");
+        let shown = field
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<TimeField>())
+            .expect("the time field");
+        shown.picked.set(Some(Some(super::super::morning())));
+        assert!(shown.take_pick(), "the pick is taken");
+        assert_eq!(
+            controls::take_control_invocation(field.as_mut()).map(|taken| taken.address),
+            Some(address),
+            "the picked time runs the action"
+        );
+        assert!(
+            controls::take_control_invocation(field.as_mut()).is_none(),
+            "once"
+        );
     }
 }
