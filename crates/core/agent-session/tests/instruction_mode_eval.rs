@@ -87,7 +87,7 @@ impl TransformModel for Decides {
 /// Runs `model` over every instruction of the set as the composer asks it, and returns how
 /// many of its decisions the set agrees with.
 fn run_over(model: &dyn TransformModel) -> Result<(usize, usize), String> {
-    let content = ui::content::ContentStore::memory();
+    let content = tilo_content::ContentStore::memory();
     let (mut right, mut total) = (0_usize, 0_usize);
     for case in cases()? {
         let about = format!("{} in {}", case.context, case.app);
@@ -224,7 +224,7 @@ fn a_requests_decision_has_its_own_short_budget() -> Result<(), String> {
              it as a stall"
         ));
     }
-    let content = ui::content::ContentStore::memory();
+    let content = tilo_content::ContentStore::memory();
     let arguments = Map::from_iter([("request".to_owned(), Value::from("Summarise this"))]);
     let call = transform::bind(AGENT_RESPOND_ACTION, &arguments, &content)
         .map_err(|failure| format!("the respond transform did not bind: {failure:?}"))?;
@@ -258,7 +258,7 @@ fn a_requests_decision_has_its_own_short_budget() -> Result<(), String> {
 #[test]
 fn a_slow_decision_is_given_only_the_decisions_budget() -> Result<(), String> {
     let seen = Arc::new(Mutex::new(None));
-    let content = ui::content::ContentStore::memory();
+    let content = tilo_content::ContentStore::memory();
     let arguments = Map::from_iter([("request".to_owned(), Value::from("Rewrite this"))]);
     let call = transform::bind(AGENT_RESPOND_ACTION, &arguments, &content)
         .map_err(|failure| format!("the respond transform did not bind: {failure:?}"))?;

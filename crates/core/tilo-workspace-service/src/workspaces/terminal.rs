@@ -42,11 +42,11 @@ use super::applications::RecordAction;
 
 /// The app whose records these are: Terminal's session records, and the document its machine
 /// reads.
-pub const TERMINAL_APP: &str = ui::apps::TERMINAL;
+pub const TERMINAL_APP: &str = tilo_app_id::apps::TERMINAL;
 
 /// The provider id this device registers the Terminal shells under: a session's call names the
 /// app, and the session by its path (`tl.so.tilo.terminal.Session/<record id>`).
-pub const PROVIDER: &str = ui::apps::TERMINAL;
+pub const PROVIDER: &str = tilo_app_id::apps::TERMINAL;
 
 /// A session record's action that opens its shell on a terminal for the caller's device.
 const OPEN: &str = "open-terminal";

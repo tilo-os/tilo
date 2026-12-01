@@ -77,7 +77,7 @@ impl TransformModel for Scripted {
 struct AgentService {
     rows: Vec<CatalogueRow>,
     model: Scripted,
-    content: ui::content::ContentStore,
+    content: tilo_content::ContentStore,
     log: Mutex<InvocationLog<InvocationUpdate>>,
 }
 
@@ -105,7 +105,7 @@ impl AgentService {
         Self {
             rows,
             model: Scripted::new(answers),
-            content: ui::content::ContentStore::memory(),
+            content: tilo_content::ContentStore::memory(),
             log: Mutex::new(InvocationLog::default()),
         }
     }

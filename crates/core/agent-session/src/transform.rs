@@ -751,7 +751,7 @@ fn check_schema(schema: &Value) -> Result<(), Failure> {
     }
 }
 
-fn read_content(address: &str, content: &ui::content::ContentStore) -> Result<String, Failure> {
+fn read_content(address: &str, content: &tilo_content::ContentStore) -> Result<String, Failure> {
     let reference = tilo_resource::content::named(address)
         .ok_or_else(|| invalid("`resource` must be a `tilo.content:<reference>` address"))?;
     let bytes = content.read(&reference).ok_or_else(|| {
@@ -824,7 +824,7 @@ fn respond(args: &Arguments) -> Result<Transform, Failure> {
 pub fn bind(
     action: &str,
     arguments: &Map<String, Value>,
-    content: &ui::content::ContentStore,
+    content: &tilo_content::ContentStore,
 ) -> Result<Call, Failure> {
     if !ACTIONS.iter().any(|(known, _, _)| *known == action) {
         return Err(failure(
@@ -959,7 +959,7 @@ fn classify(args: &Arguments) -> Result<Transform, Failure> {
 pub fn bind_wire(
     action: &str,
     argument: Option<&str>,
-    content: &ui::content::ContentStore,
+    content: &tilo_content::ContentStore,
 ) -> Result<Call, Failure> {
     let arguments = match argument {
         None => Map::new(),
@@ -1161,8 +1161,8 @@ mod tests {
         map
     }
 
-    fn store() -> ui::content::ContentStore {
-        ui::content::ContentStore::memory()
+    fn store() -> tilo_content::ContentStore {
+        tilo_content::ContentStore::memory()
     }
 
     tilo_test_env::scenario! {
@@ -1256,7 +1256,7 @@ mod tests {
             assert_eq!(call.transform, Transform::Summarise { max_chars: 280 });
             // What a member kept sealed is read by the reference its resource
             // carries, as an address or as the kept value's stored form.
-            let sealed = ui::content::ContentStore::memory().sealing();
+            let sealed = tilo_content::ContentStore::memory().sealing();
             let text = b"The review is on Monday.";
             let reference = sealed.put(text).unwrap();
             let stored = format!(
