@@ -1442,6 +1442,45 @@ impl Workspaces {
     }
 }
 
+/// This device's turn to write the record `record` of `kind` in `workspace`, as `device`: one
+/// write of a record at a time, from its read until its changes are kept, including any wait for
+/// keys between them.
+async fn record_turn(
+    device: &[u8; 32],
+    workspace: &str,
+    kind: &str,
+    record: &str,
+) -> tokio::sync::OwnedMutexGuard<()> {
+    type Turns = std::collections::HashMap<
+        ([u8; 32], String, String, String),
+        std::sync::Weak<tokio::sync::Mutex<()>>,
+    >;
+    static TURNS: std::sync::LazyLock<std::sync::Mutex<Turns>> =
+        std::sync::LazyLock::new(Default::default);
+    let turn = {
+        let mut turns = tilo_lock::MutexRecover::lock_recover(&*TURNS);
+        turns.retain(|_, turn| turn.strong_count() > 0);
+        let key = (
+            *device,
+            workspace.to_owned(),
+            kind.to_owned(),
+            record.to_owned(),
+        );
+        if let Some(turn) = turns.get(&key).and_then(std::sync::Weak::upgrade) {
+            turn
+        } else {
+            let turn = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+            turns.insert(key, std::sync::Arc::downgrade(&turn));
+            turn
+        }
+    };
+    turn.lock_owned().await
+}
+
+/// How a write of a record ends where the record, or its content, has not reached this device
+/// yet ([`Workspaces::author_record_as`]): it comes with the workspace's next sync.
+pub(crate) const NOT_HELD_YET: &str = "has not reached this device yet";
+
 /// The threads this device's own record changes were kept on, so a test can say a change asked
 /// on one thread was kept on another.
 #[cfg(test)]
@@ -4748,42 +4787,3 @@ mod tests {
         );
     }
 }
-
-/// This device's turn to write the record `record` of `kind` in `workspace`, as `device`: one
-/// write of a record at a time, from its read until its changes are kept, including any wait for
-/// keys between them.
-async fn record_turn(
-    device: &[u8; 32],
-    workspace: &str,
-    kind: &str,
-    record: &str,
-) -> tokio::sync::OwnedMutexGuard<()> {
-    type Turns = std::collections::HashMap<
-        ([u8; 32], String, String, String),
-        std::sync::Weak<tokio::sync::Mutex<()>>,
-    >;
-    static TURNS: std::sync::LazyLock<std::sync::Mutex<Turns>> =
-        std::sync::LazyLock::new(Default::default);
-    let turn = {
-        let mut turns = tilo_lock::MutexRecover::lock_recover(&*TURNS);
-        turns.retain(|_, turn| turn.strong_count() > 0);
-        let key = (
-            *device,
-            workspace.to_owned(),
-            kind.to_owned(),
-            record.to_owned(),
-        );
-        if let Some(turn) = turns.get(&key).and_then(std::sync::Weak::upgrade) {
-            turn
-        } else {
-            let turn = std::sync::Arc::new(tokio::sync::Mutex::new(()));
-            turns.insert(key, std::sync::Arc::downgrade(&turn));
-            turn
-        }
-    };
-    turn.lock_owned().await
-}
-
-/// How a write of a record ends where the record, or its content, has not reached this device
-/// yet ([`Workspaces::author_record_as`]): it comes with the workspace's next sync.
-pub(crate) const NOT_HELD_YET: &str = "has not reached this device yet";

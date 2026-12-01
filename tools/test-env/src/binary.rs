@@ -115,7 +115,7 @@ mod tests {
             let mut environment = crate::ScopedEnv::new();
             environment
                 .remove("NEXTEST_BIN_EXE_left-by-another-tree")
-                .remove(&handed("left-by-another-tree"));
+                .remove(handed("left-by-another-tree"));
             let started = std::panic::catch_unwind(|| {
                 sibling_binary("another-package", "left-by-another-tree")
             });
@@ -134,7 +134,7 @@ mod tests {
         phase a_handed_binary_is_the_one_started;
         {
             let mut environment = crate::ScopedEnv::new();
-            environment.set(&handed("handed-binary"), "/built/handed-binary");
+            environment.set(handed("handed-binary"), "/built/handed-binary");
             assert_eq!(
                 sibling_binary("another-package", "handed-binary"),
                 PathBuf::from("/built/handed-binary")

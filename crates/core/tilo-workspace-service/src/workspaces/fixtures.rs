@@ -1333,6 +1333,7 @@ async fn host_on_with(
         // its own fixtures hold, and no test reaches the real catalogue.
         founding_registries: crate::service::RegistriesFile::default(),
         // A test's host keeps no signed packages: it installs an app at a development release.
+        #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
         app_releases: dev_release,
         // A server of other people's workspaces takes their work in them.
         ..ServiceConfig::new(

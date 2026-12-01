@@ -24,6 +24,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tilo_action_policy::ActingPolicy as _;
+#[cfg(feature = "apps")]
 use tilo_lock::MutexRecover as _;
 
 use automerge::{Automerge, Change as AmChange, ChangeHash, ROOT, ReadDoc as _};
@@ -440,7 +441,11 @@ struct Opened {
 impl Resources {
     /// The store of the workspace whose record is `file`, started from what it kept beside it,
     /// with a change log of its own.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "apps", feature = "agents"))]
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a fixture that cannot open fails the test that asked to open it"
+    )]
     pub(super) fn open(file: &Path, id: tilo_server_protocol::WorkspaceId) -> Self {
         let log = ChangeLog::open(file.with_extension("changes")).unwrap();
         Self::open_on(file, id, log).unwrap()
@@ -3206,6 +3211,7 @@ impl Workspaces {
     /// is read through yet, and the read waits for the workspace once
     /// ([`Self::resource_read`]). A record's reads answer here: no reactor, and no thread of its
     /// own.
+    #[cfg(any(feature = "apps", feature = "agents"))]
     pub(crate) fn read_record_now(
         &self,
         workspace: &str,
@@ -3350,6 +3356,7 @@ impl Workspaces {
 
 /// Answer a read `command` of an app's record from `reading`'s store, with only what `reader`
 /// may read: the one store the workspace holds, without the workspace's lock.
+#[cfg(any(feature = "apps", feature = "agents"))]
 fn read_from(
     reading: &super::readings::Reading,
     reader: &str,
@@ -4003,6 +4010,7 @@ impl Workspaces {
     /// answered: a workspace this device is still opening answers once it is held, since a
     /// route asks this before it asks for its record's keys and the answer depends on the keys
     /// the workspace's device holds.
+    #[cfg(feature = "apps")]
     async fn record_sealed(&self, workspace: &str) -> collab_types::store::wire::Reply {
         let sealed = self
             .reading_now(workspace)

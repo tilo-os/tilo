@@ -424,7 +424,13 @@ impl Workspaces {
     ///
     /// The group didn't open in time: a server handed the workspace then would take it in
     /// unable to read the records sealed under the group's keys.
-    #[cfg_attr(not(feature = "device-keys"), allow(clippy::unused_async))]
+    #[cfg_attr(
+        not(feature = "device-keys"),
+        allow(
+            clippy::unused_async,
+            reason = "only a host that keeps keys awaits its key service"
+        )
+    )]
     async fn open_persons_group(&self, workspace: &str, role: CopyRole) -> Result<(), String> {
         #[cfg(feature = "device-keys")]
         if role == CopyRole::KeyHolder

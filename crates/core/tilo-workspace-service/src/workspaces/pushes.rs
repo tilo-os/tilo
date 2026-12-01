@@ -21,6 +21,7 @@
 //! once no member holds it.
 
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -509,6 +510,7 @@ impl Workspaces {
     /// as going ([`Self::content_going`]) for as long as it lives: between a write and its push
     /// the folder reads what the version is made of, and the version is on this device alone
     /// meanwhile, though nothing of it is pushed yet.
+    #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
     pub(crate) fn count_unpushed(&self, workspace: &str, unpushed: &Arc<AtomicUsize>) {
         let mut state = self.inner.content.pushes.state.lock_recover();
         let counted = state.unpushed.entry(workspace.to_owned()).or_default();
@@ -519,6 +521,7 @@ impl Workspaces {
 
     /// A folder of `workspace` started or stopped holding versions it has not pushed: whoever
     /// waits for what goes looks again.
+    #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
     pub(crate) fn unpushed_moved(&self, workspace: &str) {
         self.going_moved(workspace);
     }

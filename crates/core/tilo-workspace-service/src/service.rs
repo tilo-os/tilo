@@ -471,6 +471,7 @@ impl ServiceSessions {
             },
             apps,
             fetch_grants: self.handler.fetch_grants.clone(),
+            #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
             app_releases: cfg.app_releases,
         })
     }

@@ -912,6 +912,10 @@ async fn an_agents_delete_waits_for_its_persons_yes_and_their_device_signs_it() 
 /// it, and a member's copy goes as deleted by its owner. A key that is no device of theirs signs
 /// none.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one yes answered on another device, carried, and its copy let go, in order"
+)]
 async fn a_yes_on_the_persons_device_signs_the_deletion_a_member_lets_go_on() {
     use crate::workspaces::fixtures::{device_cert, member_service, settled, shared};
     use crate::workspaces::sync::Status;

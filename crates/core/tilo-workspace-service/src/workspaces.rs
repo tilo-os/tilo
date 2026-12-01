@@ -1148,6 +1148,7 @@ pub(crate) struct WorkspaceServices {
     pub(crate) fetch_grants: Arc<crate::fetch_grants::Grants>,
     /// The release this device installs an app at, in a workspace that runs no version of it
     /// before its program connects ([`crate::service::ServiceConfig::app_releases`]).
+    #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
     pub(crate) app_releases: fn(&str) -> Option<tilo_peer_state::workspace_membership::AppRelease>,
 }
 

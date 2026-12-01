@@ -510,6 +510,7 @@ impl Workspaces {
     ///
     /// # Errors
     /// The workspace is not held here.
+    #[cfg(feature = "agents")]
     pub(in crate::workspaces) async fn stored_rows(
         &self,
         workspace: &str,
@@ -1376,6 +1377,7 @@ pub(super) type StoredDocument = (
 
 /// A resource of a workspace's store, by its app and id, with its kind, its row, and the heads
 /// of the document the row is kept in ([`Workspaces::stored_rows`]).
+#[cfg(feature = "agents")]
 pub(in crate::workspaces) type StoredRow = (
     (String, String),
     String,

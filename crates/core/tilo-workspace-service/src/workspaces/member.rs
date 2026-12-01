@@ -2724,6 +2724,10 @@ impl Workspaces {
     /// Sync the member copy `state` holds with the device serving it, as `device`:
     /// take in what that device sends, and answer it as a member answers. Asked
     /// again for a copy already synced, the copy's new enrollment alone syncs it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the copy's link, writes, redials and sync are brought up together"
+    )]
     pub(super) async fn serve_member(
         &self,
         state: &Arc<tokio::sync::Mutex<HostedWorkspace>>,
