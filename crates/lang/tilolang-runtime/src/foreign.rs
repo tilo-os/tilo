@@ -1201,16 +1201,7 @@ impl Decoder<'_> {
             },
             // No reading gives one: a length of time is never a field's type.
             Ty::Duration => Err("a Duration is not a value a record holds".to_owned()),
-            Ty::List(inner) | Ty::Collection(inner) | Ty::Set(inner) => {
-                let Some(items) = tagged(json, "list").unwrap_or(json).as_array() else {
-                    return Err(format!("{json} is not a list"));
-                };
-                let mut values = Vec::with_capacity(items.len());
-                for (index, item) in items.iter().enumerate() {
-                    values.push(self.down(&index.to_string(), item, inner)?);
-                }
-                Ok(Value::List(values))
-            }
+            Ty::List(inner) | Ty::Collection(inner) | Ty::Set(inner) => self.list(json, inner),
             Ty::Tuple(items) => {
                 let Some(given) = tagged(json, "tuple").unwrap_or(json).as_array() else {
                     return Err(format!("{json} is not a tuple"));
@@ -1276,6 +1267,39 @@ impl Decoder<'_> {
                 ty.meta_text("")
             )),
         }
+    }
+
+    /// `json` as a list of `inner`, each item one step further down the reading.
+    fn list(&mut self, json: &Json, inner: &Ty) -> Result<Value, String> {
+        let Some(items) = tagged(json, "list").unwrap_or(json).as_array() else {
+            return Err(format!("{json} is not a list"));
+        };
+        // A record that has no `value` of its own reads an entry its model wrapped.
+        let wrapped = match inner {
+            Ty::Record(key) => self
+                .registry
+                .type_for(key)
+                .and_then(|id| self.registry.type_info(&id))
+                .is_some_and(|(_, info)| !info.fields.iter().any(|f| f.name == "value")),
+            _ => false,
+        };
+        let mut values = Vec::with_capacity(items.len());
+        for (index, item) in items.iter().enumerate() {
+            // A wrapped entry's fields stand under its `value`: a field read later
+            // walks the reading there.
+            let entry = if wrapped { entry_of(item) } else { None };
+            let value = match entry {
+                Some(entry) => {
+                    self.steps.push(index.to_string());
+                    let value = self.down("value", &entry, inner);
+                    self.steps.pop();
+                    value?
+                }
+                None => self.down(&index.to_string(), item, inner)?,
+            };
+            values.push(value);
+        }
+        Ok(Value::List(values))
     }
 
     /// `json` as `ty`, one step further down the reading with `step` (none for a value that
@@ -1554,6 +1578,23 @@ fn reference(json: &Json, key: &TypeKey, author: Option<&ModuleHash>) -> Result<
 }
 
 /// A reference to the resource `id` names, of `key`'s type.
+/// A collection's entry as a resource's own model writes it (`{"id": "harbour", "value": {...}}`,
+/// a Rust provider's section), read as the record its value holds under the entry's id: the same
+/// record a reading that spells its entries flat (`{"id": "harbour", "name": ...}`) gives. `None`
+/// for an entry spelled flat.
+fn entry_of(item: &Json) -> Option<Json> {
+    let fields = item.as_object()?;
+    if fields.len() != 2 {
+        return None;
+    }
+    let id = fields.get("id")?.as_str()?;
+    let mut record = fields.get("value")?.as_object()?.clone();
+    record
+        .entry("id".to_owned())
+        .or_insert_with(|| Json::String(id.to_owned()));
+    Some(Json::Object(record))
+}
+
 fn referred(id: &str, key: &TypeKey, author: Option<&ModuleHash>) -> Result<Value, String> {
     let ty = format!("{}#{}", key.app, key.name);
     let target =
