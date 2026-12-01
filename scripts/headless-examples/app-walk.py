@@ -764,8 +764,12 @@ def asked_once(socket_path: Path, path: str, args: dict) -> tuple[dict, int | No
 
 
 #: What a device daemon of the walk logs: its own lines, and what each program it starts says on
-#: its error stream (a tilolang process's engine refusal, which nothing else reports).
-DAEMON_LOG = "warn,tilo_runtime=info,tilo::app_output=info"
+#: its error stream (a tilolang process's engine refusal, which nothing else reports), and a
+#: listing whose rows took long to build.
+DAEMON_LOG = (
+    "warn,tilo_runtime=info,tilo::app_output=info,"
+    "tilo_app_host::collab_app_broker::action_provider=info"
+)
 
 #: What a walk's device daemons take unless the walk's environment says otherwise: no relay. A
 #: device on number 0's relays has its endpoint ask the network where it is reached — DNS for the

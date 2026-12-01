@@ -391,7 +391,7 @@ def frame(message: dict) -> dict:
 
 # What the listings asked of the session so far: whole listings read, the pages they took and how
 # often a listing started over on a stale cursor. A step that waits on a row reads what it cost.
-LISTED = {"listings": 0, "pages": 0, "restarts": 0}
+LISTED = {"listings": 0, "pages": 0, "restarts": 0, "first_pages_ms": 0, "later_pages_ms": 0}
 
 
 def listing(ask, needle: str = "", app: str | None = None) -> tuple[list, str]:
@@ -411,7 +411,11 @@ def listing(ask, needle: str = "", app: str | None = None) -> tuple[list, str]:
     LISTED["listings"] += 1
     for _ in range(256):
         LISTED["pages"] += 1
+        asked = time.monotonic()
         answer = ask(frame({"CatalogueRequest": {"correlation": 1, "query": query}}))
+        # A first page builds the listing; a later one reads what it built.
+        took = round((time.monotonic() - asked) * 1000)
+        LISTED["first_pages_ms" if query is start else "later_pages_ms"] += took
         result = answer["message"]["CatalogueResponse"]["result"]
         if "Ok" not in result:
             raise Refused("listing", refusal(result.get("Err", result)))
