@@ -36,6 +36,7 @@ use super::change_log::{self, ChangeLog, Position};
 use super::wanted_keys::write_with_keys;
 use super::wanted_keys::{Unkept, WantedKeys};
 use super::{HostedWorkspace, Workspaces};
+use key_group::KeysNow;
 use verb_grants::VerbGrants;
 
 /// Why a command of this device's own roles on an app's record did not carry out
@@ -1656,6 +1657,10 @@ pub(super) enum Taken {
     /// the workspace let go, and the write is taken again then
     /// ([`super::wanted_keys::write_with_keys`]).
     Keys(super::wanted_keys::WantedKeys),
+    /// The keys that open the write are here, but the key service was in a pass of its own when
+    /// the write looked them up. The pass is waited out with the workspace let go, and the write
+    /// is taken again then: its keys never change for it, so nothing else would take it again.
+    Busy(super::wanted_keys::WantedKeys),
     /// The write was sealed under keys of its group that lost to another genesis: this device
     /// will never hold them, and only the write's author can make it again under the keys that
     /// won ([`Workspaces::ask_to_remake`]).
@@ -1995,24 +2000,22 @@ impl HostedWorkspace {
         };
         // The group the write is sealed under, and the keys that open it: the document's own, or
         // the workspace's for every other scheme.
-        let (group, keys) = match metadata.scheme {
-            collab_types::EncryptionScheme::DocumentContentKey { group, .. } => {
-                let workspace = collab_types::WorkspaceId::parse(self.workspace())
-                    .ok_or("invalid resource workspace")?;
-                let named = (readers != collab_types::EVERY_MEMBER).then_some(readers);
-                let Some(scope) = neighbour_wire::KeyScope::document(workspace, app, doc, named)
-                    .filter(|scope| scope.group() == group)
-                else {
-                    return Ok(OpenedWrite::Waiting(Taken::Partial));
-                };
-                let keys = device
-                    .group_keys_now(&scope.to_string(), readers)
-                    .await
-                    .into_answer();
-                (scope.to_string(), keys)
-            }
-            _ => (self.workspace().to_owned(), self.reader_keys(readers).await),
+        let group = if let collab_types::EncryptionScheme::DocumentContentKey { group, .. } =
+            metadata.scheme
+        {
+            let workspace = collab_types::WorkspaceId::parse(self.workspace())
+                .ok_or("invalid resource workspace")?;
+            let named = (readers != collab_types::EVERY_MEMBER).then_some(readers);
+            let Some(scope) = neighbour_wire::KeyScope::document(workspace, app, doc, named)
+                .filter(|scope| scope.group() == group)
+            else {
+                return Ok(OpenedWrite::Waiting(Taken::Partial));
+            };
+            scope.to_string()
+        } else {
+            self.workspace().to_owned()
         };
+        let keys = device.group_keys_now(&group, readers).await;
         let wanted = || {
             Taken::Keys(super::wanted_keys::WantedKeys::new(
                 device,
@@ -2020,17 +2023,27 @@ impl HostedWorkspace {
                 readers.to_owned(),
             ))
         };
-        let Some(keys) = keys else {
+        let keys = match keys {
+            KeysNow::Keys(keys) => keys,
+            // The keys are here and the service is in a pass: told apart from their absence, the
+            // write is taken again once the pass is over, as nothing about its keys changes.
+            KeysNow::Busy => {
+                return Ok(OpenedWrite::Waiting(Taken::Busy(WantedKeys::new(
+                    device,
+                    group.clone(),
+                    readers.to_owned(),
+                ))));
+            }
             // The keys this device holds none of yet: the workspace is let go, they are waited
             // for, and the write is taken again ([`super::wanted_keys::write_with_keys`]).
-            return Ok(OpenedWrite::Waiting(wanted()));
-        };
-        let Ok(keys) = keys else {
-            return Ok(OpenedWrite::Unread(WantedKeys::new(
-                device,
-                group.clone(),
-                readers.to_owned(),
-            )));
+            KeysNow::Uninvolved => return Ok(OpenedWrite::Waiting(wanted())),
+            KeysNow::Absent(_) => {
+                return Ok(OpenedWrite::Unread(WantedKeys::new(
+                    device,
+                    group.clone(),
+                    readers.to_owned(),
+                )));
+            }
         };
         let ciphertext =
             collab_types::sealed_ciphertext(envelope).map_err(|error| error.to_string())?;
@@ -2646,7 +2659,7 @@ impl Workspaces {
             Ok(Taken::Refused(_)) => Restored::NotOurs,
             // Not placed yet: the epoch's key or the rest of a segmented change is still on its
             // way, and the write is taken in when it lands.
-            Ok(Taken::Partial | Taken::Keys(_)) => match envelope.encryption {
+            Ok(Taken::Partial | Taken::Keys(_) | Taken::Busy(_)) => match envelope.encryption {
                 Some(metadata) => Restored::Waiting(metadata),
                 None => Restored::NotOurs,
             },
@@ -2692,11 +2705,11 @@ impl Workspaces {
         {
             return Ok(None);
         }
-        let hosted = self
+        let held = self
             .workspace(workspace)
             .await
             .map_err(|error| error.to_string())?;
-        let mut hosted = hosted.lock().await;
+        let mut hosted = std::sync::Arc::clone(&held).lock_owned().await;
         let now = tilo_clock::wall();
         if hosted
             .may_start(author, (app_id, document_id), now)
@@ -2722,7 +2735,7 @@ impl Workspaces {
         // knows, so they are declared before the change reaches it, as a restored write finds
         // them ([`Self::replay_resource_write`]): a store that declared none admits none.
         drop(self.store_of(&mut hosted));
-        let taken = hosted
+        let mut taken = hosted
             .take_resources(
                 author,
                 (app_id, document_id),
@@ -2731,6 +2744,25 @@ impl Workspaces {
                 false,
             )
             .await;
+        // Its keys are here and the key service was in a pass: the pass is waited out with the
+        // workspace let go, and the write taken again. Its keys never change for it, so no later
+        // arrival of keys takes it in, and the store would read the record without it for good.
+        while let Ok(Taken::Busy(wanted)) = &taken {
+            let wanted = wanted.clone();
+            drop(hosted);
+            wanted.arrive().await?;
+            hosted = std::sync::Arc::clone(&held).lock_owned().await;
+            drop(self.store_of(&mut hosted));
+            taken = hosted
+                .take_resources(
+                    author,
+                    (app_id, document_id),
+                    envelope,
+                    readers.as_deref(),
+                    false,
+                )
+                .await;
+        }
         if matches!(&taken, Ok(Taken::Partial | Taken::Keys(_))) {
             // A write this device cannot place yet — sealed under an epoch whose key it holds not,
             // or a change whose rest is on its way — is kept for the replay that runs once what it
@@ -3098,6 +3130,9 @@ impl Workspaces {
                 // The keys that open it are not here yet: waited for with the workspace let go,
                 // and the whole write taken again then ([`super::wanted_keys::write_with_keys`]).
                 Taken::Keys(wanted) => return Err(Unkept::Keys(wanted)),
+                // The keys are here and the service was in a pass: waited out, and the write made
+                // again under the same keys.
+                Taken::Busy(wanted) => return Err(Unkept::Busy(wanted)),
                 Taken::Lost => {
                     return Err(
                         "the resource change is sealed under keys another genesis replaced".into(),

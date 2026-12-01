@@ -49,7 +49,7 @@ impl WantedKeys {
     /// person is to hand this one, or that wait for it to confirm this device, are waited for
     /// with the call that writes saying so, for as long as this device goes between two asks
     /// ([`key_group::REQUEST_LONGEST`]); still not here then, the write fails in words too.
-    async fn arrive(&self) -> Result<ContentKeys, String> {
+    pub(in crate::workspaces) async fn arrive(&self) -> Result<ContentKeys, String> {
         match self.device.own_group_rule(&self.group, &self.readers) {
             Some(OwnGroupRule::Outside) => Err(outside()),
             Some(OwnGroupRule::Waits | OwnGroupRule::Joins) => {

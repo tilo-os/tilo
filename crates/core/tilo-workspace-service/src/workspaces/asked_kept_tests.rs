@@ -335,3 +335,96 @@ async fn a_mark_reaches_the_asker_when_the_root_holds_the_keys_that_won_late() {
         "the mark the root wrote reached the asker once the root held the keys that won"
     );
 }
+
+/// The root's mark lands while the asker's key service is in a pass of its own: the keys are
+/// here, the service only answers that it is busy. The asker takes the mark in once the pass is
+/// over, as a write whose keys it holds, and reads it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mark_that_lands_while_the_askers_key_service_is_busy_reaches_it() {
+    let asking_state = tempfile::tempdir().unwrap();
+    let (asking_key, asking_cert) = hosting_device();
+    let asking_keys = Arc::new(TestGroupKeys::default());
+    let asking = test_host_holding(
+        asking_state.path(),
+        &asking_key,
+        &asking_cert,
+        Arc::clone(&asking_keys),
+    )
+    .await;
+    let workspace = asking.workspaces().create("Mine").await.unwrap().workspace;
+    let id = tilo_server_protocol::WorkspaceId::parse(&workspace).unwrap();
+    let (root_key, root_cert) = device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "desk",
+        DeviceCapabilities::primary(),
+    );
+    asking
+        .workspaces()
+        .enter(&workspace, (&root_cert, &root_key))
+        .await
+        .expect("the root's device is admitted to the workspace");
+    let at = asking
+        .workspaces()
+        .hosts(&workspace)
+        .await
+        .expect("the host says where it reaches the root's device")
+        .remove(0);
+    let root_state = tempfile::tempdir().unwrap();
+    let root_keys = Arc::new(TestGroupKeys::default());
+    let root = test_host_holding_as_member(
+        root_state.path(),
+        &root_key,
+        &root_cert,
+        Arc::clone(&root_keys),
+    )
+    .await;
+    root_keys.hand_every_member_of(&asking_keys, &workspace);
+    root.workspaces().hold_as_members([(id, vec![at])]).await;
+    // The asker keeps the call while no device that keeps the root runs what waits for it.
+    let request = asked_request();
+    let invocation = request.invocation;
+    let caller = tilo_actions::remote::Caller::authenticated(
+        asking_cert.user_public_key,
+        asking_cert.device_public_key,
+    );
+    let facts = tilo_actions::remote::asked::AskedFacts::default();
+    let waiting = {
+        let workspaces = asking.workspaces().clone();
+        let workspace = workspace.clone();
+        tokio::spawn(async move {
+            let _ = workspaces
+                .ask_at_root(
+                    &workspace,
+                    (&caller, &request),
+                    &facts,
+                    (Duration::from_secs(60), Duration::from_secs(300)),
+                )
+                .await;
+        })
+    };
+    tilo_test_env::within("the asker keeps the call", async {
+        while asking
+            .workspaces()
+            .asked_record(&workspace, invocation)
+            .await
+            .is_none()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    // The asker's key service goes into a pass, and the root takes the call up and marks it.
+    asking_keys.key_service_in_a_pass(8);
+    root.workspaces()
+        .serve_at_root(Arc::new(RootIn(persons_root())))
+        .expect("the root's device runs what waits for it");
+    let reached = asking
+        .workspaces()
+        .reached_at_root(&workspace, invocation, Duration::from_secs(20))
+        .await;
+    waiting.abort();
+    assert!(
+        reached,
+        "the mark that landed while the asker's key service was busy reached the asker"
+    );
+}
