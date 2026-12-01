@@ -182,6 +182,43 @@ impl Shown {
         Some((serde_json::to_value(&press).ok()?, texts))
     }
 
+    /// The first text field the form draws, by its key in the window's tree: the one an action
+    /// waiting for its arguments takes the keyboard in.
+    #[must_use]
+    pub fn first_field(&self) -> Option<String> {
+        fn first(node: &UiNode) -> Option<String> {
+            if node.key.starts_with(KEY)
+                && (node.kind == crate::adapter::kind("TextInput")
+                    || node.kind == crate::adapter::kind("RichInput"))
+            {
+                return Some(node.key.clone());
+            }
+            node.children.iter().find_map(first)
+        }
+        first(&self.tree)
+    }
+
+    /// The text the app last said the field `key` holds, when the form draws it.
+    #[must_use]
+    pub fn field_text(&self, key: &str) -> Option<String> {
+        self.fields
+            .iter()
+            .find(|(field, _)| field == key)
+            .map(|(_, text)| text.clone())
+    }
+
+    /// Whether the form draws the field `key`.
+    #[must_use]
+    pub fn has_field(&self, key: &str) -> bool {
+        self.fields.iter().any(|(field, _)| field == key)
+    }
+
+    /// The window shows the field `key` holding `text` until the app reads it: an answer the app
+    /// wrote before it read these letters does not put its own text back under them.
+    pub fn note_typing(&mut self, key: &str, text: &str) {
+        self.sent.insert(key.to_owned(), text.to_owned());
+    }
+
     pub fn take_answer(&self) -> Option<ToApp> {
         // A quick choice that says everything the form asks is the answer as soon as the form reads
         // whole, with no second press.

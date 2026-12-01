@@ -7201,3 +7201,131 @@ fn only_a_command_the_person_picked_is_signed_as_their_press() {
     );
     assert_eq!(acts.borrow().len(), 1, "nothing was signed for it");
 }
+
+/// A page with a title field and a control whose action asks for its arguments, as a person's
+/// press of it runs.
+fn page_with_a_question() -> Vec<ToUi> {
+    let mut title = UiNode::empty("ui.TextInput", "title");
+    title.binding = Some(crate::Binding {
+        field: Some(("doc/notes:a".to_owned(), "title".to_owned())),
+        kind: Some("notes.Note".to_owned()),
+        name: "Title".to_owned(),
+    });
+    let mut button = UiNode::empty("ui.Button", "edit-tags");
+    button
+        .props
+        .insert("label".to_owned(), Value::text("Edit tags"));
+    button
+        .events
+        .insert("press".to_owned(), wire::Event::default());
+    let mut page = UiNode::empty("stack", "page");
+    page.children.push(title);
+    page.children.push(button);
+    vec![
+        ToUi::Open {
+            level: Level::Root,
+            target: doc(),
+            tree: page,
+            front: None,
+            capture_protected: false,
+        },
+        ToUi::Bound {
+            level: Level::Root,
+            key: "title".to_owned(),
+            value: Value::text("Q3"),
+            acked: 0,
+        },
+    ]
+}
+
+/// The question a press raises, as the app sends it: one field, `form~tags`, that takes the
+/// keyboard.
+fn asked_form() -> wire::Form {
+    wire::Form {
+        id: 9,
+        title: "Edit tags…".to_owned(),
+        submit: "Edit tags".to_owned(),
+        destructive: false,
+        ready: true,
+        error: None,
+        from: None,
+        fields: vec![("form~tags".to_owned(), String::new())],
+        short: false,
+        answers: Vec::new(),
+        confirm: true,
+        press: None,
+        tree: UiNode {
+            kind: "form".to_owned(),
+            key: crate::form::KEY.to_owned(),
+            props: BTreeMap::new(),
+            binding: None,
+            events: BTreeMap::new(),
+            anchor: None,
+            children: vec![UiNode::empty("ui.TextInput", "form~tags")],
+        },
+    }
+}
+
+/// A question a press raises takes the keyboard in its field: the keys typed after the press,
+/// before the app answered it, are that field's, never the field the keyboard was in.
+#[test]
+fn typing_right_after_a_press_that_asks_a_question_lands_in_its_field() {
+    let (mut app, mut harness) = drawn(&page_with_a_question());
+    harness
+        .click_named("edit-tags")
+        .expect("the control that asks stands");
+    drawn_window(&mut harness).flush();
+    assert!(
+        sent(&mut app)
+            .iter()
+            .any(|message| matches!(message, ToApp::Fire { key, .. } if key == "edit-tags")),
+        "the press goes to the app at once"
+    );
+    // The person types at once, before the app answers: the keys wait for the press.
+    harness.type_text("k8s");
+    // The app answers with the question it raised and runs the press.
+    send(
+        &mut app,
+        &[
+            ToUi::Form(Some(Box::new(asked_form()))),
+            ToUi::Took { fired: 1 },
+        ],
+    );
+    drawn_window(&mut harness).receive();
+    // The question's field takes the keyboard in the frame that lays it out.
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    harness.send(&ui::synthetic_input::cursor_moved(1.0, 1.0));
+    drawn_window(&mut harness).flush();
+    let heard = sent(&mut app);
+    assert!(
+        heard.iter().any(|message| matches!(
+            message,
+            ToApp::FormEdit { form: 9, field, text } if field == "form~tags" && text == "k8s"
+        )),
+        "the keys typed after the press are the question's field's: {heard:?}"
+    );
+}
+
+/// Typing with no press waiting on the app is the field's at once: nothing holds it for a focus
+/// move that is not coming.
+#[test]
+fn a_key_typed_with_no_press_waiting_goes_at_once() {
+    let (mut app, mut harness) = drawn(&titled_page());
+    harness.click_named("title").expect("the title stands");
+    drawn_window(&mut harness).flush();
+    sent(&mut app);
+    // No press is waiting on the app: the key is the field's in the same turn.
+    harness.type_text("Q");
+    drawn_window(&mut harness).flush();
+    let heard = sent(&mut app);
+    assert!(
+        heard.iter().any(|message| matches!(
+            message,
+            ToApp::Splice { insert, .. } | ToApp::Edit { text: insert, .. }
+                if insert.contains('Q')
+        )),
+        "a key with no press waiting goes at once: {heard:?}"
+    );
+}

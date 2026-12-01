@@ -2575,6 +2575,15 @@ impl AppWindow {
         let Some(form) = form else {
             if self.form.take().is_some() {
                 self.set_body_part(Self::FORM_PART, Box::new(Absent::new()), Fit::hug());
+                // The field the question's keyboard was on its way to is gone with it: what the
+                // person typed for it goes to the field the keyboard is in now.
+                if self
+                    .landing
+                    .as_deref()
+                    .is_some_and(|field| field.starts_with(crate::form::KEY))
+                {
+                    self.landing = None;
+                }
             }
             return;
         };
@@ -2593,6 +2602,15 @@ impl AppWindow {
             }
         }
         let (shown, mut sheet) = crate::form::Shown::build(form, &mut reconciler.borrow_mut());
+        // A question the window shows in place of another: the field the old one's keyboard was on
+        // its way to is gone with it.
+        if self
+            .landing
+            .as_deref()
+            .is_some_and(|field| field.starts_with(crate::form::KEY))
+        {
+            self.landing = None;
+        }
         // A form of a field or two is a popover beside the control that ran it.
         if crate::form::fits_a_popover(form)
             && let Some((level, key)) = &form.from
@@ -2601,6 +2619,18 @@ impl AppWindow {
         }
         self.form = Some(shown);
         self.set_body_part(Self::FORM_PART, Box::new(sheet), Fit::hug());
+        // A question a press opened takes the keyboard in its first text field: what the person
+        // typed after the press, before the field holds the keyboard, is that field's, never the
+        // one the keyboard was leaving. The window asks for it now, and holds the typing until it
+        // arrives, as a page a press opened does. A question the app raised by itself, with no
+        // press waiting on it, takes the keyboard as the modal it is and takes nothing the person
+        // was typing from the field they are in.
+        if self.presses_unanswered()
+            && let Some(field) = self.form.as_ref().and_then(crate::form::Shown::first_field)
+        {
+            self.opened = Some(self.fired);
+            self.ask_focus(field);
+        }
     }
 
     /// What the person answered in the form's own controls since the last frame. Cancel closes it
@@ -3291,6 +3321,13 @@ impl AppWindow {
             }
             node.children.iter().find_map(first_field)
         }
+        // A question the press raised: its first text field takes the keyboard, and what was
+        // typed after the press, before the question's field held it, is that field's text.
+        if let Some(field) = self.form.as_ref().and_then(crate::form::Shown::first_field) {
+            self.typed_into_form(&field);
+            self.ask_focus(field);
+            return;
+        }
         // The page a press showed: the item opened after the window's own, or, for a window whose
         // page is its own (a tree beside what it shows), the first field of its content.
         let page = self
@@ -3370,6 +3407,49 @@ impl AppWindow {
         self.ask_focus(field);
     }
 
+    /// What the person typed after the press the app just ran, before the question it raised
+    /// held the keyboard, is the question's field `field`: it goes there at the field's end, after
+    /// what the app drew in it.
+    fn typed_into_form(&mut self, field: &str) {
+        let base = self
+            .form
+            .as_ref()
+            .and_then(|form| form.field_text(field))
+            .unwrap_or_default();
+        let took = self.took;
+        let mut left = Vec::new();
+        for typed in &mut self.typed {
+            if typed.after <= took && typed.follows && !typed.moved {
+                // Only what the person typed moves, never what the field held before it, and a
+                // line break a body's text ends with does not move into a form's field.
+                let insert = match &typed.held {
+                    Held::Text { base, now } => splice_between(base, now).2,
+                    Held::Rich { base, now, .. } => {
+                        splice_between(&rich_text_of(base), &rich_text_of(now)).2
+                    }
+                };
+                let kept = insert.trim_end_matches('\n');
+                typed.held = Held::Text {
+                    base: base.clone(),
+                    now: format!("{base}{kept}"),
+                };
+                typed.sent = None;
+                typed.moved = true;
+                if let Some(old) = typed.key.replace(field.to_owned())
+                    && old != field
+                {
+                    left.push(old);
+                }
+                // A field of a question belongs to no record: the message it goes out as names
+                // the form, not a resource.
+                typed.target = None;
+            }
+        }
+        for key in left {
+            self.show_bound_again(&key);
+        }
+    }
+
     /// Ask the app to put the keyboard in `field` (its key in the composed tree), and keep what the
     /// person types until it has it that field's ([`Self::hold_for_landing`]).
     fn ask_focus(&mut self, field: String) {
@@ -3393,6 +3473,12 @@ impl AppWindow {
     /// Hold the text the person typed while the keyboard was on its way to `field`, the field a
     /// press opened, showing it there as they type: it goes when the keyboard arrives.
     fn hold_for_landing(&mut self, field: &str, text: &str) {
+        // A question's field holds no record: what is typed while the keyboard is on its way to it
+        // is its text, and goes out as the field's own edit once it arrives.
+        if self.form.as_ref().is_some_and(|form| form.has_field(field)) {
+            self.hold_in_form(field, text);
+            return;
+        }
         let after = self.fired;
         let (level, _) = level_of(field);
         let target = self.target(level);
@@ -3463,6 +3549,56 @@ impl AppWindow {
             None => {}
         }
         self.refresh_bound();
+    }
+
+    /// [`Self::hold_for_landing`] for a question's field: the app drew what the field holds, and the
+    /// person's typing goes after it, shown in the field until the app reads it.
+    fn hold_in_form(&mut self, field: &str, text: &str) {
+        let after = self.fired;
+        if let Some(typed) = self
+            .typed
+            .back_mut()
+            .filter(|typed| typed.waits_focus && typed.key.as_deref() == Some(field))
+        {
+            match &mut typed.held {
+                Held::Text { now, .. } => now.push_str(text),
+                Held::Rich { now, .. } => {
+                    *now = rich_spliced_at(now, rich_text_of(now).len(), 0, text);
+                }
+            }
+        } else {
+            // What the app has for the field: the text the person's typing goes after, and what an
+            // answer it wrote before reading these letters is measured against.
+            let before = self
+                .form
+                .as_ref()
+                .and_then(|form| form.field_text(field))
+                .unwrap_or_default();
+            self.typed.push_back(Typed {
+                after,
+                key: Some(field.to_owned()),
+                target: None,
+                follows: true,
+                moved: true,
+                waits_focus: true,
+                held: Held::Text {
+                    base: before.clone(),
+                    now: format!("{before}{text}"),
+                },
+                sent: Some(Value::Text(before)),
+            });
+        }
+        let Some(now) = self.typed.back().map(|typed| match &typed.held {
+            Held::Text { now, .. } => now.clone(),
+            Held::Rich { now, .. } => rich_text_of(now),
+        }) else {
+            return;
+        };
+        if let Some(form) = self.form.as_mut() {
+            form.note_typing(field, &now);
+        }
+        // The field shows what the person typed, as it would had the keyboard arrived first.
+        self.reconciler.borrow().set_text(field, &now);
     }
 
     /// Whether the person pointed into `field` since the last press: they put the keyboard there
@@ -3775,6 +3911,20 @@ impl AppWindow {
         let Some(key) = typed.key else {
             return;
         };
+        // A question's field: what the person typed while the keyboard was on its way is its
+        // text, sent as the edit the field would report had it arrived first.
+        if key.starts_with(crate::form::KEY) {
+            let text = match &typed.held {
+                Held::Text { now, .. } => now.clone(),
+                Held::Rich { now, .. } => rich_text_of(now),
+            };
+            if let Some(form) = self.form.as_mut()
+                && let Some(message) = form.edit(&UiEvent::Edit(key, text))
+            {
+                self.out.push(message);
+            }
+            return;
+        }
         // What the field shows now, when the window did not hold what the person typed: their
         // typing is no part of what the app has of it.
         if typed.moved && typed.sent.is_none() {
@@ -5691,9 +5841,11 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
             .take()
             .or_else(|| self.body.take_focus_request());
         // The app places the keyboard now: what the person typed while it was on its way is the
-        // field's it is arriving in.
+        // field's it is arriving in, and goes at once rather than waiting on a frame that no
+        // longer owes anything for it.
         if request.is_some() {
             self.landing = None;
+            self.send_typed();
         }
         request
     }

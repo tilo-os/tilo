@@ -63,6 +63,8 @@ mod blank;
 mod clipboard;
 #[path = "hosted/contacts_rows.rs"]
 mod contacts_rows;
+#[path = "hosted/form_answers.rs"]
+mod form_answers;
 #[path = "hosted/packages.rs"]
 mod packages;
 #[path = "hosted/place_switch.rs"]
