@@ -3534,9 +3534,9 @@ class Walk:
         else:
             opened = self.session.launch(ident, deadline)
         found = {"opened": ident, "waited_ms": round((time.monotonic() - began) * 1000)}
-        # Where the open's time went: the ask (the action listed and invoked) and the
+        # Where the open's time went: the ask (the action listed, then invoked) and the
         # window after it, as `Session.launch` timed them.
-        for key in ("asked_ms", "window_ms", "shown_ms"):
+        for key in ("asked_ms", "listing_ms", "invoke_ms", "window_ms", "shown_ms"):
             if key in opened:
                 found[key] = opened[key]
         return found
