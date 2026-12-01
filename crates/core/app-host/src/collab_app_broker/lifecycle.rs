@@ -970,6 +970,7 @@ impl AppBrokerState {
                 window_generation: tokio::sync::watch::Sender::new(0),
                 execution_activity: ActivityBus::default(),
                 admission_lock: Mutex::new(()),
+                kept_listings: kept_listings::KeptListings::default(),
                 journal: Mutex::new(journal),
                 committing_invocations: Mutex::new(HashSet::new()),
                 job_invocations: Mutex::new(std::collections::HashSet::new()),

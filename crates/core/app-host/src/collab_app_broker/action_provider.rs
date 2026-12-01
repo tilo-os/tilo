@@ -170,6 +170,9 @@ pub(super) struct ConnectionActionProvider {
     pub(super) serving: Option<Arc<dyn tilo_actions::remote::Serving>>,
 }
 
+/// How long building a listing's rows may take before the device's log says so.
+const SLOW_LISTING: std::time::Duration = std::time::Duration::from_millis(50);
+
 impl tilo_actions::remote::ActionProvider for ConnectionActionProvider {
     fn resource_reads(&self) -> Option<std::sync::Arc<dyn tilo_actions::remote::ResourceReads>> {
         self.state.records()
@@ -2101,6 +2104,68 @@ impl AppBrokerState {
         self.query_here(caller, None, query, true, true)
     }
 
+    /// The rows and providers of `query`'s listing at `revision`: those its first page built,
+    /// for a page that continues it, and built here otherwise. `built_for` is
+    /// [`Self::query_here`]'s `registered` and `on_this_device`.
+    fn listed_rows(
+        &self,
+        caller: &Caller,
+        origin: Option<&super::InvocationCaller>,
+        query: &CatalogueQuery,
+        built_for: (bool, bool),
+        revision: &str,
+    ) -> (Vec<CatalogueRow>, Vec<CatalogueProvider>) {
+        let (_, on_this_device) = built_for;
+        // A page that continues a listing reads the rows its first page built, at the same
+        // revision: building every row again for each page of a thousand would cost the whole
+        // catalogue once per page.
+        let continued = origin
+            .is_none()
+            .then(|| {
+                self.kept_listings
+                    .continued(caller, query, built_for, revision)
+            })
+            .flatten();
+        continued.unwrap_or_else(|| {
+            let scope = RowScope::asked(query);
+            let began = tilo_clock::now();
+            // Every row is named in the language the query asks in, whichever provider builds it.
+            let (rows, providers) =
+                tilo_resource::label::reading_in(query.language.as_deref(), || {
+                    self.eager_catalogue_with_origin(
+                        caller,
+                        origin,
+                        (scope, query.unavailable_only),
+                        on_this_device,
+                        Some(query),
+                    )
+                });
+            let took = tilo_clock::now().saturating_duration_since(began);
+            if took >= SLOW_LISTING {
+                tracing::info!(
+                    rows = rows.len(),
+                    took_ms = took.as_millis(),
+                    continues = !query.cursor.is_empty(),
+                    "a listing built its rows slowly"
+                );
+            }
+            if origin.is_none()
+                && query.cursor.is_empty()
+                && query.page_size() > 0
+                && rows.len() > query.page_size()
+            {
+                self.kept_listings.keep(
+                    caller,
+                    query,
+                    built_for,
+                    revision.to_owned(),
+                    (&rows, &providers),
+                );
+            }
+            (rows, providers)
+        })
+    }
+
     /// [`Self::action_query_with_origin`]; a provider the device's registry names is asked
     /// there only when `registered` says so. What answers an app's calls in the registry
     /// ([`AppCalls`]) is this broker, so it never asks the registry back.
@@ -2186,17 +2251,13 @@ impl AppBrokerState {
             self.published_surfaces_generation(),
             self.action_directory_root_page(None, 0).generation
         );
-        let scope = RowScope::asked(query);
-        // Every row is named in the language the query asks in, whichever provider builds it.
-        let (rows, providers) = tilo_resource::label::reading_in(query.language.as_deref(), || {
-            self.eager_catalogue_with_origin(
-                caller,
-                origin,
-                (scope, query.unavailable_only),
-                on_this_device,
-                Some(query),
-            )
-        });
+        let (rows, providers) = self.listed_rows(
+            caller,
+            origin,
+            query,
+            (registered, on_this_device),
+            &revision,
+        );
         // Nothing at all may mean the workspace holds nothing, or that this
         // agent cannot reach it: only the first is an empty page.
         if rows.is_empty()

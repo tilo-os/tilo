@@ -92,6 +92,7 @@ pub(crate) use invocations::executing_device;
 mod invoker;
 mod item_use;
 mod kept_document;
+mod kept_listings;
 mod launcher_handoff;
 use launcher_handoff::{LauncherHandoff, credentialed_peer, read_launcher_handoff};
 mod app_process;
@@ -518,6 +519,8 @@ pub struct AppBrokerState {
     /// Admission serialization covers policy, one-use confirmation, the durable
     /// barrier and the single application delivery. Never held across awaits.
     admission_lock: Mutex<()>,
+    /// The rows of the listings read lately, for the pages that continue them.
+    kept_listings: kept_listings::KeptListings,
     journal: Mutex<Result<Option<InvocationJournal>, String>>,
     /// Invocations whose definite outcome is being written: expiry and a
     /// disconnect leave them alone until it is durable and heard.
