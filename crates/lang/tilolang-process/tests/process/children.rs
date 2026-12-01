@@ -645,6 +645,16 @@ action answer(b: Box, to: Text, body: Text) -> Draft {
     send(d)
     d
 }
+
+action draft(b: Box, to: Text, body: Text) -> Draft {
+    b.drafts.insert(Draft(to: to, subject: "Re: lunch", body: body, key: "s3cret"))
+}
+
+destructive action answer_for_good(b: Box, to: Text, body: Text) -> Draft {
+    let d = b.drafts.insert(Draft(to: to, subject: "Re: lunch", body: body, key: "s3cret"))
+    send(d)
+    d
+}
 "#;
 
 const ANSWERS_APP: &str = "test.answers";
@@ -776,7 +786,8 @@ tilo_test_env::scenario! {
         );
         settle(&mut host, &mut window);
         let child = child_sent(&sent).expect("the send went through the dispatch");
-        assert!(child.on_behalf_of == Some(served), "{child:?}");
+        // Nobody pressed the run that makes it: the call asks her itself.
+        assert!(child.on_behalf_of == Some(served) && child.asks, "{child:?}");
         let facts = child.context.as_ref().map(|context| context.shows.clone());
         assert_eq!(
             facts,
@@ -862,19 +873,21 @@ tilo_test_env::scenario! {
         assert_eq!(drafts(host.instances().next().unwrap()), [true], "the draft went");
     }
 
-    phase pressed_the_answer_in_the_palette_runs_its_send_without_asking;
+    phase a_pressed_call_that_reaches_outside_asks_the_person;
     {
         // Ada picked `answer` in the system's palette with a press the dispatch attested. Its
-        // send asks first, and a press is no yes: the run hands the call it was given back to
-        // the dispatch, on behalf of her pick, saying it asks nothing itself, and the dispatch
-        // decides whether she is asked. Once she says yes, the send runs on it, asked no more.
+        // send leaves the workspace, which nothing takes back, so its effect is destructive and
+        // her press is no yes to it: the run hands the call it was given back to the dispatch,
+        // on behalf of her pick, asking her. (A press of a call that destroys nothing is its
+        // own answer, and its run hands nothing back.) Once she says yes, the send runs on it,
+        // asked no more.
         let (mut host, mut window, sent, inbox, answer) = answers();
         let picked = InvocationId::new();
         let arguments = serde_json::json!({ "to": "bo@example.org", "body": "Noon works" });
         deliver(&inbox, 8, picked, answer.clone(), (&arguments, Behind::Pressed));
         settle(&mut host, &mut window);
         let child = child_sent(&sent).expect("the call went through the dispatch");
-        assert!(child.on_behalf_of == Some(picked) && !child.asks, "{child:?}");
+        assert!(child.on_behalf_of == Some(picked) && child.asks, "{child:?}");
         assert_eq!(child.target.address.action, answer.1, "{child:?}");
         deliver(&inbox, 9, child.invocation, answer, (&arguments, Behind::Approved));
         settle(&mut host, &mut window);
@@ -896,6 +909,62 @@ tilo_test_env::scenario! {
             "the picked answer runs to its end: {:?}",
             answered(&sent, 8)
         );
+    }
+
+    phase a_pressed_call_that_stays_here_runs_without_asking;
+    {
+        // Ada picked `draft`, which writes a draft here and destroys nothing, with a press the
+        // dispatch attested. Her press is her answer: it runs at once, and nothing goes back to
+        // the dispatch to ask her.
+        let (mut host, mut window, sent, inbox, _) = answers();
+        let draft = host
+            .instances()
+            .next()
+            .expect("the instance runs")
+            .published()
+            .iter()
+            .find(|action| action.address.action == "draft")
+            .map(|action| (action.address.resource.clone(), action.address.action.clone()))
+            .expect("the app publishes `draft`");
+        let picked = InvocationId::new();
+        let arguments = serde_json::json!({ "to": "bo@example.org", "body": "Noon works" });
+        deliver(&inbox, 8, picked, draft, (&arguments, Behind::Pressed));
+        settle(&mut host, &mut window);
+        assert!(
+            child_sent(&sent).is_none(),
+            "nothing is handed back to ask her: {:?}",
+            child_sent(&sent)
+        );
+        assert!(
+            matches!(answered(&sent, 8), Some(InvocationUpdate::Succeeded { .. })),
+            "her press runs it: {:?}",
+            answered(&sent, 8)
+        );
+        assert_eq!(drafts(host.instances().next().unwrap()), [false], "the draft stands");
+    }
+
+    phase a_pressed_call_of_a_destructive_action_asks;
+    {
+        // Ada picked `answer_for_good`, which its app marks destructive, with a press the
+        // dispatch attested. A destructive press asks even though she pressed it: the call it
+        // hands back to the dispatch asks her itself.
+        let (mut host, mut window, sent, inbox, answer) = answers();
+        let for_good = host
+            .instances()
+            .next()
+            .expect("the instance runs")
+            .published()
+            .iter()
+            .find(|action| action.address.action.starts_with("answer") && action.address.action != answer.1)
+            .map(|action| (action.address.resource.clone(), action.address.action.clone()))
+            .expect("the app publishes `answer_for_good`");
+        let picked = InvocationId::new();
+        let arguments = serde_json::json!({ "to": "bo@example.org", "body": "Noon works" });
+        deliver(&inbox, 8, picked, for_good.clone(), (&arguments, Behind::Pressed));
+        settle(&mut host, &mut window);
+        let child = child_sent(&sent).expect("the call went through the dispatch");
+        assert!(child.on_behalf_of == Some(picked) && child.asks, "{child:?}");
+        assert_eq!(child.target.address.action, for_good.1, "{child:?}");
     }
 
     phase declined_the_answer_ends_and_its_draft_is_taken_back;
