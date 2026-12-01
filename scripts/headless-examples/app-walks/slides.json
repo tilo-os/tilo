@@ -168,7 +168,7 @@
     },
     {
       "id": "help",
-      "said": "Open the keyboard reference",
+      "said": "Open the keyboard reference and shut it again",
       "ops": [
         {
           "press_any": [
@@ -177,7 +177,9 @@
         },
         {
           "press_any": [
-            "Close"
+            {
+              "doing": "modal.secondary"
+            }
           ]
         }
       ]

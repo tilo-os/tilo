@@ -42,8 +42,8 @@ fn a_chord_pressed_straight_after_the_shells_press_opens_the_words_menu() {
     press_from_the_shell(&mut session, "Add slide");
     session.settle();
     press_from_the_shell(&mut session, "Text");
-    // The press is taken and its box made, and the chord follows before a frame draws it, as a
-    // hand or a walk sends it.
+    // The box the press made stands and takes the keyboard; the chord lands in it.
+    session.settle();
     session
         .window
         .press_key_shifted(ui::winit::keyboard::NamedKey::F10);
@@ -100,6 +100,54 @@ fn pressing_present_shows_the_presenters_toolbar_with_next() {
     assert!(
         session.window.node_named("Previous").is_some(),
         "the presenter's view offers Previous: {:?}",
+        shown_names(&mut session)
+    );
+}
+
+/// The reference's own close shuts it and the deck stands as it was: the window the reference is
+/// read in never goes with it, though the window's own Close goes by the same words.
+#[test]
+fn the_references_close_shuts_it_and_the_deck_stays() {
+    use ui::accesskit::Role;
+    let mut session = Session::open(SLIDES, "ada", Window::live);
+    session.settle();
+    press_from_the_shell(&mut session, "Help");
+    session.settle();
+    assert!(
+        session
+            .window
+            .a11y()
+            .iter()
+            .any(|(_, node)| node.role() == Role::Dialog),
+        "the reference opens: {:?}",
+        shown_names(&mut session)
+    );
+    // The close the reference's footer shows, by the identity its view gives it: a press by the
+    // words would reach the window's own Close behind it.
+    let message = ui::floating_surface::FloatingSurfaceHostMessage::PressTarget {
+        name: "Close".to_owned(),
+        role: "Button".to_owned(),
+        identity: Some("tilo.view\u{1f}modal.secondary".to_owned()),
+        action: ui::window_targets::TargetAction::Activate,
+        after_input: None,
+    };
+    match &mut session.window {
+        Window::Harness(window) => window.app_mut().test_deliver_host_message(message),
+        Window::Live(app) => app.test_deliver_host_message(message),
+    }
+    session.settle();
+    assert!(
+        !session
+            .window
+            .a11y()
+            .iter()
+            .any(|(_, node)| node.role() == Role::Dialog),
+        "the reference's close shuts it: {:?}",
+        shown_names(&mut session)
+    );
+    assert!(
+        session.window.node_named("Add slide").is_some(),
+        "the deck stands as it was: {:?}",
         shown_names(&mut session)
     );
 }
