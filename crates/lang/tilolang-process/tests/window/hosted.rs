@@ -116,6 +116,8 @@ mod calculator;
 mod calendar;
 #[path = "hosted/code_editor.rs"]
 mod code_editor;
+#[path = "hosted/slides_words.rs"]
+mod slides_words;
 #[path = "hosted/counter.rs"]
 mod counter;
 #[path = "hosted/history.rs"]

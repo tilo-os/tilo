@@ -1,0 +1,63 @@
+//! The words' menu a slide's text opens from the keyboard, at the live window a walk drives: the
+//! chord pressed straight after the shell pressed the text control reaches the box that press
+//! made.
+
+use super::{Session, Window};
+
+const SLIDES: &str = "so.tilo.slides";
+
+/// The shell presses the control `name` of the window's content, as the session presses the
+/// control a walk names: over the window's own host connection, never through its pointer.
+fn press_from_the_shell(session: &mut Session, name: &str) {
+    let message = ui::floating_surface::FloatingSurfaceHostMessage::PressTarget {
+        name: name.to_owned(),
+        role: format!("{:?}", ui::accesskit::Role::Button),
+        identity: None,
+        action: ui::window_targets::TargetAction::Activate,
+        after_input: None,
+    };
+    match &mut session.window {
+        Window::Harness(window) => window.app_mut().test_deliver_host_message(message),
+        Window::Live(app) => app.test_deliver_host_message(message),
+    }
+}
+
+/// The labels of the menu items the window publishes to assistive technology.
+fn menu_items(session: &mut Session) -> Vec<String> {
+    session
+        .window
+        .a11y()
+        .into_iter()
+        .filter(|(_, node)| node.role() == ui::accesskit::Role::MenuItem)
+        .filter_map(|(_, node)| node.label().map(|label| label.trim().to_owned()))
+        .collect()
+}
+
+/// A person presses Text from the shell and the chord at once, before the window drew the box
+/// the press made: the chord reaches the box, and the words' menu opens inside the window.
+#[test]
+fn a_chord_pressed_straight_after_the_shells_press_opens_the_words_menu() {
+    let mut session = Session::open(
+        SLIDES,
+        "ada",
+        Window::live,
+    );
+    session.settle();
+    press_from_the_shell(&mut session, "Add slide");
+    session.settle();
+    press_from_the_shell(&mut session, "Text");
+    // The press is taken and its box made, and the chord follows before a frame draws it, as a
+    // hand or a walk sends it.
+    session
+        .window
+        .press_key_shifted(ui::winit::keyboard::NamedKey::F10);
+    session.settle();
+
+    for row in ["Bold", "Italic", "Bulleted list", "Numbered list"] {
+        assert!(
+            session.window.menu_item(row).is_some(),
+            "{row:?} stands in the words' menu, which holds {:?}",
+            menu_items(&mut session)
+        );
+    }
+}
