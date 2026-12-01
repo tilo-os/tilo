@@ -431,7 +431,9 @@ pub fn validate_log(op: &SignedOp, state: &mut InboundState) -> Result<(), Valid
     // ops themselves are exempt — a Redact-of-a-Redact lands in
     // `check_redact_payload`, and a Redact's own id is never in
     // `redacted_ops` by construction.
-    if op.kind != OpKind::Redaction {
+    // The id hashes the op's whole signed bytes: a state that redacted nothing has no id to find
+    // it among.
+    if op.kind != OpKind::Redaction && !state.redacted_ops.is_empty() {
         let id = OpId::from_op(op);
         if state.redacted_ops.contains(&id) {
             return Err(ValidationError::OpAlreadyRedacted { target: id });
