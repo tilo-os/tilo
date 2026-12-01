@@ -439,9 +439,14 @@ mod tests {
     };
     use ui::shortcut_table::{FixedAction, ShortcutAction, ShortcutHome};
 
+    /// The salt this test's desktop mints under: the device it runs on.
+    const HERE: u16 = 7;
+
+    /// A window of `app` running on this device, numbered `id` among its windows: its id is
+    /// minted under this desktop's salt, as every window opened here is.
     fn window(id: u64, title: &str, app: &str) -> Tab {
         Tab {
-            id,
+            id: tilo_desktop_model::compose_id(HERE, id),
             title: title.into(),
             tile: TileContent::LocalApp {
                 app_id: app.into(),
@@ -563,15 +568,20 @@ mod tests {
             .snapshot("g", vec![])
             .active
             .and_then(|route| route.tab.parse().ok())
+            .map(tilo_desktop_model::counter_of)
     }
 
+    /// The windows of the group `group`, each by its number among this device's windows.
     fn windows_of(handle: &DesktopHandle, group: &str) -> Vec<String> {
         handle
             .snapshot("g", vec![])
             .entries
             .into_iter()
             .filter(|entry| entry.route.group == group)
-            .map(|entry| entry.route.tab)
+            .map(|entry| {
+                let tab: u64 = entry.route.tab.parse().expect("a window's id");
+                tilo_desktop_model::counter_of(tab).to_string()
+            })
             .collect()
     }
 
@@ -611,7 +621,7 @@ mod tests {
 
     /// A shell holding `tree`.
     fn shell(tree: Layout) -> DesktopHandle {
-        DesktopHandle::new(tree, 7)
+        DesktopHandle::new(tree, HERE)
     }
 
     /// Every shortcut of the table is carried out by one side or handed to the other: the desktop
