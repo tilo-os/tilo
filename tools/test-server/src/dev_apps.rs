@@ -185,21 +185,24 @@ fn built_dirs(apps: &[&str]) -> Arc<Built> {
     let builds = builds();
     let dir = builds.join(&key);
     if !dir.join(BUILT).is_file() {
-        forget_old(&builds, &dir);
-        // The build writes a few hundred small files, and the build tree's disk is slower
-        // than the test's own temporary directory: only the packages are kept there.
-        let scratch = tempfile::tempdir().expect("a directory to build the apps in");
-        build_into(scratch.path(), &requested);
-        let staging = tempfile::Builder::new()
-            .prefix(".building-")
-            .tempdir_in(&builds)
-            .expect("a directory beside the builds");
-        copy_tree(scratch.path(), staging.path());
-        let staged = staging.keep();
-        // Another process may have finished the same build first: either is whole, so the one
-        // that stands is the one read.
-        if std::fs::rename(&staged, &dir).is_err() {
-            std::fs::remove_dir_all(&staged).ok();
+        let _lock = lock_build(&builds.join(format!(".lock-apps-{key}")));
+        if !dir.join(BUILT).is_file() {
+            forget_old(&builds, &dir);
+            // The build writes a few hundred small files, and the build tree's disk is slower
+            // than the test's own temporary directory: only the packages are kept there.
+            let scratch = tempfile::tempdir().expect("a directory to build the apps in");
+            build_into(scratch.path(), &requested);
+            let staging = tempfile::Builder::new()
+                .prefix(".building-")
+                .tempdir_in(&builds)
+                .expect("a directory beside the builds");
+            copy_tree(scratch.path(), staging.path());
+            let staged = staging.keep();
+            // Another process may have finished the same build first: either is whole, so the one
+            // that stands is the one read.
+            if std::fs::rename(&staged, &dir).is_err() {
+                std::fs::remove_dir_all(&staged).ok();
+            }
         }
     }
     let list = std::fs::read_to_string(dir.join(BUILT))
@@ -340,6 +343,19 @@ fn revision(apps: &[&str]) -> String {
             .hash(&mut hasher);
     }
     format!("{:016x}", hasher.finish())
+}
+
+/// Hold an exclusive advisory lock on `path` while building a shared test artifact, so parallel
+/// test processes build it once instead of multiplying peak disk and CPU by test concurrency.
+fn lock_build(path: &Path) -> advisory_lock::FileLock {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .unwrap_or_else(|error| panic!("build lock {} opens: {error}", path.display()));
+    advisory_lock::FileLock::exclusive(file)
+        .unwrap_or_else(|error| panic!("build lock {} locks: {error}", path.display()))
 }
 
 /// Remove the builds under `builds` made longer ago than [`KEPT`], the one at `dir` excepted:
@@ -764,19 +780,23 @@ pub fn runtimes() -> &'static Runtimes {
     static RUNTIMES: OnceLock<Runtimes> = OnceLock::new();
     RUNTIMES.get_or_init(|| {
         let builds = builds();
-        let root = builds.join(format!("runtimes-{}", runtimes_revision()));
+        let rev = runtimes_revision();
+        let root = builds.join(format!("runtimes-{rev}"));
         if !root.join(RUNTIMES_WHOLE).is_file() {
-            forget_old(&builds, &root);
-            let staging = tempfile::Builder::new()
-                .prefix(".building-runtimes-")
-                .tempdir_in(&builds)
-                .expect("a directory beside the runtimes");
-            build_runtimes(staging.path());
-            let staged = staging.keep();
-            // Another process may have finished the same runtimes first: either is whole, so the
-            // one that stands is the one read.
-            if std::fs::rename(&staged, &root).is_err() {
-                std::fs::remove_dir_all(&staged).ok();
+            let _lock = lock_build(&builds.join(format!(".lock-runtimes-{rev}")));
+            if !root.join(RUNTIMES_WHOLE).is_file() {
+                forget_old(&builds, &root);
+                let staging = tempfile::Builder::new()
+                    .prefix(".building-runtimes-")
+                    .tempdir_in(&builds)
+                    .expect("a directory beside the runtimes");
+                build_runtimes(staging.path());
+                let staged = staging.keep();
+                // Another process may have finished the same runtimes first: either is whole, so the
+                // one that stands is the one read.
+                if std::fs::rename(&staged, &root).is_err() {
+                    std::fs::remove_dir_all(&staged).ok();
+                }
             }
         }
         Runtimes {
