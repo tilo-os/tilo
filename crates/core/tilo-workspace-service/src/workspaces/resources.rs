@@ -99,11 +99,58 @@ pub(super) fn document_in(
     root: &Path,
     doc: &str,
 ) -> Option<Vec<u8>> {
+    document_after_in(kept, root, doc, &[]).map(KeptDocument::into_bytes)
+}
+
+/// [`document_in`] for a reader that holds `since` of the document.
+pub(super) fn document_after_in(
+    kept: &mut super::shared_store::StoreGuard<'_>,
+    root: &Path,
+    doc: &str,
+    since: &[automerge::ChangeHash],
+) -> Option<KeptDocument> {
     if kept.document(doc).is_none() {
         let bytes = fs::read(root.join(DOCS).join(file_name(doc))).ok()?;
         kept.load(doc, &bytes).ok()?;
     }
-    kept.document(doc).map(Automerge::save)
+    kept.document(doc)
+        .map(|document| KeptDocument::of(document, since))
+}
+
+/// A document as a reader that holds some of it needs it.
+#[derive(Debug)]
+pub enum KeptDocument {
+    /// The document whole, saved.
+    Whole(Vec<u8>),
+    /// The changes after the heads the reader holds, which bring it to `heads`.
+    After {
+        heads: Vec<automerge::ChangeHash>,
+        changes: Vec<u8>,
+    },
+}
+
+impl KeptDocument {
+    /// `document` for a reader that holds `since` of it: only what came after, when it holds
+    /// all of that, so a reader that keeps up is not handed the whole document again for each
+    /// change.
+    pub(super) fn of(document: &Automerge, since: &[automerge::ChangeHash]) -> Self {
+        if !since.is_empty() && since.iter().all(|head| document.has_change(head)) {
+            return Self::After {
+                heads: document.get_heads(),
+                changes: document.save_after(since),
+            };
+        }
+        Self::Whole(document.save())
+    }
+
+    /// Bytes a document holding what its reader held loads: the whole document, or the
+    /// changes after what it held.
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        match self {
+            Self::Whole(bytes) | Self::After { changes: bytes, .. } => bytes,
+        }
+    }
 }
 
 /// The store's content document of `app`'s record `record`, saved as the store holds it: what a
@@ -126,10 +173,20 @@ pub(super) fn record_in(
     kind: &str,
     record: &str,
 ) -> Option<Vec<u8>> {
+    record_after_in(kept, kind, record, &[]).map(KeptDocument::into_bytes)
+}
+
+/// [`record_in`] for a reader that holds `since` of the record's content.
+pub(super) fn record_after_in(
+    kept: &mut super::shared_store::StoreGuard<'_>,
+    kind: &str,
+    record: &str,
+    since: &[automerge::ChangeHash],
+) -> Option<KeptDocument> {
     kept.content_document(kind, record)
         .ok()
         .flatten()
-        .map(Automerge::save)
+        .map(|document| KeptDocument::of(document, since))
 }
 
 /// The kind of `app`'s record `record` the store holds, as the index its last write published

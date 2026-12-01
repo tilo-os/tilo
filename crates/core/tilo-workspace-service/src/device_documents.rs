@@ -15,7 +15,7 @@ use crate::service::ServiceSlot;
 use crate::workspace_documents::{
     DeviceWrites, DocumentPort, DocumentRead, DocumentServing, DocumentWrite,
 };
-use crate::workspaces::Workspaces;
+use crate::workspaces::{KeptDocument, Workspaces};
 
 /// The most bytes of one document a session's own read hands out.
 const MAX_DEVICE_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
@@ -127,11 +127,32 @@ impl DocumentPort for ServiceDocuments {
             // daemon opens it from the store it keeps and serves it in the clear to its own
             // person's programs, as it answers every record they read. The sealed route answers
             // the rest (a workspace's layout).
+            let held: Vec<automerge::ChangeHash> = since
+                .iter()
+                .flatten()
+                .map(|head| automerge::ChangeHash(*head))
+                .collect();
             match workspaces
-                .resource_document(&workspace, &app, &resource)
+                .resource_document_after(&workspace, &app, &resource, &held)
                 .await
             {
-                Ok(Some(bytes)) => {
+                // A reader that keeps up is handed what came after what it holds, not the whole
+                // record again for each change.
+                Ok(Some(KeptDocument::After { heads, changes })) => {
+                    let revision = tilo_peer_state::committed_document_revision(&heads);
+                    let (mut now, mut was) = (heads.clone(), held);
+                    now.sort_unstable();
+                    was.sort_unstable();
+                    if now == was {
+                        return Ok(DocumentRead::Unchanged(revision));
+                    }
+                    Ok(DocumentRead::Changes {
+                        revision,
+                        heads: heads.iter().map(|head| head.0).collect(),
+                        bytes: changes,
+                    })
+                }
+                Ok(Some(KeptDocument::Whole(bytes))) => {
                     let mut document =
                         automerge::AutoCommit::load(&bytes).map_err(|error| error.to_string())?;
                     let revision =

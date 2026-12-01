@@ -55,6 +55,7 @@ mod pushes;
 pub use pushes::{HandedOn, content_of};
 /// The records of the content a host stopped keeping, which its members read.
 pub use refused::Refusal as ContentRefusalRecord;
+pub use resources::KeptDocument;
 mod creating;
 mod default_apps;
 pub use default_apps::{held_release, release_of_held};
@@ -2878,6 +2879,24 @@ impl Workspaces {
         app: &str,
         record: &str,
     ) -> Result<Option<Vec<u8>>, CollaborationError> {
+        self.resource_document_after(workspace, app, record, &[])
+            .await
+            .map(|kept| kept.map(KeptDocument::into_bytes))
+    }
+
+    /// [`Self::resource_document`] for a reader that holds `since` of the record: the changes
+    /// after those heads when the workspace holds all of them, else the whole record.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resource_document`].
+    pub async fn resource_document_after(
+        &self,
+        workspace: &str,
+        app: &str,
+        record: &str,
+        since: &[automerge::ChangeHash],
+    ) -> Result<Option<KeptDocument>, CollaborationError> {
         // Every read answers from the workspace's reading: its store and its copy, a command or a
         // read at a time. A write holds the workspace across what takes long (asking the key
         // service, a link), and the change read here was kept before the write told anyone of it.
@@ -2892,24 +2911,39 @@ impl Workspaces {
             resources::stored_kind(&reading.store, &surfaces, app, record).map(Some)
         };
         if let Some(kind) = stored {
-            let (root, record) = (reading.root.clone(), record.to_owned());
+            let (root, record, held) = (reading.root.clone(), record.to_owned(), since.to_vec());
             let kept = self
                 .read_held_store(&reading.store, move |store| match kind {
-                    None => Some(resources::document_in(store, &root, &record)),
-                    Some(kind) => resources::record_in(store, &kind, &record).map(Some),
+                    None => Some(resources::document_after_in(store, &root, &record, &held)),
+                    Some(kind) => {
+                        resources::record_after_in(store, &kind, &record, &held).map(Some)
+                    }
                 })
                 .await;
             if let Some(kept) = kept {
                 return Ok(kept);
             }
         }
+        let held: Vec<[u8; 32]> = since.iter().map(|head| head.0).collect();
         match self
-            .own_read(workspace, (app, record), &[], usize::MAX)
+            .own_read(workspace, (app, record), &held, usize::MAX)
             .await
             .map_err(CollaborationError::new)?
         {
             tilo_peer_state::workspace_documents::DocumentRead::Whole { bytes, .. } => {
-                Ok(Some(bytes))
+                Ok(Some(KeptDocument::Whole(bytes)))
+            }
+            tilo_peer_state::workspace_documents::DocumentRead::Changes {
+                heads, bytes, ..
+            } => Ok(Some(KeptDocument::After {
+                heads: heads.into_iter().map(automerge::ChangeHash).collect(),
+                changes: bytes,
+            })),
+            tilo_peer_state::workspace_documents::DocumentRead::Unchanged(_) => {
+                Ok(Some(KeptDocument::After {
+                    heads: since.to_vec(),
+                    changes: Vec::new(),
+                }))
             }
             tilo_peer_state::workspace_documents::DocumentRead::Absent => Ok(None),
             _ => Err(CollaborationError::new(format!(
