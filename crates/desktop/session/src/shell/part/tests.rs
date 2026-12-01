@@ -2792,3 +2792,97 @@ fn a_person_row_opens_to_their_changes_and_join_keeps_its_place() {
         Some(&serde_json::json!("explore"))
     );
 }
+
+/// A question a press in a window asked stands over that window: the part covers the windows
+/// while it is up, so its card is never drawn under the window it asks about, and goes back
+/// under them once it is answered.
+#[test]
+fn a_question_asked_in_a_window_stands_over_the_windows() {
+    use tilo_actions::remote::asked::{
+        Asked, AskedBy, AskedFacts, Named, Offer, Pressed, RecordRef,
+    };
+    let (mut part, link, _wells) = showing_one_window();
+    super::tests_support::publish_windows(
+        &link,
+        &serde_json::json!([super::tests_support::window(
+            "p1",
+            "Terminal",
+            "so.tilo.terminal",
+            "s1"
+        )]),
+    );
+    for _ in 0..4 {
+        part.prepare_frame();
+    }
+    assert!(part.below_windows(), "nothing is asked yet");
+
+    let person = match part.instance.host().expect("the shell runs").viewer() {
+        tilo_actions::Actor::Member(tilo_actions::MemberId::Person(person)) => person.to_string(),
+        other => panic!("the shell looks as its person, not {other:?}"),
+    };
+    let asked = Asked {
+        record: RecordRef {
+            workspace: "w1".to_owned(),
+            record: "invocations/1".to_owned(),
+            device: None,
+        },
+        workspace: "w1".to_owned(),
+        workspace_name: "Home".to_owned(),
+        app: "so.tilo.terminal".to_owned(),
+        action: "so.tilo.terminal#clear".to_owned(),
+        asked_at_ms: 1,
+        pressed: Some(Pressed {
+            device: String::new(),
+            app: "so.tilo.terminal".to_owned(),
+            instance: "p1".to_owned(),
+            resource: String::new(),
+            at: None,
+            control: None,
+        }),
+        offers: vec![Offer::Approve, Offer::Decline],
+        facts: AskedFacts {
+            name: "Clear the terminal".to_owned(),
+            ..AskedFacts::by(AskedBy::Agent(Named {
+                id: "scout".to_owned(),
+                name: "Scout".to_owned(),
+            }))
+        },
+    };
+    let waiting = tilo_action_services::workspace_invocations::Invocation {
+        id: Some("1".to_owned()),
+        status: tilo_action_services::workspace_invocations::InvocationStatus::Waiting,
+        started_ms: 1,
+        person: Some(person),
+        asked: Some(Box::new(asked)),
+        ..Default::default()
+    };
+    let listing = |items: serde_json::Value| {
+        link.publish_reading(
+            tilolang_tilo::runtime::foreign::LISTING,
+            "tilo.invocations#Invocation",
+            serde_json::json!({ "items": items }),
+        );
+    };
+    listing(serde_json::json!([waiting]));
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
+    assert!(
+        part.control_bounds("Clear the terminal").is_some(),
+        "the question stands in the window's place: {:?}",
+        Published::accessible_labels(&mut part)
+    );
+    assert!(
+        !part.below_windows(),
+        "the question stands over the window it asks about"
+    );
+
+    listing(serde_json::json!([]));
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
+    assert!(
+        part.below_windows(),
+        "answered, the windows stand over the screen again"
+    );
+}

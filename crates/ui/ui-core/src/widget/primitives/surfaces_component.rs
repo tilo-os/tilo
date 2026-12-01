@@ -290,6 +290,21 @@ impl Widget for DeclaredModal {
         Widget::traps_focus(&self.dialog)
     }
 
+    /// The open sheet is the modal this subtree holds: a host that stands its surface over
+    /// others while one is up (the shell over the windows) finds it here, not only through the
+    /// content the sheet shows.
+    fn modal_capture(&self) -> Option<Rect> {
+        Widget::modal_capture(&self.dialog)
+    }
+
+    fn presents_modal(&self) -> bool {
+        Widget::presents_modal(&self.dialog)
+    }
+
+    fn dismiss_presented_modal(&mut self) -> bool {
+        Widget::dismiss_presented_modal(&mut self.dialog)
+    }
+
     fn name(&self) -> &'static str {
         "ModalDialog"
     }
