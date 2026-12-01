@@ -657,13 +657,28 @@ fn a_history_entry_says_what_was_done_in_the_apps_words_not_in_its_declaration()
         .find(history_title)
         .cloned()
         .expect("the window's History shows the task's history");
-    let words: Vec<String> = section
+    // What the History says: its texts, and the sentence a step's time leads with ("bo
+    // commented · "), word by word.
+    let said: Vec<String> = section
         .of_kind("ui.Text")
         .into_iter()
-        .filter_map(|node| match node.props.get("value") {
-            Some(Value::Text(text)) => Some(text.clone()),
+        .filter_map(|node| node.props.get("value"))
+        .chain(
+            section
+                .of_kind("ui.Time")
+                .into_iter()
+                .filter_map(|node| node.props.get("lead")),
+        )
+        .filter_map(|value| match value {
+            Value::Text(text) => Some(text.clone()),
             _ => None,
         })
+        .collect();
+    let words: Vec<String> = said
+        .iter()
+        .flat_map(|text| text.split(|c: char| c.is_whitespace() || c == '·'))
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
         .collect();
     assert!(
         words.iter().any(|word| word == "commented"),
@@ -674,11 +689,11 @@ fn a_history_entry_says_what_was_done_in_the_apps_words_not_in_its_declaration()
         "the entry names who did it: {words:?}"
     );
     assert!(
-        !words
+        !said
             .iter()
             .any(|word| word.contains("Says something about the resource")
                 || word.contains("made_from")),
-        "an entry never reads what the action documents: {words:?}"
+        "an entry never reads what the action documents: {said:?}"
     );
 }
 
