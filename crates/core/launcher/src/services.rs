@@ -140,6 +140,10 @@ pub(crate) const RESERVED_CHILD_FDS: &[i32] = &[
     crate::system_stats::CHILD_FD,
     #[cfg(target_os = "linux")]
     runtime_portal::process_link::CHILD_FD,
+    // A connector's socket to its app's instances: a declared service numbered around this one
+    // must never take its slot and shadow the origin's control socket.
+    #[cfg(target_os = "linux")]
+    runtime_portal::origin_connector::CHILD_FD,
 ];
 
 fn child_fd_reserved(fd: i32) -> bool {
@@ -1281,6 +1285,38 @@ mod tests {
             .map(|target| target.display().to_string())
             .filter(|target| target.starts_with("socket:"))
             .collect()
+    }
+
+    /// A service the app declares is numbered around the fixed slots, never onto the one an origin
+    /// connector's control socket is placed at: a stream there would shadow it, and the connector
+    /// would read its own control socket and never see an instance attach.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_declared_service_never_takes_the_origin_connectors_socket_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = runtime_dir_env(dir.path());
+        let root = ensure_services_root().unwrap();
+        let mut services = BTreeMap::new();
+        let mut listeners = Vec::new();
+        // Enough of them that the numbering passes the origin slot on its way up.
+        for index in 0..48 {
+            let name = format!("origin-slot-view-{index:02}");
+            listeners.push(
+                std::os::unix::net::UnixListener::bind(root.join(format!("{name}.sock"))).unwrap(),
+            );
+            services.insert(name.clone(), ServiceReq::parse(&name, "required@1").unwrap());
+        }
+        let resolved = resolve_service_binds(&services, false).unwrap();
+        drop(listeners);
+        let origin = runtime_portal::origin_connector::CHILD_FD;
+        assert!(
+            resolved.iter().any(|service| service.child_fd > origin),
+            "the numbering must pass the origin slot rather than stop below it"
+        );
+        assert!(
+            resolved.iter().all(|service| service.child_fd != origin),
+            "a declared service took the slot the origin connector's control socket is placed at"
+        );
     }
 
     /// A launch that is over must leave no descriptor behind.
