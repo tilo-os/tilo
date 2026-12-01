@@ -309,17 +309,23 @@ impl ActionProvider for Shown {
         // The wait holds no thread: it is a task of the app runtime until the grants change or it
         // passes, and the decision then runs on the runtime's pool of blocking threads.
         tilo_rt::part().spawn(async move {
-            a_change_within(wait).await;
-            let decided = tilo_rt::part().spawn_blocking(move || {
-                let actor = actor_for(&caller, &person);
-                decide_shown(&workspaces, &actor, home.as_deref(), &ask.actions)
-            });
-            match decided.await {
-                Ok(decided) => completer.complete(Ok(decided)),
-                Err(error) => {
-                    tracing::warn!(%error, "a shown action's wait was not decided");
-                    completer.complete(Ok(now));
+            // A wait the grants did not move ends answers what it was told: nothing a decision
+            // reads has changed, and deciding every window's actions again to say so is what
+            // made a device with many windows too busy to answer anything else.
+            if a_change_within(wait).await {
+                let decided = tilo_rt::part().spawn_blocking(move || {
+                    let actor = actor_for(&caller, &person);
+                    decide_shown(&workspaces, &actor, home.as_deref(), &ask.actions)
+                });
+                match decided.await {
+                    Ok(decided) => completer.complete(Ok(decided)),
+                    Err(error) => {
+                        tracing::warn!(%error, "a shown action's wait was not decided");
+                        completer.complete(Ok(now));
+                    }
                 }
+            } else {
+                completer.complete(Ok(now));
             }
         });
         answer
@@ -327,13 +333,13 @@ impl ActionProvider for Shown {
 }
 
 /// Wait at most `wait` for something every authorization decision here reads to change, holding
-/// no thread.
+/// no thread; whether it did.
 ///
 /// The identity store and the device fleet announce every write, and the policy clock announces
 /// what another process writes to the identity directories, so nothing here is polled. A change
 /// that arrived between the caller's read and this arming is already there to read, and this
-/// returns at once for it instead of waiting for one that came before.
-async fn a_change_within(wait: Duration) {
+/// answers `true` at once for it instead of waiting for one that came before.
+async fn a_change_within(wait: Duration) -> bool {
     let changed = Arc::new(tokio::sync::Notify::new());
     let woken = Arc::clone(&changed);
     let watch = tilo_identity::policy_change::Watch::new(move || woken.notify_one());
@@ -341,9 +347,10 @@ async fn a_change_within(wait: Duration) {
     // Start the watch on the identity directories: a record another login's process writes is
     // announced as well.
     let _ = tilo_identity::policy_change::identity_files_watched();
-    if tilo_identity::policy_change::epoch() == armed_at {
-        let _ = tokio::time::timeout(wait, changed.notified()).await;
+    if tilo_identity::policy_change::epoch() != armed_at {
+        return true;
     }
+    tokio::time::timeout(wait, changed.notified()).await.is_ok()
 }
 
 #[cfg(test)]

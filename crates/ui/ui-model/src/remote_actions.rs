@@ -10,8 +10,8 @@ use tilo_actions::InvocationUpdate;
 use tilo_actions::outcome::InvocationId;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, Confirmation,
-    InvokeArgument, InvokeRequest, MAX_CATALOGUE_PAGE, Pending, ReceiptStatus, RemoteActionMessage,
-    RemoteActionTarget, ResourceReadRequest, UpdateMark, WatchScope,
+    InvokeArgument, InvokeRequest, MAX_CATALOGUE_PAGE, MAX_REMOTE_WAIT_MS, Pending, ReceiptStatus,
+    RemoteActionMessage, RemoteActionTarget, ResourceReadRequest, UpdateMark, WatchScope,
 };
 use tilo_actions::shown::{ActionDecision, ShownAction, decisions_revision};
 
@@ -104,6 +104,15 @@ const OBSERVE_INTERVAL: Duration = Duration::from_millis(200);
 /// reaches caps it at what it holds any waiting answer for; a desktop that serves its windows in
 /// process holds it this long, so a record nobody writes costs its reader nothing in between.
 const FOLLOW_WAIT_MS: u32 = 60_000;
+/// The longest a provider outside this process holds a waiting answer, whatever a caller asked
+/// ([`tilo_actions::remote::MAX_REMOTE_WAIT_MS`]): a device's dispatch caps every wait there, so
+/// an answer at this bound is the hold the caller asked for being honoured, never a provider
+/// that answered early.
+const HELD_WAIT_MS: u32 = if FOLLOW_WAIT_MS < MAX_REMOTE_WAIT_MS {
+    FOLLOW_WAIT_MS
+} else {
+    MAX_REMOTE_WAIT_MS
+};
 /// How long a followed record is left before it is read again by a provider that answers a waiting read
 /// at once, and after the first read its provider could not answer.
 const FOLLOW_INTERVAL: Duration = Duration::from_secs(2);
@@ -1134,7 +1143,9 @@ fn next_shown_ask(inner: &mut Inner, shown: u64, wait: bool) -> Option<RemoteAct
         correlation,
         actions: follow.actions.clone(),
         after: follow.revision.clone().filter(|_| wait),
-        wait_ms: wait.then_some(FOLLOW_WAIT_MS),
+        // Asked for the longest hold any dispatch gives: a provider outside this process holds
+        // no waiting answer longer, so asking more only makes the answer at its bound look early.
+        wait_ms: wait.then_some(HELD_WAIT_MS),
     })
 }
 
@@ -1166,10 +1177,12 @@ fn shown_answered(
                 follow.unread = false;
                 follow.answer.ready(decisions);
             } else if sent.is_some_and(|sent| {
+                // A provider that keeps an ask answers early only with something new. A device's
+                // dispatch holds one no longer than `HELD_WAIT_MS`, so the answer a full hold
+                // gives is the hold honoured: only sooner than half of it is early.
                 now.saturating_duration_since(sent)
-                    < Duration::from_millis(u64::from(FOLLOW_WAIT_MS / 2))
+                    < Duration::from_millis(u64::from(HELD_WAIT_MS / 2))
             }) {
-                // A device that keeps an ask answers early only with something new.
                 inner.host_holds_shown = false;
             }
             if inner.host_holds_shown {
@@ -1346,5 +1359,90 @@ pub mod testing {
             .values()
             .map(|following| following.retry)
             .collect()
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test fixtures: a failed step is the assertion"
+)]
+mod tests {
+    use super::*;
+    use tilo_actions::shown::ActionVerdict;
+    use tilo_actions::{ActionKind, ActionNeed};
+    use tilo_process_services::background::Pumped;
+
+    /// The ask `remote` sent last, taken from its outbox.
+    fn asked(remote: &RemoteActions) -> RemoteActionMessage {
+        match remote.lock().outbox.pop() {
+            Some((message, _)) => message,
+            None => panic!("the window asked nothing"),
+        }
+    }
+
+    fn wait_of(message: &RemoteActionMessage) -> Option<u32> {
+        match message {
+            RemoteActionMessage::ShownActionsRequest { wait_ms, .. } => *wait_ms,
+            other => panic!("not a shown ask: {other:?}"),
+        }
+    }
+
+    fn correlation_of(message: &RemoteActionMessage) -> u64 {
+        match message {
+            RemoteActionMessage::ShownActionsRequest { correlation, .. } => *correlation,
+            other => panic!("not a shown ask: {other:?}"),
+        }
+    }
+
+    /// A device that holds a window's ask for as long as a dispatch may hold one, and answers with
+    /// the decisions it was told, is holding it, never answering early: the window must ask it to
+    /// hold again, and must not fall back to asking every couple of seconds.
+    #[test]
+    fn an_ask_held_to_the_protocols_bound_is_not_taken_as_a_device_that_does_not_hold() {
+        let pumped = Pumped::new();
+        let _background = pumped.background().enter();
+        let remote = RemoteActions::new(Transport::Session);
+        let need = ActionNeed::of(ActionKind::Undoable);
+        let action = ShownAction::new(
+            None,
+            "so.tilo.notes",
+            ("test.playback", "person:test.playback", "mute"),
+            &need,
+        );
+        let _shown = remote.shown(vec![action.clone()]);
+        let decisions = vec![ActionDecision {
+            action,
+            verdict: ActionVerdict::Allowed,
+        }];
+        // The first ask names no decision it shows, so it is answered at once.
+        let first = asked(&remote);
+        assert_eq!(wait_of(&first), None);
+        let second = apply(
+            &mut remote.lock(),
+            RemoteActionMessage::ShownActionsResponse {
+                correlation: correlation_of(&first),
+                result: Ok(decisions.clone()),
+            },
+        )
+        .expect("the window asks its device to hold");
+        assert_eq!(
+            wait_of(&second),
+            Some(HELD_WAIT_MS),
+            "a shown ask is held for the longest a dispatch holds one"
+        );
+        // The device keeps the ask to the bound it can hold, answering with the same decisions.
+        pumped.advance(Duration::from_millis(u64::from(HELD_WAIT_MS)));
+        let again = apply(
+            &mut remote.lock(),
+            RemoteActionMessage::ShownActionsResponse {
+                correlation: correlation_of(&second),
+                result: Ok(decisions),
+            },
+        )
+        .expect("a device that held the ask is asked to hold it again");
+        assert_eq!(wait_of(&again), Some(HELD_WAIT_MS));
+        assert!(remote.lock().host_holds_shown);
     }
 }
