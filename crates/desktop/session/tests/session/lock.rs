@@ -131,6 +131,74 @@ impl tilo_session::unlock::PasswordVerifier for Held {
     }
 }
 
+/// A verifier that checks the actual password, keeps every password it was given, and holds a check
+/// open while the test types into the screen: what reaches the session is seen word for word. It
+/// counts the checks that run at once, and may take a while over each, as PAM does over a refusal.
+#[derive(Default)]
+struct Heard {
+    given: std::sync::Mutex<Vec<String>>,
+    holding: std::sync::Mutex<bool>,
+    released: std::sync::Condvar,
+    each: Duration,
+    running: std::sync::atomic::AtomicUsize,
+    most: std::sync::atomic::AtomicUsize,
+}
+
+impl Heard {
+    /// A verifier that takes `each` over every check.
+    fn slow(each: Duration) -> Self {
+        Self {
+            each,
+            ..Self::default()
+        }
+    }
+
+    /// Hold the checks that start from now on until [`Self::release`].
+    fn hold(&self) {
+        *self.holding.lock().expect("the verifier's hold") = true;
+    }
+
+    /// Let the held checks answer, and every check after them at once.
+    fn release(&self) {
+        *self.holding.lock().expect("the verifier's hold") = false;
+        self.released.notify_all();
+    }
+
+    /// The passwords the session was given to check, in order.
+    fn given(&self) -> Vec<String> {
+        self.given.lock().expect("the verifier's passwords").clone()
+    }
+
+    /// The most checks that ran at once.
+    fn most_at_once(&self) -> usize {
+        self.most.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl tilo_session::unlock::PasswordVerifier for Heard {
+    fn verify(&self, _user: &str, password: &str) -> tilo_session::unlock::Verdict {
+        use std::sync::atomic::Ordering;
+        let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(running, Ordering::SeqCst);
+        self.given
+            .lock()
+            .expect("the verifier's passwords")
+            .push(password.to_owned());
+        let mut holding = self.holding.lock().expect("the verifier's hold");
+        while *holding {
+            holding = self.released.wait(holding).expect("the verifier's hold");
+        }
+        drop(holding);
+        std::thread::sleep(self.each);
+        self.running.fetch_sub(1, Ordering::SeqCst);
+        if password == "sesame" {
+            tilo_session::unlock::Verdict::Unlocks
+        } else {
+            tilo_session::unlock::Verdict::Wrong
+        }
+    }
+}
+
 /// The options a session that locks with its lock screen runs on, `verifier` answering the password
 /// it is given.
 fn locking_options(
@@ -453,6 +521,167 @@ fn a_second_try_after_a_wrong_password_unlocks() {
             session.step(REFRESH).expect("a turn of the session");
         }
     }
+}
+
+/// A person who mistypes tries again at once, without waiting for the screen: what they type the
+/// moment the session refuses, before the refusal is drawn and while it still moves in, reaches
+/// the session as it was typed, and so does what they type while the first check runs. The
+/// password that unlocks is the word typed, never a word run together with what came before.
+#[test]
+fn a_quick_second_try_after_a_wrong_password_unlocks() {
+    const DISPLAY: &str = "HEADLESS-1";
+    for (width, height) in [(WIDTH, HEIGHT), (390, 844)] {
+        for during_the_check in [false, true] {
+            let home = private_home();
+            let heard = std::sync::Arc::new(Heard::default());
+            let mut session = lockable_session(
+                &home.path().join("collab.sock"),
+                &[OutputConfig::new(DISPLAY, width, height)],
+                std::sync::Arc::clone(&heard)
+                    as std::sync::Arc<dyn tilo_session::unlock::PasswordVerifier>,
+            );
+            let _client = mapped(&mut session, "org.example.Terminal");
+            let shots = pictures(&mut session, &[DISPLAY]);
+            invoke(&mut session, tilo_session::SESSION_RESOURCE, "lock");
+            pump(&mut session, &mut [], |session, _| {
+                session.compositor().locked()
+            });
+            until_drawn(&mut session, &[DISPLAY], &shots);
+
+            heard.hold();
+            type_and_enter(&mut session, "omega");
+            pump(&mut session, &mut [], |session, _| {
+                session.read(LOCK).expect("the session publishes the lock")["checking"] == true
+            });
+            if during_the_check {
+                type_and_enter(&mut session, "wagon");
+            }
+            heard.release();
+            // No frame is waited for: the next word goes in the turn the refusal is read.
+            pump(&mut session, &mut [], |session, _| {
+                session.read(LOCK).expect("the session publishes the lock")["error"].as_str()
+                    == Some(WRONG_PASSWORD)
+            });
+            type_and_enter(&mut session, "sesame");
+            let deadline = tilo_test_env::hang_deadline();
+            while session.compositor().locked() {
+                assert!(
+                    Instant::now() < deadline,
+                    "at {width}x{height}, typing during the check {during_the_check}, the quick \
+                     second try never unlocked: the session was given {:?}",
+                    heard.given()
+                );
+                session.step(REFRESH).expect("a turn of the session");
+            }
+            let given = heard.given();
+            assert_eq!(
+                given.first().map(String::as_str),
+                Some("omega"),
+                "at {width}x{height}, the first check was the first word: {given:?}"
+            );
+            assert_eq!(
+                given.last().map(String::as_str),
+                Some("sesame"),
+                "at {width}x{height}, the password that unlocked is the word typed: {given:?}"
+            );
+            assert!(
+                given
+                    .iter()
+                    .all(|word| ["omega", "wagon", "sesame"].contains(&word.as_str())),
+                "at {width}x{height}, every password the session was given is a word as it was \
+                 typed, never two run together: {given:?}"
+            );
+        }
+    }
+}
+
+/// A locked session over `heard` , its lock screen drawn on a monitor.
+fn locked_hearing(heard: &std::sync::Arc<Heard>) -> (tempfile::TempDir, Session) {
+    const DISPLAY: &str = "HEADLESS-1";
+    let home = private_home();
+    let mut session = lockable_session(
+        &home.path().join("collab.sock"),
+        &[OutputConfig::new(DISPLAY, WIDTH, HEIGHT)],
+        std::sync::Arc::clone(heard) as std::sync::Arc<dyn tilo_session::unlock::PasswordVerifier>,
+    );
+    let _client = mapped(&mut session, "org.example.Terminal");
+    let shots = pictures(&mut session, &[DISPLAY]);
+    invoke(&mut session, tilo_session::SESSION_RESOURCE, "lock");
+    pump(&mut session, &mut [], |session, _| {
+        session.compositor().locked()
+    });
+    until_drawn(&mut session, &[DISPLAY], &shots);
+    (home, session)
+}
+
+/// A password given while another is checked waits for that check, and each gets the verdict its
+/// own word earned: a right word after a wrong one unlocks, and a wrong word after a right one is
+/// never checked at all. No two checks run side by side.
+#[test]
+fn an_attempt_given_during_a_check_waits_for_it_and_gets_its_own_verdict() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    for (first, then) in [("omega", "sesame"), ("sesame", "omega")] {
+        let heard = std::sync::Arc::new(Heard::default());
+        let (_home, mut session) = locked_hearing(&heard);
+        heard.hold();
+        type_and_enter(&mut session, first);
+        pump(&mut session, &mut [], |session, _| {
+            session.read(LOCK).expect("the session publishes the lock")["checking"] == true
+        });
+        type_and_enter(&mut session, then);
+        left_alone(&mut session, Duration::from_millis(500));
+        assert_eq!(
+            heard.given(),
+            [first],
+            "{then} typed while {first} is checked waits for that check"
+        );
+        heard.release();
+        pump(&mut session, &mut [], |session, _| {
+            !session.compositor().locked()
+        });
+        let expected: &[&str] = if first == "sesame" {
+            &["sesame"]
+        } else {
+            &["omega", "sesame"]
+        };
+        assert_eq!(
+            heard.given(),
+            expected,
+            "after {first} then {then}, the session checked its own words in turn"
+        );
+        assert_eq!(heard.most_at_once(), 1, "no two checks ran side by side");
+    }
+}
+
+/// Wrong words typed one straight after another are checked one after another: however fast they
+/// come, each waits for the verifier's answer to the one before, and none is checked beside it.
+#[test]
+fn three_wrong_words_in_a_row_are_checked_one_after_another() {
+    const EACH: Duration = Duration::from_millis(400);
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let heard = std::sync::Arc::new(Heard::slow(EACH));
+    let (_home, mut session) = locked_hearing(&heard);
+    let started = Instant::now();
+    for word in ["omega", "wagon", "manor"] {
+        type_and_enter(&mut session, word);
+    }
+    pump(&mut session, &mut [], |session, _| {
+        heard.given().len() == 3
+            && session.read(LOCK).expect("the session publishes the lock")["checking"] == false
+    });
+    let took = started.elapsed();
+    assert_eq!(heard.given(), ["omega", "wagon", "manor"]);
+    assert_eq!(heard.most_at_once(), 1, "no two checks ran side by side");
+    assert!(
+        took >= EACH * 3,
+        "three checks of {EACH:?} each took {took:?}: they ran one after another"
+    );
+    assert_eq!(
+        session.read(LOCK).expect("the session publishes the lock")["error"].as_str(),
+        Some(WRONG_PASSWORD),
+        "the last word was refused"
+    );
+    assert!(session.compositor().locked(), "no wrong word unlocked it");
 }
 
 /// Every word the lock screen publishes to assistive technology, in every window the session

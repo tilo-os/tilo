@@ -254,7 +254,10 @@ tilo_test_env::scenario! {
         screen.poll_patches().unwrap();
         restage(&host, "checking");
         screen.poll_patches().unwrap();
-        assert!(on(&field(&screen), "read_only"), "the field waits while the check runs");
+        assert!(
+            !on(&field(&screen), "read_only"),
+            "the field takes the next try while the check runs: the session holds it until then"
+        );
         restage(&host, "refused");
         screen.poll_patches().unwrap();
         assert!(says(&screen, "Wrong password."));
@@ -292,10 +295,13 @@ tilo_test_env::scenario! {
         assert!(on(&field(&screen), "invalid"));
     }
 
-    phase the_field_waits_while_the_session_checks;
+    phase the_field_takes_typing_while_the_session_checks;
     {
         let (_host, _asked, screen) = screen("checking");
-        assert!(on(&field(&screen), "read_only"), "nothing is typed over a password being checked");
+        assert!(
+            !on(&field(&screen), "read_only"),
+            "a word typed during a check arrives whole: the session checks it after this one"
+        );
         assert!(says(&screen, "Checking…"), "the screen says it is checking");
     }
 

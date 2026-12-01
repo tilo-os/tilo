@@ -361,6 +361,7 @@ impl crate::Session {
                     // the chrome, which a locked session draws nothing of.
                     self.shared.surfaces.clear_panel();
                     self.shared.surfaces.clear_shell();
+                    self.forget_attempts();
                     lock.lifted();
                 }
                 SessionTransition::Unlocked => {
@@ -369,6 +370,7 @@ impl crate::Session {
                     self.shared
                         .owner_session
                         .changed_by_person(tilo_clock::unix_now_ms());
+                    self.forget_attempts();
                     lock.lifted();
                     self.lock_layer.borrow_mut().hide();
                 }
@@ -385,6 +387,13 @@ impl crate::Session {
                 _ => {}
             }
         }
+    }
+
+    /// Forget the passwords waiting to be checked and the check in flight: a new lock, or the end
+    /// of one, owes nothing to an attempt given to the one before.
+    fn forget_attempts(&mut self) {
+        self.unlocking.waiting.clear();
+        self.unlocking.checking = None;
     }
 
     /// Follow the session's lock: show the lock screen while the session is locked and take it
@@ -458,29 +467,24 @@ impl crate::Session {
         }
         // The machine may sleep once the lock screen's frame is in.
         self.admit_sleep_if_locked();
-        for password in lock.take_attempts() {
-            let verifier = std::sync::Arc::clone(&self.unlocking.verifier);
-            let user = self.unlocking.user.clone();
-            let verdicts = self.unlocking.verdicts.0.clone();
-            let wake = self.unlocking.wake.clone();
-            let checking = std::thread::Builder::new()
-                .name("tilo-unlock".into())
-                .spawn(move || {
-                    let _ = verdicts.send(verifier.verify(&user, &password));
-                    wake.wake();
-                });
-            if let Err(error) = checking {
-                tracing::warn!(%error, "the password could not be checked");
-                lock.refuse(lock_service::unavailable());
+        self.unlocking.waiting.extend(lock.take_attempts());
+        while let Ok((attempt, verdict)) = self.unlocking.verdicts.1.try_recv() {
+            // A verdict is the attempt's it judged: one for a check the lock no longer waits on,
+            // as the session locked or unlocked meanwhile, says nothing of what waits now.
+            if self.unlocking.checking != Some(attempt) {
+                continue;
             }
-        }
-        while let Ok(verdict) = self.unlocking.verdicts.1.try_recv() {
+            self.unlocking.checking = None;
             match verdict {
-                unlock::Verdict::Unlocks => lock.unlocked(),
+                unlock::Verdict::Unlocks => {
+                    self.unlocking.waiting.clear();
+                    lock.unlocked();
+                }
                 unlock::Verdict::Wrong => lock.refuse(lock_service::wrong_password()),
                 unlock::Verdict::Unavailable => lock.refuse(lock_service::unavailable()),
             }
         }
+        self.check_next_attempt(&lock);
         // The screen leaves before the shell comes back: the lock ends once it has had the time
         // its leaving takes. A screen that is not up has nothing to leave, and the lock lifts at
         // once rather than waiting on an animation nothing draws.
@@ -499,6 +503,37 @@ impl crate::Session {
             return self.follow_lock();
         }
         Ok(())
+    }
+
+    /// Check the oldest password waiting, off the loop, when no check runs: an attempt given while
+    /// another is checked waits for its verdict, so checks never run side by side.
+    fn check_next_attempt(&mut self, lock: &lock_service::Lock) {
+        if self.unlocking.checking.is_some() || lock.shown().unlocking {
+            return;
+        }
+        let Some(password) = self.unlocking.waiting.pop_front() else {
+            return;
+        };
+        self.unlocking.attempts = self.unlocking.attempts.wrapping_add(1);
+        let attempt = self.unlocking.attempts;
+        lock.checking();
+        let verifier = std::sync::Arc::clone(&self.unlocking.verifier);
+        let user = self.unlocking.user.clone();
+        let verdicts = self.unlocking.verdicts.0.clone();
+        let wake = self.unlocking.wake.clone();
+        let checking = std::thread::Builder::new()
+            .name("tilo-unlock".into())
+            .spawn(move || {
+                let _ = verdicts.send((attempt, verifier.verify(&user, &password)));
+                wake.wake();
+            });
+        match checking {
+            Ok(_) => self.unlocking.checking = Some(attempt),
+            Err(error) => {
+                tracing::warn!(%error, "the password could not be checked");
+                lock.refuse(lock_service::unavailable());
+            }
+        }
     }
 
     /// The person's session was unlocked — here with their password, or on another of their

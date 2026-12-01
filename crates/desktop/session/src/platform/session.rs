@@ -65,14 +65,26 @@ pub use os_actions::SessionAction;
 
 pub use tilo_onboarding_session::ceremony::Ceremony;
 
+/// A verdict on a password, with the number of the attempt it judged.
+pub(crate) type Judged = (u64, crate::unlock::Verdict);
+
 /// The lock screen's passwords being checked, off the loop.
 pub(crate) struct Unlocking {
     pub(crate) user: String,
     pub(crate) verifier: std::sync::Arc<dyn crate::unlock::PasswordVerifier>,
+    /// Each verdict with the number of the attempt it judged.
     pub(crate) verdicts: (
-        std::sync::mpsc::Sender<crate::unlock::Verdict>,
-        std::sync::mpsc::Receiver<crate::unlock::Verdict>,
+        std::sync::mpsc::Sender<Judged>,
+        std::sync::mpsc::Receiver<Judged>,
     ),
+    /// The passwords given to unlock that wait for the check before them, oldest first. One check
+    /// runs at a time: each verdict is the one its attempt earned, and no order of attempts is
+    /// checked faster than the verifier answers them one after another.
+    pub(crate) waiting: std::collections::VecDeque<zeroize::Zeroizing<String>>,
+    /// The number of the attempt being checked, while one is.
+    pub(crate) checking: Option<u64>,
+    /// The number the last attempt checked was given.
+    pub(crate) attempts: u64,
     /// Wakes the loop when a verdict lands.
     pub(crate) wake: std::task::Waker,
 }
@@ -2463,6 +2475,9 @@ impl Session {
                 user: options.user,
                 verifier: options.verifier,
                 verdicts: std::sync::mpsc::channel(),
+                waiting: std::collections::VecDeque::new(),
+                checking: None,
+                attempts: 0,
                 wake: loop_wake,
             },
             lock_layer,

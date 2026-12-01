@@ -64,6 +64,15 @@ impl Lock {
         self.shown.borrow().clone()
     }
 
+    /// A password is being checked.
+    pub(crate) fn checking(&self) {
+        self.show(Shown {
+            error: None,
+            checking: true,
+            ..self.shown()
+        });
+    }
+
     /// The password did not unlock: say `why` and let the person try again.
     pub fn refuse(&self, why: UnlockRefusal) {
         self.show(Shown {

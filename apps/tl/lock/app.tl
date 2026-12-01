@@ -302,7 +302,6 @@ template view password(
         placeholder: "Password",
         secret: true,
         autofocus: true,
-        read_only: l.checking,
         invalid: l.error != .none,
         fill,
     ) {
