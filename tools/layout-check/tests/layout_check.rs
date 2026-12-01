@@ -1100,7 +1100,14 @@ fn a_capture_restages_and_moves_through_the_real_command() {
         .args(["--dump-findings", "320x568"])
         .arg("--shots")
         .arg(&shots)
-        .args(["--restage", "plain", "--motion", "0.5", "--expect", "text:10:42"])
+        .args([
+            "--restage",
+            "plain",
+            "--motion",
+            "0.5",
+            "--expect",
+            "text:10:42",
+        ])
         .output_locked()
         .expect("the check runs");
     let said = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -1113,5 +1120,8 @@ fn a_capture_restages_and_moves_through_the_real_command() {
         dir.filter_map(Result::ok)
             .any(|entry| entry.path().extension().is_some_and(|kind| kind == "png"))
     });
-    assert!(shot, "the run writes the frame it shot at {shots:?}: {said}");
+    assert!(
+        shot,
+        "the run writes the frame it shot at {shots:?}: {said}"
+    );
 }
