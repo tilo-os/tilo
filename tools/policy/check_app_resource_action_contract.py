@@ -127,6 +127,10 @@ CONTROL_CALLBACKS = frozenset(
 # widgets and the framework view is in one of the two sets, so a new one is
 # classified when it is added.
 NOT_CONTROL_CALLBACKS = {
+    "on_push": "hears an intent the adapter queued, so the window takes it in while the "
+    "press that caused it is still current; it queues nothing and activates no control",
+    "reading_actions": "reads a component's source and notes which actions its events run, so "
+    "the host can reach them; the closure only reads the source and activates nothing",
     "on_asked": "wakes the host's loop when an invocation arrives: it runs the app's own "
     "frame, and activates no control",
     "on_cancel": "drops an edit in progress and puts back what the label showed: what this "
