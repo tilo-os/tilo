@@ -446,6 +446,76 @@ pub fn shows_nothing(shell: &UiNode) -> bool {
     !content.is_empty() && placeholder(content)
 }
 
+/// Whether the list the window offers in `part` (its overview, or a sidebar of places or a tree)
+/// has nothing to choose: no rows to pick and no empty state of its own. A one-column window
+/// whose list is empty opens on the body's state instead, the only thing there is to show.
+#[must_use]
+pub fn lists_nothing(shell: &UiNode, part: &str) -> bool {
+    let children = part_children(shell, part);
+    children.is_empty() || (!children.iter().any(draws_rows) && first_state(children).is_none())
+}
+
+/// Whether `node` draws rows a person chooses from: a list, a tree, a grid, a table or the
+/// sidebar's places.
+fn draws_rows(node: &UiNode) -> bool {
+    matches!(
+        node.kind.as_str(),
+        "ui.VirtualList"
+            | "ui.TreeView"
+            | "ui.MediaGrid"
+            | "ui.DataTable"
+            | "ui.ListItem"
+            | "ui.NavList"
+            | "ui.NavItem"
+    ) || node.children.iter().any(draws_rows)
+}
+
+/// Present a one-column window's whole-empty body in its list: the body holds only the start
+/// state and the list has nothing to choose, so a copy of that state is drawn in the list's body,
+/// under the list's own header, while the body's own stands beside it (a one-column window shows
+/// only the list, and an emptied body column leaves the reading layout nothing to settle on). A
+/// detail column's "‹" would say the person came from somewhere.
+#[must_use]
+pub fn mirror_in_list(mut shell: UiNode) -> UiNode {
+    let name = if has_overview(&shell) { "overview" } else { "sidebar" };
+    let Some(state) = first_state(part_children(&shell, "content")).cloned() else {
+        return shell;
+    };
+    let copy = prefixed(&state, "list#");
+    if let Some(part) = part_mut(&mut shell, name) {
+        if let Some(docked) = first_mut(part, &|node| node.kind == kind("Docked")) {
+            docked.children.insert(0, copy);
+        } else {
+            part.children.insert(0, copy);
+        }
+    }
+    shell
+}
+
+fn part_mut<'a>(shell: &'a mut UiNode, name: &str) -> Option<&'a mut UiNode> {
+    shell.children.iter_mut().find(|child| {
+        child.kind == PART
+            && matches!(
+                child.props.get("name"),
+                Some(Value::Text(part)) if part == name
+            )
+    })
+}
+
+/// The first node of `node`'s subtree, itself included, that `want` holds.
+fn first_mut<'a>(node: &'a mut UiNode, want: &dyn Fn(&UiNode) -> bool) -> Option<&'a mut UiNode> {
+    if want(node) {
+        return Some(node);
+    }
+    node.children.iter_mut().find_map(|child| first_mut(child, want))
+}
+
+/// Whether `key` names a node in `tree`.
+#[must_use]
+pub fn holds_key(tree: &UiNode, key: &str) -> bool {
+    tree.key == key || tree.children.iter().any(|child| holds_key(child, key))
+}
+
 /// The event an empty state offering the window's primary action runs it by.
 pub const OFFERED: &str = "act";
 

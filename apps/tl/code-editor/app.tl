@@ -2202,7 +2202,6 @@ view project(p: Project) {
         head: project_head,
         finds: words -> find_in_window(p, opened, words),
         drop_files: files -> import_dropped(p, files),
-        empty: "No files yet: a project starts with its first file",
     ) {
         below: {
             explorer_footer(p)

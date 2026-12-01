@@ -32,7 +32,7 @@ fn an_unsynced_workspace_says_it_is_connecting_and_a_synced_empty_workspace_says
     ui::workspace_sync::set(Some(told(WorkspaceSyncState::Connecting)));
     let connecting = said(&mut app);
     assert!(
-        !connecting.iter().any(|said| said == "No notes yet"),
+        !connecting.iter().any(|said| said == "Start your first note"),
         "before the first sync nothing claims the notebook is empty: {connecting:?}"
     );
     assert!(
@@ -45,20 +45,20 @@ fn an_unsynced_workspace_says_it_is_connecting_and_a_synced_empty_workspace_says
     assert!(
         !behind
             .iter()
-            .any(|said| said == "No notes yet" || said.contains("Lounge")),
+            .any(|said| said == "Start your first note" || said.contains("Lounge")),
         "nor while the host has to update first, which says so instead: {behind:?}"
     );
 
     ui::workspace_sync::set(Some(told(WorkspaceSyncState::Synced)));
     let synced = said(&mut app);
     assert!(
-        synced.iter().any(|said| said == "No notes yet") && connecting_to_lounge(&synced) == 0,
+        synced.iter().any(|said| said == "Start your first note") && connecting_to_lounge(&synced) == 0,
         "once the workspace synced, its emptiness is the app's to say: {synced:?}"
     );
 
     ui::workspace_sync::set(None);
     assert!(
-        said(&mut app).iter().any(|said| said == "No notes yet"),
+        said(&mut app).iter().any(|said| said == "Start your first note"),
         "and in a workspace that syncs with no host"
     );
 }

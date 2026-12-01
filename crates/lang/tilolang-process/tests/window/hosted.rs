@@ -94,6 +94,9 @@ mod controls;
 #[path = "hosted/refusal_shots.rs"]
 mod refusal_shots;
 
+#[path = "hosted/passwords.rs"]
+mod passwords;
+
 #[path = "hosted/chat.rs"]
 mod chat;
 #[path = "hosted/emoji.rs"]

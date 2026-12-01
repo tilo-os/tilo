@@ -2135,22 +2135,11 @@ impl AppWindow {
                 Some(message.as_str()),
             ));
         }
-        // Whether the body has anything in it: a body that holds only an empty state says nothing
-        // is chosen or open, and a one-column window has nothing to show there. The column that
-        // chooses owes the front when the body turned empty this way; a layout decides it once it
-        // knows the window shows one column (`Self::front_the_chooser`).
-        let nothing = crate::shell::shows_nothing(&composed);
-        let was_nothing = self.built.as_ref().is_some_and(crate::shell::shows_nothing);
-        if nothing && !was_nothing {
-            // What chooses stands nearest the body: the overview list beside it, else the sidebar.
-            self.front_chooser = Some(if crate::shell::has_overview(&composed) {
-                NavPane::Overview
-            } else {
-                NavPane::Sidebar
-            });
-        } else if !nothing {
-            self.front_chooser = None;
-        }
+        // A body that holds only an empty state says nothing is chosen or open: a one-column
+        // window fronts the list that chooses. When the whole collection is empty the body's
+        // start state is the one screen, so it is drawn in the list's body
+        // ([`Self::present_empty`]).
+        let composed = self.present_empty(composed);
         // Where the person is now, not where the last frame laid them out: a place chosen in this
         // very input put its page in front, and the shell its choice builds anew keeps it there.
         // A shell never laid out has no screen in front yet.
@@ -2181,6 +2170,47 @@ impl AppWindow {
         self.built = Some(composed);
         self.select_shown();
         self.refresh_bound();
+    }
+
+    /// What a one-column window fronts, and where an empty body's state is drawn. The list a
+    /// window chooses from fronts when the body holds nothing. When the whole collection is empty
+    /// — the list has no rows and no state of its own — the body's start state is the one screen,
+    /// so it is drawn in the list's body at a phone's width ([`crate::shell::mirror_in_list`]), and
+    /// the bar does not repeat the primary action the start state offers it ([`crate::shell::header_rules`]).
+    fn present_empty(&mut self, composed: UiNode) -> UiNode {
+        let nothing = crate::shell::shows_nothing(&composed);
+        let list = if crate::shell::has_overview(&composed) {
+            NavPane::Overview
+        } else {
+            NavPane::Sidebar
+        };
+        let part = if list == NavPane::Overview {
+            "overview"
+        } else {
+            "sidebar"
+        };
+        let start = nothing && crate::shell::lists_nothing(&composed, part);
+        let mut composed = if start && self.standing == SidebarPlacement::Screen {
+            crate::shell::mirror_in_list(composed)
+        } else {
+            composed
+        };
+        // A start state that offers the window's primary action is where that action stands while
+        // it shows; the bar comes back with the first item.
+        if start {
+            composed = crate::shell::header_rules(composed);
+            self.offered_presses.retain(|state, control| {
+                crate::shell::holds_key(&composed, state.as_str())
+                    && crate::shell::holds_key(&composed, control.as_str())
+            });
+        }
+        let was_nothing = self.built.as_ref().is_some_and(crate::shell::shows_nothing);
+        if nothing && !was_nothing {
+            self.front_chooser = Some(list);
+        } else if !nothing {
+            self.front_chooser = None;
+        }
+        composed
     }
 
     /// What the app drew beside its shells: the window's top layer, the root's surfaces and the

@@ -622,7 +622,6 @@ template view tree<R, T>(
     path: (T) -> Text,
     below: View,
     above: List<Filter<T>> = [],
-    empty: Text = phrase("tilolang-empty-kind", kind: meta(T).plural),
     head: (Option<T>) -> View,
     row: (T) -> View,
     doc: View,
@@ -680,14 +679,16 @@ template view tree<R, T>(
                 // The tree takes the room a map of the open item leaves under it, so a few
                 // headings never push the tree past the foot of the sidebar.
                 ui.Docked(fill: 1.0) {
+                    // What a tree adds beside it (its tags, its footer) comes back with the first
+                    // item: an empty collection shows only the body's start state.
                     foot: {
-                        if found.is_empty() {
+                        if found.is_empty() and not items.is_empty() {
                             below
                         }
                     }
-                    if items.is_empty() {
-                        ui.EmptyState(empty, icon: meta(of).icon)
-                    } else {
+                    // The tree lists nothing when the whole collection is empty: the body's start
+                    // state says so and makes the first one, and a one-column window draws it here.
+                    if not items.is_empty() {
                         std.tree_rows(
                             meta(of).title,
                             items,

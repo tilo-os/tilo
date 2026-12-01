@@ -1217,8 +1217,12 @@ view vault_window(v: Vault) {
                 }
                 ui.Docked(fill: 1.0) {
                     foot: {
-                        stack {
-                            std.add_entry("Add an item…", new_item(v))
+                        // With nothing in the vault the body's state is the one way in; the
+                        // entry that adds to a list comes back once there is a list.
+                        if not all.is_empty() {
+                            stack {
+                                std.add_entry("Add an item…", new_item(v))
+                            }
                         }
                     }
                     if place == "review" or place == "transfer" {
@@ -1227,17 +1231,14 @@ view vault_window(v: Vault) {
                             role: .caption,
                             secondary: true,
                         )
-                    } else if found.is_empty() {
+                    } else if not all.is_empty() and found.is_empty() {
+                        // The vault holds items, just none here: the list says which.
                         ui.EmptyState(
-                            if all.is_empty() {
-                                "Your vault is empty"
-                            } else if place == "favorites" {
-                                "No favorites yet"
-                            } else { "Nothing of this kind yet" },
+                            if place == "favorites" { "No favorites yet" } else { "Nothing of this kind yet" },
                             icon: if place == "favorites" { .star } else { .shield },
                             inline: true,
                         )
-                    } else {
+                    } else if not found.is_empty() {
                         ui.VirtualList(
                             selection_follows_focus: true,
                             in_column: true,
@@ -1276,16 +1277,22 @@ view vault_window(v: Vault) {
                 } else {
                     ui.EmptyState("This item is no longer in the vault", icon: .shield)
                 }
-            } else {
+            } else if all.is_empty() {
+                // The vault holds nothing yet: this is the window's one empty state. It offers
+                // the window's primary action (the shell keeps the bar from repeating it) and,
+                // under it, the way to import from a browser's CSV.
                 ui.EmptyState(
-                    if all.is_empty() { "Nothing saved yet" } else { "No item selected" },
+                    "Nothing saved yet",
                     message: .some(
-                        if all.is_empty() {
-                            "Logins, secure notes, Wi-Fi passwords and API keys you save are kept here."
-                        } else { "" },
+                        "Logins, secure notes, Wi-Fi passwords and API keys you save are kept here.",
                     ),
                     icon: .shield,
-                )
+                    hint: "Import passwords",
+                ) {
+                    on hint_act: file.choose(preview_csv(v), accept: ["text/csv", ".csv"])
+                }
+            } else {
+                ui.EmptyState("No item selected", icon: .shield)
             }
         }
     }

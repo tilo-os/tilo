@@ -436,24 +436,18 @@ fn a_notebook_is_its_tree_with_the_chosen_note_beside_it_naming_the_window() {
     );
 }
 
-/// An empty notebook says so in each column — the tree holds none yet, the body says what starts
-/// the first — and the body's state offers the window's primary action where the bar also keeps
-/// it: the one operation, offered where a person looks. What it makes opens beside the tree.
+/// An empty notebook says so once: the tree lists nothing and the body says what starts the
+/// first. The state offers the window's primary action where the bar also keeps it: the one
+/// operation, offered where a person looks. What it makes opens beside the tree.
 #[test]
-fn an_empty_notebook_says_so_in_both_columns_and_its_states_action_makes_the_first_note() {
+fn an_empty_notebook_says_so_in_its_body_and_its_states_action_makes_the_first_note() {
     let mut session = Session::notes();
     let shell_tree = composed(&mut session);
     let empty = shell_tree.of_kind("ui.EmptyState");
     assert_eq!(
         empty.len(),
-        2,
-        "a state where each column stands: {empty:?}"
-    );
-    assert!(
-        empty
-            .iter()
-            .any(|state| prop(state, "title").as_deref() == Some("No notes yet")),
-        "the tree's column says it holds none yet: {empty:?}"
+        1,
+        "one state, in the body: the tree lists nothing of its own: {empty:?}"
     );
     assert!(
         empty
@@ -473,8 +467,8 @@ fn an_empty_notebook_says_so_in_both_columns_and_its_states_action_makes_the_fir
             .iter()
             .filter(|label| *label == "New note")
             .count(),
-        1,
-        "the bar offers New note once"
+        0,
+        "the bar does not repeat the primary the start state offers: {empty:?}"
     );
     press_new_note(&mut session);
     session.settle();
@@ -483,6 +477,15 @@ fn an_empty_notebook_says_so_in_both_columns_and_its_states_action_makes_the_fir
     assert!(
         opened(&mut session).is_some(),
         "the note it made stands beside the tree"
+    );
+    // The first note brings the bar's own New note back: the start state is gone.
+    assert_eq!(
+        buttons_in(&composed(&mut session), "actions")
+            .iter()
+            .filter(|label| *label == "New note")
+            .count(),
+        1,
+        "the bar's New note comes back with the first item"
     );
 }
 
