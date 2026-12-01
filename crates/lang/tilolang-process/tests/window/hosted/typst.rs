@@ -140,45 +140,16 @@ fn a_heading_typed_into_a_document_is_listed_in_its_outline() {
         .press_key(ui::winit::keyboard::NamedKey::Enter);
     session.window.type_text("Hello from Typst.");
     session.settle();
-    // The document typesets as its source moves, as the app's own trigger does: asked here so
-    // the test reads the answer rather than waiting a second for it.
+    // The app's own trigger fires: the next second its `typeset_on_change` covers comes, and the
+    // app typesets as it does in a window, rather than the test asking for the action. The
+    // engine calls it makes reach the host the session handed this window.
     let host = session.instance_host();
-    let library = host.root_of(TYPST).expect("the library");
-    let documents = host
-        .runtime()
-        .read(&library, "documents")
-        .expect("the documents");
-    let tilolang_tilo::runtime::Value::List(documents) = documents else {
-        panic!("the library lists its documents: {documents:?}");
-    };
-    let document = documents
-        .into_iter()
-        .find_map(|document| match document {
-            tilolang_tilo::runtime::Value::Ref(document) => {
-                Some(std::rc::Rc::unwrap_or_clone(document.target))
-            }
-            _ => None,
-        })
-        .expect("the document the person started");
-    let action = super::package(super::package_of(TYPST))
-        .meta
-        .actions
-        .iter()
-        .find(|action| action.name == "typeset_if_stale")
-        .map(|action| action.id.clone())
-        .expect("the app declares the typeset");
-    // The document typesets as its source moves, as the app's own trigger does: the action runs
-    // on the instance's runtime so the test reads its answer rather than waiting a second for the
-    // trigger, and its engine calls reach the host the session handed this window.
-    host.runtime()
-        .invoke_action(
-            &tilolang_runtime::Actor::from(tilolang_runtime::ids::MemberId::person("ada")),
-            (
-                action.as_str(),
-                vec![tilolang_runtime::Value::resource(&document)],
-            ),
-        )
-        .unwrap_or_else(|why| panic!("the document typeset: {why}"));
+    let at =
+        i64::try_from(tilo_clock::unix_now().saturating_add(2)).expect("a time this test reads");
+    assert!(
+        host.run_triggers(at) > 0,
+        "the app's typeset_on_change trigger ran for its document"
+    );
     session.settle();
     press_anywhere(&mut session, "Outline");
     session.settle();

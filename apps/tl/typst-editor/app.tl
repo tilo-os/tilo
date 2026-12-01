@@ -854,9 +854,13 @@ action read_outline(d: Document) {
                     d.headings.insert(Heading(line: row.line, level: row.level, title: row.title))
                 }
             }
-            .err(_) => {}
+            .err(why) => {
+                d.trouble = "The outline could not be read: {why}"
+            }
         },
-        .err(_) => {}
+        .err(why) => {
+            d.trouble = "The outline could not be read: {why}"
+        }
     }
 }
 
