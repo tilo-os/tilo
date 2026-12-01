@@ -246,6 +246,14 @@ def row_operations(code: str) -> int:
 
 
 def count_file(text: str) -> dict[str, int]:
+    if (
+        "LiveRow" not in text
+        and "ResourceSpec" not in text
+        and "ActionSpec" not in text
+        and "operation" not in text
+        and "effect" not in text
+    ):
+        return {}
     lexed, _ = rust_source.lex(text)
     code = rust_source.blank_test_items(lexed)
     found = {rule: len(pattern.findall(code)) for rule, pattern in RULES.items()}

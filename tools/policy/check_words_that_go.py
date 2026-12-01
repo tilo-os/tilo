@@ -119,25 +119,49 @@ def code(text: str, language: str) -> tuple[str, list[str]]:
     a plain word in a string is prose, a message or a test's title.
     """
     named: list[str] = []
-
-    def keep(match: re.Match[str]) -> str:
+    body_parts: list[str] = []
+    outside_parts: list[str] = []
+    last = 0
+    for match in LEXERS[language].finditer(text):
+        start, end = match.span()
+        if start > last:
+            chunk = text[last:start]
+            body_parts.append(chunk)
+            outside_parts.append(chunk)
         found = match.group(0)
+        outside_parts.append(" ")
         if found.startswith(COMMENT_STARTS):
-            return " "
-        named.extend(
-            identifier
-            for identifier in IDENT.findall(found)
-            if len(WORD.findall(identifier)) > 1
-        )
-        return found
-
-    body = LEXERS[language].sub(keep, text)
-    outside = LEXERS[language].sub(" ", text)
+            body_parts.append(" ")
+        else:
+            body_parts.append(found)
+            for identifier in IDENT.findall(found):
+                if len(WORD.findall(identifier)) > 1:
+                    named.append(identifier)
+        last = end
+    if last < len(text):
+        tail = text[last:]
+        body_parts.append(tail)
+        outside_parts.append(tail)
+    body = "".join(body_parts)
+    outside = "".join(outside_parts)
     return body, IDENT.findall(outside) + named
 
 
 def words(identifier: str) -> tuple[str, ...]:
     return tuple(word.lower() for word in WORD.findall(identifier))
+
+
+_LITERAL_PATTERNS: dict[str, re.Pattern[str]] = {}
+
+
+def _literal_pattern(literal: str) -> re.Pattern[str]:
+    pattern = _LITERAL_PATTERNS.get(literal)
+    if pattern is None:
+        left = rf"(?<!{NAME_CHAR})" if re.match(NAME_CHAR, literal) else ""
+        right = rf"(?!{NAME_CHAR})" if re.search(rf"{NAME_CHAR}$", literal) else ""
+        pattern = re.compile(left + re.escape(literal) + right)
+        _LITERAL_PATTERNS[literal] = pattern
+    return pattern
 
 
 def name_uses(text: str, literal: str) -> int:
@@ -150,9 +174,9 @@ def name_uses(text: str, literal: str) -> int:
     ends in an identifier character, so a literal ending in a separator
     (`tilo-personal-store/`) still finds the path it begins.
     """
-    left = rf"(?<!{NAME_CHAR})" if re.match(NAME_CHAR, literal) else ""
-    right = rf"(?!{NAME_CHAR})" if re.search(rf"{NAME_CHAR}$", literal) else ""
-    return len(re.findall(left + re.escape(literal) + right, text))
+    if literal not in text:
+        return 0
+    return len(_literal_pattern(literal).findall(text))
 
 
 def holds(identifier: tuple[str, ...], term: tuple[str, ...]) -> bool:
