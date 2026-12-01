@@ -3,7 +3,7 @@
 use super::super::ActionDirectoryRoot;
 use super::*;
 use crate::services::{ProcessServices, WorkspaceGovernanceRequest, WorkspaceGovernanceServices};
-use crate::test_support::{Grants as _, KindSet, Workspace, WorkspaceId, WorkspaceTree};
+use crate::test_support::{Grants as _, KindSet, Role, Workspace, WorkspaceId, WorkspaceTree};
 use std::sync::Mutex;
 use tilo_actions::remote::asked::AskedFacts;
 use tilo_actions::remote::{InvokeArgument, RemoteActionTarget};
@@ -75,6 +75,9 @@ fn broker_with_tree(
 ) {
     let mut workspace = Workspace::new(WorkspaceId::from_u128(95), "Owner import");
     workspace.policy.set_owner("owner");
+    // Her own agent's grant stands only for a person who takes part in the workspace, and she
+    // reads it: what an agent does is bounded by its own person's reach here.
+    workspace.policy.add_member("ada", Role::Viewer);
     workspace.allow_agent("limited", KindSet::ALL);
     let workspace_id = workspace.id().to_string();
     let mut tree = WorkspaceTree::default();
