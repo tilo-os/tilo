@@ -1071,6 +1071,79 @@ async fn a_yes_signs_no_deletion_of_a_workspace_its_card_did_not_show() {
     serving.shutdown().await;
 }
 
+/// An approved delete carries a deletion only as its own signature verifies: one an agent's
+/// grant signed, one the owner's laptop is said to have signed with another key, and one of
+/// another workspace, each slipped into the approve's arguments, are refused. Nothing is deleted,
+/// nothing ends, and the member keeps its copy.
+#[tokio::test]
+async fn an_approve_carries_no_deletion_its_signature_does_not_make() {
+    use crate::workspaces::fixtures::{approved, device_cert, member_service, shared};
+    use tilo_server_protocol::ended::WorkspaceDeletion;
+    let (serving_state, member_state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Plans", 53).await;
+    let workspaces = serving.workspaces();
+    let member = member_service(member_state.path(), device.clone()).await;
+    member
+        .workspaces()
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    let id = WorkspaceId::parse(&created.workspace).expect("a workspace id");
+    member
+        .workspaces()
+        .wait_member_link(id)
+        .await
+        .expect("the member copy's link is up");
+    let other = workspaces.create("Archive").await.expect("another workspace");
+    let elsewhere = WorkspaceId::parse(&other.workspace).expect("a workspace id");
+    let (agent_key, agent) = device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "agent",
+        tilo_user_identity::DeviceCapabilities::agent_grant(
+            tilo_user_identity::AgentScope::AllWorkspaces,
+        ),
+    );
+    let agents_caller = tilo_workspace_join::key_caller::caller_of_key_here(&agent);
+    let (laptop, now) = (owners_laptop(), tilo_clock::unix_now_ns());
+    let forged = [
+        ("an agent's grant", WorkspaceDeletion::signed(id, now, agent.clone(), &agent_key)),
+        (
+            "another key than the laptop's",
+            WorkspaceDeletion::signed(id, now, laptop.clone(), &SigningKey::from_bytes(&[6; 32])),
+        ),
+        (
+            "another workspace",
+            WorkspaceDeletion::signed(elsewhere, now, laptop, &SigningKey::from_bytes(&[5; 32])),
+        ),
+    ];
+    for (what, deletion) in forged {
+        let deletion = deletion.unwrap().to_hex().unwrap();
+        let arguments = json!({ "workspace": created.workspace, "deletion": deletion });
+        let mut call = approved(&host_request(DELETE_WORKSPACE, arguments.clone()), "");
+        if let Some(tilo_actions::remote::Confirmation::Asked(approval)) = &mut call.confirmation {
+            approval.arguments = arguments.as_object().cloned().map(Box::new);
+        }
+        let answered = Box::pin(workspaces.invoke(None, &agents_caller, Some(&agent), &call)).await;
+        assert!(
+            matches!(answered, Err(ActionCallError::Refused { .. })),
+            "a deletion signed by {what} is refused: {answered:?}"
+        );
+    }
+    assert_eq!(
+        workspaces.workspace_name(id).await.as_deref(),
+        Some("Plans"),
+        "nothing is deleted"
+    );
+    let owner = SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes();
+    assert!(workspaces.endings_for(owner).await.is_none(), "nothing ended it");
+    assert!(
+        member.workspaces().state(&created.workspace).await.is_some(),
+        "the member keeps its copy"
+    );
+    member.shutdown().await;
+    serving.shutdown().await;
+}
+
 /// `delete`, an agent's delete asked of `host` as `agent` on `caller`'s connection, waiting in
 /// its asked record for its person: their approve of it, as `<record>#resolve` asks it.
 async fn agents_delete_approve(

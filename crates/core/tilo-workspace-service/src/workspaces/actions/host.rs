@@ -488,12 +488,12 @@ impl Workspaces {
     ) -> Result<Value, ActionCallError> {
         let workspace = args.required_text("workspace")?;
         let deletion = match deletion_of(args)? {
-            Some(deletion) if !deletion.signer.signs_endings() => {
-                return Err(ActionCallError::refused(
-                    tilo_server_protocol::ended::DeletionError::NotADevice.to_string(),
-                ));
+            // Carried only as it verifies: whoever put it in the call, an agent's own arguments or
+            // a yes another device answered, the members' devices act on its signature alone.
+            Some(deletion) => {
+                self.deletion_verifies_here(workspace, &deletion).await?;
+                Some(deletion)
             }
-            Some(deletion) => Some(deletion),
             // This device deletes it itself, or its person said yes on it to a delete asked for
             // them ([`Self::deletion_asked_with_yes`]): it signs the deletion when it is a device
             // of theirs.
@@ -508,6 +508,39 @@ impl Workspaces {
             .await
             .map_err(ActionCallError::refused)?;
         Ok(serde_json::json!({ "deleted": workspace }))
+    }
+
+    /// Refused unless `deletion` ends `workspace` as its members' devices judge it: it names the
+    /// workspace, a device of the owner's own that was never revoked or taken back signed it,
+    /// and the signature is that device's.
+    async fn deletion_verifies_here(
+        &self,
+        workspace: &str,
+        deletion: &tilo_server_protocol::ended::WorkspaceDeletion,
+    ) -> Result<(), ActionCallError> {
+        let id = WorkspaceId::parse(workspace).ok_or_else(|| {
+            ActionCallError::refused("this device does not have that workspace")
+        })?;
+        let held = self.held(id).await.ok_or_else(|| {
+            ActionCallError::refused("this device does not have that workspace")
+        })?;
+        let (owner, revocations, taken_back) = {
+            let peer = held.lock().await.peer().clone();
+            let governance = peer.governance();
+            (
+                governance.owner_user_public_key(),
+                governance.revocations(),
+                governance.revoked_key(&deletion.signer.device_public_key),
+            )
+        };
+        if taken_back {
+            return Err(ActionCallError::refused(
+                tilo_server_protocol::ended::DeletionError::Revoked.to_string(),
+            ));
+        }
+        deletion
+            .verify(id, &owner, &revocations, tilo_clock::unix_now_ns())
+            .map_err(|error| ActionCallError::refused(error.to_string()))
     }
 
     /// The deletion of `workspace` this device signs, as its person deletes it here or says yes
