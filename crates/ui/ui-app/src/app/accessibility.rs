@@ -485,6 +485,9 @@ impl App {
             self.hand_focus_to(node);
             return;
         }
+        let held_a_stop = self
+            .focused_node
+            .is_some_and(|node| self.focusable_order.contains(&node));
         self.focusable_order.clear();
         let Some(root) = self.layout.root_node else {
             return;
@@ -519,6 +522,8 @@ impl App {
         );
         if let Some(next) = change {
             self.set_focused_node(next);
+        } else if let Some(next) = held_a_stop.then(|| self.stop_after_leaving()).flatten() {
+            self.set_focused_node(Some(next));
         }
         // Where the trap itself put the keyboard, and not the person: a rebuild seats it
         // there again from what the modal shows now rather than back onto this answer.
@@ -1100,6 +1105,41 @@ impl App {
         let mut actions = Vec::new();
         declared(&self.collect_declared_resources(), &pressed, &mut actions);
         actions
+    }
+
+    /// Where the keyboard goes when the control holding it, a Tab stop, stays on screen and
+    /// leaves the Tab order (a scroll with nothing left to scroll): to the stop after it in the
+    /// order the tree holds them, which is the first stop it holds where it holds one, else the
+    /// first. None while the keyboard's control is still a stop, or is gone. A control that takes
+    /// the keyboard only when asked (a sidebar's edge, a sheet's grabber) was never a stop, and
+    /// keeps it.
+    fn stop_after_leaving(&self) -> Option<NodeId> {
+        let owner = self.focused_node?;
+        if self.focusable_order.contains(&owner)
+            || !self.layout.node_map.contains_key(&owner)
+            || self
+                .inspect_node(owner, |widget| widget.is_focusable())
+                .unwrap_or(true)
+        {
+            return None;
+        }
+        // The stops in the order the tree holds them: the first that stands after the control,
+        // its own before the ones beside it.
+        let root = self.layout.root_node?;
+        let mut walk = vec![root];
+        let mut passed = false;
+        let mut after = None;
+        while let Some(node) = walk.pop() {
+            if node == owner {
+                passed = true;
+            } else if passed && self.focusable_order.contains(&node) {
+                after = Some(node);
+                break;
+            }
+            let children = self.layout.taffy.children(node).unwrap_or_default();
+            walk.extend(children.into_iter().rev());
+        }
+        after.or_else(|| self.focusable_order.first().copied())
     }
 
     /// `id` when its widget takes the keyboard, else the first control in the focus order laid

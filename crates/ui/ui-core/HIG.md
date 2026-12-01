@@ -523,6 +523,12 @@ completeness does not exempt a screen from these requirements.
 - **Interactive things look interactive** and give feedback: hover, press, focus,
   and disabled are all distinct; a control that does nothing yet is a defect
   (§ functionality), and a control that *looks* dead is a craft defect.
+- **The keyboard is never left where Tab cannot reach.** When a control that is
+  a Tab stop leaves the order and stays on screen (a scroll with nothing left
+  to scroll), the keyboard goes to the first stop the control holds, else to
+  the stop after it, else to the first. The person keeps their place in the
+  order. A control that takes the keyboard only when asked (a sidebar's edge,
+  a sheet's grabber) was never a stop, and keeps it.
 - **An aimed-at control never moves; passing over one is not hovering it.**
   A pointer that settles on a control (its speed falling toward zero with
   the path ending inside it) is aiming at it: nothing reveals, expands or

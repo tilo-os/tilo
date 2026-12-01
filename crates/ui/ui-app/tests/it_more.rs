@@ -156,6 +156,8 @@ mod dropdown_tests;
 mod empty_state_action_tests;
 #[path = "file_picker_render_test.rs"]
 mod file_picker_render_test;
+#[path = "focus_leaves_the_tab_order.rs"]
+mod focus_leaves_the_tab_order;
 #[path = "focus_navigation.rs"]
 mod focus_navigation;
 #[path = "widgets/form_composition_tests.rs"]
