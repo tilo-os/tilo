@@ -526,6 +526,13 @@ impl ControlHolder {
         }
     }
 
+    /// Report by `discipline` from now on, for a queue nothing has reported through yet.
+    pub(crate) fn replacing(&mut self, discipline: ControlProducerDiscipline) {
+        if self.queue.is_none() {
+            self.discipline = discipline;
+        }
+    }
+
     /// A control built directly on its host's domain.
     pub(crate) fn in_domain(domain: &ControlDomain, discipline: ControlProducerDiscipline) -> Self {
         Self {

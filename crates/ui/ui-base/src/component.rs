@@ -783,8 +783,13 @@ impl Event {
 
     /// Fire a view intent now, with `value`: what a widget reports of an event it causes itself
     /// (a secret hiding itself), never a press of its control. An event bound to an action is not
-    /// fired this way; a control's press is where its action runs.
+    /// fired this way; a control's press is where its action runs ([`Self::fire`]).
     pub fn fire_view(&self, value: Option<Value>) {
+        debug_assert!(
+            self.invokes().is_none(),
+            "an event a widget causes itself is the view's, never an action: {:?}",
+            self.invokes()
+        );
         if let Self::View(intent) = self {
             intent.fire(value);
         }
@@ -931,22 +936,27 @@ impl Intent {
 }
 
 impl Event {
-    /// Queue a view intent, carrying `value`.
+    /// The event happened, carrying `value`: a view intent is queued for the host, and an action
+    /// is invoked through the binding's queue, which every emitter of that binding shares
+    /// ([`crate::widget::BoundAction`]), so the control that holds it reports it. An action takes no value of the event's: the window
+    /// binds one only to an event whose call gives it no arguments.
     pub fn fire(&self, value: Option<Value>) {
-        if let Self::View(intent) = self {
-            intent.fire(value);
-        }
+        self.fire_in_gesture(value, None);
     }
 
-    /// Queue a view intent carrying `value` as one part of the person's act `gesture`, whose
-    /// changes undo takes back together ([`Fired::gesture`]); an action event runs as it does.
+    /// [`Self::fire`], as one part of the person's act `gesture`, whose changes undo takes back
+    /// together ([`Fired::gesture`]). An action is a step of its own in the history.
     pub fn fire_in_gesture(
         &self,
         value: Option<Value>,
         gesture: Option<tilo_action_types::ActionId>,
     ) {
-        if let Self::View(intent) = self {
-            intent.fire_in_gesture(value, gesture);
+        match self {
+            Self::None => {}
+            Self::View(intent) => intent.fire_in_gesture(value, gesture),
+            Self::Action(binding) => {
+                run_action(&mut crate::widget::ActionEmitter::new(binding.clone()));
+            }
         }
     }
 
@@ -958,13 +968,17 @@ impl Event {
             Self::View(intent) => Some(Box::new(intent.sender())),
             Self::Action(binding) => {
                 let mut emitter = crate::widget::ActionEmitter::new(binding);
-                Some(Box::new(move || {
-                    if let Err(error) = emitter.emit(()) {
-                        tracing::warn!(%error, "a component's action refused its arguments");
-                    }
-                }))
+                Some(Box::new(move || run_action(&mut emitter)))
             }
         }
+    }
+}
+
+/// Run the action `emitter` is bound to, as the person's press: the host's dispatch runs it, or
+/// refuses one they may not run here and says why.
+fn run_action(emitter: &mut crate::widget::ActionEmitter<()>) {
+    if let Err(error) = emitter.press(()) {
+        tracing::warn!(%error, "a component's action refused its arguments");
     }
 }
 

@@ -2,7 +2,9 @@
 //! toolkit itself so a control only pulls in the ownership and binding it queues through — and
 //! [`BoundAction`], the bound action it queues for.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use tilo_action_types::{ActionAddress, ControlInvocation};
@@ -10,6 +12,11 @@ use tilo_action_types::{ActionAddress, ControlInvocation};
 use crate::widget::{ControlBindingKind, ControlBindingMetadata};
 
 type Invoke<I> = Arc<dyn Fn(I) -> Result<ControlInvocation, ArgumentsRefused> + Send + Sync>;
+
+/// Where a binding's invocations wait for the host: one queue for the binding and every clone of
+/// it, so each control, event and handler made from one binding reports through the one producer
+/// the host attaches and drains.
+type Queue = Rc<RefCell<crate::control_domain::ControlHolder>>;
 
 /// A control bound to an exported action: the action's address, and how the control's value
 /// becomes the action's checked arguments.
@@ -34,6 +41,8 @@ pub struct BoundAction<I> {
     /// document everyone in the workspace reads ([`Self::shared_resource`]).
     shared: Option<(String, String)>,
     invoke: Invoke<I>,
+    /// The invocations waiting for the host, shared by every clone ([`Queue`]).
+    queue: Queue,
 }
 
 impl<I> Clone for BoundAction<I> {
@@ -42,6 +51,7 @@ impl<I> Clone for BoundAction<I> {
             address: self.address.clone(),
             shared: self.shared.clone(),
             invoke: Arc::clone(&self.invoke),
+            queue: Rc::clone(&self.queue),
         }
     }
 }
@@ -59,6 +69,11 @@ impl<I> BoundAction<I> {
             address,
             shared,
             invoke: Arc::new(move |input| invoke(input).map_err(ArgumentsRefused)),
+            queue: Rc::new(RefCell::new(crate::control_domain::ControlHolder::unowned(
+                crate::control_domain::ControlProducerDiscipline::Fifo {
+                    limit: ACTION_EMITTER_QUEUE_LIMIT,
+                },
+            ))),
         }
     }
 
@@ -104,9 +119,13 @@ pub struct ArgumentsRefused(pub String);
 /// controls install independent host ownership; custom producers should use
 /// [`new_in`](Self::new_in) with their actual owner domain. The private `take`
 /// path remains only as explicitly unqualified migration compatibility.
+///
+/// The queue is the binding's: every emitter made from one binding, or a clone of it, reports
+/// through the same producer, so a control that holds the binding its event carries and the
+/// event fired elsewhere ([`crate::component::Event::fire`]) are one control to the host.
+/// Whether the action is available is each emitter's own, so each control shows it.
 pub struct ActionEmitter<I> {
     binding: BoundAction<I>,
-    pending: crate::control_domain::ControlHolder,
     available: bool,
 }
 
@@ -116,11 +135,6 @@ impl<I> ActionEmitter<I> {
     pub fn new(binding: BoundAction<I>) -> Self {
         Self {
             binding,
-            pending: crate::control_domain::ControlHolder::unowned(
-                crate::control_domain::ControlProducerDiscipline::Fifo {
-                    limit: ACTION_EMITTER_QUEUE_LIMIT,
-                },
-            ),
             available: true,
         }
     }
@@ -129,31 +143,28 @@ impl<I> ActionEmitter<I> {
     /// the next, so one batch of gestures submits once rather than once per
     /// press (see [`ActionEmitter::new`] for the queueing form).
     pub fn new_replace_one(binding: BoundAction<I>) -> Self {
-        Self {
-            binding,
-            pending: crate::control_domain::ControlHolder::unowned(
-                crate::control_domain::ControlProducerDiscipline::ReplaceOne,
-            ),
-            available: true,
-        }
+        binding
+            .queue
+            .borrow_mut()
+            .replacing(crate::control_domain::ControlProducerDiscipline::ReplaceOne);
+        Self::new(binding)
     }
 
     pub fn new_in(binding: BoundAction<I>, domain: &crate::ControlDomain) -> Self {
-        let mut emitter = Self::new(binding);
-        emitter.pending = crate::control_domain::ControlHolder::in_domain(
+        *binding.queue.borrow_mut() = crate::control_domain::ControlHolder::in_domain(
             domain,
             crate::control_domain::ControlProducerDiscipline::Fifo {
                 limit: ACTION_EMITTER_QUEUE_LIMIT,
             },
         );
-        emitter
+        Self::new(binding)
     }
     pub fn attach(
         &mut self,
         domain: &crate::ControlDomain,
         attachment: crate::control_domain::DomainAttachment,
     ) -> Result<(), crate::control_domain::AttachError> {
-        self.pending.install(domain, attachment)
+        self.binding.queue.borrow_mut().install(domain, attachment)
     }
 
     /// Queues the typed invocation when the action is currently available.
@@ -182,12 +193,12 @@ impl<I> ActionEmitter<I> {
     /// declared parameter contract.
     pub fn press(&mut self, input: I) -> Result<(), ArgumentsRefused> {
         let invocation = self.binding.invoke(input)?;
-        let _ = self.pending.emit(invocation);
+        let _ = self.binding.queue.borrow_mut().emit(invocation);
         Ok(())
     }
 
     pub fn take(&mut self) -> Option<ControlInvocation> {
-        self.pending.take()
+        self.binding.queue.borrow().take()
     }
 
     pub fn binding(&self) -> &BoundAction<I> {
@@ -202,7 +213,7 @@ impl<I> ActionEmitter<I> {
         // What was asked while it could run is withdrawn with it; a refused press stays for the
         // dispatch to say why.
         if was && !self.available {
-            self.pending.clear();
+            self.binding.queue.borrow().clear();
         }
     }
 
