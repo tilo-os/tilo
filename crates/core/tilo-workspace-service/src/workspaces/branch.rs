@@ -447,7 +447,7 @@ pub(in crate::workspaces) mod copy {
                 .into_iter()
                 .map(|installed| (installed.release.app.clone(), Some(installed)))
                 .collect();
-            self.write_app_records(branch, records).await?;
+            self.write_app_records(branch, records, false).await?;
             self.root_brought_over(branch).await;
             Ok(())
         }

@@ -7,6 +7,7 @@ use tilo_lock::MutexRecover as _;
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::{HostedWorkspace, RELEASED, delete};
+use tilo_peer_state::workspace_membership::AppRelease;
 use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::workspaces::WorkspaceSummary;
 
@@ -450,12 +451,7 @@ impl super::Workspaces {
         // part opens the store as this one leaves it, whatever moment this one ends at.
         hosted.keep_followed()?;
         drop(hosted);
-        // The apps it was founded with are written to its store, by the founder who installed
-        // them, and each has its root from that bring-over on: a founding is an install. That
-        // write is one record per default app, sealed under the workspace's keys, and under a
-        // loaded disk it took longer than everything else a make does: the make answers with the
-        // workspace that runs them, and the serving of the workspace this create already began
-        // brings the records over (it does so for a workspace opened from disk as well).
+        self.write_founding_apps(&summary.workspace, defaults);
         self.keep_reading(&workspace).await;
         tracing::info!(workspace = %summary.workspace, workspace_id = %summary.workspace_id, "hosted workspace created");
         // The person's list names the workspace they now have, where this device holds their own
@@ -472,6 +468,46 @@ impl super::Workspaces {
             None => {}
         }
         Ok(summary)
+    }
+
+    /// Write the apps a new workspace starts with into its store, by the founder who installed
+    /// them, each as the install the workspace's app list records, in the order it runs them: a
+    /// founding is an install. An app the workspace names while no source offers a version keeps
+    /// its record naming none, as an app installed pending does. Each record is sealed under the
+    /// workspace's keys, and under a loaded disk that takes longer than everything else a make
+    /// does, so the make answers with the workspace that runs them and this write lands when the
+    /// keys are here. The store's own history of each record is the version history every device
+    /// reads.
+    fn write_founding_apps(&self, workspace: &str, defaults: Vec<AppRelease>) {
+        if defaults.is_empty() {
+            return;
+        }
+        let workspaces = self.clone();
+        let workspace = workspace.to_owned();
+        let founder = self.signing_device();
+        let installed_by = hex::encode(founder.cert.user_public_key);
+        let installed_at_ns = tilo_clock::unix_now_ns();
+        tokio::spawn(async move {
+            let records = defaults
+                .into_iter()
+                .map(|release| {
+                    let app = release.app.clone();
+                    let installed = tilo_peer_state::InstalledApp {
+                        release,
+                        installed_by: installed_by.clone(),
+                        installed_at_ns,
+                    };
+                    (app, Some(installed))
+                })
+                .collect();
+            if let Err(error) = workspaces.write_app_records(&workspace, records, true).await {
+                tracing::error!(%workspace, %error, "the apps the workspace starts with were not written to its store");
+                return;
+            }
+            // Each app the workspace runs has its root from this founding install on, as it has
+            // from an install a member makes.
+            workspaces.root_brought_over(&workspace).await;
+        });
     }
 
     /// Refuse a workspace `workspace` names that this host already holds, has released, has

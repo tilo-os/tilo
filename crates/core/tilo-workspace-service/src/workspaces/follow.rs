@@ -748,12 +748,8 @@ impl Workspaces {
         // The instance this workspace is served with, which a workspace served already keeps:
         // the devices attached to it are on the stream this host publishes on, and stay there.
         let link = self.inner.direct.serve(link)?;
-        // The devices that keep no store read the apps the workspace runs from the link; a
-        // workspace whose governance kept them before its store did has them brought over.
+        // The devices that keep no store read the apps the workspace runs from the link.
         self.tell_apps(workspace);
-        let workspaces = self.clone();
-        let id = workspace.workspace().to_owned();
-        tokio::spawn(async move { workspaces.bring_apps_over(&id).await });
         self.follow_link(workspace, &link);
         self.keep_pushing(workspace.workspace(), &link);
         Ok(())

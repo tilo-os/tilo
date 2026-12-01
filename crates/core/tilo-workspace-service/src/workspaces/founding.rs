@@ -143,9 +143,9 @@ fn record_registries(
 
 /// Record each of `defaults` as a version the new workspace runs, as the `workspace/apps#install`
 /// action records one: the same release validation, the same grant check, and the same authorship
-/// — the founder, whose device made the workspace and signs for it. The workspace runs them from
-/// its founding; their records are written to its store once it is served
-/// ([`super::Workspaces::bring_apps_over`]).
+/// — the founder, whose device made the workspace and signs for it. The apps themselves are not
+/// kept here: their records are written into the workspace's store through its own signed write
+/// path ([`super::Workspaces::write_app_records`]), and every device reads them from there.
 fn record_defaults(
     peer: &mut StatePeer,
     authority: &DeviceCert,
@@ -153,12 +153,6 @@ fn record_defaults(
     defaults: &[AppRelease],
     now: SystemTime,
 ) -> Result<(), String> {
-    let mut apps = peer.apps().as_ref().clone();
-    let installed_at_ns = now
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .ok()
-        .and_then(|since| u64::try_from(since.as_nanos()).ok())
-        .unwrap_or_default();
     for release in defaults {
         let refused = |error: String| {
             format!(
@@ -178,23 +172,20 @@ fn record_defaults(
             peer.grant_installed_app(authority, &release.app, settles, key, now)
                 .map_err(refused)?;
         }
-        let installed = tilo_peer_state::InstalledApp {
-            release: release.clone(),
-            installed_by: hex::encode(authority.user_public_key),
-            installed_at_ns,
-        };
-        apps = apps.installing(&release.app, Some(installed));
-    }
-    if !defaults.is_empty() {
-        let _read = peer.read_apps(apps, now);
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use crate::workspaces::fixtures::{self, hosting_device};
+    use crate::workspaces::{MemberDevice, Workspaces};
+    use tilo_peer_state::InstalledApp;
+
     use super::*;
-    use crate::workspaces::fixtures::hosting_device;
 
     /// A release as `create_in` records one, with a distinct surface and package per app.
     fn release(app: &str) -> AppRelease {
@@ -209,73 +200,126 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_new_workspace_records_the_apps_it_starts_with_as_its_founders() {
-        let dir = tempfile::tempdir().unwrap();
+    /// A host whose device is the service's member device, as a daemon's is, and the `Team`
+    /// workspace it founds, once the apps the founding writes into its store are there.
+    async fn founded_team(
+        dir: &std::path::Path,
+    ) -> (fixtures::TestHost, Workspaces, String, DeviceCert) {
         let (key, cert) = hosting_device();
-        let defaults = vec![release("so.tilo.files"), release("so.tilo.writer")];
-        let workspace = HostedWorkspace::create(
-            dir.path(),
-            "Team",
-            &cert,
-            &key,
-            Some(&crate::workspaces::fixtures::founding_device()),
-            (&[], &defaults),
-            SystemTime::now(),
-        )
-        .unwrap();
-        let running = workspace.peer().governance().app_versions();
-        // The founder's own device recorded them, as `workspace/apps#install` records one.
-        assert_eq!(
-            running
-                .iter()
-                .map(|installed| installed.release.clone())
-                .collect::<Vec<_>>(),
-            defaults
+        let server = fixtures::test_host(dir, &key, &cert).await;
+        let workspaces = server.workspaces().clone();
+        workspaces.set_member_device(Arc::new(MemberDevice {
+            cert: cert.clone(),
+            signer: Arc::new(key),
+        }));
+        let workspace = workspaces.create("Team").await.unwrap().workspace;
+        let waited = tokio::time::timeout(Duration::from_secs(20), async {
+            while workspaces
+                .app_versions(&workspace)
+                .await
+                .map_or(true, |versions| versions.is_empty())
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        assert!(
+            waited.is_ok(),
+            "the apps it starts with are in its store: {:?}",
+            workspaces.app_versions(&workspace).await
         );
-        for installed in &running {
-            assert_eq!(installed.installed_by, hex::encode(cert.user_public_key));
-        }
+        (server, workspaces, workspace, cert)
     }
 
-    #[test]
-    fn the_workspace_its_members_open_apps_in_runs_the_apps_it_was_founded_with() {
+    /// A founded workspace writes the apps it starts with into its store as its founder's
+    /// installs, and every device reads them there.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_new_workspace_records_the_apps_it_starts_with_as_its_founders() {
         let dir = tempfile::tempdir().unwrap();
-        let (key, cert) = hosting_device();
-        let defaults = vec![release("so.tilo.files"), release("so.tilo.poker")];
-        let workspace = HostedWorkspace::create(
-            dir.path(),
-            "Team",
-            &cert,
-            &key,
-            Some(&crate::workspaces::fixtures::founding_device()),
-            (&[], &defaults),
-            SystemTime::now(),
-        )
-        .unwrap();
-        // What an open is decided on: an app the workspace runs keeps its own records there, so
-        // opening it installs nothing, whoever opens it.
-        let described =
-            crate::workspaces::describe(workspace.workspace_id(), "Team", &workspace.peer())
-                .unwrap();
-        for release in &defaults {
-            let given = tilo_action_policy::roles::app_records_grant_id(&release.app);
-            assert!(
-                described
-                    .policy
-                    .grants
-                    .iter()
-                    .any(|grant| grant.id == given),
-                "{} keeps its own records in the workspace it was founded running: {:?}",
-                release.app,
-                described.policy.grants
+        let (server, workspaces, workspace, cert) = founded_team(dir.path()).await;
+        let founding = workspaces.app_versions(&workspace).await.unwrap();
+        assert!(
+            !founding.is_empty(),
+            "the founding writes the apps it starts with into its store"
+        );
+        let founder = hex::encode(cert.user_public_key);
+        for installed in &founding {
+            assert_eq!(
+                installed.installed_by, founder,
+                "the founder installed {}",
+                installed.release.app
             );
         }
+        server.shutdown().await;
+    }
+
+    /// The workspace its members open apps in grants the apps it runs their own records, as its
+    /// store's install records them; an app it does not run keeps none.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_workspace_its_members_open_apps_in_runs_the_apps_it_installs() {
+        const APP: &str = "test.founded-open";
+        let declared = tilo_surface_compile::compile(
+            "[[resources]]\nkind = \"test.founded-open.Kept\"\nlabel = \"Kept\"\nversion = 1\nfields = [{ path = \"title\", type = \"text\" }]\n\n[[resources.verbs]]\nid = \"keep\"\nkind = \"undoable\"\nlabel = \"Keep\"\n",
+        )
+        .expect("a package's declaration");
+        let dir = tempfile::tempdir().unwrap();
+        let (key, cert) = hosting_device();
+        let server = fixtures::test_host(dir.path(), &key, &cert).await;
+        let workspaces = server.workspaces().clone();
+        workspaces.set_member_device(Arc::new(MemberDevice {
+            cert: cert.clone(),
+            signer: Arc::new(key.clone()),
+        }));
+        workspaces.declare_package_surface(APP, declared.as_bytes());
+        let workspace = workspaces.create("Team").await.unwrap().workspace;
+        let grants = |workspaces: &Workspaces, workspace: String| {
+            let workspaces = workspaces.clone();
+            async move {
+                let state = workspaces.workspace(&workspace).await.unwrap();
+                let hosted = state.lock().await;
+                crate::workspaces::describe(
+                    WorkspaceId::parse(&workspace).unwrap(),
+                    "Team",
+                    &hosted.peer(),
+                )
+                .unwrap()
+                .policy
+                .grants
+            }
+        };
+        // An app it does not run keeps nothing there.
+        assert!(!grants(&workspaces, workspace.clone())
+            .await
+            .iter()
+            .any(|grant| grant.id
+                == tilo_action_policy::roles::app_records_grant_id("test.never-installed")));
+        fixtures::install_app(&workspaces, &workspace, APP)
+            .await
+            .expect("the person installs the app");
+        // A development build keeps no records of its own, so the workspace runs the app as a
+        // release build: the record its install wrote, without the development state.
+        let release = AppRelease {
+            dev: false,
+            ..fixtures::dev_release(APP).expect("this build carries a release of the app")
+        };
+        let installed = InstalledApp {
+            release,
+            installed_by: hex::encode(cert.user_public_key),
+            installed_at_ns: 2,
+        };
+        workspaces
+            .write_app_records(&workspace, vec![(APP.to_owned(), Some(installed))], false)
+            .await
+            .expect("the release build is installed");
         assert!(
-            !described.policy.grants.iter().any(|grant| grant.id
-                == tilo_action_policy::roles::app_records_grant_id("so.tilo.writer")),
-            "an app it does not run keeps nothing there"
+            grants(&workspaces, workspace.clone())
+                .await
+                .iter()
+                .any(|grant| grant.id
+                    == tilo_action_policy::roles::app_records_grant_id(APP)),
+            "an app the workspace runs keeps its own records there"
         );
+        server.shutdown().await;
     }
 
     #[test]
@@ -304,13 +348,14 @@ mod tests {
             workspace.peer().governance().package_registries(),
             registries
         );
-        assert_eq!(workspace.peer().governance().app_versions().len(), 1);
     }
 
-    #[test]
-    fn the_versions_a_workspace_ran_before_read_from_its_history_most_recent_first() {
+    /// The versions a workspace ran before read from the store's history of its app's record,
+    /// most recent first, each once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_versions_a_workspace_ran_before_read_from_its_history_most_recent_first() {
         let dir = tempfile::tempdir().unwrap();
-        let (key, cert) = hosting_device();
+        let (server, workspaces, workspace, cert) = founded_team(dir.path()).await;
         let version = |number: &str| AppRelease {
             version: number.into(),
             package: hex::encode(blake3::hash(number.as_bytes()).as_bytes()),
@@ -323,33 +368,44 @@ mod tests {
             version("1.0.0"),
             version("2.0.0"),
         ];
-        let workspace = HostedWorkspace::create(
-            dir.path(),
-            "Team",
-            &cert,
-            &key,
-            Some(&crate::workspaces::fixtures::founding_device()),
-            (&[], &ran),
-            SystemTime::now(),
-        )
-        .unwrap();
-        let peer = workspace.peer();
-        let governance = peer.governance();
+        let installed_by = hex::encode(cert.user_public_key);
+        for (at, release) in ran.into_iter().enumerate() {
+            let installed = InstalledApp {
+                release,
+                installed_by: installed_by.clone(),
+                installed_at_ns: u64::try_from(at).unwrap_or_default(),
+            };
+            workspaces
+                .write_app_records(
+                    &workspace,
+                    vec![("so.tilo.files".to_owned(), Some(installed))],
+                    false,
+                )
+                .await
+                .unwrap();
+        }
+        let running = workspaces.app_versions(&workspace).await.unwrap();
+        let app = running
+            .iter()
+            .find(|installed| installed.release.app == "so.tilo.files")
+            .expect("the workspace runs the app");
+        assert_eq!(app.release.version, "2.0.0");
         assert_eq!(
-            governance
-                .app_version("so.tilo.files")
-                .unwrap()
-                .release
-                .version,
-            "2.0.0"
-        );
-        assert_eq!(
-            governance.earlier_app_versions("so.tilo.files"),
+            workspaces
+                .earlier_app_versions_of(&workspace, "so.tilo.files")
+                .await
+                .unwrap(),
             vec![version("1.0.0"), version("1.1.0")],
             "the most recent first, each once, never the version it runs"
         );
-        assert!(governance.earlier_app_versions("so.tilo.writer").is_empty());
-        drop(peer);
+        assert!(
+            workspaces
+                .earlier_app_versions_of(&workspace, "so.tilo.writer")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        server.shutdown().await;
     }
 
     #[test]

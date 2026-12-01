@@ -1222,7 +1222,10 @@ async fn index_retained_checkpoint(
         before,
         "a write refused for the signed history it has not opened retains no frame"
     );
-    assert!(watches.try_recv().is_err());
+    assert!(
+        std::iter::from_fn(|| watches.try_recv().ok()).all(|write| write.app != APP),
+        "a refused write wakes no follower of its app"
+    );
     assert_eq!(
         title_through_service(workspaces, &context, "i-1").await,
         Some(Value::Text("First".into()))
@@ -1360,8 +1363,8 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
         "a first write without a durable frame is invisible"
     );
     assert!(
-        watches.try_recv().is_err(),
-        "a refused write wakes no follower"
+        std::iter::from_fn(|| watches.try_recv().ok()).all(|write| write.app != APP),
+        "a refused write wakes no follower of its app"
     );
     // Let in, the device holds the group's keys and the next writes are admission's to take.
     let_in(&keys, &workspace).await;
@@ -1841,8 +1844,8 @@ async fn retained_store_checkpoint_restores_signed_history_on_open() {
     )
     .await;
     assert!(
-        watches.try_recv().is_err(),
-        "a cancelled write wakes nobody"
+        std::iter::from_fn(|| watches.try_recv().ok()).all(|write| write.app != APP),
+        "a cancelled write wakes no follower of its app"
     );
     assert_eq!(
         title_through_service(&workspaces, &context, "i-1").await,
@@ -1917,7 +1920,10 @@ async fn a_write_this_device_cannot_send_is_not_read_back() {
         .await
         .expect_err("no keys of the readers are here yet");
     assert_eq!(error, "this channel has no keys yet");
-    assert!(watches.try_recv().is_err());
+    assert!(
+        std::iter::from_fn(|| watches.try_recv().ok()).all(|write| write.app != APP),
+        "a write this device cannot seal wakes no follower of its app"
+    );
     assert!(
         title_through_service(&workspaces, &context, "i-1")
             .await

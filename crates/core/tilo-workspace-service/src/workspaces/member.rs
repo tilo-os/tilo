@@ -3571,9 +3571,8 @@ pub fn describe(
     let mut described = tilo_desktop_model::Workspace::new(workspace, name.to_owned());
     tilo_peer_state::workspace::adopt_workspace(&mut described, document, &[]);
     // Each app the workspace runs keeps its own records, and the system's Settings the system's
-    // settings, by being installed, which its apps resource says and the document need not: a
-    // founded workspace's default apps are named there alone. The rights the description's
-    // checks read are those the copy decides by.
+    // settings, by being installed, which its apps resource says and the document need not. The
+    // rights the description's checks read are those the copy decides by.
     let running = peer.governance().member_policy().ok()?;
     let installed = tilo_action_policy::roles::is_install_grant;
     described.policy.grants.retain(|grant| !installed(grant));

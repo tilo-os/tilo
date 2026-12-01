@@ -507,7 +507,7 @@ impl Workspaces {
             installed_at_ns: now,
         });
         let invocation = self
-            .write_app_records(workspace, vec![(app.clone(), installed)])
+            .write_app_records(workspace, vec![(app.clone(), installed)], false)
             .await
             .map_err(|e| refused(&e))?;
         self.tell_apps_written(&*state.lock().await);
@@ -734,7 +734,9 @@ impl Workspaces {
     /// Write each of `apps` as the record of the app it names: the version it runs, or, with
     /// `None`, no version, which removes the record. Written as this device's person, in one
     /// action, as the workspace's `install-app` or `uninstall-app`. An app with no record is
-    /// uninstalled already. Answers the invocation, which undo takes back by.
+    /// uninstalled already. Answers the invocation, which undo takes back by. With `only_absent`,
+    /// a version is written only for an app the store holds no record of yet: what a founding
+    /// writes, so an app someone installed while it waited for its keys keeps the version it runs.
     ///
     /// # Errors
     /// The workspace is not held here, or it or its store refused the write.
@@ -742,9 +744,12 @@ impl Workspaces {
         &self,
         workspace: &str,
         apps: Vec<(String, Option<InstalledApp>)>,
+        only_absent: bool,
     ) -> Result<String, String> {
-        self.keep_apps_change(workspace, |store, stamp| apps_command(store, &apps, stamp))
-            .await
+        self.keep_apps_change(workspace, |store, stamp| {
+            apps_command(store, &apps, stamp, only_absent)
+        })
+        .await
     }
 
     /// Take back `invocation`, an install or uninstall of `workspace`'s apps, as this device's
@@ -811,41 +816,6 @@ impl Workspaces {
         Ok(invocation)
     }
 
-    /// Bring the apps `workspace`'s replica runs into its store, once: where the store never held
-    /// a record of them and the replica names some, the apps it was founded with or those its
-    /// governance kept before its store did. Keyed by app, so two devices bringing them over write
-    /// the same records.
-    ///
-    /// Kept while the oldest supported build is 61782b0f16a, which reads it.
-    pub(super) async fn bring_apps_over(&self, workspace: &str) -> Result<(), String> {
-        let state = self
-            .workspace(workspace)
-            .await
-            .map_err(|error| error.to_string())?;
-        let hosted = state.lock().await;
-        let apps = (hosted.member.is_none() && hosted.apps_in_store().is_none())
-            .then(|| hosted.peer().apps());
-        drop(hosted);
-        let Some(apps) = apps.filter(|apps| !apps.running().is_empty()) else {
-            return Ok(());
-        };
-        let records = apps
-            .running()
-            .iter()
-            .map(|(app, installed)| (app.clone(), Some(installed.clone())))
-            .collect();
-        let written = self
-            .write_app_records(workspace, records)
-            .await
-            .map(drop)
-            .inspect_err(|error| tracing::error!(%workspace, %error, "the apps the workspace runs were not brought into its store"));
-        if written.is_ok() {
-            // The apps are installed here now, as an install would leave them: each app the
-            // workspace runs has its root from this bring-over on, as it has from an install.
-            self.root_brought_over(workspace).await;
-        }
-        written
-    }
 }
 
 /// The one command that writes `apps` into `store`'s app records, each verb `stamp` notes, or
@@ -854,12 +824,15 @@ fn apps_command(
     store: &Store,
     apps: &[(String, Option<InstalledApp>)],
     stamp: &dyn Fn(&str) -> Stamp,
+    only_absent: bool,
 ) -> Option<Command> {
     let commands: Vec<Command> = apps
         .iter()
         .filter_map(|(app, installed)| {
             let id = apps::id_of(app);
+            let present = store.index().get(apps::KIND, &id).is_some();
             match installed {
+                Some(_) if only_absent && present => None,
                 Some(installed) => Some(Command::Put {
                     kind: apps::KIND.to_owned(),
                     id,
@@ -872,11 +845,7 @@ fn apps_command(
                     },
                     stamp: stamp(apps::INSTALL),
                 }),
-                None => store
-                    .index()
-                    .get(apps::KIND, &id)
-                    .is_some()
-                    .then(|| Command::Remove {
+                None => present.then(|| Command::Remove {
                         kind: apps::KIND.to_owned(),
                         id,
                         stamp: stamp(apps::UNINSTALL),
@@ -1012,65 +981,6 @@ mod tests {
         }
     }
 
-    /// A workspace an older build made keeps its apps in its governance's versions map: its copy
-    /// admits by them from there until they are brought into its store, and by the same apps
-    /// from the store after.
-    #[tokio::test]
-    async fn an_upgraded_devices_workspace_keeps_the_apps_it_ran() {
-        use crate::workspaces::fixtures;
-        let dir = tempfile::tempdir().unwrap();
-        let (key, cert) = fixtures::hosting_device();
-        let server = fixtures::test_host(dir.path(), &key, &cert).await;
-        let workspaces = server.workspaces();
-        // A workspace made before the store kept its apps: it was founded with none.
-        let keeping = uuid::Uuid::new_v4().to_string();
-        let workspace = workspaces
-            .create_workspace_keeping_its_apps("Placed", &keeping)
-            .await
-            .unwrap()
-            .workspace;
-        let app = "so.tilo.files";
-        let row = InstalledApp {
-            release: AppRelease {
-                app: app.into(),
-                version: "1.0.0".into(),
-                surface: hex::encode([6; 32]),
-                package: "11".repeat(32),
-                publisher: "22".repeat(32),
-                ..AppRelease::default()
-            },
-            installed_by: hex::encode(cert.user_public_key),
-            installed_at_ns: 1,
-        };
-        let state = workspaces.workspace(&workspace).await.unwrap();
-        let hosted = state.lock().await;
-        let before = hosted.apps_in_store();
-        let wrote = hosted
-            .peer()
-            .write_versions_map_as_before(&row, &key, tilo_clock::wall());
-        let from_map = hosted.peer().governance().app_version(app);
-        drop(hosted);
-        assert!(before.is_none(), "made before the store kept its apps");
-        assert!(wrote.unwrap());
-        assert_eq!(
-            from_map,
-            Some(row.clone()),
-            "the copy admits by the map it kept them in"
-        );
-        workspaces.bring_apps_over(&workspace).await.unwrap();
-        let hosted = state.lock().await;
-        let (held, read) = (hosted.apps_in_store(), hosted.peer().apps());
-        drop(hosted);
-        let running = BTreeMap::from([(app.to_owned(), row)]);
-        assert_eq!(
-            held.as_ref().map(WorkspaceApps::running),
-            Some(&running),
-            "the store holds the app it ran"
-        );
-        assert_eq!(held.as_ref(), Some(&*read));
-        server.shutdown().await;
-    }
-
     /// A make answers with the workspace founded, and not with the records of the apps it runs:
     /// the records are sealed under keys this device's key service opens, and a make is no wait
     /// for that service. The records land once the keys are here, which the workspace's serving
@@ -1097,11 +1007,13 @@ mod tests {
             "the app records wait for the keys that seal them"
         );
         keys.let_openings_go();
-        workspaces.bring_apps_over(&made.workspace).await.unwrap();
-        assert!(
-            state.lock().await.apps_in_store().is_some(),
-            "the app records land once the keys are here"
-        );
+        let landed = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while state.lock().await.apps_in_store().is_none() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        assert!(landed.is_ok(), "the app records land once the keys are here");
         server.shutdown().await;
     }
 
@@ -1113,5 +1025,91 @@ mod tests {
             installed_at_ns: 1_770_000_000_000_000_000,
         };
         assert_eq!(installed_of(&fields_of(&installed)), Some(installed));
+    }
+
+    /// A founded workspace's app versions live in its store: after a restart it runs the same
+    /// versions, and the store's history of a record is that app's version history.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_founded_workspace_keeps_its_app_versions_after_a_restart() {
+        use crate::workspaces::fixtures;
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (key, cert) = fixtures::hosting_device();
+        let member = || {
+            Arc::new(crate::workspaces::MemberDevice {
+                cert: cert.clone(),
+                signer: Arc::new(key.clone()),
+            })
+        };
+        let server = fixtures::test_host(dir.path(), &key, &cert).await;
+        let workspaces = server.workspaces().clone();
+        workspaces.set_member_device(member());
+        let workspace = workspaces.create("Team").await.unwrap().workspace;
+        let founded = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let versions = workspaces.app_versions(&workspace).await.unwrap_or_default();
+                if !versions.is_empty() {
+                    return versions;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the founding apps are in its store");
+        // A later install of one of them is a version the store keeps.
+        let app = founded[0].release.app.clone();
+        let earlier = founded[0].release.clone();
+        let later = AppRelease {
+            version: "2.0.0".into(),
+            package: "11".repeat(32),
+            pending: None,
+            ..earlier.clone()
+        };
+        let installed = InstalledApp {
+            release: later.clone(),
+            installed_by: hex::encode(cert.user_public_key),
+            installed_at_ns: 2,
+        };
+        workspaces
+            .write_app_records(&workspace, vec![(app.clone(), Some(installed))], false)
+            .await
+            .expect("the version is installed");
+        let running = workspaces.app_versions(&workspace).await.unwrap();
+        let running_app = running
+            .iter()
+            .find(|installed| installed.release.app == app)
+            .expect("the workspace runs the app");
+        assert_eq!(running_app.release, later);
+        assert_eq!(
+            workspaces
+                .earlier_app_versions_of(&workspace, &app)
+                .await
+                .unwrap(),
+            vec![earlier.clone()]
+        );
+        server.shutdown().await;
+
+        // The restart reads the records back from its store, with their history.
+        let server = fixtures::test_host(dir.path(), &key, &cert).await;
+        let workspaces = server.workspaces().clone();
+        let running = workspaces.app_versions(&workspace).await.unwrap();
+        let running_app = running
+            .iter()
+            .find(|installed| installed.release.app == app)
+            .expect("the restart runs the app it stopped at");
+        assert_eq!(
+            running_app.release, later,
+            "the restart runs the version it stopped at"
+        );
+        assert_eq!(
+            workspaces
+                .earlier_app_versions_of(&workspace, &app)
+                .await
+                .unwrap(),
+            vec![earlier],
+            "the restart keeps the version history"
+        );
+        server.shutdown().await;
     }
 }

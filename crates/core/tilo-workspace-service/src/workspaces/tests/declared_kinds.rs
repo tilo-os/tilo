@@ -381,7 +381,7 @@ async fn every_workspace_declares_the_kinds_of_the_packages_this_device_names() 
                 installed_at_ns: 1,
             };
             workspaces
-                .write_app_records(&workspace, vec![(APP.into(), Some(installed))])
+                .write_app_records(&workspace, vec![(APP.into(), Some(installed))], false)
                 .await
                 .unwrap();
         }

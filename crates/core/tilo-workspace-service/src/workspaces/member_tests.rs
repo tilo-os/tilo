@@ -2669,14 +2669,14 @@ async fn every_copy_admits_by_the_apps_its_own_store_holds() {
         installed_at_ns: 1,
     };
 
-    host.write_app_records(&workspace, vec![(NOTES_APP.into(), Some(installed))])
+    host.write_app_records(&workspace, vec![(NOTES_APP.into(), Some(installed))], false)
         .await
         .expect("the owner installs the app");
     reads_its_stores_apps(host, &workspace, Some("1.0.0")).await;
     reads_its_stores_apps(&copies, &workspace, Some("1.0.0")).await;
 
     let uninstall = host
-        .write_app_records(&workspace, vec![(NOTES_APP.into(), None)])
+        .write_app_records(&workspace, vec![(NOTES_APP.into(), None)], false)
         .await
         .expect("the owner uninstalls it");
     reads_its_stores_apps(host, &workspace, None).await;

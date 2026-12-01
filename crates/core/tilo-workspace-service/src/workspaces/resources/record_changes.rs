@@ -3881,7 +3881,7 @@ mod tests {
             serde_json::json!({"installed_by": "", "installed_at_ns": 1, "release": release});
         let installed = serde_json::from_value(installed).unwrap();
         workspaces
-            .write_app_records(&workspace, vec![(NOTES.to_owned(), Some(installed))])
+            .write_app_records(&workspace, vec![(NOTES.to_owned(), Some(installed))], false)
             .await
             .unwrap();
         let mut note = automerge::AutoCommit::new();
