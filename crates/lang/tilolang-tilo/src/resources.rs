@@ -197,6 +197,10 @@ struct Dirty {
     /// Its indexed fields as this store read them before the transaction wrote it, for one the
     /// store held: what its put is made against, so the store keeps what others wrote since.
     read: Option<BTreeMap<String, Cell>>,
+    /// The words of the text field this transaction writes, by field id, as this store read the
+    /// field before the write: the text the writer's control was showing, which their own
+    /// change is made against however much of it others wrote since.
+    read_text: Option<(String, String)>,
 }
 
 #[derive(Clone, Default)]
@@ -431,7 +435,8 @@ struct Burst {
 }
 
 /// The words a text field's `value` holds: a plain text's, or each block of a rich text's on a
-/// line of its own.
+/// line of its own. A rich text reads as the runtime hands it over (`rich`), or as the store
+/// keeps it (`blocks`): both are the same paragraphs.
 fn words_of(value: &Json) -> String {
     fn blocks(held: &[Json], out: &mut String) {
         for block in held {
@@ -448,7 +453,11 @@ fn words_of(value: &Json) -> String {
         return text.clone();
     }
     let mut out = String::new();
-    if let Some(rich) = value.get("rich").and_then(Json::as_array) {
+    let rich = value
+        .get("rich")
+        .or_else(|| value.get("blocks"))
+        .and_then(Json::as_array);
+    if let Some(rich) = rich {
         blocks(rich, &mut out);
     }
     out
@@ -1465,7 +1474,12 @@ impl ResourceStore {
     /// the person is typing: the burst's own. A change that is no letter of a text field typed
     /// by a person (a press, a command, an action, an undo) ends the burst; a letter of
     /// another field, by another person or after a pause starts one.
-    fn burst_invocation(&self, note: &ChangeNote) -> Option<String> {
+    ///
+    /// The letter is the person's own change: what they typed onto what their control showed.
+    /// Another member's words arriving between two letters do not end the burst, whether the
+    /// control shows them by the next letter (the store's read has them) or does not yet (the
+    /// person's last write has not been overtaken by a read).
+    fn burst_invocation(&self, note: &ChangeNote, state: &TxnState) -> Option<String> {
         let typed = note.action == RUNTIME_EDIT
             && note.invocation.is_none()
             && self.inner.runs.borrow().is_empty()
@@ -1482,6 +1496,12 @@ impl ResourceStore {
         let now = tilo_clock::now();
         let shape = note.args.get(1).and_then(shape_of);
         let text = note.args.get(1).map(words_of).unwrap_or_default();
+        let read = state
+            .dirty
+            .get(resource)
+            .and_then(|dirty| dirty.read_text.as_ref())
+            .filter(|(written, _)| written.as_str() == field)
+            .map(|(_, words)| words.as_str());
         // A keystroke that reshapes the text is a step of its own, which the letters after it
         // join: undo takes the heading back and leaves the words typed before it.
         let invocation = match burst.take() {
@@ -1490,7 +1510,8 @@ impl ResourceStore {
                     && held.field == field
                     && held.by == note.invoker
                     && held.shape == shape
-                    && one_keystroke(&held.text, &text)
+                    && (one_keystroke(&held.text, &text)
+                        || read.is_some_and(|was| one_keystroke(was, &text)))
                     && now.duration_since(held.at) < self.inner.edit_pause.get() =>
             {
                 held.invocation
@@ -3921,6 +3942,37 @@ impl ResourceStore {
         Ok(put)
     }
 
+    /// The words the text field `field_id` (named `name`, `indexed` or kept as content) holds
+    /// before the change `m` writes it, as this store reads them, by field id: `None` when `m`
+    /// writes no text. What a person's control shows is what their store last read of the
+    /// field, so their own change is the one compared with these words.
+    fn read_text_of(
+        &self,
+        m: &Mutation,
+        field_id: &str,
+        name: &str,
+        indexed: bool,
+        held: &mut Held,
+        id: &str,
+    ) -> Result<Option<(String, String)>, StoreError> {
+        if !matches!(m, Mutation::SetText { .. } | Mutation::SetRich { .. }) {
+            return Ok(None);
+        }
+        let words = if indexed {
+            match held.fields.get(name) {
+                Some(Cell::One(Value::Text(was))) => was.clone(),
+                _ => String::new(),
+            }
+        } else {
+            self.content(held, id)?;
+            held.content
+                .as_ref()
+                .and_then(|content| content.get(name))
+                .map_or_else(String::new, words_of)
+        };
+        Ok(Some((field_id.to_owned(), words)))
+    }
+
     /// Note what a write of `text` into the text field `field_id` (named `name`, `indexed` or
     /// kept as content) of `at` wrote ([`Self::take_wrote`]).
     fn note_text_written(
@@ -4139,6 +4191,9 @@ impl ResourceStore {
         let mut held = self.held_at(at)?;
         let mut put = false;
         let mut edits = Vec::new();
+        // The words the text this change writes reads before it writes it, as this store has
+        // them: what a person types onto, and what their burst of typing is judged against.
+        let read_text = self.read_text_of(m, &field_id, &name, indexed, &mut held, &id)?;
         put |= self.write_links(txn, m, &id, &name, entry.as_ref(), &mut held)?;
         if let Mutation::SetText { text, .. } = m {
             self.note_text_written(at, &field_id, &name, indexed, &mut held, text)?;
@@ -4223,6 +4278,7 @@ impl ResourceStore {
         self.write(txn, &id, Some(held), |dirty| {
             dirty.put |= put;
             dirty.edits.extend(edits);
+            dirty.read_text = read_text;
         })?;
         // The item's field, and nothing of the collection it is in: an edit neither adds, removes
         // nor moves an item, and the views that filter or order the collection by this field
@@ -4599,8 +4655,8 @@ impl ResourceStore {
             .collect()
     }
 
-    fn stamp(&self, note: &ChangeNote, migration: bool) -> Stamp {
-        let burst = self.burst_invocation(note);
+    fn stamp(&self, state: &TxnState, note: &ChangeNote, migration: bool) -> Stamp {
+        let burst = self.burst_invocation(note, state);
         let (acted_for, acting) = self.acted_for();
         // Who reads the change is the store's to mark, as it places what the change touched.
         let context = acting;
@@ -6455,7 +6511,7 @@ impl Store for ResourceStore {
                 }
             }
         };
-        let stamp = self.stamp(note, migrating.is_some());
+        let stamp = self.stamp(&state, note, migrating.is_some());
         let commands = self.commands(&state, &stamp);
         let by = note.invoker.clone();
         let mut state = state;

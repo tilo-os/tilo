@@ -174,6 +174,37 @@ fn typing_at_both_ends_keeps_both_while_the_others_words_arrive() {
     assert_eq!(state(&ada, &at), state(&grace, &at));
 }
 
+/// A run of typing is one step of the person's even while another member types in the same
+/// title: the other's letters reach this device's store between two of the person's own, and
+/// the window shows them by the next letter typed. One undo takes back the whole of the
+/// person's run, and leaves the other member's word.
+#[test]
+fn a_run_of_typing_is_one_undo_while_the_others_letters_arrive() {
+    let (ada, at) = checklist();
+    let item = add(&ada, &at, "Buy milk and bread");
+    let grace = fork(&ada, "grace");
+    let ada_view = ada.view(APP);
+    let grace_view = grace.view(APP);
+    // Ada types her word at the title's end, and grace hers at its start.
+    type_into(&ada, &ada_view, "Item", "title", "Buy milk and bread ");
+    type_into(&ada, &ada_view, "Item", "title", "Buy milk and bread t");
+    type_into(&grace, &grace_view, "Item", "title", "OBuy milk and bread");
+    // Grace's word reaches Ada's store while Ada is mid-word, and the window shows it by the
+    // next letter typed there.
+    grace.send_to(&ada);
+    type_into(&ada, &ada_view, "Item", "title", "OBuy milk and bread to");
+    type_into(&ada, &ada_view, "Item", "title", "OBuy milk and bread tod");
+    type_into(&ada, &ada_view, "Item", "title", "OBuy milk and bread toda");
+    type_into(&ada, &ada_view, "Item", "title", "OBuy milk and bread today");
+    ada.sync_with(&grace);
+    assert_eq!(title(&ada, &item), "OBuy milk and bread today");
+    // One undo takes back Ada's whole run, and only that: grace's word stays.
+    assert!(ada.undo_last());
+    assert_eq!(title(&ada, &item), "OBuy milk and bread");
+    ada.sync_with(&grace);
+    assert_eq!(title(&grace, &item), "OBuy milk and bread");
+}
+
 /// Different fields of one item never conflict, and a register written on both sides settles on
 /// the same value everywhere.
 #[test]
