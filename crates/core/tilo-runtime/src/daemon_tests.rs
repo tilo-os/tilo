@@ -4881,3 +4881,58 @@ fn a_daemon_serves_past_a_stops_bound_until_told_and_then_stops_within_it() {
     assert!(error.to_string().contains("serving this device"), "{error}");
     drop(keep);
 }
+
+const NATIVE_PART_TEST: &str =
+    "daemon::tests::a_native_parts_link_is_served_as_its_package_and_reaches_no_account";
+
+/// A package's native part's link, handed over as the session's runtime took it (non-blocking),
+/// is served as the package: its asks are answered, and it reaches no more than the package
+/// does. The person's account, which answers as their own key, refuses it by the package's name.
+#[test]
+fn a_native_parts_link_is_served_as_its_package_and_reaches_no_account() {
+    use crate::RuntimeServices as _;
+    use std::time::Instant;
+    use tilo_actions::remote::{
+        ActionCallError, ActionProvider as _, Caller, InvokeRequest, ReceiptStatus,
+    };
+    const PART: &str = "com.example.shapes";
+    let Some(root) = crate::device::services::tests::isolated_root(NATIVE_PART_TEST) else {
+        return;
+    };
+    let daemon = std::sync::Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().expect("the person's workspace");
+    let (served, held) = std::os::unix::net::UnixStream::pair().unwrap();
+    served.set_nonblocking(true).unwrap();
+    super::serve_native_part(&daemon, PART, &workspace, served).unwrap();
+    let line = tilo_action_line::LineClient::of_stream(held).unwrap();
+    // The part names nobody: the link says whose it is.
+    let caller = Caller::local_person("").in_workspace(&workspace);
+    let deadline = Instant::now() + tilo_test_env::hang_bound();
+    let status = loop {
+        let ask = InvokeRequest::at_path("account/workspaces#list", serde_json::Map::new());
+        match line
+            .invoke(&caller, ask)
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+        {
+            Some(Ok(receipt)) => break receipt.status,
+            other => {
+                assert!(
+                    Instant::now() < deadline,
+                    "the part's ask was never answered: {other:?}"
+                );
+                std::thread::park_timeout(Duration::from_millis(50));
+            }
+        }
+    };
+    match status {
+        ReceiptStatus::Rejected {
+            error: ActionCallError::Refused { reason },
+        } => assert!(
+            reason.contains(PART) && reason.contains("the person's account"),
+            "refused as the package, in words that say whose the account is: {reason}"
+        ),
+        other => panic!("a native part reached the person's account: {other:?}"),
+    }
+}
