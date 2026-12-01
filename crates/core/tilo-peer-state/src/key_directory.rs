@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use collab_types::{Ed25519PublicKey, NamedReaders, signer::MaybeSendSync};
-use key_group::{KeyDirectory, policy_instant};
+use key_group::{KeyDirectory, OwnGroupRule, policy_instant};
 use tilo_clock::time::{SystemTime, UNIX_EPOCH};
 use tilo_desktop_model::WorkspaceId;
 
@@ -27,9 +27,9 @@ pub trait KeyStates: MaybeSendSync {
         read: impl FnOnce(&StatePeer, Option<Follower>, Readers<'_>) -> R,
     ) -> Option<R>;
     fn founds(&self, workspace: WorkspaceId) -> bool;
-    /// Whether this device may found the group of `person`'s own reader set in `workspace`
-    /// ([`StatePeer::founds_own_group`]).
-    fn founds_own_group(&self, workspace: WorkspaceId, person: [u8; 32]) -> bool;
+    /// What the workspace's rule says of this device and the group of `person`'s own reader set
+    /// in `workspace` ([`StatePeer::own_group_rule`]).
+    fn own_group(&self, workspace: WorkspaceId, person: [u8; 32]) -> OwnGroupRule;
     /// Whether this device reads `workspace`'s state here now.
     fn reads(&self, workspace: WorkspaceId) -> bool {
         self.with_key_state(workspace, |_, _, _| ()).is_some()
@@ -124,8 +124,8 @@ impl<S: KeyStates> KeyDirectory for StateDirectory<S> {
         self.states.founds(workspace)
     }
 
-    fn founds_own_group(&self, workspace: WorkspaceId, person: &[u8; 32]) -> bool {
-        self.states.founds_own_group(workspace, *person)
+    fn own_group(&self, workspace: WorkspaceId, person: &[u8; 32]) -> OwnGroupRule {
+        self.states.own_group(workspace, *person)
     }
 
     fn reads(&self, workspace: WorkspaceId) -> bool {

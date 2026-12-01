@@ -696,13 +696,22 @@ struct Site {
     owner: DeviceCert,
     host: ServiceWorkspaceActions,
     root: SigningKey,
+    /// The site's device keys.
+    keys: Arc<crate::workspaces::fixtures::TestGroupKeys>,
 }
 
 impl Site {
     async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (key, owner) = hosting_device();
-        let server = test_host(dir.path(), &key, &owner).await;
+        let keys = Arc::new(crate::workspaces::fixtures::TestGroupKeys::default());
+        let server = crate::workspaces::fixtures::test_host_holding(
+            dir.path(),
+            &key,
+            &owner,
+            Arc::clone(&keys),
+        )
+        .await;
         let home = open(server.workspaces()).await;
         let host = super::super::tests::host_dispatch(server.workspaces());
         let root = SigningKey::from_bytes(&rand::random());
@@ -713,6 +722,7 @@ impl Site {
             owner,
             host,
             root,
+            keys,
         }
     }
 
@@ -1234,6 +1244,62 @@ async fn an_agents_make_on_its_persons_device_is_made_once_on_their_yes() {
         "{no:?}"
     );
     assert_eq!(workspaces.own_workspaces_of(&here).len(), before);
+    site.server.shutdown().await;
+}
+
+/// A make the person said yes to, whose write of their list needs keys the workspace's rule
+/// keeps this device from, ends in those words: it neither waits on keys that never come nor
+/// stays in the asked record it waited in for an answer the person already gave.
+#[tokio::test]
+async fn a_make_after_the_yes_whose_keys_never_come_here_ends_in_words() {
+    let site = Site::new().await;
+    let (workspaces, host, _, _) = site.parts();
+    workspaces
+        .serve_at_root(Arc::new(crate::workspaces::fixtures::RootIn(
+            SigningKey::from_bytes(&[1; 32]),
+        )))
+        .unwrap();
+    crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .expect("the site founds its person's own workspace");
+    let (owner, here) = (&site.owner, site.owner.user_public_key);
+    let reached = create_own(host, owner, json!({"name": "Home"}))
+        .await
+        .unwrap();
+    let narrow = held_to(
+        &SigningKey::from_bytes(&[1; 32]),
+        &reached.workspace.workspace,
+    );
+    let waits = asked_by(host, &narrow, own_request(json!({"name": "More"})))
+        .await
+        .unwrap();
+    let asked = kept_at_root(workspaces, &waits).await;
+    taken_in(workspaces, &asked.at).await;
+    // The person's own workspace, which holds their list, certifies this device under another
+    // root from now on.
+    site.keys.rule(
+        &tilo_server_protocol::servers::person_workspace_id(&here),
+        key_group::OwnGroupRule::Outside,
+    );
+    answer_at_root(
+        workspaces,
+        (here, owner.device_public_key),
+        &asked.at,
+        (tilo_actions::remote::asked::Offer::Approve, Vec::new()),
+    )
+    .await
+    .unwrap();
+    let made = ended(host, &narrow, waits.invocation()).await;
+    let tilo_actions::InvocationUpdate::Failed { error, .. } = &made else {
+        panic!("the make fails in words: {made:?}");
+    };
+    assert!(
+        error
+            .message
+            .contains("This device can't read this workspace's private records."),
+        "{made:?}"
+    );
+    assert!(RecordRef::waited_in(&made).is_none());
     site.server.shutdown().await;
 }
 

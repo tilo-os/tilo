@@ -988,7 +988,7 @@ async fn followed(
                 // still past `until`.
                 let now = UpdateMark::of(&moving);
                 if now == seen || tilo_clock::now() >= until {
-                    return Err(unfinished());
+                    return Err(still_going(&moving));
                 }
                 seen = now;
             }
@@ -999,6 +999,24 @@ async fn followed(
 /// An operation the server did not finish within the span it was followed.
 fn unfinished() -> DeviceRefusal {
     DeviceRefusal::unanswered("the server did not finish what was asked of it")
+}
+
+/// An operation still under way as `update` says once the span it was followed is over: what it
+/// waits for, in the person's words, where its work says ([`CONFIRMING_PHASE`]), else
+/// [`unfinished`].
+///
+/// [`CONFIRMING_PHASE`]: tilo_actions::remote::CONFIRMING_PHASE
+fn still_going(update: &InvocationUpdate) -> DeviceRefusal {
+    match update {
+        InvocationUpdate::Progress {
+            phase,
+            message: Some(waits_for),
+            ..
+        } if phase == tilo_actions::remote::CONFIRMING_PHASE => {
+            DeviceRefusal::unanswered(waits_for)
+        }
+        _ => unfinished(),
+    }
 }
 
 /// An operation of the server's own that waits in its asked record for its person's yes: what a

@@ -352,3 +352,10 @@ profile-binding-profile-invalid = Eine Profil-Verknüpfung ist ungültig.
 
 workspace-admit-person-device-only = Nur das Gerät einer Person darf einen Arbeitsbereich auf diesem Weg betreten.
 workspace-admit-not-member = Diese Person ist kein Mitglied dieses Arbeitsbereichs.
+
+# A write of what only the person reads, and the keys it needs: this device
+# can never read them, it waits for another device of theirs to confirm it,
+# or that device did not confirm it in time.
+keys-outside = Dieses Gerät kann die privaten Einträge dieses Arbeitsbereichs nicht lesen.
+keys-confirming = Warten, bis dein anderes Gerät dieses Gerät bestätigt
+keys-unconfirmed = Dein anderes Gerät hat dieses nicht rechtzeitig bestätigt, daher kann dieses Gerät die privaten Einträge dieses Arbeitsbereichs noch nicht lesen. Öffne Tilo auf deinem anderen Gerät und versuche es dann erneut.

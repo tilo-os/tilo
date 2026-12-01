@@ -122,18 +122,38 @@ impl Workspaces {
     /// their own workspace: whether it wrote. A device that keeps no copy of it
     /// writes nothing, and neither does one keeping a copy another device hosts.
     pub async fn list_for(&self, person: &[u8; 32], workspace: &str, name: &str) -> bool {
+        self.listed_for(person, workspace, name)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, %workspace, "the person's list of workspaces was not written");
+                false
+            })
+    }
+
+    /// [`Self::list_for`], failing as the list's write failed: what a make of a workspace answers,
+    /// so a list this device can never write, or waited for another device to let it write and
+    /// was not let in, ends the make in those words rather than leaving it under way.
+    ///
+    /// # Errors
+    /// The list's write failed.
+    pub(super) async fn listed_for(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        name: &str,
+    ) -> Result<bool, String> {
         // Their own workspace holds the list; the list never names it.
         if workspace == person_workspace_id(person) {
-            return false;
+            return Ok(false);
         }
         // Whether there is a list to write is read before the workspace it would name is opened
         // for its address: a device that writes nothing here opens nothing either.
         if !self.writes_person_list(person).await {
-            return false;
+            return Ok(false);
         }
         let kept = self.kept_at(workspace).await;
         let changes = listing(workspace, name, kept.as_ref());
-        self.write_person_list(person, changes).await
+        self.written_person_list(person, changes).await
     }
 
     /// [`Self::list_for`] by name alone, with no address to enter it at yet: a workspace on its
@@ -388,27 +408,36 @@ impl Workspaces {
         person: &[u8; 32],
         changes: Vec<Invoke<WorkspaceList>>,
     ) -> bool {
+        self.written_person_list(person, changes)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "the person's list of workspaces was not written");
+                false
+            })
+    }
+
+    /// [`Self::write_person_list`], failing as the write failed.
+    async fn written_person_list(
+        &self,
+        person: &[u8; 32],
+        changes: Vec<Invoke<WorkspaceList>>,
+    ) -> Result<bool, String> {
         // Only the device that hosts their own workspace writes its list: a device synced with
         // the one serving it reaches that list through it, and a write here would wait on the
         // group whose keys that device keeps — the wait a caller of this device's own work must
         // not spend on a workspace this computer has not entered yet.
         if !self.writes_person_list(person).await {
-            return false;
+            return Ok(false);
         }
         let own = person_workspace_id(person);
         if changes.is_empty() {
-            return true;
+            return Ok(true);
         }
         // One write for the whole listing: a listing is up to three changes of the one record, and
         // a write of it is a sync of the record's store. Written one change at a time, a workspace
         // made waits for the disk three times.
-        if let Err(error) =
-            person_workspace::apply_actions_on(self, &own, IDENTITY_LIST, changes, None).await
-        {
-            tracing::warn!(%error, %own, "the person's list of workspaces was not written");
-            return false;
-        }
-        true
+        person_workspace::apply_actions_on(self, &own, IDENTITY_LIST, changes, None).await?;
+        Ok(true)
     }
 }
 

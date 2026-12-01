@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use key_group::{ContentKeys, KeysNow};
+use key_group::{ContentKeys, KeysNow, OwnGroupRule};
 
 use super::sealed_documents::DocumentKeys;
 use super::{DeviceKeys, HostedWorkspace};
@@ -43,7 +43,34 @@ impl WantedKeys {
 
     /// Wait for the keys, opening the group when it has none yet: called with no workspace's
     /// lock taken.
+    ///
+    /// The workspace's rule decides how ([`OwnGroupRule`]). Keys of a group it keeps this device
+    /// out of are never waited for: the write fails at once, in words. Keys another device of the
+    /// person is to hand this one, or that wait for it to confirm this device, are waited for
+    /// with the call that writes saying so, for as long as this device goes between two asks
+    /// ([`key_group::REQUEST_LONGEST`]); still not here then, the write fails in words too.
     async fn arrive(&self) -> Result<ContentKeys, String> {
+        match self.device.own_group_rule(&self.group, &self.readers) {
+            Some(OwnGroupRule::Outside) => Err(outside()),
+            Some(OwnGroupRule::Waits | OwnGroupRule::Joins) => {
+                let _shown = super::operation_status::waiting(words(CONFIRMING));
+                match tokio::time::timeout(key_group::REQUEST_LONGEST, self.opened()).await {
+                    Ok(Ok(keys)) => Ok(keys),
+                    Ok(Err(error)) => {
+                        tracing::debug!(group = %self.group, %error, "another device of the person did not confirm this one");
+                        Err(unconfirmed(
+                            self.device.own_group_rule(&self.group, &self.readers),
+                        ))
+                    }
+                    Err(_) => Err(unconfirmed(None)),
+                }
+            }
+            Some(OwnGroupRule::Founds) | None => self.opened().await,
+        }
+    }
+
+    /// The device's answer for the keys, opening the group when it has none yet.
+    async fn opened(&self) -> Result<ContentKeys, String> {
         match self
             .device
             .group_keys(&self.group, &self.readers, true)
@@ -63,6 +90,34 @@ impl WantedKeys {
                 tracing::debug!(group = %self.group, %error, "a group's keys are not here yet");
             }
         });
+    }
+}
+
+/// What a call under way shows while its write waits for another device of the person to
+/// confirm this one.
+const CONFIRMING: &str = "keys-confirming";
+/// Why a write fails whose keys this device never reads.
+const OUTSIDE: &str = "keys-outside";
+/// Why a write fails whose keys no device of the person handed this one in time.
+const UNCONFIRMED: &str = "keys-unconfirmed";
+
+/// The message `key` of the service's catalogue.
+fn words(key: &str) -> String {
+    crate::i18n::message(None, key, &tilo_history::FluentArgs::new())
+}
+
+/// Why a write fails whose keys the workspace's rule keeps this device from.
+pub(in crate::workspaces) fn outside() -> String {
+    words(OUTSIDE)
+}
+
+/// Why a write fails that waited for another device of the person and was never let in: the
+/// rule's answer once the wait is over, which may have moved to keeping this device out.
+fn unconfirmed(rule: Option<OwnGroupRule>) -> String {
+    if rule == Some(OwnGroupRule::Outside) {
+        outside()
+    } else {
+        words(UNCONFIRMED)
     }
 }
 
@@ -329,5 +384,86 @@ mod tests {
             .wait(Unkept::Busy(wanted))
             .await
             .expect("the pass is waited out, not counted as an arrival that went");
+    }
+
+    /// A device whose workspace's rule answers `0` for the group a write waits for, and which
+    /// never answers with its keys: it counts the asks.
+    struct Ruled(OwnGroupRule, std::sync::atomic::AtomicUsize);
+
+    impl GroupKeys for Ruled {
+        fn group_keys<'a>(
+            &'a self,
+            _workspace: &'a str,
+            _readers: &'a str,
+            _create: bool,
+        ) -> GroupKeysAnswerFuture<'a> {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Box::pin(std::future::pending())
+        }
+
+        fn own_group_rule(&self, _workspace: &str, _readers: &str) -> Option<OwnGroupRule> {
+            Some(self.0)
+        }
+    }
+
+    fn ruled(rule: OwnGroupRule) -> (Arc<Ruled>, Unkept) {
+        let device = Arc::new(Ruled(rule, std::sync::atomic::AtomicUsize::new(0)));
+        let keys: DeviceKeys = device.clone();
+        let group = collab_types::WorkspaceId::new().to_string();
+        let wanted = WantedKeys::new(&keys, group, "author".to_owned());
+        (device, Unkept::Keys(wanted))
+    }
+
+    /// The workspace certifies this device under another root than the person's: a write of
+    /// what only they read fails at once, in words, and asks for no keys it can never have.
+    #[tokio::test(start_paused = true)]
+    async fn a_write_whose_keys_this_device_can_never_read_fails_at_once_in_words() {
+        let (device, unkept) = ruled(OwnGroupRule::Outside);
+        let started = tokio::time::Instant::now();
+        let refused = KeyWaits::default()
+            .wait(unkept)
+            .await
+            .expect_err("a group the rule keeps this device out of is never waited for");
+        assert_eq!(refused, outside());
+        assert_eq!(
+            refused,
+            "This device can't read this workspace's private records."
+        );
+        assert_eq!(started.elapsed(), std::time::Duration::ZERO);
+        assert_eq!(device.1.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    /// A write waiting for another device of the person to confirm this one says so on the call
+    /// it runs for, for as long as it waits, and fails in words once that device has not answered
+    /// within the longest a device goes between two asks.
+    #[tokio::test(start_paused = true)]
+    async fn a_write_waiting_for_the_persons_other_device_says_so_and_fails_in_words_in_time() {
+        let (_, unkept) = ruled(OwnGroupRule::Waits);
+        let shown = crate::workspaces::operation_status::Shown::default();
+        let said = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let saying = Arc::clone(&said);
+        shown.follow(Box::new(move |words| {
+            saying.lock().unwrap().push(words.map(str::to_owned));
+        }));
+        let started = tokio::time::Instant::now();
+        let refused = shown
+            .around(async { KeyWaits::default().wait(unkept).await })
+            .await
+            .expect_err("no wait for another device goes on without end");
+        assert_eq!(started.elapsed(), key_group::REQUEST_LONGEST);
+        assert_eq!(refused, words(UNCONFIRMED));
+        assert!(
+            refused.contains("didn't confirm this one in time"),
+            "{refused}"
+        );
+        assert_eq!(
+            *said.lock().unwrap(),
+            [
+                None,
+                Some("Waiting for your other device to confirm this one".to_owned()),
+                None
+            ],
+            "the call says what it waits for while it waits, and nothing once it is over"
+        );
     }
 }

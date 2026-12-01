@@ -226,6 +226,10 @@ impl GroupKeys for DeviceGroupKeys {
         Box::pin(async move { self.keys.join_group(workspace, readers).await })
     }
 
+    fn own_group_rule(&self, workspace: &str, readers: &str) -> Option<key_group::OwnGroupRule> {
+        self.keys.own_group_rule(workspace, readers)
+    }
+
     fn group_keys_now<'a>(&'a self, workspace: &'a str, readers: &'a str) -> KeysNowFuture<'a> {
         Box::pin(async move {
             if readers == collab_types::EVERY_MEMBER

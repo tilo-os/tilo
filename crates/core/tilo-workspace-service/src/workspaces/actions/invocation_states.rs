@@ -337,16 +337,43 @@ pub(super) fn signed_after_yes(
 }
 
 /// Answer that `call` runs, record it so, and record how it ends once `work` does: the caller
-/// follows it there.
+/// follows it there. While it runs, what its work waits for (`shown`) is its state: a write
+/// waiting for another device of the person to confirm this one says so, and is under way again
+/// once the wait is over.
 pub(super) fn still_running(
     actions: &Actions,
     call: Call,
     work: tokio::task::JoinHandle<Result<Answered, ActionCallError>>,
+    shown: &crate::workspaces::operation_status::Shown,
 ) -> InvocationReceipt {
     let invocation = call.request.invocation;
     let accepted = InvocationState::new(invocation, InvocationUpdate::Accepted { invocation });
     let receipt = accepted.receipt();
     actions.log().complete(&invocation, accepted);
+    let (following, caller) = (actions.clone(), call.caller.clone());
+    shown.follow(Box::new(move |words| {
+        let update = words.map_or(InvocationUpdate::Accepted { invocation }, |words| {
+            InvocationUpdate::Progress {
+                invocation,
+                sequence: 1,
+                phase: tilo_actions::remote::CONFIRMING_PHASE.to_owned(),
+                completed: None,
+                total: None,
+                message: Some(words.to_owned()),
+            }
+        });
+        let mut log = following.log();
+        // An ending recorded already stands: the wait it ended is no state of the call's.
+        if log
+            .get(&caller, &invocation)
+            .is_some_and(InvocationState::is_terminal)
+        {
+            return;
+        }
+        log.complete(&invocation, InvocationState::new(invocation, update));
+        drop(log);
+        following.moved();
+    }));
     let actions = actions.clone();
     actions.shared.runtime.clone().spawn(async move {
         if let Err(error) = ended(&actions, &call, work.await).await {

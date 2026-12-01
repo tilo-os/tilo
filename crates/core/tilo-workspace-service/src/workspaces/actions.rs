@@ -4406,7 +4406,10 @@ impl InWorkspace {
                 call.caller.clone(),
                 call.request.clone(),
             );
-            let mut work = runtime.spawn(async move {
+            // What the work waits for while it runs, which the call's state shows once it
+            // answers that it is under way.
+            let shown = super::operation_status::Shown::default();
+            let mut work = runtime.spawn(shown.clone().around(async move {
                 Box::pin(workspaces.answer_call(
                     workspace_id,
                     &caller,
@@ -4414,10 +4417,10 @@ impl InWorkspace {
                     &request,
                 ))
                 .await
-            });
+            }));
             let answered = match answered_within(&mut work, Some(wait)).await {
                 Some(ran) => ended(&host, &call, ran).await,
-                None => Ok(still_running(&host, call, work)),
+                None => Ok(still_running(&host, call, work, &shown)),
             };
             host.moved();
             answered

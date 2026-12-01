@@ -336,16 +336,16 @@ impl KeyStates for Directory {
     }
 
     /// The workspace's rule, read off its copy as the service keeps it: a copy it keeps itself, or
-    /// one it joined through another device.
-    fn founds_own_group(&self, workspace: WorkspaceId, person: [u8; 32]) -> bool {
+    /// one it joined through another device. A workspace not read here yet waits for it.
+    fn own_group(&self, workspace: WorkspaceId, person: [u8; 32]) -> key_group::OwnGroupRule {
         let own: Vec<_> = self.founders.lock_recover().iter().copied().collect();
         let Some((copy, (keeps, joined))) = self.read(workspace, |state| {
             (
-                state.founds_own_group(&own, true, person).is_ok(),
-                state.founds_own_group(&own, false, person).is_ok(),
+                state.own_group_rule(&own, true, person),
+                state.own_group_rule(&own, false, person),
             )
         }) else {
-            return false;
+            return key_group::OwnGroupRule::Waits;
         };
         match copy {
             Held::Hosts => keeps,

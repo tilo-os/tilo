@@ -218,6 +218,9 @@ pub struct TestGroupKeys {
     joining: Mutex<std::collections::BTreeSet<String>>,
     /// Each group the device founded itself, by how many times: a genesis of its own.
     founded: Mutex<BTreeMap<String, usize>>,
+    /// A workspace whose groups the workspace's rule answers for, and what it answers
+    /// ([`Self::rule`]).
+    ruled: Mutex<Option<(collab_types::WorkspaceId, key_group::OwnGroupRule)>>,
 }
 
 impl Default for TestGroupKeys {
@@ -233,6 +236,7 @@ impl Default for TestGroupKeys {
             reader_sets: false,
             joining: Mutex::default(),
             founded: Mutex::default(),
+            ruled: Mutex::default(),
         }
     }
 }
@@ -357,6 +361,25 @@ impl TestGroupKeys {
         }
     }
 
+    /// The workspace's rule answers `rule` for every group of `workspace`, as a device's key
+    /// service reads the rule of a person's own reader set: this device holds none of their keys,
+    /// fails at once where the rule keeps it out, and never hears back where it waits for another
+    /// device of the person.
+    ///
+    /// # Panics
+    /// `workspace` is no workspace's id.
+    pub fn rule(&self, workspace: &str, rule: key_group::OwnGroupRule) {
+        let workspace = collab_types::WorkspaceId::parse(workspace).expect("a workspace id");
+        *self.ruled.lock().expect("the fixture's rule") = Some((workspace, rule));
+    }
+
+    /// What the rule answers for the group `workspace` (a key scope) names, where it answers.
+    fn ruled(&self, workspace: &str) -> Option<key_group::OwnGroupRule> {
+        let scope = neighbour_wire::KeyScope::parse(workspace)?;
+        let (ruled, rule) = (*self.ruled.lock().expect("the fixture's rule"))?;
+        (scope.workspace() == ruled).then_some(rule)
+    }
+
     /// Simulate startup of a device service whose persisted keys are not open yet.
     pub fn pause(&self, paused: bool) {
         self.paused
@@ -443,6 +466,15 @@ impl GroupKeys for TestGroupKeys {
             if self.paused.load(std::sync::atomic::Ordering::Acquire) {
                 return Some(Err("the fixture's key service is not ready".into()));
             }
+            match self.ruled(workspace) {
+                Some(key_group::OwnGroupRule::Outside) => {
+                    return Some(Err(key_group::OUTSIDE_OWN_GROUP.into()));
+                }
+                Some(key_group::OwnGroupRule::Waits | key_group::OwnGroupRule::Joins) => {
+                    return std::future::pending().await;
+                }
+                Some(key_group::OwnGroupRule::Founds) | None => {}
+            }
             let group = self.group_of(workspace, readers);
             let workspace = group.as_str();
             let held = {
@@ -525,6 +557,11 @@ impl GroupKeys for TestGroupKeys {
         {
             return Box::pin(std::future::ready(KeysNow::Busy));
         }
+        if self.ruled(workspace).is_some() {
+            return Box::pin(std::future::ready(KeysNow::Absent(
+                "the workspace's rule answers for this group".to_owned(),
+            )));
+        }
         let _ = readers;
         let group = self.group_of(workspace, readers);
         let held = {
@@ -535,6 +572,10 @@ impl GroupKeys for TestGroupKeys {
             Some(keys) => KeysNow::Keys(keys),
             None => KeysNow::Absent("this channel has no keys yet".to_owned()),
         }))
+    }
+
+    fn own_group_rule(&self, workspace: &str, _readers: &str) -> Option<key_group::OwnGroupRule> {
+        self.ruled(workspace)
     }
 
     fn keys_changed<'a>(&'a self, _workspace: &'a str, after: u64) -> KeysChangedFuture<'a> {

@@ -65,6 +65,7 @@ pub use copies::{
     COPY_POLICY_KEY, CopyPolicy, CopyRole, CopyStatus, HELD_COPIES_KEY, HeldCopy, HolderCopy,
     Missing, Shortfall,
 };
+pub use own_group::NotFounding;
 mod leases;
 pub use leases::{CLOCK_SKEW_NS, LEASES_KEY, Lease, LeaseClaim, unranked, vm_lease, vm_rank};
 mod schedules;

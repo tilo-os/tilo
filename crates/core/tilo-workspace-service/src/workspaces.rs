@@ -189,6 +189,7 @@ mod resources;
 mod shared_store;
 pub use resources::RecordFailure;
 pub use resources::person_reading;
+mod operation_status;
 mod revocations;
 mod wanted_keys;
 pub use own::OwnWorkspaceOffer;

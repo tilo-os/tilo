@@ -148,18 +148,18 @@ impl Directory {
             .flatten()
     }
 
-    /// Whether this device may found `group` when it needs its keys and no genesis reached it:
-    /// the group of one person's own reader set is founded only where the workspace's rule says
-    /// ([`KeyDirectory::founds_own_group`]); any other group by whichever of its readers first
-    /// needs its keys.
-    pub(super) fn founds_reader_group(&self, group: WorkspaceId) -> bool {
+    /// What the workspace's rule says of this device and `group` when it needs its keys and no
+    /// genesis reached it: the group of one person's own reader set is founded only where the
+    /// workspace's rule says ([`KeyDirectory::own_group`]), and joined, waited for or never read
+    /// elsewhere; any other group is founded by whichever of its readers first needs its keys.
+    pub(super) fn own_group_rule(&self, group: WorkspaceId) -> super::OwnGroupRule {
         let Some(set) = self.groups.get(&group) else {
-            return true;
+            return super::OwnGroupRule::Founds;
         };
         let mut people = set.named.people.iter();
         match (set.named.role, people.next(), people.next()) {
-            (None, Some(person), None) => self.workspaces.founds_own_group(set.workspace, person),
-            _ => true,
+            (None, Some(person), None) => self.workspaces.own_group(set.workspace, person),
+            _ => super::OwnGroupRule::Founds,
         }
     }
 
@@ -269,8 +269,8 @@ impl KeyDirectory for Directory {
         self.workspaces.reader_devices(workspace, named, now)
     }
 
-    fn founds_own_group(&self, workspace: WorkspaceId, person: &[u8; 32]) -> bool {
-        self.workspaces.founds_own_group(workspace, person)
+    fn own_group(&self, workspace: WorkspaceId, person: &[u8; 32]) -> super::OwnGroupRule {
+        self.workspaces.own_group(workspace, person)
     }
 
     fn policy_epoch(&self) -> Option<u64> {

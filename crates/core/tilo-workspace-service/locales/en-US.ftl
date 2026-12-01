@@ -358,3 +358,10 @@ profile-binding-profile-invalid = A profile binding is not valid.
 
 workspace-admit-person-device-only = Only a person's device may enter a workspace this way.
 workspace-admit-not-member = This person is not a member of the workspace.
+
+# A write of what only the person reads, and the keys it needs: this device
+# can never read them, it waits for another device of theirs to confirm it,
+# or that device did not confirm it in time.
+keys-outside = This device can't read this workspace's private records.
+keys-confirming = Waiting for your other device to confirm this one
+keys-unconfirmed = Your other device didn't confirm this one in time, so this device can't read this workspace's private records yet. Open Tilo on your other device, then try again.

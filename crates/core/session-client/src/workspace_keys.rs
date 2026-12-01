@@ -70,16 +70,15 @@ impl KeyStates for OwnerDirectory {
 
     /// The workspace's rule, for this device's own enrollment: a copy it founded itself, or one it
     /// joined through the workspace's host.
-    fn founds_own_group(&self, workspace: ModelWorkspaceId, person: [u8; 32]) -> bool {
+    fn own_group(&self, workspace: ModelWorkspaceId, person: [u8; 32]) -> key_group::OwnGroupRule {
         self.owner
             .with_current(workspace, |view| {
                 let own = [view.device().device_public_key];
                 Ok(view
                     .peer()
-                    .founds_own_group(&own, view.founded_here(), person)
-                    .is_ok())
+                    .own_group_rule(&own, view.founded_here(), person))
             })
-            .unwrap_or(false)
+            .unwrap_or(key_group::OwnGroupRule::Waits)
     }
 
     /// Announced whenever a workspace's governance moves, so a group re-checks on the change itself

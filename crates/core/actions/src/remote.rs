@@ -1391,6 +1391,11 @@ pub struct SignFacts {
 /// ([`SignFacts::awaited`]).
 pub const SIGNING_PHASE: &str = "signing";
 
+/// The phase of a call under way whose work waits for another device of its person to confirm
+/// the device it runs on: its message says so in the person's words, and the call ends, done or
+/// failed in words, once that device answers or the wait is over.
+pub const CONFIRMING_PHASE: &str = "confirming";
+
 impl SignFacts {
     /// `invocation`, a call its person said yes to, waiting for the device that asked it to sign
     /// its change on these facts: what that device reads as it follows the call

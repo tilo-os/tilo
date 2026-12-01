@@ -8,17 +8,57 @@
 //! settle on one genesis, as any group's founders do. Any other device asks to be let in, waits
 //! until the workspace certifies it, or takes no part.
 
+use key_group::OwnGroupRule;
+
 use crate::StatePeer;
 
-/// Why a device of the person never founds the group where another of their devices made the
-/// workspace.
-const JOINS: &str = "a device of the person made the workspace and founded the group their own \
-                     records seal under: this device joins it and never founds a second one \
-                     beside it";
+/// Why a device never founds the group of a person's own reader set
+/// ([`StatePeer::founds_own_group`]): what the rule says of it instead, and why in words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotFounding {
+    /// [`OwnGroupRule::Joins`], [`OwnGroupRule::Waits`] or [`OwnGroupRule::Outside`].
+    pub rule: OwnGroupRule,
+    why: &'static str,
+}
 
-/// Why a device another root certifies never founds the group.
-const OUTSIDE: &str = "the workspace certifies this device under another root than the person's: \
-                       it reads none of their own records";
+impl std::fmt::Display for NotFounding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.why)
+    }
+}
+
+/// A device of the person made the workspace and founded the group their own records seal
+/// under: this device joins it and never founds a second one beside it.
+const JOINS: NotFounding = NotFounding {
+    rule: OwnGroupRule::Joins,
+    why: "a device of the person made the workspace and founded the group their own records \
+          seal under: this device joins it and never founds a second one beside it",
+};
+
+/// The workspace certifies this device under another root than the person's.
+const OUTSIDE: NotFounding = NotFounding {
+    rule: OwnGroupRule::Outside,
+    why: "the workspace certifies this device under another root than the person's: it reads \
+          none of their own records",
+};
+
+/// The workspace does not certify this device yet.
+const UNCERTIFIED: NotFounding = NotFounding {
+    rule: OwnGroupRule::Waits,
+    why: "the workspace does not certify this device yet",
+};
+
+/// The workspace names no device it was made on yet.
+const NO_FOUNDER: NotFounding = NotFounding {
+    rule: OwnGroupRule::Waits,
+    why: "the workspace names no device it was made on yet",
+};
+
+/// The workspace does not certify the device it was made on yet.
+const FOUNDER_UNCERTIFIED: NotFounding = NotFounding {
+    rule: OwnGroupRule::Waits,
+    why: "the workspace does not certify the device it was made on yet",
+};
 
 impl StatePeer {
     /// Whether this workspace certifies `device` as one of `person`'s own: `Some(true)` when a
@@ -49,7 +89,7 @@ impl StatePeer {
         own: &[[u8; 32]],
         keeps: bool,
         person: [u8; 32],
-    ) -> Result<(), String> {
+    ) -> Result<(), NotFounding> {
         let founder = self.governance().founder();
         if keeps
             && let Some(founder) = founder
@@ -60,18 +100,16 @@ impl StatePeer {
             // it, and founds none of that person's own.
             return match self.certifies_as(founder, person) {
                 Some(true) => Ok(()),
-                Some(false) => Err(OUTSIDE.into()),
-                None => Err("the workspace does not certify this device yet".into()),
+                Some(false) => Err(OUTSIDE),
+                None => Err(UNCERTIFIED),
             };
         }
         let Some(founder) = founder else {
-            return Err("the workspace names no device it was made on yet".into());
+            return Err(NO_FOUNDER);
         };
         match self.certifies_as(founder, person) {
-            Some(true) => return Err(JOINS.into()),
-            None => {
-                return Err("the workspace does not certify the device it was made on yet".into());
-            }
+            Some(true) => return Err(JOINS),
+            None => return Err(FOUNDER_UNCERTIFIED),
             Some(false) => {}
         }
         match own
@@ -81,8 +119,16 @@ impl StatePeer {
             .flatten()
         {
             Some(true) => Ok(()),
-            Some(false) => Err(OUTSIDE.into()),
-            None => Err("the workspace does not certify this device yet".into()),
+            Some(false) => Err(OUTSIDE),
+            None => Err(UNCERTIFIED),
         }
+    }
+
+    /// [`Self::founds_own_group`] as the rule's answer: [`OwnGroupRule::Founds`] where the device
+    /// may found the group, else what it does instead.
+    #[must_use]
+    pub fn own_group_rule(&self, own: &[[u8; 32]], keeps: bool, person: [u8; 32]) -> OwnGroupRule {
+        self.founds_own_group(own, keeps, person)
+            .map_or_else(|refused| refused.rule, |()| OwnGroupRule::Founds)
     }
 }

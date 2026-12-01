@@ -28,7 +28,10 @@ use collab_types::WorkspaceId;
 const RECONCILE_INTERVAL: Duration = RECHECK_INTERVAL;
 /// First and longest wait before a waiting device asks again.
 const REQUEST_FIRST: Duration = Duration::from_secs(2);
-const REQUEST_LONGEST: Duration = Duration::from_secs(120);
+/// The longest a waiting device goes between two asks, and so the longest a write waits for
+/// another device to let this one into a group before it gives up: by then this device asked at
+/// least once more than the asks that went unanswered before it.
+pub const REQUEST_LONGEST: Duration = Duration::from_secs(120);
 /// How long a waiting device asks with one member key before it asks with
 /// a fresh one: an admission whose Welcome never reached it is then answered
 /// again.
@@ -317,15 +320,15 @@ pub trait KeyDirectory: collab_types::signer::MaybeSendSync {
     /// Whether this device created `workspace` and so founds its group. Every
     /// other device waits for the genesis and joins by Welcome.
     fn founds(&self, workspace: WorkspaceId) -> bool;
-    /// Whether this device may found the group of `person`'s own reader set in `workspace`
-    /// (the set naming them alone) when it needs the group's keys and no genesis reached it:
-    /// what the workspace's own rule says of this device. Every path that would found the group
-    /// asks this, so a device that is to join the group never founds a second genesis beside it.
-    /// A directory that reads no workspace's rule lets whichever reader first needs the keys
-    /// found it.
-    fn founds_own_group(&self, workspace: WorkspaceId, person: &[u8; 32]) -> bool {
+    /// What the workspace's own rule says of this device and the group of `person`'s own reader
+    /// set in `workspace` (the set naming them alone), when it needs the group's keys and no
+    /// genesis reached it ([`OwnGroupRule`]). Every path that would found the group asks this,
+    /// so a device that is to join the group never founds a second genesis beside it, and a write
+    /// that can never have the keys fails at once. A directory that reads no workspace's rule
+    /// lets whichever reader first needs the keys found it.
+    fn own_group(&self, workspace: WorkspaceId, person: &[u8; 32]) -> OwnGroupRule {
         let _ = (workspace, person);
-        true
+        OwnGroupRule::Founds
     }
     /// Whether this device reads `workspace`'s state here now: a settle that arrives before it
     /// does is kept ([`WorkspaceKeys::pump`]), never used up, so the pass after the workspace is
@@ -335,6 +338,30 @@ pub trait KeyDirectory: collab_types::signer::MaybeSendSync {
         true
     }
 }
+
+/// What the workspace's rule says of a device and the group of one person's own reader set
+/// ([`KeyDirectory::own_group`]): whether it founds the group, joins one another device of the
+/// person founded, cannot tell yet, or never reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnGroupRule {
+    /// It founds the group where no genesis reached it. Every group other than one person's own
+    /// is founded by whichever of its readers first needs its keys.
+    Founds,
+    /// Another device of the person founded the group: this one asks to be let in, and the
+    /// person's devices that hold it let it in.
+    Joins,
+    /// The workspace certifies this device, or the device it was made on, under no root yet:
+    /// decided again once another device of the person confirms this one.
+    Waits,
+    /// The workspace certifies this device under another root than the person's, or no device
+    /// of theirs could found the group: this device never reads it.
+    Outside,
+}
+
+/// Why a write for the keys of a group the rule keeps this device out of fails at once
+/// ([`OwnGroupRule::Outside`]).
+pub const OUTSIDE_OWN_GROUP: &str =
+    "this device reads none of the person's own records in this workspace";
 
 /// The platform secret store's namespace holding a device's group vault
 /// master key: the key the sealed group state of every workspace is
@@ -2355,7 +2382,14 @@ impl WorkspaceKeys {
         self.allowed_devices(group, wall)
             .zip(self.device())
             .is_some_and(|(allowed, device)| allowed.contains(&device))
-            && self.directory.founds_reader_group(group)
+            && self.directory.own_group_rule(group) == OwnGroupRule::Founds
+    }
+
+    /// What the workspace's rule says of this device and `group` ([`KeyDirectory::own_group`]):
+    /// [`OwnGroupRule::Founds`] for any group other than one person's own reader set's.
+    #[must_use]
+    pub fn own_group_rule(&self, group: WorkspaceId) -> OwnGroupRule {
+        self.directory.own_group_rule(group)
     }
 
     /// Create `group`'s group when this device creates it ([`Self::creates`]), may read it and
@@ -2799,6 +2833,13 @@ impl SharedKeys {
             .unwrap_or(false)
     }
 
+    /// See [`WorkspaceKeys::own_group_rule`]; [`OwnGroupRule::Waits`] while the service is
+    /// unavailable, which may answer once it is.
+    pub fn own_group_rule(&self, group: WorkspaceId) -> OwnGroupRule {
+        self.with_service(|service| service.own_group_rule(group))
+            .unwrap_or(OwnGroupRule::Waits)
+    }
+
     /// See [`WorkspaceKeys::reader_group`]; `None` also when the service is unavailable.
     pub fn reader_group(&self, workspace: WorkspaceId, readers: &str) -> Option<WorkspaceId> {
         self.inner.lock().ok()?.reader_group(workspace, readers)
@@ -3233,6 +3274,20 @@ impl KeyProvider {
         }
     }
 
+    /// What the workspace's rule says of this device and the group of `readers` in `workspace`,
+    /// named as [`Self::group_keys`] names it ([`KeyDirectory::own_group`]): what a write that
+    /// waits for the group's keys tells the person while it waits, or why it fails. `None` when
+    /// no key service runs here, or `readers` names no set.
+    #[must_use]
+    pub fn own_group_rule(&self, workspace: &str, readers: &str) -> Option<OwnGroupRule> {
+        let service = self.get()?;
+        let group = match KeyScope::parse(workspace)? {
+            KeyScope::Workspace(workspace) => service.reader_group(workspace, readers)?,
+            scope @ KeyScope::Document { .. } => scope.group(),
+        };
+        Some(service.own_group_rule(group))
+    }
+
     /// [`Self::group_keys`] with `create` false and answered without waiting for the key
     /// service: [`Self::group_keys_now`] on the service installed here now. What reads a
     /// record's keys under a workspace's lock asks, so that lock never waits on the service —
@@ -3266,6 +3321,24 @@ impl KeyProvider {
         let creates = self
             .get()
             .is_some_and(|access| access.creates_group(workspace));
+        // A group the workspace's rule keeps this device out of is never waited for. One whose
+        // keys another device of the person hands this one, or that waits for the workspace to
+        // confirm this device, is waited for as long as this device goes between two asks, and
+        // no longer: a write never waits on another device without end.
+        let (rule, joins) = self.get().map_or((OwnGroupRule::Founds, false), |access| {
+            (
+                access.own_group_rule(workspace),
+                access.joins_group(workspace),
+            )
+        });
+        if rule == OwnGroupRule::Outside {
+            return Some(Err(OUTSIDE_OWN_GROUP.to_owned()));
+        }
+        let wait = if joins || rule != OwnGroupRule::Founds {
+            wait.max(REQUEST_LONGEST)
+        } else {
+            wait
+        };
         let deadline = tilo_clock::now()
             .checked_add(wait)
             .unwrap_or_else(Instant::now);
@@ -3286,12 +3359,6 @@ impl KeyProvider {
                     ));
                 }
                 KeyAccess::Unavailable | KeyAccess::NoSecretStore => return None,
-            }
-            // A group this device never creates is waited for until its key holders answer: a
-            // write made meanwhile is held until then rather than refused.
-            if access.joins_group(workspace) {
-                self.workspace_changed(workspace, after).await;
-                continue;
             }
             let remaining = deadline.saturating_duration_since(tilo_clock::now());
             if remaining.is_zero() {

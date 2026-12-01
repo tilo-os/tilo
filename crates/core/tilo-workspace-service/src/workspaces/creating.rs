@@ -457,9 +457,12 @@ impl super::Workspaces {
         // The person's list names the workspace they now have, where this device holds their own
         // list: a daemon that makes one for them writes it without a desktop session.
         match person {
+            // A list this device can never write, or was not let in to write in time, ends the
+            // make in those words: the workspace stays made here, and the person reads why their
+            // list does not name it rather than waiting on it.
             Some((person, Listed::Here)) => {
-                self.list_for(&person, &summary.workspace, &summary.name)
-                    .await;
+                self.listed_for(&person, &summary.workspace, &summary.name)
+                    .await?;
             }
             Some((person, Listed::Unplaced)) => {
                 self.list_unplaced(&person, &summary.workspace, &summary.name)

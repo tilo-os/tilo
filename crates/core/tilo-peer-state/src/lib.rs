@@ -72,6 +72,7 @@ pub mod workspace;
 pub use state::BaseCoverage;
 pub use state::ChangeRefused;
 pub use state::DocumentKeysBasis;
+pub use state::NotFounding;
 pub use state::WorkspaceApps;
 pub use state::admit_dev_builds_of;
 pub use state::{CHANNELS as REGISTRY_CHANNELS, PackageRegistry, RevokedPublisher, TrustAttestor};

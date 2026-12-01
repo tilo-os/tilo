@@ -74,6 +74,15 @@ pub trait GroupKeys: collab_types::signer::MaybeSendSync + 'static {
         create: bool,
     ) -> GroupKeysAnswerFuture<'a>;
 
+    /// What the workspace's rule says of this device and the group of `readers` in `workspace`
+    /// ([`key_group::OwnGroupRule`]): a write that waits for the group's keys fails at once where
+    /// the device never reads it, and tells its person what it waits for where another device of
+    /// theirs is to confirm this one. `None` where the device reads no such rule, and its writes
+    /// wait for the keys as they always do.
+    fn own_group_rule(&self, _workspace: &str, _readers: &str) -> Option<key_group::OwnGroupRule> {
+        None
+    }
+
     /// The content keys of the group of `readers` in `workspace`, asked for and waited for without
     /// ever founding the group, now or on a later [`Self::group_keys`] of it: what a copy of a
     /// workspace that arrived by join asks of its person's own reader set, which the device that
