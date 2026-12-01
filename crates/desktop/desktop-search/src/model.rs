@@ -1059,6 +1059,10 @@ impl SearchStream {
         };
         for hit in hits {
             let here = intent.get(&hit.id).copied().unwrap_or(0.0);
+            if let Some(strength) = fallback_strength(&hit, top, here, used(&hit)) {
+                self.keep(hit, strength);
+                continue;
+            }
             let strength = |needle: &str| {
                 system::merged_strength(
                     needle,
@@ -1107,6 +1111,40 @@ impl std::fmt::Debug for SearchStream {
             .field("rows", &self.merged.len())
             .finish_non_exhaustive()
     }
+}
+
+/// Where a fallback stands: further down than any match, earlier choices and a source's own
+/// reading together can lift a row, so every row that matched what was typed comes first.
+const FALLBACK_STRENGTH: f32 = -100.0;
+
+/// The strength of `hit` when it is a fallback: a row whose title only says the query back
+/// ("Send to Assistant: …", "Search the web for …"), which every query gets. Its title holds
+/// what was typed, so matching it would rank it as a perfect match of everything; it is
+/// matched by nothing, and stands after every row that matched, in the order its score, its
+/// source's reading (`intent`) and earlier choices (`used`) give the fallbacks among themselves.
+///
+/// A source that reads such a row as answering the query (`intent` above zero: "youtube cats"
+/// names the service whose search the row runs) keeps it among the matches, ranked by that
+/// reading. `None` for a row that is no fallback.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "provider score scales are small integers; a 0..1 ratio needs no exact precision"
+)]
+fn fallback_strength(hit: &Hit, top: i32, intent: f32, used: f32) -> Option<f32> {
+    let echoes = matches!(
+        &hit.row,
+        Some(ui::search::SearchRow::Command(row)) if row.echoes_query
+    );
+    if !echoes {
+        return None;
+    }
+    let score = hit.score.min(top) as f32 / top.max(1) as f32;
+    let strength = score + intent + used;
+    Some(if intent > 0.0 {
+        strength
+    } else {
+        FALLBACK_STRENGTH + strength
+    })
 }
 
 /// A document that is a row is itself the answer: the actions on it come after it, not
@@ -2304,6 +2342,82 @@ mod tests {
         assert!(
             names.iter().any(|name| name.starts_with("Search the web")),
             "the web row is still offered: {names:?}"
+        );
+    }
+
+    /// A file found only by what it holds matches what was typed, faintly, and still leads
+    /// the rows that say the query back: "Send to Assistant: quokka" and "Search the web for
+    /// quokka" hold the word only because the person typed it, and come last however often
+    /// the person chose them, while a query naming a service keeps its search among the
+    /// matches.
+    #[test]
+    fn rows_that_say_the_query_back_come_after_every_match() {
+        use crate::providers::WebSearch;
+        let web = WebSearch::default();
+        let mut agent = hit(
+            "ask-agent",
+            "send:quokka",
+            "Send to Assistant: quokka",
+            ResourceKind::Custom("Assistant".into()),
+            1,
+            Target::Copy {
+                text: "quokka".into(),
+            },
+        );
+        agent.row = Some(ui::search::SearchRow::echoing_query());
+        let agent = Ready {
+            id: "ask-agent",
+            hits: vec![agent],
+        };
+        let files = Ready {
+            id: "files",
+            hits: vec![hit(
+                "files",
+                "file:///home/ada/Documents/zephyr-plan.txt",
+                "zephyr-plan.txt",
+                ResourceKind::File,
+                1,
+                Target::Open {
+                    uri: "file:///home/ada/Documents/zephyr-plan.txt".into(),
+                    fallback: None,
+                },
+            )],
+        };
+        let sources: Vec<&dyn Source> = vec![&agent, &web, &files];
+        // The person sent their agent things often: that orders the fallbacks, never lifts
+        // one above a match.
+        let used = |hit: &Hit| {
+            if hit.provider == "ask-agent" {
+                0.9
+            } else {
+                0.0
+            }
+        };
+        let names: Vec<String> = search("quokka", &sources, 0, &used)
+            .into_iter()
+            .flat_map(|group| group.results)
+            .map(|row| row.title)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "zephyr-plan.txt",
+                "Send to Assistant: quokka",
+                "Search the web for quokka"
+            ],
+            "the file leads the fallbacks"
+        );
+
+        let service_first: Vec<String> =
+            search("youtube cats", &[&web as &dyn Source, &files], 0, &|_| 0.0)
+                .into_iter()
+                .flat_map(|group| group.results)
+                .map(|row| row.title)
+                .collect();
+        assert_eq!(
+            service_first.first().map(String::as_str),
+            Some("Search YouTube for cats"),
+            "a query naming a service leads with its search: {service_first:?}"
         );
     }
 }

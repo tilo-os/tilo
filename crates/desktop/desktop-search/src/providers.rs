@@ -1191,11 +1191,6 @@ const SERVICE_SCORE: i32 = 60;
 /// named alone.
 const SERVED_SERVICE_YIELD: f32 = -1.5;
 
-/// What a row every query gets gives way: more than any direct match's
-/// strength (a whole title, the provider's top score and an app's launch
-/// intent together), so it is always last.
-const FALLBACK_INTENT: f32 = -10.0;
-
 /// The web as a source ([`crate::answers::web`]): "Search the web for …"
 /// for every query, last, and the web services a query names ("youtube
 /// cats").
@@ -1356,17 +1351,16 @@ impl Source for WebSearch {
         out
     }
 
-    /// "Search the web for …" answers every query, so it comes after every
-    /// row that answers it directly (its title holds what was typed and
-    /// would otherwise lead). A query naming a service is worth what the
-    /// row's title typed whole is; a service named alone yields to the app
+    /// "Search the web for …" answers every query and says it back, so the
+    /// merge ranks it a fallback, after every row that matched. A query naming
+    /// a service is worth what the row's title typed whole is, which keeps
+    /// that row among the matches; a service named alone yields to the app
     /// that serves it.
     fn intent(&self, hit: &Hit) -> f32 {
         let Some((row, rest)) = hit.id.split_once(':') else {
             return 0.0;
         };
         match row {
-            "search" => FALLBACK_INTENT,
             "query" => {
                 ui::search::system::lexical_strength(&hit.title, &hit.kind, &hit.title, None)
             }
