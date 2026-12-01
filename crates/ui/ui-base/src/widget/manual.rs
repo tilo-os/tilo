@@ -412,6 +412,14 @@ impl ManualContext<'_> {
         for &node in &solved {
             set_style(probe, node, live.style(node)?.clone())?;
         }
+        // The copy is cloned from a window that has solved this subtree: taffy keeps what it
+        // solved of each node and hands it back to a proposal a node is not marked for. A measure
+        // answers the proposal it is given, so what the window last laid out of the subtree is
+        // forgotten here: a place measuring a scrolling body gets the body's content, not the
+        // height the window laid it at.
+        for &node in &solved {
+            probe.mark_dirty(node)?;
+        }
         let mut style = baseline.clone();
         style.position = taffy::Position::Relative;
         style.inset = taffy::Rect::auto();

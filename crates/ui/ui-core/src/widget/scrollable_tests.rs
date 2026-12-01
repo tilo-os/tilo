@@ -1423,3 +1423,75 @@ fn a_reveal_lands_the_content_on_a_whole_pixel() {
         );
     }
 }
+
+/// A region measures what it holds in a copy of the window's tree. The copy answers each
+/// proposal it is given: a scroller that filled the window when it was measured tall answers the
+/// content it holds when it is measured at its natural size again, so a place that hugs it stands
+/// as tall as the card, not as the viewport.
+#[test]
+fn a_measure_copy_answers_each_proposal_it_is_given() {
+    use std::cell::RefCell;
+    use tilo_ui_base::component::Described;
+    use tilo_ui_base::widget::{Manual, MeasureConstraint};
+    let card = crate::widget::arrange::Stack::stack()
+        .push(Box::new(Text::new("Two notes changed.")))
+        .push(Box::new(Text::new("Looked up Notes and 5 more steps")));
+    let body: Element = Box::new(Scrollable::new_vertical().with_child(Box::new(card)));
+    let place: Element = Box::new(crate::widget::CanvasPlace::from_props(
+        "turn",
+        crate::widget::PlaceProps {
+            name: Some("what changed?".into()),
+            body: Some(body),
+            ..crate::widget::PlaceProps::default()
+        },
+    ));
+    let measured = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&measured);
+    let mut region = Manual::new(move |cx| {
+        let measure = |cx: &mut tilo_ui_base::widget::ManualContext<'_>, height| {
+            cx.measure_child(
+                0,
+                Size {
+                    width: MeasureConstraint::Exact(420.0),
+                    height,
+                },
+            )
+            .map(|m| m.size.height)
+        };
+        let tall = measure(cx, MeasureConstraint::Exact(600.0))?;
+        let natural = measure(cx, MeasureConstraint::Intrinsic)?;
+        let again = measure(cx, MeasureConstraint::Intrinsic)?;
+        seen.borrow_mut().extend([tall, natural, again]);
+        cx.place(
+            0,
+            Rect::from_origin_size((0.0, 0.0), (420.0, f64::from(natural))),
+        )?;
+        Ok(cx.available())
+    })
+    .filling()
+    .child(place);
+    host_solve(&mut region, 800.0, 600.0);
+    let measured = measured.borrow();
+    let count = measured.len();
+    assert!(
+        count >= 3 && count % 3 == 0,
+        "the region measured in threes: {count}"
+    );
+    let [tall, natural, again] = [
+        measured[count - 3],
+        measured[count - 2],
+        measured[count - 1],
+    ];
+    assert!(
+        natural > 20.0 && natural < 200.0,
+        "the body answers the card it holds: {natural}"
+    );
+    assert!(
+        (tall - 600.0).abs() < 1.0,
+        "a body measured at a height takes it: {tall}"
+    );
+    assert!(
+        (again - natural).abs() < 0.5,
+        "measured at its natural size again, the body answers the card: {natural} then {again}"
+    );
+}
