@@ -55,6 +55,9 @@ pub struct HostActions {
     /// The addresses this device's own sources already list, so the catalogue's copy is not a
     /// second row.
     listed: Arc<HashSet<ActionAddress>>,
+    /// The addresses this device keeps out of its own search: the search itself, whose rows
+    /// would otherwise find the rows of the query before.
+    withheld: Arc<dyn Fn(&ActionAddress) -> bool + Send + Sync>,
     /// What asks the device's shell for the pass that lists an answer.
     wake: Arc<dyn Fn() + Send + Sync>,
     asked: Arc<Mutex<Asked>>,
@@ -76,9 +79,21 @@ impl HostActions {
             caller,
             workspace: workspace.into(),
             listed,
+            withheld: Arc::new(|_| false),
             wake,
             asked: Arc::default(),
         }
+    }
+
+    /// The same source, leaving out every action `withheld` names: what the device keeps out of
+    /// its own sources stays out of the catalogue's copy of them too.
+    #[must_use]
+    pub fn withholding(
+        mut self,
+        withheld: impl Fn(&ActionAddress) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.withheld = Arc::new(withheld);
+        self
     }
 
     fn asked(&self) -> std::sync::MutexGuard<'_, Asked> {
@@ -89,7 +104,10 @@ impl HostActions {
     /// address in the app that publishes it, as `tilo do` does, and reads as the app's own row.
     fn hit(&self, needle: &str, row: &CatalogueRow) -> Option<Hit> {
         let action = row.action.as_ref()?;
-        if !action.contract.a_person_can_take_now() || self.listed.contains(&action.address) {
+        if !action.contract.a_person_can_take_now()
+            || self.listed.contains(&action.address)
+            || (self.withheld)(&action.address)
+        {
             return None;
         }
         let score = rank::action_match_score(
@@ -365,6 +383,22 @@ mod tests {
         assert!(
             source.query("secret").is_empty(),
             "the local source already lists it"
+        );
+    }
+
+    #[test]
+    fn what_the_device_keeps_out_of_its_search_the_catalogue_does_not_bring_back() {
+        // The search's own rows are published like any resource, titled by the query before:
+        // the catalogue's copy of them would offer "Search the web for quokka" to the next query.
+        let row = machine_secrets();
+        let resource = row.resource.id.clone();
+        let source = source(vec![row], HashSet::new())
+            .withholding(move |address| address.resource == resource);
+        source.query("secret");
+        assert!(source.poll());
+        assert!(
+            source.query("secret").is_empty(),
+            "a withheld action is not offered"
         );
     }
 }

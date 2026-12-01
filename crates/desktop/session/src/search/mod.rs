@@ -520,16 +520,7 @@ impl SessionSearch {
     ) {
         *self.notifications.borrow_mut() = notifications;
         let mut published = tilo_actions::api::survey(own);
-        // Search does not list itself, nor opening itself.
-        published.retain(|action| {
-            let address = &action.address;
-            let searching = address
-                .resource
-                .starts_with(tilo_session_core::desktop::verbs::SEARCH_RESOURCE);
-            let opening = address.resource == tilo_session_core::desktop::verbs::SHELL_RESOURCE
-                && address.action == "search";
-            !searching && !opening
-        });
+        published.retain(|action| !search_itself(&action.address));
         // The chrome's resource is named after the desktop, not after the thing an action acts on:
         // matched as a word, that name would list every one of its actions.
         for action in &mut published {
@@ -781,27 +772,36 @@ impl SessionSearch {
         // the actions of an app running on the workspace's host, and of a record the workspace
         // keeps for all its apps, so the person finds on their screen what `tilo do` finds.
         // Rows are ranked in this workspace, whichever one the action itself belongs to.
-        if !scope.everywhere()
-            && let Some(catalogue) = self.catalogue.borrow().clone()
-        {
-            let listed: std::collections::HashSet<tilo_actions::ActionAddress> = published
-                .iter()
-                .flat_map(|published| published.actions.iter())
-                .map(|action| action.address.clone())
-                .collect();
-            let silent: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(|| {});
-            let wake = self.wake.clone().unwrap_or(silent);
-            let caller = tilo_actions::remote::Caller::local_person(self.person.as_str())
-                .in_workspace(workspace);
-            sources.push(Held::new(tilo_desktop_search::providers::HostActions::new(
+        if !scope.everywhere() {
+            sources.extend(self.host_actions(workspace, &published));
+        }
+        (sources, published)
+    }
+
+    /// What the workspace's action catalogue offers that `published`, this device's own sources,
+    /// does not: the actions of an app running on the workspace's host, and of a record the
+    /// workspace keeps for all its apps. `None` while no catalogue is served here.
+    fn host_actions(&self, workspace: &str, published: &[PublishedActions]) -> Option<Held> {
+        let catalogue = self.catalogue.borrow().clone()?;
+        let listed: std::collections::HashSet<tilo_actions::ActionAddress> = published
+            .iter()
+            .flat_map(|published| published.actions.iter())
+            .map(|action| action.address.clone())
+            .collect();
+        let silent: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(|| {});
+        let wake = self.wake.clone().unwrap_or(silent);
+        let caller = tilo_actions::remote::Caller::local_person(self.person.as_str())
+            .in_workspace(workspace);
+        Some(Held::new(
+            tilo_desktop_search::providers::HostActions::new(
                 catalogue,
                 caller,
                 workspace,
                 std::sync::Arc::new(listed),
                 wake,
-            )));
-        }
-        (sources, published)
+            )
+            .withholding(search_itself),
+        ))
     }
 
     /// What one window's search finds: what its app published into this session's index, as a
@@ -2560,4 +2560,15 @@ pub(crate) struct ListedAgent {
     pub avatar: Option<String>,
     /// It was retired: it takes no new work, and what it said before stays named by it.
     pub retired: bool,
+}
+
+/// Whether `address` is the search itself: its field, its rows and the shell's verb that opens it.
+/// Search does not list itself, from this device's sources or the workspace's catalogue: its rows
+/// carry the titles of the query before, which the next query would find.
+fn search_itself(address: &tilo_actions::ActionAddress) -> bool {
+    address
+        .resource
+        .starts_with(tilo_session_core::desktop::verbs::SEARCH_RESOURCE)
+        || (address.resource == tilo_session_core::desktop::verbs::SHELL_RESOURCE
+            && address.action == "search")
 }
