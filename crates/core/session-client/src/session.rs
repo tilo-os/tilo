@@ -3526,11 +3526,25 @@ impl Task {
         }
     }
 
-    /// Let each record whose writes waited for an app surface that is here now, and each one the
-    /// replica asked to hear again, ask its workspace for the record.
+    /// Let each record whose writes waited for an app version that is here now, and each one the
+    /// workspace's state asked to hear again, ask its workspace for the record. A record whose
+    /// writes waited for a version is decided again against the version the page now has
+    /// ([`Self::decide_again_set_aside`]) rather than waiting for it: the version that decides
+    /// them is kept here, so the write no longer waits and reads.
     fn replay_surfaced(&mut self) {
-        self.awaiting_surface
-            .retain(|surface, (_, route)| !crate::surfaces::holds(&route.app_id, surface));
+        let mut surfaced = Vec::new();
+        let mut workspaces = std::collections::BTreeSet::new();
+        self.awaiting_surface.retain(|surface, (_, route)| {
+            if crate::surfaces::holds(&route.app_id, surface) {
+                if let Ok(workspace_id) = route.workspace_id() {
+                    workspaces.insert(workspace_id);
+                }
+                surfaced.push(route.clone());
+                false
+            } else {
+                true
+            }
+        });
         let replays = std::mem::take(&mut self.replays);
         for route in replays {
             if let Ok(workspace_id) = route.workspace_id() {
@@ -3538,6 +3552,26 @@ impl Task {
                 self.open_record(workspace_id, channel);
             }
         }
+        for route in &surfaced {
+            if let Ok(workspace_id) = route.workspace_id() {
+                let channel = neighbour_wire::app_document_group(&route.app_id, &route.document);
+                self.open_record(workspace_id, channel);
+            }
+        }
+        for workspace_id in workspaces {
+            self.decide_again_set_aside(workspace_id);
+        }
+    }
+
+    /// Decide again the writes this device set aside for an app version, now that it has
+    /// the version they named, and land what each became: a write whose version arrived is
+    /// taken in and reads, rather than waiting on.
+    fn decide_again_set_aside(&mut self, workspace_id: WorkspaceId) {
+        let Ok(replica) = self.owner.replica(workspace_id) else {
+            return;
+        };
+        let report = replica.write(|peer| peer.redecide_set_aside(tilo_clock::wall()));
+        self.follow_report(&workspace_id.to_string(), &report);
     }
 
     /// What a workspace's content frame becomes here: an ask this device answers from what it
@@ -3566,8 +3600,8 @@ impl Task {
         if self.surface_wants.expects_in(&device, message) {
             for assembled in self.surface_wants.assemble(&device, message.clone(), now) {
                 if let Some(arrived) = assembled.verified() {
-                    self.latched.surface_arrived |=
-                        crate::surfaces::keep(&arrived.hash, arrived.bytes);
+                    let kept = crate::surfaces::keep(&arrived.hash, arrived.bytes);
+                    self.latched.surface_arrived |= kept;
                 }
             }
         }
