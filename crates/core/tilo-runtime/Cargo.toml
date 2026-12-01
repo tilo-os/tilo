@@ -184,7 +184,7 @@ tilo-broker-core = { path = "../broker-core" }
 # An app's records are founded and written through a confined worker of this executable.
 tilo-agent-session = { path = "../agent-session" }
 # The person's saved chords, which a shortcut's keyboard trigger may not take.
-settings-store = { package = "tilo-settings-store", path = "../../desktop/settings" }
+settings-store = { package = "tilo-settings-store", path = "../../desktop/settings", features = ["search"] }
 # The groups a device's key service settles, and what their members seal is checked against.
 # The relay of the workspaces this device serves, and the person's desktop session's links into
 # it or on to another device's.

@@ -43,15 +43,17 @@ tilo-app-id = { version = "0.1.0", path = "../../core/tilo-app-id" }
 settings-model = { package = "tilo-settings-model", version = "0.1.0", path = "../../sdk/settings-model" }
 # Settings' pages and the settings on them, found by what they are called while Settings is
 # closed: the rows a palette and the device's search both read.
-tilo-search = { path = "../../platform/search" }
-tilo-workspace-records = { path = "../../core/workspace-records" }
-tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
+tilo-search = { path = "../../platform/search", optional = true }
+tilo-workspace-records = { path = "../../core/workspace-records", optional = true }
+tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false, optional = true }
 fleet-catalogue = { package = "tilo-fleet-catalogue", version = "0.1.0", path = "../../core/fleet-catalogue" }
 
 [features]
 # Directory watches: the identity and dictionary directories.
 watch = ["tilo-files/watch"]
 model = ["dep:tilo-resource"]
+# Settings' searchable page index (only desktop search and the device runtime read it).
+search = ["dep:tilo-search", "dep:tilo-workspace-records", "dep:tilo-ui-base"]
 
 [dev-dependencies]
 tilo-files = { path = "../../platform/tilo-files", features = ["test-support"] }

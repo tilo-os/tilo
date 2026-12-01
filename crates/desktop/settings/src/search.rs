@@ -298,9 +298,7 @@ impl Settings {
                     subtitle: m.facts.first().cloned(),
                     // Back on the index's own scale, from the provider's.
                     rank: Some(
-                        m.score
-                            .saturating_mul(MatchTier::Prefix.percent())
-                            / MAX_PROVIDER_SCORE,
+                        m.score.saturating_mul(MatchTier::Prefix.percent()) / MAX_PROVIDER_SCORE,
                     ),
                     ..Found::default()
                 }

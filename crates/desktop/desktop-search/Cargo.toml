@@ -44,7 +44,7 @@ tilo-action-calls = { version = "0.1.0", path = "../../core/action-calls" }
 # member uses.
 collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../../core/collab-types" }
 app-catalogue = { version = "0.1.0", path = "../../core/app-catalogue", optional = true }
-settings-store = { package = "tilo-settings-store", version = "0.1.0", path = "../../desktop/settings", optional = true }
+settings-store = { package = "tilo-settings-store", version = "0.1.0", path = "../../desktop/settings", optional = true, features = ["search"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true, optional = true }

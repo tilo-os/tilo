@@ -90,6 +90,7 @@ pub mod power;
 pub mod presence;
 pub mod published;
 pub mod relay;
+#[cfg(feature = "search")]
 pub mod search;
 pub mod search_history;
 pub mod shell_views;
