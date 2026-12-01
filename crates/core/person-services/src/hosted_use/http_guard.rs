@@ -34,7 +34,10 @@ pub(super) enum UrlGuardError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AcceptEncodingPolicy {
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "reserved for callers that preserve caller Accept-Encoding"
+    )]
     Preserve,
     ForceIdentity,
 }
@@ -426,7 +429,7 @@ fn scrub_response_headers(
         .iter()
         .filter(|(n, _)| {
             let l = n.as_str();
-            !not_handed_back(l) && !(strip_framing && response_framing_header(l))
+            !not_handed_back(l) && (!strip_framing || !response_framing_header(l))
         })
         .take(MAX_ANSWER_HEADERS)
         .map(|(n, v)| {

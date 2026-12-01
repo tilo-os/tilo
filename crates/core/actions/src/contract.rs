@@ -667,6 +667,10 @@ impl ReceiptLossDisposition {
 }
 
 /// Combined receipt-loss and reversibility classification for an action contract.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "explicit boolean flags on wire classification"
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct UncertaintyClassification {
     pub disposition: ReceiptLossDisposition,

@@ -392,7 +392,7 @@ impl crate::PersonServices {
             person,
             workspace,
             Some(agent),
-            FactUpdate {
+            &FactUpdate {
                 text: text.to_owned(),
                 source: source.to_owned(),
                 starts_on: None,
@@ -408,7 +408,7 @@ impl crate::PersonServices {
         person: &[u8; 32],
         workspace: &str,
         agent: Option<&str>,
-        update: FactUpdate,
+        update: &FactUpdate,
     ) -> Result<Id, String> {
         let window = DateWindow::parse(update.starts_on.as_deref(), update.ends_on.as_deref())?;
         let (starts_on, ends_on) = (
@@ -809,6 +809,10 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
         .map_err(|error| error.to_string())
 }
 
+#[allow(
+    clippy::option_option,
+    reason = "tri-state metadata patch: unchanged, clear, or set"
+)]
 struct FactMetaPatch {
     starts_on: Option<Option<String>>,
     ends_on: Option<Option<String>>,
@@ -846,6 +850,10 @@ fn write_fact_meta(
     Ok(())
 }
 
+#[allow(
+    clippy::option_option,
+    reason = "tri-state date patch: unchanged, clear, or set"
+)]
 fn parse_date_change(change: Option<Option<String>>) -> Result<Option<Option<String>>, String> {
     match change {
         None => Ok(None),

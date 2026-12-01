@@ -422,8 +422,9 @@ fn covers(pattern: &[Segment], path: &[Segment]) -> bool {
     if m == 0 {
         return true;
     }
-    let mut next = vec![true; n + 1];
-    let mut cur = vec![false; n + 1];
+    let width = n.saturating_add(1);
+    let mut next = vec![true; width];
+    let mut cur = vec![false; width];
     for i in (0..m).rev() {
         let Some(first) = pattern.get(i) else {
             return false;
@@ -432,15 +433,16 @@ fn covers(pattern: &[Segment], path: &[Segment]) -> bool {
             *cell = matches!(first, Segment::Rest) && next.get(n).copied().unwrap_or(false);
         }
         for j in (0..n).rev() {
+            let j_next = j.saturating_add(1);
             let matched = if first.level() == Some(Level::Resource)
                 && path.get(j).and_then(Segment::level) == Some(Level::Kind)
             {
-                cur.get(j + 1).copied().unwrap_or(false)
+                cur.get(j_next).copied().unwrap_or(false)
             } else if matches!(first, Segment::Rest) {
-                next.get(j).copied().unwrap_or(false) || cur.get(j + 1).copied().unwrap_or(false)
+                next.get(j).copied().unwrap_or(false) || cur.get(j_next).copied().unwrap_or(false)
             } else {
                 path.get(j).is_some_and(|head| {
-                    first.covers(head) && next.get(j + 1).copied().unwrap_or(false)
+                    first.covers(head) && next.get(j_next).copied().unwrap_or(false)
                 })
             };
             if let Some(cell) = cur.get_mut(j) {
@@ -457,8 +459,9 @@ fn overlaps(left: &[Segment], right: &[Segment]) -> bool {
     if m == 0 || n == 0 {
         return true;
     }
-    let mut next = vec![true; n + 1];
-    let mut cur = vec![false; n + 1];
+    let width = n.saturating_add(1);
+    let mut next = vec![true; width];
+    let mut cur = vec![false; width];
     for i in (0..m).rev() {
         let Some(first) = left.get(i) else {
             return false;
@@ -467,20 +470,21 @@ fn overlaps(left: &[Segment], right: &[Segment]) -> bool {
             *cell = true;
         }
         for j in (0..n).rev() {
+            let j_next = j.saturating_add(1);
             let Some(second) = right.get(j) else {
                 return false;
             };
             let matched = match (first.level(), second.level()) {
                 (Some(Level::Resource), Some(Level::Kind)) => {
-                    cur.get(j + 1).copied().unwrap_or(false)
+                    cur.get(j_next).copied().unwrap_or(false)
                 }
                 (Some(Level::Kind), Some(Level::Resource)) => next.get(j).copied().unwrap_or(false),
                 _ => match (first, second) {
                     (Segment::Rest, _) | (_, Segment::Rest) => {
                         next.get(j).copied().unwrap_or(false)
-                            || cur.get(j + 1).copied().unwrap_or(false)
+                            || cur.get(j_next).copied().unwrap_or(false)
                     }
-                    _ => compatible(first, second) && next.get(j + 1).copied().unwrap_or(false),
+                    _ => compatible(first, second) && next.get(j_next).copied().unwrap_or(false),
                 },
             };
             if let Some(cell) = cur.get_mut(j) {

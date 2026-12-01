@@ -312,13 +312,16 @@ mod tests {
         let stale = health("mail", "stale", true, Some("overdue 5m"));
         let unreach = health("cal", "unreachable", false, Some("timeout"));
         assert_eq!(derive_closure(0, &[]), ClosureState::Clear);
-        assert_eq!(derive_closure(0, &[fresh.clone()]), ClosureState::Clear);
+        assert_eq!(
+            derive_closure(0, std::slice::from_ref(&fresh)),
+            ClosureState::Clear
+        );
         assert_eq!(
             derive_closure(0, &[fresh.clone(), stale]),
             ClosureState::UncertainDegradedSources
         );
         assert_eq!(
-            derive_closure(0, &[unreach.clone()]),
+            derive_closure(0, std::slice::from_ref(&unreach)),
             ClosureState::UncertainDegradedSources
         );
         assert_eq!(

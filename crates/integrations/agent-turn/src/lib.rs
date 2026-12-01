@@ -697,15 +697,22 @@ fn has_calls(response: &ModelResponse) -> bool {
         .any(|content| matches!(content, Content::ToolCall(_)))
 }
 
+enum JoinState<F: Future> {
+    Pending(std::pin::Pin<Box<F>>),
+    Done(Option<F::Output>),
+}
+
 async fn join_all<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
-    let mut states: Vec<Result<std::pin::Pin<Box<F>>, Option<F::Output>>> =
-        futures.into_iter().map(|f| Ok(Box::pin(f))).collect();
+    let mut states: Vec<JoinState<F>> = futures
+        .into_iter()
+        .map(|f| JoinState::Pending(Box::pin(f)))
+        .collect();
     std::future::poll_fn(|cx| {
         let mut done = true;
         for state in &mut states {
-            if let Ok(fut) = state {
+            if let JoinState::Pending(fut) = state {
                 match fut.as_mut().poll(cx) {
-                    std::task::Poll::Ready(out) => *state = Err(Some(out)),
+                    std::task::Poll::Ready(out) => *state = JoinState::Done(Some(out)),
                     std::task::Poll::Pending => done = false,
                 }
             }
@@ -715,8 +722,8 @@ async fn join_all<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
                 states
                     .iter_mut()
                     .filter_map(|state| match state {
-                        Err(out) => out.take(),
-                        Ok(_) => None,
+                        JoinState::Done(out) => out.take(),
+                        JoinState::Pending(_) => None,
                     })
                     .collect(),
             )
@@ -1072,6 +1079,10 @@ mod silent_and_output_limit_tests {
                 2_000
             )
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn output_limit_and_wrap_up_rules() {
         let asked = |rounds, output_tokens| Asked {
             most_rounds: Some(rounds),
             output_tokens,
@@ -1205,6 +1216,10 @@ mod silent_and_output_limit_tests {
             .await;
             assert_eq!((out, asked.lock_recover().len()), (want_out, want_reqs));
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn parallel_read_ordering() {
         struct TimedTools {
             in_flight: AtomicUsize,
             max_par: AtomicUsize,

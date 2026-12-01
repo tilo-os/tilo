@@ -917,6 +917,7 @@ impl WorkspaceEvents {
     }
 
     /// Answer `action` with `argument` in `workspace` for `asker`.
+    #[allow(clippy::too_many_lines, reason = "workspace event action dispatcher")]
     pub(crate) async fn answer(
         &self,
         workspace: &str,

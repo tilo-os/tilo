@@ -101,15 +101,8 @@ pub(super) fn told(turn: &Turn) -> String {
     }
 }
 
-/// Make `scope`'s service answer as well for the team of `turn`'s agent.
-pub(super) async fn join(workspaces: &Workspaces, turn: &Turn, scope: &mut TurnScope) {
-    let team = TurnTeam::for_turn(workspaces, turn, scope, None, None).await;
-    let service = &mut scope.provider;
-    *service = service.clone().answering(team);
-}
-
-/// [`join`], also enabling fast native inline sub-agents (`inline: true`), skill handoff, and
-/// supervision acceptance-brief tracking.
+/// Make `scope`'s service answer for the team of `turn`'s agent, also enabling fast native inline
+/// sub-agents (`inline: true`), skill handoff, and supervision acceptance-brief tracking.
 pub(super) async fn join_with(
     agents: &ServerAgents,
     turn: &Turn,
@@ -448,13 +441,12 @@ impl TurnTeam {
         if let Err(why) = started {
             return Ok(Err(why));
         }
-        if let Some(handed) = handed_skill {
-            if let Err(error) = handed
+        if let Some(handed) = handed_skill
+            && let Err(error) = handed
                 .kept_for(&self.workspaces, &self.workspace, (&id, None))
                 .await
-            {
-                tracing::warn!(workspace = %self.workspace, agent = %id, %error, "could not hand skill to sub-agent");
-            }
+        {
+            tracing::warn!(workspace = %self.workspace, agent = %id, %error, "could not hand skill to sub-agent");
         }
         if let Some(supervision) = &self.supervision
             && let Some(criteria) = given
@@ -462,15 +454,14 @@ impl TurnTeam {
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|c| !c.is_empty())
-        {
-            if let Err(error) = supervision.store().set_acceptance(
+            && let Err(error) = supervision.store().set_acceptance(
                 &self.workspace,
                 &id,
                 criteria,
                 self.agent.id.0.as_str(),
-            ) {
-                tracing::warn!(workspace = %self.workspace, agent = %id, %error, "could not persist sub-agent acceptance criteria");
-            }
+            )
+        {
+            tracing::warn!(workspace = %self.workspace, agent = %id, %error, "could not persist sub-agent acceptance criteria");
         }
         // Its job is told at once, in a message that mentions it: its trigger starts its turn.
         let name = given

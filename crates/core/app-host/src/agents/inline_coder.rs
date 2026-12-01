@@ -322,6 +322,10 @@ impl tilo_agent_turn::Model for InlineModel {
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "inline coder turn execution and budget settlement"
+)]
 pub async fn run(
     ctx: &InlineContext,
     req: InlineRequest,
@@ -768,7 +772,10 @@ mod tests {
     use super::*;
 
     fn map(v: Value) -> Map<String, Value> {
-        v.as_object().cloned().unwrap_or_default()
+        match v {
+            Value::Object(m) => m,
+            _ => Map::new(),
+        }
     }
 
     #[test]

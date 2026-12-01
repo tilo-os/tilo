@@ -801,7 +801,7 @@ pub fn recommended_model_ids(provider_hint: &str, models: &[(String, String)]) -
             .max_by_key(|(id, _, short, i)| {
                 (
                     u8::from(
-                        crate::capabilities::family(*id).and_then(|c| c.tool_calling) == Some(true),
+                        crate::capabilities::family(id).and_then(|c| c.tool_calling) == Some(true),
                     ),
                     rank_key(short, *i),
                 )

@@ -252,6 +252,10 @@ pub fn is_verb(action: &str) -> bool {
     )
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "dispatches all five skill mutation verbs"
+)]
 pub fn apply_skill_verb(
     book: &mut Skills,
     (action, given): (&str, &Map<String, Value>),
@@ -316,10 +320,10 @@ pub fn apply_skill_verb(
                 skill.work = said(&work, "a skill says what kind of work it is for")?;
             }
             if let Some(how) = a.how {
-                skill.how = how.trim().to_owned();
+                how.trim().clone_into(&mut skill.how);
             }
             if let Some(form) = a.form {
-                skill.form = form.trim().to_owned();
+                form.trim().clone_into(&mut skill.form);
             }
             if let Some(model) = model_update {
                 skill.model = model;
@@ -389,6 +393,10 @@ impl PersonServices {
             .join(format!("{ws}.json")))
     }
 
+    #[allow(
+        clippy::unused_async,
+        reason = "async API symmetry across PersonServices"
+    )]
     pub async fn skills_of(&self, person: &[u8; 32], workspace: &str) -> Option<Skills> {
         let path = self.skills_at(person, workspace).ok()?;
         let _guard = SKILLS_WRITING.lock_recover();
@@ -396,6 +404,10 @@ impl PersonServices {
         (!kept.is_empty()).then_some(kept)
     }
 
+    #[allow(
+        clippy::unused_async,
+        reason = "async API symmetry across PersonServices"
+    )]
     pub async fn skills_action(
         &self,
         person: &[u8; 32],

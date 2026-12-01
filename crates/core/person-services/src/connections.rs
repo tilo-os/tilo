@@ -992,16 +992,16 @@ pub(crate) async fn complete_hosted_sign_in(
         connection_id: taken.connection_id.clone(),
         cancelled: matches!(taken.action, sign_in::HostedAction::Cancelled),
     };
-    let sign_in::HostedAction::Exchange {
+    let sign_in::HostedAction::Exchange(exchange) = taken.action else {
+        return Ok(outcome);
+    };
+    let sign_in::HostedExchange {
         address,
         way,
         client,
         code,
         verifier,
-    } = taken.action
-    else {
-        return Ok(outcome);
-    };
+    } = *exchange;
     let vault = services.vault_at(&taken.workspace);
     let tokens =
         sign_in::exchange_and_keep(vault, reach, &address, (&way, &client), (&code, &verifier))

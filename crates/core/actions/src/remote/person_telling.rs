@@ -1145,6 +1145,11 @@ mod tests {
             .checked()
             .is_err()
         );
+    }
+
+    #[test]
+    fn temp_facts_and_delivery_tier() {
+        use DeliveryTier::{BatchAtWindowEnd, BreakthroughNow, HoldInLog};
 
         let temp = Fact {
             name: "energy".into(),
@@ -1165,7 +1170,6 @@ mod tests {
             Decided::NothingHolds(Some(("energy", "")))
         );
 
-        use DeliveryTier::{BatchAtWindowEnd, BreakthroughNow, HoldInLog};
         assert!(HoldInLog < BatchAtWindowEnd && BatchAtWindowEnd < BreakthroughNow);
         let mut imp = Importance::default();
         assert_eq!(

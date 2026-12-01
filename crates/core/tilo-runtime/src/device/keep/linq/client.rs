@@ -726,9 +726,9 @@ fn parse_created_poll(v: &Value) -> CreatedPoll {
 }
 
 fn parse_api_error(raw: &[u8]) -> (Option<i64>, String) {
-    if let Some(v) = tilo_failure::ignored!(
+    if let Ok(v) = tilo_failure::ignored!(
         "non-JSON Linq API error body falls back to raw text",
-        serde_json::from_slice::<Value>(raw).ok()
+        serde_json::from_slice::<Value>(raw)
     ) {
         let err = v.get("error").unwrap_or(&v);
         let code = err

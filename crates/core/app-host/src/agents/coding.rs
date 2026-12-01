@@ -251,8 +251,6 @@ impl Coders {
         what: &str,
     ) -> Option<DriftSignal> {
         let key = (workspace.to_owned(), agent_id.to_owned());
-        let mut map = self.drift.lock_recover();
-        let watch = map.entry(key).or_default();
         let synthetic = tilo_model_gateway::host_backend::protocol::ToolCall {
             id: String::new(),
             name: "coding_step".to_owned(),
@@ -264,7 +262,11 @@ impl Coders {
             pictures: Vec::new(),
             is_error: false,
         };
-        watch.observe(&synthetic, &ok)
+        self.drift
+            .lock_recover()
+            .entry(key)
+            .or_default()
+            .observe(&synthetic, &ok)
     }
 
     pub fn cleanup_worktree(
@@ -299,7 +301,9 @@ mod tests {
             self.running.load(Ordering::Relaxed)
         }
         fn start_session(&self, req: CodingStartRequest) -> Result<String, String> {
-            assert!(req.instruction.contains("$TILO_EGRESS_URL"));
+            if !req.instruction.contains("$TILO_EGRESS_URL") {
+                return Err("missing $TILO_EGRESS_URL in instruction".into());
+            }
             self.running.store(true, Ordering::Relaxed);
             Ok("sess-1".into())
         }

@@ -282,7 +282,7 @@ impl SearchSink<'_> {
         source: ContextSource,
         haystack: &str,
         title: &str,
-        detail: String,
+        detail: &str,
         date_iso: &str,
     ) {
         let lower = haystack.to_ascii_lowercase();
@@ -295,7 +295,7 @@ impl SearchSink<'_> {
                 device_name: self.device.to_owned(),
                 source,
                 title: truncate_utf8(title, 180),
-                detail: truncate_utf8(&detail, 360),
+                detail: truncate_utf8(detail, 360),
                 date_iso: date_iso.to_owned(),
             });
         }
@@ -540,9 +540,14 @@ impl DeviceContextSections {
                     .take(6),
             );
         }
+        self.summarize_comms(&mut lines);
+        truncate_utf8(&lines.join("\n"), MAX_SUMMARY_BYTES)
+    }
+
+    fn summarize_comms(&self, lines: &mut Vec<String>) {
         if let Some(m) = &self.messages {
             push_line(
-                &mut lines,
+                lines,
                 "Frequent recent Messages contacts",
                 ", ",
                 m.iter()
@@ -552,7 +557,7 @@ impl DeviceContextSections {
         }
         if let Some(c) = &self.contacts {
             push_line(
-                &mut lines,
+                lines,
                 "Key contacts",
                 ", ",
                 c.iter()
@@ -574,7 +579,7 @@ impl DeviceContextSections {
         }
         if let Some(n) = &self.notes {
             push_line(
-                &mut lines,
+                lines,
                 "Recent Apple Notes",
                 "; ",
                 n.iter().take(8).map(|x| x.title.trim().to_owned()),
@@ -582,7 +587,7 @@ impl DeviceContextSections {
         }
         if let Some(m) = &self.mail {
             push_line(
-                &mut lines,
+                lines,
                 "Recent Apple Mail correspondents",
                 ", ",
                 m.iter()
@@ -592,13 +597,12 @@ impl DeviceContextSections {
         }
         if let Some(b) = &self.browsing {
             push_line(
-                &mut lines,
+                lines,
                 "Frequent web domains",
                 ", ",
                 b.top_domains.iter().take(10).map(|x| x.domain.clone()),
             );
         }
-        truncate_utf8(&lines.join("\n"), MAX_SUMMARY_BYTES)
     }
 
     #[must_use]
@@ -626,6 +630,7 @@ impl DeviceContextSections {
             total: 0,
         };
         self.search_personal(&mut sink);
+        self.search_schedule(&mut sink);
         self.search_activity(&mut sink);
         (sink.hits, sink.total)
     }
@@ -645,6 +650,7 @@ impl DeviceContextSections {
                 p.computer_name,
                 p.wallet_signals.join(" ")
             );
+            let detail = format!("{} · {} · {}", p.job_title, p.organization, p.timezone);
             sink.check(
                 ContextSource::Profile,
                 &hay,
@@ -653,17 +659,11 @@ impl DeviceContextSections {
                 } else {
                     &p.full_name
                 },
-                format!("{} · {} · {}", p.job_title, p.organization, p.timezone),
+                &detail,
                 "",
             );
             for sig in &p.wallet_signals {
-                sink.check(
-                    ContextSource::Profile,
-                    sig,
-                    "Apple Pay & Wallet",
-                    sig.clone(),
-                    "",
-                );
+                sink.check(ContextSource::Profile, sig, "Apple Pay & Wallet", sig, "");
             }
         }
         if sink.allows(ContextSource::Contacts)
@@ -691,9 +691,12 @@ impl DeviceContextSections {
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join(" · ");
-                sink.check(ContextSource::Contacts, &hay, &x.name, detail, &x.birthday);
+                sink.check(ContextSource::Contacts, &hay, &x.name, &detail, &x.birthday);
             }
         }
+    }
+
+    fn search_schedule(&self, sink: &mut SearchSink<'_>) {
         if sink.allows(ContextSource::Calendar)
             && let Some(cal) = &self.calendar
         {
@@ -716,11 +719,12 @@ impl DeviceContextSections {
                 } else {
                     format!(" · {}", ev.notes_excerpt)
                 };
+                let detail = format!("{}{with}{notes}", ev.calendar);
                 sink.check(
                     ContextSource::Calendar,
                     &hay,
                     &ev.title,
-                    format!("{}{with}{notes}", ev.calendar),
+                    &detail,
                     &ev.start_iso,
                 );
             }
@@ -735,11 +739,12 @@ impl DeviceContextSections {
                 } else {
                     format!(" · {}", x.notes_excerpt)
                 };
+                let detail = format!("{}{done}{notes}", x.list);
                 sink.check(
                     ContextSource::Reminders,
                     &format!("{} {} {}", x.title, x.list, x.notes_excerpt),
                     &x.title,
-                    format!("{}{done}{notes}", x.list),
+                    &detail,
                     &x.due_iso,
                 );
             }
@@ -748,6 +753,7 @@ impl DeviceContextSections {
             && let Some(xs) = &self.messages
         {
             for x in xs {
+                let detail = x.recent_snippets.join(" | ");
                 sink.check(
                     ContextSource::Messages,
                     &format!(
@@ -761,7 +767,7 @@ impl DeviceContextSections {
                     } else {
                         &x.contact_name
                     },
-                    x.recent_snippets.join(" | "),
+                    &detail,
                     &x.last_message_iso,
                 );
             }
@@ -782,7 +788,7 @@ impl DeviceContextSections {
                     ContextSource::Notes,
                     &format!("{} {} {}", x.title, x.folder, x.excerpt),
                     &x.title,
-                    detail,
+                    &detail,
                     &x.modified_iso,
                 );
             }
@@ -796,6 +802,10 @@ impl DeviceContextSections {
                 } else {
                     format!(" · {}", x.snippet)
                 };
+                let detail = format!(
+                    "From {} ({}) in {}{tail}",
+                    x.sender, x.sender_address, x.mailbox
+                );
                 sink.check(
                     ContextSource::Mail,
                     &format!(
@@ -803,10 +813,7 @@ impl DeviceContextSections {
                         x.sender, x.sender_address, x.subject, x.mailbox, x.snippet
                     ),
                     &x.subject,
-                    format!(
-                        "From {} ({}) in {}{tail}",
-                        x.sender, x.sender_address, x.mailbox
-                    ),
+                    &detail,
                     &x.date_iso,
                 );
             }
@@ -815,33 +822,34 @@ impl DeviceContextSections {
             && let Some(b) = &self.browsing
         {
             for p in &b.recent_pages {
+                let detail = format!("{}{}", p.domain, p.path);
                 sink.check(
                     ContextSource::Browsing,
                     &format!("{} {} {}", p.title, p.domain, p.path),
                     &p.title,
-                    format!("{}{}", p.domain, p.path),
+                    &detail,
                     &p.visited_iso,
                 );
             }
             for bm in &b.bookmarks {
+                let detail = format!("Bookmark ({}) · {}", bm.folder, bm.domain);
                 sink.check(
                     ContextSource::Browsing,
                     &format!("{} {} {}", bm.title, bm.domain, bm.folder),
                     &bm.title,
-                    format!("Bookmark ({}) · {}", bm.folder, bm.domain),
+                    &detail,
                     "",
                 );
             }
             for d in &b.top_domains {
-                sink.check(
-                    ContextSource::Browsing,
-                    &d.domain,
-                    &d.domain,
-                    format!("{} visits ({})", d.visit_count, d.browser),
-                    "",
-                );
+                let detail = format!("{} visits ({})", d.visit_count, d.browser);
+                sink.check(ContextSource::Browsing, &d.domain, &d.domain, &detail, "");
             }
         }
+        self.search_apps_files(sink);
+    }
+
+    fn search_apps_files(&self, sink: &mut SearchSink<'_>) {
         if sink.allows(ContextSource::Apps)
             && let Some(a) = &self.apps
         {
@@ -855,7 +863,7 @@ impl DeviceContextSections {
                     ContextSource::Apps,
                     &format!("{} {} {}", x.name, x.bundle_id, x.category),
                     &x.name,
-                    detail,
+                    &detail,
                     "",
                 );
             }
@@ -884,7 +892,7 @@ impl DeviceContextSections {
                         x.readme_excerpt
                     ),
                     &x.name,
-                    detail,
+                    &detail,
                     &x.modified_iso,
                 );
             }

@@ -145,6 +145,10 @@ pub fn asked_in(caller: &Caller) -> Value {
 }
 
 #[must_use]
+#[allow(
+    clippy::literal_string_with_formatting_args,
+    reason = "literal template placeholder replaced at runtime"
+)]
 pub fn could_not_ask(why: &str) -> String {
     COULD_NOT_ASK.replace("{why}", why)
 }

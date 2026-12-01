@@ -68,6 +68,10 @@ pub(super) enum ReserveEstimate {
     Estimated(Option<u64>),
 }
 
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if passes by reference"
+)]
 const fn is_zero(value: &u64) -> bool {
     *value == 0
 }
@@ -107,7 +111,9 @@ impl Log {
     pub(super) fn try_spent(&self, root: &Path, spender: &Spender) -> Result<u64, SpendError> {
         let mut state = self.state.lock_recover();
         let days = load_days(&mut state.people, root)?;
-        Ok(day_counted(days, spender).map_or(0, |c| c.micros))
+        let total = day_counted(days, spender).map_or(0, |c| c.micros);
+        drop(state);
+        Ok(total)
     }
 
     pub(super) fn spent(&self, root: &Path, spender: &Spender) -> u64 {
@@ -118,7 +124,9 @@ impl Log {
     pub(super) fn unknown_calls(&self, root: &Path, spender: &Spender) -> Result<u64, SpendError> {
         let mut state = self.state.lock_recover();
         let days = load_days(&mut state.people, root)?;
-        Ok(day_counted(days, spender).map_or(0, |c| c.unknown_calls))
+        let total = day_counted(days, spender).map_or(0, |c| c.unknown_calls);
+        drop(state);
+        Ok(total)
     }
 
     pub(super) fn reserved(&self, root: &Path, spender: &Spender) -> u64 {
@@ -140,6 +148,7 @@ impl Log {
         let mut state = self.state.lock_recover();
         let State { people, in_flight } = &mut *state;
         let Ok(days) = load_days(people, root) else {
+            drop(state);
             return if spenders.iter().any(|s| s.limit_micros.is_some()) {
                 Err(ReserveRefusal::Unreadable)
             } else {
@@ -156,6 +165,7 @@ impl Log {
                 .map_or(0, |f| f.reserved_micros);
             let committed = spent.saturating_add(reserved);
             if committed >= limit_micros {
+                drop(state);
                 return Err(ReserveRefusal::DayLimitReached {
                     agent: spender.name.clone(),
                     limit_micros,
@@ -163,6 +173,7 @@ impl Log {
                 });
             }
         }
+        drop(state);
         Ok(())
     }
 
@@ -182,81 +193,85 @@ impl Log {
         if spenders.is_empty() {
             return Ok(noop(false));
         }
-        let mut state = self.state.lock_recover();
-        let State { people, in_flight } = &mut *state;
-        let Ok(days) = load_days(people, &root) else {
-            return if spenders.iter().any(|s| s.limit_micros.is_some()) {
-                Err(ReserveRefusal::Unreadable)
-            } else {
-                Ok(noop(true))
-            };
-        };
-        let (mut planned, mut entries) = (
-            BTreeMap::<(String, String), InFlight>::new(),
-            Vec::with_capacity(spenders.len()),
-        );
-        for spender in spenders {
-            let (key, spent) = (
-                spender.key(),
-                day_counted(days, &spender).map_or(0, |c| c.micros),
-            );
-            let existing = in_flight
-                .get(&(root.clone(), key.clone(), spender.day.clone()))
-                .copied()
-                .unwrap_or_default();
-            let extra = planned
-                .get(&(key.clone(), spender.day.clone()))
-                .copied()
-                .unwrap_or_default();
-            let committed = spent
-                .saturating_add(existing.reserved_micros)
-                .saturating_add(extra.reserved_micros);
-            let active_calls = existing.active_calls.saturating_add(extra.active_calls);
-            let hold_micros = if let Some(limit_micros) = spender.limit_micros {
-                let over = || ReserveRefusal::DayLimitReached {
-                    agent: spender.name.clone(),
-                    limit_micros,
-                    spent_micros: committed,
+        let entries = {
+            let mut state = self.state.lock_recover();
+            let State { people, in_flight } = &mut *state;
+            let Ok(days) = load_days(people, &root) else {
+                drop(state);
+                return if spenders.iter().any(|s| s.limit_micros.is_some()) {
+                    Err(ReserveRefusal::Unreadable)
+                } else {
+                    Ok(noop(true))
                 };
-                if committed >= limit_micros {
-                    return Err(over());
-                }
-                let remaining = limit_micros.saturating_sub(committed);
-                match estimate {
-                    ReserveEstimate::Explicit(est) if est > remaining => return Err(over()),
-                    ReserveEstimate::Explicit(est) => est,
-                    ReserveEstimate::Estimated(Some(est @ 1..)) if est <= remaining => est,
-                    ReserveEstimate::Estimated(Some(1..)) if active_calls > 0 => {
+            };
+            let (mut planned, mut entries) = (
+                BTreeMap::<(String, String), InFlight>::new(),
+                Vec::with_capacity(spenders.len()),
+            );
+            for spender in spenders {
+                let (key, spent) = (
+                    spender.key(),
+                    day_counted(days, &spender).map_or(0, |c| c.micros),
+                );
+                let existing = in_flight
+                    .get(&(root.clone(), key.clone(), spender.day.clone()))
+                    .copied()
+                    .unwrap_or_default();
+                let extra = planned
+                    .get(&(key.clone(), spender.day.clone()))
+                    .copied()
+                    .unwrap_or_default();
+                let committed = spent
+                    .saturating_add(existing.reserved_micros)
+                    .saturating_add(extra.reserved_micros);
+                let active_calls = existing.active_calls.saturating_add(extra.active_calls);
+                let hold_micros = if let Some(limit_micros) = spender.limit_micros {
+                    let over = || ReserveRefusal::DayLimitReached {
+                        agent: spender.name.clone(),
+                        limit_micros,
+                        spent_micros: committed,
+                    };
+                    if committed >= limit_micros {
                         return Err(over());
                     }
-                    ReserveEstimate::Estimated(_) => remaining,
+                    let remaining = limit_micros.saturating_sub(committed);
+                    match estimate {
+                        ReserveEstimate::Explicit(est) if est > remaining => return Err(over()),
+                        ReserveEstimate::Explicit(est) => est,
+                        ReserveEstimate::Estimated(Some(est @ 1..)) if est <= remaining => est,
+                        ReserveEstimate::Estimated(Some(1..)) if active_calls > 0 => {
+                            return Err(over());
+                        }
+                        ReserveEstimate::Estimated(_) => remaining,
+                    }
+                } else {
+                    0
+                };
+                if hold_micros > 0 {
+                    let p = planned.entry((key, spender.day.clone())).or_default();
+                    (p.reserved_micros, p.active_calls) = (
+                        p.reserved_micros.saturating_add(hold_micros),
+                        p.active_calls.saturating_add(1),
+                    );
                 }
-            } else {
-                0
-            };
-            if hold_micros > 0 {
-                let p = planned.entry((key, spender.day.clone())).or_default();
-                (p.reserved_micros, p.active_calls) = (
-                    p.reserved_micros.saturating_add(hold_micros),
-                    p.active_calls.saturating_add(1),
-                );
+                entries.push(ReservedEntry {
+                    spender,
+                    hold_micros,
+                });
             }
-            entries.push(ReservedEntry {
-                spender,
-                hold_micros,
-            });
-        }
-        for e in &entries {
-            if e.hold_micros > 0 {
-                let f = in_flight
-                    .entry((root.clone(), e.spender.key(), e.spender.day.clone()))
-                    .or_default();
-                (f.reserved_micros, f.active_calls) = (
-                    f.reserved_micros.saturating_add(e.hold_micros),
-                    f.active_calls.saturating_add(1),
-                );
+            for e in &entries {
+                if e.hold_micros > 0 {
+                    let f = in_flight
+                        .entry((root.clone(), e.spender.key(), e.spender.day.clone()))
+                        .or_default();
+                    (f.reserved_micros, f.active_calls) = (
+                        f.reserved_micros.saturating_add(e.hold_micros),
+                        f.active_calls.saturating_add(1),
+                    );
+                }
             }
-        }
+            entries
+        };
         Ok(Reservation {
             log: Arc::clone(self),
             root,
@@ -287,9 +302,8 @@ impl Reservation {
             return None;
         }
         let mut state = self.log.state.lock_recover();
-        let State { people, in_flight } = &mut *state;
-        release_entries(in_flight, &self.root, &self.entries);
-        let Ok(days) = load_days(people, &self.root) else {
+        release_entries(&mut state.in_flight, &self.root, &self.entries);
+        let Ok(days) = load_days(&mut state.people, &self.root) else {
             return None;
         };
         let mut first_total = None;
@@ -308,9 +322,11 @@ impl Reservation {
             }
             first_total.get_or_insert(counted.micros);
         }
-        if (actual_cost > 0 || cost_unknown)
-            && let Err(error) = keep(&self.root, days)
-        {
+        let write_err = (actual_cost > 0 || cost_unknown)
+            .then(|| keep(&self.root, days).err())
+            .flatten();
+        drop(state);
+        if let Some(error) = write_err {
             tracing::warn!(%error, "a person's agents' spending was counted and not written");
         }
         first_total

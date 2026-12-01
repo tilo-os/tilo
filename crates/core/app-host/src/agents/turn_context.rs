@@ -173,6 +173,10 @@ impl AgentCaches {
 }
 
 /// Capabilities active on a turn, used to assemble cache-stable system additions.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one flag per enabled assistant capability surface"
+)]
 #[derive(Clone, Debug, Default)]
 pub struct TurnContextFlags {
     pub mail: bool,
@@ -363,6 +367,13 @@ pub struct TeamMemberSnapshot {
     pub stands: tilo_workspace_agent::sub::Stands,
 }
 
+/// One pending initiative proposal summary `(id, title, kind)`.
+pub type InitiativeProposalSummary = (String, String, String);
+/// Borrowed initiative state `(on, waiting proposals)` for workspace snapshot formatting.
+pub type InitiativeSnapshot<'a> = (bool, &'a [InitiativeProposalSummary]);
+/// Owned initiative state `(on, waiting proposals)` passed into live turn day reads.
+pub type OwnedInitiativeSnapshot = (bool, Vec<InitiativeProposalSummary>);
+
 /// Inputs to [`format_workspace_snapshot`].
 pub struct SnapshotData<'a> {
     pub now_ms: u64,
@@ -371,7 +382,7 @@ pub struct SnapshotData<'a> {
     pub importance: &'a Importance,
     pub shortcuts: &'a [Shortcut],
     pub team: &'a [TeamMemberSnapshot],
-    pub initiative: Option<(bool, &'a [(String, String, String)])>,
+    pub initiative: Option<InitiativeSnapshot<'a>>,
 }
 
 fn format_capped<T>(
@@ -531,7 +542,7 @@ pub async fn read_live_turn_day(
     listed_events: Option<Vec<EventView>>,
     workspace_shortcuts: Vec<Shortcut>,
     team: Vec<TeamMemberSnapshot>,
-    initiative_snapshot: Option<(bool, Vec<(String, String, String)>)>,
+    initiative_snapshot: Option<OwnedInitiativeSnapshot>,
 ) -> LiveTurnDay {
     let now_ms = tilo_clock::unix_now_ms_i64();
     let services = PersonServices::of(workspaces);

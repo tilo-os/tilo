@@ -923,59 +923,14 @@ impl Live {
                 &mut reach,
             );
             for (id, field) in self.index.loop_holders(&key.resource, &key.field) {
-                let held = self.bound(id).into_iter().flat_map(|b| &b.loops);
-                for rows in held.filter(|rows| rows.coll.field == field) {
-                    match listings
-                        .by_key
-                        .get(&*key.resource)
-                        .and_then(|fields| fields.get(&*key.field))
-                        .copied()
-                    {
-                        // Nothing moved for a reader that had read the collection since the
-                        // write: the store measured the steps from the mirror the write left
-                        // open, which every read of it holds. A reader that read the collection
-                        // before the write has not seen the items it placed, and the change
-                        // names them: each goes where the listing has it now, found by what
-                        // orders the listing rather than by reading it item by item.
-                        Some([]) if self.lists.contains_key(&rows.parent) => {
-                            if let Some(named) =
-                                listings.named_items(core, change, &key.resource, &key.field)
-                                && !named.is_empty()
-                            {
-                                reach.steps.push(Pending {
-                                    holder: id,
-                                    rows: Rc::clone(rows),
-                                    steps: Steps::Moved(named.clone()),
-                                    mine,
-                                });
-                            }
-                        }
-                        Some([]) => {}
-                        Some(splices) if key.field != ANY_FIELD && !rows.coll.derived() => {
-                            reach.steps.push(Pending {
-                                holder: id,
-                                rows: Rc::clone(rows),
-                                steps: Steps::Splices(splices.to_vec()),
-                                mine,
-                            });
-                        }
-                        // The steps are the collection's; a filtered or sorted one's rows are
-                        // not its items. A virtual list's find where the items the steps name
-                        // are in the query; others are built again by their boundary.
-                        Some(splices)
-                            if key.field != ANY_FIELD && self.lists.contains_key(&rows.parent) =>
-                        {
-                            let moved = splices.iter().map(|s| s.item().to_owned()).collect();
-                            reach.steps.push(Pending {
-                                holder: id,
-                                rows: Rc::clone(rows),
-                                steps: Steps::Moved(moved),
-                                mine,
-                            });
-                        }
-                        _ => reach.hit.push(id),
-                    }
-                }
+                self.reach_loop_holder(
+                    core,
+                    change,
+                    (&key.resource, &key.field),
+                    (id, field, mine),
+                    &mut listings,
+                    &mut reach,
+                );
             }
             // A field of an item of a collection decides whether the item is in a filtered
             // view of it, and where in a sorted one: the readers of those views look again,
@@ -992,6 +947,60 @@ impl Live {
             }
         }
         reach
+    }
+
+    fn reach_loop_holder<'a>(
+        &self,
+        core: &Core,
+        change: &'a ChangeSummary,
+        (resource, key_field): (&str, &str),
+        (id, field, mine): (BoundId, &str, bool),
+        listings: &mut ChangeListings<'a>,
+        reach: &mut Reach,
+    ) {
+        let held = self.bound(id).into_iter().flat_map(|b| &b.loops);
+        for rows in held.filter(|rows| rows.coll.field == field) {
+            match listings
+                .by_key
+                .get(resource)
+                .and_then(|fields| fields.get(key_field))
+                .copied()
+            {
+                Some([]) if self.lists.contains_key(&rows.parent) => {
+                    if let Some(named) = listings.named_items(core, change, resource, key_field)
+                        && !named.is_empty()
+                    {
+                        reach.steps.push(Pending {
+                            holder: id,
+                            rows: Rc::clone(rows),
+                            steps: Steps::Moved(named.clone()),
+                            mine,
+                        });
+                    }
+                }
+                Some([]) => {}
+                Some(splices) if key_field != ANY_FIELD && !rows.coll.derived() => {
+                    reach.steps.push(Pending {
+                        holder: id,
+                        rows: Rc::clone(rows),
+                        steps: Steps::Splices(splices.to_vec()),
+                        mine,
+                    });
+                }
+                Some(splices)
+                    if key_field != ANY_FIELD && self.lists.contains_key(&rows.parent) =>
+                {
+                    let moved = splices.iter().map(|s| s.item().to_owned()).collect();
+                    reach.steps.push(Pending {
+                        holder: id,
+                        rows: Rc::clone(rows),
+                        steps: Steps::Moved(moved),
+                        mine,
+                    });
+                }
+                _ => reach.hit.push(id),
+            }
+        }
     }
 
     /// What a change of the field `field_of_item` of `item`, an item of the collection `coll` of

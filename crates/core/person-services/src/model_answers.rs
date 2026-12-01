@@ -968,6 +968,10 @@ impl ModelAnswerer {
     /// Ask the person's model `request`, handing what streams to `events` as
     /// it arrives, until `deadline`. Dropping the answer on its way stops
     /// the call.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "end-to-end model invocation, fallback, and spend reconciliation"
+    )]
     pub async fn answer(
         &self,
         request: &ModelRequest,
@@ -2221,25 +2225,26 @@ mod tier_selection_tests {
     use super::*;
 
     fn cfg(id: &str, endpoint: &str, models: &[&str]) -> ProviderConfig {
-        let mut c = ProviderConfig::default();
-        c.default_profile = Some(id.into());
-        c.profiles.push(ProviderProfile {
-            id: id.into(),
-            label: id.into(),
-            endpoint: endpoint.into(),
-            enabled: true,
-            models: models
-                .iter()
-                .map(|m| ModelDescriptor {
-                    id: (*m).into(),
-                    label: (*m).into(),
-                    ..ModelDescriptor::default()
-                })
-                .collect(),
-            default_model: models.first().map(|m| (*m).into()),
-            ..ProviderProfile::default()
-        });
-        c
+        ProviderConfig {
+            default_profile: Some(id.into()),
+            profiles: vec![ProviderProfile {
+                id: id.into(),
+                label: id.into(),
+                endpoint: endpoint.into(),
+                enabled: true,
+                models: models
+                    .iter()
+                    .map(|m| ModelDescriptor {
+                        id: (*m).into(),
+                        label: (*m).into(),
+                        ..ModelDescriptor::default()
+                    })
+                    .collect(),
+                default_model: models.first().map(|m| (*m).into()),
+                ..ProviderProfile::default()
+            }],
+            ..ProviderConfig::default()
+        }
     }
 
     #[test]

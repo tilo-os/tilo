@@ -144,8 +144,10 @@ pub struct PendingDeviceDistillation {
     pub sections: DeviceContextSections,
 }
 
+type PersonLockMap = Mutex<HashMap<[u8; 32], Arc<tokio::sync::Mutex<()>>>>;
+
 fn person_sections_lock(person: &[u8; 32]) -> Arc<tokio::sync::Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<[u8; 32], Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    static LOCKS: OnceLock<PersonLockMap> = OnceLock::new();
     let mut map = LOCKS.get_or_init(Mutex::default).lock_recover();
     Arc::clone(
         map.entry(*person)
@@ -633,6 +635,10 @@ impl PersonServices {
         .await
     }
 
+    #[allow(
+        clippy::unused_async,
+        reason = "async API symmetry across PersonServices"
+    )]
     pub async fn person_pending_device_distillation(
         &self,
         person: &[u8; 32],
@@ -695,7 +701,9 @@ impl PersonServices {
         if sections.present_sources().is_empty() {
             return None;
         }
-        let bucket = claimed_ms / min_interval_ms.max(60_000);
+        let bucket = claimed_ms
+            .checked_div(min_interval_ms.max(60_000))
+            .unwrap_or(0);
         let record_hash = if chosen.distilled_hash.is_empty() {
             chosen.content_hash.clone()
         } else {
@@ -726,7 +734,7 @@ impl PersonServices {
             .values()
             .filter(|d| d.device_id != primary_id)
             .collect();
-        others.sort_by(|l, r| r.updated_at_ms.cmp(&l.updated_at_ms));
+        others.sort_by_key(|d| std::cmp::Reverse(d.updated_at_ms));
         for other_meta in others.into_iter().take(3) {
             let o = self.read_sealed_sections(person, &other_meta.device_id);
             if let Some(op) = o.profile {
@@ -842,6 +850,10 @@ impl PersonServices {
         out
     }
 
+    #[allow(
+        clippy::unused_async,
+        reason = "async API symmetry across PersonServices"
+    )]
     pub async fn record_device_context_distillation(
         &self,
         person: &[u8; 32],
@@ -970,6 +982,10 @@ impl PersonServices {
         })
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "atomic sealed-section merge, metadata update, and progress notification"
+    )]
     pub async fn sync_device_context(
         &self,
         (person, workspace): (&[u8; 32], Option<&str>),
@@ -1090,6 +1106,7 @@ impl PersonServices {
         (person, _workspace): (&[u8; 32], Option<&str>),
         args: ClearDeviceContext,
     ) -> Result<DeviceContextStatus, String> {
+        type ClearedSectionMeta = (Vec<ContextSource>, BTreeMap<String, u32>, String);
         if let Some(dev_id) = args.device_id.as_deref()
             && !is_valid_device_id(dev_id)
         {
@@ -1099,10 +1116,7 @@ impl PersonServices {
         let guard = lock.lock().await;
         let current = self.load_device_context_store(person);
         let dir = self.device_context_blob_dir(person);
-        let mut updated_sections: BTreeMap<
-            String,
-            (Vec<ContextSource>, BTreeMap<String, u32>, String),
-        > = BTreeMap::new();
+        let mut updated_sections: BTreeMap<String, ClearedSectionMeta> = BTreeMap::new();
         if let Some(src) = args.source {
             let ids: Vec<String> = match args.device_id.as_deref() {
                 Some(id) => vec![id.to_owned()],

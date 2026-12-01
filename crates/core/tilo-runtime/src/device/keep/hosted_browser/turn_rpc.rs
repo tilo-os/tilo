@@ -284,6 +284,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "consolidated hosted browser fill crypto and settlement test"
+    )]
     fn fill_request_sealed_crypto_has_browser_and_settlement() {
         let page = PageWindow::new("browser@9", "browser");
         let inv = InvocationId::new();

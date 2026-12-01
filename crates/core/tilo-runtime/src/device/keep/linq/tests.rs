@@ -122,7 +122,10 @@ fn markdown_rendering_elision_caps_and_chunking() {
         .collect();
     assert_eq!(styles, vec![TextStyle::Bold, TextStyle::Italic]);
 
-    let many: String = (0..130).map(|i| format!("**w{i}** ")).collect();
+    let many = (0..130).fold(String::new(), |mut acc, i| {
+        let _ = std::fmt::Write::write_fmt(&mut acc, format_args!("**w{i}** "));
+        acc
+    });
     assert_eq!(
         render_single(&many, None).decorations.len(),
         MAX_DECORATIONS
@@ -288,7 +291,7 @@ async fn start_fake_linq() -> (
                         let seq = {
                             let mut n = counter.lock().unwrap();
                             let v = *n;
-                            *n += 1;
+                            *n = n.saturating_add(1);
                             v
                         };
                         let resp = if path.ends_with("/phone_numbers") {
@@ -466,6 +469,10 @@ async fn deliver_msg(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "consolidated Linq bridge artifact card, linking, and provider test"
+)]
 async fn artifact_cards_secrets_privacy_4005_linking_and_action_provider() {
     for (raw, want) in [
         ("Connect Tilo K7M9-P4X2", Some("K7M9P4X2")),
@@ -589,14 +596,13 @@ async fn artifact_cards_secrets_privacy_4005_linking_and_action_provider() {
     };
     assert_eq!(bridge.tell(person_bytes, private_told).await, 1);
 
-    let first_card_id = {
-        let rec = calls.lock().unwrap();
-        let idx = rec
-            .iter()
-            .position(|c| c.body["message"]["experience"]["name"] == "link")
-            .unwrap();
-        format!("lmsg-{}", idx + 1)
-    };
+    let first_card_idx = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .position(|c| c.body["message"]["experience"]["name"] == "link")
+        .unwrap();
+    let first_card_id = format!("lmsg-{}", first_card_idx.saturating_add(1));
     let fail_body = serde_json::to_vec(&json!({
         "event_id": "evt-fail-4005", "event_type": "message.failed",
         "data": { "chat_id": "chat-live-1", "message_id": first_card_id, "error_code": 4005, "error_message": "unsupported" }

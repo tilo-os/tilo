@@ -88,33 +88,42 @@ fn keys_in_ranges(
     }
     out
 }
+type SpliceRangePair = (Vec<Range<usize>>, Vec<Range<usize>>);
+
+#[derive(Default)]
+struct SpliceAcc {
+    ins: usize,
+    del: usize,
+    ins_r: Vec<Range<usize>>,
+    del_r: Vec<Range<usize>>,
+}
+
 fn splice_ranges<'p>(
     doc: &AutoCommit,
     patches: impl IntoIterator<Item = &'p Patch>,
-) -> HashMap<ObjId, (Vec<Range<usize>>, Vec<Range<usize>>)> {
-    let mut map: HashMap<ObjId, (usize, usize, Vec<Range<usize>>, Vec<Range<usize>>)> =
-        HashMap::new();
+) -> HashMap<ObjId, SpliceRangePair> {
+    let mut map: HashMap<ObjId, SpliceAcc> = HashMap::new();
     for patch in patches {
         if !is_text(doc, &patch.obj) {
             continue;
         }
-        let (ins, del, ins_r, del_r) = map.entry(patch.obj.clone()).or_default();
+        let acc = map.entry(patch.obj.clone()).or_default();
         match &patch.action {
             PatchAction::SpliceText { index, value, .. } => {
                 let w = units(doc, &value.make_string());
-                ins_r.push(*index..*index + w);
-                *ins += w;
+                acc.ins_r.push(*index..index.saturating_add(w));
+                acc.ins = acc.ins.saturating_add(w);
             }
             PatchAction::DeleteSeq { index, length } => {
-                let from = index.saturating_add(*del).saturating_sub(*ins);
-                del_r.push(from..from + *length);
-                *del += *length;
+                let from = index.saturating_add(acc.del).saturating_sub(acc.ins);
+                acc.del_r.push(from..from.saturating_add(*length));
+                acc.del = acc.del.saturating_add(*length);
             }
             _ => {}
         }
     }
     map.into_iter()
-        .map(|(k, (_, _, i, d))| (k, (i, d)))
+        .map(|(k, acc)| (k, (acc.ins_r, acc.del_r)))
         .collect()
 }
 

@@ -99,6 +99,10 @@ fn row(
     CatalogueRow::for_action(pi::PROVIDER, pi::PROVIDER, desc)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "declarative initiative action catalogue table"
+)]
 pub(super) fn rows(asker: Asker) -> Vec<CatalogueRow> {
     let mut out = vec![
         row(

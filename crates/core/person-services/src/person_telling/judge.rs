@@ -337,7 +337,13 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "consolidated judge prompt, settled, and cache test"
+    )]
     fn judge_prompt_parsing_settled_live_time_and_cache_invalidation() {
+        const MON_WORK: i64 = 1_794_823_200_000;
+        const MON_QUIET: i64 = 1_794_859_200_000;
         let ev = Cause {
             kind: "event".into(),
             label: "Mail".into(),
@@ -409,8 +415,6 @@ mod tests {
             Some(WhyCode::NoRule)
         );
 
-        const MON_WORK: i64 = 1_794_823_200_000;
-        const MON_QUIET: i64 = 1_794_859_200_000;
         let day = Day {
             zone: "Europe/Berlin".into(),
             zone_by: Origin::Person,

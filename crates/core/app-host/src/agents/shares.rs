@@ -18,15 +18,11 @@
 //!   with what they hold: one the workspace lets read the document sees it, anyone else reads
 //!   only that something is there, never what it is called.
 
-use std::sync::{Arc, Mutex};
-
 use serde_json::json;
-use tilo_actions::remote::{InvocationReceipt, InvocationState, ReceiptStatus};
-use tilo_actions::{InvocationId, InvocationUpdate};
-use tilo_lock::MutexRecover as _;
 use tilo_mcp::McpServer;
 use tilo_reference::Embed as Reference;
 
+#[cfg(test)]
 use super::worked;
 use super::{Reply, Turn, WorkspaceActionProvider};
 
@@ -162,62 +158,13 @@ async fn read_as_the_turn(
         .ok_or_else(|| format!("`{path}` names no document of an app the workspace keeps"))
 }
 
-/// Queue capturing confirmed live window shares posted during a turn.
-#[derive(Clone, Default)]
-pub struct DirectShares(Arc<Mutex<DirectSharesState>>);
-
-#[derive(Default)]
-struct DirectSharesState {
-    pending: Vec<(InvocationId, worked::SharedDocument)>,
-    confirmed: Vec<worked::SharedDocument>,
-}
-
-impl DirectShares {
-    pub fn on_receipt(
-        &self,
-        invocation: InvocationId,
-        entry: Option<worked::SharedDocument>,
-        receipt: &InvocationReceipt,
-    ) {
-        let Some(entry) = entry else { return };
-        match &receipt.status {
-            ReceiptStatus::Completed { .. } => self.0.lock_recover().confirmed.push(entry),
-            ReceiptStatus::Accepted => self.0.lock_recover().pending.push((invocation, entry)),
-            _ => {}
-        }
-    }
-
-    pub fn observed(&self, invocation: &InvocationId, update: &InvocationUpdate) {
-        let mut state = self.0.lock_recover();
-        let Some(pos) = state.pending.iter().position(|(id, _)| id == invocation) else {
-            return;
-        };
-        match update {
-            InvocationUpdate::Succeeded { .. } => {
-                let (_, entry) = state.pending.remove(pos);
-                state.confirmed.push(entry);
-            }
-            InvocationUpdate::Failed { .. } | InvocationUpdate::Cancelled { .. } => {
-                state.pending.remove(pos);
-            }
-            _ => {}
-        }
-    }
-
-    pub fn observed_state(&self, invocation: &InvocationId, state: Option<&InvocationState>) {
-        if let Some(s) = state {
-            self.observed(invocation, &s.update);
-        }
-    }
-
-    #[must_use]
-    pub fn take(&self) -> Vec<worked::SharedDocument> {
-        std::mem::take(&mut self.0.lock_recover().confirmed)
-    }
-}
-
 /// Strip markdown syntax, block-kind tags, and trailing anchors from a single heading/content line.
+#[cfg(test)]
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    reason = "markdown line normalization helper exercised by unit tests"
+)]
 pub fn strip_markdown_line(mut line: &str) -> String {
     const KINDS: &[&str] = &[
         "",
@@ -332,6 +279,7 @@ pub fn strip_markdown_line(mut line: &str) -> String {
 }
 
 /// Derive a clean human display title from `read_text`, falling back to humanized `app`.
+#[cfg(test)]
 #[must_use]
 pub fn fallback_title(app: &str, read_text: &str) -> String {
     const META: &[&str] = &[
@@ -406,6 +354,7 @@ pub fn fallback_title(app: &str, read_text: &str) -> String {
     }
 }
 
+#[cfg(test)]
 fn path_instance(path: &str) -> Option<&str> {
     path.split('/')
         .next()
@@ -416,6 +365,7 @@ fn path_instance(path: &str) -> Option<&str> {
 
 /// Whether `path` matches `(app, document)` — verifying pinned record ids when `@record:...` is
 /// present.
+#[cfg(test)]
 #[must_use]
 pub fn matches_path(path: &str, app: &str, document: &str) -> bool {
     if !names_app(path, app) {

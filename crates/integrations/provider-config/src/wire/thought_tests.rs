@@ -266,7 +266,7 @@ fn closing_tag_sanitization_lookalikes_and_replay_safety() {
         )
     };
     let spammed = format!("</thought>\n</thought></thought>{ANSWER}");
-    for text in [format!("</thought>{ANSWER}"), spammed.clone()] {
+    for text in [format!("</thought>{ANSWER}"), spammed] {
         let s = events(&[
             marked(THOUGHT),
             chunk(&json!({"content": text}), &Value::Null),
@@ -327,7 +327,15 @@ fn closing_tag_sanitization_lookalikes_and_replay_safety() {
         (kept(&turn), sent_back(&turn)["content"].is_null()),
         (vec![(true, THOUGHT)], true)
     );
+}
 
+#[test]
+fn closing_tag_lookalikes_and_replay_safety() {
+    let chunk = |delta: &Value, finish: &Value| {
+        json!({"id": "reply", "object": "chat.completion.chunk", "model": "gemini-2.5-flash",
+               "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+    };
+    let spammed = format!("</thought>\n</thought></thought>{ANSWER}");
     let literal = format!("</thought>{ANSWER}");
     for (p, sample) in [
         (googles(), "<thoughtful> is a word."),

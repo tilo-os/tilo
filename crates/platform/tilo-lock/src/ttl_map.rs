@@ -149,13 +149,15 @@ impl<K: Ord, V, I: Copy + Ord + Add<Duration, Output = I>> TtlMap<K, V, I> {
         if exp <= now {
             return None;
         }
-        let mut entries = self.entries.lock_recover();
-        prune(&mut entries, now);
-        if entries.contains_key(&key) {
-            return None;
+        {
+            let mut entries = self.entries.lock_recover();
+            prune(&mut entries, now);
+            if entries.contains_key(&key) {
+                return None;
+            }
+            evict_if_full(&mut entries, self.max_entries);
+            entries.insert(key, (value, exp));
         }
-        evict_if_full(&mut entries, self.max_entries);
-        entries.insert(key, (value, exp));
         Some(exp)
     }
 }

@@ -169,6 +169,7 @@ const WENT_ON: &str = "I am going on with what you wrote next, and answer below.
 pub(super) const RESOURCE_PROVIDER: &str = "record";
 
 /// Whether `provider` names a pinned workspace record (`record:<app>:<record>`).
+#[cfg(test)]
 #[must_use]
 pub(super) fn is_resource_provider(provider: &str) -> bool {
     provider
@@ -1681,7 +1682,7 @@ impl ServerAgents {
         claim: Arc<tilo_workspace_service::work::Claim>,
         progress: &TurnProgress,
     ) -> (Result<(), String>, Value, Option<String>) {
-        let scope = match self.scope(workspace, turn, going.stop_flag()).await {
+        let scope = match Box::pin(self.scope(workspace, turn, going.stop_flag())).await {
             Ok(scope) => scope,
             // A turn whose scope could not be made failed: the same cause may run again.
             Err(error) => return (Err(error.clone()), Value::Null, Some(error)),
@@ -1700,6 +1701,10 @@ impl ServerAgents {
 
     /// The rest of [`Self::answer_going`] for a turn that the agent's model works: its scope,
     /// the turn and its reply, as `answer_going` made them.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "turn lifecycle orchestration spans task session, model resolution, execution, and reply finalization"
+    )]
     async fn answer_by_model(
         &self,
         workspace: &str,

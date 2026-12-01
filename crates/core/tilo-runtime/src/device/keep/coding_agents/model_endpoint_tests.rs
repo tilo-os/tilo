@@ -43,6 +43,10 @@ fn stream(bytes: &[u8]) -> Vec<(String, Value)> {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "consolidated Anthropic request translation and token counting test"
+)]
 fn anthropic_request_translation_defaults_errors_and_count() {
     let a = asked(&json!({
         "model": "claude-opus-5", "max_tokens": 32000, "stream": true,
@@ -186,6 +190,10 @@ fn anthropic_request_translation_defaults_errors_and_count() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "consolidated Anthropic response streaming and refusal mapping test"
+)]
 fn anthropic_response_streaming_and_refusals() {
     let resp = answered(
         vec![
@@ -362,9 +370,13 @@ fn anthropic_response_streaming_and_refusals() {
     );
 }
 
-/// Shared wire round-trip test for both Anthropic and OpenAI codecs (whole JSON + SSE streaming).
+/// Shared wire round-trip test for both Anthropic and `OpenAI` codecs (whole JSON + SSE streaming).
 #[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "shared wire round-trip test for Anthropic and OpenAI codecs"
+)]
 async fn anthropic_and_openai_wire_round_trips_whole_and_streamed() {
     use std::sync::{Arc, Mutex};
     use test_http::{Reply, Responder};

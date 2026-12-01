@@ -104,13 +104,16 @@ impl Turns {
         Self::default()
     }
 
-    pub fn record(&self, conversation: &str, shown: Vec<SharedDocument>) {
+    pub fn record(&self, conversation: &str, shown: &[SharedDocument]) {
         if shown.is_empty() {
             return;
         }
-        let mut map = self.by_conversation.lock_recover();
-        let entry = map.entry(conversation.to_owned()).or_default();
-        *entry = merge_shared_lists(entry, &shown);
+        let key = conversation.to_owned();
+        self.by_conversation
+            .lock_recover()
+            .entry(key)
+            .and_modify(|existing| *existing = merge_shared_lists(existing, shown))
+            .or_insert_with(|| merge_shared_lists(&[], shown));
     }
 
     #[must_use]
@@ -123,7 +126,7 @@ impl Turns {
     }
 
     pub fn note_document(&self, conversation: &str, doc: SharedDocument) {
-        self.record(conversation, vec![doc]);
+        self.record(conversation, &[doc]);
     }
 }
 
@@ -209,8 +212,8 @@ mod tests {
         assert_eq!(w.items().len(), 2);
 
         let turns = Turns::new();
-        turns.record("conv-1", w.documents());
-        turns.record("conv-1", vec![doc("so.tilo.sheets", "s1", "Budget")]);
+        turns.record("conv-1", &w.documents());
+        turns.record("conv-1", &[doc("so.tilo.sheets", "s1", "Budget")]);
         let shown = turns.shown_in("conv-1");
         assert_eq!(shown.len(), 2);
         assert_eq!(shown[1].record, "s1");

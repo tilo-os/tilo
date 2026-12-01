@@ -63,7 +63,7 @@ impl RevocationState {
         Self::default()
     }
 
-    fn check_and_freeze(&self, handle: &Link) -> Result<String, PeerSnapshot> {
+    fn check_and_freeze(&self, handle: &Link) -> Result<String, Box<PeerSnapshot>> {
         if let Some(frozen) = self.revoked_snapshot.borrow().as_ref() {
             return Ok(frozen.clone());
         }
@@ -75,7 +75,7 @@ impl RevocationState {
             handle.close();
             return Ok(frozen);
         }
-        Err(snapshot)
+        Err(Box::new(snapshot))
     }
 
     pub(crate) fn observe(&self, handle: &Link) {

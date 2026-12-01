@@ -132,13 +132,11 @@ pub(super) async fn handle(
         ));
     };
     let default_backend;
-    let backend: &dyn HostedOAuthBackend = match web.context.oauth.get() {
-        Some(custom) => custom.as_ref(),
-        None => {
-            default_backend =
-                PersonServicesOAuth(tilo_person_services::PersonServices::of(workspaces));
-            &default_backend
-        }
+    let backend: &dyn HostedOAuthBackend = if let Some(custom) = web.context.oauth.get() {
+        custom.as_ref()
+    } else {
+        default_backend = PersonServicesOAuth(tilo_person_services::PersonServices::of(workspaces));
+        &default_backend
     };
     let origin = backend
         .public_origin()
@@ -673,6 +671,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "consolidated hosted OAuth HTTP security and cookie lifecycle test"
+    )]
     async fn oauth_http_enforces_security_headers_csrf_method_cancel_and_cookies() {
         let state = tempfile::tempdir().unwrap();
         let backend = Arc::new(TestOAuthBackend::default());

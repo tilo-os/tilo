@@ -219,15 +219,11 @@ pub fn render(text: &str, marks: &[MarkSpan], style: Style) -> String {
     render_with(text, marks, style, |_| None)
 }
 
-/// `text` with `marks` as inline Markdown, a link to a note written as `note` says (a footnote
-/// reference); a note it says nothing of is left out.
-pub fn render_with(
+fn collect_delims(
     text: &str,
     marks: &[MarkSpan],
     style: Style,
-    mut note: impl FnMut(&str) -> Option<String>,
-) -> String {
-    let plan = InlinePlan::new(text, marks);
+) -> (Vec<Vec<&'static str>>, Vec<Vec<&'static str>>) {
     let n = text.chars().count();
     let cap = n.saturating_add(1);
     let mut open_at: Vec<Vec<&'static str>> = vec![Vec::new(); cap];
@@ -250,6 +246,19 @@ pub fn render_with(
             slot.push(d);
         }
     }
+    (open_at, close_at)
+}
+
+/// `text` with `marks` as inline Markdown, a link to a note written as `note` says (a footnote
+/// reference); a note it says nothing of is left out.
+pub fn render_with(
+    text: &str,
+    marks: &[MarkSpan],
+    style: Style,
+    mut note: impl FnMut(&str) -> Option<String>,
+) -> String {
+    let plan = InlinePlan::new(text, marks);
+    let (open_at, close_at) = collect_delims(text, marks, style);
     let mut out = String::new();
     let mut cur_link: Option<&str> = None;
     let mut cur_span: Option<String> = None;

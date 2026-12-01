@@ -188,6 +188,10 @@ impl PersonServices {
     }
 
     /// Snapshot standing read-only MCP signals for background distillation.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "formats all live MCP and service connections for distillation"
+    )]
     pub async fn format_live_mcp_for_distillation(
         &self,
         person: &[u8; 32],
@@ -598,6 +602,7 @@ mod tests {
                         .into(),
                 ))
                 .unwrap();
+            drop(vault);
             (api, hdr, login, ssh)
         };
 

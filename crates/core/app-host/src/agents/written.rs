@@ -143,18 +143,19 @@ impl Writes {
             .unwrap_or_else(tilo_clock::now);
         let mut last_sent = String::new();
         while let Some(events) = hearing.next().await {
-            let maybe_text = {
+            let should_flush = tilo_clock::now().saturating_duration_since(last_flush) >= self.pace;
+            let current = {
                 let mut guard = self.state.lock_recover();
                 for event in &events {
                     guard.absorb(event);
                 }
-                if tilo_clock::now().saturating_duration_since(last_flush) >= self.pace {
-                    let current = guard.text();
-                    (!current.is_empty() && current != last_sent).then_some(current)
+                if should_flush {
+                    Some(guard.text())
                 } else {
                     None
                 }
             };
+            let maybe_text = current.filter(|current| !current.is_empty() && current != &last_sent);
             if let Some(text) = maybe_text {
                 on_flush(text.clone()).await;
                 last_sent = text;
@@ -162,12 +163,12 @@ impl Writes {
                 self.state.lock_recover().mark_flushed();
             }
         }
-        let final_round = {
+        let current = {
             let mut guard = self.state.lock_recover();
             guard.finish_round();
-            let current = guard.text();
-            (!current.is_empty() && current != last_sent).then_some(current)
+            guard.text()
         };
+        let final_round = (!current.is_empty() && current != last_sent).then_some(current);
         if let Some(text) = final_round {
             on_flush(text).await;
             self.state.lock_recover().mark_flushed();

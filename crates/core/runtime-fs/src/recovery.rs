@@ -1353,12 +1353,15 @@ mod receipt_tests {
         let id = owner.admit(uuid::Uuid::from_u128(1), 0).unwrap();
         owner.finish(&id).unwrap();
         owner.acknowledge_report(&id).unwrap();
-        let store = owner.state.lock().unwrap();
-        let expected: usize = store
-            .receipts
-            .values()
-            .map(|r| accounted_bytes(r, postcard::to_stdvec(r).unwrap().len()))
-            .sum();
-        assert_eq!(store.aggregate_bytes, expected);
+        let (aggregate_bytes, expected) = {
+            let store = owner.state.lock().unwrap();
+            let expected: usize = store
+                .receipts
+                .values()
+                .map(|r| accounted_bytes(r, postcard::to_stdvec(r).unwrap().len()))
+                .sum();
+            (store.aggregate_bytes, expected)
+        };
+        assert_eq!(aggregate_bytes, expected);
     }
 }

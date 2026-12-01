@@ -468,12 +468,14 @@ impl Initiative {
         if signals.is_empty() {
             return;
         }
-        let mut map = self.inner.bypass_signals.lock_recover();
-        let entry = map.entry(owner.clone()).or_default();
-        let newer = std::mem::take(entry);
-        for s in signals.into_iter().chain(newer) {
-            push_unique_bypass(entry, s);
-        }
+        merge_bypass_bucket(
+            self.inner
+                .bypass_signals
+                .lock_recover()
+                .entry(owner.clone())
+                .or_default(),
+            signals,
+        );
     }
 
     pub fn queue_bypass_signal(
@@ -493,6 +495,16 @@ impl Initiative {
 
 pub(super) fn is_quiet_at(day: &Day, zone: &TimeZone, now_ms: i64) -> bool {
     day.has_schedule() && day.time_at_in(now_ms, zone) == DayTime::Quiet
+}
+
+fn merge_bypass_bucket(
+    bucket: &mut Vec<screening::BypassSignal>,
+    signals: Vec<screening::BypassSignal>,
+) {
+    let newer = std::mem::take(bucket);
+    for s in signals.into_iter().chain(newer) {
+        push_unique_bypass(bucket, s);
+    }
 }
 
 fn bypass_signal_key(signal: &screening::BypassSignal) -> (u8, &str) {

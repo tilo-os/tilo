@@ -162,6 +162,10 @@ impl crate::PersonServices {
     /// Answer what no other provider of the server's own answered: a request
     /// for a workspace's connections ([`person_connections::PROVIDER`]).
     /// Anything else is unknown.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "dispatches all connections action variants in one match"
+    )]
     pub(super) async fn connections_invoke(
         workspaces: &Self,
         (workspace_id, caller, certificate): Asked<'_>,
@@ -272,7 +276,6 @@ impl crate::PersonServices {
                 said(connections::remove((&root, vault), &connection).await)
             }
             ConnectionsAction::Uses { connection } => said(connections::uses(&root, &connection)),
-            ConnectionsAction::BeginSignIn { .. } => Err(Refused::UnknownAction),
             ConnectionsAction::FinishSignIn { sign_in } => said(
                 connections::finish_sign_in_with_store(
                     (&root, vault),
@@ -297,8 +300,10 @@ impl crate::PersonServices {
                 connections::refresh_with_pace((&root, vault), &reach, paces, &connection, calling)
                     .await,
             ),
-            // A proposal is an agent's turn's, answered by [`for_turn`].
-            ConnectionsAction::Propose { .. } => Err(Refused::UnknownAction),
+            // BeginSignIn is handled above; a proposal is an agent's turn's, answered by [`for_turn`].
+            ConnectionsAction::BeginSignIn { .. } | ConnectionsAction::Propose { .. } => {
+                Err(Refused::UnknownAction)
+            }
         }
     }
 

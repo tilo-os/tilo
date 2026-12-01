@@ -247,7 +247,13 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "consolidated initiative rhythm, bypass, and quiet-hours test"
+    )]
     fn rhythm_told_bypass_quiet_schedule_and_durable_drops() {
+        const MON_MS: i64 = 20_773 * 86_400_000;
+        const HR: i64 = 3_600_000;
         assert_eq!(
             rhythm(" every 1800 seconds ").ok().as_deref(),
             Some("every 1800 seconds")
@@ -333,8 +339,6 @@ mod tests {
                 && matches!(&q[0], screening::BypassSignal::WaitingQuestion { summary, .. } if summary == "Updated")
         );
 
-        const MON_MS: i64 = 20_773 * 86_400_000;
-        const HR: i64 = 3_600_000;
         let z = TimeZone::UTC;
         assert!(!is_quiet_at(
             &Day {

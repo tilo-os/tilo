@@ -585,6 +585,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "consolidated intro state machine unit test"
+    )]
     fn intro_state_machine_and_guides() {
         assert_eq!(
             (

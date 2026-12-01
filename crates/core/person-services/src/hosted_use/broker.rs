@@ -171,7 +171,7 @@ impl GateApprover<'_> {
         &self,
         caller: &GateCaller,
         lasting_scope: impl Fn(&str) -> Asked,
-        once_scope: Asked,
+        once_scope: &Asked,
     ) -> Option<Allowance> {
         for ws in [caller.workspace.as_str(), GLOBAL_EGRESS_WORKSPACE] {
             if let Some(decision) = self.decide_and_spend(&caller.person, &lasting_scope(ws)) {
@@ -184,7 +184,7 @@ impl GateApprover<'_> {
                 });
             }
         }
-        self.decide_and_spend(&caller.person, &once_scope)
+        self.decide_and_spend(&caller.person, once_scope)
             .map(|_| Allowance::Once)
     }
 }
@@ -304,7 +304,7 @@ fn authorize_egress(
     caller: &GateCaller,
     v: &ValidatedRequest<'_>,
     policy: GatePolicy,
-) -> Result<Option<Allowance>, EgressApprovalNeeded> {
+) -> Result<Option<Allowance>, Box<EgressApprovalNeeded>> {
     let sanitized: Vec<(String, String)> = v
         .headers
         .iter()
@@ -330,26 +330,32 @@ fn authorize_egress(
     };
     match (v.effect, &v.vault) {
         (EgressEffect::Outside, _) if spend_once() => Ok(Some(Allowance::Once)),
-        (EgressEffect::Outside, _) => Err(approval_challenge(
+        (EgressEffect::Outside, _) => Err(Box::new(approval_challenge(
             v,
             ApprovalReason::MutatingRequest,
             digest,
-        )),
+        ))),
         (EgressEffect::Read, Some(vault)) => env
             .approver
             .check_lasting_or_once(
                 caller,
                 |ws| egress_read_scope(ws, &caller.agent, vault.item.as_str(), v.place.as_str()),
-                once(),
+                &once(),
             )
             .map(Some)
-            .ok_or_else(|| approval_challenge(v, ApprovalReason::AuthenticatedRead, digest)),
+            .ok_or_else(|| {
+                Box::new(approval_challenge(
+                    v,
+                    ApprovalReason::AuthenticatedRead,
+                    digest,
+                ))
+            }),
         (EgressEffect::Read, None) if policy.allow_public_reads || spend_once() => Ok(None),
-        (EgressEffect::Read, None) => Err(approval_challenge(
+        (EgressEffect::Read, None) => Err(Box::new(approval_challenge(
             v,
             ApprovalReason::UnauthenticatedRead,
             digest,
-        )),
+        ))),
     }
 }
 
@@ -406,7 +412,7 @@ pub(crate) async fn execute(
         };
         let allowance = match authorize_egress(&env, caller, &validated, policy) {
             Ok(a) => a,
-            Err(need) => return GateOutcome::NeedsApproval(need),
+            Err(need) => return GateOutcome::NeedsApproval(*need),
         };
         match release_and_inject_secret(caller, validated, allowance).await {
             Ok(pair) => pair,
@@ -476,7 +482,7 @@ impl PersonServices {
                     for kind in kinds {
                         match v.fits(item, *kind, std::slice::from_ref(place)) {
                             Ok(_) => return Ok(()),
-                            Err(vault_items::ItemError::WrongKind) => continue,
+                            Err(vault_items::ItemError::WrongKind) => {}
                             Err(other) => return Err(other),
                         }
                     }
@@ -812,6 +818,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "consolidated broker integration test"
+    )]
     async fn outside_mutation_binds_body_headers_replay_and_blocks_ssrf_redirects() {
         let fx = Fx::new();
         let up = Responder::handle(|_| Some(Reply::status(201).body("ok")));

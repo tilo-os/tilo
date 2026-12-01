@@ -331,16 +331,16 @@ pub fn build_project_analysis_input(
     let mut out = format!("Device: {device_name}\n\n## Active Local Projects\n");
     for repo in repos.into_iter().take(25) {
         let _ = write!(out, "- {}", repo.name);
-        if !repo.local_path.is_empty() {
-            let _ = write!(out, " ({})", repo.local_path);
-        } else {
+        if repo.local_path.is_empty() {
             push_non_empty(&mut out, " (in ", &repo.folder, ")");
+        } else {
+            let _ = write!(out, " ({})", repo.local_path);
         }
         push_non_empty(&mut out, " branch=", &repo.branch, "");
-        let remote = if !repo.remote_url.is_empty() {
-            &repo.remote_url
-        } else {
+        let remote = if repo.remote_url.is_empty() {
             &repo.detail
+        } else {
+            &repo.remote_url
         };
         push_non_empty(&mut out, " remote=", remote, "");
         if !repo.stack.is_empty() {
@@ -376,6 +376,10 @@ pub fn build_project_analysis_input(
 }
 
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    reason = "formats all structured device context sections into one prompt document"
+)]
 pub fn build_distill_input(device_name: &str, sections: &DeviceContextSections) -> String {
     let mut out = format!("Device: {device_name}\n");
     if let Some(p) = &sections.profile {
@@ -511,10 +515,10 @@ pub fn build_distill_input(device_name: &str, sections: &DeviceContextSections) 
             "\n## Messages & Chat Threads (iMessage / WhatsApp — newest snippets first)\n",
         );
         for m in messages.iter().take(150) {
-            let who = if !m.contact_name.is_empty() {
-                &m.contact_name
-            } else {
+            let who = if m.contact_name.is_empty() {
                 &m.handle
+            } else {
+                &m.contact_name
             };
             let _ = write!(out, "- {who}");
             push_non_empty(&mut out, " [", &m.service, "]");
@@ -669,7 +673,26 @@ fn normalize_mail_subject_key(raw: &str) -> String {
 }
 
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    reason = "computes deterministic operational pre-signals across all snapshot sources"
+)]
 fn build_operational_signals_block(sections: &DeviceContextSections) -> String {
+    const GENERIC_DOMAINS: &[&str] = &[
+        "gmail.com",
+        "googlemail.com",
+        "icloud.com",
+        "me.com",
+        "mac.com",
+        "outlook.com",
+        "hotmail.com",
+        "live.com",
+        "yahoo.com",
+        "proton.me",
+        "protonmail.com",
+        "gmx.de",
+        "web.de",
+    ];
     let mut lines: Vec<String> = Vec::new();
     let present = sections.present_sources();
     let present_str: Vec<&str> = present.iter().map(|s| s.as_str()).collect();
@@ -696,16 +719,16 @@ fn build_operational_signals_block(sections: &DeviceContextSections) -> String {
         let (mut timed_count, mut external_count) = (0_usize, 0_usize);
         for ev in &cal.events {
             if !ev.all_day {
-                timed_count += 1;
+                timed_count = timed_count.saturating_add(1);
                 let has_ext = !ev.attendees.is_empty();
                 if has_ext {
-                    external_count += 1;
+                    external_count = external_count.saturating_add(1);
                 }
                 if let Some(day) = ev.start_iso.get(..10) {
                     let e = by_day.entry(day).or_insert((0, 0));
-                    e.0 += 1;
+                    e.0 = e.0.saturating_add(1);
                     if has_ext {
-                        e.1 += 1;
+                        e.1 = e.1.saturating_add(1);
                     }
                 }
             }
@@ -749,28 +772,14 @@ fn build_operational_signals_block(sections: &DeviceContextSections) -> String {
     if let Some(mail) = sections.mail.as_ref().filter(|m| !m.is_empty()) {
         let mut latest: BTreeMap<String, (&str, bool, bool, &str, &str, &str)> = BTreeMap::new();
         let mut ext_domains: BTreeMap<String, usize> = BTreeMap::new();
-        const GENERIC_DOMAINS: &[&str] = &[
-            "gmail.com",
-            "googlemail.com",
-            "icloud.com",
-            "me.com",
-            "mac.com",
-            "outlook.com",
-            "hotmail.com",
-            "live.com",
-            "yahoo.com",
-            "proton.me",
-            "protonmail.com",
-            "gmx.de",
-            "web.de",
-        ];
         for m in mail {
             let is_sent = m.mailbox.eq_ignore_ascii_case("sent") || m.sender.starts_with("To:");
             let is_draft = m.mailbox.eq_ignore_ascii_case("draft") || m.sender.starts_with("Draft");
             if let Some((_, dom)) = m.sender_address.split_once('@') {
                 let d = dom.trim().to_ascii_lowercase();
                 if !d.is_empty() && !GENERIC_DOMAINS.contains(&d.as_str()) {
-                    *ext_domains.entry(d).or_insert(0) += 1;
+                    let count = ext_domains.entry(d).or_insert(0);
+                    *count = count.saturating_add(1);
                 }
             }
             if is_draft {
@@ -956,25 +965,27 @@ fn build_operational_signals_block(sections: &DeviceContextSections) -> String {
 
 fn parse_json_lenient<T: serde::de::DeserializeOwned>(raw: &str) -> Option<T> {
     let trimmed = raw.trim();
-    if let Some(parsed) = tilo_failure::ignored!(
+    if let Ok(parsed) = tilo_failure::ignored!(
         "lenient parser falls back to fenced and brace-sliced JSON on direct parse failure",
-        serde_json::from_str::<T>(trimmed).ok()
+        serde_json::from_str::<T>(trimmed)
     ) {
         return Some(parsed);
     }
-    if let Some(after) = trimmed.find("```").map(|i| &trimmed[i + 3..])
-        && let Some(body) = after.find('\n').map(|i| &after[i + 1..])
-        && let Some(end) = body.find("```")
-        && let Some(parsed) = tilo_failure::ignored!(
+    if let Some((_, after)) = trimmed.split_once("```")
+        && let Some((_, body)) = after.split_once('\n')
+        && let Some((fenced, _)) = body.split_once("```")
+        && let Ok(parsed) = tilo_failure::ignored!(
             "lenient parser falls back to brace-sliced JSON if fenced JSON fails",
-            serde_json::from_str::<T>(body[..end].trim()).ok()
+            serde_json::from_str::<T>(fenced.trim())
         )
     {
         return Some(parsed);
     }
     let (start, end) = (trimmed.find('{')?, trimmed.rfind('}')?);
-    if end > start {
-        match serde_json::from_str::<T>(&trimmed[start..=end]) {
+    if end > start
+        && let Some(slice) = trimmed.get(start..=end)
+    {
+        match serde_json::from_str::<T>(slice) {
             Ok(parsed) => return Some(parsed),
             Err(error) => {
                 tracing::warn!(%error, "lenient JSON parser could not decode distillation output");
@@ -1129,34 +1140,42 @@ fn infer_sleep_window_from_histogram(hist: &[u32]) -> Option<(u16, u16)> {
         return None;
     }
     let mut best: Option<(usize, usize)> = None;
+    let is_quiet = |h: usize| quiet.get(h).copied().unwrap_or(false);
     for start in 0..24 {
-        if !quiet[start] || quiet[(start + 23) % 24] {
+        if !is_quiet(start) || is_quiet(start.saturating_add(23) % 24) {
             continue;
         }
         let mut len = 0usize;
-        while len < 24 && quiet[(start + len) % 24] {
-            len += 1;
+        while len < 24 && is_quiet(start.saturating_add(len) % 24) {
+            len = len.saturating_add(1);
         }
-        let overlaps_night = (0..len).any(|i| (1..=5).contains(&((start + i) % 24)));
+        let overlaps_night = (0..len).any(|i| (1..=5).contains(&(start.saturating_add(i) % 24)));
         if (4..=12).contains(&len) && overlaps_night && best.is_none_or(|(_, b)| len > b) {
             best = Some((start, len));
         }
     }
     let (start_hour, len) = best?;
-    let start_min = u16::try_from(start_hour * 60).ok()?;
-    let end_min = u16::try_from(((start_hour + len) % 24) * 60).ok()?;
+    let start_min = u16::try_from(start_hour.saturating_mul(60)).ok()?;
+    let end_min = u16::try_from((start_hour.saturating_add(len) % 24).saturating_mul(60)).ok()?;
     valid_window_minutes(start_min, end_min).then_some((start_min, end_min))
 }
 
 fn infer_work_hours_from_histogram(hist: &[u32]) -> Option<(u8, u16, u16)> {
+    const MINUTES_PER_DAY: u16 = 24 * 60;
     let (quiet_start, quiet_end) = infer_sleep_window_from_histogram(hist)?;
     let work_start = quiet_end.saturating_add(60).clamp(7 * 60, 11 * 60);
     let work_end = if quiet_start < 12 * 60 {
-        (quiet_start + 24 * 60).saturating_sub(60) % (24 * 60)
+        quiet_start
+            .saturating_add(MINUTES_PER_DAY)
+            .saturating_sub(60)
+            % MINUTES_PER_DAY
     } else {
         quiet_start.saturating_sub(120).clamp(17 * 60, 23 * 60)
     };
-    let span_mins = (work_end + 24 * 60 - work_start) % (24 * 60);
+    let span_mins = work_end
+        .saturating_add(MINUTES_PER_DAY)
+        .saturating_sub(work_start)
+        % MINUTES_PER_DAY;
     ((180..=18 * 60).contains(&span_mins)
         && valid_inferred_hours(DEFAULT_WORKDAYS, work_start, work_end))
     .then_some((DEFAULT_WORKDAYS, work_start, work_end))
@@ -1218,7 +1237,7 @@ impl DistillRunner<'_> {
                 [Interaction::Task, Interaction::OneShot]
             };
             for kind in kinds {
-                for theirs in [
+                let candidates = [
                     services
                         .workspace_model(workspace_id, kind)
                         .naming(preferred_model.as_deref())
@@ -1228,7 +1247,8 @@ impl DistillRunner<'_> {
                         .naming(preferred_model.as_deref())
                         .working_in(workspace_id)
                         .spending_as(spender.clone()),
-                ] {
+                ];
+                for theirs in candidates {
                     match theirs.linked() {
                         Ok(_) => {
                             return Some(theirs.say_blocking(
@@ -1238,7 +1258,7 @@ impl DistillRunner<'_> {
                                 &|| false,
                             ));
                         }
-                        Err(ModelRefusal::NoModelLinked { .. }) => continue,
+                        Err(ModelRefusal::NoModelLinked { .. }) => {}
                         Err(refusal) => return Some(Err(refusal)),
                     }
                 }
@@ -1281,6 +1301,10 @@ impl DistillRunner<'_> {
     }
 
     /// Fast parallel `gemini-decision-1` pre-triage over top Mail and Messages threads.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "parallel mail and messages pre-triage pipeline"
+    )]
     async fn triage_mail_and_messages(&self, sections: &DeviceContextSections) -> String {
         const QUESTIONS: &[(&str, &str)] = &[
             (
@@ -1592,13 +1616,13 @@ impl ServerAgents {
             let (host, workspace) = (self.clone(), workspace.to_owned());
             tokio::spawn(async move {
                 let _guard = guard;
-                host.run_device_context_distillation(
+                Box::pin(host.run_device_context_distillation(
                     workspace,
                     workspace_id,
                     keeper,
                     assistant,
                     pending,
-                )
+                ))
                 .await;
             });
         }
@@ -1610,8 +1634,7 @@ impl ServerAgents {
         workspace: &str,
         assistant_name: &str,
         kind: WindowKind,
-        label: &str,
-        default_label: &str,
+        (label, default_label): (&str, &str),
         (start_minute, end_minute): (u16, u16),
         weekdays: u8,
     ) -> bool {
@@ -1639,6 +1662,10 @@ impl ServerAgents {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "seeds inferred timezone, work hours, quiet/focus windows, and priorities"
+    )]
     async fn seed_inferred_schedule_and_priorities(
         &self,
         workspace: &str,
@@ -1708,8 +1735,7 @@ impl ServerAgents {
                     workspace,
                     assistant_name,
                     WindowKind::Quiet,
-                    &parsed.inferred_quiet_label,
-                    "Sleep",
+                    (&parsed.inferred_quiet_label, "Sleep"),
                     win,
                     0,
                 )
@@ -1730,8 +1756,7 @@ impl ServerAgents {
                     workspace,
                     assistant_name,
                     WindowKind::Focus,
-                    &parsed.inferred_focus_label,
-                    "Focus",
+                    (&parsed.inferred_focus_label, "Focus"),
                     (s, e),
                     days,
                 )
@@ -1786,6 +1811,10 @@ impl ServerAgents {
         services.set_device_onboarding_hold(keeper, false);
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "three-stage device context distillation pipeline with persistence and summary delivery"
+    )]
     async fn run_device_context_distillation(
         &self,
         workspace: String,
@@ -1904,7 +1933,7 @@ impl ServerAgents {
             Some("Critically reviewing & verifying findings (3/3)…"),
             false,
         );
-        let (parsed, critical_review_applied) = match runner
+        let (parsed, critical_review_applied) = if let Some(raw_review) = runner
             .ask_and_charge(
                 larger_model,
                 Interaction::Task,
@@ -1914,26 +1943,24 @@ impl ServerAgents {
             )
             .await
         {
-            Some(raw_review) => match parse_json_lenient::<DistillOutput>(&raw_review)
+            if let Some(reviewed) = parse_json_lenient::<DistillOutput>(&raw_review)
                 .filter(|r| !r.life_summary.trim().is_empty() || !r.facts.is_empty())
             {
-                Some(reviewed) => (reviewed, true),
-                None => {
-                    tracing::warn!(
-                        target: "tilo_app_host::agents", %workspace,
-                        raw_len = raw_review.trim().len(), ends_with_brace = raw_review.trim().ends_with('}'),
-                        "device context stage-3 critical review could not be parsed; using stage-2 draft"
-                    );
-                    (draft, false)
-                }
-            },
-            None => {
+                (reviewed, true)
+            } else {
                 tracing::warn!(
                     target: "tilo_app_host::agents", %workspace,
-                    "device context stage-3 critical review unavailable; using stage-2 draft"
+                    raw_len = raw_review.trim().len(), ends_with_brace = raw_review.trim().ends_with('}'),
+                    "device context stage-3 critical review could not be parsed; using stage-2 draft"
                 );
                 (draft, false)
             }
+        } else {
+            tracing::warn!(
+                target: "tilo_app_host::agents", %workspace,
+                "device context stage-3 critical review unavailable; using stage-2 draft"
+            );
+            (draft, false)
         };
 
         let (kept_count, failed_count) = self
@@ -1987,7 +2014,7 @@ impl ServerAgents {
             Ok(r) => r,
             Err(error) => {
                 tracing::warn!(%workspace, %error, "could not reconcile distilled open loops");
-                Default::default()
+                tilo_person_services::person_device_context::ReconciledOpenLoops::default()
             }
         };
         let distilled_plans: Vec<DistilledPlan> = parsed
@@ -2223,7 +2250,7 @@ impl ServerAgents {
                     ends_on: None,
                     authority: FactAuthority::LargeModel,
                 };
-                match services.keep_dated_fact(&keeper, &workspace, Some(&agent_id), update) {
+                match services.keep_dated_fact(&keeper, &workspace, Some(&agent_id), &update) {
                     Ok(_) => kept_count = kept_count.saturating_add(1),
                     Err(error) => {
                         failed_count = failed_count.saturating_add(1);

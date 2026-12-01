@@ -44,10 +44,10 @@ pub fn refused(refusal: &ModelRefusal, language: Option<&str>) -> (u16, &'static
     }
 }
 
-/// Parse an OpenAI Chat Completions HTTP request.
+/// Parse an `OpenAI` Chat Completions HTTP request.
 ///
 /// # Errors
-/// Returns an OpenAI JSON error [`Answer`] for unsupported routes or invalid bodies.
+/// Returns an `OpenAI` JSON error [`Answer`] for unsupported routes or invalid bodies.
 pub fn wanted(method: &str, path: &str, body: &[u8]) -> Result<Asked, Answer> {
     match (method, route_of(path)) {
         ("POST", "/v1/chat/completions" | "/chat/completions") => parse_asked(body, &OPENAI_SPEC),
@@ -319,6 +319,10 @@ mod tests {
     use tilo_person_services::model_answers::protocol::{ErrorKind, ModelError};
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "consolidated OpenAI translation and error mapping test"
+    )]
     fn openai_translation_blocks_remote_images_and_maps_errors() {
         let parsed = wanted(
             "POST",

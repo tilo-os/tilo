@@ -5,7 +5,7 @@
 //! the machine:
 //! - [`harness`] and [`claude_code`]: harness abstraction, command-line/env setup,
 //!   and stream-JSON line reader.
-//! - [`model_endpoint`] and [`openai_endpoint`]: Anthropic Messages and OpenAI Chat
+//! - [`model_endpoint`] and [`openai_endpoint`]: Anthropic Messages and `OpenAI` Chat
 //!   Completions wire codecs backed by the person's own model provider.
 //! - [`egress`]: universal host-side HTTP & SSH dev-auth egress adapter.
 

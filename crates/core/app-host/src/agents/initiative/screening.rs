@@ -583,6 +583,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "consolidated screening filter and budget unit test"
+    )]
     fn screening_filters_budgets_bypasses_thresholds_fail_open_and_evicts_drop_log() {
         let ignored = LookBatch {
             workspace: "acme".into(),

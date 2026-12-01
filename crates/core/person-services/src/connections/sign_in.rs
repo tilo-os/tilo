@@ -67,6 +67,10 @@ const NOT_SIGNED_IN: &str = "The service did not sign you in";
 const NO_VAULT: &str = "The vault is unavailable";
 const TOO_MANY: &str = "Too many sign-ins are under way. Try again in a few minutes";
 
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if passes by reference"
+)]
 const fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -201,15 +205,17 @@ pub(crate) struct HostedTaken {
     pub(crate) action: HostedAction,
 }
 
+pub(crate) struct HostedExchange {
+    pub(crate) address: Address,
+    pub(crate) way: Way,
+    pub(crate) client: Client,
+    pub(crate) code: String,
+    pub(crate) verifier: String,
+}
+
 pub(crate) enum HostedAction {
     Cancelled,
-    Exchange {
-        address: Address,
-        way: Way,
-        client: Client,
-        code: String,
-        verifier: String,
-    },
+    Exchange(Box<HostedExchange>),
 }
 
 /// Per-service store for in-flight OAuth sign-ins and single-use hosted start tickets.
@@ -1187,13 +1193,13 @@ pub(crate) fn take_hosted_at(
             .filter(|c| !c.is_empty())
             .ok_or(NOT_SIGNED_IN)?
             .to_owned();
-        HostedAction::Exchange {
+        HostedAction::Exchange(Box::new(HostedExchange {
             address: begun.address,
             way: begun.way,
             client: begun.client,
             code,
             verifier: begun.verifier,
-        }
+        }))
     };
     Ok(HostedTaken {
         person: begun.person,

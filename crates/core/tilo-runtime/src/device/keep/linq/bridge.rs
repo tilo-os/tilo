@@ -564,7 +564,7 @@ impl LinqBridge {
         let now_secs = tilo_clock::unix_now_ms_i64()
             .checked_div(1_000)
             .unwrap_or(0);
-        let verified = match verifier.verify(headers, raw_body, now_secs) {
+        let checked = match verifier.verify(headers, raw_body, now_secs) {
             Ok(v) => v,
             Err(error) => {
                 tracing::warn!(%error, "rejected linq webhook delivery");
@@ -574,7 +574,7 @@ impl LinqBridge {
                 };
             }
         };
-        if verified.duplicate {
+        if checked.duplicate {
             return WebhookOutcome {
                 status: StatusCode::OK,
                 message: "duplicate ignored",
@@ -804,6 +804,10 @@ impl LinqBridge {
 
     /// Inspect a newly written Chat record (`so.tilo.chat`) and forward any completed
     /// assistant direct messages to bound people via Linq.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "scans Chat record messages and forwards completed replies to bound Linq peers"
+    )]
     pub async fn scan_chat_record(&self, workspace: &str, record: &str) {
         let bindings: Vec<PersonBinding> = self
             .inner
@@ -1361,7 +1365,8 @@ impl LinqBridge {
     }
 
     async fn resolve_assistant_number(&self) -> Option<String> {
-        if let Some(cached) = self.inner.resolved_from.lock_recover().clone() {
+        let cached = self.inner.resolved_from.lock_recover().clone();
+        if let Some(cached) = cached {
             return Some(cached);
         }
         let numbers = match self.inner.client.list_phone_numbers().await {
@@ -1590,15 +1595,18 @@ impl LinqBridge {
             (true, true)
         });
         if !matched {
-            let mut misses = self.inner.link_misses.lock_recover();
-            let entry = misses
+            self.inner
+                .link_misses
+                .lock_recover()
                 .entry(msg.sender_handle.clone())
-                .or_insert((now_ms, 0));
-            if now_ms.saturating_sub(entry.0) >= LINK_MISS_WINDOW_MS {
-                *entry = (now_ms, 1);
-            } else {
-                entry.1 = entry.1.saturating_add(1);
-            }
+                .and_modify(|entry| {
+                    if now_ms.saturating_sub(entry.0) >= LINK_MISS_WINDOW_MS {
+                        *entry = (now_ms, 1);
+                    } else {
+                        entry.1 = entry.1.saturating_add(1);
+                    }
+                })
+                .or_insert((now_ms, 1));
             return false;
         }
         self.inner
@@ -1683,16 +1691,16 @@ impl LinqBridge {
     }
 
     async fn send_plain_reply(&self, phone_number: &str, chat_id: &str, content: MessageContent) {
-        let res = if !chat_id.is_empty() {
-            self.inner
-                .client
-                .send_to_chat(chat_id, content, false)
-                .await
-        } else {
+        let res = if chat_id.is_empty() {
             let from = self.resolve_assistant_number().await;
             self.inner
                 .client
                 .send_message(phone_number, from.as_deref(), content, false)
+                .await
+        } else {
+            self.inner
+                .client
+                .send_to_chat(chat_id, content, false)
                 .await
         };
         if let Err(error) = res {

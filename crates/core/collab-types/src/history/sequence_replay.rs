@@ -127,7 +127,7 @@ fn elements_all(doc: &AutoCommit, obj: &ObjId, heads: Option<&[ChangeHash]>) -> 
                 out.push(Element {
                     key: Some(id),
                     width: 1,
-                })
+                });
             };
             match heads {
                 Some(h) => doc.values_at(obj, h).for_each(push),
@@ -412,7 +412,8 @@ impl SeqTree {
             .get(node?)
             .filter(|e| lo < hi && e.live_count > 0)?;
         let ls = self.stats(e.left).0;
-        let (rlo, rhi) = (lo.saturating_sub(ls + 1), hi.saturating_sub(ls + 1));
+        let ls_next = ls.saturating_add(1);
+        let (rlo, rhi) = (lo.saturating_sub(ls_next), hi.saturating_sub(ls_next));
         let go = |n, a, b| (a < b).then(|| self.edge_live_in(n, a, b, last)).flatten();
         let mid = || (lo <= ls && ls < hi).then_some(e.live_node).flatten();
         if last {

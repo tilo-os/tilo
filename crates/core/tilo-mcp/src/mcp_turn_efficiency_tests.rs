@@ -375,9 +375,9 @@ async fn mcp_turn_efficiency_benchmark_achieves_at_least_3x_fewer_rounds() {
         )
         .await;
         assert_eq!((out, reqs.len()), (Outcome::Answered(reply.into()), 2));
-        let res = tool_output_text(&reqs[1]);
+        let output = tool_output_text(&reqs[1]);
         for needle in needles {
-            assert!(res.contains(needle), "missing {needle:?} in {res}");
+            assert!(output.contains(needle), "missing {needle:?} in {output}");
         }
         optimized_total += reqs.len();
     }

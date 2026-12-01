@@ -40,12 +40,13 @@ impl WorkspaceSkills {
         let Ok(bytes) = std::fs::read(path) else {
             return Skills::default();
         };
-        serde_json::from_slice::<DiskSkills>(&bytes)
-            .map(|d| Skills { skills: d.skills })
-            .unwrap_or_else(|error| {
+        serde_json::from_slice::<DiskSkills>(&bytes).map_or_else(
+            |error| {
                 tracing::warn!(%error, "workspace skills unreadable; starting empty");
                 Skills::default()
-            })
+            },
+            |d| Skills { skills: d.skills },
+        )
     }
 
     #[must_use]

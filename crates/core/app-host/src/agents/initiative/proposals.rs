@@ -380,6 +380,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "consolidated proposal lifecycle unit test"
+    )]
     fn silence_always_dedup_caps_reconcile_bounds_and_rollback() {
         let mut b = Book::default();
         for id in ["a", "b"] {

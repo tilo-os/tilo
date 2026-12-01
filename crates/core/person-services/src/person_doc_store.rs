@@ -124,7 +124,8 @@ impl<S: Clone + Default + Serialize + DeserializeOwned> PersonJsonCache<S> {
         max_bytes: u64,
         tag: &str,
     ) -> S {
-        if let Some(cached) = self.entries.read_recover().get(person).cloned() {
+        let cached = self.entries.read_recover().get(person).cloned();
+        if let Some(cached) = cached {
             return cached;
         }
         let loaded = match read_json_bounded::<S>(path, max_bytes, "store exceeds size limit") {
@@ -149,8 +150,9 @@ impl<S: Clone + Default + Serialize + DeserializeOwned> PersonJsonCache<S> {
         (tag, err_too_large): (&str, &str),
         change: impl FnOnce(&mut S) -> Result<(R, bool), String>,
     ) -> Result<(R, S, bool), String> {
-        let _w = self.writing.lock_recover();
-        let mut current = match self.entries.read_recover().get(person).cloned() {
+        let write_guard = self.writing.lock_recover();
+        let cached = self.entries.read_recover().get(person).cloned();
+        let mut current = match cached {
             Some(s) => s,
             None => match read_json_bounded::<S>(path, max_bytes, err_too_large) {
                 Ok(Some(state)) => state,
@@ -168,7 +170,7 @@ impl<S: Clone + Default + Serialize + DeserializeOwned> PersonJsonCache<S> {
         self.entries
             .write_recover()
             .insert(*person, current.clone());
-        drop(_w);
+        drop(write_guard);
         if changed {
             self.notify();
         }

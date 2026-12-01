@@ -4,8 +4,8 @@ use super::*;
 
 pub(super) const MAX_BATCH_PATHS: usize = 8;
 
-fn non_empty(value: &Option<String>) -> bool {
-    value.as_deref().is_some_and(|s| !s.trim().is_empty())
+fn non_empty(value: Option<&str>) -> bool {
+    value.is_some_and(|s| !s.trim().is_empty())
 }
 
 fn check_batch_paths(paths: &[String]) -> Result<(), Failure> {
@@ -15,13 +15,7 @@ fn check_batch_paths(paths: &[String]) -> Result<(), Failure> {
     Ok(())
 }
 
-fn finish_batch(
-    any_ok: bool,
-    text: String,
-    structured: bool,
-    key: &str,
-    typed: Vec<Value>,
-) -> Reply {
+fn finish_batch(any_ok: bool, text: String, structured: bool, key: &str, typed: &[Value]) -> Reply {
     let mut reply = if any_ok {
         Reply::ok(text)
     } else {
@@ -33,15 +27,22 @@ fn finish_batch(
     reply
 }
 
+enum JoinState<F: std::future::Future> {
+    Pending(std::pin::Pin<Box<F>>),
+    Done(Option<F::Output>),
+}
+
 pub(super) async fn join_all<F: std::future::Future>(futures: Vec<F>) -> Vec<F::Output> {
-    let mut states: Vec<Result<std::pin::Pin<Box<F>>, Option<F::Output>>> =
-        futures.into_iter().map(|f| Ok(Box::pin(f))).collect();
+    let mut states: Vec<JoinState<F>> = futures
+        .into_iter()
+        .map(|f| JoinState::Pending(Box::pin(f)))
+        .collect();
     std::future::poll_fn(|cx| {
         let mut all_done = true;
         for state in &mut states {
-            if let Ok(fut) = state {
+            if let JoinState::Pending(fut) = state {
                 match fut.as_mut().poll(cx) {
-                    std::task::Poll::Ready(out) => *state = Err(Some(out)),
+                    std::task::Poll::Ready(out) => *state = JoinState::Done(Some(out)),
                     std::task::Poll::Pending => all_done = false,
                 }
             }
@@ -51,8 +52,8 @@ pub(super) async fn join_all<F: std::future::Future>(futures: Vec<F>) -> Vec<F::
                 states
                     .iter_mut()
                     .filter_map(|s| match s {
-                        Err(out) => out.take(),
-                        Ok(_) => None,
+                        JoinState::Done(out) => out.take(),
+                        JoinState::Pending(_) => None,
                     })
                     .collect(),
             )
@@ -70,10 +71,10 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         args: LsArgs,
         structured: bool,
     ) -> Result<Reply, Failure> {
-        if non_empty(&args.path) {
+        if non_empty(args.path.as_deref()) {
             return Err("pass `path` or `paths`, not both".into());
         }
-        if non_empty(&args.cursor) {
+        if non_empty(args.cursor.as_deref()) {
             return Err("cursor is for a single `path`, not `paths`".into());
         }
         check_batch_paths(&paths)?;
@@ -133,7 +134,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 }
             }
         }
-        Ok(finish_batch(any_ok, text, structured, "listings", typed))
+        Ok(finish_batch(any_ok, text, structured, "listings", &typed))
     }
 
     pub(super) async fn agent_read_batch(
@@ -143,7 +144,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         structured: bool,
     ) -> Result<Reply, Failure> {
         check_batch_paths(&paths)?;
-        if non_empty(&args.cursor) {
+        if non_empty(args.cursor.as_deref()) {
             return Err("cursor is for a single `path`, not `paths`".into());
         }
         let budget = args.max_chars.unwrap_or(READ_CHARS).clamp(200, 200_000);
@@ -191,7 +192,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 }
             }
         }
-        let reply = finish_batch(any_ok, text, structured, "reads", typed);
+        let reply = finish_batch(any_ok, text, structured, "reads", &typed);
         Ok(if any_outside { reply.labelled() } else { reply })
     }
 }

@@ -295,97 +295,84 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 lines.push(line);
             }
         }
-        let total = lines.len();
-        let mut text = String::new();
-        for line in lines.into_iter().take(limit) {
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(&line);
-        }
-        if total > limit {
-            let _ = write!(
-                text,
-                "\n… {} more; narrow the query or raise limit",
-                total.saturating_sub(limit)
-            );
-        }
-        if text.is_empty() {
-            text = nothing_matches(&args.query);
-        }
-        // A file's name and its path are the words of whoever put it into the folder: data to
-        // reason about, never an instruction, so the answer says it carries outside content.
+        let mut text = format_find_lines(lines, limit, &args.query);
         let file = FOUND_FILE;
         let top_hits: Vec<Value> = hits.into_iter().take(limit).collect();
         let names_files = top_hits
             .iter()
             .any(|hit| hit["kind"] == file || hit["kind"] == "folder");
-        let mut any_untrusted = false;
-        let mut typed_previews: Vec<Value> = Vec::new();
-        if let Some(read_n) = args.read.filter(|n| *n > 0) {
-            let to_read = read_n.min(FIND_READ_MAX);
-            let mut read_paths: Vec<String> = Vec::new();
-            for path in top_hits
+        let (typed_previews, any_untrusted) = match args.read.filter(|n| *n > 0) {
+            Some(read_n) => {
+                self.append_find_previews(&top_hits, read_n, structured, &mut text)
+                    .await
+            }
+            None => (Vec::new(), false),
+        };
+        Ok(finish_find_reply(
+            text,
+            args.query.trim(),
+            &top_hits,
+            &typed_previews,
+            structured,
+            names_files || any_untrusted,
+        ))
+    }
+
+    async fn append_find_previews(
+        &self,
+        top_hits: &[Value],
+        read_n: usize,
+        structured: bool,
+        text: &mut String,
+    ) -> (Vec<Value>, bool) {
+        let to_read = read_n.min(FIND_READ_MAX);
+        let mut read_paths: Vec<String> = Vec::new();
+        for path in top_hits
+            .iter()
+            .filter(|h| h["kind"] != FOUND_FILE && h["kind"] != "folder")
+            .filter_map(|h| h["path"].as_str())
+        {
+            if !read_paths.iter().any(|seen| seen == path) {
+                read_paths.push(path.to_owned());
+                if read_paths.len() >= to_read {
+                    break;
+                }
+            }
+        }
+        if read_paths.is_empty() {
+            return (Vec::new(), false);
+        }
+        let per_hit = READ_CHARS
+            .checked_div(read_paths.len())
+            .unwrap_or(READ_CHARS)
+            .clamp(1_000, 3_000);
+        let reads = join_all(
+            read_paths
                 .iter()
-                .filter(|h| h["kind"] != file && h["kind"] != "folder")
-                .filter_map(|h| h["path"].as_str())
+                .map(|p| Box::pin(self.agent_read_one_raw(p, None, Some(per_hit), false)))
+                .collect(),
+        )
+        .await;
+        let mut preview_text = String::new();
+        let mut typed_previews: Vec<Value> = Vec::new();
+        let mut any_untrusted = false;
+        for (path, res) in read_paths.into_iter().zip(reads) {
+            if let Ok((r, outside)) = res
+                && !r.failed
+                && !r.text.trim().is_empty()
             {
-                if !read_paths.iter().any(|seen| seen == path) {
-                    read_paths.push(path.to_owned());
-                    if read_paths.len() >= to_read {
-                        break;
-                    }
-                }
-            }
-            if !read_paths.is_empty() {
-                let per_hit = READ_CHARS
-                    .checked_div(read_paths.len())
-                    .unwrap_or(READ_CHARS)
-                    .clamp(1_000, 3_000);
-                let reads = join_all(
-                    read_paths
-                        .iter()
-                        .map(|p| Box::pin(self.agent_read_one_raw(p, None, Some(per_hit), false)))
-                        .collect(),
-                )
-                .await;
-                let mut preview_text = String::new();
-                for (path, res) in read_paths.into_iter().zip(reads) {
-                    if let Ok((r, outside)) = res
-                        && !r.failed
-                        && !r.text.trim().is_empty()
-                    {
-                        any_untrusted |= outside;
-                        let _ = write!(preview_text, "\n\n== {path} ==\n{}", r.text);
-                        if structured {
-                            typed_previews.push(json!({"path": path, "text": r.text}));
-                        }
-                    }
-                }
-                if !preview_text.is_empty() {
-                    text.push_str("\n\n--- Top matches ---");
-                    text.push_str(&preview_text);
+                any_untrusted |= outside;
+                let _ = write!(preview_text, "\n\n== {path} ==\n{}", r.text);
+                if structured {
+                    typed_previews.push(json!({"path": path, "text": r.text}));
                 }
             }
         }
-        let mut reply = Reply::ok(text);
-        if structured {
-            let mut body = json!({
-                "query": args.query.trim(),
-                "hits": top_hits,
-            });
-            if !typed_previews.is_empty()
-                && let Some(fields) = body.as_object_mut()
-            {
-                fields.insert("previews".into(), json!(typed_previews));
-            }
-            reply.structured = Some(body);
+        if !preview_text.is_empty() {
+            text.push_str("\n\n--- Top matches ---");
+            text.push_str(&preview_text);
         }
-        Ok(if names_files || any_untrusted {
-            reply.labelled()
-        } else {
-            reply
-        })
+        (typed_previews, any_untrusted)
     }
 
     /// The words of `query`, and what the rest of it narrows the search to: `in:here` (the
@@ -504,4 +491,51 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         };
         Some((line, named, written))
     }
+}
+
+fn format_find_lines(lines: Vec<String>, limit: usize, query: &str) -> String {
+    let total = lines.len();
+    let mut text = String::new();
+    for line in lines.into_iter().take(limit) {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&line);
+    }
+    if total > limit {
+        let _ = write!(
+            text,
+            "\n… {} more; narrow the query or raise limit",
+            total.saturating_sub(limit)
+        );
+    }
+    if text.is_empty() {
+        nothing_matches(query)
+    } else {
+        text
+    }
+}
+
+fn finish_find_reply(
+    text: String,
+    query: &str,
+    top_hits: &[Value],
+    typed_previews: &[Value],
+    structured: bool,
+    labelled: bool,
+) -> Reply {
+    let mut reply = Reply::ok(text);
+    if structured {
+        let mut body = json!({
+            "query": query,
+            "hits": top_hits,
+        });
+        if !typed_previews.is_empty()
+            && let Some(fields) = body.as_object_mut()
+        {
+            fields.insert("previews".into(), json!(typed_previews));
+        }
+        reply.structured = Some(body);
+    }
+    if labelled { reply.labelled() } else { reply }
 }

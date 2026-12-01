@@ -254,9 +254,9 @@ fn close_item(
     }
     item.resolved_by = clean_line(actor, 64);
     if !evidence.is_empty() {
-        item.resolved_evidence = evidence.to_owned();
+        evidence.clone_into(&mut item.resolved_evidence);
     } else if item.resolved_evidence.is_empty() {
-        item.resolved_evidence = default_ev.to_owned();
+        default_ev.clone_into(&mut item.resolved_evidence);
     }
 }
 
@@ -306,7 +306,7 @@ impl OpenLoopsBook {
                 .cmp(&state_rank(r.state))
                 .then_with(|| r.updated_at_ms.cmp(&l.updated_at_ms))
         });
-        closed.sort_by(|l, r| r.updated_at_ms.cmp(&l.updated_at_ms));
+        closed.sort_by_key(|item| std::cmp::Reverse(item.updated_at_ms));
         OpenLoopsResult {
             active,
             closed,
@@ -315,6 +315,10 @@ impl OpenLoopsBook {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "reconciles plans, blockers, and pulse snapshots together"
+    )]
     pub fn reconcile_operational_intel(
         &mut self,
         incoming_plans: &[DistilledPlan],
@@ -738,7 +742,7 @@ impl OpenLoopsBook {
             });
         }
         self.dismissed_categories
-            .sort_by(|l, r| r.last_dismissed_at_ms.cmp(&l.last_dismissed_at_ms));
+            .sort_by_key(|c| std::cmp::Reverse(c.last_dismissed_at_ms));
         self.dismissed_categories.truncate(32);
     }
 
@@ -759,7 +763,7 @@ impl OpenLoopsBook {
                 .then_with(|| r.updated_at_ms.cmp(&l.updated_at_ms))
         });
         active.truncate(MAX_OPEN_LOOPS);
-        rest.sort_by(|l, r| r.updated_at_ms.cmp(&l.updated_at_ms));
+        rest.sort_by_key(|it| std::cmp::Reverse(it.updated_at_ms));
         rest.truncate(MAX_RESOLVED_LOOPS);
         self.items = active;
         self.items.extend(rest);
@@ -808,6 +812,10 @@ pub fn clean_summary_for_turn(summary: &str, book: &OpenLoopsBook) -> String {
 }
 
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    reason = "formats open loops, plans, blockers, and pulse into turn prompt block"
+)]
 pub fn format_open_loops_for_turn(book: &OpenLoopsBook, now_ms: i64) -> String {
     let (mut sections, age_days) = (Vec::new(), |ms: i64| {
         now_ms.saturating_sub(ms).max(0) / 86_400_000
@@ -932,6 +940,10 @@ pub fn format_open_loops_for_turn(book: &OpenLoopsBook, now_ms: i64) -> String {
 }
 
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    reason = "formats open loops, plans, blockers, and dismissals for distillation"
+)]
 pub fn format_open_loops_for_distillation(book: &OpenLoopsBook, now_ms: i64) -> String {
     let view = book.view(true, now_ms);
     if view.active.is_empty()
@@ -1212,8 +1224,8 @@ mod tests {
             preventive_action: "Ping auditor today".into(),
         };
         book.reconcile_operational_intel(
-            &[plan.clone()],
-            &[blocker.clone()],
+            std::slice::from_ref(&plan),
+            std::slice::from_ref(&blocker),
             "Top risk: audit queue",
             t1,
         );

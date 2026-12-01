@@ -11,6 +11,7 @@ use super::harness::{
 use super::placeholder;
 
 pub const ID: &str = "claude-code";
+pub const NAME: &str = "Claude Code";
 
 /// The version of Claude Code a machine starts, written once.
 macro_rules! version {
@@ -43,7 +44,7 @@ impl Harness for ClaudeCode {
     }
 
     fn name(&self) -> &str {
-        "Claude Code"
+        NAME
     }
 
     fn model_protocol(&self) -> ModelProtocol {

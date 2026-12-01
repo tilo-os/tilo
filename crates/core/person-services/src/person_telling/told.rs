@@ -782,6 +782,10 @@ impl crate::PersonServices {
         self.tell_judged_offered(person, telling, None).await
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "judged telling dedupe, persistence, and push dispatch"
+    )]
     pub(super) async fn tell_judged_offered(
         &self,
         person: &[u8; 32],

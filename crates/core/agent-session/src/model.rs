@@ -314,7 +314,7 @@ mod tests {
             error: None,
             usage: Some(UsageCounts::from_protocol(&usage)),
             cost_micros: 1_500,
-            cause: cause.clone(),
+            cause,
             stop_reason: Some(StopReason::EndTurn),
             refusal: None,
             pictures: 1,

@@ -316,6 +316,7 @@ mod tests {
 
     #[test]
     fn clip_and_xml_escape_preserve_utf8_and_entities() {
+        const ALL: &str = r#"a&b<c>d"e'f"#;
         assert_eq!(
             (
                 clip_bytes("éé", 3),
@@ -340,7 +341,6 @@ mod tests {
         );
         let mut s = "aéé".to_owned();
         clip_tail_bytes(&mut s, 3);
-        const ALL: &str = r#"a&b<c>d"e'f"#;
         assert_eq!(
             (
                 s.as_str(),

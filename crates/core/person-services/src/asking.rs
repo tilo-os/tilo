@@ -268,20 +268,23 @@ impl EphemeralOnceGrants {
         if !scope.is_named() {
             return Err(NOT_NAMED.to_owned());
         }
+        let owner = PersonId::from_root(*person);
+        let path = scope_tree_path(&scope);
+        let agent = scope.agent.clone();
+        let lifetime = Lifetime::Until(now_ms.saturating_add(ONCE_TTL_MS));
         let mut state = self.0.lock_recover();
         let seq = state.next_seq;
         state.next_seq = state.next_seq.saturating_add(1);
         let id = format!("once-{seq:016x}");
-        let owner = PersonId::from_root(*person);
         let grant = Grant::new(
             id.clone(),
-            Grantee::agent(scope.agent.clone(), owner.clone()),
-            scope_tree_path(&scope),
+            Grantee::agent(agent, owner.clone()),
+            path,
             KindSet::ALL,
             Answer::Allow,
             Grantee::person(owner),
         )
-        .with_lifetime(Lifetime::Until(now_ms.saturating_add(ONCE_TTL_MS)));
+        .with_lifetime(lifetime);
         let bucket = state.by_person.entry(*person).or_default();
         bucket.retain(|e| e.grant.lifetime.is_live_at(Some(now_ms)));
         if bucket.len() >= MAX_EPHEMERAL_ONCE
@@ -299,6 +302,7 @@ impl EphemeralOnceGrants {
             grant,
             seq,
         });
+        drop(state);
         Ok(())
     }
 
@@ -312,36 +316,41 @@ impl EphemeralOnceGrants {
         if !asked.is_named() {
             return None;
         }
-        let mut state = self.0.lock_recover();
-        if let Some(bucket) = state.by_person.get_mut(person) {
-            bucket.retain(|e| e.grant.lifetime.is_live_at(Some(now_ms)));
-            if bucket.is_empty() {
-                state.by_person.remove(person);
-            }
-        }
         let mut grants: Vec<Grant> = lasting
             .into_iter()
             .flat_map(BTreeMap::values)
             .map(|e| to_policy_grant(person, e))
             .collect();
-        if let Some(bucket) = state.by_person.get(person) {
-            grants.extend(bucket.iter().map(|e| e.grant.clone()));
-        }
-        let winning = decide_policy_grant(person, &grants, asked, now_ms)?;
-        let id = winning.id.as_str();
-        if id.starts_with("once-") {
-            let bucket = state.by_person.get_mut(person)?;
-            let pos = bucket
-                .iter()
-                .position(|e| e.id == id && e.scope.covers(asked))?;
-            bucket.remove(pos);
-            if bucket.is_empty() {
-                state.by_person.remove(person);
+        let winning_id = {
+            let mut state = self.0.lock_recover();
+            if let Some(bucket) = state.by_person.get_mut(person) {
+                bucket.retain(|e| e.grant.lifetime.is_live_at(Some(now_ms)));
+                if bucket.is_empty() {
+                    state.by_person.remove(person);
+                }
             }
-            return Some(AskingDecision::Once);
-        }
-        let kept = lasting?.get(id)?;
-        (kept.id == id && kept.scope.covers(asked))
+            if let Some(bucket) = state.by_person.get(person) {
+                grants.extend(bucket.iter().map(|e| e.grant.clone()));
+            }
+            let winning = decide_policy_grant(person, &grants, asked, now_ms)?;
+            let id = winning.id.as_str().to_owned();
+            if id.starts_with("once-") {
+                let bucket = state.by_person.get_mut(person)?;
+                let pos = bucket
+                    .iter()
+                    .position(|e| e.id == id && e.scope.covers(asked))?;
+                bucket.remove(pos);
+                if bucket.is_empty() {
+                    state.by_person.remove(person);
+                }
+                drop(state);
+                return Some(AskingDecision::Once);
+            }
+            drop(state);
+            id
+        };
+        let kept = lasting?.get(&winning_id)?;
+        (kept.id == winning_id && kept.scope.covers(asked))
             .then(|| AskingDecision::Lasting(kept.id.clone()))
     }
 }
@@ -789,6 +798,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "consolidated asking policy integration test"
+    )]
     fn lasting_rules_scopes_once_grants_and_wildcard_semantics() {
         assert!(
             !may_grant_lasting(&vault_web_call_scope("ws-1", "scout", "deadbeef"))

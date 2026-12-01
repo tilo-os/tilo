@@ -464,12 +464,12 @@ impl TurnElsewhere {
         &self,
         target_id: WorkspaceId,
         target_workspace: &str,
-    ) -> Result<(DestinationPolicy, DestinationPolicy), ActionFailure> {
+    ) -> Result<(DestinationPolicy, DestinationPolicy), Box<ActionFailure>> {
         let services = PersonServices::of(&self.workspaces);
         let read = |id: &WorkspaceId, msg: &str| {
             services
                 .workspace_destinations(id)
-                .map_err(|_| self.refused(DESTINATION_BLOCKED, msg, target_workspace))
+                .map_err(|_| Box::new(self.refused(DESTINATION_BLOCKED, msg, target_workspace)))
         };
         let src = read(
             &target_id,
@@ -480,7 +480,7 @@ impl TurnElsewhere {
             "This workspace's data-destination policy could not be read, so nothing is brought in from another workspace.",
         )?;
         if !destination_allows(&src, &dst) {
-            return Err(self.refused_with(
+            return Err(Box::new(self.refused_with(
                 DESTINATION_BLOCKED,
                 "The target workspace restricts where its data may go more tightly than this conversation's workspace, so reading its content here is refused to preserve its destination boundary.",
                 target_workspace,
@@ -488,7 +488,7 @@ impl TurnElsewhere {
                     ("source_policy", describe_policy(&src)),
                     ("destination_policy", describe_policy(&dst)),
                 ],
-            ));
+            )));
         }
         Ok((src, dst))
     }
@@ -532,8 +532,9 @@ impl TurnElsewhere {
                 &target_workspace,
             ));
         }
-        let (source_policy, destination_policy) =
-            self.check_destination_boundary(target_id, &target_workspace)?;
+        let (source_policy, destination_policy) = self
+            .check_destination_boundary(target_id, &target_workspace)
+            .map_err(|e| *e)?;
         let target_name = self
             .workspaces
             .workspace_name(target_id)
@@ -769,7 +770,7 @@ fn decode_args<T: serde::de::DeserializeOwned>(request: &InvokeRequest) -> Resul
     serde_json::from_value(obj).map_err(|e| invalid(e.to_string()))
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code, reason = "helper exercised by unit tests"))]
 fn reading_only(workspace: &str) -> Vec<tilo_action_policy::Rule> {
     vec![tilo_action_policy::Rule::new(
         tilo_action_policy::TreePath::workspace(workspace).rest(),

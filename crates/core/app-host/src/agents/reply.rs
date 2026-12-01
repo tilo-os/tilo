@@ -48,12 +48,12 @@ impl ActiveReply {
         })))
     }
 
-    pub fn advance(&self, ask: Ask, fresh_shared: Vec<SharedDocument>) {
+    pub fn advance(&self, ask: Ask, fresh_shared: &[SharedDocument]) {
         let mut s = self.0.lock_recover();
         s.ask = ask;
         if !fresh_shared.is_empty() {
             let older = std::mem::take(&mut s.shared);
-            s.shared = worked::merge_shared_lists(&fresh_shared, &older);
+            s.shared = worked::merge_shared_lists(fresh_shared, &older);
         }
     }
 
@@ -76,10 +76,10 @@ impl ActiveReply {
         self.0.lock_recover().shared = shared;
     }
 
-    pub fn merge_shared(&self, newer: Vec<SharedDocument>) {
+    pub fn merge_shared(&self, newer: &[SharedDocument]) {
         let mut s = self.0.lock_recover();
         let existing = std::mem::take(&mut s.shared);
-        s.shared = worked::merge_shared_lists(&newer, &existing);
+        s.shared = worked::merge_shared_lists(newer, &existing);
     }
 
     #[must_use]
@@ -135,7 +135,7 @@ pub fn wait_receipt(
                     return Err(format!("the {noun} did not finish in time"));
                 }
                 std::thread::sleep(Duration::from_millis(poll_ms));
-                poll_ms = (poll_ms * 2).min(50);
+                poll_ms = poll_ms.saturating_mul(2).min(50);
             }
         }
         ReceiptStatus::Failed { error } => Err(error.message),

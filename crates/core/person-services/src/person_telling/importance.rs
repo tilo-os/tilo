@@ -362,6 +362,10 @@ impl PersonServices {
     }
 
     /// Seed inferred importance lines if the person has none set yet.
+    #[allow(
+        clippy::unused_async,
+        reason = "async API symmetry across PersonServices"
+    )]
     pub async fn seed_inferred_importance_if_unset(
         &self,
         person: &[u8; 32],
@@ -414,6 +418,10 @@ impl PersonServices {
     }
 
     /// Let a person's own device toggle `let-through` on their importance rule.
+    #[allow(
+        clippy::unused_async,
+        reason = "async API symmetry across PersonServices"
+    )]
     pub async fn let_through_person_importance(
         &self,
         workspace_id: collab_types::WorkspaceId,
@@ -434,11 +442,11 @@ impl PersonServices {
             .user_public_key()
             .ok_or(ActionCallError::UnknownAction)?;
         let workspace = workspace_id.to_string();
-        if !self.owns_for_person(&person, &workspace) {
+        if !self.owns_for_person(person, &workspace) {
             return Err(ActionCallError::NotPermitted);
         }
         let change = ImportanceChange::from_request(request)?;
-        answer(&self.apply_importance_change(&person, "", change))
+        answer(&self.apply_importance_change(person, "", change))
     }
 
     fn apply_importance_change(
@@ -449,7 +457,7 @@ impl PersonServices {
     ) -> Result<Importance, String> {
         let path = importance_path(self, person);
         let now_ms = tilo_clock::unix_now_ms();
-        let (_, rule, _) = self.inner.telling.rules.mutate(
+        let ((), rule, _) = self.inner.telling.rules.mutate(
             person,
             &path,
             MAX_IMPORTANCE_BYTES,

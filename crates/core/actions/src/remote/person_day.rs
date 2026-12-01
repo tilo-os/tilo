@@ -73,7 +73,7 @@ pub const fn window_active_at(
     minute: u16,
     weekday_from_monday: u8,
 ) -> bool {
-    let last = MINUTES_PER_DAY - 1;
+    let last = MINUTES_PER_DAY.saturating_sub(1);
     let (minute, start, end) = (
         if minute > last { last } else { minute },
         if start_minute > last {

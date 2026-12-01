@@ -307,10 +307,12 @@ fn inspect_ssh_identity_in(
     ))
 }
 
+type ValidatedSshSign = (String, ItemId, Place, Vec<u8>);
+
 fn validate_ssh_sign_request(
     caller: &GateCaller,
     req: &SshSignRequest,
-) -> Result<(String, ItemId, Place, Vec<u8>), (u16, String)> {
+) -> Result<ValidatedSshSign, (u16, String)> {
     let item_id = normalize_entry_id(&req.item_id).to_owned();
     if !caller.may_use(&item_id) {
         return Err((403, not_delegated().to_owned()));
@@ -365,13 +367,10 @@ impl PersonServices {
     pub async fn ssh_identities(&self, caller: &GateCaller) -> Vec<SshIdentityView> {
         self.vault_at(&caller.workspace)
             .changing(|items| {
-                let facts: Vec<_> = items
+                Ok(items
                     .facts()
                     .into_iter()
                     .filter(|f| f.kind == ItemKind::SshKey && caller.may_use(f.id.as_str()))
-                    .collect();
-                Ok(facts
-                    .into_iter()
                     .filter_map(|f| {
                         inspect_ssh_identity_in(
                             items,
@@ -496,7 +495,7 @@ impl PersonServices {
                 let Some(allowed) = GateApprover::Services(self).check_lasting_or_once(
                     caller,
                     |ws| ssh_sign_scope(ws, &caller.agent, item.as_str(), place.as_str()),
-                    ssh_once_scope(&caller.workspace, &caller.agent, &digest),
+                    &ssh_once_scope(&caller.workspace, &caller.agent, &digest),
                 ) else {
                     let fp = inspect_ssh_identity_in(vault, &item, vec![place.as_str().to_owned()])
                         .map(|v| v.fingerprint_sha256)
@@ -614,6 +613,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "consolidated ssh gate integration test"
+    )]
     async fn parses_signs_enforces_binding_approval_and_generates_dev_auth_gitconfig() {
         let seed = [0x42u8; 32];
         let parsed = parse_openssh_ed25519_private_key(&synthetic_pem(seed, "ada@tilo")).unwrap();

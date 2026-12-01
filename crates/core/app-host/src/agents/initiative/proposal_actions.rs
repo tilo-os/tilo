@@ -19,7 +19,7 @@ impl Initiative {
         caller: &Caller,
         request: &InvokeRequest,
     ) -> Result<Value, ActionCallError> {
-        let asked = self.asked(workspace_id, caller)?;
+        let asked = Self::asked(workspace_id, caller)?;
         match request.target.address.action.as_str() {
             person_initiative::LIST => {}
             person_initiative::PROPOSE => {
@@ -105,7 +105,7 @@ impl Initiative {
         caller: &Caller,
         wanted: Propose,
     ) -> Result<Proposal, ActionCallError> {
-        let asked = self.asked(workspace_id, caller)?;
+        let asked = Self::asked(workspace_id, caller)?;
         asked.only(
             Asker::Assistant,
             "a context proposal must be filed on behalf of the assistant",
@@ -123,7 +123,7 @@ impl Initiative {
         if proposal_ids.is_empty() && resolved_titles.is_empty() {
             return 0;
         }
-        let Ok(asked) = self.asked(workspace_id, caller) else {
+        let Ok(asked) = Self::asked(workspace_id, caller) else {
             return 0;
         };
         self.reconcile(&asked.owner).await;

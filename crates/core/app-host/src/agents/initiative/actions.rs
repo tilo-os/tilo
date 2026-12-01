@@ -97,9 +97,7 @@ impl TurnProvider for TurnInitiative {
         if query.provider.as_deref() != Some(person_initiative::PROVIDER) {
             return None;
         }
-        let rows = self
-            .initiative
-            .asker(self.workspace_id, caller)
+        let rows = Initiative::asker(self.workspace_id, caller)
             .map(rows)
             .unwrap_or_default();
         Some(Pending::ready(Ok(rows)))
@@ -164,14 +162,17 @@ impl Initiative {
     }
 
     #[must_use]
+    #[allow(
+        clippy::unused_self,
+        reason = "keeps method receiver consistent with Initiative service API"
+    )]
     pub fn catalogue(
         &self,
         workspace_id: WorkspaceId,
         caller: &Caller,
         query: &CatalogueQuery,
     ) -> CataloguePage {
-        let rows = self
-            .asker(workspace_id, caller)
+        let rows = Self::asker(workspace_id, caller)
             .map(rows)
             .unwrap_or_default();
         let mut page = CataloguePage::from_rows(String::from("0"), rows, query);
@@ -182,12 +183,16 @@ impl Initiative {
     }
 
     #[must_use]
+    #[allow(
+        clippy::unused_self,
+        reason = "keeps method receiver consistent with Initiative service API"
+    )]
     pub fn provider(
         &self,
         workspace_id: WorkspaceId,
         caller: &Caller,
     ) -> Option<CatalogueProvider> {
-        self.asker(workspace_id, caller).map(|_| CatalogueProvider {
+        Self::asker(workspace_id, caller).map(|_| CatalogueProvider {
             provider: person_initiative::PROVIDER.to_owned(),
             app_id: person_initiative::PROVIDER.to_owned(),
             workspace: workspace_id.to_string(),
@@ -196,8 +201,8 @@ impl Initiative {
         })
     }
 
-    pub(super) fn asker(&self, workspace_id: WorkspaceId, caller: &Caller) -> Option<Asker> {
-        self.asked(workspace_id, caller).ok().map(|a| a.asker)
+    pub(super) fn asker(workspace_id: WorkspaceId, caller: &Caller) -> Option<Asker> {
+        Self::asked(workspace_id, caller).ok().map(|a| a.asker)
     }
 
     #[must_use]
@@ -238,7 +243,7 @@ impl Initiative {
         workspace_id: WorkspaceId,
         caller: &Caller,
     ) -> Result<Value, ActionCallError> {
-        let asked = self.asked(workspace_id, caller)?;
+        let asked = Self::asked(workspace_id, caller)?;
         asked.only(
             Asker::Person,
             "only the person themselves asks for tasks right now",
@@ -246,11 +251,10 @@ impl Initiative {
         said(&self.look_now(&asked).await?)
     }
 
-    pub(super) fn asked<'a>(
-        &self,
+    pub(super) fn asked(
         workspace_id: WorkspaceId,
-        caller: &'a Caller,
-    ) -> Result<Asked<'a>, ActionCallError> {
+        caller: &Caller,
+    ) -> Result<Asked<'_>, ActionCallError> {
         let actor = tilo_broker_core::BrokerActor::for_caller(caller);
         let events_asker = EventsAsker::of(&actor).ok_or_else(|| {
             refused("initiative is a person's, or their assistant's, to use".into())
@@ -279,7 +283,7 @@ impl Initiative {
         caller: &Caller,
         request: &InvokeRequest,
     ) -> Result<Value, ActionCallError> {
-        let asked = self.asked(workspace_id, caller)?;
+        let asked = Self::asked(workspace_id, caller)?;
         if request.target.address.resource != person_initiative::LOOK_ROUND {
             return Err(ActionCallError::UnknownAction);
         }

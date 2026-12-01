@@ -295,15 +295,15 @@ impl TurnShortcuts {
         &self,
         invocation: InvocationId,
         verb: &str,
-    ) -> Result<[u8; 32], InvocationUpdate> {
+    ) -> Result<[u8; 32], Box<InvocationUpdate>> {
         self.keeper.filter(|_| self.can_manage).ok_or_else(|| {
-            update_err(
+            Box::new(update_err(
                 invocation,
                 "refused",
                 format!(
                     "personal shortcuts can only be {verb} in your keeper's own private conversation"
                 ),
-            )
+            ))
         })
     }
 
@@ -316,7 +316,7 @@ impl TurnShortcuts {
         let invocation = request.invocation;
         let keeper = match self.require_owner(invocation, "saved") {
             Ok(k) => k,
-            Err(u) => return u,
+            Err(u) => return *u,
         };
         let InvokeArgument::Json(args) = &request.argument else {
             return invalid(invocation, "pass a `shortcut` object");
@@ -360,7 +360,7 @@ impl TurnShortcuts {
         let invocation = request.invocation;
         let keeper = match self.require_owner(invocation, "saved") {
             Ok(k) => k,
-            Err(u) => return u,
+            Err(u) => return *u,
         };
         let InvokeArgument::Json(args) = &request.argument else {
             return invalid(invocation, "pass `{name, ...}` to save a replay shortcut");
@@ -428,7 +428,7 @@ impl TurnShortcuts {
         let invocation = request.invocation;
         let keeper = match self.require_owner(invocation, "deleted") {
             Ok(k) => k,
-            Err(u) => return u,
+            Err(u) => return *u,
         };
         let Some(id) = (match &request.argument {
             InvokeArgument::Json(map) => arg_str(map, "id"),
@@ -1154,7 +1154,7 @@ async fn build_trace_replay_steps(
                     rec.app_id, rec.resource_id, rec.action
                 )
             })?;
-        let step_id = unique_step_id(&steps, &rec.action, idx + 1);
+        let step_id = unique_step_id(&steps, &rec.action, idx.saturating_add(1));
         let args = rec
             .args
             .iter()
@@ -1213,7 +1213,7 @@ fn value_to_trace_binding(
             if !replace_map.is_empty() {
                 let (mut replaced, mut changed) = (text.to_owned(), false);
                 let mut needles: Vec<_> = replace_map.iter().collect();
-                needles.sort_by(|(a, _), (b, _)| b.len().cmp(&a.len()));
+                needles.sort_by_key(|(a, _)| std::cmp::Reverse(a.len()));
                 for (needle, input_name) in needles {
                     if replaced.contains(needle.as_str()) {
                         replaced = replaced
@@ -1240,9 +1240,10 @@ async fn build_explicit_replay_steps(
 ) -> Result<Vec<Step>, String> {
     let (mut parsed, mut apps) = (Vec::with_capacity(raw_steps.len()), BTreeSet::new());
     for (idx, raw) in raw_steps.iter().enumerate() {
+        let step_num = idx.saturating_add(1);
         let obj = raw
             .as_object()
-            .ok_or_else(|| format!("step {} must be a JSON object", idx + 1))?;
+            .ok_or_else(|| format!("step {step_num} must be a JSON object"))?;
         let (app_hint, resource, action) = if let Some(p) = obj.get("path").and_then(Value::as_str)
         {
             parse_step_path(p)?
@@ -1250,7 +1251,7 @@ async fn build_explicit_replay_steps(
             let app = obj
                 .get("app")
                 .and_then(Value::as_str)
-                .ok_or_else(|| format!("step {} needs `path` or `app`", idx + 1))?;
+                .ok_or_else(|| format!("step {step_num} needs `path` or `app`"))?;
             let res = obj
                 .get("resource")
                 .and_then(Value::as_str)
@@ -1258,7 +1259,7 @@ async fn build_explicit_replay_steps(
             let act = obj
                 .get("action")
                 .and_then(Value::as_str)
-                .ok_or_else(|| format!("step {} needs `action`", idx + 1))?;
+                .ok_or_else(|| format!("step {step_num} needs `action`"))?;
             (app.to_owned(), res.to_owned(), act.to_owned())
         };
         let app_id = normalize_app_id(&app_hint);
@@ -1282,13 +1283,13 @@ async fn build_explicit_replay_steps(
         Vec::with_capacity(parsed.len()),
     );
     for (idx, (id, app_id, resource, action, args)) in parsed.into_iter().enumerate() {
+        let step_num = idx.saturating_add(1);
         let row = find_action_row(&catalog, &app_id, &resource, &action).ok_or_else(|| {
             format!(
-                "step {}: action `{app_id}/{resource}#{action}` was not found in the live catalogue",
-                idx + 1
+                "step {step_num}: action `{app_id}/{resource}#{action}` was not found in the live catalogue"
             )
         })?;
-        let step_id = id.unwrap_or_else(|| unique_step_id(&steps, &action, idx + 1));
+        let step_id = id.unwrap_or_else(|| unique_step_id(&steps, &action, step_num));
         let mut bound = BTreeMap::new();
         for (k, v) in &args {
             bound.insert(k.clone(), value_to_explicit_binding(v, &step_ids, inputs)?);
@@ -1310,7 +1311,7 @@ fn parse_step_path(path: &str) -> Result<(String, String, String), String> {
     }
     let (app, res) = target
         .split_once('/')
-        .map_or((target.trim(), ""), |(a, r)| (a.trim(), r.trim()));
+        .map_or_else(|| (target.trim(), ""), |(a, r)| (a.trim(), r.trim()));
     if app.is_empty() {
         return Err(format!("step path `{path}` has an empty app"));
     }
@@ -1439,7 +1440,7 @@ fn parse_dollar_step_ref(text: &str, prior_steps: &[String]) -> Result<Option<Bi
         && n >= 1
     {
         prior_steps
-            .get(n - 1)
+            .get(n.saturating_sub(1))
             .ok_or_else(|| {
                 format!(
                     "`${n}` refers past earlier steps (only {})",
@@ -1475,7 +1476,7 @@ fn unique_step_id(existing: &[Step], action: &str, index: usize) -> String {
     if !existing.iter().any(|s| s.id == base) {
         return base;
     }
-    (2usize..)
+    (2usize..=existing.len().saturating_add(2))
         .map(|n| format!("{base}-{n}"))
         .find(|c| !existing.iter().any(|s| s.id == *c))
         .unwrap_or(base)

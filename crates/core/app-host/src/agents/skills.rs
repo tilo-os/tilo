@@ -468,7 +468,7 @@ pub async fn handed_on(
         .iter()
         .find(|(id, _)| id.as_str() == own.skill)
         .ok_or_else(|| NONE_TO_HAND.to_owned())?;
-    if !kept.named(named).is_some_and(|(n, _)| n == *id) {
+    if kept.named(named).is_none_or(|(n, _)| n != *id) {
         return Err(NOT_ITS_OWN.to_owned());
     }
     let (skill_id, skill_model) = (id.clone(), skill.model.clone());
@@ -611,14 +611,13 @@ impl TurnSkills {
             RequestedScope::Workspace => None,
             RequestedScope::Default => self.personal_owner,
         };
-        let done = match target_personal {
-            Some(keeper) => self.run_personal(keeper, action, &given).await?,
-            None => {
-                if !workspace_role_permits(self.workspace_role(caller).await, action) {
-                    return Err(NotTaken::NotPermitted);
-                }
-                self.run_workspace(action, &given)?
+        let done = if let Some(keeper) = target_personal {
+            self.run_personal(keeper, action, &given).await?
+        } else {
+            if !workspace_role_permits(self.workspace_role(caller).await, action) {
+                return Err(NotTaken::NotPermitted);
             }
+            self.run_workspace(action, &given)?
         };
         Ok(match done {
             Ok(value) => InvocationUpdate::Succeeded {

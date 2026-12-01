@@ -170,10 +170,10 @@ fn endpoint_matches(endpoint: &str, pattern: &str, location: EndpointLocation) -
             return false;
         };
         normalized_domain(&exp).is_some_and(|ed| act_dom == ed)
-            && !exp
+            && exp
                 .port()
-                .is_some_and(|p| act.port_or_known_default() != Some(p))
-            && !(location == EndpointLocation::Hosted && act.scheme() != "https")
+                .is_none_or(|p| act.port_or_known_default() == Some(p))
+            && (location != EndpointLocation::Hosted || act.scheme() == "https")
     }
 }
 
@@ -208,7 +208,8 @@ impl Store {
     }
 
     pub(super) fn get(&self, dir: &Path, ws: &WorkspaceId) -> io::Result<DestinationPolicy> {
-        if let Some(c) = self.policies.read_recover().get(ws).cloned() {
+        let cached = self.policies.read_recover().get(ws).cloned();
+        if let Some(c) = cached {
             return Ok(c);
         }
         let bytes = match std::fs::read(policy_path(dir, ws)) {

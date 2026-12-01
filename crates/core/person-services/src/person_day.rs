@@ -98,7 +98,7 @@ fn apply_set_zone(day: &mut Day, zone: &str, origin: Origin) -> Result<bool, Str
     Ok(true)
 }
 
-fn apply_set_hours(day: &mut Day, args: SetHours) -> Result<bool, String> {
+fn apply_set_hours(day: &mut Day, args: &SetHours) -> Result<bool, String> {
     validate_hours(args.workdays, args.starts, args.ends)?;
     day.workdays = args.workdays;
     day.starts = args.starts;
@@ -115,7 +115,7 @@ fn windows_mut(day: &mut Day, kind: WindowKind) -> &mut Vec<DayWindow> {
 
 fn apply_add_window(
     day: &mut Day,
-    window: AddWindow,
+    window: &AddWindow,
     by: &str,
     now_ms: i64,
 ) -> Result<bool, String> {
@@ -163,12 +163,12 @@ fn apply_change_window(
     if let Some(weekdays) = change.weekdays {
         existing.weekdays = validate_weekdays(weekdays)?;
     }
-    existing.by = by.trim().to_owned();
+    by.trim().clone_into(&mut existing.by);
     existing.at_ms = now_ms;
     Ok(true)
 }
 
-fn apply_remove_window(day: &mut Day, remove: RemoveWindow) -> Result<bool, String> {
+fn apply_remove_window(day: &mut Day, remove: &RemoveWindow) -> Result<bool, String> {
     let id = validate_id(&remove.id)?;
     let list = windows_mut(day, remove.kind);
     let before = list.len();
@@ -214,12 +214,12 @@ fn apply_pause_intro(day: &mut Day, reoffered: bool, at_ms: i64) -> Result<bool,
     }
 }
 
-fn apply_finish_intro(day: &mut Day, now_ms: i64) -> Result<bool, String> {
+fn apply_finish_intro(day: &mut Day, now_ms: i64) -> bool {
     if matches!(day.intro, Intro::Done { .. }) {
-        return Ok(false);
+        return false;
     }
     day.intro = Intro::Done { at_ms: now_ms };
-    Ok(true)
+    true
 }
 
 impl PersonServices {
@@ -319,6 +319,10 @@ impl PersonServices {
         Ok((store.day_for(profile_id), changed))
     }
 
+    #[allow(
+        clippy::unused_async,
+        reason = "async API symmetry across PersonServices"
+    )]
     pub(crate) async fn seed_profile_day(
         &self,
         person: &[u8; 32],
@@ -338,6 +342,10 @@ impl PersonServices {
         .map(drop)
     }
 
+    #[allow(
+        clippy::unused_async,
+        reason = "async API symmetry across PersonServices"
+    )]
     pub(crate) async fn remove_profile_day(
         &self,
         person: &[u8; 32],
@@ -359,6 +367,10 @@ impl PersonServices {
         }
     }
 
+    #[allow(
+        clippy::unused_async,
+        reason = "async API symmetry across PersonServices"
+    )]
     pub async fn set_device_zone_if_unset(
         &self,
         person: &[u8; 32],
@@ -372,6 +384,10 @@ impl PersonServices {
         .map(|(_, c)| c)
     }
 
+    #[allow(
+        clippy::unused_async,
+        reason = "async API symmetry across PersonServices"
+    )]
     pub async fn set_inferred_work_hours_if_unset(
         &self,
         person: &[u8; 32],
@@ -387,7 +403,7 @@ impl PersonServices {
             }
             apply_set_hours(
                 day,
-                SetHours {
+                &SetHours {
                     workdays,
                     starts: Some(starts),
                     ends: Some(ends),
@@ -397,15 +413,18 @@ impl PersonServices {
         .map(|(_, c)| c)
     }
 
+    #[allow(
+        clippy::unused_async,
+        reason = "async API symmetry across PersonServices"
+    )]
     pub async fn add_inferred_window_if_unset(
         &self,
         person: &[u8; 32],
         workspace: Option<&str>,
-        mut window: AddWindow,
+        window: AddWindow,
         by: &str,
     ) -> Result<bool, String> {
-        window.label = window.label.trim().to_owned();
-        if window.label.is_empty() {
+        if window.label.trim().is_empty() {
             return Ok(false);
         }
         let kind = window.kind;
@@ -419,7 +438,7 @@ impl PersonServices {
             if exists {
                 return Ok(false);
             }
-            apply_add_window(day, window, by, now_ms)
+            apply_add_window(day, &window, by, now_ms)
         })
         .map(|(_, c)| c)
     }
@@ -428,6 +447,10 @@ impl PersonServices {
         self.start_intro_in(person, None, by).await
     }
 
+    #[allow(
+        clippy::unused_async,
+        reason = "async API symmetry across PersonServices"
+    )]
     pub async fn start_intro_in(
         &self,
         person: &[u8; 32],
@@ -444,6 +467,10 @@ impl PersonServices {
         self.mark_intro_offered_in(person, None, now_ms).await
     }
 
+    #[allow(
+        clippy::unused_async,
+        reason = "async API symmetry across PersonServices"
+    )]
     pub async fn mark_intro_offered_in(
         &self,
         person: &[u8; 32],
@@ -459,6 +486,10 @@ impl PersonServices {
         self.mark_intro_reoffered_in(person, None).await
     }
 
+    #[allow(
+        clippy::unused_async,
+        reason = "async API symmetry across PersonServices"
+    )]
     pub async fn mark_intro_reoffered_in(
         &self,
         person: &[u8; 32],
@@ -527,12 +558,12 @@ impl PersonServices {
             }
             person_day::SET_HOURS => {
                 let hours: SetHours = argument(request, "workdays and work hours")?;
-                self.mutate_day(person, &profile_id, |d| apply_set_hours(d, hours))
+                self.mutate_day(person, &profile_id, |d| apply_set_hours(d, &hours))
             }
             person_day::ADD_WINDOW => {
                 let window: AddWindow = argument(request, "a quiet or focus window")?;
                 self.mutate_day(person, &profile_id, |d| {
-                    apply_add_window(d, window, by, now_ms)
+                    apply_add_window(d, &window, by, now_ms)
                 })
             }
             person_day::CHANGE_WINDOW => {
@@ -543,7 +574,7 @@ impl PersonServices {
             }
             person_day::REMOVE_WINDOW => {
                 let remove: RemoveWindow = argument(request, "a window to remove")?;
-                self.mutate_day(person, &profile_id, |d| apply_remove_window(d, remove))
+                self.mutate_day(person, &profile_id, |d| apply_remove_window(d, &remove))
             }
             person_day::START_INTRO => {
                 self.mutate_day(person, &profile_id, |d| apply_start_intro(d, now_ms))
@@ -556,7 +587,7 @@ impl PersonServices {
                 })
             }
             person_day::FINISH_INTRO => {
-                self.mutate_day(person, &profile_id, |d| apply_finish_intro(d, now_ms))
+                self.mutate_day(person, &profile_id, |d| Ok(apply_finish_intro(d, now_ms)))
             }
             person_day::RESET_INTRO => self.mutate_day(person, &profile_id, |d| {
                 if matches!(d.intro, Intro::NotStarted) {
@@ -671,7 +702,7 @@ mod tests {
             }
         );
         assert!(apply_start_intro(&mut day, 3_000).unwrap());
-        assert!(apply_finish_intro(&mut day, 4_000).unwrap());
+        assert!(apply_finish_intro(&mut day, 4_000));
         assert!(apply_pause_intro(&mut day, false, 5_000).is_err());
     }
 }

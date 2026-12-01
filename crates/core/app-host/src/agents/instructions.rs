@@ -63,17 +63,6 @@ pub(super) fn for_turn(turn: &Turn) -> String {
     )
 }
 
-/// [`for_turn`], appending extra cache-stable prompt additions (such as skills, shortcuts, live
-/// connections, and onboarding guidance) when present.
-pub(super) fn for_turn_with_additions(turn: &Turn, additions: &str) -> String {
-    let base = for_turn(turn);
-    if additions.is_empty() {
-        base
-    } else {
-        format!("{base}{additions}")
-    }
-}
-
 /// The day and the moment the person asks at, as the model reads them: a request about "today"
 /// or "tonight" is about their day, not the server's, and an answer that names a date names
 /// theirs.

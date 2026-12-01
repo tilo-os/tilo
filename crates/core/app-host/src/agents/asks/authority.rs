@@ -258,6 +258,10 @@ pub fn intercepted_rule(request: &InvokeRequest) -> Option<&'static PersonAuthor
     }
 }
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "explicit authorization precondition flags"
+)]
 #[derive(Clone, Copy, Debug)]
 pub struct PersonAuthorityContext<'a> {
     pub own_workspace: bool,
@@ -328,6 +332,10 @@ mod tests {
         )
     }
 
+    #[allow(
+        clippy::fn_params_excessive_bools,
+        reason = "concise test fixture helper for PersonAuthorityContext"
+    )]
     fn ctx(
         own_workspace: bool,
         own_main_thread: bool,
@@ -346,9 +354,13 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "consolidated authority allowlist and draft rendering test"
+    )]
     fn allowlist_enforces_rules_contexts_offlist_and_draft_rendering() {
         let own = ctx(true, true, false, true, true);
-        for bad in [
+        for bad in vec![
             req(
                 CHAT,
                 CHAT_AGENT_RESOURCE,

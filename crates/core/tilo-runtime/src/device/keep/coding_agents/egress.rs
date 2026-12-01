@@ -619,6 +619,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "consolidated egress handler routing and approval test"
+    )]
     fn egress_handler_routes_proxy_public_call_dev_auth_approvals_and_cancel() {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
