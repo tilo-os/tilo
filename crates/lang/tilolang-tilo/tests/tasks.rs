@@ -2583,7 +2583,7 @@ fn spec_commands() -> Vec<&'static str> {
 }
 
 /// The commands a task's page offers behind its "...": every command the task's declarations
-/// publish, in the order it declares them.
+/// publish, in the order it declares them, with the one that destroys it last.
 fn page_spec_commands() -> Vec<&'static str> {
     vec![
         "Rename…",
@@ -2622,11 +2622,13 @@ fn page_spec_commands() -> Vec<&'static str> {
         "Session ended",
         "Stop…",
         "Duplicate",
-        "Delete",
         "Share with…",
         "Task",
         "Export…",
         "Copy link",
+        // A page's menu ends with what destroys the record: a person finds it at the menu's end
+        // and never reaches it on the way to anything else.
+        "Delete",
     ]
 }
 
