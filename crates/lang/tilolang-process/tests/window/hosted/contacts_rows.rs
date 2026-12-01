@@ -130,3 +130,56 @@ fn an_added_mailbox_takes_the_keyboard_and_what_is_typed_next() {
         "what is typed after the click is the field clicked: {shown:?} ({focused:?})"
     );
 }
+
+/// The shell presses the control `name` of `role` in the window's content, as it presses the one a
+/// walk names: over the window's own host connection.
+fn press_from_the_shell(session: &mut Session, name: &str, role: ui::accesskit::Role) {
+    let message: ui::floating_surface::FloatingSurfaceHostMessage =
+        serde_json::from_value(serde_json::json!({
+            "type": "press_target",
+            "name": name,
+            "role": format!("{role:?}"),
+            "action": "activate",
+        }))
+        .expect("a press the shell sends");
+    match &mut session.window {
+        Window::Harness(window) => window.app_mut().test_deliver_host_message(message),
+        Window::Live(app) => app.test_deliver_host_message(message),
+    }
+    session.settle();
+}
+
+/// The names the window's list rows go by.
+fn rows(session: &mut Session) -> Vec<String> {
+    session
+        .window
+        .a11y()
+        .into_iter()
+        .filter(|(_, node)| node.role() == ui::accesskit::Role::ListItem)
+        .filter_map(|(_, node)| Some(node.label()?.trim().to_owned()))
+        .collect()
+}
+
+// USER REQUIREMENT: a contact the person makes a favorite is listed under Favorites.
+#[test]
+fn a_favorite_is_listed_under_favorites() {
+    let mut session = Session::open("so.tilo.contacts", "ada", Window::live);
+    press_drawn(
+        &mut session,
+        "New contact",
+        Some(ui::accesskit::Role::TextInput),
+    );
+    session.window.type_text("Ada Lovelace");
+    session
+        .window
+        .press_key(ui::winit::keyboard::NamedKey::Enter);
+    session.settle();
+    press_drawn(&mut session, "Ada Lovelace", None);
+    press_from_the_shell(&mut session, "Favorite", ui::accesskit::Role::Button);
+    press_from_the_shell(&mut session, "Favorites", ui::accesskit::Role::ListItem);
+    let listed = rows(&mut session);
+    assert!(
+        listed.iter().any(|row| row == "Ada Lovelace"),
+        "the favorite is listed under Favorites: {listed:?}"
+    );
+}
