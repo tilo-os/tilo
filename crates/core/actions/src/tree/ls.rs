@@ -11,9 +11,10 @@ use serde_json::Value;
 use super::answers::{ActionRow, Listing, Param, Row};
 use super::pick::{pick_action_anywhere, published_on};
 use super::{
-    Address, AppRef, Level, LsCursor, Names, Node, PageMark, Resolved, Titles, Tree, TypeNames,
-    Unresolved, action_rank, app_names, app_of, below_app, named_beyond_its_start, names_files,
-    not_allowed, only_by_id, pick_action, reads_action, shared_names,
+    Address, AppRef, Level, Levels, LsCursor, Names, Node, PageMark, Resolved, Titles, Tree,
+    TypeNames, Unresolved, action_rank, app_names, app_of, below_app, is_window,
+    named_beyond_its_start, names_files, not_allowed, only_by_id, pick_action, reads_action,
+    shared_names,
 };
 use crate::remote::{ActionProvider, CatalogueQuery};
 use crate::{ActionDescriptor, ActionParam};
@@ -859,8 +860,68 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         }
         self.keep_levels(&resolved.provider, &resolved.levels);
         self.saw_running(&resolved.app_id, &resolved.provider);
-        self.in_target(parsed, action, resolved, ask.arguments)
+        let calling = self
+            .in_target(parsed, action, resolved, ask.arguments)
+            .await?;
+        // An app several services publish is what all of them list (its listing reads every
+        // one), so an action none of the one it was resolved at offers is looked for at the
+        // others before the call is told the app has no such action.
+        let Calling::Unnamed { resolved, error } = calling else {
+            return Ok(calling);
+        };
+        if pinned {
+            return Ok(Calling::Unnamed { resolved, error });
+        }
+        Ok(self
+            .at_other_services((parsed, action, ask.arguments, ask.forms), &resolved)
             .await
+            .unwrap_or(Calling::Unnamed { resolved, error }))
+    }
+
+    /// The call of `action` at `parsed`, at a service publishing the app `resolved` names other
+    /// than the one it was resolved at, where one offers it: `None` when none does.
+    async fn at_other_services(
+        &self,
+        (parsed, action, arguments, forms): (
+            &Address,
+            &str,
+            &serde_json::Map<String, Value>,
+            Option<&dyn TypeNames>,
+        ),
+        resolved: &Resolved,
+    ) -> Option<Calling> {
+        let providers = self.providers().await.ok()?.1;
+        if (providers.iter()).any(|(peer, app)| *peer == resolved.provider && is_window(peer, app))
+        {
+            return None;
+        }
+        let services = providers.into_iter().filter(|(peer, app)| {
+            app["app_id"].as_str() == Some(resolved.app_id.as_str())
+                && *peer != resolved.provider
+                && !is_window(peer, app)
+        });
+        for (provider, _) in services {
+            let mut levels = Levels::new();
+            let Ok(other) = self
+                .resolve_in(
+                    parsed,
+                    resolved.app_id.clone(),
+                    provider,
+                    false,
+                    forms,
+                    &mut levels,
+                    usize::MAX,
+                )
+                .await
+            else {
+                continue;
+            };
+            match self.in_target(parsed, action, other, arguments).await {
+                Ok(Calling::Unnamed { .. }) | Err(_) => {}
+                Ok(found) => return Some(found),
+            }
+        }
+        None
     }
 
     /// The app and provider the action `action` on `parsed` runs in, and whether the path pinned

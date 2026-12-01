@@ -2764,4 +2764,157 @@ mod tests {
             "{tasks} reaches the record the services publish"
         );
     }
+
+    /// An app no window shows, published by two services of its own: the one listed first offers
+    /// the app's verb on its package, the one listed after it a record of the app's with
+    /// nothing of the kind. A server that keeps a person's workspace serves Chat so before
+    /// anything opens Chat there.
+    #[derive(Clone, Default)]
+    struct Chat;
+
+    const CHAT: &str = "so.tilo.chat";
+    const CHAT_EMOJI: &str = "chat.emoji";
+
+    fn chat_action(resource: &str, action: &str) -> crate::ActionDescriptor {
+        crate::ActionDescriptor {
+            did: None,
+            state: crate::ActionState::default(),
+            semantic_identity: None,
+            address: crate::ActionAddress::new(resource, action),
+            resource_kind: "chat.Resource".into(),
+            resource_label: resource.into(),
+            action_label: action.into(),
+            keywords: Vec::new(),
+            icon: None,
+            description: None,
+            locus: crate::ExecutionLocus::ClientLocal,
+            kind: crate::OperationKind::Document,
+            contract: crate::ActionContract::default(),
+            input: crate::InputSpec::None,
+            params: Vec::new(),
+            view: None,
+        }
+    }
+
+    impl ActionProvider for Chat {
+        fn query(
+            &self,
+            _caller: &Caller,
+            query: CatalogueQuery,
+        ) -> Pending<Result<CataloguePage, ActionCallError>> {
+            let Some(provider) = query.provider.clone() else {
+                return Pending::ready(Ok(CataloguePage {
+                    revision: "1".into(),
+                    providers: [CHAT, CHAT_EMOJI]
+                        .map(|provider| CatalogueProvider {
+                            provider: provider.into(),
+                            app_id: CHAT.into(),
+                            workspace: "acme".into(),
+                            document_id: String::new(),
+                            browsable: true,
+                        })
+                        .to_vec(),
+                    ..CataloguePage::default()
+                }));
+            };
+            let offered = |resource: &str, action: &str| {
+                crate::remote::CatalogueRow::for_action(
+                    provider.clone(),
+                    CHAT,
+                    chat_action(resource, action),
+                )
+            };
+            let parent = query.parent_resource.clone().unwrap_or_default();
+            let mut rows = match (provider.as_str(), parent.as_str()) {
+                (CHAT, "") => vec![offered("tl:so.tilo.chat", "new_channel")],
+                (CHAT_EMOJI, "") => vec![offered("emoji", "add-emoji")],
+                _ => Vec::new(),
+            };
+            if let Some(target) = &query.target {
+                rows.retain(|row| {
+                    row.action
+                        .as_ref()
+                        .is_some_and(|action| action.address == *target)
+                });
+            }
+            Pending::ready(Ok(CataloguePage {
+                revision: "r1".into(),
+                rows,
+                exhausted: true,
+                ..CataloguePage::default()
+            }))
+        }
+
+        fn invoke(
+            &self,
+            _caller: &Caller,
+            request: InvokeRequest,
+        ) -> Pending<Result<crate::remote::InvocationReceipt, ActionCallError>> {
+            Pending::ready(Ok(crate::remote::InvocationReceipt {
+                invocation: request.invocation,
+                status: ReceiptStatus::Completed {
+                    output: ActionOutput::default(),
+                },
+            }))
+        }
+
+        fn observe(&self, _caller: &Caller, _id: &InvocationId) -> Option<InvocationState> {
+            None
+        }
+
+        fn cancel(
+            &self,
+            _caller: &Caller,
+            _id: &InvocationId,
+        ) -> Pending<Result<(), ActionCallError>> {
+            Pending::ready(Ok(()))
+        }
+    }
+
+    /// An action of the app that one of its services offers is called there, though the app
+    /// was resolved at another of its services: the call finds what the app's listing shows,
+    /// never answering that the app has no such action.
+    #[tokio::test]
+    async fn an_action_one_service_of_an_app_offers_is_called_there() {
+        let walk = Walk::new(Tree::new(
+            Arc::new(Chat),
+            Caller::authenticated([1; 32], [2; 32]),
+            "acme".to_owned(),
+            Arc::new(NoPause),
+        ));
+        let calls = |action: &'static str| {
+            let walk = walk.clone();
+            async move {
+                let parsed = crate::tree::Address::parse(&format!("{CHAT}#{action}")).unwrap();
+                let arguments = serde_json::Map::new();
+                walk.call(crate::tree::CallAsk {
+                    parsed: &parsed,
+                    action,
+                    arguments: &arguments,
+                    wait_ms: None,
+                    forms: None,
+                    acting: None,
+                })
+                .await
+            }
+        };
+        for (action, provider) in [("new_channel", CHAT), ("add-emoji", CHAT_EMOJI)] {
+            match calls(action).await {
+                Ok(crate::tree::Calling::At(call)) => assert_eq!(
+                    (call.provider.as_str(), call.action.address.action.as_str()),
+                    (provider, action),
+                    "{action} is called at the service offering it"
+                ),
+                Ok(_) => panic!("{action} is called, not launched or left unnamed"),
+                Err(why) => panic!("{action} is called: {why}"),
+            }
+        }
+        match calls("no_such_action").await {
+            Ok(crate::tree::Calling::Unnamed { error, .. }) => {
+                assert!(error.contains("has no action no_such_action"), "{error}");
+            }
+            Ok(_) => panic!("an action no service offers is not called"),
+            Err(why) => panic!("an action no service offers is left unnamed: {why}"),
+        }
+    }
 }
