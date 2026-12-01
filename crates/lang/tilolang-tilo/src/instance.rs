@@ -2759,6 +2759,10 @@ impl Instance {
         while self.ran_ahead.remove(&self.ran.saturating_add(1)) {
             self.ran = self.ran.saturating_add(1);
         }
+        // The window hears how many of its presses ran the moment that moves, wherever it moved:
+        // a press taken outside the frame that runs the chosen presses (a form opened, a desktop
+        // taken) must not leave the window waiting for it.
+        self.tell_took();
     }
 
     /// Show what the presses the host ran this frame made ([`Self::press_ran`]) once they are
@@ -3102,6 +3106,9 @@ impl Instance {
         self.fired = fired;
         self.last_fire = fired;
         if argument.is_none() && self.open_chosen_form(&address) {
+            // The press ran: it opened the form. The window waits for every press it sent, so it
+            // is told this one ran now, and what the form's answer runs is a press of its own.
+            self.press_ran(fired);
             return;
         }
         let call = self.asked.window.clone();
