@@ -46,15 +46,31 @@ fi
 set -- "$packages"/*.tapp
 [ -f "$1" ] || fail "$packages holds no packages"
 
+# The publisher key that signed this build's packages (tools/ci/publish/lounge-apps.sh):
+# listed in the store's `system-app-publishers` before `app` runs so Settings
+# (`so.tilo.settings`, which asks for `settings.system`) is accepted as the system's own.
+publishers=${TILO_APP_PUBLISHERS_FILE:-}
+if [ -z "$publishers" ]; then
+  for candidate in "$(dirname -- "$packages")/runtime-publishers.txt" \
+    /etc/tilo/runtime-bundle-trusted-publishers.txt; do
+    if [ -f "$candidate" ]; then publishers=$candidate; break; fi
+  done
+fi
+
 # What this build ships, as one name: the same store, installed from the same
 # packages, is nothing to do again.
 stamp=$(cd "$packages" && sha256sum ./*.tapp | sha256sum | cut -d' ' -f1)
-if [ -f "$store/.image-packages" ] && [ "$(cat "$store/.image-packages")" = "$stamp" ]; then
+if [ -f "$store/.image-packages" ] && [ "$(cat "$store/.image-packages")" = "$stamp" ] \
+  && { [ -z "$publishers" ] || [ -f "$store/system-app-publishers" ]; }; then
   echo "install-apps: $store already holds these packages"
   exit 0
 fi
 
 mkdir -p "$store"
+if [ -n "$publishers" ]; then
+  cp "$publishers" "$store/system-app-publishers"
+  chmod 0644 "$store/system-app-publishers"
+fi
 # A package that uses other apps pins their modules and leaves them out, and this store has no
 # registry to fetch them from: it installs once the apps it uses are installed. Each pass installs
 # what it can; a pass that installs nothing ends the install with the installer's own complaint.
