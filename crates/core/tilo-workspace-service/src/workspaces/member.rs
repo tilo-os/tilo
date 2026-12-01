@@ -389,6 +389,21 @@ fn back_off(backoff: &mut std::time::Duration, since: std::time::Instant) {
         next_redial(*backoff)
     };
 }
+
+/// Wait while the device `serving` dialled a link that carries this device's pair with it, when
+/// this device's key is the greater of the two: a link this device dialled then ends as its
+/// duplicate as soon as it is up ([`tilo_peer_state::direct::DirectSync::pair_carried_by`]).
+/// Answers whether it waited, so the caller dials only once that link ended.
+async fn wait_for_servers_link(
+    link: &tilo_peer_state::direct::DirectSync,
+    serving: [u8; 32],
+) -> bool {
+    if link.device() <= serving || !link.pair_carried(serving) {
+        return false;
+    }
+    link.pair_carried_by(serving).await;
+    true
+}
 /// How long a test of the member copy's link waits for it to come up.
 #[cfg(test)]
 const REACHED_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -2754,6 +2769,11 @@ impl Workspaces {
             // to [`REDIAL`] after a dial that failed or a link that dropped at once.
             let mut backoff = std::time::Duration::ZERO;
             loop {
+                // The link the serving device dialled carries the pair while this device's key is
+                // the greater: a link dialled here would end as its duplicate. Wait for that one.
+                if wait_for_servers_link(&link, serving).await {
+                    continue;
+                }
                 let dialed = match proved_link(&endpoint, &member.addr, &device, &host).await {
                     Ok(carrier) => link
                         .dial_over(carrier, serving)
@@ -2806,9 +2826,7 @@ impl Workspaces {
                         backoff = next_redial(backoff);
                     }
                 }
-                if !backoff.is_zero() {
-                    tokio::time::sleep(backoff).await;
-                }
+                if !backoff.is_zero() { tokio::time::sleep(backoff).await; }
             }
         });
         let syncing = MemberSyncing {

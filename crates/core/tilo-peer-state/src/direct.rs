@@ -3406,7 +3406,14 @@ impl DirectSync {
             result = history => result,
             Some(refused) = ending => Err(refused),
             Some(refused) = ended => Err(refused),
-            () = superseded => Err(SUPERSEDED.into()),
+            () = superseded => {
+                tracing::debug!(
+                    remote = %short(&remote),
+                    dialing,
+                    "a link ends as its duplicate: the lesser device key's link carries the pair"
+                );
+                Err(SUPERSEDED.into())
+            }
         };
         tracing::debug!(
             workspace = ?self.workspace().ok(),
