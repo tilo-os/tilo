@@ -146,7 +146,7 @@ impl crate::services::HostedWorkspaces for HostedElsewhere {
 #[tokio::test(flavor = "current_thread")]
 async fn a_hosted_workspaces_record_action_runs_on_its_host() {
     use tilo_actions::remote::{
-        Caller, InvokeArgument, InvokeRequest, PendingPoll, ReceiptStatus, RemoteActionTarget,
+        Caller, InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionTarget,
     };
     tokio::task::LocalSet::new()
         .run_until(async {
@@ -213,10 +213,10 @@ async fn a_hosted_workspaces_record_action_runs_on_its_host() {
             // there, answered with what the host's run produced.
             publish(&fixture, &action);
             let sent = request(&fixture, &action);
-            let mut pending = fixture.state.action_invoke(&person, None, None, &sent);
-            let receipt = match pending.poll_ready() {
-                PendingPoll::Ready(Ok(receipt)) => receipt,
-                other => panic!("the provider's receipt answers at once here: {other:?}"),
+            let pending = fixture.state.action_invoke(&person, None, None, &sent);
+            let receipt = match fixture.answer_of(pending).await {
+                Some(Ok(receipt)) => receipt,
+                other => panic!("the provider's receipt answers: {other:?}"),
             };
             assert_eq!(receipt.invocation, sent.invocation);
             assert!(
@@ -264,9 +264,12 @@ async fn a_hosted_workspaces_record_action_runs_on_its_host() {
             let mut local_request = local.clone();
             local_request.revision = None;
             let _ = fixture
-                .state
-                .action_invoke(&person, None, None, &local_request)
-                .poll_ready();
+                .answer_of(
+                    fixture
+                        .state
+                        .action_invoke(&person, None, None, &local_request),
+                )
+                .await;
             let (_, delivered) = fixture
                 .take_invocation_identity()
                 .expect("an own-device action runs here");
@@ -281,9 +284,8 @@ async fn a_hosted_workspaces_record_action_runs_on_its_host() {
             let mut by_agent = request(&fixture, &action);
             by_agent.revision = None;
             let _ = fixture
-                .state
-                .action_invoke(&agent, None, None, &by_agent)
-                .poll_ready();
+                .answer_of(fixture.state.action_invoke(&agent, None, None, &by_agent))
+                .await;
             assert_eq!(
                 provider.asked.lock().unwrap().len(),
                 1,

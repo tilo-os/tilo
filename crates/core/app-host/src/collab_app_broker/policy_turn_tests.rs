@@ -392,6 +392,9 @@ fn a_revoked_grant_drops_the_window_it_let_in_on_the_announcement() {
         .native_roster_for_subscriber(&route, &admitted)
         .unwrap()
         .expect("the device hosts the workspace");
+    // The window's admission announces its certificate's expiry: the broker re-checks for it at
+    // most once a second, so that check may come within the idle span below, and it counts.
+    let epoch = policy_change::epoch();
     let mut window = state.subscribe_context(&route.channel_key(), 1, Some(native));
     tilo_test_env::wait_until("the broker's turn for the new window", || {
         state.native_context_targets().unwrap().len() == 1
@@ -399,7 +402,6 @@ fn a_revoked_grant_drops_the_window_it_let_in_on_the_announcement() {
     });
 
     // Idle: no clock wakes the broker, only announcements do, each a turn of about two switches.
-    let epoch = policy_change::epoch();
     let settled = tilo_test_env::idle::asleep_switches(&tid);
     std::thread::sleep(RECHECK_INTERVAL.saturating_mul(2));
     let woke = tilo_test_env::idle::asleep_switches(&tid).saturating_sub(settled);

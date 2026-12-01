@@ -481,6 +481,23 @@ pub struct LocalDirectoryFixture {
 }
 
 impl LocalDirectoryFixture {
+    /// `pending`'s answer, with the broker's loop driven until it comes: a call's admission waits
+    /// for its journal write without holding the loop, and the loop hands its answer on with its
+    /// next turn, as the daemon's loop does. `None` where the answer was abandoned.
+    #[cfg(test)]
+    async fn answer_of<T>(&self, mut pending: tilo_actions::remote::Pending<T>) -> Option<T> {
+        loop {
+            match pending.poll_ready() {
+                tilo_actions::remote::PendingPoll::Ready(value) => return Some(value),
+                tilo_actions::remote::PendingPoll::Abandoned => return None,
+                tilo_actions::remote::PendingPoll::Waiting => {
+                    self.state.take_turn(&self.directories);
+                    tokio::task::yield_now().await;
+                }
+            }
+        }
+    }
+
     pub fn query_count(&self) -> usize {
         self.directory_state.borrow().query_count
     }

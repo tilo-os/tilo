@@ -311,6 +311,39 @@ fn serve_admitted_workers(
     }
 }
 
+/// What a policy check beside the turn reports: when it finished, the announcement epoch it read
+/// before it read anything, and whether what it read includes an input nothing announces.
+type PolicyReport = (std::time::Instant, u64, bool);
+
+/// Check the policy on a thread beside the turn, which reads `epoch` as of before it began. The
+/// report waits in `reported` for the turn's next look.
+fn start_policy_check(
+    state: &Arc<AppBrokerState>,
+    reported: &Arc<std::sync::Mutex<Option<PolicyReport>>>,
+    turn: &Arc<tokio::sync::Notify>,
+    epoch: u64,
+) {
+    let (checked, report, turn) = (Arc::clone(state), Arc::clone(reported), Arc::clone(turn));
+    drop(tokio::task::spawn_blocking(move || {
+        // A check that stopped part way read nothing it can vouch for: the next one is clocked,
+        // as a failed check's is.
+        let clocked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            checked.refresh_policy_surfaces()
+        }))
+        .unwrap_or_else(|_| {
+            tracing::warn!("the policy check stopped before it answered");
+            true
+        });
+        *report.lock_recover() = Some((tilo_clock::now(), epoch, clocked));
+        // An idle turn is woken only when the report makes a check due again: a clocked one, or
+        // a change announced while this one read. Otherwise it records the report whenever it
+        // wakes next, and sleeps on meanwhile.
+        if clocked || tilo_identity::policy_change::epoch() != epoch {
+            turn.notify_one();
+        }
+    }));
+}
+
 /// One run of the broker thread: start the broker's own services, then
 /// accept and drive connections until asked to quit.
 #[expect(
@@ -344,23 +377,27 @@ pub(super) async fn serve_broker_thread(
         tilo_identity::policy_change::Watch::new(move || turn.notify_one())
     };
     let mut policy = crate::policy_schedule::PolicySchedule::default();
-    // A policy check under way beside the turn: when it finished, the epoch it read before it,
-    // and whether what it read includes an input nothing announces.
-    let mut checking: Option<tokio::task::JoinHandle<(std::time::Instant, u64, bool)>> = None;
+    // The policy check under way beside the turn, while one is: its report (when it finished,
+    // the epoch it read before it, and whether what it read includes an input nothing announces)
+    // waits here for the turn's next look.
+    let reported: Arc<std::sync::Mutex<Option<PolicyReport>>> = Arc::default();
+    let mut checking = false;
     loop {
         super::load::noting(super::load::Running::Turn);
+        let report = reported.lock_recover().take();
+        if let Some((finished, epoch, clocked)) = report {
+            checking = false;
+            policy.checked(finished, epoch, clocked);
+        }
         let now = tilo_clock::now();
         let epoch = tilo_identity::policy_change::epoch();
-        if checking.is_none() && policy.due(now, epoch).is_some_and(|due| due <= now) {
+        if !checking && policy.due(now, epoch).is_some_and(|due| due <= now) {
             // The check reads the device's keys, the installed apps and the workspaces' governance, and
             // tells every window: a device with many windows may take longer at it than the
             // interval between checks. It runs beside the turn, which goes on answering every
-            // app; the turn records it, from the instant it finished, when it reports.
-            let checked = Arc::clone(&state);
-            checking = Some(tokio::task::spawn_blocking(move || {
-                let clocked = checked.refresh_policy_surfaces();
-                (tilo_clock::now(), epoch, clocked)
-            }));
+            // app; the turn records it, from the instant it finished, at its next look.
+            checking = true;
+            start_policy_check(&state, &reported, &policy_turn, epoch);
         }
         serve_admitted_workers(&state, &directories);
         state.take_turn(&directories);
@@ -369,7 +406,6 @@ pub(super) async fn serve_broker_thread(
         if quit.load(Ordering::Relaxed) {
             break;
         }
-        let waiting_for_check = checking.is_some();
         // Sleep until something here is due: the next policy re-check, or an
         // invocation about to expire. Everything else the turn handles wakes
         // it at once: queued directory work, in-process api calls and quit
@@ -378,15 +414,20 @@ pub(super) async fn serve_broker_thread(
         // `policy_turn`; connected apps run as
         // tasks of this LocalSet.
         let now = tilo_clock::now();
-        // While a check runs beside the turn, the turn waits for it rather than for a deadline
-        // that is already due: waking for it now would re-check it every turn until it reports.
-        let mut recheck = if waiting_for_check {
+        // While a check runs beside the turn, no other starts: the report wakes the turn when
+        // another is due.
+        let mut recheck = if checking {
             None
         } else {
             policy.due(now, tilo_identity::policy_change::epoch())
         };
         let armed = policy_watch.arm();
-        if recheck.is_none() && !waiting_for_check && armed != policy.epoch() {
+        if checking && reported.lock_recover().is_some() {
+            // The check reported while the turn ran: recorded now, it may make another due that
+            // an announcement before the arming above asked for.
+            continue;
+        }
+        if recheck.is_none() && !checking && armed != policy.epoch() {
             // Announced between the checks above and arming: nothing will
             // wake the turn for it.
             recheck = Some(now);
@@ -395,21 +436,6 @@ pub(super) async fn serve_broker_thread(
         super::load::noting(super::load::Running::Select);
         let stream = tokio::select! {
             biased;
-            checked = async {
-                match checking.as_mut() {
-                    Some(check) => (&mut *check).await,
-                    None => std::future::pending().await,
-                }
-            }, if waiting_for_check => {
-                checking = None;
-                match checked {
-                    Ok((finished, epoch, clocked)) => policy.checked(finished, epoch, clocked),
-                    Err(error) => {
-                        tracing::warn!(%error, "the policy check stopped before it answered");
-                    }
-                }
-                continue;
-            },
             () = sleep_until(deadline), if deadline.is_some() => {
                 // Expiration must not depend on a caller polling
                 // status: completion waiters deserve a terminal

@@ -2471,10 +2471,15 @@ impl AppBrokerState {
         }
         let answered = if let Some(origin) = origin {
             self.bridge_to_application(caller, (own_peer, launch, origin, request))
+        } else if provider_workspace(&request.target.provider).is_none() {
+            // An app's action is found in what the app publishes as the call is made, before
+            // anything later withdraws it, and its admission answers once durable without
+            // waiting here.
+            self.invoke_eager(caller, own_peer, launch, None, request)
         } else {
-            // Started on a thread that may wait for the admission's journal write: the broker's
-            // loop answered its turn only after a disk that took seconds over one fsync, and
-            // every call of the daemon stood behind it.
+            // A workspace's action waits for its admission's journal write, so it is started on
+            // a thread that may: the broker's loop answered its turn only after a disk that took
+            // seconds over one fsync, and every call of the daemon stood behind it.
             let (state, caller, request) = (Arc::clone(self), caller.clone(), request.clone());
             let launch = launch.cloned();
             crate::off_loop::off_loop(move || {

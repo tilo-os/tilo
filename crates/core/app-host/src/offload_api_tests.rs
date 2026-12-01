@@ -32,9 +32,7 @@ impl tilo_actions::offload::ActionOffload for ScriptedRoute {
 )]
 async fn an_admitted_offloadable_invocation_runs_where_the_route_places_it() {
     use tilo_actions::offload::{OffloadRequest, Offloaded};
-    use tilo_actions::remote::{
-        Caller, InvokeArgument, InvokeRequest, PendingPoll, RemoteActionTarget,
-    };
+    use tilo_actions::remote::{Caller, InvokeArgument, InvokeRequest, RemoteActionTarget};
     tokio::task::LocalSet::new()
         .run_until(async {
             let route = Arc::new(ScriptedRoute::default());
@@ -90,7 +88,7 @@ async fn an_admitted_offloadable_invocation_runs_where_the_route_places_it() {
                 .insert(fixture.peer_id, offered.clone());
             let photo = "a".repeat(64);
             let thumbnail = tilo_actions::content_resource(&"b".repeat(64)).unwrap();
-            let invoke = |fixture: &LocalDirectoryFixture| {
+            let invoke = async |fixture: &LocalDirectoryFixture| {
                 let caller =
                     Caller::local_person("fixture-owner").in_workspace(fixture.cluster_id.clone());
                 let request = InvokeRequest {
@@ -117,15 +115,13 @@ async fn an_admitted_offloadable_invocation_runs_where_the_route_places_it() {
                     appearance: None,
                     signed: None,
                 };
-                let mut pending = fixture.state.action_invoke(&caller, None, None, &request);
-                let receipt = match pending.poll_ready() {
-                    PendingPoll::Ready(Ok(receipt)) => receipt,
-                    PendingPoll::Ready(Err(error)) => {
+                let pending = fixture.state.action_invoke(&caller, None, None, &request);
+                let receipt = match fixture.answer_of(pending).await {
+                    Some(Ok(receipt)) => receipt,
+                    Some(Err(error)) => {
                         panic!("an offloadable action is admitted as any other: {error:?}")
                     }
-                    PendingPoll::Waiting | PendingPoll::Abandoned => {
-                        panic!("admission answers at once")
-                    }
+                    None => panic!("an offloadable action's admission is answered"),
                 };
                 assert_eq!(receipt.invocation, request.invocation);
                 request.invocation
@@ -156,7 +152,7 @@ async fn an_admitted_offloadable_invocation_runs_where_the_route_places_it() {
                 device: "desktop".into(),
                 elapsed: std::time::Duration::from_millis(5),
             });
-            let first = job_of(&fixture, invoke(&fixture));
+            let first = job_of(&fixture, invoke(&fixture).await);
             assert!(
                 fixture.take_invocation_identity().is_none(),
                 "where it runs is decided before the app is handed it"
@@ -198,7 +194,7 @@ async fn an_admitted_offloadable_invocation_runs_where_the_route_places_it() {
             route.answers.lock().unwrap().push_back(Offloaded::RunHere {
                 reason: "no other device is better placed".into(),
             });
-            let second = invoke(&fixture);
+            let second = invoke(&fixture).await;
             fixture.state.drain_offloads();
             let mut delivered = None;
             for _ in 0..64 {
@@ -240,7 +236,7 @@ async fn an_admitted_offloadable_invocation_runs_where_the_route_places_it() {
                     ..offered
                 },
             );
-            let third = invoke(&fixture);
+            let third = invoke(&fixture).await;
             let (_, delivered) = fixture
                 .take_invocation_identity()
                 .expect("handed to the app at once");
