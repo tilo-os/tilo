@@ -4836,13 +4836,16 @@ class Walk:
         try:
             for op in ops:
                 # Each op's own time, so a step over its budget says where the time went, and
-                # the instant it began by the session log's clock, so what the session and its
-                # processes logged of it is read from the same moment.
+                # both instants it spans by the session log's clock — the one it began and the
+                # one it answered — so what the session and its processes logged of it is read
+                # from the same moment, and a wait is never mistaken for a gap after the op
+                # before it.
                 op_began = time.monotonic()
                 op_epoch = time.time()
                 found = self.op(op)
                 record["ops"].append({**op, "found": found,
                                       "epoch": round(op_epoch, 3),
+                                      "done": round(time.time(), 3),
                                       "took_ms": round((time.monotonic() - op_began) * 1000)})
             # What a person waited: the press the step opens with to the instant its own waits
             # were met — the app's content on screen — read here, before the walk looks at the
