@@ -290,7 +290,7 @@
       "description": "Rolls the open transaction back: every change it made is taken back.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": true,
+      "confirm": false,
       "asks": [],
       "keywords": [],
       "icon": "undo-2"

@@ -1402,9 +1402,9 @@ impl ActionContract {
     }
 
     /// What a person's own press of the action waits for: one that leaves
-    /// the system ([`LEAVES_TAG`]) always confirms, a destructive one confirms
-    /// unless Shift is held where Undo takes it back and always where it
-    /// cannot, and the rest acts on the press
+    /// the system ([`LEAVES_TAG`]) always confirms, a destructive one acts
+    /// on the press where Undo takes it back and confirms unless Shift is
+    /// held where it cannot, and the rest acts on the press
     /// ([`ActionKind::confirms`]). An agent's or a bot's call is decided by
     /// its grants and [`Self::confirmation`] alone.
     #[must_use]

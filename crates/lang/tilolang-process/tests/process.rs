@@ -56,6 +56,10 @@ mod outline;
 /// A paste past a mebibyte, kept and undone.
 #[path = "process/paste.rs"]
 mod paste;
+/// Photos' "Remove from library" is a destructive action Undo takes back: a person's press runs
+/// it at once with nobody asked, and the system's Undo brings the picture back.
+#[path = "process/photos_remove.rs"]
+mod photos_remove;
 /// A press in a window an app's instance serves is the app's: it runs it, and asks the person
 /// first where the action waits for their yes.
 #[path = "process/press_asks.rs"]

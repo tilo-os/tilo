@@ -603,7 +603,7 @@
       "description": "Takes an area this device saved away, and the tiles of it no other kept area needs.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": true,
+      "confirm": false,
       "asks": [
         {
           "name": "area",
@@ -622,7 +622,7 @@
       "description": "Takes every area this device saved away.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": true,
+      "confirm": false,
       "asks": [],
       "keywords": [],
       "icon": "trash-2"

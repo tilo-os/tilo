@@ -158,7 +158,7 @@
       "description": "Deletes the saved request the builder holds a copy of.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": true,
+      "confirm": false,
       "asks": [],
       "keywords": [],
       "icon": "trash"
@@ -190,7 +190,7 @@
       "description": "Deletes the environment in use.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": true,
+      "confirm": false,
       "asks": [],
       "keywords": [],
       "icon": "trash"

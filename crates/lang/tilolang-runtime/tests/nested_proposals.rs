@@ -3,8 +3,9 @@
 //! it, the person is asked once, and the call they allow runs inside the caller; a call
 //! they decline ends the caller and takes back what it wrote. A person's own press acts at once,
 //! unless the action leaves the system, which always confirms first, the owner's press included
-//! and nothing leaving before the yes, or its app marks it destructive, which confirms unless
-//! Shift is held. A rule of theirs that asks them first still asks too, unless Shift is held.
+//! and nothing leaving before the yes, or its app marks it destructive and Undo cannot take it
+//! back, which confirms unless Shift is held. A destructive action Undo takes back acts on the
+//! press. A rule of theirs that asks them first still asks too, unless Shift is held.
 //! The yes they give for one app's action answers the calls that action makes of its own app,
 //! never one it makes into another app: that app's grants decide that call.
 

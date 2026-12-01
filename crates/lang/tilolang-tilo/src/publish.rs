@@ -706,8 +706,8 @@ fn described(
 /// What `action`'s calls confirm: what leaves the system confirms every call, as it does every
 /// press of it ([`ActionMeta::confirms`]), and says so ([`tilo_actions::LEAVES_TAG`]), so a window
 /// or the shell deciding a press of it from its contract decides it as the runtime does. A
-/// destructive one confirms where undo cannot take it back, as a native verb does; a press of it
-/// confirms all the same unless Shift is held.
+/// destructive one asks on its calls where undo cannot take it back, as a native verb does; a
+/// press of it acts where Undo takes it back and asks unless Shift is held where it cannot.
 fn confirmation(contract: &mut tilo_actions::ActionContract, action: &ActionMeta) {
     if action.leaves && !contract.leaves() {
         contract.tags.push(tilo_actions::LEAVES_TAG.to_owned());

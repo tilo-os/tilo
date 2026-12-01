@@ -247,7 +247,7 @@
       "description": "Deletes the album the draft is of. Its photos stay in the library.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": true,
+      "confirm": false,
       "asks": [],
       "keywords": [],
       "icon": "trash"
@@ -344,7 +344,7 @@
       "description": "Deletes the face data this person's scans made on this device: the faces nobody named yet and",
       "kind": "undoable",
       "operation": "document",
-      "confirm": true,
+      "confirm": false,
       "asks": [],
       "keywords": [],
       "icon": "trash"

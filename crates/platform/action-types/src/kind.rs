@@ -41,17 +41,16 @@ impl ActionKind {
 
 impl ActionKind {
     /// What a person's own press of an action of this kind waits for, `destructive` when its
-    /// declaration marks it so: a destructive action undo takes back confirms unless Shift is
-    /// held, one undo cannot take back always confirms, and the rest acts on the press. What
-    /// leaves the system always confirms, whatever its kind; its declaration says so apart from
-    /// its kind. An agent's, an automation's or another app's call is decided by its grants and
-    /// the action's own asks, never by this.
+    /// declaration marks it so: a destructive action acts on the press where Undo takes it back,
+    /// one undo cannot take back confirms unless Shift is held, and the rest acts on the press.
+    /// What leaves the system always confirms, whatever its kind; its declaration says so apart
+    /// from its kind. An agent's, an automation's or another app's call is decided by its grants
+    /// and the action's own asks, never by this.
     #[must_use]
     pub const fn confirms(self, destructive: bool) -> Confirms {
         match (destructive, self) {
-            (false, _) => Confirms::Never,
-            (true, Self::Undoable) => Confirms::UnlessShift,
-            (true, Self::Read | Self::Outside) => Confirms::Always,
+            (false, _) | (true, Self::Undoable) => Confirms::Never,
+            (true, Self::Read | Self::Outside) => Confirms::UnlessShift,
         }
     }
 }
@@ -60,13 +59,13 @@ impl ActionKind {
 /// the shell and every language's apps decide a press by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Confirms {
-    /// It acts on the press: copying, opening, playing, refreshing, making a new thing.
+    /// It acts on the press: copying, opening, playing, refreshing, making a new thing, and
+    /// destroying what Undo takes back.
     Never,
-    /// It confirms first, and Shift held on the press skips that: a destructive action undo
-    /// takes back (a delete).
+    /// It confirms first, and Shift held on the press skips that: a destructive action Undo
+    /// cannot take back (a change that reaches outside the document).
     UnlessShift,
-    /// It confirms first, Shift held or not: it leaves the system, or is destructive and undo
-    /// cannot take it back.
+    /// It confirms first, Shift held or not: it leaves the system.
     Always,
 }
 
@@ -180,13 +179,14 @@ impl<'de> Deserialize<'de> for KindSet {
 mod tests {
     use super::*;
 
-    /// An irreversible destructive press always confirms, Shift held or not; Shift skips only
-    /// the confirmation of what undo takes back; nothing else confirms.
+    /// What Undo takes back never confirms; a destructive action it cannot take back asks unless
+    /// Shift is held; nothing else confirms.
     #[test]
-    fn shift_skips_only_what_undo_takes_back() {
+    fn only_a_destructive_action_undo_cannot_take_back_confirms() {
         for shift in [false, true] {
-            assert!(ActionKind::Outside.confirms(true).on_press(shift));
-            assert_eq!(ActionKind::Undoable.confirms(true).on_press(shift), !shift);
+            assert!(!ActionKind::Undoable.confirms(true).on_press(shift));
+            assert_eq!(ActionKind::Outside.confirms(true).on_press(shift), !shift);
+            assert_eq!(ActionKind::Read.confirms(true).on_press(shift), !shift);
             for kind in ActionKind::ALL {
                 assert!(!kind.confirms(false).on_press(shift), "{kind}");
             }

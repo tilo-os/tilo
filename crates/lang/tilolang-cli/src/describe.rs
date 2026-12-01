@@ -1139,8 +1139,8 @@ mod tests {
     /// Every action of every tilolang app in the fleet publishes, in its committed catalogue
     /// offer, whether a person's plain press of it waits for their yes in the runtime
     /// ([`tilolang::meta::ActionMeta::confirms`]): what leaves the system always confirms, a
-    /// delete its app marks destructive confirms unless Shift is held, and the rest acts on a
-    /// click. Its contract confirms every call of what leaves, and nothing of what acts on a
+    /// destructive action Undo cannot take back asks unless Shift is held, and the rest acts on
+    /// a click. Its contract confirms every call of what leaves, and nothing of what acts on a
     /// click; and a press decided from its contract, as a window or the shell decides one, waits
     /// as its runtime does: the rule is the one every app shares.
     #[test]
@@ -1224,9 +1224,10 @@ mod tests {
         );
     }
 
-    /// A copy, a pause, a new event and running a command again act on a click; a send, a purge
-    /// from the server and deleting a branch on the device always confirm; deleting a table row
-    /// confirms unless Shift is held, and undo takes it back.
+    /// A copy, a pause, a new event, running a command again and the API tester's Send act on a
+    /// click; a send and a purge from the server always confirm; deleting a branch on the device
+    /// confirms unless Shift is held, and deleting a table row acts on a click, undo taking it
+    /// back.
     #[test]
     fn a_press_confirms_by_what_the_action_does() {
         use tilolang::meta::Confirms;
@@ -1249,6 +1250,9 @@ mod tests {
             "terminal.rerun",
             "terminal.clear",
             "terminal.run",
+            // A request reaches its server under the app's grant, so a person's Send asks
+            // nothing; a caller other than the person is still asked.
+            "api-tester.start_send",
         ] {
             assert_eq!(
                 of(just_acts).0,
@@ -1260,20 +1264,20 @@ mod tests {
             "mail.send",
             "mail.purge",
             "messages.send",
-            "git-client.delete_branch",
             "git-client.push",
-            "api-tester.start_send",
             "terminal.restart",
         ] {
             assert_eq!(of(leaves).0, Confirms::Always, "{leaves} always confirms");
         }
         assert_eq!(
+            of("git-client.delete_branch").0,
+            Confirms::UnlessShift,
+            "deleting a branch on the device is not Undo's to take back, so Shift is the person's yes"
+        );
+        assert_eq!(
             of("word-processor.delete_row"),
-            (
-                Confirms::UnlessShift,
-                tilolang::types::EffectClass::Undoable
-            ),
-            "deleting a table row confirms unless Shift is held, and undo takes it back"
+            (Confirms::Never, tilolang::types::EffectClass::Undoable),
+            "deleting a table row acts on the click, and undo takes it back"
         );
     }
 

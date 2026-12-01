@@ -3683,30 +3683,18 @@ fn a_draft_discarded_from_the_mailbox_leaves_no_composer_and_chooses_no_other() 
         "the composer stands beside the list"
     );
 
-    // The person presses Discard in the composer. Throwing a draft away is destructive, so the
-    // app asks first, and they say yes.
+    // The person presses Discard in the composer. Throwing a draft away is destructive and
+    // Undo takes it back, so the press runs at once with nobody asked.
+    let before = session.refs(&root, "drafts").len();
     let (x, y) = session.named("Discard");
     session.window.click_at(x, y);
     session.settle();
-    // The call the press makes of its own action carries their yes as the ask it sends: the
-    // dispatch keeps that call, and no other, as the record the person answers.
-    let sent: Vec<(String, bool)> = session
-        .asks
-        .iter()
-        .map(|kept| {
-            (
-                kept.request.target.address.action.clone(),
-                kept.request.asks,
-            )
-        })
-        .collect();
-    assert!(
-        sent.iter()
-            .any(|(action, asks)| action == "discard" && *asks),
-        "the press sends the call it asks for their yes: {sent:?}"
+    assert!(session.asked().is_empty(), "nothing waits for a yes");
+    assert_eq!(
+        session.refs(&root, "drafts").len(),
+        before - 1,
+        "the draft is gone"
     );
-    assert_eq!(session.allow_asked(), 1, "throwing a draft away asks first");
-    session.settle();
 
     assert!(
         session
@@ -3745,10 +3733,10 @@ fn a_draft_discarded_from_the_mailbox_leaves_no_composer_and_chooses_no_other() 
 }
 
 // USER REQUIREMENT: a person at a screen reader is the same person as one at the pointer:
-// activating Discard through the window's accessibility tree asks them first, and the card
-// stands on their screen, as the same press with the pointer does.
+// activating Discard through the window's accessibility tree throws the draft away at once, as
+// the same press with the pointer does, and the card goes from their screen.
 #[test]
-fn a_screen_readers_press_of_discard_asks_the_person_first() {
+fn a_screen_readers_press_of_discard_runs_at_once() {
     let mut session = Session::new(APP, "ada");
     let root = session.mail_root();
     let discarded = session.made("new_draft", &root, &json!({}));
@@ -3757,6 +3745,7 @@ fn a_screen_readers_press_of_discard_asks_the_person_first() {
     session.window.click_at(x, y);
     session.window.type_text("First message");
     session.settle();
+    let before = session.refs(&root, "drafts").len();
 
     // The composer's own Discard, not a row's menu command of the same name: it stands lowest.
     let discard = session
@@ -3779,27 +3768,13 @@ fn a_screen_readers_press_of_discard_asks_the_person_first() {
         .a11y_action(discard, &ui::a11y::Action::Activate);
     session.settle();
 
-    // A reader's activation is the person's press: the call it makes of the app's own action says
-    // so, and the dispatch keeps it as the record they answer.
-    let sent: Vec<(String, bool)> = session
-        .asks
-        .iter()
-        .map(|kept| {
-            (
-                kept.request.target.address.action.clone(),
-                kept.request.asks,
-            )
-        })
-        .collect();
-    assert!(
-        sent.iter()
-            .any(|(action, asks)| action == "discard" && *asks),
-        "a reader's press sends the call it asks for their yes: {sent:?}"
-    );
+    // A reader's activation is the person's press: the discard Undo takes back runs at once with
+    // nobody asked, and the draft is gone.
+    assert!(session.asked().is_empty(), "nothing waits for a yes");
     assert_eq!(
-        session.allow_asked(),
-        1,
-        "a screen reader's press of Discard asks first"
+        session.refs(&root, "drafts").len(),
+        before - 1,
+        "the draft is gone"
     );
 }
 

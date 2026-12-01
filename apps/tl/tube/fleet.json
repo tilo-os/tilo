@@ -174,7 +174,7 @@
       "description": "Deletes the person's own watch history, and the entries carried from before it recorded",
       "kind": "undoable",
       "operation": "document",
-      "confirm": true,
+      "confirm": false,
       "asks": [],
       "keywords": [],
       "icon": "trash"
@@ -382,7 +382,7 @@
       "description": "Pairs a Grayjay device from the invite its Sync screen shows. The invite carries where the",
       "kind": "undoable",
       "operation": "document",
-      "confirm": true,
+      "confirm": false,
       "asks": [
         {
           "name": "invite",

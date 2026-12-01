@@ -98,7 +98,7 @@
       "description": "Clears the record of everything worked out so far.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": true,
+      "confirm": false,
       "asks": [],
       "keywords": [],
       "icon": "trash"

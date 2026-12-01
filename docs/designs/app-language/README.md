@@ -680,7 +680,8 @@ whose effect leaves the system for good, which nothing in the workspace takes ba
 message, sent), says `leaves` instead, as `post`, `smtp.send`, `caldav.answer` and `imap.purge`
 do of themselves: a person's own press of an action that leaves, itself or through an action of
 its own it calls, always confirms first, Shift held or not. A `destructive` action undo takes
-back confirms a press unless Shift is held; one undo cannot take back always confirms. Every
+back acts on the press, its Undo the safety net; one undo cannot take back confirms a press
+unless Shift is held. Every
 other action acts on the press, and a press confirms once, at the first destructive action its
 run reaches: what that one calls, and the destructive actions the run reaches after it, ask
 nothing more.

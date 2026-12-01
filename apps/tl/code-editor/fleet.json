@@ -268,7 +268,7 @@
       "description": "Erases the terminal's history.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": true,
+      "confirm": false,
       "asks": [],
       "keywords": [],
       "icon": "trash"

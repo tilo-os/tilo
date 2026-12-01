@@ -654,9 +654,9 @@ impl Core {
 
     /// Whether a person's own press of `aref`, with Shift held when `shift`, waits for their yes
     /// whatever the policy decides: what leaves the system always does, and what its app marks
-    /// destructive does unless they held Shift ([`ActionMeta::confirms`], which
-    /// its contract and its catalogue offer publish). The policy decides whether they may; this
-    /// is that they mean to. Only a person's press: an agent's or an automation's call is
+    /// destructive and Undo cannot take back does unless they held Shift ([`ActionMeta::confirms`],
+    /// which its contract and its catalogue offer publish). The policy decides whether they may;
+    /// this is that they mean to. Only a person's press: an agent's or an automation's call is
     /// decided by its grants alone.
     ///
     /// This is the one place a press's confirmation is decided, for every app alike.

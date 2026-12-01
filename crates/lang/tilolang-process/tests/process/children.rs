@@ -651,9 +651,11 @@ action draft(b: Box, to: Text, body: Text) -> Draft {
     b.drafts.insert(Draft(to: to, subject: "Re: lunch", body: body, key: "s3cret"))
 }
 
+/// Answers with a draft and keeps a copy of it on the mail server: what it does outside the
+/// workspace is queued, and Undo cannot take that back, so its press asks.
 destructive action answer_for_good(b: Box, to: Text, body: Text) -> Draft {
     let d = b.drafts.insert(Draft(to: to, subject: "Re: lunch", body: body, key: "s3cret"))
-    send(d)
+    outside("imap.save_draft", (to, body))
     d
 }
 "#;
@@ -946,9 +948,9 @@ tilo_test_env::scenario! {
 
     phase a_pressed_call_of_a_destructive_action_asks;
     {
-        // Ada picked `answer_for_good`, which its app marks destructive, with a press the
-        // dispatch attested. A destructive press asks even though she pressed it: the call it
-        // hands back to the dispatch asks her itself.
+        // Ada picked `answer_for_good`, which its app marks destructive and which keeps a copy
+        // on the mail server: Undo cannot take that back, so a press of it asks even though she
+        // pressed it. The call it hands back to the dispatch asks her itself.
         let (mut host, mut window, sent, inbox, answer) = answers();
         let for_good = host
             .instances()

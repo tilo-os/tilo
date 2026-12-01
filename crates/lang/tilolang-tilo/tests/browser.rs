@@ -330,7 +330,7 @@ mod cases {
             .clone()
     }
 
-    /// The button `label` pressed with Shift held: what a destructive action Undo takes back
+    /// The button `label` pressed with Shift held: a destructive action Undo cannot take back
     /// asks before it runs, and Shift is the person's yes to it.
     fn press_destructive(view: &ViewInstance, label: &str) {
         let key = button_key(view, label);

@@ -106,35 +106,32 @@ fn the_edit_key_and_delete_run_the_actions_the_app_declares_on_the_card() {
         says(&mut session, "Edited Bravo"),
         "the edit key ran the app's edit action on the selected card"
     );
-    // Delete runs the app's destructive action on the selected card once the person says yes:
-    // a delete confirms first.
+    // Delete runs the app's destructive action on the selected card at once: Undo takes it
+    // back, so nothing asks first.
     press(&mut session, NamedKey::Delete);
-    assert!(
-        !says(&mut session, "Deleted Bravo"),
-        "nothing is deleted before the yes"
-    );
-    assert_eq!(session.allow_asked(), 1, "the delete is asked");
     settle(&mut session);
     assert!(
         says(&mut session, "Deleted Bravo"),
         "Delete ran the app's destructive action on the selected card"
     );
-    // The selection stays where the person put it through both.
+    assert!(session.asked().is_empty(), "nothing waits for a yes");
+    // The selection stays where the person put it.
     assert_eq!(selected(&mut session).as_deref(), Some("Bravo"));
-    // Shift held, Delete deletes at once: undo takes it back.
+    // Shift held, Delete deletes the next one at once too: Shift changes nothing here, and
+    // Undo is the safety net either way.
     press(&mut session, NamedKey::ArrowRight);
     session.window.press_key_shifted(NamedKey::Delete);
     settle(&mut session);
     assert!(
         says(&mut session, "Deleted Charlie"),
-        "Shift+Delete ran the destructive action without asking"
+        "Shift+Delete ran the destructive action"
     );
     assert!(session.asked().is_empty(), "nothing waits for a yes");
-    // The system's undo, the window's Ctrl+Z, takes the delete Shift skipped the yes for back.
+    // The system's undo, the window's Ctrl+Z, takes the last delete back.
     session.window.chord(&["ctrl"], "z");
     settle(&mut session);
     assert!(
         says(&mut session, "Deleted Bravo") && !says(&mut session, "Deleted Charlie"),
-        "Ctrl+Z took back the delete made with Shift held"
+        "Ctrl+Z took back the last delete"
     );
 }

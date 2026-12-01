@@ -323,7 +323,7 @@
     },
     {
       "id": "remove",
-      "said": "Take the picture out of the library",
+      "said": "Take the picture out of the library at once, and bring it back with Undo",
       "ops": {
         "rust": [
           {
@@ -340,6 +340,13 @@
         "tl": [
           {
             "press_any": [
+              {
+                "prefix": "sunset"
+              }
+            ]
+          },
+          {
+            "press_any": [
               "Remove"
             ]
           },
@@ -349,7 +356,30 @@
             ]
           },
           {
-            "answer": "approve"
+            "read": {
+              "app": "so.tilo.photos",
+              "operation": "read",
+              "is": {
+                "photos": 2
+              },
+              "within": 10
+            }
+          },
+          {
+            "chord": [
+              "Control",
+              "z"
+            ]
+          },
+          {
+            "read": {
+              "app": "so.tilo.photos",
+              "operation": "read",
+              "is": {
+                "photos": 3
+              },
+              "within": 10
+            }
           }
         ]
       }
