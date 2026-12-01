@@ -1493,7 +1493,7 @@ view note_outline(headings: List<Text>, levels: List<Int>, reveal: State<Option<
 /// the open one is in that menu, and a row's hover offers the same under the note it will stand
 /// in (`add_child`).
 view notebook_head(open: Option<Note>) {
-    notebook_menu(root Notebook, open)
+    notebook_menu(open)
 }
 
 /// The notebook's own commands: a Markdown file or a zip of them in, and — while a note is
@@ -1501,14 +1501,16 @@ view notebook_head(open: Option<Note>) {
 /// Export…, which lists every format the notebook and the open note publish. They stand in the
 /// sidebar's header, where the notebook's controls stand, so the page keeps no file control of
 /// its own and every command has one place at every width.
-view notebook_menu(nb: Notebook, open: Option<Note>) {
+view notebook_menu(open: Option<Note>) {
+    // The notebook is read where a command runs, never where the button draws: the head stands
+    // with the window's first frame, before the store answers a read of the notebook.
     ui.MenuButton("File", icon: .file_plus) {
         ui.MenuItem("Import Markdown…", icon: .file_plus) {
-            on choose: file.choose(import_markdown(nb), accept: ["text/markdown"])
+            on choose: file.choose(import_markdown(root Notebook), accept: ["text/markdown"])
         }
         ui.MenuItem("Import a Notion export or a zip of Markdown…", icon: .file_plus) {
             on choose: file.choose(
-                import_archive(nb),
+                import_archive(root Notebook),
                 accept: ["application/zip", "application/json"],
             )
         }

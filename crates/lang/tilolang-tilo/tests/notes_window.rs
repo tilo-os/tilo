@@ -180,6 +180,62 @@ fn press(instance: &mut Instance, harness: &mut Driver, name: &str) -> bool {
     true
 }
 
+/// The notebook's first frame carries its head: the File menu stands with the notebook, not
+/// after a read of it the store answers a frame or more later.
+#[test]
+fn the_notebooks_file_menu_stands_with_the_first_frame_that_shows_the_notebook() {
+    let (app_end, window_end) = pair();
+    let mut instance = Instance::new(
+        Config {
+            app: NOTES.to_owned(),
+            me: "ada".into(),
+            mode: Mode::Live,
+            device: None,
+            store: tilolang_tilo::resources::ResourceStore::in_memory(),
+            root: RootView::default(),
+            sink: None,
+            link_home: None,
+        },
+        Rc::new(Notes),
+        Rc::new(Installed),
+        Box::new(app_end),
+    );
+    instance.sync();
+    let window = AppWindow::new(Box::new(window_end), Vec::new());
+    let mut theme = tilo_ui_base::Theme::light();
+    theme.reduce_motion = true;
+    let mut harness = Driver::new_with_theme(ui::State::new(), Box::new(window), SIZE, theme);
+    harness.send(&ui::winit::event::WindowEvent::Focused(true));
+    // One frame at a time, until the notebook itself stands in the window.
+    // The harness reads the platform's words by their ids: this is the empty notebook's start.
+    let start = "tilolang-empty-start";
+    for _ in 0..EXCHANGES {
+        if let Some(window) = harness
+            .root_widget_mut()
+            .as_any_mut()
+            .and_then(|widget| widget.downcast_mut::<AppWindow>())
+        {
+            window.flush();
+            window.receive();
+        }
+        instance.update();
+        harness.relayout();
+        if shown(&harness, start) {
+            break;
+        }
+    }
+    assert!(
+        shown(&harness, start),
+        "the notebook draws its start: {:?}",
+        labels(&harness)
+    );
+    assert!(
+        shown(&harness, "File"),
+        "the head stands in the frame the notebook first shows in: {:?}",
+        labels(&harness)
+    );
+}
+
 /// The notebook's File menu stands in the sidebar's header row, where the walk's press finds it,
 /// and opens the commands it holds.
 #[test]
