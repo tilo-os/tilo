@@ -160,9 +160,7 @@ async fn write_root_as(
 }
 
 /// A fresh workspace that installs an app declares the version's types before the app's root is
-/// written: the write is judged, not refused as a kind nothing declares. The version is one
-/// this device has no package of, only its compiled declaration kept as content: a package the
-/// device names declares its kinds in every workspace, whether it runs the app or not.
+/// written: the write is judged, not refused as a kind no surface declares.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_installs_version_is_declared_before_its_root_is_written() {
     const APP: &str = "test.root.install";
@@ -170,10 +168,7 @@ async fn an_installs_version_is_declared_before_its_root_is_written() {
     let (_state, server, workspace) = hosting("Roots").await;
     let workspaces = server.workspaces();
     let surface = surface(&[ROOT]);
-    assert!(
-        crate::surfaces::keep(&blake3::hash(&surface).to_hex(), &surface),
-        "the version's declaration is kept as content"
-    );
+    workspaces.declare_package_surface(APP, &surface);
     let refused = make_root(workspaces, &workspace, APP, ROOT)
         .await
         .expect_err("a workspace that runs no version of the app declares none of its kinds");

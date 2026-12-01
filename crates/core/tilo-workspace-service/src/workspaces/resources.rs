@@ -1579,17 +1579,41 @@ fn running_types(
     )
 }
 
-/// The types the apps this device names declare that the store has not declared yet: every
-/// app's resources `surfaces` names here, leaving out the apps whose declaration `declared`
-/// already holds. An app naming its types as it starts moves `registered()`, and declaring the
-/// whole catalogue again on the next write was every app's every kind, at every open.
+/// Whether `app` is the system's own, whose records every workspace keeps whatever apps it
+/// runs: those the service declares as it starts (`ServiceSessions::declare_start_surfaces`).
+fn system_app(app: &str) -> bool {
+    if app == settings_store::workspace::SURFACE_APP {
+        return true;
+    }
+    #[cfg(feature = "agents")]
+    if app == tilo_workspace_agent::OWNER {
+        return true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if app == super::refused::APP || app == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER {
+        return true;
+    }
+    super::system_records::keeps(app)
+}
+
+/// The types of the system's own records this device names that the store has not declared
+/// yet, leaving out the apps whose declaration `declared` already holds: the records every
+/// workspace keeps whatever apps it runs, and the host's own app, which ships no package and so
+/// runs at no version. Any other app's kinds are declared by the version the workspace runs, so
+/// a package this device holds writes nothing into a workspace that never installed it. An app
+/// naming its types as it starts moves `registered()`, and declaring the whole catalogue again
+/// on the next write was every app's every kind, at every open.
 fn undeclared_surfaces(
     surfaces: &collab_types::app_surface::Surfaces,
     declared: &mut BTreeMap<String, [u8; 32]>,
 ) -> Vec<(String, tilo_actions::surface::Surface)> {
     let mut known: BTreeMap<String, Vec<tilo_actions::surface::Surface>> = BTreeMap::new();
     for (app, resource) in surfaces.resources() {
-        if resource.kind != tilo_resource_store::apps::KIND {
+        if resource.kind != tilo_resource_store::apps::KIND
+            && (system_app(&app)
+                || surfaces.system_resource(&app, &resource.kind).is_some()
+                || surfaces.is_built_in(&app))
+        {
             known.entry(app).or_default().push(resource);
         }
     }
@@ -1764,11 +1788,10 @@ impl HostedWorkspace {
                 })
                 .map(|(hash, release)| (release.app, hash))
                 .collect();
-            // The kinds every app this device names declares: the signed packages installed
-            // here, which a start names, and the system's own. A record
-            // kind must never depend on an app having run since the start: a person's edits
-            // arriving by sync after a reboot are judged by the kind their app declares, not by
-            // whatever the workspace ran before it stopped.
+            // The system's own kinds, and the kinds of the versions the workspace runs, from the
+            // packages this device holds or the surfaces it keeps. A record kind never depends on
+            // an app having run since the start: a person's edits arriving by sync after a reboot
+            // are judged by the version the workspace's governance says it runs.
             let mut types = undeclared_surfaces(surfaces, &mut self.resources.declared);
             let mut unresolvable: BTreeMap<String, [u8; 32]> = BTreeMap::new();
             for (app, hash) in &running {
