@@ -1015,8 +1015,9 @@ heavy = true
 # Its key is the shell's and the session's files, which tilolang-tilo includes in its build.
 [[check]]
 name = "shell-compiles"
-requires = ["arch=any"]
+requires = ["arch=x86_64"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "test --no-run --locked -p tilolang-tilo --test it"
 run = "cargo test --locked -p tilolang-tilo --test it -- shell_compiles::"
 env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 
@@ -1163,10 +1164,11 @@ default = false
 # at once.
 [[check]]
 name = "app-surfaces"
-requires = ["arch=any"]
+requires = ["arch=x86_64"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 isolation = "nested"
 gate = true
+cargo = "build --locked -p tilolang-cli --bin tilolang"
 run = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- describe --fleet --check\npython3 -I tools/apps/generate_default_apps.py --check\n"
 fix = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- describe --fleet --write\npython3 -I tools/apps/generate_default_apps.py\n"
 env = { CARGO_PROFILE_DEV_DEBUG = "0" }
@@ -1178,8 +1180,9 @@ env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 # writes the file.
 [[check]]
 name = "device-surface"
-requires = ["arch=any"]
+requires = ["arch=x86_64"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "test --no-run --locked -p tilo-device-surfaces --lib"
 run = "cargo test --locked -p tilo-device-surfaces --lib the_device_surface_file_is_what_the_device_publishes"
 fix = "UPDATE_SNAPSHOTS=1 cargo test --locked -p tilo-device-surfaces --lib the_device_surface_file_is_what_the_device_publishes"
 gate = true
