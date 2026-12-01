@@ -5900,6 +5900,10 @@ def summary(report: dict) -> dict:
 
 
 MOVED = WALKS / "moved.json"
+STEPS_MOVED = WALKS / "steps-moved.json"
+
+#: The walk directory's own tables: they are not walks, and no listing takes them for one.
+TABLES = frozenset({MOVED, STEPS_MOVED})
 
 
 def moved() -> dict:
@@ -5909,6 +5913,13 @@ def moved() -> dict:
     "The rule for every piece"). A key with `*` names every capability it matches,
     moved alike."""
     return json.loads(MOVED.read_text()) if MOVED.is_file() else {}
+
+
+def steps_moved() -> dict:
+    """Where each walk step whose app was replaced is walked now: `{"<old step id>":
+    {"to": "<new step id>"}}`. A step found under its new name walked is what the
+    old one asks for; the new step's own controls are never held to the old app's."""
+    return json.loads(STEPS_MOVED.read_text()) if STEPS_MOVED.is_file() else {}
 
 
 def moved_place(elsewhere: dict, key: str) -> dict | None:
@@ -5955,7 +5966,17 @@ def compare(now: dict, before: dict) -> dict:
             step = found["steps"].get(step_id)
             where = {"version": variant, "against": against, "step": step_id}
             if step is None:
-                regressions.append({**where, "why": "the walk no longer has this step"})
+                # A step whose app was replaced is walked under the name it has now
+                # (`app-walks/steps-moved.json`): what the person did there is the
+                # same step, so its walking is what this one asks for, and the new
+                # step's own content is not held to the old app's controls.
+                renamed = steps_moved().get(step_id)
+                if renamed is not None and found["steps"].get(renamed["to"], {}).get("walked"):
+                    continue
+                why = "the walk no longer has this step"
+                if renamed is not None:
+                    why = f"the walk no longer has this step, and {renamed['to']} did not walk"
+                regressions.append({**where, "why": why})
                 continue
             if not step.get("walked"):
                 regressions.append({**where, "why": f"walked before, now: {step.get('failed')}"})
@@ -6078,7 +6099,7 @@ def family_of(name: str) -> list[tuple[Path, dict]]:
     and then by name. Empty when no walk names that family."""
     found = []
     for path in sorted(WALKS.glob("*.json")):
-        if path == MOVED:
+        if path in TABLES:
             continue
         spec = json.loads(path.read_text())
         if spec.get("family") == name:
@@ -6090,7 +6111,7 @@ def checks() -> list[str]:
     """What t runs, one check each: every family, and every walk in none."""
     names = set()
     for path in WALKS.glob("*.json"):
-        if path == MOVED:
+        if path in TABLES:
             continue
         spec = json.loads(path.read_text())
         names.add(spec.get("family") or path.stem)
@@ -6098,7 +6119,7 @@ def checks() -> list[str]:
 
 
 def walks() -> list[str]:
-    return sorted(path.stem for path in WALKS.glob("*.json") if path != MOVED)
+    return sorted(path.stem for path in WALKS.glob("*.json") if path not in TABLES)
 
 
 def main() -> int:
@@ -6160,7 +6181,7 @@ def main() -> int:
             # would rerun when any other app's walk changed, so each walk is a check of its own
             # (t.toml's app-walk/apps/{walk}) and reads only what it walks.
             path = WALKS / f"{options.only_walk}.json"
-            if path.is_file() and path != MOVED:
+            if path.is_file() and path not in TABLES:
                 spec = json.loads(path.read_text())
                 if spec.get("family") == name:
                     one = (path, spec)
@@ -6181,7 +6202,7 @@ def main() -> int:
                 # A walk of no family, named in place of the check's own (`--input walk=` on
                 # app-walk/passwords): the step file it names, walked alone as the check's.
                 path = WALKS / f"{options.only_walk}.json"
-                if not path.is_file() or path == MOVED:
+                if not path.is_file() or path in TABLES:
                     raise Failed(f"no walk {options.only_walk!r}: {path} is not a walk")
                 spec = json.loads(path.read_text())
                 if spec.get("family"):

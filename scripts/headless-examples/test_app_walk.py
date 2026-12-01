@@ -712,6 +712,33 @@ class HoldingAWalkToItsBaseline(unittest.TestCase):
         now = found(("open", True, 800), ("people", False, 100))
         self.assertEqual(walk.compare(now, before)["regressions"], [])
 
+    def test_a_step_walked_under_the_name_its_app_has_now_is_kept(self):
+        """The Rust Writer's step went with the app; the walk opens the tilolang
+        Writer under its own step name, and the person's way in is walked all the
+        same (`app-walks/steps-moved.json`)."""
+        before = found(("open-word-processor", True, 800), ("signed-in", True, 100))
+        now = found(("open-tl-word-processor", True, 900), ("signed-in", True, 100), variant="tl")
+        now["live"] = "tl"
+        original = walk.steps_moved
+        walk.steps_moved = lambda: {"open-word-processor": {"to": "open-tl-word-processor"}}
+        try:
+            self.assertEqual(walk.compare(now, before)["regressions"], [])
+        finally:
+            walk.steps_moved = original
+
+    def test_a_step_whose_new_name_did_not_walk_is_still_a_regression(self):
+        before = found(("open-sheets", True, 800))
+        now = found(("open-tl-sheets", False, 30000), variant="tl")
+        now["live"] = "tl"
+        original = walk.steps_moved
+        walk.steps_moved = lambda: {"open-sheets": {"to": "open-tl-sheets"}}
+        try:
+            regressions = walk.compare(now, before)["regressions"]
+        finally:
+            walk.steps_moved = original
+        self.assertEqual([r["step"] for r in regressions], ["open-sheets"])
+        self.assertIn("open-tl-sheets did not walk", regressions[0]["why"])
+
     def test_a_step_noticeably_slower_is_a_regression_and_noise_is_not(self):
         before = found(("open", True, 800), ("alt-tab", True, 300))
         noisy = found(("open", True, 1500), ("alt-tab", True, 900))
@@ -914,6 +941,33 @@ class TheRecordOfWhereACapabilityWent(unittest.TestCase):
                     self.assertTrue(
                         re.search(rf"\bfn\s+{re.escape(name)}\b", text),
                         f"{path} has no test {name}")
+
+
+class TheRecordOfWhereAStepWent(unittest.TestCase):
+    """`app-walks/steps-moved.json`: a step that went with the app it opened names
+    the step the walk opens its replacement with. A name that is no step of any
+    walk, or an old name still walked, would hide the step it was meant to move."""
+
+    def step_ids(self) -> set[str]:
+        found = set()
+        for path in sorted(walk.WALKS.glob("*.json")):
+            if path in walk.TABLES:
+                continue
+            spec = json.loads(path.read_text())
+            found |= {step.get("id") for step in spec.get("steps") or []}
+        return found
+
+    def test_every_step_named_now_goes_by_its_new_name(self):
+        record = walk.steps_moved()
+        self.assertTrue(record, "the record of moved steps is written")
+        steps = self.step_ids()
+        for old, place in record.items():
+            with self.subTest(old=old):
+                self.assertRegex(old, r"^\S+$")
+                self.assertIsInstance(place, dict)
+                self.assertRegex(place.get("to", ""), r"^\S+$")
+                self.assertIn(place["to"], steps, f"{place['to']} is no step of any walk")
+                self.assertNotIn(old, steps, "the old step is walked; it needs no record")
 
 
 class NamingAControl(unittest.TestCase):
