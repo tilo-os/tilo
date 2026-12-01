@@ -113,7 +113,14 @@ const DECLARATION: &str = include_str!("../../../../os/usr/share/tilo/system-int
 )]
 pub fn system_interfaces() -> Option<ProvidedInterfaces> {
     if dev_override(SYSTEM_INTERFACES_ENV).is_none() {
-        return Some(parse_interfaces(DECLARATION).expect("the carried declaration parses"));
+        // Parsed once: the declaration is a constant, and a device asks for it with nearly every
+        // content it reads ([`crate::Catalog::from_env`]).
+        static CARRIED: std::sync::OnceLock<ProvidedInterfaces> = std::sync::OnceLock::new();
+        return Some(
+            CARRIED
+                .get_or_init(|| parse_interfaces(DECLARATION).expect("the carried declaration parses"))
+                .clone(),
+        );
     }
     match read_interfaces(&system_interfaces_path()) {
         Ok(provided) => provided,
