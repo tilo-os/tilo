@@ -8,11 +8,11 @@ use tilo_lock::MutexRecover as _;
 /// Whether this build honours developer environment overrides.
 pub const DEV_ENV_OVERRIDES: bool = cfg!(any(debug_assertions, feature = "dev-overrides"));
 
-/// How a program reports this build's [`DEV_ENV_OVERRIDES`] in its `--version` output: the token
-/// an image's packing reads back from the release daemon and session it ships
-/// (`os/scripts/pack-apps.sh`). An image may ship only `dev-overrides=false`: a development
-/// daemon lists its own device key beside the system's app publishers, which is the state the
-/// system's Settings' grant rests on.
+/// How a program reports this build's [`DEV_ENV_OVERRIDES`] in its `--version` output, and the
+/// token it therefore carries as data: what an image's composition reads from the release daemon
+/// and session it lays in (`os/scripts/check-release-binaries.sh`). An image may ship only
+/// `dev-overrides=false`: a development daemon lists its own device key beside the system's app
+/// publishers, which is the state the system's Settings' grant rests on.
 pub const VERSION_TAG: &str = if DEV_ENV_OVERRIDES {
     "dev-overrides=true"
 } else {
@@ -101,6 +101,21 @@ mod tests {
             })
         );
         assert_eq!(fields.next(), None);
+    }
+
+    #[test]
+    fn the_state_is_data_in_the_binary_an_image_reads() {
+        // `os/scripts/check-release-binaries.sh` reads the state from the bytes an image lays
+        // in, so the token must survive compilation into the binary, not only the `--version`
+        // call.
+        let binary = std::env::current_exe().expect("this test's own executable");
+        let bytes = std::fs::read(binary).expect("the test binary reads");
+        assert!(
+            bytes
+                .windows(VERSION_TAG.len())
+                .any(|window| window == VERSION_TAG.as_bytes()),
+            "the binary carries {VERSION_TAG} as data"
+        );
     }
 
     #[test]

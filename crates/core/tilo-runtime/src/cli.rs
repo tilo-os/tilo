@@ -25,7 +25,8 @@ fn configure_profile(profile: &Path) -> io::Result<()> {
 pub const CHOOSER_HELPER_ARG: &str = "--file-chooser";
 
 /// Prints which build this is, and whether it honours developer environment overrides, and exits:
-/// an image's packing reads it back from the release daemon it ships (`os/scripts/pack-apps.sh`).
+/// an image's composition reads it back from the release daemon it lays in
+/// (`os/scripts/check-release-binaries.sh`).
 pub const VERSION_ARG: &str = "--version";
 
 /// Prints this computer's device as JSON (its key, label and the people whose certificate names

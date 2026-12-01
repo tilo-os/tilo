@@ -48,7 +48,7 @@ fn main() -> std::process::ExitCode {
 
     // Which build this is, before anything reads a store or starts a thread: an image's packing
     // reads back from the release session it ships whether it honours developer environment
-    // overrides (`os/scripts/pack-apps.sh`).
+    // overrides (`os/scripts/check-release-binaries.sh`).
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--version") {
         println!(
             "{}",

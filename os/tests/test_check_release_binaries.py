@@ -1,0 +1,72 @@
+"""The image's daemon and session are proved release builds where they are laid in.
+
+A development daemon lists its own device key beside the system's app publishers,
+and the system Settings' grant in a development state rests on a release image
+never shipping one. Each binary carries the developer-override state it was
+built with as the token it prints in `--version`, and the composition step reads
+it from the bytes it lays in.
+"""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / 'os/scripts/check-release-binaries.sh'
+
+
+class ReleaseBinariesTests(unittest.TestCase):
+    def exercise(self, runtime='dev-overrides=false', session=None, missing=None,
+                 runtime_dir=True):
+        if session is None:
+            session = runtime
+        with tempfile.TemporaryDirectory() as directory:
+            compiled = Path(directory) / 'compiled'
+            compiled.mkdir()
+            for name, token in (('tilo-runtime', runtime), ('tilo-session', session)):
+                if name == missing:
+                    continue
+                # The token is data in the binary, as the compiler embeds the string
+                # `version_line` prints.
+                binary = compiled / name
+                binary.write_bytes(b'\x7fELF\x02\x01\x01\x00' + b'\x00' * 32
+                                   + f' 0.1.0 {token}\n'.encode())
+            command = ['bash', str(SCRIPT), str(compiled) if runtime_dir else 'compiled']
+            return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True)
+
+    def test_release_binaries_pass(self):
+        result = self.exercise()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('honour no developer environment overrides', result.stderr)
+
+    def test_a_daemon_that_honours_overrides_fails(self):
+        result = self.exercise(runtime='dev-overrides=true')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('honours developer environment overrides', result.stderr)
+        self.assertIn('tilo-runtime', result.stderr)
+
+    def test_a_session_that_honours_overrides_fails(self):
+        result = self.exercise(session='dev-overrides=true')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('honours developer environment overrides', result.stderr)
+        self.assertIn('tilo-session', result.stderr)
+
+    def test_a_binary_that_does_not_report_its_state_fails(self):
+        result = self.exercise(runtime='built-somehow')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('does not report its developer environment override state', result.stderr)
+
+    def test_a_missing_binary_fails(self):
+        result = self.exercise(missing='tilo-session')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('is missing', result.stderr)
+
+    def test_the_tree_must_be_named_absolutely(self):
+        result = self.exercise(runtime_dir=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('absolute path', result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

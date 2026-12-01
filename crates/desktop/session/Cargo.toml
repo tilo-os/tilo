@@ -65,7 +65,7 @@ dev-session = []
 # carries the packaging stack's check for developer overrides
 # (`package_store::dev_env::DEV_ENV_OVERRIDES`), which this binary reports in
 # `--version`: an image's packing reads back that a release session honours none
-# (os/scripts/pack-apps.sh).
+# (os/scripts/check-release-binaries.sh).
 dev-overrides = ["tilo-identity/throwaway-test-identity", "package-store/dev-overrides"]
 # Starts a test's session in the test's own process as the daemon's shell
 # (`shell_session::start_in_process`), on a link the daemon made for it. A

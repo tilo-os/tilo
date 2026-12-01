@@ -439,27 +439,22 @@ fi
 
 # --- an image build proves its daemon and session are release builds ---------
 # A development daemon lists its own device key beside the system's app
-# publishers, which is the state the system Settings' grant rests on. pack-apps.sh
-# refuses a daemon or session whose `--version` reports developer environment
-# overrides open, but only an image build that names the release binaries can be
-# refused: TILO_IMAGE_BUILD=1 requires RELEASE_BIN_DIR, and the compile puts both
-# binaries in /out. A recipe that forgets it fails at the packing; this says so
-# before the image build.
-no_release_bins=0
-for recipe in "$REPO/os/Containerfile" "$REPO/os/Containerfile.hosted-guest" \
-              "$REPO/os/image/helpers/apps-payload.Containerfile"; do
-  [ -f "$recipe" ] || continue
-  grep -q 'os/scripts/pack-apps.sh' "$recipe" || continue
-  grep -q 'TILO_IMAGE_BUILD=1' "$recipe" || continue
-  if ! grep -q 'RELEASE_BIN_DIR=/out' "$recipe"; then
-    bad "$(realpath --relative-to="$REPO" "$recipe") packs an image without RELEASE_BIN_DIR=/out,
-      so nothing proves the daemon and session it ships honour no developer
-      environment overrides (os/scripts/pack-apps.sh)"
-    no_release_bins=1
-  fi
-done
-[ "$no_release_bins" = 1 ] \
-  || ok "every image recipe packing apps names the release binaries its packing proves"
+# publishers, which is the state the system Settings' grant rests on. The
+# composition step lays the daemon and session in from the compiled tree; there
+# it holds both to the developer-override state they were built with
+# (os/scripts/check-release-binaries.sh). The payload step has no such binaries,
+# so the check must not live there.
+COMPOSE="$REPO/os/image/build-layer.sh"
+if grep -q 'os/scripts/check-release-binaries.sh' "$COMPOSE"; then
+  ok "the image composition proves its daemon and session honour no developer overrides"
+else
+  bad "os/image/build-layer.sh composes an image without checking that the daemon and session
+      it lays in honour no developer environment overrides (os/scripts/check-release-binaries.sh)"
+fi
+if grep -q 'check-release-binaries.sh' "$PACK"; then
+  bad "pack-apps.sh checks release binaries it is not given: the payload build reads the
+      compiled-apps tree, which holds no daemon or session"
+fi
 
 # --- nobody may re-enable ashpd's default backend ----------------------------
 # ashpd refuses to compile with both of its runtime backends on:

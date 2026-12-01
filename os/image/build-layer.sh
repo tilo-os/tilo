@@ -548,6 +548,14 @@ PY
 ) || die "could not read the clock of the image's top layer"
   [[ $SOURCE_DATE_EPOCH =~ ^[1-9][0-9]*$ ]] || die "the image's top layer carries no clock but '$SOURCE_DATE_EPOCH'"
   export SOURCE_DATE_EPOCH TILO_COMPILED=$os/$compiled
+  # The daemon and session this image lays in must be release builds. A development daemon lists
+  # its own device key beside the system's app publishers, which is the state the system
+  # Settings' grant in a development state rests on. Each carries the developer-override state it
+  # was built with as the token it prints in `--version`; the check reads it from the bytes laid
+  # in, and a missing binary or an unreported state fails too
+  # (os/scripts/check-release-binaries.sh).
+  bash "$repo_root/os/scripts/check-release-binaries.sh" "$TILO_COMPILED" \
+    || die 'the image lays in a daemon or session built for development'
   . os/image/install-components.sh
   desktop_programs "$scratch/desktop-programs"
   frags+=("$scratch/desktop-programs")

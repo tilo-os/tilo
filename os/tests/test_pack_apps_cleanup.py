@@ -33,16 +33,7 @@ esac
                            'FAIL_PUBKEY': '1' if fail else '0',
                            'RUNTIME_ID': 'tilo-runtime/2026.07+native.' + '0' * 32}
             if image:
-                release = root / 'release'
-                release.mkdir()
-                for name in ('tilo-runtime', 'tilo-session'):
-                    binary = release / name
-                    binary.write_text(
-                        f'#!/bin/sh\n[ "$1" = --version ] || exit 4\n'
-                        f'echo "{name} 0.1.0 dev-overrides=false"\n')
-                    binary.chmod(0o755)
-                environment.update(TILO_IMAGE_BUILD='1', SOURCE_DATE_EPOCH='1790502039',
-                                   RELEASE_BIN_DIR=str(release))
+                environment.update(TILO_IMAGE_BUILD='1', SOURCE_DATE_EPOCH='1790502039')
             if supplied:
                 stage = root / 'caller-stage'
                 stage.mkdir()

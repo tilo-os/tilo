@@ -190,7 +190,6 @@ RUN set -eu; \
 RUN export TILO_IMAGE_BUILD=1 \
     && REPO=/out \
        BIN_DIR=/out/thin-apps \
-       RELEASE_BIN_DIR=/out \
        APP_PLAN=/out/app-plan.json \
        COHORT_APPS="tl-browser tl-files tl-print-centre" \
        REQUIRE_MIN=3 \
