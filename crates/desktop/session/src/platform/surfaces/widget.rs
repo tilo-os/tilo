@@ -221,8 +221,8 @@ pub struct WidgetSurface {
     /// Where the windows the tree draws itself hand what they drew: shared with what renders
     /// their pictures.
     drawn: Option<tilo_ui_window_widgets::DrawnWindows>,
-    /// The controls the last frame this tree drew showed: what the session lists until a frame
-    /// draws the tree as it stands now.
+    /// The controls the last frame this tree drew showed: what the session lists while the tree
+    /// holds a change no frame drew.
     drawn_controls: Option<Vec<ui::window_targets::WindowControl>>,
     /// What an assistive technology knows the tree's window by.
     name: Option<String>,
@@ -877,8 +877,10 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
     /// by what it does where it does something the app publishes.
     fn controls(&mut self) -> Vec<ui::window_targets::WindowControl> {
         type WindowControl = ui::window_targets::WindowControl;
-        // A tree with a change no frame drew says nothing of what the person sees.
-        if self.host.app().unsettled()
+        // A tree with a change no frame drew says nothing of what the person sees. An animation
+        // in flight is no such change: the controls the last frame laid out are the ones it shows,
+        // so a row a list takes in is listed with the frame that draws it.
+        if self.host.app().holds_undrawn_change()
             && let Some(drawn) = &self.drawn_controls
         {
             return drawn.clone();

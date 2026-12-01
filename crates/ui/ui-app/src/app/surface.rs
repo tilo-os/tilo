@@ -1154,6 +1154,13 @@ impl App {
         self.needs_sync || self.layout.layout_dirty || self.layout.structure_dirty
     }
 
+    /// Whether the tree holds a change no frame drew: a sync it has not taken, or widgets it has
+    /// not laid out. A layout an animation in flight asks for is no such change: what the last
+    /// frame laid out is what the person sees.
+    pub fn holds_undrawn_change(&self) -> bool {
+        self.needs_sync || self.layout.structure_dirty
+    }
+
     /// Close every modal this window presents, so it leaves as its own way
     /// out takes it down: what a host whose surface is a modal sheet runs
     /// when the shell closes the sheet, so nothing stays up drawn taking no
