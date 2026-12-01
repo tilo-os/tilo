@@ -159,6 +159,10 @@ impl Widget for EmojiPane {
         let viewport = Rect::new(0.0, 0.0, extent(available.width), extent(available.height));
         self.picker.place_at(None, viewport, &theme);
         let (width, height) = self.picker.size(&theme);
+        // Measured, the card stands where the pane was laid out again: a pane the window does not
+        // draw (scrolled far out of view) is never placed by its paint, and a card left at the
+        // corner the measure placed it in would stand over the window's own controls.
+        self.picker.place_at(None, self.rect, &theme);
         let fit = |wanted: f64, space: taffy::AvailableSpace| match space {
             taffy::AvailableSpace::Definite(room) => wanted.min(f64::from(room)).max(0.0),
             taffy::AvailableSpace::MinContent | taffy::AvailableSpace::MaxContent => wanted,
@@ -177,6 +181,10 @@ impl Widget for EmojiPane {
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
         self.rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
+        // The card stands in the pane's slot from its layout, not only once it is drawn.
+        if let Some(theme) = self.theme.clone() {
+            self.picker.place_at(None, self.rect, &theme);
+        }
     }
 
     fn get_rect(&self) -> Rect {
