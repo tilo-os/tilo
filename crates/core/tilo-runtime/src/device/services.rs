@@ -1879,12 +1879,6 @@ impl Daemon {
             .map_err(|error| error.to_string())
     }
 
-    /// The device's workspace service, which a login answered while this part runs enters its
-    /// workspaces through, as a start does.
-    pub(crate) fn service_workspaces(&self) -> &Arc<ServiceWorkspaces> {
-        &self.workspaces
-    }
-
     /// The person this part serves, by their id: whose login it takes in while it runs.
     pub(crate) fn serves_person(&self) -> &str {
         &self.actor
@@ -3101,7 +3095,7 @@ impl Daemon {
         if let Some(login) = entering {
             let kept_here = WorkspaceId::parse(&login.workspace)
                 .is_some_and(|workspace| workspaces.keeps_now(workspace));
-            let (entering_with, cert) = (Arc::clone(&workspaces), identity.cert.clone());
+            let (entering_with, entering_home) = (Arc::clone(&workspaces), Arc::clone(&home));
             stage("entering the workspace the login named");
             let entering = async move {
                 // The device keeping it is away (the person's other computer is closed): it is
@@ -3115,8 +3109,7 @@ impl Daemon {
                         return;
                     }
                     if attempt {
-                        let entering =
-                            super::home::entered_while_running(&entering_with, &cert, &login);
+                        let entering = super::home::entered_while_running(&entering_home, &login);
                         // The entry keeps its own deadline, and says what it waited for when it
                         // passes.
                         let answered = tokio::select! {

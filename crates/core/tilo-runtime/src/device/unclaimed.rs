@@ -1301,8 +1301,7 @@ impl DeviceOnly {
             && daemon.serves_person() == hex::encode(device.cert.user_public_key)
         {
             daemon.move_to(device.clone());
-            let workspaces = Arc::clone(daemon.service_workspaces());
-            super::home::entered_while_running(&workspaces, &device.cert, &device)
+            super::home::entered_while_running(&daemon.home_source(), &device)
                 .await
                 .map_err(|why| {
                     anyhow::anyhow!("this computer is one of your devices now, but {why}")

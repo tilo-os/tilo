@@ -66,6 +66,8 @@ struct Taken {
     admitted: bool,
     /// When the entry was last asked for, so an away server is not asked on every call.
     asked: Option<std::time::Instant>,
+    /// What watches for the copy a session that is in brings, while one does.
+    watching: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Home {
@@ -110,12 +112,17 @@ impl Home {
             };
             self.found.lock_recover().get_or_insert(found).clone()
         };
-        // The list is written into the person's own workspace, so only once it is here: taking it
-        // in is asked through the one gate above, never again beside it.
-        if self.enter_person_workspace(&found).await {
-            self.list_here(&found);
-        }
+        self.list_after_entry(&found).await;
         Some(found)
+    }
+
+    /// Write the person's list once their own workspace is here, taking it in through the one
+    /// gate that does ([`Self::enter_person_workspace`]): what [`Self::get`] and a login's entry
+    /// ([`entered_while_running`]) both ask, so neither takes it in beside the other.
+    pub(crate) async fn list_after_entry(&self, device: &Device) {
+        if self.enter_person_workspace(device).await {
+            self.list_here(device);
+        }
     }
 
     /// Take this device into its person's own workspace at the server its login names, once it
@@ -142,8 +149,11 @@ impl Home {
             taken.held = true;
             return true;
         }
+        if self.workspaces.session().is_some() && self.workspaces.confined().is_none() {
+            self.await_over_session(&mut taken, device);
+            return false;
+        }
         if self.workspaces.confined().is_some()
-            || self.workspaces.session().is_some()
             || taken.admitted
             || taken
                 .asked
@@ -158,6 +168,40 @@ impl Home {
         held
     }
 
+    /// A device whose session is in takes the person's own workspace in over that session, never
+    /// by entering beside it: the copy it brings is watched for, once at a time, and the device
+    /// keeping the workspace is away when it is not here within [`LET_IN_WITHIN`]. Said so in the
+    /// person's words, and cleared when the copy arrives.
+    fn await_over_session(&self, taken: &mut Taken, device: &Device) {
+        if taken
+            .watching
+            .as_ref()
+            .is_some_and(|watching| !watching.is_finished())
+        {
+            return;
+        }
+        let workspaces = Arc::clone(&self.workspaces);
+        let own = self.person();
+        let away = device.server_cert.device_label.clone();
+        let key = hex::encode(&device.server_cert.device_public_key[..4]);
+        taken.watching = Some(tokio::spawn(async move {
+            if tokio::time::timeout(LET_IN_WITHIN, kept_here(&workspaces, &own))
+                .await
+                .is_err()
+            {
+                tracing::warn!(
+                    workspace = %own,
+                    device = %key,
+                    within_s = LET_IN_WITHIN.as_secs(),
+                    "the person's own workspace did not arrive over this device's session in time"
+                );
+                refused(&own, Some(Refusal::Away { device: away }));
+                kept_here(&workspaces, &own).await;
+            }
+            refused(&own, None);
+        }));
+    }
+
     /// Write the person's list of their workspaces here, once it is written, when this device
     /// keeps their root and so is the one that writes it: the workspace its login named, as the
     /// server keeps it, and every workspace its copy records them in. A server that keeps their
@@ -168,9 +212,6 @@ impl Home {
     /// and a caller waiting on this device is never held behind it. A write that did not happen is
     /// asked again by the next [`Self::get`].
     fn list_here(&self, device: &Device) {
-        if !self.cert.capabilities.can_admit_devices {
-            return;
-        }
         let listed = Arc::clone(&self.listed);
         let workspaces = Arc::clone(&self.workspaces);
         let cert = self.cert.clone();
@@ -264,11 +305,8 @@ impl Home {
 /// held here, as the start that first entered through it holds them, and the person's list is
 /// written from what it brought. A login answered by the device's own actions while their part
 /// runs is taken in here, so no part has to start again for it to be kept.
-pub(crate) async fn entered_while_running(
-    workspaces: &Arc<ServiceWorkspaces>,
-    cert: &DeviceCert,
-    device: &Device,
-) -> Result<(), String> {
+pub(crate) async fn entered_while_running(home: &Home, device: &Device) -> Result<(), String> {
+    let workspaces = &home.workspaces;
     // The workspace the entry names is entered here now, by the path a start enters through: the
     // session this device's service lent has it entered at its host, and the host's address is
     // kept with it, which the member copy is taken in by. A copy its host does not take in is the
@@ -333,7 +371,7 @@ pub(crate) async fn entered_while_running(
     // The workspace is entered: writing the person's list from it is no step of the entry, and
     // is bounded by its own steps' deadlines, not the entry's. Failing the entry there would have
     // it entered again and again while this device already serves the workspace.
-    list_the_persons_workspaces(Arc::clone(workspaces), cert.clone(), device.clone()).await;
+    home.list_after_entry(device).await;
     Ok(())
 }
 
@@ -359,7 +397,7 @@ async fn list_the_persons_workspaces(
     let copies = workspaces.copies();
     let person = cert.user_public_key;
     let own = tilo_server_protocol::servers::person_workspace_id(&person);
-    if copies.state(&own).await.is_none() && !taken_in(&workspaces, &device, &own).await.1 {
+    if copies.state(&own).await.is_none() {
         return false;
     }
     let name = device

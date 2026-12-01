@@ -1592,28 +1592,42 @@ async fn a_login_whose_workspace_was_handed_here_enters_here() {
     server.shutdown().await;
 
     // An entry that waited on the server would fail at its deadline, and the daemon would ask
-    // again and again: it ends here, as the machine serves the studio. Writing the person's list
-    // then asks the server for their own workspace, which it keeps: it is away, and is said to be
-    // after the reach the protocol gives entering that workspace, not after as long as reaching
-    // it takes.
+    // again and again: it ends here, as the machine serves the studio. The person's own workspace,
+    // which the server keeps, comes over the session the machine holds, never by entering beside
+    // it: the server is away, and is said to be after the reach the protocol gives entering that
+    // workspace, not after as long as reaching it takes.
     let started = std::time::Instant::now();
+    let home = crate::device::home::Home::new(
+        Arc::clone(&machine.own),
+        machine_cert.clone(),
+        Some(machine.login.clone()),
+    );
     tilo_test_env::within(
         "the machine enters the studio it serves",
-        crate::device::home::entered_while_running(&machine.own, &machine_cert, &machine.login),
+        crate::device::home::entered_while_running(&home, &machine.login),
     )
     .await
     .expect("the machine enters the studio it serves");
-    let waited = started.elapsed();
+    let own = tilo_server_protocol::servers::person_workspace_id(&root.verifying_key().to_bytes());
     let bound = tilo_server_protocol::entering::ENTERING_DEADLINE
         .saturating_add(crate::device::services::ENTER_WITHIN);
-    assert!(
-        waited < bound,
-        "the entry waits on the server that went away for {waited:?}, not under {bound:?}"
-    );
-    let own = tilo_server_protocol::servers::person_workspace_id(&root.verifying_key().to_bytes());
-    let why = crate::device::home::refusal(&own)
-        .expect("the person's devices say why their own workspace is not here")
-        .worded(crate::in_process::DeviceKind::Computer);
+    let why = tokio::time::timeout(bound, async {
+        loop {
+            if let Some(why) = crate::device::home::refusal(&own) {
+                return why;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "the person's devices say why their own workspace is not here within {bound:?}, \
+             not after {:?}",
+            started.elapsed()
+        )
+    })
+    .worded(crate::in_process::DeviceKind::Computer);
     assert_eq!(
         why.title, "Can’t reach your server",
         "the title says the server is away, not that it refused"

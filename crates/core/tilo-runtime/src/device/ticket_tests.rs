@@ -985,11 +985,13 @@ async fn a_ticket_joined_computer_holds_the_keys_of_the_workspace_it_entered() {
         "the phone holds nothing of the person's own workspace before it enters it"
     );
     let entering = {
-        let (service, login) = (Arc::clone(&service), phone_login.clone());
-        let cert = phone_login.cert.clone();
-        tokio::spawn(async move {
-            crate::device::home::entered_while_running(&service, &cert, &login).await
-        })
+        let home = crate::device::home::Home::new(
+            Arc::clone(&service),
+            phone_login.cert.clone(),
+            Some(phone_login.clone()),
+        );
+        let login = phone_login.clone();
+        tokio::spawn(async move { crate::device::home::entered_while_running(&home, &login).await })
     };
     assert!(
         service.kept_within(home, Duration::from_secs(30)).await,
