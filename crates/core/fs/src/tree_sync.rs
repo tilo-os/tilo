@@ -1159,9 +1159,14 @@ impl Sync {
             let mut received: Option<Option<Wake>> = None;
             let mut keep_due = false;
             let mut wipe = false;
+            // While a batch of this namespace's changes gathers, a further change joins it: the
+            // pass that sends the batch comes when it is due. A pass for each change in between
+            // would read every record's heads for nothing, holding the namespace a mount's
+            // requests wait on, and a copy into the folder makes a change with every file.
+            let gathering = self.dirty_since.is_some();
             tokio::select! {
                 wake = self.wakes.recv() => received = Some(wake),
-                moved = changes.changed() => if moved.is_err() { wipe = true },
+                moved = changes.changed(), if !gathering => if moved.is_err() { wipe = true },
                 _ = keep.tick() => keep_due = true,
                 () = wake.notified() => {}
                 () = tokio::time::sleep(wait.unwrap_or(Duration::from_secs(86_400))) => {}
