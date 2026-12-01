@@ -27,8 +27,6 @@ pub mod model;
 #[cfg(feature = "model")]
 pub mod reconcile;
 #[cfg(feature = "model")]
-pub mod restore;
-#[cfg(feature = "model")]
 pub mod schema;
 #[cfg(feature = "model")]
 pub mod semantic_read;
