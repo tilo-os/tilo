@@ -61,10 +61,14 @@ impl ActionProvider for KeyGrants {
         let (Some(workspaces), Some(workspace)) = (self.0.upgrade(), caller.workspace()) else {
             return Pending::ready(Err(ActionCallError::NotPermitted));
         };
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return Pending::ready(Err(ActionCallError::Unavailable {
-                reason: "this device is not running".into(),
-            }));
+        // Asked on whatever thread its caller answers on, which may drive no runtime.
+        let runtime = match tilo_rt::asked_runtime() {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                return Pending::ready(Err(ActionCallError::Unavailable {
+                    reason: error.to_string(),
+                }));
+            }
         };
         let (done, answer) = tilo_actions::remote::pending();
         let (caller, workspace) = (caller.clone(), workspace.to_owned());

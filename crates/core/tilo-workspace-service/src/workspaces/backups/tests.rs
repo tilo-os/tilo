@@ -936,6 +936,55 @@ async fn a_member_who_is_no_owner_is_refused() {
     setup.host.shutdown().await;
 }
 
+/// An action asked on a thread that drives no runtime, as a line's waiting call is, runs on the
+/// device's own: the owner's pause is taken, rather than refused as though the device were off.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_asked_off_the_runtime_runs_on_the_devices() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new(dir.path(), None).await;
+    crate::resource_actions::register(setup.workspaces());
+    let cert = setup.workspaces().device_cert().clone();
+    let owner = Caller::authenticated(cert.user_public_key, cert.device_public_key)
+        .in_workspace(setup.workspace.clone());
+    let request = InvokeRequest {
+        asks: false,
+        invocation: tilo_actions::InvocationId::new(),
+        target: RemoteActionTarget {
+            provider: PLANS.0.to_owned(),
+            address: tilo_actions::ActionAddress::new("tilo.backups.plans", "pause-plan"),
+        },
+        argument: InvokeArgument::Json(
+            json!({"plan": PLAN, "paused": true})
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+        ),
+        context: None,
+        confirmation: None,
+        revision: None,
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    let workspaces = setup.workspaces().clone();
+    let asked = std::thread::spawn(move || workspaces.providers().invoke(&owner, request))
+        .join()
+        .expect("the asking thread ends")
+        .expect("the device answers the plans' actions");
+    let taken = tilo_test_env::within("the pause answers", asked)
+        .await
+        .expect("the action answers")
+        .expect("the action was taken")
+        .status;
+    assert!(
+        matches!(taken, ReceiptStatus::Completed { .. }),
+        "{taken:?}"
+    );
+    assert!(setup.plan().await.paused);
+    setup.host.shutdown().await;
+}
+
 /// Retention keeps the newest run of each day it keeps, and the chunks only the runs it let go
 /// of named are collected from the place.
 #[tokio::test(flavor = "multi_thread")]

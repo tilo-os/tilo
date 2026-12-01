@@ -1189,8 +1189,8 @@ impl tilo_actions::remote::Admits for WorkspaceEvents {
         let actor = tilo_broker_core::BrokerActor::for_caller(caller);
         let asker = Asker::of(&actor)
             .ok_or("the events are a person's, or their assistant's, to change")?;
-        let runtime = tokio::runtime::Handle::try_current()
-            .map_err(|_| "this device is not running its workspaces")?;
+        // Asked on whatever thread its caller answers on, which may drive no runtime.
+        let runtime = tilo_rt::asked_runtime().map_err(|error| error.to_string())?;
         let (done, answer) = pending();
         let events = Self {
             workspaces: self.workspaces.clone(),

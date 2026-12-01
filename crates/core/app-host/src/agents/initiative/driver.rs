@@ -752,9 +752,9 @@ impl LookSteps for Looking {
 fn on_the_runtime<T: Send>(
     work: impl FnOnce(&tokio::runtime::Handle) -> Result<T, LookStepError> + Send,
 ) -> Result<T, LookStepError> {
-    let runtime = tokio::runtime::Handle::try_current().map_err(|_| {
-        LookStepError::Unavailable("this server is not running its workspaces".into())
-    })?;
+    // A step is asked on its turn's own thread, which may drive no runtime.
+    let runtime =
+        tilo_rt::asked_runtime().map_err(|error| LookStepError::Unavailable(error.to_string()))?;
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name("look".into())

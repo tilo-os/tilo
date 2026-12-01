@@ -150,6 +150,34 @@ pub fn in_runtime() -> bool {
     Handle::try_current().is_ok()
 }
 
+/// The runtime work asked on the calling thread runs on: the one the thread drives, else the
+/// running part's, else the app runtime where no part runs. A call is asked on whatever thread its
+/// asker answers on, and some drive none: a line's waiting call is answered on a thread of its
+/// own. What such a call spawns runs here, never refused for the thread it was asked on.
+///
+/// # Errors
+///
+/// [`try_part`]'s: no part runs, and the app runtime could not start.
+#[cfg(not(target_family = "wasm"))]
+pub fn asked_runtime() -> Result<Handle, Error> {
+    Handle::try_current().or_else(|_| try_part().map(|runtime| runtime.handle().clone()))
+}
+
+/// [`asked_runtime`] on a page: its one thread runs every task on its own turn, so a call is
+/// asked where a runtime drives it or nowhere.
+///
+/// # Errors
+///
+/// The calling thread drives no runtime.
+#[cfg(target_family = "wasm")]
+pub fn asked_runtime() -> Result<Handle, Error> {
+    Handle::try_current().map_err(|_| {
+        Error::Start(std::io::Error::other(
+            "no runtime drives this page's thread",
+        ))
+    })
+}
+
 /// Whether the calling thread drives async tasks of a runtime from this
 /// crate: a worker, the app runtime thread, or a thread inside one of its
 /// `block_on`s. Blocking-pool threads do not count; their thread exists to

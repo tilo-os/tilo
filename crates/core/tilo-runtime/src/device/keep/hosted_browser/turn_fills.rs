@@ -299,10 +299,14 @@ impl HostedBrowsers {
                 reason: "No fill this server handed this window waits for that item".to_owned(),
             });
         };
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return refused(ActionCallError::Unavailable {
-                reason: "this server answers no window yet".to_owned(),
-            });
+        // Asked on whatever thread its caller answers on, which may drive no runtime.
+        let runtime = match tilo_rt::asked_runtime() {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                return refused(ActionCallError::Unavailable {
+                    reason: error.to_string(),
+                });
+            }
         };
         let invocation = request.invocation;
         let (answer, answered) = pending();

@@ -354,8 +354,14 @@ impl ActionProvider for WorkspaceActionProvider {
         caller: &Caller,
         query: CatalogueQuery,
     ) -> Pending<Result<CataloguePage, ActionCallError>> {
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return Pending::ready(Err(unavailable()));
+        // Asked on whatever thread its caller answers on, which may drive no runtime.
+        let runtime = match tilo_rt::asked_runtime() {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                return Pending::ready(Err(ActionCallError::Unavailable {
+                    reason: error.to_string(),
+                }));
+            }
         };
         let (completer, answer) = pending();
         let (this, caller) = (self.clone(), caller.clone());

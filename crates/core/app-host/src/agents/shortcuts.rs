@@ -570,7 +570,8 @@ impl TurnProvider for TurnShortcuts {
         if query.provider.as_deref() != Some(PROVIDER) {
             return None;
         }
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        // Asked on whatever thread its caller answers on, which may drive no runtime.
+        let Ok(runtime) = tilo_rt::asked_runtime() else {
             return Some(Pending::ready(Ok(library_rows(self.can_manage))));
         };
         let (completer, answer) = pending();

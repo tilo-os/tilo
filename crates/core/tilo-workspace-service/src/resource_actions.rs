@@ -723,10 +723,14 @@ impl ActionProvider for ResourceActions {
         caller: &Caller,
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return Pending::ready(Err(ActionCallError::Unavailable {
-                reason: "this device is not running".into(),
-            }));
+        // Asked on whatever thread its caller answers on, which may drive no runtime.
+        let runtime = match tilo_rt::asked_runtime() {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                return Pending::ready(Err(ActionCallError::Unavailable {
+                    reason: error.to_string(),
+                }));
+            }
         };
         let (done, answer) = tilo_actions::remote::pending();
         let (actions, caller) = (self.clone(), caller.clone());
@@ -800,7 +804,7 @@ impl ActionProvider for ResourceActions {
     /// waiter's deadline is looked at only when it wakes.
     fn next_change(&self, caller: &Caller, id: &InvocationId) -> Option<Pending<()>> {
         self.taken_up.state(caller, id)?;
-        let runtime = tokio::runtime::Handle::try_current().ok()?;
+        let runtime = tilo_rt::asked_runtime().ok()?;
         let mut settled = self.taken_up.settled.subscribe();
         let (done, changed) = tilo_actions::remote::pending();
         runtime.spawn(async move {

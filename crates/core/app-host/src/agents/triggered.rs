@@ -517,13 +517,10 @@ impl Answers {
         // The check reads the workspace's records, which a step's own thread never holds: the
         // device's one loop runs it.
         let mut answering = Box::pin(answering);
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            drop(runtime.spawn(async move { answering.as_mut().await }));
-        } else if let Ok(runtime) = tilo_rt::try_part() {
-            drop(runtime.spawn(async move { answering.as_mut().await }));
-        } else {
+        let Ok(runtime) = tilo_rt::asked_runtime() else {
             return Err("this device's apps do not decide what its agents may read".to_owned());
-        }
+        };
+        drop(runtime.spawn(async move { answering.as_mut().await }));
         Ok(outcome)
     }
 }

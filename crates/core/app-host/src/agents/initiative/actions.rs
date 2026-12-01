@@ -213,13 +213,10 @@ impl Initiative {
         request: InvokeRequest,
     ) -> Pending<InvocationReceipt> {
         let inv = request.invocation;
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return Pending::ready(receipt(
-                inv,
-                Err(unavailable(
-                    "this server is not running its workspaces".into(),
-                )),
-            ));
+        // Asked on whatever thread its caller answers on, which may drive no runtime.
+        let runtime = match tilo_rt::asked_runtime() {
+            Ok(runtime) => runtime,
+            Err(error) => return Pending::ready(receipt(inv, Err(unavailable(error.to_string())))),
         };
         let (completer, answered) = pending();
         let (init, caller) = (self.clone(), caller.clone());

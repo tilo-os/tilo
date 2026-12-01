@@ -127,9 +127,6 @@ pub struct RecordReads {
     /// What admits a caller to the invocations of a dispatch's workspace: its admitted run.
     #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
     admitted: Option<Admitted>,
-    /// The runtime the reader was made on, which a held read's wait for the next write and the
-    /// routing of a read run on where whoever asks drives none.
-    runtime: Option<tokio::runtime::Handle>,
     /// The engine jobs this device's daemon runs, when it published them: what reads and follows
     /// `devices/<this device>/jobs/<job>`.
     jobs: Option<Arc<dyn DeviceJobReads>>,
@@ -306,7 +303,6 @@ impl RecordReads {
             served,
             #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
             admitted: None,
-            runtime: tokio::runtime::Handle::try_current().ok(),
             jobs: None,
             other_devices: None,
         }
@@ -336,7 +332,6 @@ impl RecordReads {
             broker: Some(Arc::downgrade(broker) as WeakAppInvocations),
             served: None,
             admitted,
-            runtime: tokio::runtime::Handle::try_current().ok(),
             jobs: Some(jobs),
             other_devices: Some(other_devices),
         })
@@ -374,7 +369,6 @@ impl RecordReads {
             broker: Some(Arc::downgrade(broker) as WeakAppInvocations),
             served: None,
             admitted,
-            runtime: tokio::runtime::Handle::try_current().ok(),
             jobs: None,
             other_devices: None,
         })
@@ -1200,13 +1194,12 @@ impl RecordReads {
         }
     }
 
-    /// [`ResourceReads::watch`], a held record's wait for its next write run on `runtime`.
+    /// [`ResourceReads::watch`], a held record's wait for its next write.
     async fn watching(
         &self,
         caller: &Caller,
         address: &ResourceAddress,
         wake: &ResourceWake,
-        runtime: Option<tokio::runtime::Handle>,
     ) -> Result<(), ActionCallError> {
         if let Some(own) = self.own(caller, address).await {
             return own?.watch(caller, address, wake).await;
@@ -1239,11 +1232,7 @@ impl RecordReads {
             else {
                 return Ok(());
             };
-            let Some(runtime) = runtime.clone().or_else(|| self.runtime()) else {
-                return Err(ActionCallError::Unavailable {
-                    reason: "this device is not running".into(),
-                });
-            };
+            let runtime = asked_runtime()?;
             let workspace = address.workspace.clone();
             wake_at(
                 &runtime,
@@ -1267,9 +1256,7 @@ impl RecordReads {
             Route::Held(workspaces) => workspaces,
             Route::Served(served) => return served.watch(caller, address, wake).await,
         };
-        let runtime = runtime.ok_or_else(|| ActionCallError::Unavailable {
-            reason: "this device is not running".into(),
-        })?;
+        let runtime = asked_runtime()?;
         let (workspace, app, record) = (
             address.workspace.clone(),
             address.app.clone(),
@@ -1303,13 +1290,14 @@ impl RecordReads {
         );
         Ok(())
     }
+}
 
-    /// The runtime whoever asks drives, or else the one this reader was made on.
-    fn runtime(&self) -> Option<tokio::runtime::Handle> {
-        tokio::runtime::Handle::try_current()
-            .ok()
-            .or_else(|| self.runtime.clone())
-    }
+/// The runtime a held read's wait for the next write runs on ([`tilo_rt::asked_runtime`]): the
+/// reader is asked on whatever thread its caller answers on, which may drive no runtime.
+fn asked_runtime() -> Result<tokio::runtime::Handle, ActionCallError> {
+    tilo_rt::asked_runtime().map_err(|error| ActionCallError::Unavailable {
+        reason: error.to_string(),
+    })
 }
 
 /// Wake `wake` at the first of `heard` that `matches`, or once some went by unheard: one of them
@@ -1466,7 +1454,7 @@ impl ResourceReads for RecordReads {
                     JobsRoute::Other(reads) => reads.watch(caller, address, wake).await,
                 };
             }
-            self.watching(caller, address, wake, self.runtime()).await
+            self.watching(caller, address, wake).await
         })
     }
 }
