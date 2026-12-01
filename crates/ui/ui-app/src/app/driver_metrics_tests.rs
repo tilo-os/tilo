@@ -571,6 +571,11 @@ const QUIET_ENTRY_POINTS: &[QuietEntry] = &[
         why: "chooses how later frames lift their layers; nothing a frame reads.",
     },
     QuietEntry {
+        file: "app/driver.rs",
+        entry: "outline_targets",
+        why: "marks the targets over the PNG a later capture writes of the frame drawn last; no frame reads it.",
+    },
+    QuietEntry {
         file: "app/driver/pictures.rs",
         entry: "paint_pictures",
         why: "paints the composition's pictures into the page's records; nothing a frame reads.",
