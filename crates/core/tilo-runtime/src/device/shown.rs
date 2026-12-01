@@ -120,6 +120,8 @@ fn decide_shown(
     let now = tilo_clock::try_unix_now();
     let workspace_of =
         |action: &ShownAction| action.workspace.clone().or_else(|| home.map(str::to_owned));
+    // A window asks about hundreds of actions: whether one was asked is looked up, never scanned.
+    let was_asked: std::collections::BTreeSet<&ShownAction> = actions.iter().collect();
     // Each action asked about, and what it is around it: the action as declared, and at each node
     // below that a grant names. A record made while the window is open takes the nearest.
     let mut asked_about: BTreeMap<String, Vec<&ShownAction>> = BTreeMap::new();
@@ -136,7 +138,7 @@ fn decide_shown(
                     actor
                         .shown_around(held, action)
                         .into_iter()
-                        .filter(|more| !actions.contains(more)),
+                        .filter(|more| !was_asked.contains(more)),
                 );
             }
         }) {
@@ -148,7 +150,7 @@ fn decide_shown(
     let asked: Vec<ShownAction> = actions.iter().cloned().chain(around).collect();
     // An answer besides those asked stands for a record the window did not ask about.
     let standing = |action: &ShownAction| {
-        if actions.contains(action) {
+        if was_asked.contains(action) {
             action.clone()
         } else {
             action.on_any_record()
