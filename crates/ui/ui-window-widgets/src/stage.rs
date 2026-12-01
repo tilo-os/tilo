@@ -283,6 +283,9 @@ pub struct Stage {
     chosen: Option<String>,
     /// Where each place was laid out last, in page coordinates, by its key.
     laid: Rc<RefCell<Vec<Rect>>>,
+    /// The addresses of the places told to assistive technology where they stand in the window,
+    /// to forget when the page lays them out again.
+    placed: Vec<usize>,
     /// Where the places stand, read by the region at each solve.
     places: Rc<RefCell<Vec<Place>>>,
     invalidation: tilo_ui_base::widget::ManualInvalidation,
@@ -925,6 +928,7 @@ impl Described for Stage {
         } = props;
         let mut stage = Self {
             parts: Parts::default(),
+            placed: Vec::new(),
             pins: Vec::new(),
             items: HashMap::new(),
             menus: HashMap::new(),
@@ -1304,6 +1308,28 @@ impl Widget for Stage {
             self.scale = scale;
             self.offset = offset;
         }
+        // The page's places are laid out in page coordinates and painted through the page's one
+        // scale and place: assistive technology reads each where the person points at it, so the
+        // page says where each of them stands in the window.
+        for address in std::mem::take(&mut self.placed) {
+            tilo_ui_base::a11y::placement::forget(address);
+        }
+        let page = self.page_affine();
+        let mut placed: Vec<usize> = self
+            .parts
+            .children
+            .iter()
+            .map(|child| tilo_ui_base::a11y::placement::note(child.as_ref(), page))
+            .collect();
+        // The page's placed widgets (a text box, its editor) are drawn on the page by the
+        // region, which is not their widget parent: a reader reaches each of them by name from
+        // the window, so each is told where the page stands in the window too.
+        placed.extend(
+            self.pins
+                .iter()
+                .map(|(_, _, body)| tilo_ui_base::a11y::placement::note(body.as_ref(), page)),
+        );
+        self.placed = placed;
         self.layout_dirty = false;
     }
 

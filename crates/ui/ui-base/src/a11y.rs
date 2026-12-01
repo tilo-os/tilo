@@ -1507,3 +1507,48 @@ impl From<Role> for String {
         role_name(role).to_owned()
     }
 }
+
+/// Where widgets a host paints through a transform of its own stand: the mapping from the space
+/// they are laid out in to the window's. A canvas that scales and places a page lays what it holds
+/// out in page coordinates; the person points at it, a screen reader reads it and a window's shell
+/// lists it where it is drawn, so the host tells, and assistive technology maps each placed
+/// subtree by this.
+pub mod placement {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use vello::kurbo::Affine;
+
+    use crate::widget::Widget;
+
+    thread_local! {
+        static PLACED: RefCell<HashMap<usize, Affine>> = RefCell::new(HashMap::new());
+    }
+
+    /// The address a placed widget is known by: the one its box stands at for as long as it is
+    /// the widget the page holds.
+    fn address(widget: &dyn Widget) -> usize {
+        std::ptr::from_ref(widget).cast::<()>() as usize
+    }
+
+    /// Say `widget`, and everything it holds, is painted at `transform` from the coordinates it
+    /// is laid out in to the window's. Its address, to forget it by when its host lets it go.
+    pub fn note(widget: &dyn Widget, transform: Affine) -> usize {
+        let address = address(widget);
+        PLACED.with(|placed| placed.borrow_mut().insert(address, transform));
+        address
+    }
+
+    /// Forget the widget at `address`: what stood there was let go, and another widget may take
+    /// its box.
+    pub fn forget(address: usize) {
+        PLACED.with(|placed| placed.borrow_mut().remove(&address));
+    }
+
+    /// The mapping `widget` is painted through, when the host that placed it said so.
+    #[must_use]
+    pub fn of(widget: &dyn Widget) -> Option<Affine> {
+        let address = address(widget);
+        PLACED.with(|placed| placed.borrow().get(&address).copied())
+    }
+}

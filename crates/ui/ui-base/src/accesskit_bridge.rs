@@ -751,7 +751,7 @@ fn build_tree_update_with_resources_impl<S: BuildHasher, const BOUND: bool>(
     let mut root_node = AkNode::new(AkRole::Window);
     root_node.set_label(crate::i18n::widget_format("window-root-name", &[]));
 
-    let mut top = AkScope::under(ROOT_ID, false, None);
+    let mut top = AkScope::under(ROOT_ID, false, None, vello::kurbo::Affine::IDENTITY);
     for root in roots {
         walk::<BOUND, _>(&mut tree_walk, *root, None, &mut top);
     }
@@ -902,16 +902,25 @@ struct AkScope {
     /// The part of the window this scope's children are seen in: the intersection of the clips
     /// of the containers they stand in, as each node's bounds are cut to it.
     clip: Option<vello::kurbo::Rect>,
+    /// The mapping from the space this scope's children are laid out in to the window's: a host
+    /// that paints them through a transform of its own says so ([`crate::a11y::placement`]).
+    transform: vello::kurbo::Affine,
 }
 
 impl AkScope {
-    fn under(id: AkNodeId, in_focused_widget: bool, clip: Option<vello::kurbo::Rect>) -> Self {
+    fn under(
+        id: AkNodeId,
+        in_focused_widget: bool,
+        clip: Option<vello::kurbo::Rect>,
+        transform: vello::kurbo::Affine,
+    ) -> Self {
         Self {
             id,
             in_focused_widget,
             children: Vec::new(),
             keys: std::collections::HashSet::new(),
             clip,
+            transform,
         }
     }
 }
@@ -923,6 +932,8 @@ struct PendingWidget {
     /// The part of the window the widget's node may be seen in: the clip of the containers it
     /// stands in, which its own bounds are cut to ([`clipped`]).
     clip: Option<vello::kurbo::Rect>,
+    /// The mapping from the space the widget is laid out in to the window's.
+    transform: vello::kurbo::Affine,
 }
 
 /// `bounds` as far as the containers around it let it be seen: the part of a control drawn
@@ -974,21 +985,29 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
 
         // A row stands in the part of the window its containers leave it, and they cut it there;
         // a menu, a field or a container keeps the bounds it draws, wherever they reach.
+        // A host that paints this widget through a transform of its own — a page scaled into a
+        // canvas — places it and everything it holds in the window's space by that mapping.
+        let transform = parent.transform
+            * crate::a11y::placement::of(w).unwrap_or(vello::kurbo::Affine::IDENTITY);
         let clip = parent.clip.filter(|_| row_role(access.role));
-        let children_clip = match (parent.clip, w.child_clip_rect()) {
+        let own_clip = w
+            .child_clip_rect()
+            .map(|inner| transform.transform_rect_bbox(inner));
+        let children_clip = match (parent.clip, own_clip) {
             (Some(outer), Some(inner)) => Some(outer.intersect(inner)),
             (outer, inner) => outer.or(inner),
         };
         let mut ak = AkNode::new(map_role(access.role));
-        apply_semantics(&mut ak, &access, w, self.scale, clip);
+        apply_semantics(&mut ak, &access, w, self.scale, clip, transform);
         Visit::Node(
             PendingWidget {
                 ak,
                 access,
                 taffy_id,
                 clip,
+                transform,
             },
-            AkScope::under(id, false, children_clip),
+            AkScope::under(id, false, children_clip, transform),
         )
     }
 
@@ -1000,6 +1019,7 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
             access,
             taffy_id,
             clip,
+            transform,
         }: PendingWidget,
         mut scope: AkScope,
         hosted: HostedByIndex<'w>,
@@ -1027,7 +1047,7 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
             &mut ak,
             &access,
             run_id,
-            clipped(Some(w.get_rect()), clip),
+            clipped(Some(transform.transform_rect_bbox(w.get_rect())), clip),
             self.scale,
         ) {
             my_children.insert(0, run_id);
@@ -1063,7 +1083,7 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
         let mut ak = AkNode::new(map_role(access.role));
         apply_semantics_common(&mut ak, access);
         let clip = parent.clip.filter(|_| row_role(access.role));
-        apply_synthetic_bounds(&mut ak, access, owner, path, self.scale, clip);
+        apply_synthetic_bounds(&mut ak, access, owner, path, self.scale, clip, parent.transform);
 
         let in_focused_widget = parent.in_focused_widget;
         if in_focused_widget && access.state.focused && self.active_descendant.is_none() {
@@ -1075,7 +1095,7 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
         {
             self.owned_active_descendant = Some(id);
         }
-        (ak, AkScope::under(id, in_focused_widget, parent.clip))
+        (ak, AkScope::under(id, in_focused_widget, parent.clip, parent.transform))
     }
 
     fn close_synthetic(
@@ -1096,7 +1116,8 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
             access
                 .bounds
                 .map(crate::a11y::AccessBounds::to_rect)
-                .or_else(|| owner.synthetic_accessibility_rect(path)),
+                .or_else(|| owner.synthetic_accessibility_rect(path))
+                .map(|bounds| parent.transform.transform_rect_bbox(bounds)),
             parent.clip.filter(|_| row_role(access.role)),
         );
         if let Some(run) = text_run_for(&mut ak, access, run_id, run_bounds, self.scale) {
@@ -1118,6 +1139,7 @@ fn apply_semantics(
     w: &dyn Widget,
     scale: f64,
     clip: Option<vello::kurbo::Rect>,
+    transform: vello::kurbo::Affine,
 ) {
     apply_semantics_common(ak, access);
     // A control that says nothing of what it does is known by the key its widget keeps across
@@ -1133,14 +1155,10 @@ fn apply_semantics(
     // A widget that names where its node is (the one control it
     // paints inside a larger box) is taken at its word; otherwise its box. Either is cut to
     // the part of the window the containers around it show.
-    let r = clipped(
-        Some(
-            access
-                .bounds
-                .map_or_else(|| w.get_rect(), crate::a11y::AccessBounds::to_rect),
-        ),
-        clip,
-    );
+    let bounds = access
+        .bounds
+        .map_or_else(|| w.get_rect(), crate::a11y::AccessBounds::to_rect);
+    let r = clipped(Some(transform.transform_rect_bbox(bounds)), clip);
     if let Some(r) = r.filter(|r| r.width() > 0.0 || r.height() > 0.0) {
         ak.set_bounds(AkRect::new(
             r.x0 * scale,
@@ -1158,10 +1176,12 @@ fn apply_synthetic_bounds(
     ordinal_path: &[usize],
     scale: f64,
     clip: Option<vello::kurbo::Rect>,
+    transform: vello::kurbo::Affine,
 ) {
     if let Some(bounds) = clipped(
         crate::a11y::synthetic_bounds(access, owner, ordinal_path)
-            .map(crate::a11y::AccessBounds::to_rect),
+            .map(crate::a11y::AccessBounds::to_rect)
+            .map(|bounds| transform.transform_rect_bbox(bounds)),
         clip,
     ) {
         ak.set_bounds(AkRect::new(
