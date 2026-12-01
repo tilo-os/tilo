@@ -602,7 +602,13 @@ impl App {
                 }
             }
         }
+        // The app's window offers the system Edit actions itself, unless what it shows already
+        // publishes them (an app window whose instance runs it elsewhere puts them on the surface
+        // it sends): one `tilo.host:edit` per window, whichever side offers it.
         if tilo_ui_base::widget::undo_access::local_undo_status(self.root_widget.as_ref()).is_some()
+            && !resources
+                .iter()
+                .any(|resource| resource.id.as_str() == crate::host_chrome::edit::EDIT_RESOURCE)
         {
             let address = tilo_actions::ActionAddress::new("tilo.host:edit", "undo");
             if let Some(edit) = self.edit_resource_for(&address) {

@@ -63,6 +63,11 @@ mod previously;
 #[path = "process/provided.rs"]
 mod provided;
 
+/// The system Edit actions the instance publishes, and a call of one taking back the caller's
+/// step.
+#[path = "process/edit_surface.rs"]
+mod edit_surface;
+
 #[path = "process/registry.rs"]
 mod registry;
 /// What an action returns reaches its invoker over its connection.

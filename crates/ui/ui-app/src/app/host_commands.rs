@@ -236,7 +236,18 @@ impl App {
     /// The commands the host chrome presents. Recent changes are read from
     /// the document history, so only a History menu asks for them.
     pub fn host_commands(&mut self, with_recent_changes: bool) -> Vec<HostCommand> {
-        let mut resources = vec![self.focused_edit_resource()];
+        let declared = self.collect_declared_resources();
+        // The window offers the system Edit actions itself, unless what it shows already
+        // publishes them (an app window whose instance runs it elsewhere puts them on the surface
+        // it sends): one `tilo.host:edit` per window, and its menu shows Undo once.
+        let mut resources = if declared
+            .iter()
+            .any(|resource| resource.id.as_str() == EDIT_RESOURCE)
+        {
+            Vec::new()
+        } else {
+            vec![self.focused_edit_resource()]
+        };
         resources.extend(self.history_local_resources());
         if self.palette_presented()
             && let Some(search) = resources.iter_mut().find(|resource| {
@@ -251,7 +262,7 @@ impl App {
                 };
             }
         }
-        resources.extend(self.collect_declared_resources());
+        resources.extend(declared);
         let recent = if with_recent_changes {
             self.recent_changes()
         } else {

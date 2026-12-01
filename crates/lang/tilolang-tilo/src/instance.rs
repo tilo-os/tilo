@@ -2284,6 +2284,14 @@ impl Instance {
         self.out.push(ToUi::Save(status));
     }
 
+    /// Whether Undo and Redo at the window would take back or bring back a step of the person's,
+    /// as last told it ([`ToUi::Undoable`]): what a window's surface offers of its Edit actions.
+    /// `None` before the instance told it, which is every instance that shows no window.
+    #[must_use]
+    pub fn undoable(&self) -> Option<(bool, bool)> {
+        self.told_undoable
+    }
+
     /// Tell the window whether its Undo and Redo would take back or bring back a step of the
     /// person's, as the record's history says now. It walks every document's change graph, so
     /// this is asked when the window opens and after an undo or redo, never as the person types.

@@ -49,6 +49,8 @@ use tilo_actions::{
 use tilo_render_protocol::WireError;
 use tilo_render_protocol::patch::{ToUi, Transport};
 use tilo_resource::Effect as _;
+use tilo_ui_model::host_chrome::edit::{EDIT_RESOURCE, edit_resource};
+use tilo_ui_model::undo::{UndoRequest, UndoStatus};
 use tilolang_tilo::action::{ACTION_TYPE, DynAction};
 use tilolang_tilo::background::Waker;
 use tilolang_tilo::bundle::Bundle;
@@ -295,6 +297,8 @@ struct Surface {
     provided: Vec<ResourceSpec>,
     /// The package app whose provider answers each of `provided`, by the address it is at.
     provided_by: BTreeMap<String, String>,
+    /// The system Edit actions the instance offers for the broker, beside the app's resources.
+    edit: RefCell<EditPublished>,
     host: Host,
     planner: Arc<dyn Planner>,
     publications: RefCell<Publications>,
@@ -347,6 +351,7 @@ impl Surface {
                         .map(|resource| (resource.address.clone(), package.app.clone()))
                 })
                 .collect(),
+            edit: RefCell::new(EditPublished::default()),
             host: host.clone(),
             planner,
             publications: RefCell::new(publications),
@@ -370,6 +375,17 @@ impl Surface {
         self.publications
             .borrow_mut()
             .update(&self.host, &self.planner);
+    }
+
+    /// The resource trees the window published, each kept as the surface read it: what an undo
+    /// of the person's steps reads the record's history through.
+    fn history_trees(&self) -> Vec<Rc<ResourceSpec>> {
+        self.publications
+            .borrow()
+            .trees()
+            .values()
+            .cloned()
+            .collect()
     }
 
     /// What [`Self::resources`] is built from, besides what never changes for this surface: the
@@ -1962,6 +1978,25 @@ struct CatalogueRead {
     asked_at: Option<std::time::Instant>,
     correlation: u64,
     waiting: bool,
+}
+
+/// The system Edit actions an instance offers for the broker, as its own resource: what it was
+/// last sent with, and whether the broker holds it.
+#[derive(Default)]
+struct EditPublished {
+    publication: SurfacePublication,
+    descriptors: Vec<ActionDescriptor>,
+    /// The Undo and Redo the descriptors offer, as the instance last told its window.
+    undoable: Option<(bool, bool)>,
+    /// Whether the broker holds the resource as `descriptors` describe it.
+    published: bool,
+}
+
+impl EditPublished {
+    /// Whether the broker holds the resource as `undoable`, the instance's state, offers it.
+    fn is_published_with(&self, undoable: Option<(bool, bool)>) -> bool {
+        self.published && self.undoable == undoable
+    }
 }
 
 /// One app instance. See the module docs.
@@ -3919,29 +3954,6 @@ impl Hosted {
     /// One history ask carried out on the store: the person's step taken back or brought back,
     /// or answered with why it cannot be. Whether what the instance holds changed.
     fn take_step(&mut self, asked: &tilolang_tilo::instance::HistoryAsk) -> bool {
-        use tilolang_tilo::instance::HistoryAsk;
-        let edit = match asked {
-            HistoryAsk::Undo => HistoryEdit::Undo {
-                steps: Some(1),
-                invocation: None,
-                by: None,
-                to: None,
-                step: None,
-                chosen: None,
-            },
-            HistoryAsk::Redo => HistoryEdit::Redo {
-                steps: Some(1),
-                undos: None,
-            },
-            HistoryAsk::UndoStep(step) | HistoryAsk::UndoRun(step) => HistoryEdit::Undo {
-                steps: None,
-                invocation: None,
-                by: None,
-                to: None,
-                step: Some(step.clone()),
-                chosen: None,
-            },
-        };
         let by = tilolang_tilo::runtime::Actor::Member(MemberId::person(self.spec.person.as_str()));
         let Some(host) = self.instance.host() else {
             self.instance
@@ -3951,17 +3963,10 @@ impl Hosted {
         // The trees the window published: a change the person named is resolved to the step of
         // its version there.
         let surfaced = self.surface.borrow().as_ref().cloned();
-        let held: Vec<Rc<ResourceSpec>> = surfaced.as_ref().map_or_else(Vec::new, |surface| {
-            surface
-                .publications
-                .borrow()
-                .trees()
-                .values()
-                .cloned()
-                .collect()
-        });
-        let trees: Vec<&ResourceSpec> = held.iter().map(Rc::as_ref).collect();
-        match tilolang_service::edit(&host, &trees, &edit, &by) {
+        let held: Vec<Rc<ResourceSpec>> = surfaced
+            .as_ref()
+            .map_or_else(Vec::new, |surface| surface.history_trees());
+        match carry_history(&host, &held, asked, &by) {
             Ok(_) => {
                 self.store_moved();
                 true
@@ -5248,6 +5253,26 @@ impl Hosted {
             .instance
             .host()
             .ok_or_else(|| Refused::new("action_unavailable", "the app has not started yet"))?;
+        // The system's Edit actions are the host's own, published as their own resource: the same
+        // step the person's shortcut takes, carried out as the call's invoker, so a caller that
+        // names the window's Undo takes back its own step.
+        if address.resource == EDIT_RESOURCE {
+            if self.instance.undoable().is_none() {
+                return Err(Refused::new(
+                    "action_unknown",
+                    "this window offers no Edit actions",
+                ));
+            }
+            let value = edit_value(&host, &surface, address, invoker)?;
+            self.store_moved();
+            // What the window's next Undo and Redo would do moved with it: the record's history
+            // is read again, and the Edit resource republished.
+            self.instance.recheck_undoable();
+            return Ok(Ran::Done(tilo_actions::ActionOutput {
+                value: Some(value),
+                resources: Vec::new(),
+            }));
+        }
         // The action runs as it is built: the run that builds it is the one whose writes the
         // store takes.
         CALLER.with(|slot| *slot.borrow_mut() = Some(caller.clone()));
@@ -5580,8 +5605,18 @@ impl Hosted {
         self.publish();
     }
 
-    /// Publish what the instance offers, when it changed since the broker last took it.
+    /// Publish what the instance offers, when it changed since the broker last took it: the app's
+    /// own surface, and the system Edit actions beside it.
     fn publish(&mut self) {
+        if self.surface.borrow().is_none() {
+            return;
+        }
+        self.publish_surface();
+        self.publish_edit();
+    }
+
+    /// Publish the app's surface, when it changed since the broker last took it.
+    fn publish_surface(&mut self) {
         let Some(surface) = self.surface.borrow().clone() else {
             return;
         };
@@ -5637,6 +5672,11 @@ impl Hosted {
             .published
             .as_ref()
             .map(|(held, state)| (state, held.as_slice()));
+        // A surface the broker holds nothing of is sent as a reset, which clears what it holds of
+        // the Edit resource too: that resource is offered again once the app's surface is.
+        if prior.is_none() {
+            *surface.edit.borrow_mut() = EditPublished::default();
+        }
         let (delta, state) = SurfacePublication::next(prior, &descriptors);
         if delta.is_empty() || self.send_surface(delta) {
             self.published = Some((descriptors, state));
@@ -5646,6 +5686,46 @@ impl Hosted {
             // the window took this change, and what the broker holds is older.
             self.published = None;
             self.published_from = None;
+        }
+    }
+
+    /// Publish the system Edit actions the instance offers for the broker, as one resource of its
+    /// own: whether the person's Undo and Redo would take back or bring back a step, as its
+    /// window's chrome shows them. Their availability is the state the instance already keeps, so
+    /// a change costs that one resource, whatever the app publishes.
+    fn publish_edit(&mut self) {
+        let Some(surface) = self.surface.borrow().clone() else {
+            return;
+        };
+        let undoable = self.instance.undoable();
+        if surface.edit.borrow().is_published_with(undoable) {
+            return;
+        }
+        let spec = undoable.map(|(undo, redo)| {
+            edit_resource(&UndoStatus {
+                can_undo: undo,
+                can_redo: redo,
+                ..UndoStatus::default()
+            })
+        });
+        let descriptors = spec.as_ref().map_or_else(Vec::new, |spec| {
+            tilo_actions::api::survey(std::slice::from_ref(spec))
+        });
+        let (delta, state) = {
+            let edit = surface.edit.borrow();
+            let prior = (&edit.publication, edit.descriptors.as_slice());
+            SurfacePublication::next(Some(prior), &descriptors)
+        };
+        let mut edit = surface.edit.borrow_mut();
+        if delta.is_empty() || self.send_surface(delta) {
+            edit.publication = state;
+            edit.descriptors = descriptors;
+            edit.undoable = undoable;
+            edit.published = true;
+        } else {
+            // The broker did not take it: offered again on the next turn, which the window took
+            // as well.
+            edit.published = false;
         }
     }
 
@@ -5746,6 +5826,11 @@ impl Hosted {
                 self.published = Some((Rc::default(), state));
                 self.published_from = None;
             }
+        }
+        // The window and the broker hold none of the surface: the Edit resource is offered
+        // again with the next surface, so a call reaches the window that replaces this one.
+        if let Some(surface) = self.surface.borrow().clone() {
+            *surface.edit.borrow_mut() = EditPublished::default();
         }
         self.refused = violations;
     }
@@ -6512,6 +6597,101 @@ fn history_trees<'a>(
             vec![tree]
         },
     )
+}
+
+/// How the history verb `asked` is put to the store: the person's last step taken back, the step
+/// a version or run names taken back, or the steps it brought back. The one form both the
+/// window's Undo and Redo ([`Hosted::take_step`]) and the `tilo.host:edit` invocation
+/// ([`edit_value`]) use.
+fn history_edit(asked: &tilolang_tilo::instance::HistoryAsk) -> HistoryEdit {
+    use tilolang_tilo::instance::HistoryAsk;
+    match asked {
+        HistoryAsk::Undo => HistoryEdit::Undo {
+            steps: Some(1),
+            invocation: None,
+            by: None,
+            to: None,
+            step: None,
+            chosen: None,
+        },
+        HistoryAsk::Redo => HistoryEdit::Redo {
+            steps: Some(1),
+            undos: None,
+        },
+        HistoryAsk::UndoStep(step) | HistoryAsk::UndoRun(step) => HistoryEdit::Undo {
+            steps: None,
+            invocation: None,
+            by: None,
+            to: None,
+            step: Some(step.clone()),
+            chosen: None,
+        },
+    }
+}
+
+/// The history verb `asked` carried out on `host` over the trees `resources` the window published,
+/// as `by`'s: how many steps it took back or brought back.
+fn carry_history(
+    host: &Host,
+    resources: &[Rc<ResourceSpec>],
+    asked: &tilolang_tilo::instance::HistoryAsk,
+    by: &tilolang_tilo::runtime::Actor,
+) -> Result<u64, String> {
+    let trees: Vec<&ResourceSpec> = resources.iter().map(Rc::as_ref).collect();
+    let value = tilolang_service::edit(host, &trees, &history_edit(asked), by)?;
+    Ok(steps_taken(&value))
+}
+
+/// How many steps `value`, the answer to a history edit, took back or brought back: none when it
+/// names a step that was already gone.
+fn steps_taken(value: &Json) -> u64 {
+    value
+        .get("undone")
+        .or_else(|| value.get("redone"))
+        .and_then(Json::as_u64)
+        .unwrap_or(0)
+}
+
+/// The system's Edit action `address` names (`undo` or `redo`), carried out as `invoker` over the
+/// trees `surface` published: the same step the person's Undo and Redo at the window take
+/// ([`Hosted::take_step`]), so a caller that names the window's Edit action takes back its own
+/// step. Answers how many it took back or brought back, refusing a call that finds none.
+fn edit_value(
+    host: &Host,
+    surface: &Surface,
+    address: &ActionAddress,
+    invoker: &ActionInvoker,
+) -> Result<Json, Refused> {
+    use tilolang_tilo::instance::HistoryAsk;
+    let request = match address.action.as_str() {
+        "undo" => UndoRequest::Undo,
+        "redo" => UndoRequest::Redo,
+        other => {
+            return Err(Refused::new(
+                "action_unknown",
+                format!("`{EDIT_RESOURCE}` offers no `{other}`"),
+            ));
+        }
+    };
+    let asked = match request {
+        UndoRequest::Undo => HistoryAsk::Undo,
+        UndoRequest::Redo => HistoryAsk::Redo,
+    };
+    let held = surface.history_trees();
+    let taken = carry_history(host, &held, &asked, &invoker.acting.by)
+        .map_err(|error| Refused::new("action_failed", error))?;
+    if taken == 0 {
+        // The step the surface offered is gone: refused in the shape the Edit action is
+        // unavailable in, never a success that did nothing.
+        return Err(Refused::new(
+            "nothing_to_undo",
+            UndoStatus::empty().description(request),
+        ));
+    }
+    Ok(match request {
+        UndoRequest::Undo => serde_json::json!({ "undone": taken }),
+        UndoRequest::Redo => serde_json::json!({ "redone": taken }),
+    })
 }
 
 /// What the press whose run `value` returned answers: the resource it made, if any.
