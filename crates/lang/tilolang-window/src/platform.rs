@@ -83,14 +83,13 @@ impl Packages {
         self
     }
 
-    /// The providers a window of `app` runs beside it: `None` when its package uses none.
+    /// The providers a window of `app` runs beside it: `None` when its package uses no platform
+    /// package. A package that uses one carries what it calls of it even where no provider
+    /// stands here for that package, so the window has an invoker and its presses carry.
     pub(crate) fn served(
         &self,
         app: &str,
     ) -> Result<Option<crate::services::Providers>, String> {
-        if self.services.is_empty() {
-            return Ok(None);
-        }
         let uses = self
             .compiled
             .iter()

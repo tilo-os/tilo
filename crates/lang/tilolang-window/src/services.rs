@@ -73,7 +73,11 @@ impl Served {
             .map(|make| make())
             .filter(|service| uses.iter().any(|used| used == service.app()))
             .collect();
-        if services.is_empty() {
+        // A window of an app that uses a platform package carries what the app calls of it even
+        // where the window runs no provider for it: the platform's app is absent here, and its
+        // call is the press's to make, as a real session makes it. Only an app that uses none
+        // takes no invoker, and calls nothing beside its own records.
+        if uses.is_empty() {
             return Ok(None);
         }
         let mut apps = HashMap::new();
@@ -105,8 +109,13 @@ impl Served {
             .iter()
             .position(|service| service.app() == app)
         else {
-            // Nothing else runs beside the window: the call is refused, as a host with no
+            // The platform's app the call names runs here as its absence does: the window has no
+            // reading of it to change, and the press that made the call carries. An app of the
+            // workspace that runs nowhere beside the window is refused, as a host with no
             // dispatch refuses it.
+            if tilolang_tilo::platform::platform_package(app).is_ok() {
+                return Invoked::Done(tilolang_tilo::runtime::Value::Unit);
+            }
             return Invoked::Refused(format!(
                 "`{}` is an action of {app}, which runs nowhere beside this window",
                 invocation.name()
