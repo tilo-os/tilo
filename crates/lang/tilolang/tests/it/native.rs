@@ -1375,3 +1375,23 @@ view all_notes(nb: Notebook) {
         "place view r for T\nview r(x: T) {\n    text(x.t)\n}",
     ));
 }
+
+/// A scenario stands another app's reading in as that app publishes it, a collection of its
+/// listed as its items; anywhere else a record's collection still starts empty and changes only
+/// by its methods.
+#[test]
+fn a_staged_reading_lists_another_apps_collection() {
+    let roster = crate::common::compile(
+        "app t.roster \"Roster\"\ntype Agent {\n    name: Text\n}\ntype Roster {\n    agents: Collection<Agent>\n}\nroot roster: Roster\nview shown(r: Roster) {\n    text(\"roster\")\n}\ndefault view shown for Roster\n",
+    )
+    .meta;
+    let staged = "app t.y \"Y\"\nuse t.roster as roster\nscenario \"one agent\" {\n    stage(roster.roster, roster.Roster(agents: [roster.Agent(name: \"Scout\")]))\n}\n";
+    if let Err(found) = crate::common::compile_with(staged, std::slice::from_ref(&roster)) {
+        panic!("{found:#?}");
+    }
+    let written = "use t.roster as roster\naction a() -> roster.Roster {\n    return roster.Roster(agents: [roster.Agent(name: \"Scout\")])\n}";
+    assert!(
+        crate::common::codes_with(written, std::slice::from_ref(&roster)).contains(&"E033".to_owned()),
+        "outside a staged reading the collection is refused"
+    );
+}

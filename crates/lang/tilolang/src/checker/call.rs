@@ -1360,6 +1360,21 @@ impl Checker<'_> {
                 );
             }
             given.push(&f.name);
+            // A scenario stands another app's reading in as that app publishes it, which lists a
+            // collection's items: they are that app's records, never this store's.
+            if self.st.staging
+                && key.app != self.env.app
+                && let Ty::Collection(item) = &f.ty
+            {
+                let listed = Ty::List(item.clone());
+                let v = self.expr_as(&a.value, &listed);
+                stmts.push(Stmt::Eval(Ex::host(
+                    Imp::RecSetH,
+                    vec![Ex::local(tmp, ty.clone()), Ex::str(&f.id), v],
+                    Ty::Unit,
+                )));
+                continue;
+            }
             // A field of resources is the store's: it starts empty and changes by its methods. A
             // container of plain values (a `Map<Text>`, a `Set<Text>`) is a value the record
             // holds, given as any other field.
@@ -1541,7 +1556,9 @@ impl Checker<'_> {
             return Ex::error();
         }
         let ty = target.ty.clone();
+        let staging = std::mem::replace(&mut self.st.staging, true);
         let reading = self.expr_as(reading, &ty);
+        self.st.staging = staging;
         Ex::host(Imp::StageReading, vec![target, reading], Ty::Unit)
     }
 

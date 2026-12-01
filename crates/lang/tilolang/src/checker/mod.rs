@@ -130,6 +130,9 @@ struct FnState {
     proposes: bool,
     states: HashMap<String, StateRef>,
     written: Written,
+    /// Whether the reading of a scenario's `stage(resource, reading)` is checked: what another
+    /// app publishes of its resource, whose collections it lists as their items.
+    staging: bool,
     /// The fields the code writes from a parameter: what two actions offered on one kind of item
     /// must not both do.
     writes: Vec<(String, String, Ty)>,
