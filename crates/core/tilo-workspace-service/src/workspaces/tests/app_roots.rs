@@ -109,6 +109,26 @@ async fn write_root(
     kind: &str,
     (verb, title): (&str, &str),
 ) -> Result<(), String> {
+    write_root_as(
+        workspaces,
+        workspace,
+        app,
+        kind,
+        (verb, title),
+        &format!("root-{kind}"),
+    )
+    .await
+}
+
+/// [`write_root`] as the invocation `invocation`.
+async fn write_root_as(
+    workspaces: &super::super::Workspaces,
+    workspace: &str,
+    app: &str,
+    kind: &str,
+    (verb, title): (&str, &str),
+    invocation: &str,
+) -> Result<(), String> {
     workspaces
         .own_resource_command(
             &tilo_broker_core::services::DeviceSelf::of_the_device_key(
@@ -129,7 +149,7 @@ async fn write_root(
                 stamp: Stamp {
                     verb: verb.to_owned(),
                     invoker: hex::encode(workspaces.device_cert().user_public_key),
-                    invocation: format!("root-{kind}"),
+                    invocation: invocation.to_owned(),
                     ..Stamp::default()
                 },
             },
@@ -166,6 +186,66 @@ async fn an_installs_version_is_declared_before_its_root_is_written() {
     make_root(workspaces, &workspace, APP, ROOT)
         .await
         .expect("the installed version's root is written");
+    server.shutdown().await;
+}
+
+/// A root the workspace holds already is not made again: a device whose runtime read the root as
+/// missing just before it landed asks to make it a second time, and that making writes nothing,
+/// so no second first change of the root stands beside the one every later change builds on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_root_made_again_writes_nothing() {
+    const APP: &str = "test.root.again";
+    const ROOT: &str = "tl.test.again.App";
+    let (_state, server, workspace) = hosting("Again").await;
+    let workspaces = server.workspaces();
+    let surface = tilo_surface_compile::compile(&format!(
+        "[[resources]]\nkind = \"{ROOT}\"\nlabel = \"{ROOT}\"\nversion = 1\nfields = [{{ path = \"title\", type = \"text\" }}]\n\n[[resources.verbs]]\nid = \"{}\"\nkind = \"undoable\"\n",
+        tilo_actions::CREATE_ACTION
+    ))
+    .expect("a surface")
+    .into_bytes();
+    workspaces.declare_package_surface(APP, &surface);
+    install(workspaces, &workspace, APP, Some(&surface), "1.0.0").await;
+    let create = tilo_actions::CREATE_ACTION;
+    write_root_as(
+        workspaces,
+        &workspace,
+        APP,
+        ROOT,
+        (create, "first"),
+        "first",
+    )
+    .await
+    .expect("the root is made");
+    write_root_as(
+        workspaces,
+        &workspace,
+        APP,
+        ROOT,
+        (create, "second"),
+        "second",
+    )
+    .await
+    .expect("making it again is answered, as made");
+    let versions = workspaces
+        .own_resource_command(
+            &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+            ),
+            &workspace,
+            APP,
+            Command::Versions {
+                kind: ROOT.to_owned(),
+                id: format!("root-{ROOT}"),
+            },
+            Vec::new(),
+        )
+        .await
+        .expect("the root's versions are read");
+    let collab_types::store::wire::Reply::Versions(versions) = versions else {
+        panic!("the root's versions: {versions:?}");
+    };
+    assert_eq!(versions.len(), 1, "the root was made once: {versions:?}");
     server.shutdown().await;
 }
 

@@ -4335,6 +4335,40 @@ impl Workspaces {
         // The store's types and verbs are declared before the first write, not by a read that
         // came before it: a store nobody read yet places a write by what its surfaces name.
         drop(self.store_of(&mut hosted));
+        // A record's making that the workspace holds already, or whose changes wait here for what
+        // they build on, makes nothing: a second making would be a second first change of it, which
+        // every change written on the first one would then wait behind.
+        let makings = makings(&command);
+        let made: Vec<(String, String)> = if makings.is_empty() {
+            Vec::new()
+        } else {
+            let held: Vec<bool> = {
+                let store = self.store_of(&mut hosted);
+                makings
+                    .iter()
+                    .map(|(kind, id, _)| store.index().get(kind, id).is_some())
+                    .collect()
+            };
+            let peer = hosted.peer();
+            makings
+                .into_iter()
+                .zip(held)
+                .filter(|((kind, id, readers), held)| {
+                    *held
+                        || (!readers.is_empty()
+                            && peer.holds_waiting(
+                                app,
+                                &tilo_resource_store::store::content_id(readers, kind, id),
+                            ))
+                })
+                .map(|((kind, id, _), _)| (kind, id))
+                .collect()
+        };
+        let command = made_already(command, &made);
+        let Some(command) = command else {
+            drop(hosted);
+            return Ok(Reply::Written);
+        };
         if self
             .put_in_place(&mut hosted, &device, app, &command)
             .await?
@@ -6015,6 +6049,78 @@ fn surface_standing(app: &str, hashes: [Option<[u8; 32]>; 3], kept: bool) -> Str
         hex(known),
         if kept { "yes" } else { "no" }
     )
+}
+
+/// The records `command` makes ([`tilo_actions::CREATE_ACTION`]): each one's kind, id and
+/// readers.
+#[cfg(any(feature = "apps", feature = "agents"))]
+fn makings(command: &collab_types::store::wire::Command) -> Vec<(String, String, String)> {
+    use collab_types::store::wire::Command;
+    match command {
+        Command::Put {
+            kind,
+            id,
+            resource,
+            stamp,
+        } if stamp.verb == tilo_actions::CREATE_ACTION => {
+            vec![(kind.clone(), id.clone(), resource.readers.clone())]
+        }
+        Command::Batch(steps) => steps.iter().flat_map(makings).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `command` without the makings of the records in `made`, which the workspace has already: each
+/// put that makes one, and every other step of the same invocation on the same record, which
+/// fills what the making starts it with. `None` when nothing is left.
+#[cfg(any(feature = "apps", feature = "agents"))]
+fn made_already(
+    command: collab_types::store::wire::Command,
+    made: &[(String, String)],
+) -> Option<collab_types::store::wire::Command> {
+    use collab_types::store::wire::Command;
+    if made.is_empty() {
+        return Some(command);
+    }
+    let makes = |step: &Command| match step {
+        Command::Put {
+            kind, id, stamp, ..
+        } if stamp.verb == tilo_actions::CREATE_ACTION => made
+            .iter()
+            .any(|(k, i)| k == kind && i == id)
+            .then(|| (kind.clone(), id.clone(), stamp.invocation.clone())),
+        _ => None,
+    };
+    let skipped: Vec<(String, String, String)> = match &command {
+        Command::Batch(steps) => steps.iter().filter_map(makes).collect(),
+        single => makes(single).into_iter().collect(),
+    };
+    for (kind, id, invocation) in &skipped {
+        tracing::debug!(
+            kind,
+            id,
+            invocation,
+            "a record the workspace has already is not made again"
+        );
+    }
+    let skips = |step: &Command| match step {
+        Command::Put {
+            kind, id, stamp, ..
+        }
+        | Command::Edit {
+            kind, id, stamp, ..
+        } => skipped
+            .iter()
+            .any(|(k, i, invocation)| k == kind && i == id && invocation == &stamp.invocation),
+        _ => false,
+    };
+    match command {
+        Command::Batch(steps) => {
+            let kept: Vec<Command> = steps.into_iter().filter(|step| !skips(step)).collect();
+            (!kept.is_empty()).then_some(Command::Batch(kept))
+        }
+        single => (!skips(&single)).then_some(single),
+    }
 }
 
 // The tests write and read a device's resources through the store (`apps`) and

@@ -218,6 +218,16 @@ impl StatePeer {
     /// Whether a cleartext write of `route` is held here for what it builds
     /// on. A write sealing the record waits behind it
     /// ([`MissingPrerequisite::CausalDependencies`]).
+    /// Whether a change of `record` of `app` waits here for what it builds on: the record is the
+    /// workspace's already, and lands once that arrives.
+    #[must_use]
+    pub fn holds_waiting(&self, app: &str, record: &str) -> bool {
+        self.core.pending.iter().any(|(_, message, _)| {
+            matches!(message, NeighbourMsg::AppDocument { app_id, document_id, .. }
+                if app_id == app && document_id == record)
+        })
+    }
+
     pub(super) fn holds_cleartext_of(&self, route: &Route) -> bool {
         self.core.pending.iter().any(|(_, message, _)| {
             matches!(message, NeighbourMsg::AppDocument { app_id, document_id, envelope, .. }
