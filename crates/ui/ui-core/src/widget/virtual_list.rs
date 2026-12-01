@@ -2469,14 +2469,23 @@ impl Widget for VirtualRows {
                 measurements.push((row.index, row.key.clone(), laid));
             }
         }
+        // A grid line stands where the grid lays it: its cards are not pitched onto the device
+        // pixels as a list's rows are, so its height is the line's own laid height, not that
+        // rounded. A grid that kept the rounded height saw a fraction of a pixel a line between
+        // its rows and its end, and asked to lay out again on every pass.
+        let grid = self.grid.is_some();
         let measurements = measurements
             .into_iter()
             .map(|(index, key, laid)| {
-                (
-                    index,
-                    key,
-                    tilo_ui_base::widget::layout::snap_to_device_pixels(laid),
-                )
+                if grid {
+                    (index, key, laid)
+                } else {
+                    (
+                        index,
+                        key,
+                        tilo_ui_base::widget::layout::snap_to_device_pixels(laid),
+                    )
+                }
             })
             .collect::<Vec<_>>();
         // The rows stood in the flow, so the solve already moved the rows after one measured
