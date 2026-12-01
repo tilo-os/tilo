@@ -285,13 +285,23 @@ def builder_license_findings(root: Path, metadata: dict) -> list[str]:
             + module.publishable_findings(reached))
 
 
+SYNTHETIC_MANIFESTS = frozenset({
+    "crates/workspace-hack/Cargo.toml",
+    "tools/workspace-unify/Cargo.toml",
+})
+
+
 def builder_licenses_range(root: Path, push: "Push") -> int:
     """Refuse a push whose manifests put a crate LICENSING.md does not allow under a builder
-    crate; a push that changes no manifest and not the policy cannot, and is not asked, and
-    neither is a workspace that publishes no builder crates (no policy names any)."""
+    crate; a push that changes no non-synthetic manifest and not the policy cannot, and is not
+    asked, and neither is a workspace that publishes no builder crates (no policy names any)."""
     if not (root / LICENSE_POLICY).is_file():
         return 0
-    if not any(Path(path).name == WORKSPACE_MANIFEST or path == LICENSE_POLICY for path in push.files):
+    if not any(
+        (Path(path).name == WORKSPACE_MANIFEST and path not in SYNTHETIC_MANIFESTS)
+        or path == LICENSE_POLICY
+        for path in push.files
+    ):
         return 0
     try:
         findings = builder_license_findings(root, cargo_metadata(root))
