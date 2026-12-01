@@ -1216,7 +1216,60 @@ impl Workspaces {
 
     /// Keep `changes`, this device's own changes of `app`'s record `record` of `kind` in
     /// `workspace`, under `hosted`'s hold: as [`Self::author_record`] ends.
+    ///
+    /// Kept on the runtime the service carries record writes on, as every other record write is
+    /// ([`Self::keep_record_change`]), never on the one that asked. Keeping a change can recall
+    /// and replay what the workspace's members wrote, minutes of work on a device that just took
+    /// a long history in: asked on the daemon's part of the person, one thread every shell's and
+    /// app's call waits on, each of those calls would wait for it.
     async fn keep_authored(
+        &self,
+        device: &std::sync::Arc<super::super::MemberDevice>,
+        state: std::sync::Arc<tokio::sync::Mutex<HostedWorkspace>>,
+        hosted: tokio::sync::OwnedMutexGuard<HostedWorkspace>,
+        turn: tokio::sync::OwnedMutexGuard<()>,
+        workspace: &str,
+        (app, kind, record): (&str, &str, &str),
+        changes: Vec<AmChange>,
+    ) -> Result<(), String> {
+        let copies = self.clone();
+        let device = std::sync::Arc::clone(device);
+        let (workspace, app, kind, record) = (
+            workspace.to_owned(),
+            app.to_owned(),
+            kind.to_owned(),
+            record.to_owned(),
+        );
+        // Boxed, as the record write it carries is: inline it would make every author's future
+        // as large.
+        let kept = Box::pin(tilo_peer_state::reach::carrying(async move {
+            copies
+                .keep_authored_here(
+                    &device,
+                    state,
+                    hosted,
+                    turn,
+                    &workspace,
+                    (&app, &kind, &record),
+                    changes,
+                )
+                .await
+        }));
+        match self.record_writes_runtime() {
+            Some(runtime) => match runtime.spawn(kept).await {
+                Ok(kept) => kept,
+                Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+                Err(_) => Err(
+                    "this device's workspace service stopped before the write was answered"
+                        .to_owned(),
+                ),
+            },
+            None => kept.await,
+        }
+    }
+
+    /// [`Self::keep_authored`], on the thread that runs it.
+    async fn keep_authored_here(
         &self,
         device: &std::sync::Arc<super::super::MemberDevice>,
         state: std::sync::Arc<tokio::sync::Mutex<HostedWorkspace>>,
@@ -1226,6 +1279,8 @@ impl Workspaces {
         (app, kind, record): (&str, &str, &str),
         changes: Vec<AmChange>,
     ) -> Result<(), String> {
+        #[cfg(test)]
+        kept_on::note();
         // Counted before it lands: a list of agents read from here on is known to be behind it
         // until it is read again.
         self.begins_write(workspace, app, record);
@@ -1384,6 +1439,32 @@ impl Workspaces {
         self.store_of(hosted)
             .check_batch(writes, author)
             .map_err(|refusal| format!("{refusal:?}"))
+    }
+}
+
+
+/// The threads this device's own record changes were kept on, so a test can say a change asked
+/// on one thread was kept on another.
+#[cfg(test)]
+pub(crate) mod kept_on {
+    use std::sync::Mutex;
+    use std::thread::ThreadId;
+
+    static THREADS: Mutex<Vec<ThreadId>> = Mutex::new(Vec::new());
+
+    pub(super) fn note() {
+        THREADS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(std::thread::current().id());
+    }
+
+    /// Every thread a change was kept on so far, in this test process.
+    pub(crate) fn threads() -> Vec<ThreadId> {
+        THREADS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 

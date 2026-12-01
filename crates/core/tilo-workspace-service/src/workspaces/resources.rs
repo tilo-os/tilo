@@ -5728,6 +5728,8 @@ mod app_records;
 mod offering;
 mod record_changes;
 pub(super) use record_changes::NOT_HELD_YET;
+#[cfg(test)]
+pub(super) use record_changes::kept_on;
 mod verb_grants;
 
 /// What a write held for its app's surface waits for: the surface it names, the one the
