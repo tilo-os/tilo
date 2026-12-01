@@ -1,0 +1,6 @@
+[package]
+name = "workspace-hack"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Empty stand-in for Tilo's hakari crate"

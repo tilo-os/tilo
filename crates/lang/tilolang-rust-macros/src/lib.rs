@@ -68,6 +68,8 @@ struct Field {
     rust: Box<Type>,
     doc: Vec<String>,
     merge: Option<String>,
+    /// What it holds before anything is written, as tilolang writes it.
+    default: Option<String>,
 }
 
 /// One resource type.
@@ -75,6 +77,9 @@ struct Resource {
     name: syn::Ident,
     doc: Vec<String>,
     root: bool,
+    /// The app's preferences (`#[prefs]`): the person's, kept by the settings service, each
+    /// field changed through its own setter.
+    prefs: bool,
     fields: Vec<Field>,
 }
 
@@ -143,7 +148,9 @@ fn expand(args: &Tokens, mut module: ItemMod) -> syn::Result<Tokens> {
         match item {
             Item::Struct(item) => {
                 if let Some(attr) = take_attr(&mut item.attrs, "resource") {
-                    surface.resources.push(resource(&attr, item)?);
+                    surface.resources.push(resource(&attr, item, false)?);
+                } else if let Some(attr) = take_attr(&mut item.attrs, "prefs") {
+                    surface.resources.push(resource(&attr, item, true)?);
                 }
             }
             Item::Fn(item) => {
@@ -221,15 +228,19 @@ fn attr_args(attr: &Attribute) -> syn::Result<Vec<Meta>> {
     }
 }
 
-fn resource(attr: &Attribute, item: &mut ItemStruct) -> syn::Result<Resource> {
+fn resource(attr: &Attribute, item: &mut ItemStruct, prefs: bool) -> syn::Result<Resource> {
     let mut root = false;
     for arg in attr_args(attr)? {
         match &arg {
-            Meta::Path(path) if path.is_ident("root") => root = true,
+            Meta::Path(path) if path.is_ident("root") && !prefs => root = true,
             other => {
                 return Err(syn::Error::new(
                     other.span(),
-                    "`#[resource]` takes `root`: the one resource of its type the app keeps",
+                    if prefs {
+                        "`#[prefs]` takes nothing: the person's preferences are one record"
+                    } else {
+                        "`#[resource]` takes `root`: the one resource of its type the app keeps"
+                    },
                 ));
             }
         }
@@ -252,16 +263,21 @@ fn resource(attr: &Attribute, item: &mut ItemStruct) -> syn::Result<Resource> {
             continue;
         };
         let mut merge = None;
+        let mut default = None;
         if let Some(attr) = take_attr(&mut field.attrs, "field") {
             for arg in attr_args(&attr)? {
                 match &arg {
                     Meta::NameValue(nv) if nv.path.is_ident("merge") => {
                         merge = Some(word(&nv.value)?);
                     }
+                    Meta::NameValue(nv) if nv.path.is_ident("default") => {
+                        default = Some(tl_expr(&nv.value)?);
+                    }
                     other => {
                         return Err(syn::Error::new(
                             other.span(),
-                            "`#[field]` takes `merge = counter`: how concurrent changes merge",
+                            "`#[field]` takes `merge = counter` (how concurrent changes merge) and \
+                             `default = ...` (what it holds before anything is written)",
                         ));
                     }
                 }
@@ -273,12 +289,14 @@ fn resource(attr: &Attribute, item: &mut ItemStruct) -> syn::Result<Resource> {
             doc: doc(&field.attrs),
             name,
             merge,
+            default,
         });
     }
     Ok(Resource {
         name: item.ident.clone(),
         doc: doc(&item.attrs),
         root,
+        prefs,
         fields,
     })
 }
@@ -609,11 +627,13 @@ fn surface_json(surface: &Surface) -> Json {
             "name": r.name.to_string(),
             "doc": r.doc,
             "root": r.root,
+            "prefs": r.prefs,
             "fields": r.fields.iter().map(|f| json!({
                 "name": f.name.to_string(),
                 "ty": f.ty,
                 "doc": f.doc,
                 "merge": f.merge,
+                "default": f.default,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "actions": surface.actions.iter().map(|a| json!({

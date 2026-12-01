@@ -1247,15 +1247,9 @@ impl Core {
                 {
                     return trap(format!("`{kind}` has no prop `{prop}`"));
                 }
-                let value = match value.get("say") {
-                    Some(said) => self.carried_words(said, value.get("args"), drawn, &key)?,
-                    None => carried_value(value).ok_or_else(|| {
-                        HostFail::Trap(format!(
-                            "`{kind}`'s prop `{prop}` is text, words, a number, a flag or a list \
-                             of them, not {value}"
-                        ))
-                    })?,
-                };
+                let value = self.carried_prop(value, drawn, &key).map_err(|why| {
+                    HostFail::Trap(format!("`{kind}`'s prop `{prop}`: {why}"))
+                })?;
                 props.insert(prop.clone(), value);
             }
         }
@@ -1309,6 +1303,78 @@ impl Core {
             self.bind_field(node, target, &id)?;
         }
         Ok(node)
+    }
+
+    /// A prop's value as a package's Rust wrote it, as the value tilolang hands the same prop:
+    /// text, a number, a flag, words the view says (`{"say": ...}`), a resource it shows
+    /// (`{"place": 0}`), a moment (`{"time": iso}`), a picture (`{"picture": src}`), a case of one
+    /// of the toolkit's sets (`{"case": "slice", "of": "Slice", "fields": {...}}`), or a list of
+    /// them.
+    fn carried_prop(
+        &self,
+        json: &serde_json::Value,
+        drawn: &Carried<'_>,
+        at: &str,
+    ) -> Result<Value, String> {
+        let object = match json {
+            serde_json::Value::Array(items) => {
+                return items
+                    .iter()
+                    .map(|item| self.carried_prop(item, drawn, at))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(Value::List);
+            }
+            serde_json::Value::Object(object) => object,
+            other => return carried_value(other).ok_or_else(|| format!("no value: {other}")),
+        };
+        let fail = |why: HostFail| format!("{why:?}");
+        if let Some(said) = object.get("say") {
+            return self
+                .carried_words(said, object.get("args"), drawn, at)
+                .map_err(fail);
+        }
+        if let Some(place) = object.get("place").and_then(serde_json::Value::as_u64) {
+            return drawn.arg(json, at).map_err(|_| format!("no resource {place} of the view"));
+        }
+        if let Some(moment) = object.get("time").and_then(serde_json::Value::as_str) {
+            return Ok(Value::text(moment.to_owned()));
+        }
+        if let Some(src) = object.get("picture").and_then(serde_json::Value::as_str) {
+            return Ok(Value::Picture(src.to_owned()));
+        }
+        if let (Some(case), Some(of)) = (
+            object.get("case").and_then(serde_json::Value::as_str),
+            object.get("of").and_then(serde_json::Value::as_str),
+        ) {
+            let set = tilolang::toolkit::catalogue()
+                .enums
+                .iter()
+                .find(|set| set.name == of)
+                .ok_or_else(|| format!("`{of}` is no set of cases the toolkit declares"))?;
+            let shape = set
+                .cases
+                .iter()
+                .find(|declared| declared.name == case)
+                .ok_or_else(|| format!("`{of}` has no case `{case}`"))?;
+            let mut fields = BTreeMap::new();
+            for (field, held) in object
+                .get("fields")
+                .and_then(serde_json::Value::as_object)
+                .into_iter()
+                .flatten()
+            {
+                if !shape.fields.iter().any(|declared| &declared.name == field) {
+                    return Err(format!("`{of}.{case}` has no field `{field}`"));
+                }
+                fields.insert(field.clone(), self.carried_prop(held, drawn, at)?);
+            }
+            return Ok(Value::Enum(crate::value::EnumValue {
+                ty: format!("{}.{of}", tilolang::toolkit::UI_APP),
+                variant: case.to_owned(),
+                fields,
+            }));
+        }
+        Err(format!("no value: {json}"))
     }
 
     /// Words the view says, `{"say": "{n} left", "args": {"n": "3"}}`, in the person's language:

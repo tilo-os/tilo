@@ -167,6 +167,8 @@ struct Type {
     doc: Vec<String>,
     #[serde(default)]
     root: bool,
+    #[serde(default)]
+    prefs: bool,
     fields: Vec<Field>,
 }
 
@@ -178,6 +180,8 @@ struct Field {
     doc: Vec<String>,
     #[serde(default)]
     merge: Option<String>,
+    #[serde(default)]
+    default: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -243,10 +247,14 @@ pub fn declarations(module: &[u8], crate_dir: &str) -> Result<Option<String>, St
     for ty in &surface.types {
         out.push('\n');
         doc(&mut out, "", &ty.doc);
-        out.push_str(&format!("type {} {{\n", ty.name));
+        let keyword = if ty.prefs { "prefs" } else { "type" };
+        out.push_str(&format!("{keyword} {} {{\n", ty.name));
         for field in &ty.fields {
             doc(&mut out, "    ", &field.doc);
             out.push_str(&format!("    {}: {}", field.name, field.ty));
+            if let Some(default) = &field.default {
+                out.push_str(&format!(" = {default}"));
+            }
             if let Some(merge) = &field.merge {
                 out.push_str(&format!(" merge {merge}"));
             }
@@ -472,7 +480,9 @@ mod tests {
     fn a_rust_action_is_a_tilolang_action_that_asks_the_crate() {
         let surface = r#"{"version":1,
             "types":[{"name":"Tally","doc":["A count."],"root":true,"fields":[
-                {"name":"count","ty":"Int","merge":"counter"},{"name":"words","ty":"Text"}]}],
+                {"name":"count","ty":"Int","merge":"counter"},{"name":"words","ty":"Text"}]},
+                {"name":"Preferences","doc":["Kept."],"prefs":true,"fields":[
+                {"name":"in_tens","ty":"Bool","default":"false"}]}],
             "actions":[{"name":"name_it","doc":["Name it."],"role":"primary",
                 "opts":[["icon",".plus"],["did","\"named it\""]],
                 "params":[{"name":"t","ty":"Tally","resource":true,"writes":true},
@@ -486,6 +496,7 @@ mod tests {
         for line in [
             "/// A count.\ntype Tally {\n    count: Int merge counter\n    words: Text\n}",
             "root Tally",
+            "/// Kept.\nprefs Preferences {\n    in_tens: Bool = false\n}",
             "op \"spell\"",
             "op \"name_it\"",
             "/// Name it.\nprimary action name_it(t: Tally, words: Text) (icon: .plus, did: \"named it\") {",

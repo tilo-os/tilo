@@ -1,0 +1,31 @@
+[package]
+name = "rust-tally-rust"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The package's own Rust: `tilolang build` compiles it to wasm32-unknown-unknown and
+# carries it in the package. `rlib` lets `cargo test` run its tests on this machine.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tilolang-rust = { path = "../../../crates/lang/tilolang-rust" }
+
+# A workspace of its own, beside the package's sources.
+[workspace]
+
+# A small module: it travels inside the package.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+
+[patch.crates-io]
+# The empty crate Tilo's crates name to unify features: the app builds it
+# itself, so a build outside the workspace needs no registry for it.
+workspace-hack = { path = "workspace-hack" }
+# The forks the SDK is built and tested with; see Tilo's vendor/. Cargo warns
+# about one your features do not reach yet. Keep it for when they do.
+hexane = { path = "../../../vendor/hexane" }
+serde_json = { path = "../../../vendor/serde_json" }

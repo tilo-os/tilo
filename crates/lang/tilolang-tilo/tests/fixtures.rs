@@ -1865,3 +1865,56 @@ pub fn settings_host() -> (Host, tilolang::Compiled) {
     tilolang_tilo::platform::load(host.runtime(), &compiled.meta.uses);
     (host, compiled)
 }
+
+/// A package's Rust crate, built for this machine, as the package's engine: what the runtime's
+/// wasm host answers with the module the package carries (`carried.rs` runs that module).
+pub struct RustCrate<P>(pub P);
+
+impl<P: tilolang_rust::Package + Send + 'static> tilolang_engine::Provider for RustCrate<P> {
+    fn call(&self, op: &str, input: &str) -> Result<String, String> {
+        self.0.call(op, input)
+    }
+
+    fn view(&self, name: &str, input: &str) -> Result<String, String> {
+        self.0.view(name, input).map(|node| node.to_json())
+    }
+}
+
+/// The device's engine work as an app's process answers it: from the engines registered with
+/// [`tilolang_engine`], where the runtime registers the Rust a package carries.
+pub struct Registered;
+
+impl tilolang_runtime::host_work::EngineHost for Registered {
+    fn call(&self, app: &str, op: &str, input: &str) -> Result<String, String> {
+        tilolang_engine::answer(app, op, input)
+    }
+
+    fn start(
+        &self,
+        _: &str,
+        op: &str,
+        _: &str,
+        _: &tilolang_runtime::host_work::JobHandlers,
+    ) -> Result<String, String> {
+        Err(format!("`{op}` is no job of this package"))
+    }
+
+    fn job(&self, _: &str) -> Result<Option<serde_json::Value>, String> {
+        Ok(None)
+    }
+
+    fn cancel(&self, _: &str) -> bool {
+        false
+    }
+}
+
+/// Register `package` as the Rust `app` carries, once per test binary.
+pub fn carry_rust<P: tilolang_rust::Package + Send + 'static>(app: &str, package: P) {
+    static CARRIED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut carried = CARRIED.lock().unwrap();
+    if !carried.iter().any(|held| held == app) {
+        tilolang_engine::register_carried(app, std::sync::Arc::new(RustCrate(package)))
+            .expect("the crate registers");
+        carried.push(app.to_owned());
+    }
+}

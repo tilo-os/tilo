@@ -1,0 +1,5 @@
+# The compiler Tilo is built with, and the target the crate is built for, when it is not this machine.
+[toolchain]
+channel = "1.97.1"
+profile = "minimal"
+targets = ["wasm32-unknown-unknown"]

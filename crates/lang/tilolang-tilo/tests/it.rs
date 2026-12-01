@@ -86,6 +86,7 @@ mod example_data_table;
 mod example_graph_screens;
 mod example_localized;
 mod example_qr_code;
+mod example_rust_tally;
 mod example_shared_checklist;
 mod example_tree_browser;
 mod example_virtual_list;

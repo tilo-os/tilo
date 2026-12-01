@@ -6,27 +6,35 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use tilo_ui_graph::component::{Catalogue, Description, Type};
+use tilo_ui_graph::component::{Catalogue, Description, EnumDescription, Type};
 
 /// What every builder has already, which no prop, part or event may be called.
 const BUILDER: [&str; 5] = ["new", "keyed", "bind", "child", "children"];
 
-/// What `tilolang_rust::ui` itself calls a type, which no choice may be called.
-const UI: [&str; 9] = [
-    "Node", "Prop", "Words", "Say", "Viewed", "Field", "Bound", "Run", "Arg",
+/// What `tilolang_rust::ui` itself calls a type, which no choice or set of cases may be called.
+const UI: [&str; 12] = [
+    "Node", "Prop", "Words", "Say", "Viewed", "Field", "Bound", "Run", "Arg", "Moment", "Picture",
+    "Value",
 ];
 
-/// A prop's type as Rust sets it: the parameter, and how the prop's value is made from it.
+/// A value's type as Rust gives it: the parameter, how the JSON value is made from it, and
+/// whether the parameter is a resource the view shows (`&Viewed<T>`), generic in its type.
 struct Setter {
     param: String,
     value: &'static str,
+    viewed: bool,
 }
 
-/// A list of flags or numbers, as a prop holds it.
+/// A list of values each a `Prop` is made from, as a prop holds it.
 const LIST: &str = "Prop(Value::Array(VALUE.into_iter().map(|item| Prop::from(item).0).collect()))";
 
-/// The choices the catalogue's props name, by name: their cases.
-type Choices = BTreeMap<String, Vec<String>>;
+/// What the catalogue's props name, as the builders are written: its choices by name with their
+/// cases, and the sets of cases a prop holds (a chart's series), which get a type of their own.
+struct Names<'a> {
+    choices: BTreeMap<String, Vec<String>>,
+    cases: BTreeMap<String, &'a EnumDescription>,
+    enums: &'a [EnumDescription],
+}
 
 fn camel(name: &str) -> String {
     let mut out = String::new();
@@ -53,52 +61,95 @@ fn ident(name: &str) -> String {
     }
 }
 
-/// The setter for a prop of `ty`, if Rust sets one: words (text a person reads, unless the prop
-/// is `data`), text, numbers, flags, icons, choices and lists of them. The rest (resources,
-/// people, pictures, moments, a chart's series) a view hands in from what only tilolang has yet.
-fn setter(ty: &Type, data: bool, choices: &mut Choices) -> Result<Option<Setter>, String> {
-    let scalar = |param: &str, value: &'static str| {
-        Ok(Some(Setter {
-            param: param.to_owned(),
-            value,
-        }))
-    };
-    match ty {
-        Type::Text if !data => scalar("impl Into<Words>", "Prop::from(Into::<Words>::into(VALUE))"),
-        Type::Text | Type::Icon => {
-            scalar("impl Into<String>", "Prop::from(Into::<String>::into(VALUE))")
-        }
-        Type::Bool => scalar("bool", "Prop::from(VALUE)"),
-        Type::Int => scalar("i64", "Prop::from(VALUE)"),
-        Type::Float => scalar("f64", "Prop::from(VALUE)"),
-        Type::Option(inner) => setter(inner, data, choices),
-        Type::Choice { name, cases } => {
-            let held = choices.entry(name.clone()).or_insert_with(|| cases.clone());
-            if held != cases {
-                return Err(format!("the choice `{name}` has two sets of cases"));
-            }
+impl Names<'_> {
+    /// How Rust gives a value of `ty`, if it does: words (text a person reads, unless `data`),
+    /// text, numbers, flags, icons, choices, moments, pictures, a resource the view shows, a set
+    /// of cases (a chart's series), and lists of them. A person, a file or rich text a view
+    /// hands in from what only tilolang has.
+    fn setter(&mut self, ty: &Type, data: bool) -> Result<Option<Setter>, String> {
+        let plain = |param: &str, value: &'static str| {
             Ok(Some(Setter {
-                param: name.clone(),
-                value: "Prop::from(VALUE.as_str())",
-            }))
-        }
-        Type::List(item) => {
-            let (item, value) = match **item {
-                Type::Text | Type::Icon => (
-                    "impl Into<String>",
-                    "Prop(Value::Array(VALUE.into_iter().map(|item| Prop::from(Into::<String>::into(item)).0).collect()))",
-                ),
-                Type::Bool => ("bool", LIST),
-                Type::Int => ("i64", LIST),
-                Type::Float => ("f64", LIST),
-                _ => return Ok(None),
-            };
-            Ok(Some(Setter {
-                param: format!("impl IntoIterator<Item = {item}>"),
+                param: param.to_owned(),
                 value,
+                viewed: false,
             }))
+        };
+        match ty {
+            Type::Text if !data => plain("impl Into<Words>", "Prop::from(Into::<Words>::into(VALUE))"),
+            Type::Text | Type::Icon => {
+                plain("impl Into<String>", "Prop::from(Into::<String>::into(VALUE))")
+            }
+            Type::Bool => plain("bool", "Prop::from(VALUE)"),
+            Type::Int => plain("i64", "Prop::from(VALUE)"),
+            Type::Float => plain("f64", "Prop::from(VALUE)"),
+            Type::Time => plain("Moment", "Prop::from(VALUE)"),
+            Type::Picture => plain("Picture", "Prop::from(VALUE)"),
+            Type::Resource => Ok(Some(Setter {
+                param: "&Viewed<T>".to_owned(),
+                value: "Prop::place(VALUE)",
+                viewed: true,
+            })),
+            Type::Option(inner) => self.setter(inner, data),
+            Type::Choice { name, cases } => {
+                let held = self
+                    .choices
+                    .entry(name.clone())
+                    .or_insert_with(|| cases.clone());
+                if held != cases {
+                    return Err(format!("the choice `{name}` has two sets of cases"));
+                }
+                Ok(Some(Setter {
+                    param: name.clone(),
+                    value: "Prop::from(VALUE.as_str())",
+                    viewed: false,
+                }))
+            }
+            Type::Cases { name } => Ok(self.cases(name)?.then(|| Setter {
+                param: name.clone(),
+                value: "Prop::from(VALUE)",
+                viewed: false,
+            })),
+            Type::List(item) => {
+                let (item, value) = match &**item {
+                    Type::Text | Type::Icon => (
+                        "impl Into<String>".to_owned(),
+                        "Prop(Value::Array(VALUE.into_iter().map(|item| Prop::from(Into::<String>::into(item)).0).collect()))",
+                    ),
+                    Type::Bool => ("bool".to_owned(), LIST),
+                    Type::Int => ("i64".to_owned(), LIST),
+                    Type::Float => ("f64".to_owned(), LIST),
+                    Type::Time => ("Moment".to_owned(), LIST),
+                    Type::Cases { name } if self.cases(name)? => (name.clone(), LIST),
+                    _ => return Ok(None),
+                };
+                Ok(Some(Setter {
+                    param: format!("impl IntoIterator<Item = {item}>"),
+                    value,
+                    viewed: false,
+                }))
+            }
+            _ => Ok(None),
         }
-        _ => Ok(None),
+    }
+
+    /// Whether Rust gives a case of the set `name`: every field each case needs is one it gives.
+    fn cases(&mut self, name: &str) -> Result<bool, String> {
+        if self.cases.contains_key(name) {
+            return Ok(true);
+        }
+        let enums = self.enums;
+        let Some(set) = enums.iter().find(|set| set.name == name) else {
+            return Err(format!("the catalogue names the set of cases `{name}` but declares none"));
+        };
+        for case in &set.cases {
+            for field in &case.fields {
+                if field.default.is_none() && self.setter(&field.ty, false)?.is_none() {
+                    return Ok(false);
+                }
+            }
+        }
+        self.cases.insert(name.to_owned(), set);
+        Ok(true)
     }
 }
 
@@ -171,14 +222,32 @@ fn controls(
     Ok(())
 }
 
-/// The builder of `c`, or none when a prop it requires is one Rust does not set yet.
-fn component(out: &mut String, c: &Description, choices: &mut Choices) -> Result<bool, String> {
-    let name = &c.name;
-    for prop in &c.props {
-        if prop.required && setter(&prop.ty, true, &mut Choices::new())?.is_none() {
-            return Ok(false);
-        }
+/// One argument of a function that takes a value: the parameter, written with its type, the
+/// generic it brings (`T0: ` nothing, for a resource the view shows), and its JSON value.
+fn param(name: &str, set: &Setter, generics: &mut Vec<String>) -> (String, String) {
+    let param = ident(name);
+    let ty = if set.viewed {
+        let generic = format!("T{}", generics.len());
+        let ty = set.param.replace('T', &generic);
+        generics.push(generic);
+        ty
+    } else {
+        set.param.clone()
+    };
+    (format!("{param}: {ty}"), set.value.replace("VALUE", &param))
+}
+
+fn generics(generics: &[String]) -> String {
+    if generics.is_empty() {
+        String::new()
+    } else {
+        format!("<{}>", generics.join(", "))
     }
+}
+
+/// The builder of `c`. Every prop a component requires is one Rust gives.
+fn component(out: &mut String, c: &Description, names: &mut Names<'_>) -> Result<(), String> {
+    let name = &c.name;
     let mut taken: Vec<String> = BUILDER.iter().map(|s| (*s).to_owned()).collect();
     let mut method = |wanted: String| {
         if taken.contains(&wanted) {
@@ -188,19 +257,24 @@ fn component(out: &mut String, c: &Description, choices: &mut Choices) -> Result
         Ok(ident(&wanted))
     };
     let mut new_params = Vec::new();
+    let mut new_generics = Vec::new();
     let mut new_body = String::new();
     let mut setters = String::new();
     let mut unset = Vec::new();
     for prop in &c.props {
         let prop_name = &prop.name;
-        let Some(set) = setter(&prop.ty, prop.data, choices)? else {
+        let Some(set) = names.setter(&prop.ty, prop.data)? else {
+            if prop.required {
+                return Err(format!(
+                    "`{name}` requires `{prop_name}`, a value a Rust view does not give"
+                ));
+            }
             unset.push(format!("`{prop_name}`"));
             continue;
         };
-        let param = ident(prop_name);
-        let value = set.value.replace("VALUE", &param);
         if prop.required {
-            new_params.push(format!("{param}: {}", set.param));
+            let (param, value) = param(prop_name, &set, &mut new_generics);
+            new_params.push(param);
             let _ = writeln!(
                 new_body,
                 "        node.props.insert({prop_name:?}.to_owned(), {value}.0);"
@@ -208,11 +282,13 @@ fn component(out: &mut String, c: &Description, choices: &mut Choices) -> Result
             continue;
         }
         let fn_name = method(prop_name.clone())?;
+        let mut held = Vec::new();
+        let (param, value) = param(prop_name, &set, &mut held);
         doc(&mut setters, "    ", &prop.doc);
         let _ = writeln!(
             setters,
-            "    pub fn {fn_name}(mut self, {param}: {}) -> Self {{\n        self.node.props.insert({prop_name:?}.to_owned(), {value}.0);\n        self\n    }}\n",
-            set.param
+            "    pub fn {fn_name}{}(mut self, {param}) -> Self {{\n        self.node.props.insert({prop_name:?}.to_owned(), {value}.0);\n        self\n    }}\n",
+            generics(&held)
         );
     }
     controls(&mut setters, c, &mut method)?;
@@ -221,13 +297,14 @@ fn component(out: &mut String, c: &Description, choices: &mut Choices) -> Result
     if !unset.is_empty() {
         let _ = writeln!(
             out,
-            "///\n/// A Rust view does not set {} yet.",
+            "///\n/// A Rust view does not give {} (a person, a file, rich text): a tilolang view does.",
             unset.join(", ")
         );
     }
     let _ = writeln!(
         out,
-        "#[derive(Clone, Debug, PartialEq)]\n#[must_use]\npub struct {name} {{\n    node: Node,\n}}\n\nimpl {name} {{\n    /// A new `ui.{name}`.\n    pub fn new({}) -> Self {{",
+        "#[derive(Clone, Debug, PartialEq)]\n#[must_use]\npub struct {name} {{\n    node: Node,\n}}\n\nimpl {name} {{\n    /// A new `ui.{name}`.\n    pub fn new{}({}) -> Self {{",
+        generics(&new_generics),
         new_params.join(", ")
     );
     if new_body.is_empty() {
@@ -250,26 +327,117 @@ fn component(out: &mut String, c: &Description, choices: &mut Choices) -> Result
         out,
         "}}\n\nimpl From<{name}> for Node {{\n    fn from(built: {name}) -> Self {{\n        built.node\n    }}\n}}\n"
     );
-    Ok(true)
+    Ok(())
+}
+
+/// The type of the set of cases `set`, as a prop holds one: a constructor for each case, taking
+/// the fields it needs, and a method for each field a case may leave at its default.
+fn cases(out: &mut String, set: &EnumDescription, names: &mut Names<'_>) -> Result<(), String> {
+    let name = &set.name;
+    doc(out, "", &set.doc);
+    let _ = writeln!(
+        out,
+        "#[derive(Clone, Debug, PartialEq)]\n#[must_use]\npub struct {name} {{\n    case: &'static str,\n    fields: JsonMap<String, Value>,\n}}\n\nimpl {name} {{"
+    );
+    // A case named as its set is the set's one way to be made (`Series::new`).
+    let constructor = |case: &str| {
+        if case.replace('_', "") == name.to_lowercase() {
+            "new".to_owned()
+        } else {
+            case.to_owned()
+        }
+    };
+    let constructors: Vec<String> = set.cases.iter().map(|case| case.name.clone()).collect();
+    let mut taken: Vec<String> = constructors.clone();
+    for case in &set.cases {
+        let mut params = Vec::new();
+        let mut held = Vec::new();
+        let mut body = String::new();
+        for field in case.fields.iter().filter(|field| field.default.is_none()) {
+            let set = names
+                .setter(&field.ty, false)?
+                .ok_or_else(|| format!("`{name}.{}` takes `{}`, which Rust does not give", case.name, field.name))?;
+            let (param, value) = param(&field.name, &set, &mut held);
+            params.push(param);
+            let _ = writeln!(
+                body,
+                "        fields.insert({:?}.to_owned(), {value}.0);",
+                field.name
+            );
+        }
+        doc(out, "    ", &case.doc);
+        let _ = writeln!(
+            out,
+            "    pub fn {}{}({}) -> Self {{\n        #[allow(unused_mut, reason = \"a case may need no field\")]\n        let mut fields = JsonMap::new();\n{body}        Self {{\n            case: {:?},\n            fields,\n        }}\n    }}\n",
+            ident(&constructor(&case.name)),
+            generics(&held),
+            params.join(", "),
+            case.name
+        );
+    }
+    for case in &set.cases {
+        for field in case.fields.iter().filter(|field| field.default.is_some()) {
+            if taken.contains(&field.name) && !constructors.contains(&field.name) {
+                continue;
+            }
+            let method = if constructors.contains(&field.name) {
+                format!("with_{}", field.name)
+            } else {
+                field.name.clone()
+            };
+            if taken.contains(&method) {
+                continue;
+            }
+            taken.push(method.clone());
+            taken.push(field.name.clone());
+            let Some(set) = names.setter(&field.ty, false)? else {
+                continue;
+            };
+            let mut held = Vec::new();
+            let (param, value) = param(&field.name, &set, &mut held);
+            doc(out, "    ", &field.doc);
+            let _ = writeln!(
+                out,
+                "    pub fn {}{}(mut self, {param}) -> Self {{\n        self.fields.insert({:?}.to_owned(), {value}.0);\n        self\n    }}\n",
+                ident(&method),
+                generics(&held),
+                field.name
+            );
+        }
+    }
+    let _ = writeln!(
+        out,
+        "}}\n\nimpl From<{name}> for Prop {{\n    fn from(built: {name}) -> Self {{\n        Self(serde_json::json!({{ \"case\": built.case, \"of\": {name:?}, \"fields\": built.fields }}))\n    }}\n}}\n"
+    );
+    Ok(())
 }
 
 /// The builders, as Rust source.
 pub fn written(catalogue: &Catalogue) -> Result<String, String> {
-    let mut choices = Choices::new();
+    let mut names = Names {
+        choices: BTreeMap::new(),
+        cases: BTreeMap::new(),
+        enums: &catalogue.enums,
+    };
     let mut body = String::new();
-    let mut not_yet = Vec::new();
     for c in &catalogue.components {
-        if !component(&mut body, c, &mut choices)? {
-            not_yet.push(format!("`{}`", c.name));
+        component(&mut body, c, &mut names)?;
+    }
+    let mut out = String::new();
+    let sets: Vec<&EnumDescription> = names.cases.values().copied().collect();
+    for set in sets {
+        cases(&mut out, set, &mut names)?;
+    }
+    let taken = |name: &str| {
+        catalogue.components.iter().any(|c| c.name == name) || UI.contains(&name)
+    };
+    for name in names.cases.keys() {
+        if taken(name) {
+            return Err(format!("the set of cases `{name}` is named as a component"));
         }
     }
-    let mut out = format!(
-        "/// The components with no builder: a view hands them values only tilolang has yet (a \
-         moment, a picture, a chart's series).\npub const NOT_YET: &[&str] = &[{}];\n\n",
-        not_yet.join(", ").replace('`', "\"")
-    );
-    for (name, cases) in &choices {
-        if catalogue.components.iter().any(|c| c.name == *name) || UI.contains(&name.as_str()) {
+    for (name, cases) in &names.choices {
+        if taken(name) || names.cases.contains_key(name) {
             return Err(format!("the choice `{name}` is named as a component"));
         }
         let _ = writeln!(

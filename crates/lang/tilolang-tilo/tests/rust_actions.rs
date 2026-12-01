@@ -11,17 +11,17 @@
 //! The crate is the template's own source, built for this machine and registered as the package's
 //! engine as the runtime registers the wasm module it carries; `carried.rs` runs that module.
 
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use tilo_actions::ActionKind;
 use tilolang_runtime::{InvokeOutcome, ResourceRef, SourceWords, Value};
-use tilolang_rust::Package as _;
 use tilolang_tilo::action::DynAction;
 use tilolang_tilo::meta::MetaExt as _;
 use tilolang_tilo::publish::{ActionTypes, PlanRequest, Planner, publish_resource};
 
 use crate::fixtures::{
-    Replica, Workspace, action_id, bound_key, button, field_id, person, texts_props_held,
+    Registered, Replica, Workspace, action_id, bound_key, button, carry_rust, field_id, person,
+    texts_props_held,
 };
 
 #[path = "../../tilo-app-builder/templates/tl/rust/rust/src/lib.rs"]
@@ -35,49 +35,6 @@ const APP_TL: &str = include_str!("../../tilo-app-builder/templates/tl/rust/app.
 const RUST_TL: &str = include_str!("../../tilo-app-builder/templates/tl/rust/rust.tl");
 const APP: &str = "so.tilo.template.rust";
 
-/// The crate, as the package's engine: what the runtime's wasm host answers with the module.
-struct Crate;
-
-impl tilolang_engine::Provider for Crate {
-    fn call(&self, op: &str, input: &str) -> Result<String, String> {
-        template::tally::Answers.call(op, input)
-    }
-
-    fn view(&self, name: &str, input: &str) -> Result<String, String> {
-        template::tally::Answers
-            .view(name, input)
-            .map(|node| node.to_json())
-    }
-}
-
-/// The device's engine work as an app's process answers it: from the engines registered with
-/// [`tilolang_engine`], where the runtime registers the Rust a package carries.
-struct Registered;
-
-impl tilolang_runtime::host_work::EngineHost for Registered {
-    fn call(&self, app: &str, op: &str, input: &str) -> Result<String, String> {
-        tilolang_engine::answer(app, op, input)
-    }
-
-    fn start(
-        &self,
-        _: &str,
-        op: &str,
-        _: &str,
-        _: &tilolang_runtime::host_work::JobHandlers,
-    ) -> Result<String, String> {
-        Err(format!("`{op}` is no job of this package"))
-    }
-
-    fn job(&self, _: &str) -> Result<Option<serde_json::Value>, String> {
-        Ok(None)
-    }
-
-    fn cancel(&self, _: &str) -> bool {
-        false
-    }
-}
-
 /// The package's sources: its own file and the declarations its crate's module carries.
 fn source() -> String {
     format!("{APP_TL}\n{RUST_TL}")
@@ -85,10 +42,7 @@ fn source() -> String {
 
 /// Ada's tally, in a workspace of its own.
 fn tally() -> (Replica, ResourceRef) {
-    static CARRIED: Once = Once::new();
-    CARRIED.call_once(|| {
-        tilolang_engine::register_carried(APP, Arc::new(Crate)).expect("the crate registers");
-    });
+    carry_rust(APP, template::tally::Answers);
     let source = source();
     let (ada, _) = Replica::new("ada", Workspace::new(), &[(source.as_str(), "")]);
     ada.host.runtime().set_engine(Registered);
@@ -126,16 +80,15 @@ fn done(outcome: &Result<InvokeOutcome, String>) -> bool {
     matches!(outcome, Ok(InvokeOutcome::Done(_)))
 }
 
-/// What `tilolang build` writes from the crate's module is the file the template ships: a
-/// package made from it checks before its first build, and that build changes nothing.
-#[test]
-fn the_template_ships_what_its_crate_declares() {
+/// What `tilolang build` writes as the package's own from a crate whose module declares
+/// `surface`: the declarations it reads from the built module's custom section.
+pub fn declared(surface: &str) -> String {
     let mut module = b"\0asm\x01\0\0\0".to_vec();
     let mut payload = Vec::new();
     let name = tilolang::carried_rust::SURFACE_SECTION;
     payload.push(u8::try_from(name.len()).unwrap());
     payload.extend_from_slice(name.as_bytes());
-    payload.extend_from_slice(template::tally::SURFACE.as_bytes());
+    payload.extend_from_slice(surface.as_bytes());
     module.push(0);
     let mut len = payload.len();
     loop {
@@ -148,9 +101,16 @@ fn the_template_ships_what_its_crate_declares() {
         module.push(byte | 0x80);
     }
     module.extend_from_slice(&payload);
-    let declared = tilolang::carried_rust::declarations(&module, "rust")
+    tilolang::carried_rust::declarations(&module, "rust")
         .unwrap()
-        .expect("the crate declares its surface");
+        .expect("the crate declares its surface")
+}
+
+/// What `tilolang build` writes from the crate's module is the file the template ships: a
+/// package made from it checks before its first build, and that build changes nothing.
+#[test]
+fn the_template_ships_what_its_crate_declares() {
+    let declared = declared(template::tally::SURFACE);
     assert_eq!(
         declared, RUST_TL,
         "templates/tl/rust/rust.tl is what the crate declares; write this:\n{declared}"

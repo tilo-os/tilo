@@ -62,11 +62,13 @@ tilolang new my-list --from-example shared-checklist
 Templates are tilolang packages. For an app that needs Rust, `tilolang new NAME
 --rust` writes a tilolang package that carries its own Rust crate in `rust/`
 (`app ... (rust: "rust")`). Its `#[tilolang_rust::package]` module declares
-resource types and typed actions in Rust, which are the package's own actions
+resource types (and, with `#[prefs]`, the person's preferences for the app, which
+the settings service keeps and each field's `set-<field>` setter changes) and
+typed actions in Rust, which are the package's own actions
 with a tilolang action's contract: history, undo, grants, presses and agents'
 calls. It also answers ops its tilolang asks with `engine.call`, and declares
 views (`#[view]`) of the resources they show, drawn from Tilo's components
-(`tilolang_rust::ui`, a builder for each one): their controls run the package's
+(`tilolang_rust::ui`, a builder for every component in the catalogue): their controls run the package's
 actions and are bound to fields, and their words (`say("...")`) are the
 package's messages, translated as a tilolang view's are. The crate builds against the `tilolang-rust` SDK; `tilolang build`
 compiles it to `wasm32-unknown-unknown`, carries it in the package, and writes

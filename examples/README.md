@@ -23,6 +23,13 @@ lists them. Their tests are in `crates/lang/tilolang-tilo/tests/example_*.rs`.
 - [`graph-screens`](apps/graph-screens/): places a window, a link and an agent open alike, and a component view composed into them.
 - [`qr-code`](apps/qr-code/): a generated visual with alternative text that starts empty.
 
+## A package written in Rust
+
+[`rust-tally`](rust-tally/) is a tilolang package whose type, preferences, actions and view are
+Rust, on the `tilolang-rust` SDK: what `tilolang new NAME --rust` starts, grown into a board with
+a chart and a preference. It keeps everything a tilolang app has: history, undo, grants, presses,
+agents' calls and translations.
+
 ## Agent trials
 
 Trial packs an operator installs on a hosted desktop for someone else's AI

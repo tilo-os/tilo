@@ -25,7 +25,7 @@ use serde_json::{Map as JsonMap, Value};
     reason = "the catalogue's own docs, as the toolkit writes them"
 )]
 mod components {
-    use super::{Bound, Node, Prop, Run, Words};
+    use super::{Bound, JsonMap, Moment, Node, Picture, Prop, Run, Viewed, Words};
     use serde_json::Value;
 
     tilolang_rust_macros::components!();
@@ -76,6 +76,25 @@ impl From<f64> for Prop {
 impl From<bool> for Prop {
     fn from(flag: bool) -> Self {
         Self(Value::from(flag))
+    }
+}
+
+impl Prop {
+    /// The resource the view shows `viewed`, as a prop that presents it.
+    fn place<T>(viewed: &Viewed<T>) -> Self {
+        Self(serde_json::json!({ "place": viewed.place }))
+    }
+}
+
+impl From<Moment> for Prop {
+    fn from(moment: Moment) -> Self {
+        Self(serde_json::json!({ "time": moment.0 }))
+    }
+}
+
+impl From<Picture> for Prop {
+    fn from(picture: Picture) -> Self {
+        Self(serde_json::json!({ "picture": picture.0 }))
     }
 }
 
@@ -263,6 +282,33 @@ impl From<String> for Words {
 impl From<Say> for Words {
     fn from(said: Say) -> Self {
         Self::Said(said)
+    }
+}
+
+/// A moment, as a component shows one: the instant, as ISO 8601 text
+/// (`2026-12-01T09:30:00Z`), or a time of day (`09:30`) where the component takes one. The
+/// component says it the person's way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moment(String);
+
+impl Moment {
+    /// The moment `iso` names.
+    #[must_use]
+    pub fn at(iso: impl Into<String>) -> Self {
+        Self(iso.into())
+    }
+}
+
+/// A picture a component shows: where its bytes are read from (a content address, a
+/// `data:` URL, an app's asset).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture(String);
+
+impl Picture {
+    /// The picture read from `src`.
+    #[must_use]
+    pub fn from_src(src: impl Into<String>) -> Self {
+        Self(src.into())
     }
 }
 
@@ -462,6 +508,40 @@ mod tests {
                      "on": {"submit": {"run": "rename", "args": [{"place": 0}, {"event": true}]}}},
                 ],
             })
+        );
+    }
+
+    /// A component that needs what only a view's resources, a moment, a picture or a chart's
+    /// cases give is built as every other is, its values written as the runtime reads them.
+    #[test]
+    fn every_value_a_component_takes_is_written() {
+        struct Card;
+        let shown = Viewed::new(1, Card);
+        let pie = PieChart::new([
+            Slice::new(say("Rent"), 1200.0),
+            Slice::new("Food", 400.0),
+        ]);
+        assert_eq!(
+            Node::from(pie).to_value()["props"]["slices"][0],
+            serde_json::json!({
+                "case": "slice", "of": "Slice",
+                "fields": {"label": {"say": "Rent", "args": {}}, "value": 1200.0},
+            })
+        );
+        let card = CardGridCard::new(&shown);
+        assert_eq!(
+            Node::from(card).to_value()["props"]["item"],
+            serde_json::json!({ "place": 1 })
+        );
+        let countdown = Countdown::new(Moment::at("2026-12-24T18:00:00Z"));
+        assert_eq!(
+            Node::from(countdown).to_value()["props"]["at"],
+            serde_json::json!({ "time": "2026-12-24T18:00:00Z" })
+        );
+        let viewer = ImageViewer::new(Picture::from_src("data:image/png;base64,"), "A tally");
+        assert_eq!(
+            Node::from(viewer).to_value()["props"]["image"],
+            serde_json::json!({ "picture": "data:image/png;base64," })
         );
     }
 }
