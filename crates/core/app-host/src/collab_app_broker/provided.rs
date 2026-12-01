@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::AppBrokerState;
+use crate::off_loop::off_loop;
 use tilo_action_calls::Reservation;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Admitted, Caller, InvocationReceipt, InvokeRequest, Outcome,
@@ -39,30 +40,6 @@ struct RegisteredCall {
     through: Option<Arc<dyn ActionProvider + Send + Sync>>,
     /// Whose authority decides it, and in which workspace.
     decided: Decided,
-}
-
-/// `work`, which may wait for an admission's journal write, answered as a pending: run on a
-/// thread that may block when the caller is a runtime's (the broker's loop, or a link's), so the
-/// loop's turn never stands behind a disk. A thread that is no runtime's holds nothing else and
-/// runs it itself.
-pub(super) fn off_loop<T: Send + 'static>(
-    work: impl FnOnce() -> Pending<Result<T, ActionCallError>> + Send + 'static,
-) -> Pending<Result<T, ActionCallError>> {
-    let (done, answer) = tilo_actions::remote::pending();
-    let run = move || {
-        work().then(move |answered| {
-            // An answer that never came leaves this one abandoned, as the work's own was: the
-            // caller that took its question back is told nothing.
-            if let Some(answered) = answered {
-                done.complete(answered);
-            }
-        });
-    };
-    match tokio::runtime::Handle::try_current() {
-        Ok(_) => drop(tokio::task::spawn_blocking(run)),
-        Err(_) => run(),
-    }
-    answer
 }
 
 /// What a call of a registered provider is decided as: the caller, the workspace whose policy

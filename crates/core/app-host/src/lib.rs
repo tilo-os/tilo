@@ -50,6 +50,7 @@ pub use key_group::schedule as policy_schedule;
 /// opens the workspaces and brokers it serves.
 pub use tilo_invocation_journal::serve_as as serve_receipts_as;
 pub mod collab_app_broker;
+pub mod off_loop;
 pub use collab_app_broker::action_provider::{install_request, release_to_install};
 pub use collab_app_broker::held_launch::LaunchSources;
 pub mod collab_broker;

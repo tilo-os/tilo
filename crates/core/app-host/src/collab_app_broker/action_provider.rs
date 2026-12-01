@@ -2477,7 +2477,7 @@ impl AppBrokerState {
             // every call of the daemon stood behind it.
             let (state, caller, request) = (Arc::clone(self), caller.clone(), request.clone());
             let launch = launch.cloned();
-            super::provided::off_loop(move || {
+            crate::off_loop::off_loop(move || {
                 state.invoke_eager(&caller, own_peer, launch.as_ref(), None, &request)
             })
         };

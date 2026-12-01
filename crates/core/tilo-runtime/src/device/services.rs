@@ -8370,21 +8370,10 @@ impl RuntimeActionProvider {
                 &workspace,
             )
         };
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return device_call();
-        };
-        let (done, answer) = tilo_actions::remote::pending();
-        drop(runtime.spawn(async move {
-            match tokio::task::spawn_blocking(device_call).await {
-                Ok(made) => made.then(move |settled| {
-                    done.complete(settled.unwrap_or(Err(ActionCallError::Unanswered)));
-                }),
-                Err(error) => done.complete(Err(ActionCallError::Unavailable {
-                    reason: format!("the device's answer did not run: {error}"),
-                })),
-            }
-        }));
-        answer
+        // A device action writes the person's identity and workspaces, which waits for the disk,
+        // and asked from the broker's loop it would hold every other call for as long: it runs
+        // off the loop, and so does every task it spawns.
+        tilo_app_host::off_loop::off_loop(device_call)
     }
 
     fn may_add(&self, request: &InvokeRequest) -> Option<bool> {
