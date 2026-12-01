@@ -24,6 +24,15 @@ const ROWS: [f64; 8] = [100.0, 132.0, 164.0, 276.0, 308.0, 340.0, 412.0, 444.0];
 /// Just past the sidebar's edge, where the grip that resizes it stands.
 const EDGE: f64 = 282.0;
 
+/// One gallery window of this file's at a time: what one of them shows (the Media page's code, set
+/// in the monospace face) changes the faces another reads and the work its frames count.
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ALONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// One frame as the shell draws the app: laid out at the desktop size, then drawn.
 fn frame(tile: &mut EmbeddedApp, text: &mut TextRenderer) {
     frame_at(tile, text, (1280.0, 800.0));
@@ -60,14 +69,25 @@ fn frame_at(tile: &mut EmbeddedApp, text: &mut TextRenderer, (width, height): (f
 /// can keep busy, lands before the steps measured.
 fn opened(tile: &mut EmbeddedApp, text: &mut TextRenderer) {
     frame(tile, text);
-    while tile.app_mut().root_widget_mut().has_pending_visual_work() || tile.owes_frame_for_test() {
+    while owes(tile) {
         std::thread::sleep(std::time::Duration::from_millis(5));
         frame(tile, text);
     }
 }
 
-/// A click at `(x, y)` and the frames that settle it: how many of those frames solved the window's
-/// layout.
+/// The most frames a click is drawn for after the ones that carry it: what it waits on lands well
+/// within them.
+const OWED_FRAMES: usize = 60;
+
+/// Whether the window still waits on work, or owes a frame it asked for.
+fn owes(tile: &mut EmbeddedApp) -> bool {
+    tile.app_mut().root_widget_mut().has_pending_visual_work() || tile.owes_frame_for_test()
+}
+
+/// A click at `(x, y)` and the frames it owes: how many of those frames solved the window's
+/// layout. What the click changed lands in whichever frame the host's turn takes it in: the
+/// click is counted over the frames until the window owes none, so its work is never counted in
+/// the click after it.
 fn click(tile: &mut EmbeddedApp, text: &mut TextRenderer, (x, y): (f64, f64)) -> usize {
     let mut solved = 0_usize;
     let mut settle = |tile: &mut EmbeddedApp, text: &mut TextRenderer| {
@@ -89,6 +109,17 @@ fn click(tile: &mut EmbeddedApp, text: &mut TextRenderer, (x, y): (f64, f64)) ->
         MouseButton::Left,
     ));
     for _ in 0..3 {
+        settle(tile, text);
+    }
+    // What the click asked of the app and its readers lands in a frame of its own: the frames go
+    // on while the window waits on that work. A page whose placeholders wait on what never comes
+    // here is drawn a few more frames and no more. A clock a page shows ticks on its own: what it
+    // lays out is no part of the click.
+    for _ in 0..OWED_FRAMES {
+        if !tile.app_mut().root_widget_mut().has_pending_visual_work() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
         settle(tile, text);
     }
     solved
@@ -123,10 +154,18 @@ fn placed(tile: &mut EmbeddedApp) -> HashMap<String, f64> {
 #[test]
 fn switching_pages_resizing_the_sidebar_and_scrolling_do_only_what_changed() {
     crate::support::installed("gallery");
+    let _alone = alone();
     ui::framework::testing::drive_live_embedded::<TlApp, _>(|tile| {
         let mut text = TextRenderer::new();
         opened(tile, &mut text);
-        switches(tile, &mut text);
+        {
+            // What a switch lays out is counted with every motion at rest and the wall clock
+            // held: what a page moves on its own (a band it shows opening, a clock it shows
+            // ticking) lands on its own time, in whichever frame that comes in.
+            let _settled = ui::motion::testing::settled();
+            let held = tilo_process_services::time::wall();
+            tilo_process_services::time::testing::with_wall(held, || switches(tile, &mut text));
+        }
         drags(tile, &mut text);
         scrolls(tile, &mut text);
         resizes(tile, &mut text);
@@ -138,9 +177,9 @@ fn switching_pages_resizing_the_sidebar_and_scrolling_do_only_what_changed() {
 fn the_gallery_reads_only_the_faces_its_text_is_set_in() {
     // Every catalog face is listed and mapped before the first frame; a file is read only when text
     // needs one of its faces, and the gallery's first page is set in the interface face alone. The
-    // list is the thread laying the window out, so a window another test opens in this binary adds
-    // nothing to it.
+    // list is the thread laying the window out, and this file's windows are drawn one at a time.
     crate::support::installed("gallery");
+    let _alone = alone();
     ui::framework::testing::drive_live_embedded::<TlApp, _>(|tile| {
         let mut text = TextRenderer::new();
         opened(tile, &mut text);
@@ -349,6 +388,7 @@ fn scrollers(tile: &mut EmbeddedApp) -> Vec<Scroller> {
 #[test]
 fn the_wheel_over_the_embedded_gallery_scrolls_its_content() {
     crate::support::installed("gallery");
+    let _alone = alone();
     ui::framework::testing::drive_live_embedded::<TlApp, _>(|tile| {
         let mut text = TextRenderer::new();
         opened(tile, &mut text);

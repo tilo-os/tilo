@@ -252,6 +252,15 @@ fn key_of(key: &str) -> u64 {
 }
 
 impl HostModel {
+    /// How many rows the host lists, and the key of each row in the range shown.
+    fn shown_keys(&self) -> (usize, Vec<Option<String>>) {
+        let Ok(rows) = self.rows.try_borrow() else {
+            return (0, Vec::new());
+        };
+        let keys = self.shown.clone().map(|index| rows.key_at(index)).collect();
+        (rows.len(), keys)
+    }
+
     /// Read again the rows of the range shown the host has rendered, and forget the others.
     fn read_shown(&mut self) {
         let Ok(mut rows) = self.rows.try_borrow_mut() else {
@@ -325,6 +334,8 @@ impl TableModel for HostModel {
         self.read_shown();
     }
 
+    /// What the host changed, where it changed what the table shows: the rows a table was made
+    /// with arrive as changes too, and a table that already reads them changes nothing.
     fn poll_changes(&mut self) -> Vec<TableModelChange> {
         let arrived = self
             .rows
@@ -333,7 +344,11 @@ impl TableModel for HostModel {
         if !arrived {
             return Vec::new();
         }
+        let before = (self.shown_keys(), std::mem::take(&mut self.read));
         self.read_shown();
+        if (self.shown_keys(), &self.read) == (before.0, &before.1) {
+            return Vec::new();
+        }
         vec![TableModelChange::Reset]
     }
 

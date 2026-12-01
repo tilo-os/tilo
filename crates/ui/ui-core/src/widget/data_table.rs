@@ -691,6 +691,9 @@ pub struct DataTableCore {
     row_keys: Vec<RowIdentity>,
     row_key: Option<RowKey<AnyRow>>,
     mounted_cells: Vec<MountedCell>,
+    /// The table's node in the tree its host last laid out: cells it mounts or lets go of change
+    /// under it in place ([`Widget::remount_children`]).
+    layout_node: Option<NodeId>,
     structure_dirty: bool,
     layout_dirty: bool,
     interaction: tilo_ui_base::interaction::InteractionEnvironment,
@@ -1143,6 +1146,7 @@ impl DataTableCore {
             row_keys: Vec::new(),
             row_key: None,
             mounted_cells: Vec::new(),
+            layout_node: None,
             structure_dirty: true,
             layout_dirty: true,
             interaction: tilo_ui_base::interaction::InteractionEnvironment::default(),
@@ -2170,6 +2174,99 @@ impl DataTableCore {
         self.structure_dirty = true;
         self.layout_dirty = true;
         self.refresh_view_anchor();
+    }
+
+    /// The table's own node's style: its header, its body and the gutter under it.
+    fn own_style(&self) -> Style {
+        let add_row = if self.add_row.is_some() {
+            self.default_row_h
+        } else {
+            0.0
+        };
+        let body_height = if self.viewport.viewport() > 0.0 {
+            self.viewport.viewport()
+        } else {
+            self.viewport
+                .content_extent()
+                .max(self.viewport.estimated_height())
+                + add_row
+        };
+        let height = self.header_h + body_height + self.h_reserve;
+        let style = if self.fill_height {
+            Style {
+                size: Size {
+                    width: percent(1.0_f32),
+                    height: Dimension::auto(),
+                },
+                min_size: Size {
+                    width: Dimension::auto(),
+                    height: Dimension::length(f32_of_f64(self.header_h + self.default_row_h)),
+                },
+                flex_shrink: 1.0,
+                overflow: taffy::Point {
+                    x: taffy::Overflow::Clip,
+                    y: taffy::Overflow::Clip,
+                },
+                ..Default::default()
+            }
+        } else {
+            Style {
+                size: Size {
+                    width: percent(1.0_f32),
+                    height: Dimension::length(f32_of_f64(height)),
+                },
+                overflow: taffy::Point {
+                    x: taffy::Overflow::Clip,
+                    y: taffy::Overflow::Clip,
+                },
+                ..Default::default()
+            }
+        };
+        // A table that fills its parent's height takes that height, the rows
+        // scrolling inside it. Its header and one row remain the least it
+        // shows, which `filling` leaves as written.
+        tilo_ui_base::widget::layout::filling(style, if self.fill_height { 1.0 } else { 0.0 })
+    }
+
+    /// Stand the cell at `index`, laid out as `child`, in its column and its row.
+    fn place_cell(&mut self, taffy: &mut TaffyTree<()>, index: usize, child: NodeId) {
+        let Some(cell) = self.mounted_cells.get(index) else {
+            return;
+        };
+        let mut style = taffy.style(child).cloned().unwrap_or_default();
+        style.position = taffy::Position::Absolute;
+        // A leading column's control fills it; a centred or trailing one
+        // keeps its own width, at most the column's, so it can stand
+        // where the column's alignment puts it.
+        let fills = self
+            .columns
+            .get(cell.column_index)
+            .is_none_or(|column| column.alignment() == CellAlign::Leading);
+        if let Some(column) = self.col_rects.get(cell.column_index) {
+            style.inset.left = length(f32_of_f64(column.x0 - self.rect.x0));
+            if fills {
+                style.size.width = Dimension::length(f32_of_f64(column.width()));
+            } else {
+                style.max_size.width = Dimension::length(f32_of_f64(column.width()));
+            }
+        } else if let Some(column) = self.columns.get(cell.column_index)
+            && let ColumnWidth::Fixed(width) = column.width
+        {
+            if fills {
+                style.size.width = Dimension::length(width);
+            } else {
+                style.max_size.width = Dimension::length(width);
+            }
+        }
+        let top = self
+            .viewport
+            .item_view_top(cell.row_index)
+            .unwrap_or_default();
+        style.inset.top = length(f32_of_f64(self.header_h + top));
+        let _ = taffy.set_style(child, style);
+        if let Some(cell) = self.mounted_cells.get_mut(index) {
+            cell.node = Some(child);
+        }
     }
 
     /// Size the header band and the estimated row height from the theme's label line.
@@ -3758,11 +3855,14 @@ impl Widget for DataTableCore {
         }
     }
 
-    /// Mounting the cells a scroll or the pointer brought near is described: they come and go inside
-    /// the rows the table repaints or a host copies, and a mounted cell draws itself whole.
+    /// Mounting the cells a scroll, the pointer or the rows that arrived brought near is carried out
+    /// under the table's own node ([`Widget::remount_children`]): they come and go inside the rows
+    /// the table repaints or a host copies, and a mounted cell draws itself whole.
     fn take_structure_change(&mut self) -> tilo_ui_base::widget::StructureChange {
         use tilo_ui_base::widget::StructureChange;
-        let mut change = if std::mem::take(&mut self.structure_dirty) {
+        let mut change = if self.layout_node.is_some() && (self.structure_dirty || self.remount) {
+            StructureChange::Children
+        } else if std::mem::take(&mut self.structure_dirty) {
             std::mem::take(&mut self.remount);
             StructureChange::Rebuild
         } else if std::mem::take(&mut self.remount) {
@@ -3854,97 +3954,67 @@ impl Widget for DataTableCore {
         self.motion = theme.motion();
         self.reconcile_mounted_cells();
         let mut child_nodes = Vec::with_capacity(self.mounted_cells.len());
-        for cell in &mut self.mounted_cells {
-            let child = cell.widget.build_layout(taffy, theme, node_map);
-            let mut style = taffy.style(child).cloned().unwrap_or_default();
-            style.position = taffy::Position::Absolute;
-            // A leading column's control fills it; a centred or trailing one
-            // keeps its own width, at most the column's, so it can stand
-            // where the column's alignment puts it.
-            let fills = self
-                .columns
-                .get(cell.column_index)
-                .is_none_or(|column| column.alignment() == CellAlign::Leading);
-            if let Some(column) = self.col_rects.get(cell.column_index) {
-                style.inset.left = length(f32_of_f64(column.x0 - self.rect.x0));
-                if fills {
-                    style.size.width = Dimension::length(f32_of_f64(column.width()));
-                } else {
-                    style.max_size.width = Dimension::length(f32_of_f64(column.width()));
-                }
-            } else if let Some(column) = self.columns.get(cell.column_index)
-                && let ColumnWidth::Fixed(width) = column.width
-            {
-                if fills {
-                    style.size.width = Dimension::length(width);
-                } else {
-                    style.max_size.width = Dimension::length(width);
-                }
-            }
-            let top = self
-                .viewport
-                .item_view_top(cell.row_index)
-                .unwrap_or_default();
-            style.inset.top = length(f32_of_f64(self.header_h + top));
-            let _ = taffy.set_style(child, style);
-            cell.node = Some(child);
+        for index in 0..self.mounted_cells.len() {
+            let child = self.mounted_cells[index]
+                .widget
+                .build_layout(taffy, theme, node_map);
+            self.place_cell(taffy, index, child);
             child_nodes.push(child);
         }
-        let add_row = if self.add_row.is_some() {
-            self.default_row_h
-        } else {
-            0.0
-        };
-        let body_height = if self.viewport.viewport() > 0.0 {
-            self.viewport.viewport()
-        } else {
-            self.viewport
-                .content_extent()
-                .max(self.viewport.estimated_height())
-                + add_row
-        };
-        let height = self.header_h + body_height + self.h_reserve;
-        let style = if self.fill_height {
-            Style {
-                size: Size {
-                    width: percent(1.0_f32),
-                    height: Dimension::auto(),
-                },
-                min_size: Size {
-                    width: Dimension::auto(),
-                    height: Dimension::length(f32_of_f64(self.header_h + self.default_row_h)),
-                },
-                flex_shrink: 1.0,
-                overflow: taffy::Point {
-                    x: taffy::Overflow::Clip,
-                    y: taffy::Overflow::Clip,
-                },
-                ..Default::default()
-            }
-        } else {
-            Style {
-                size: Size {
-                    width: percent(1.0_f32),
-                    height: Dimension::length(f32_of_f64(height)),
-                },
-                overflow: taffy::Point {
-                    x: taffy::Overflow::Clip,
-                    y: taffy::Overflow::Clip,
-                },
-                ..Default::default()
-            }
-        };
-        // A table that fills its parent's height takes that height, the rows
-        // scrolling inside it. Its header and one row remain the least it
-        // shows, which `filling` leaves as written.
-        let style =
-            tilo_ui_base::widget::layout::filling(style, if self.fill_height { 1.0 } else { 0.0 });
+        let style = self.own_style();
         let node = taffy.parent_node(style, &child_nodes);
         let _ = taffy.set_restyled_for_width(node, true);
         node_map.insert(node, std::ptr::from_mut::<dyn Widget>(self));
+        self.layout_node = Some(node);
         self.structure_dirty = false;
         self.remount = false;
         node
+    }
+
+    /// The rows the table shows changed which cells it mounts: it mounts the new ones and lets go
+    /// of the ones it no longer shows under its own node, and the cells it keeps keep theirs.
+    fn remount_children(&mut self, remount: &mut tilo_ui_base::widget::Remount<'_>) -> bool {
+        if !(self.structure_dirty || self.remount) {
+            return self
+                .mounted_cells
+                .iter_mut()
+                .all(|cell| cell.widget.remount_children(remount));
+        }
+        let Some(node) = self.layout_node else {
+            return false;
+        };
+        let mut before: HashMap<(RowIdentity, String), NodeId> = self
+            .mounted_cells
+            .iter()
+            .filter_map(|cell| Some(((cell.row_key, cell.column_key.clone()), cell.node?)))
+            .collect();
+        self.reconcile_mounted_cells();
+        self.structure_dirty = false;
+        self.remount = false;
+        let mut carried = true;
+        let mut children = Vec::with_capacity(self.mounted_cells.len());
+        for index in 0..self.mounted_cells.len() {
+            let cell = &mut self.mounted_cells[index];
+            let child = match before.remove(&(cell.row_key, cell.column_key.clone())) {
+                Some(child) => {
+                    carried &= cell.widget.remount_children(remount);
+                    child
+                }
+                None => remount.mount(node, cell.widget.as_mut()),
+            };
+            self.place_cell(remount.taffy(), index, child);
+            children.push(child);
+        }
+        let style = self.own_style();
+        if remount.taffy().set_style(node, style).is_err()
+            || remount.set_children(node, &children).is_err()
+        {
+            return false;
+        }
+        for gone in before.into_values() {
+            remount.unmount(gone);
+        }
+        carried
     }
 
     /// Size the [`ColumnWidth::Auto`] columns from what their cells show.
@@ -4822,6 +4892,10 @@ impl<Row: 'static> Widget for DataTable<Row> {
 
     fn take_structure_change(&mut self) -> tilo_ui_base::widget::StructureChange {
         Widget::take_structure_change(&mut self.core)
+    }
+
+    fn remount_children(&mut self, remount: &mut tilo_ui_base::widget::Remount<'_>) -> bool {
+        Widget::remount_children(&mut self.core, remount)
     }
 
     fn collect_damage(&self, regions: &mut Vec<Rect>) {

@@ -242,6 +242,8 @@ pub struct FloatingPanel {
     resize: Option<(f64, f64)>,
     /// Its width changed under a drag and its layout must be solved again.
     width_changed: bool,
+    /// Laid out once: a width it is given before then is the one its first layout reads.
+    built: bool,
     /// The tallest its body's scroll view has been capped at, in logical pixels: the room it is
     /// given less the header, the footer and the body's inset. A body that outgrows the room
     /// scrolls inside it, and one that fits keeps its own height.
@@ -393,6 +395,7 @@ impl FloatingPanel {
             resized: None,
             resize: None,
             width_changed: false,
+            built: false,
             body_cap: f32::INFINITY,
             laid: Rect::ZERO,
             edge: None,
@@ -1148,6 +1151,9 @@ impl Widget for FloatingPanel {
             },
             None => style,
         };
+        // Built at the width it holds now: no rebuild is owed for a width it was given before.
+        self.width_changed = false;
+        self.built = true;
         taffy.widget_node(style, &children, node_map, self)
     }
 
@@ -1200,6 +1206,15 @@ impl Widget for FloatingPanel {
             return false;
         };
         if (self.body_cap - cap).abs() <= 0.5 {
+            return false;
+        }
+        // A body shorter than the ceiling it had and the one it would have stands as it stood:
+        // the ceiling waits for the body or the room to make it one, and the tree is not solved
+        // again for it.
+        let body = taffy
+            .layout(body_wrapper)
+            .map_or(f32::INFINITY, |held| held.size.height - inset);
+        if body + 0.5 < self.body_cap && body <= cap {
             return false;
         }
         self.body_cap = cap;
@@ -1456,7 +1471,7 @@ impl Widget for FloatingPanel {
     fn take_structure_change(&mut self) -> tilo_ui_base::widget::StructureChange {
         // Its own width is a style the next build lays out, not a child's node to remount: a
         // trailing-edge drag asks for the rebuild that reads the width it was let go at.
-        let width = self.shown && std::mem::take(&mut self.width_changed);
+        let width = self.shown && self.built && std::mem::take(&mut self.width_changed);
         let change = tilo_ui_base::widget::StructureChange::of(self.take_structure_dirty());
         if width {
             tilo_ui_base::widget::StructureChange::Rebuild

@@ -2333,6 +2333,21 @@ impl Widget for MediaGrid {
         }
     }
 
+    /// A grid hosting a list lays out what the list lays out, as the list names it.
+    fn for_each_layout_child(&self, visitor: &mut dyn FnMut(&dyn Widget)) -> bool {
+        let Some(inner) = &self.inner else {
+            return false;
+        };
+        if !inner.for_each_layout_child(visitor) {
+            inner.for_each_child(visitor);
+        }
+        true
+    }
+
+    fn relaid_layout_node(&self) -> Option<NodeId> {
+        self.inner.as_ref()?.relaid_layout_node()
+    }
+
     fn children_mut(&mut self) -> Vec<&mut (dyn Widget + '_)> {
         if let Some(inner) = self.inner.as_mut() {
             return inner.children_mut();
@@ -2419,6 +2434,29 @@ impl Widget for MediaGrid {
             dirty |= card.take_structure_dirty();
         }
         dirty
+    }
+
+    /// A grid hosting a list is the list's: what that list carries out in place it carries out in
+    /// place ([`Widget::remount_children`]), and the window keeps its tree.
+    fn take_structure_change(&mut self) -> tilo_ui_base::widget::StructureChange {
+        if let Some(inner) = self.inner.as_mut() {
+            return inner.take_structure_change();
+        }
+        tilo_ui_base::widget::StructureChange::of_children(
+            self.cards
+                .iter_mut()
+                .map(|card| card.as_mut() as &mut (dyn Widget + '_))
+                .collect(),
+        )
+    }
+
+    fn remount_children(&mut self, remount: &mut tilo_ui_base::widget::Remount<'_>) -> bool {
+        if let Some(inner) = self.inner.as_mut() {
+            return inner.remount_children(remount);
+        }
+        self.cards
+            .iter_mut()
+            .all(|card| card.remount_children(remount))
     }
 
     fn needs_animation_frame(&self) -> bool {
