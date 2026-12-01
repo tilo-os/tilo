@@ -27,7 +27,6 @@ tilo-platform-caps = { version = "0.1.0", path = "../../platform/tilo-platform-c
 serde.workspace = true
 serde_json.workspace = true
 # A copy's payload bytes inside the JSON document.
-base64.workspace = true
 tracing.workspace = true
 # Spec-correct `XDG_CONFIG_HOME` resolution (absolute, non-empty, else
 # `$HOME/.config`), shared with every other reader of the settings file.

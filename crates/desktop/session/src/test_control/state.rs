@@ -226,6 +226,13 @@ pub(super) fn state_dump(tree: &Layout, session: &Session<'_>) -> Json {
         // Whether that is a secret the person copied (a password from the vault), whose text is
         // read by no one but the app it is pasted into.
         "clipboard_secret": session.clipboard.holds_secret(),
+        // The copies the history lists, by key, format and the device another one came from:
+        // never their bytes.
+        "clipboard_copies": session.clipboard.copies().iter().map(|copy| json!({
+            "key": copy.key,
+            "mime": copy.mime,
+            "from": copy.from,
+        })).collect::<Vec<_>>(),
     }})
 }
 

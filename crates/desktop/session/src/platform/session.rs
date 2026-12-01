@@ -1963,13 +1963,17 @@ impl Session {
         );
         let directory_store = Rc::new(crate::directory::Store::default());
         let clipboard = Rc::new(crate::clipboard::Clipboard::new(options.wake.handle()));
-        // What the person copies here continuing on their other devices is their daemon's: the
-        // session shares each copy with it and reads what their other devices offer from it,
-        // over the one link it already has.
+        // The clipboard history is the person's records, in the workspace every device of theirs
+        // takes part in: a copy made here is there on their next device as any record is.
         if daemon.link().is_ok()
             && let Some(identity) = crate::sync::device_identity()
         {
-            clipboard.attach_daemon(&daemon, identity.device_cert.user_public_key);
+            clipboard.attach_daemon(
+                &daemon,
+                &record_content,
+                identity.device_cert.user_public_key,
+                identity.device_cert.device_public_key,
+            );
         }
         // The shell's own fields copy and paste through the shell's clipboard, as apps do.
         tilo_process_services::process::install_default(

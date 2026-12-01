@@ -3532,11 +3532,6 @@ impl Daemon {
         // content path, and read by their shell as the resource it lists.
         let nearby = super::nearby::Nearby::new(&workspaces, person_devices.clone())?;
         nearby.register(&workspaces.copies().providers());
-        // Clipboard continuity between the person's devices: what their session here copies is
-        // shared over the action service this daemon already serves, and what their other devices
-        // copied is kept here, where their shell reads it as the copies another device offers.
-        let clipboard = super::clipboard::Clipboard::new(&workspaces);
-        clipboard.register(&workspaces.copies().providers());
         // A computer that founded its person here answers for their account: the keys they
         // approve are certified here.
         if own {
@@ -3668,7 +3663,6 @@ impl Daemon {
                 files: Arc::clone(&files_daemons),
                 key_sessions: key_sessions.as_ref(),
                 nearby: Arc::clone(&nearby),
-                clipboard: Arc::clone(&clipboard),
                 online: Arc::clone(&online),
                 lan: Arc::clone(&lan),
                 workspace_sync: Arc::clone(&workspace_sync),
@@ -4577,8 +4571,6 @@ struct BrokerParts<'a> {
     /// Nearby Send's offers and transfers, which this device's shell reads and its person
     /// answers.
     nearby: Arc<super::nearby::Nearby>,
-    /// The copies the person's other devices offer, which this device's shell reads.
-    clipboard: Arc<super::clipboard::Clipboard>,
     /// The person's devices that hold a session with this one now, which their shell reads.
     online: Arc<super::online::Online>,
     /// The person's other devices heard on this device's local network, which their shell reads.
@@ -4714,7 +4706,6 @@ struct ReadingsHere {
     models: Arc<dyn PublishedResources>,
     accounts: Arc<dyn PublishedResources>,
     nearby: Arc<dyn PublishedResources>,
-    clipboard: Arc<dyn PublishedResources>,
     online: Arc<dyn PublishedResources>,
     lan: Arc<dyn PublishedResources>,
     workspace_sync: Arc<dyn PublishedResources>,
@@ -4759,8 +4750,6 @@ fn readings_here(parts: &BrokerParts<'_>) -> ReadingsHere {
     let accounts: Arc<dyn PublishedResources> = Arc::new(parts.online.accounts(parts.workspaces));
     // Nearby Send's offers and transfers, read by the person's shell over the shell link.
     let nearby: Arc<dyn PublishedResources> = Arc::new(parts.nearby.published());
-    // The copies the person's other devices offer, read by their shell over the shell link.
-    let clipboard: Arc<dyn PublishedResources> = Arc::new(parts.clipboard.published());
     // The person's devices that hold a session with this one now, read by their shell: what says
     // which of their devices it reaches at this moment.
     let online: Arc<dyn PublishedResources> = Arc::new(parts.online.published());
@@ -4809,7 +4798,6 @@ fn readings_here(parts: &BrokerParts<'_>) -> ReadingsHere {
         models,
         accounts,
         nearby,
-        clipboard,
         online,
         lan,
         workspace_sync,
@@ -4845,10 +4833,6 @@ fn kept_here(readings: &ReadingsHere) -> super::published::Published {
         Arc::clone(&readings.journal),
     )
     .serving(&[super::nearby::RESOURCE], Arc::clone(&readings.nearby))
-    .serving(
-        &[super::clipboard::RESOURCE],
-        Arc::clone(&readings.clipboard),
-    )
     .serving(&[super::online::RESOURCE], Arc::clone(&readings.online))
     .serving(
         &[tilo_workspace_service::workspaces::person_workspace::devices::NEARBY],

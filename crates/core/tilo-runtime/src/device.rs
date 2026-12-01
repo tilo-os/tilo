@@ -54,8 +54,6 @@ mod turn_dispatch;
 /// A workspace's apps moved to the store's newest releases as their person's standing choice.
 mod app_updates;
 pub mod capabilities;
-/// What the person copies on one device continuing on their others: the daemon carries it.
-pub mod clipboard;
 mod commits;
 mod compiled;
 /// Where a device keeps the machine code it compiled its packages into, under its data home: a

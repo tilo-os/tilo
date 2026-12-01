@@ -223,6 +223,19 @@ pub(crate) fn press_refused_notice(reason: &str) -> Notice {
     .staying(Some(Duration::from_secs(30)))
 }
 
+/// A copy the person's workspace refused to keep in their clipboard history, and why.
+pub(crate) fn clipboard_refused_notice(reason: &str) -> Notice {
+    Notice::new(
+        t("session-clipboard"),
+        1,
+        t("clipboard-not-kept-title"),
+        t_args(
+            "clipboard-not-kept-body",
+            &[("reason", reason.to_owned().into())],
+        ),
+    )
+}
+
 /// What a paste of files has to tell the person, or `None` when it went through.
 pub(crate) fn paste_notice(outcome: &crate::clipboard::paste::Outcome) -> Option<Notice> {
     use crate::clipboard::paste::Refused;

@@ -194,7 +194,9 @@ impl History {
             if index == 0 {
                 return false;
             }
-            if let Some(copy) = self.copies.remove(index) {
+            if let Some(mut copy) = self.copies.remove(index) {
+                // Copied again, it is as new as this copy: the history orders by when.
+                copy.created_ms = created_ms;
                 self.copies.push_front(copy);
             }
             return true;
@@ -292,7 +294,7 @@ impl History {
         before.saturating_sub(self.copies.len())
     }
 
-    /// Take up copies kept by the settings store, newest first, replacing what is here.
+    /// Take up the copies the person's records hold, newest first, replacing what is here.
     pub fn restore(&mut self, kept: impl IntoIterator<Item = Copy>) {
         self.copies = kept.into_iter().collect();
     }

@@ -2,15 +2,11 @@
 //! person's device panel, and pasting a chosen copy back into the app in
 //! front.
 //!
-//! What the person copies continues on their other devices through this
-//! device's daemon ([`remote`]): the session shares each copy with it and
-//! reads what their other devices offered from it, so a copy made on one of
-//! their devices is there on the next.
-//!
-//! A copy is kept as one format's bytes, content-addressed, and written
-//! through the device's settings document, so it survives the session: what
-//! the person pinned is still there tomorrow, and nothing lives in a file
-//! format of the clipboard's own.
+//! A copy is kept as one format's bytes, content-addressed, as a record of
+//! its own in the person's workspace ([`records`]): it survives the session,
+//! what the person pinned is still there tomorrow, and a copy made on one of
+//! their devices is there on the next as any record of theirs is. A copy its
+//! source marks secret is never kept, so it never leaves the device.
 //!
 //! What was copied is personal, so the copies are published as a reading of
 //! the clipboard's own service that only granted callers read: the panel
@@ -27,13 +23,12 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use std::path::Path;
 
 use serde_json::{Map, Value};
-use settings_store::clipboard_history::{ENABLED, HISTORY, StoredCopy, StoredHistory};
+use settings_store::clipboard_history::ENABLED;
 use settings_store::paste_shortcut::{self, PasteShortcut};
 use tilo_actions::{ActionOutput, ApiError, ResourceSpec};
 use tilo_compositor::clipboard_history::{
@@ -42,16 +37,15 @@ use tilo_compositor::clipboard_history::{
 use tilo_compositor::{Compositor, InputEvent, Selection};
 
 use crate::hosted::ClipboardCopy;
-use tilo_app_host::clipboard_continuity::RemoteCopy;
 use tilo_service::{Service, Started, decode, offer, reading};
 use tilo_ui_base::dnd::CopiedFiles;
 
 pub(crate) mod paste;
-mod remote;
+mod records;
 mod surface;
 use crate::controls::CLIPBOARD_RESOURCE;
 use crate::i18n::t;
-use remote::Remote;
+use records::Records;
 pub(crate) use surface::SurfaceClipboard;
 
 /// The clipboard's history and the read of the selection filling it.
@@ -80,17 +74,9 @@ pub(crate) struct Clipboard {
     /// The paste of files in flight, on its own thread, or the paste a session that stopped left
     /// behind to be undone.
     paste: RefCell<Option<paste::Paste>>,
-    /// Whether what was copied here since the last share still has to be offered to the person's
-    /// other devices. Shared with the thread that shares it, which puts it back when the daemon
-    /// could not be asked.
-    unshared: Arc<AtomicBool>,
-    /// When the copies the person's other devices offer were last read. The daemon reads them for
-    /// this session, so they are taken a few times a second rather than every turn of the loop,
-    /// and at once when something was copied here.
-    synced_at: Cell<Option<Instant>>,
-    /// This session's link to its device daemon for the clipboard, when it has one: what shares a
-    /// copy and reads the copies another device offers.
-    remote: RefCell<Option<Remote>>,
+    /// The history's records in the person's workspace, once the session reaches it: what keeps
+    /// each copy, and what brings the copies made on their other devices.
+    records: RefCell<Option<Records>>,
     /// What wakes the session's loop when a paste on its own thread is over.
     wake: tilo_service::Wake,
     /// The clipboard the session's own surfaces copy to and paste from.
@@ -136,14 +122,10 @@ impl crate::platform::clipboard::Clipboard for Clipboard {
 }
 
 impl Clipboard {
-    /// The history this device kept, newest first.
+    /// The history, empty until the person's records are read ([`Self::attach_daemon`]).
     pub(crate) fn new(wake: tilo_service::Wake) -> Self {
-        let mut history = History::default();
-        if ENABLED.get() {
-            history.restore(HISTORY.get().kept().into_iter().filter_map(copy_of));
-        }
         Self {
-            history: RefCell::new(history),
+            history: RefCell::new(History::default()),
             reading: RefCell::new(None),
             seen: Cell::new(0),
             secret: Cell::new(false),
@@ -153,9 +135,7 @@ impl Clipboard {
             files: RefCell::new(None),
             // A paste the last session was in the middle of is undone here.
             paste: RefCell::new(paste::Paste::unfinished(&wake)),
-            unshared: Arc::new(AtomicBool::new(true)),
-            synced_at: Cell::new(None),
-            remote: RefCell::default(),
+            records: RefCell::default(),
             shell: SurfaceClipboard::new(wake.clone()),
             wake,
             partners: RefCell::default(),
@@ -226,8 +206,6 @@ impl Clipboard {
         }
         if arrived {
             self.place.set(true);
-            // What the device they came from copied just before is read now, not on the next turn.
-            self.synced_at.set(None);
             (self.wake)();
         }
     }
@@ -294,16 +272,31 @@ impl Clipboard {
         };
         self.seen.set(change);
         self.shell.read(change, text_of(&mime, &bytes));
+        self.take_copy(&mimes, &mime, bytes);
+    }
+
+    /// Take what the selection offered, `mimes`, read as `mime`'s `bytes`: the files a paste into
+    /// a folder takes, and the history's copy unless the source marked it secret.
+    fn take_copy(&self, mimes: &[String], mime: &str, bytes: Vec<u8>) {
         let now = tilo_process_services::time::unix_now_ms();
-        let files = tilo_ui_base::dnd::is_file_mime(&mime)
-            .then(|| tilo_ui_base::dnd::copied_files(&mime, &String::from_utf8_lossy(&bytes)))
+        let files = tilo_ui_base::dnd::is_file_mime(mime)
+            .then(|| tilo_ui_base::dnd::copied_files(mime, &String::from_utf8_lossy(&bytes)))
             .filter(|files| !files.paths.is_empty());
         // What is not kept is still on the clipboard, as the app in front offered it: only the
-        // history the person can paste from again is off.
-        let kept = ENABLED.get() && self.history.borrow_mut().record(&mimes, &mime, bytes, now);
+        // history the person can paste from again is off. A secret is refused by the history.
+        let kept = ENABLED.get() && self.history.borrow_mut().record(mimes, mime, bytes, now);
         *self.files.borrow_mut() = files;
         if kept {
-            self.save();
+            // A copy the person keeps from their other devices stays on this one alone.
+            if continuing()
+                && let (Some(records), Some(copy)) = (
+                    self.records.borrow().as_ref(),
+                    self.history.borrow().copies().next(),
+                )
+            {
+                records.keep(copy.clone());
+            }
+            self.moved();
         }
     }
 
@@ -339,7 +332,10 @@ impl Clipboard {
         let changed =
             Copy::id_of_key(key).is_some_and(|id| self.history.borrow_mut().pin(id, pinned));
         if changed {
-            self.save();
+            if let Some(records) = self.records.borrow().as_ref() {
+                records.pin(key, pinned);
+            }
+            self.moved();
         }
         changed
     }
@@ -348,7 +344,10 @@ impl Clipboard {
     pub(crate) fn remove(&self, key: &str) -> bool {
         let changed = Copy::id_of_key(key).is_some_and(|id| self.history.borrow_mut().remove(id));
         if changed {
-            self.save();
+            if let Some(records) = self.records.borrow().as_ref() {
+                records.forget(key);
+            }
+            self.moved();
         }
         changed
     }
@@ -369,20 +368,26 @@ impl Clipboard {
             tracing::warn!(%error, "the clipboard's keeping setting was not saved");
             return;
         }
-        if on {
-            // What was kept before it was turned off is here to paste again.
-            self.history
-                .borrow_mut()
-                .restore(HISTORY.get().kept().into_iter().filter_map(copy_of));
-        }
         self.generation.set(self.generation.get().wrapping_add(1));
     }
 
     /// Clear the history, keeping what the person pinned. How many copies went.
     pub(crate) fn clear(&self) -> usize {
+        let unpinned: Vec<String> = self
+            .history
+            .borrow()
+            .copies()
+            .filter(|copy| !copy.pinned)
+            .map(Copy::key)
+            .collect();
         let cleared = self.history.borrow_mut().clear();
         if cleared > 0 {
-            self.save();
+            if let Some(records) = self.records.borrow().as_ref() {
+                for key in &unpinned {
+                    records.forget(key);
+                }
+            }
+            self.moved();
         }
         cleared
     }
@@ -411,117 +416,103 @@ impl Clipboard {
         }
     }
 
-    /// What the paste that just ended has to tell the person, if anything.
+    /// What the paste that just ended has to tell the person, and each copy the person's
+    /// workspace refused to keep, if anything.
     pub(crate) fn step_files(&self) -> Vec<crate::platform::notice::Notice> {
+        let mut notices: Vec<crate::platform::notice::Notice> = self
+            .records
+            .borrow()
+            .as_ref()
+            .map(Records::take_refused)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|reason| crate::notices::clipboard_refused_notice(&reason))
+            .collect();
         let mut paste = self.paste.borrow_mut();
         if !paste.as_ref().is_some_and(paste::Paste::finished) {
-            return Vec::new();
+            return notices;
         }
         let Some(mut done) = paste.take() else {
-            return Vec::new();
+            return notices;
         };
         drop(paste);
-        crate::notices::paste_notice(&done.outcome())
-            .into_iter()
-            .collect()
+        notices.extend(crate::notices::paste_notice(&done.outcome()));
+        notices
     }
 
-    /// This session's link to its device daemon for the clipboard: from now on what is copied
-    /// here is shared through it, and the copies the person's other devices offer are read from
-    /// it.
+    /// Keep the history as records of the person's workspace, which the device's daemon holds:
+    /// from now on what is copied here is a record of its own, and the copies made on the
+    /// person's other devices come with theirs. `device` is this device.
     pub(crate) fn attach_daemon(
         &self,
         daemon: &tilo_session_client::daemon_documents::DaemonShell,
+        content: &Arc<crate::record_content::RecordContent>,
         person: [u8; 32],
+        device: [u8; 32],
     ) {
-        *self.remote.borrow_mut() = Some(Remote::attach(daemon, person, Arc::clone(&self.wake)));
+        let store = Arc::new(records::DaemonStore::new(daemon, &person, content));
+        self.attach_records(store, &person, &device);
     }
 
-    /// Share what was copied here with the person's other devices, and take what they copied
-    /// there, through the device's daemon. Returns whether the history changed. What another
-    /// device shared joins the history marked with the device it came from, and is never offered
-    /// back: a copy belongs to the device it was made on.
+    /// Keep the history as records of `store`.
+    fn attach_records(&self, store: Arc<dyn records::Store>, person: &[u8; 32], device: &[u8; 32]) {
+        let records = Records::start(
+            store,
+            hex::encode(device),
+            hex::encode(person),
+            Arc::clone(&self.wake),
+        );
+        // What was copied before the workspace was reached is kept now.
+        if continuing() {
+            for copy in self
+                .history
+                .borrow()
+                .copies()
+                .filter(|copy| copy.from.is_none())
+            {
+                records.keep(copy.clone());
+            }
+        }
+        *self.records.borrow_mut() = Some(records);
+    }
+
+    /// Take the copies the person's records hold, made here and on their other devices, into
+    /// the history. Returns whether the history changed. A copy of files another device made
+    /// names paths there, and is left out here.
     pub(crate) fn sync_continuity(&self) -> bool {
-        let remote = self.remote.borrow();
-        let Some(remote) = remote.as_ref() else {
+        // With clipboard continuity off, this device's history is its own: it neither takes the
+        // records nor writes them, and keeps what was copied here for this session.
+        if !continuing() {
+            return false;
+        }
+        let taken = self.records.borrow().as_ref().and_then(Records::take);
+        let Some(copies) = taken else {
             return false;
         };
-        let now = Instant::now();
-        let due = self
-            .synced_at
-            .get()
-            .is_none_or(|at| now.duration_since(at) >= SYNC_EVERY);
-        if !due && !self.unshared.load(Ordering::Relaxed) {
+        let copies: Vec<Copy> = copies
+            .into_iter()
+            .filter(|copy| copy.from.is_none() || !tilo_ui_base::dnd::is_file_mime(&copy.mime))
+            .collect();
+        let before: BTreeSet<[u8; 32]> =
+            self.history.borrow().copies().map(|copy| copy.id).collect();
+        if self.history.borrow().copies().eq(copies.iter()) {
             return false;
         }
-        self.synced_at.set(Some(now));
-        let changed = self.import_offered(&remote.reading().copies);
-        if self.unshared.swap(false, Ordering::Relaxed) {
-            let entries = self.shareable();
-            if !entries.is_empty() {
-                remote.share(entries, Arc::clone(&self.unshared), Arc::clone(&self.wake));
-            }
-        }
-        changed
-    }
-
-    /// Take `copies`, what the person's other devices offer, into the history: newest first, each
-    /// saying the device it came from. Returns whether the history changed.
-    fn import_offered(&self, copies: &[RemoteCopy]) -> bool {
-        let mut changed = false;
+        // What the devices sharing the person's keyboard and pointer copy goes on the clipboard
+        // here as it arrives.
+        if let Some(newest) = copies.first()
+            && !before.contains(&newest.id)
+            && newest
+                .from
+                .as_ref()
+                .is_some_and(|from| self.partners.borrow().contains(from))
         {
-            let partners = self.partners.borrow();
-            let mut history = self.history.borrow_mut();
-            // Newest first, so the front of the history is what was copied last there too.
-            for entry in copies.iter().rev() {
-                let Ok(bytes) = hex::decode(&entry.bytes) else {
-                    continue;
-                };
-                let mut copy = Copy::new(&entry.mime, bytes, entry.created_unix_ms);
-                copy.pinned = entry.pinned;
-                copy.from = Some(entry.origin.clone());
-                let partner = partners.contains(&entry.origin);
-                let imported = history.import(copy);
-                changed |= imported;
-                if imported && partner {
-                    self.place.set(true);
-                }
-            }
-        }
-        if changed {
-            self.save();
-        }
-        if self.place.get() {
+            self.place.set(true);
             (self.wake)();
         }
-        changed
-    }
-
-    /// What was copied here, as copies the daemon carries: a copy that came from another device is
-    /// theirs, and a list of files names paths that only mean something on this device.
-    fn shareable(&self) -> Vec<remote::Shared> {
-        let mut entries = Vec::new();
-        for copy in self.history.borrow().copies() {
-            if copy.from.is_some() {
-                continue;
-            }
-            match copy.mime.as_str() {
-                TEXT_MIME => {
-                    if copy.text().is_none() {
-                        continue;
-                    }
-                }
-                mime if SHARED_MIMES.contains(&mime) => {}
-                _ => continue,
-            }
-            entries.push(remote::Shared {
-                mime: copy.mime.clone(),
-                bytes: copy.bytes.clone(),
-                created_unix_ms: copy.created_ms,
-                pinned: copy.pinned,
-            });
-        }
-        entries
+        self.history.borrow_mut().restore(copies);
+        self.generation.set(self.generation.get().wrapping_add(1));
+        true
     }
 
     /// Queue what quick settings asked for, for the loop that has the compositor.
@@ -730,29 +721,9 @@ impl Clipboard {
         }
     }
 
-    /// Write the history through this device's settings document.
-    fn save(&self) {
-        let stored = StoredHistory {
-            copies: self
-                .history
-                .borrow()
-                .copies()
-                .map(|copy| {
-                    StoredCopy::of(
-                        &copy.mime,
-                        &copy.bytes,
-                        copy.created_ms,
-                        copy.pinned,
-                        copy.from.as_deref(),
-                    )
-                })
-                .collect(),
-        };
-        self.unshared.store(true, Ordering::Relaxed);
+    /// Tell the history's readers it moved.
+    fn moved(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));
-        if let Err(error) = HISTORY.set(stored) {
-            tracing::warn!(%error, "the clipboard history was not saved");
-        }
     }
 }
 
@@ -859,13 +830,6 @@ fn clipboard_resource() -> ResourceSpec {
 )]
 pub(crate) struct ClipboardRoot;
 
-/// How often the copies the person's other devices offer are read when nothing was copied here.
-const SYNC_EVERY: Duration = Duration::from_millis(500);
-
-/// The formats that mean the same thing on every device: pictures and formatted text. A file list
-/// is a copy of paths, which a paste on another device could not open.
-const SHARED_MIMES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "text/html"];
-
 /// The first file a copy of files names.
 fn first_name(copy: &Copy) -> Option<String> {
     if !tilo_ui_base::dnd::is_file_mime(&copy.mime) {
@@ -876,16 +840,10 @@ fn first_name(copy: &Copy) -> Option<String> {
     Some(name.to_string_lossy().into_owned())
 }
 
-/// The copy a stored one holds; `None` for one whose payload did not survive.
-fn copy_of(stored: StoredCopy) -> Option<Copy> {
-    let bytes = stored.payload();
-    if bytes.is_empty() {
-        return None;
-    }
-    let mut copy = Copy::new(&stored.mime, bytes, stored.created_ms);
-    copy.pinned = stored.pinned;
-    copy.from = stored.from;
-    Some(copy)
+/// Whether the person lets what they copy continue on their other devices: clipboard continuity
+/// under the master switch, each on unless they turned it off.
+fn continuing() -> bool {
+    settings_store::continuity_privacy::ContinuityCapability::Clipboard.allowed()
 }
 
 /// The text a copy of `mime` 's `bytes` pastes as, when it is text.
@@ -917,56 +875,5 @@ pub(crate) fn offer_files(compositor: &mut Compositor, files: &CopiedFiles) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A copy another of the person's devices made.
-    fn offered(origin: &str, text: &str, created_unix_ms: u64) -> RemoteCopy {
-        RemoteCopy {
-            origin: origin.to_owned(),
-            mime: TEXT_MIME.to_owned(),
-            bytes: hex::encode(text.as_bytes()),
-            created_unix_ms,
-            pinned: false,
-        }
-    }
-
-    /// What the person copied on another device joins the history newest first, saying which
-    /// device it came from, and is never offered back: a copy belongs to the device it was made
-    /// on.
-    #[test]
-    fn a_copy_from_another_device_joins_the_history_and_is_never_shared_back() {
-        let _home = tilo_test_env::TestHome::new().expect("a home");
-        let clipboard = Clipboard::new(Arc::new(|| {}));
-        let copies = vec![
-            offered("laptop", "made there", 20),
-            offered("desk", "made before", 10),
-        ];
-        assert!(
-            clipboard.import_offered(&copies),
-            "the copies are new to the history"
-        );
-        let listed: Vec<(Option<String>, Option<String>)> = clipboard
-            .history
-            .borrow()
-            .copies()
-            .map(|copy| (copy.text().map(str::to_owned), copy.from.clone()))
-            .collect();
-        assert_eq!(
-            listed,
-            vec![
-                (Some("made there".to_owned()), Some("laptop".to_owned())),
-                (Some("made before".to_owned()), Some("desk".to_owned())),
-            ],
-            "newest first, each saying the device it came from"
-        );
-        assert!(
-            !clipboard.import_offered(&copies),
-            "the same copies are not taken twice"
-        );
-        assert!(
-            clipboard.shareable().is_empty(),
-            "a copy from another device is never offered back"
-        );
-    }
-}
+#[path = "tests.rs"]
+mod tests;

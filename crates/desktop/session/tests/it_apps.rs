@@ -40,6 +40,8 @@ mod bar_panels;
 mod canvas_chrome;
 #[path = "canvas_point.rs"]
 mod canvas_point;
+#[path = "clipboard_devices.rs"]
+mod clipboard_devices;
 #[path = "clipboard_files.rs"]
 mod clipboard_files;
 #[path = "collab.rs"]

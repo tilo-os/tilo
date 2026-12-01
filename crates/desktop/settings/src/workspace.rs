@@ -31,8 +31,9 @@ pub const EVERY_SETTER: &[&str] = &[
 ];
 
 /// The settings' surface: every declared section's kind, and the app preferences' kind, each
-/// written by the family of setters `set-*`, one per setting. What the store checks a write of
-/// the settings against, on every device that holds them.
+/// written by the family of setters `set-*`, one per setting; and the clipboard history's
+/// copies. What the store checks a write of the settings against, on every device that holds
+/// them.
 #[must_use]
 pub fn surface_json() -> &'static str {
     static JSON: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -42,7 +43,7 @@ pub fn surface_json() -> &'static str {
             .filter(|(section, _)| !placement::per_app(section))
             .map(|(section, _)| placement::kind(section))
             .chain([placement::APP_KIND.to_owned()]);
-        let resources: Vec<Value> = kinds
+        let mut resources: Vec<Value> = kinds
             .map(|kind| {
                 serde_json::json!({
                     "kind": kind,
@@ -52,6 +53,17 @@ pub fn surface_json() -> &'static str {
                 })
             })
             .collect();
+        // The person's clipboard history: one record per copy, kept, pinned and forgotten.
+        resources.push(serde_json::json!({
+            "kind": crate::clipboard_history::KIND,
+            "label": crate::clipboard_history::KIND,
+            "version": 1,
+            "verbs": [
+                {"id": crate::clipboard_history::KEEP, "kind": "undoable"},
+                {"id": crate::clipboard_history::PIN, "kind": "undoable"},
+                {"id": crate::clipboard_history::FORGET, "kind": "undoable"},
+            ],
+        }));
         tilo_canonical_json::to_string(&serde_json::json!({ "resources": resources }))
     })
 }

@@ -2426,9 +2426,13 @@ impl Device {
             // on a port the machine gives it rather than the one port a computer's single runtime
             // takes: the person's other devices reach it at the address its endpoint says.
             .env(tilo_runtime::device::services::PORT_ENV, "0")
-            // This device's files daemon serves beside the session in its own runtime directory,
-            // where the session finds the daemon's link to the network (`fs::net`).
-            .env("TILO_FS_BLOB_SOCKET", root.join("runtime/fs-blobs.sock"))
+            // The device's content shelf is its daemon's own, beside its other sockets: no files
+            // daemon mounts a workspace here, and the daemon's shelf asks the person's other
+            // devices for the bytes a record names that this one lacks.
+            .env(
+                launcher::services::BLOB_SOCKET_ENV,
+                root.join("runtime/tilo").join(tilo_runtime::BLOB_SOCKET),
+            )
             // The apps installed on this device: what its shell opens, and what it starts them from.
             .env("TILO_APPS_DATA_DIR", root.join("data/tilo-apps"))
             // This device keeps the channel keys of the workspaces it is in here, as a machine with
@@ -3141,6 +3145,19 @@ impl Device {
                 self.showing()
             });
         tilo_actions::remote::application_open_target(&workspace, app)
+    }
+
+    /// The clipboard this device's session serves its apps, as an app on this device reaches it.
+    pub fn clipboard(&self) -> tilo_clipboard::service::Connected {
+        let socket = tilo_paths::xdg::service_socket_in(
+            self.home.path().join("runtime"),
+            launcher::services::CLIPBOARD_SERVICE,
+        );
+        let stream =
+            tilo_test_env::wait_for(format!("{} serving its clipboard", self.label), || {
+                tilo_clipboard::service::connect_session(&socket)
+            });
+        tilo_clipboard::service::Connected::connect(stream).expect("the clipboard answers")
     }
 
     /// What this device publishes as `resource`'s `action`, whoever publishes it.

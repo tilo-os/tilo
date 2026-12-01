@@ -1,92 +1,99 @@
-//! This device's clipboard history: the copies the person can paste from again, with what they
-//! pinned. A copy is one format's bytes, text as UTF-8 or one binary format. Secret copies never
-//! reach this section, so nothing here decides what may be kept.
+//! The person's clipboard history: each copy one record in their own workspace, which every
+//! device of theirs takes part in, so a copy made on one device is there to paste on the next.
 //!
-//! ```json
-//! "clipboard": {
-//!   "history": { "copies": [{ "mime": "text/plain;charset=utf-8",
-//!                             "bytes": "aGVsbG8=", "created_ms": 1761900000000,
-//!                             "pinned": true, "from": null }] }
-//! }
-//! ```
+//! A record holds what describes the copy and the reference of its bytes, never the bytes: those
+//! are content of the record, sealed on the device's content shelf under a key the record carries
+//! and handed to the person's other devices on the record's route, as any record's pictures are. One copy
+//! written is one record changed, so a history near its bounds never crosses as one frame.
+//!
+//! A copy its source marks secret (a password manager's hint, a secret field) is never a record:
+//! the session keeps none of it, so nothing of it is in the workspace's history or reaches
+//! another device.
+//!
+//! The one setting left in the section is whether this device keeps what the person copies.
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 
 use crate::Key;
 
 pub const SECTION: &str = "clipboard";
 
+/// The kind of one copy's record.
+pub const KIND: &str = "clipboard.copy";
+/// What every copy's record id is under: `clipboard/<key>`, the key its bytes name.
+pub const WITHIN: &str = "clipboard";
+/// The verb that keeps a copy, and writes it again when it is copied once more.
+pub const KEEP: &str = "keep";
+/// The verb that pins or unpins a copy.
+pub const PIN: &str = "pin";
+/// The verb that forgets a copy.
+pub const FORGET: &str = "forget";
+
+/// The most copies the history keeps, pinned ones beside.
 pub const MAX_COPIES: usize = 50;
+/// The most bytes one copy carries.
 pub const MAX_COPY_BYTES: usize = 256 * 1024;
+/// The most bytes the copies carry together, pinned ones beside.
 pub const MAX_HISTORY_BYTES: usize = 4 * 1024 * 1024;
 
+/// One copy as its record holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StoredCopy {
+pub struct CopyRecord {
+    /// The format its bytes are in.
     pub mime: String,
-    /// Its bytes, base64: the document is JSON.
-    pub bytes: String,
+    /// Its bytes as a record names data it keeps outside itself: their hash, their size and the
+    /// sealed reference they are kept under, which the workspace reads as content the record
+    /// names and hands to the person's other devices.
+    pub content: String,
+    /// How many bytes it carries.
+    pub size: u64,
     /// When it was copied, in Unix milliseconds.
     pub created_ms: u64,
+    /// Whether the person keeps it when the history is cleared or full.
+    #[serde(default)]
     pub pinned: bool,
-    #[serde(default)]
-    pub from: Option<String>,
+    /// The device it was copied on, by its public key in lower-case hex.
+    pub device: String,
 }
 
-impl StoredCopy {
-    #[must_use]
-    pub fn of(mime: &str, bytes: &[u8], created_ms: u64, pinned: bool, from: Option<&str>) -> Self {
-        Self {
-            mime: mime.to_owned(),
-            bytes: BASE64.encode(bytes),
-            created_ms,
-            pinned,
-            from: from.map(str::to_owned),
+/// The id of the record of the copy `key` names.
+#[must_use]
+pub fn record_id(key: &str) -> String {
+    format!("{WITHIN}/{key}")
+}
+
+/// The key of the copy whose record is `id`, when it is one.
+#[must_use]
+pub fn key_of(id: &str) -> Option<&str> {
+    id.strip_prefix(WITHIN)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .filter(|key| !key.is_empty())
+}
+
+/// The copies to forget so `records` (each with its record id) keep within the bounds: the oldest
+/// unpinned ones, past [`MAX_COPIES`] copies or [`MAX_HISTORY_BYTES`] bytes of unpinned ones.
+/// What the person pinned is never forgotten for room.
+#[must_use]
+pub fn over_bounds(records: &[(String, CopyRecord)]) -> Vec<String> {
+    let mut unpinned: Vec<&(String, CopyRecord)> =
+        records.iter().filter(|(_, copy)| !copy.pinned).collect();
+    // Newest first: what stays is what was copied last.
+    unpinned.sort_by(|(left_id, left), (right_id, right)| {
+        (right.created_ms, right_id).cmp(&(left.created_ms, left_id))
+    });
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    let room = u64::try_from(MAX_HISTORY_BYTES).unwrap_or(u64::MAX);
+    let mut forgotten = Vec::new();
+    for (id, copy) in unpinned {
+        count = count.saturating_add(1);
+        bytes = bytes.saturating_add(copy.size);
+        if count > MAX_COPIES || bytes > room {
+            forgotten.push(id.clone());
         }
     }
-
-    /// The payload bytes; empty when the stored text is not base64.
-    #[must_use]
-    pub fn payload(&self) -> Vec<u8> {
-        BASE64.decode(self.bytes.as_bytes()).unwrap_or_default()
-    }
+    forgotten
 }
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StoredHistory {
-    #[serde(default)]
-    pub copies: Vec<StoredCopy>,
-}
-
-impl StoredHistory {
-    #[must_use]
-    pub fn kept(&self) -> Vec<StoredCopy> {
-        let mut total = 0usize;
-        let mut kept = Vec::new();
-        for copy in &self.copies {
-            let bytes = copy.payload();
-            let size = bytes.len();
-            if copy.mime.is_empty()
-                || size == 0
-                || size > MAX_COPY_BYTES
-                || total.saturating_add(size) > MAX_HISTORY_BYTES
-            {
-                continue;
-            }
-            total = total.saturating_add(size);
-            kept.push(copy.clone());
-            if kept.len() == MAX_COPIES {
-                break;
-            }
-        }
-        kept
-    }
-}
-
-pub const HISTORY: Key<StoredHistory> = Key::new(SECTION, "history", StoredHistory::default);
 
 /// Whether this device keeps what the person copies, to paste again later. Turning it off stops
 /// new copies being kept; the copies already kept stay until they are forgotten.
@@ -96,60 +103,59 @@ pub const ENABLED: Key<bool> = Key::new(SECTION, "enabled", || true);
 mod tests {
     use super::*;
 
-    fn copy(text: &str, pinned: bool) -> StoredCopy {
-        StoredCopy::of(
-            "text/plain;charset=utf-8",
-            text.as_bytes(),
-            1_761_900_000_000,
-            pinned,
-            None,
+    fn record(created_ms: u64, size: u64, pinned: bool) -> (String, CopyRecord) {
+        (
+            record_id(&format!("{created_ms:064x}")),
+            CopyRecord {
+                mime: "image/png".to_owned(),
+                content: format!("{created_ms:064x}"),
+                size,
+                created_ms,
+                pinned,
+                device: "ab".repeat(32),
+            },
         )
     }
 
     tilo_test_env::scenario! {
-        fn the_stored_clipboard_history_keeps_what_it_can;
+        fn the_history_keeps_within_its_bounds_and_never_forgets_a_pin;
 
-        phase a_copy_survives_the_document_and_pinned_ones_are_marked;
+        phase the_oldest_unpinned_copies_go_past_the_count;
         {
-            let sealed = StoredHistory {
-                copies: vec![copy("hello", true), copy("bye", false)],
-            };
-            let document = serde_json::to_value(&sealed).expect("stored");
-            let back: StoredHistory = serde_json::from_value(document).expect("read");
-            assert_eq!(back, sealed);
-            assert_eq!(back.kept()[0].payload(), b"hello");
-            assert!(back.kept()[0].pinned);
-            assert_eq!(back.kept()[1].payload(), b"bye");
+            let mut records: Vec<_> = (0..u64::try_from(MAX_COPIES).unwrap_or(0) + 3)
+                .map(|at| record(at, 10, false))
+                .collect();
+            records.push(record(0, 10, true));
+            let forgotten = over_bounds(&records);
+            assert_eq!(
+                forgotten,
+                [record(2, 0, false).0, record(1, 0, false).0, record(0, 0, false).0],
+                "the three oldest unpinned copies go, and the pinned one as old stays"
+            );
         }
 
-        phase what_cannot_be_kept_is_dropped_and_the_rest_stays_in_order;
+        phase the_oldest_unpinned_copies_go_past_the_bytes;
         {
-            let huge = StoredCopy::of("image/png", &vec![b'x'; MAX_COPY_BYTES + 1], 1, false, None);
-            let empty = StoredCopy::of("text/plain", b"", 2, false, None);
-            let nameless = StoredCopy::of("", b"x", 3, false, None);
-            let not_base64 = StoredCopy {
-                mime: "text/plain".into(),
-                bytes: "not base64!".into(),
-                created_ms: 4,
-                pinned: false,
-                from: None,
-            };
-            let history = StoredHistory {
-                copies: vec![
-                    copy("first", true),
-                    huge,
-                    empty,
-                    nameless,
-                    not_base64,
-                    copy("last", false),
-                ],
-            };
-            let kept = history.kept();
-            let texts: Vec<String> = kept
-                .iter()
-                .map(|copy| String::from_utf8_lossy(&copy.payload()).into_owned())
-                .collect();
-            assert_eq!(texts, ["first", "last"]);
+            let big = u64::try_from(MAX_COPY_BYTES).unwrap_or(0);
+            let records: Vec<_> = (0..20).map(|at| record(at, big, at == 0)).collect();
+            let forgotten = over_bounds(&records);
+            let kept = u64::try_from(MAX_HISTORY_BYTES).unwrap_or(0) / big;
+            assert_eq!(
+                forgotten.len(),
+                usize::try_from(19 - kept).unwrap_or(0),
+                "unpinned copies past the bytes go: {forgotten:?}"
+            );
+            assert!(
+                !forgotten.contains(&record(0, 0, true).0),
+                "a pinned copy stays whatever the bytes"
+            );
+        }
+
+        phase a_record_id_names_its_copy;
+        {
+            assert_eq!(key_of(&record_id("cafe")), Some("cafe"));
+            assert_eq!(key_of("clipboard/"), None);
+            assert_eq!(key_of("settings/clipboard"), None);
         }
     }
 }

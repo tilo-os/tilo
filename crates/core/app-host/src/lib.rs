@@ -56,13 +56,11 @@ pub use collab_app_broker::held_launch::LaunchSources;
 pub mod collab_broker;
 /// The workspaces' governance state and their durable op history, held on every host.
 pub use tilo_broker_core::{collab_core, collab_history};
-/// Nearby Send published as a resource: the devices in reach, the offers another
-/// device made, and the actions that answer them.
-/// Clipboard continuity published as a resource: the copies the person's other devices offer.
-pub mod clipboard_continuity;
 pub mod collab_inbound;
 pub mod collab_outbound;
 pub mod local_document_action;
+/// Nearby Send published as a resource: the devices in reach, the offers another
+/// device made, and the actions that answer them.
 pub mod nearby_send;
 /// What a host answers for this device's writes, shared with the hosts that run the broker.
 pub use tilo_broker_core::workspace_commits;

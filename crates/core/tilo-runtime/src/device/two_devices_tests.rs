@@ -29,8 +29,6 @@ use crate::device::workspaces::ServiceWorkspaces;
 /// second logged in with a ticket the first issued.
 pub(in crate::device) struct TwoDevices {
     pub(in crate::device) person: [u8; 32],
-    /// The workspace both are members of.
-    pub(in crate::device) workspace: String,
     pub(in crate::device) first: Arc<ServiceWorkspaces>,
     pub(in crate::device) first_cert: DeviceCert,
     /// The first device's own actions, its root-only ones among them.
@@ -70,7 +68,7 @@ impl Content {
 
 pub(in crate::device) async fn two_devices() -> TwoDevices {
     let Issuing {
-        workspace,
+        workspace: _,
         issuer,
         state,
         issuer_cert: _,
@@ -151,7 +149,6 @@ pub(in crate::device) async fn two_devices() -> TwoDevices {
         .spawn();
     TwoDevices {
         person,
-        workspace: workspace.to_string(),
         first: issuer,
         first_cert,
         first_tickets: tickets,
