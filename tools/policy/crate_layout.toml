@@ -11,7 +11,6 @@ platform = [
     "tilo-locale -> tilo-formats",
     "tilo-locale -> tilo-resource",
     "tilo-locale -> tilo-settings-model",
-    "tilo-locale -> tilo-ui",
     "tilo-locale -> tilo-ui-base",
     "tilo-locale -> tilo-ui-controls",
     "tilo-secrets -> tilo-seal",
@@ -47,10 +46,6 @@ core = [
     "tilo-app-host -> tilo-recurrence",
     "tilo-app-host -> tilo-settings-store",
     "tilo-app-host -> tilo-test-env",
-    "tilo-app-host -> tilo-ui",
-    "tilo-app-host -> tilo-ui-base",  # the core and the UI library are the base layer: the daemon words dates and clocks as a window does
-    "tilo-app-host -> tilo-ui-controls",
-    "tilo-app-host -> tilo-ui-model",
     "tilo-app-host -> tilo-web-search",
     "tilo-app-host -> tilo-workspace-agent",
     "tilo-broker-core -> tilo-desktop-model",
@@ -91,7 +86,6 @@ core = [
     "tilo-package-store -> tilo-formats",
     "tilo-peer-state -> tilo-desktop-model",
     "tilo-peer-state -> tilo-session-core",
-    "tilo-peer-state -> tilo-ui",
     "tilo-person-services -> account-credentials",
     "tilo-person-services -> tilo-account-probe",
     "tilo-person-services -> tilo-accounts",
@@ -148,7 +142,6 @@ core = [
 services = [
     "tilo-crash-reports -> tilo-formats",
     "tilo-crash-reports -> tilo-service",
-    "tilo-crash-reports -> tilo-ui",
     "tilo-crash-reports -> tilo-ui-base",  # a device service words a report as the window that shows it does
     "tilo-media-controls -> tilo-media",
     "tilo-projector-broker -> tilo-callstream",
