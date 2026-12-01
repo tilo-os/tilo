@@ -2424,13 +2424,14 @@ fn launch_verdicts(spec: &Spec, bundle: &Bundle, connection: &Connection) -> Ver
 }
 
 /// What a window with no workspace decides of `action` when its launch did not decide it. The
-/// app's own declared actions on its own records are the person's own to run; the app's network
-/// is the launch's decision, and one that decided none did not grant it; device services and
-/// other apps' or the session's resources are by grant, and with no workspace nothing granted
-/// them; a node kept in a workspace this device does not have is not here.
+/// app's own declared actions, and those of the packages it is made with, on their own records
+/// are the person's own to run; their network is the launch's decision, and one that decided
+/// none did not grant it; device services and other apps' or the session's resources are by
+/// grant, and with no workspace nothing granted them; a node kept in a workspace this device
+/// does not have is not here.
 fn local_verdict(
     action: &tilo_actions::shown::ShownAction,
-    own: &str,
+    own: &[&str],
 ) -> tilo_actions::shown::ActionVerdict {
     use tilo_action_policy::Level;
     use tilo_actions::ActionKind;
@@ -2443,7 +2444,11 @@ fn local_verdict(
         ActionVerdict::Refused(Refusal::unnamed(NETWORK_REFUSED))
     } else if action.reached().is_some() || action.kind_needed == ActionKind::Outside {
         ActionVerdict::Refused(Refusal::unnamed(REACH_REFUSED))
-    } else if action.node.id_at(Level::App) == Some(own) {
+    } else if action
+        .node
+        .id_at(Level::App)
+        .is_some_and(|app| own.contains(&app))
+    {
         ActionVerdict::Allowed
     } else {
         ActionVerdict::Refused(Refusal::unnamed(REFUSED))
@@ -3072,13 +3077,23 @@ impl Hosted {
             .update(tilo_actions::verdicts::Verdicts::take_missed);
         // A window with no workspace keeps its records on this device, and has no device to ask
         // about what it shows: what the launch handed over stands, and what it did not decide is
-        // decided here, as a device decides a joined window's. The app's own declared actions on
-        // its own records are the person's; the app's network is the launch's decision, which one
-        // that decided none did not grant; device services and other apps' resources are by
-        // grant, and no workspace here granted them; a node kept in a workspace this device does
-        // not have is not here.
+        // decided here, as a device decides a joined window's. The app's own declared actions,
+        // and those of the packages it is made with, on their own records are the person's;
+        // their network is the launch's decision, which one that decided none did not grant;
+        // device services and other apps' resources are by grant, and no workspace here granted
+        // them; a node kept in a workspace this device does not have is not here.
         if self.connection.is_local() {
-            let own = self.spec.app.as_str();
+            // What the app is made with is installed with it, and the launch asks for its
+            // actions beside the app's ([`launch_verdicts`]): a scenario filling the packages it
+            // is made with writes their own sample records as the app's own.
+            let own: Vec<&str> = std::iter::once(self.spec.app.as_str())
+                .chain(
+                    self.bundle
+                        .imports
+                        .iter()
+                        .map(|import| import.meta.app.as_str()),
+                )
+                .collect();
             let unanswered = verdicts.permissions.borrow().unanswered();
             if unanswered.is_empty() {
                 return missed;
@@ -3086,7 +3101,7 @@ impl Hosted {
             let decisions: Vec<tilo_actions::shown::ActionDecision> = unanswered
                 .into_iter()
                 .map(|action| tilo_actions::shown::ActionDecision {
-                    verdict: local_verdict(&action, own),
+                    verdict: local_verdict(&action, &own),
                     action,
                 })
                 .collect();
@@ -7125,33 +7140,46 @@ mod local_verdicts {
     };
 
     const NOTES: &str = "so.tilo.notes";
+    /// A package Notes is made with, which its scenario fills its own sample records through.
+    const DISCUSSION: &str = "so.tilo.lang.discussion";
 
-    /// A window with no workspace decides what its launch did not: the app's own declared actions
-    /// on its own records are the person's; its network is the launch's decision, and this launch
-    /// granted none; device services and other apps' resources are by grant; a node in a
-    /// workspace this device does not have is not here.
+    /// A window with no workspace decides what its launch did not: the app's own declared actions,
+    /// and those of the packages it is made with, on their own records are the person's; their
+    /// network is the launch's decision, and this launch granted none; device services and other
+    /// apps' resources are by grant; a node in a workspace this device does not have is not here.
     #[test]
     fn a_window_with_no_workspace_decides_what_its_launch_did_not() {
+        let own = [NOTES, DISCUSSION];
         assert_eq!(
-            local_verdict(&ShownAction::app(NOTES, ActionKind::Undoable), NOTES),
+            local_verdict(&ShownAction::app(NOTES, ActionKind::Undoable), &own),
             ActionVerdict::Allowed,
             "the app's own declared actions are the person's own to run"
         );
         assert_eq!(
+            local_verdict(&ShownAction::app(DISCUSSION, ActionKind::Undoable), &own),
+            ActionVerdict::Allowed,
+            "a package the app is made with is its own: it writes its sample records as the app's"
+        );
+        assert_eq!(
             local_verdict(
                 &ShownAction::app("so.tilo.tasks", ActionKind::Undoable),
-                NOTES
+                &own
             ),
             ActionVerdict::Refused(Refusal::unnamed(REFUSED)),
             "another app's resources are by grant"
         );
         assert_eq!(
-            local_verdict(&ShownAction::network(NOTES), NOTES),
+            local_verdict(&ShownAction::network(NOTES), &own),
             ActionVerdict::Refused(Refusal::unnamed(NETWORK_REFUSED)),
             "the net is the launch's decision, and this launch granted none"
         );
         assert_eq!(
-            local_verdict(&ShownAction::reach(NOTES, "smtp.send"), NOTES),
+            local_verdict(&ShownAction::network(DISCUSSION), &own),
+            ActionVerdict::Refused(Refusal::unnamed(NETWORK_REFUSED)),
+            "a package the app is made with reaches no net its app's launch did not"
+        );
+        assert_eq!(
+            local_verdict(&ShownAction::reach(NOTES, "smtp.send"), &own),
             ActionVerdict::Refused(Refusal::unnamed(REACH_REFUSED)),
             "an outside capability of the app's is by grant"
         );
@@ -7160,7 +7188,7 @@ mod local_verdicts {
             ..ShownAction::app(NOTES, ActionKind::Undoable)
         };
         assert_eq!(
-            local_verdict(&elsewhere, NOTES),
+            local_verdict(&elsewhere, &own),
             ActionVerdict::Refused(Refusal::unnamed(NOT_HERE)),
             "a node kept in a workspace this device does not have is not here"
         );
