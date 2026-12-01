@@ -649,3 +649,30 @@ fn a_view_that_reads_the_field_the_person_typed_into_a_code_editor_is_drawn_agai
         "the view that reads the title is drawn again with it: {said:?}"
     );
 }
+
+/// A detail page draws again after a splice to the record it shows: typing into the field of the
+/// book opened beside the shelf puts the badge that reads the same field in the page.
+#[test]
+fn a_detail_page_is_drawn_again_after_a_typed_edit() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::open(DETAILBOX, "ada", Window::in_harness);
+    session.window.press_named("Add a book");
+    session.settle();
+    session.window.press_named("Untitled");
+    session.settle();
+    let at = session.field("title");
+    session.window.click_at(at.0, at.1);
+    session.settle();
+    session.window.type_text("hello");
+    session.settle();
+    let said: Vec<String> = session
+        .window
+        .a11y()
+        .into_iter()
+        .filter_map(|(_, node)| node.label().map(|label| label.trim().to_owned()))
+        .collect();
+    assert!(
+        said.iter().any(|label| label == "Changed"),
+        "the detail page reads the title it edits: {said:?}"
+    );
+}
