@@ -4342,7 +4342,10 @@ fn a_programs_ask_what_the_device_is_reaches_the_device_not_an_agents_key() {
             "params": {"name": "tilo_do",
                 "arguments": {"path": "devices#found", "args": {}, "wait_ms": 25_000}}}),
     );
-    assert_ne!(made["result"]["isError"], true, "the person is made: {made}");
+    assert_ne!(
+        made["result"]["isError"], true,
+        "the person is made: {made}"
+    );
 
     // The person's part serves as a computer that keeps no root of theirs serves: every MCP
     // client of it is admitted as an agent whose key no root here certifies.
