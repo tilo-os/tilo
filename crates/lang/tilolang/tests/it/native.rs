@@ -1391,7 +1391,8 @@ fn a_staged_reading_lists_another_apps_collection() {
     }
     let written = "use t.roster as roster\naction a() -> roster.Roster {\n    return roster.Roster(agents: [roster.Agent(name: \"Scout\")])\n}";
     assert!(
-        crate::common::codes_with(written, std::slice::from_ref(&roster)).contains(&"E033".to_owned()),
+        crate::common::codes_with(written, std::slice::from_ref(&roster))
+            .contains(&"E033".to_owned()),
         "outside a staged reading the collection is refused"
     );
 }
