@@ -68,3 +68,38 @@ fn a_chord_pressed_straight_after_the_shells_press_opens_the_words_menu() {
         );
     }
 }
+
+/// The controls the window publishes to assistive technology, by name.
+fn shown_names(session: &mut Session) -> Vec<String> {
+    let mut names: Vec<String> = session
+        .window
+        .a11y()
+        .into_iter()
+        .filter_map(|(_, node)| node.label().map(|label| label.trim().to_owned()))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Pressing Present from the shell opens the presenter's view in the window it stands in: the
+/// slide, the next one, and the toolbar that moves through the deck, which the walk reaches the
+/// deck's next slide by.
+#[test]
+fn pressing_present_shows_the_presenters_toolbar_with_next() {
+    let mut session = Session::open(SLIDES, "ada", Window::live);
+    session.settle();
+    press_from_the_shell(&mut session, "Present");
+    session.settle();
+
+    assert!(
+        session.window.node_named("Next").is_some(),
+        "the presenter's view offers Next: {:?}",
+        shown_names(&mut session)
+    );
+    assert!(
+        session.window.node_named("Previous").is_some(),
+        "the presenter's view offers Previous: {:?}",
+        shown_names(&mut session)
+    );
+}
