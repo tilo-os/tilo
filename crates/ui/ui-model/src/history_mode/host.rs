@@ -1050,9 +1050,22 @@ impl HistoryHost {
         {
             return false;
         }
-        if self.captures_input() {
+        // Keys stay the framework's while it holds the input: its chrome's own keys are taken
+        // here, and what it does not use it hands to the app. A History that stands in place of
+        // its app (an embedding tile) takes every press: what it shows is the app's view,
+        // forwarded below it. A version a person picked, or the review of one, is the
+        // framework's own panel, which takes every press too.
+        let keyboard = matches!(
+            event,
+            WindowEvent::KeyboardInput { .. } | WindowEvent::Ime(_)
+        );
+        if self.captures_input()
+            && (keyboard || self.embedded || !self.selected.is_empty() || self.review_is_open())
+        {
             return true;
         }
+        // A window's own History draws the app's own history view in its body, so a press there
+        // is the app's: only the chrome takes one.
         match event {
             WindowEvent::CursorMoved { .. }
             | WindowEvent::MouseInput { .. }
@@ -1066,7 +1079,7 @@ impl HistoryHost {
                 fn focused(widget: &dyn Widget) -> bool {
                     widget.is_focused() || widget.children().into_iter().any(focused)
                 }
-                self.captures_input() || focused(&self.toolbar)
+                focused(&self.toolbar) || (self.show_timeline() && focused(&*self.timeline))
             }
             _ => false,
         }
