@@ -414,11 +414,7 @@ fn joining_and_a_video_call_and_a_microphone_are_the_windows_steps() {
     ada.commit();
     assert_eq!(steps(&mut voice), vec![CallStep::Join]);
 
-    call(
-        &ada,
-        "select_input",
-        vec![channel.clone(), Value::text("mic-2")],
-    );
+    call(&ada, "select_input", vec![channel, Value::text("mic-2")]);
     ada.commit();
     voice.poll_patches().unwrap();
     let clock = voice.tree().of_kind("ui.Timer")[0].key.clone();

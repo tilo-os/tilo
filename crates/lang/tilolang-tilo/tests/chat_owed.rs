@@ -62,7 +62,7 @@ fn a_sent_view_is_written_again_by_its_author() {
         &ada,
         "rewrite_view",
         vec![
-            message.clone(),
+            message,
             Value::text("Build status now"),
             Value::text("view builds() { text(\"red\") }"),
         ],
@@ -175,7 +175,7 @@ fn a_file_attached_to_a_draft_rides_the_message_it_sends() {
     ada.commit();
     // Opening the channel makes ada's draft, the place a file is chosen onto; the composer is
     // bound to it, so what she types is what it holds.
-    let mut view = open_at(&ada, &target(&design));
+    let view = open_at(&ada, &target(&design));
     ada.commit();
     let input = view
         .tree()
