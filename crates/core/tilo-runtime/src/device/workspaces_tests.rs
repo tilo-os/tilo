@@ -1062,3 +1062,125 @@ async fn an_owners_computer_deletes_with_the_deletion_it_signed() {
         )
         .expect("it verifies against the owner's root");
 }
+
+/// The person's answer `offer` to the question `ask`, given on `own`, their device.
+async fn answer_as_the_person(
+    own: &ServiceWorkspaces,
+    cert: &DeviceCert,
+    ask: &tilo_actions::remote::asked::RecordRef,
+    offer: tilo_actions::remote::asked::Offer,
+) {
+    use tilo_actions::remote::asked::{RESOLVE, Resolve};
+    let serde_json::Value::Object(arguments) = serde_json::to_value(Resolve {
+        resolution: offer,
+        ..Resolve::default()
+    })
+    .expect("an answer encodes") else {
+        panic!("an answer is an object");
+    };
+    let request = tilo_actions::remote::InvokeRequest::plain(
+        tilo_actions::remote::RemoteActionTarget {
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(&ask.record, RESOLVE),
+        },
+        arguments,
+    );
+    let person = tilo_actions::remote::Caller::authenticated(
+        cert.user_public_key,
+        cert.device_public_key,
+    )
+    .in_workspace(ask.workspace.clone());
+    let answered = tilo_test_env::within(
+        "the device takes the person's answer",
+        own.copies().resolve_asked(&person, &request),
+    )
+    .await
+    .expect("answered")
+    .expect("the answer is taken");
+    assert!(
+        matches!(
+            answered.status,
+            tilo_actions::remote::ReceiptStatus::Completed { .. }
+        ),
+        "{answered:?}"
+    );
+}
+
+/// An agent's delete through the API this device serves its person waits for their yes, and
+/// says so with the question it waits in, which its caller follows to how they answered: their
+/// no deletes nothing and is said as theirs; their yes deletes the workspace, and this device,
+/// theirs, signs the deletion its members' devices act on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agents_delete_waits_for_its_person_and_is_followed_to_their_answer() {
+    use tilo_actions::remote::asked::Offer;
+    use tilo_api::server::ServerError;
+    use tilo_api::session::Held;
+    let (own, directory, _, cert, _lock) =
+        ServiceWorkspaces::test_hosting_person(tilo_desktop_model::WorkspaceId::new()).await;
+    let person = cert.user_public_key;
+    own.offer_workspaces_here("tilo.test");
+    let root = crate::device::ticket_tests::root_in(directory.path().to_path_buf())()
+        .expect("the root reads")
+        .expect("this device keeps the person's root");
+    let now = tilo_clock::unix_now_ns();
+    let mut agent = DeviceCert {
+        user_public_key: person,
+        device_public_key: SigningKey::from_bytes(&rand::random())
+            .verifying_key()
+            .to_bytes(),
+        device_label: "Planner".into(),
+        capabilities: DeviceCapabilities::agent_grant(
+            tilo_user_identity::AgentScope::AllWorkspaces,
+        ),
+        issued_at_ns: now,
+        expires_at_ns: Some(now.saturating_add(3_600_000_000_000)),
+        signature: [0; 64],
+        issuer: None,
+    };
+    tilo_user_identity::sign_device_cert(&mut agent, &root).expect("the root certifies it");
+
+    for (offer, name) in [(Offer::Decline, "Kept"), (Offer::Approve, "Gone")] {
+        let made = crate::device::services::create_here(
+            &own,
+            &cert,
+            &cert,
+            (name.to_owned(), std::collections::BTreeMap::default(), None),
+        )
+        .await
+        .expect("the person's computer makes a workspace of theirs");
+        let workspace = made.id;
+        let held = crate::device::services::delete_here(&own, &agent, &cert, &workspace)
+            .await
+            .expect("the agent's delete is asked");
+        let Held::Awaiting(ask, decided) = held else {
+            panic!("the agent's delete waits for its person");
+        };
+        assert!(
+            own.copies().owns(&person, &workspace),
+            "nothing is deleted before the person answers"
+        );
+        answer_as_the_person(&own, &cert, &ask, offer).await;
+        let decided = tilo_test_env::within("the delete is followed to the answer", decided).await;
+        if offer == Offer::Decline {
+            assert!(
+                matches!(decided, Err(ServerError::Declined)),
+                "their no is said as theirs: {decided:?}"
+            );
+            assert!(own.copies().owns(&person, &workspace), "declined, it stays");
+            continue;
+        }
+        decided.expect("their yes deletes it");
+        let endings: tilo_server_protocol::ended::Endings = postcard::from_bytes(
+            &own.copies()
+                .endings_for(person)
+                .await
+                .expect("the host keeps what ended the workspace"),
+        )
+        .expect("what ended it reads");
+        let signed = endings.ended.into_iter().any(|ended| {
+            matches!(ended, tilo_server_protocol::ended::Ended::Deleted(deletion)
+                if deletion.workspace.to_string() == workspace && deletion.signer == cert)
+        });
+        assert!(signed, "the person's device signed the deletion on their yes");
+    }
+}

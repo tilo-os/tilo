@@ -79,7 +79,7 @@ pub mod metrics;
 #[cfg(not(target_arch = "wasm32"))]
 mod own_workspaces;
 #[cfg(not(target_arch = "wasm32"))]
-pub use own_workspaces::OwnError;
+pub use own_workspaces::{Held, OwnError, asked_or_answered, decided};
 /// The keys a workspace admitted, listed where a walk of its keys reads them.
 #[cfg(all(feature = "agents", not(target_arch = "wasm32")))]
 pub mod key_grants;

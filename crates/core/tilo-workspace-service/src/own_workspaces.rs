@@ -28,6 +28,110 @@ pub enum OwnError {
     /// It ran and failed, or did not finish.
     #[error("{0}")]
     Failed(String),
+    /// It waited for its person's yes, and they said no: nothing ran.
+    #[error("the person declined it")]
+    Declined,
+}
+
+/// What a call answered that its person may be asked about first ([`asked_or_answered`]).
+pub enum Held {
+    /// It ran, and answered this.
+    Answered(Value),
+    /// It waits for its person's yes in the asked record `ask`: the invocation `invocation`
+    /// answers how it ends once they decide ([`decided`]).
+    Awaiting {
+        ask: tilo_actions::remote::asked::RecordRef,
+        invocation: tilo_actions::InvocationId,
+    },
+}
+
+/// How long one look at a call waits for it to move, before it looks again.
+const LOOK_MS: u32 = 10_000;
+
+/// What the call `invocation` answered, its provider's first answer being `receipt`: its
+/// answer, or the asked record it waits in for its person's yes. `serve` carries one message to
+/// the provider that runs the call, as its caller, and answers what the provider answers.
+///
+/// # Errors
+/// It was refused, failed, was cancelled or declined, or the provider dropped it.
+pub async fn asked_or_answered(
+    serve: impl Fn(RemoteActionMessage) -> Option<Pending<RemoteActionMessage>> + Send + Sync,
+    invocation: tilo_actions::InvocationId,
+    receipt: Pending<RemoteActionMessage>,
+) -> Result<Held, OwnError> {
+    let Some(RemoteActionMessage::Receipt(receipt)) = receipt.await else {
+        return Err(OwnError::Failed("the workspace service dropped the request".into()));
+    };
+    match receipt.status {
+        ReceiptStatus::Completed { output } => Ok(Held::Answered(output.value.unwrap_or_default())),
+        ReceiptStatus::Rejected { error } => Err(OwnError::Refused(error)),
+        ReceiptStatus::Failed { error } => Err(OwnError::Failed(error.message)),
+        ReceiptStatus::Cancelled { .. } => Err(OwnError::Failed("the request was stopped".into())),
+        ReceiptStatus::Accepted => followed(&serve, invocation, true).await,
+    }
+}
+
+/// How the call `invocation` ended once its person decided: what it answered after their yes,
+/// [`OwnError::Declined`] after their no. `serve` carries one message to the provider that runs
+/// it, as the caller that asked it.
+///
+/// # Errors
+/// They declined it, it failed or was stopped, or the provider no longer knows it.
+pub async fn decided(
+    serve: impl Fn(RemoteActionMessage) -> Option<Pending<RemoteActionMessage>> + Send + Sync,
+    invocation: tilo_actions::InvocationId,
+) -> Result<Value, OwnError> {
+    match followed(&serve, invocation, false).await? {
+        Held::Answered(value) => Ok(value),
+        Held::Awaiting { .. } => Err(OwnError::Failed("it still waits for its person".into())),
+    }
+}
+
+/// `invocation` followed until it ends, or, with `until_asked`, until it waits for its person.
+async fn followed(
+    serve: &(impl Fn(RemoteActionMessage) -> Option<Pending<RemoteActionMessage>> + Send + Sync),
+    invocation: tilo_actions::InvocationId,
+    until_asked: bool,
+) -> Result<Held, OwnError> {
+    use tilo_actions::InvocationUpdate;
+    use tilo_actions::remote::UpdateMark;
+    use tilo_actions::remote::asked::{DECLINED, RecordRef};
+    let mut seen = UpdateMark::Accepted;
+    loop {
+        let answer = match serve(RemoteActionMessage::Observe {
+            correlation: 0,
+            invocation,
+            wait_ms: Some(LOOK_MS),
+            seen: Some(seen),
+        }) {
+            Some(pending) => pending.await,
+            None => None,
+        };
+        let Some(RemoteActionMessage::Update {
+            state: Some(state), ..
+        }) = answer
+        else {
+            return Err(OwnError::Failed("the workspace service no longer knows the request".into()));
+        };
+        if let Some(ask) = RecordRef::waited_in(&state.update)
+            && until_asked
+        {
+            return Ok(Held::Awaiting { ask, invocation });
+        }
+        match state.update {
+            InvocationUpdate::Succeeded { output, .. } => {
+                return Ok(Held::Answered(output.value.unwrap_or_default()));
+            }
+            InvocationUpdate::Failed { error, .. } => return Err(OwnError::Failed(error.message)),
+            InvocationUpdate::Cancelled { message, .. } if message.as_deref() == Some(DECLINED) => {
+                return Err(OwnError::Declined);
+            }
+            InvocationUpdate::Cancelled { .. } => {
+                return Err(OwnError::Failed("the request was stopped".into()));
+            }
+            moving => seen = UpdateMark::of(&moving),
+        }
+    }
 }
 
 impl WorkspaceService {
@@ -51,6 +155,55 @@ impl WorkspaceService {
                 address: ActionAddress::new(HOST_WORKSPACES_RESOURCE.to_owned(), action),
             },
             arguments,
+        )
+        .await
+    }
+
+    /// [`Self::ask_own`], answered with the asked record the call waits in where it waits for its
+    /// person's yes ([`Held::Awaiting`]), which [`Self::own_decided`] follows to its end.
+    ///
+    /// # Errors
+    /// The host refused or failed the operation, or dropped it.
+    pub async fn ask_own_held(
+        &self,
+        caller: &DeviceCert,
+        action: &str,
+        arguments: Map<String, Value>,
+    ) -> Result<Held, OwnError> {
+        let actions = self.actions().ok_or_else(|| {
+            OwnError::Failed("this workspace service answers nothing while it ends".into())
+        })?;
+        let asking = local_caller(caller);
+        let target = RemoteActionTarget {
+            provider: HOST_ACTIONS_PROVIDER.to_owned(),
+            address: ActionAddress::new(HOST_WORKSPACES_RESOURCE.to_owned(), action),
+        };
+        let request = invocation(target, arguments);
+        let id = request.invocation;
+        let serve = |message| actions.serve_host(&asking, caller, message);
+        let receipt = serve(RemoteActionMessage::Invoke(request)).ok_or_else(|| {
+            OwnError::Failed("this workspace service does not answer in process".into())
+        })?;
+        asked_or_answered(serve, id, receipt).await
+    }
+
+    /// How the operation `invocation` that `caller` asked of this host ended once its person
+    /// decided ([`decided`]).
+    ///
+    /// # Errors
+    /// They declined it, it failed, or the host no longer knows it.
+    pub async fn own_decided(
+        &self,
+        caller: &DeviceCert,
+        invocation: tilo_actions::InvocationId,
+    ) -> Result<Value, OwnError> {
+        let actions = self.actions().ok_or_else(|| {
+            OwnError::Failed("this workspace service answers nothing while it ends".into())
+        })?;
+        let asking = local_caller(caller);
+        decided(
+            |message| actions.serve_host(&asking, caller, message),
+            invocation,
         )
         .await
     }

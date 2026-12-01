@@ -140,19 +140,21 @@ pub trait AccountHere: Send + Sync {
         workspace: String,
         name: String,
     ) -> AccountAnswer<Result<Workspace, ServerError>>;
-    /// Delete `workspace`, with everything the device keeps of it.
+    /// Delete `workspace`, with everything the device keeps of it: deleted now, or waiting for
+    /// its person's yes where an agent asked it.
     fn delete(
         &self,
         key: crate::grant_key::GrantKey,
         workspace: String,
-    ) -> AccountAnswer<Result<(), ServerError>>;
-    /// Turn running commands unattended on or off in `workspace`.
+    ) -> AccountAnswer<Result<Held<()>, ServerError>>;
+    /// Turn running commands unattended on or off in `workspace`: answered now, or waiting for
+    /// its person's yes where the workspace asks them first.
     fn unattended(
         &self,
         key: crate::grant_key::GrantKey,
         workspace: String,
         on: bool,
-    ) -> AccountAnswer<Result<bool, ServerError>>;
+    ) -> AccountAnswer<Result<Held<bool>, ServerError>>;
     /// Record `grant` revoked in `workspace`, when the workspace keeps it; whether it changed.
     fn revoke_key(
         &self,
@@ -201,6 +203,18 @@ pub trait AccountHere: Send + Sync {
     ) -> AccountAnswer<Result<serde_json::Value, ServerError>> {
         Box::pin(async { Err(ServerError::NoAccountHere) })
     }
+}
+
+/// What an operation answered that its person may be asked about first.
+pub enum Held<T> {
+    /// It ran, and answered this.
+    Now(T),
+    /// It waits for its person's yes in this asked record, and this answers how it ends once
+    /// they decide ([`ServerError::Declined`] after their no).
+    Awaiting(
+        tilo_actions::remote::asked::RecordRef,
+        AccountAnswer<Result<T, ServerError>>,
+    ),
 }
 
 /// What an [`AccountHere`] method answers, awaited where the account runs it.

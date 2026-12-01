@@ -138,6 +138,8 @@ pub enum ServerError {
     /// The workspace keeps the key's grant as revoked: nothing it asks is
     /// answered again, and its person approves another.
     KeyRevoked,
+    /// It waited for the person's yes, and they said no: nothing ran.
+    Declined,
 }
 
 impl std::fmt::Display for ServerError {
@@ -145,6 +147,7 @@ impl std::fmt::Display for ServerError {
         match self {
             Self::NotFound => f.write_str("no such workspace of yours"),
             Self::KeyRevoked => f.write_str("this key was revoked"),
+            Self::Declined => f.write_str("the person declined it"),
             Self::AwaitingApproval(said, _) | Self::NotOnThisServer(said) => f.write_str(said),
             Self::NoAccountHere => f.write_str(
                 "This Tilo desktop answers its own workspaces only: do this in Tilo itself.",
@@ -214,6 +217,9 @@ impl From<DeviceRefusal> for ServerError {
     fn from(refusal: DeviceRefusal) -> Self {
         if let Some(awaiting) = refusal.awaiting {
             return Self::AwaitingApproval(refusal.message, Box::new(awaiting));
+        }
+        if refusal.code == DeviceRefusal::DECLINED {
+            return Self::Declined;
         }
         if refusal.code == DeviceRefusal::NOT_ON_THIS_SERVER {
             return Self::NotOnThisServer(refusal.message);

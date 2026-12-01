@@ -115,6 +115,9 @@ impl From<crate::server::ServerError> for ApiError {
             ServerError::KeyRevoked => {
                 Self::new("key_revoked", error.to_string()).next(crate::APPROVE_AGAIN)
             }
+            ServerError::Declined => {
+                Self::new("declined", error.to_string()).next("ask again only if the person wants it")
+            }
             // The message names the person's key and what makes them known to the server.
             ServerError::NotOnThisServer(_) => {
                 Self::new(tilo_actions::remote::NOT_ON_THIS_SERVER, error.to_string()).next(

@@ -42,7 +42,7 @@ use tilo_actions::remote::{
 use tilo_api::daemon::DaemonPlace;
 use tilo_api::grant_key::GrantKey;
 use tilo_api::server::ServerError;
-use tilo_api::session::AccountAnswer;
+use tilo_api::session::{AccountAnswer, Held};
 use tilo_app_host::agents::agent_keys::{AgentSigner, Signed, this_device};
 use tilo_app_host::agents::events::WorkspaceEvents;
 use tilo_app_host::{
@@ -6411,7 +6411,11 @@ impl tilo_api::session::AccountHere for Daemon {
         })
     }
 
-    fn delete(&self, key: GrantKey, workspace: String) -> AccountAnswer<Result<(), ServerError>> {
+    fn delete(
+        &self,
+        key: GrantKey,
+        workspace: String,
+    ) -> AccountAnswer<Result<Held<()>, ServerError>> {
         let workspaces = Arc::clone(&self.workspaces);
         let device = self.cert.clone();
         Box::pin(async move {
@@ -6425,7 +6429,7 @@ impl tilo_api::session::AccountHere for Daemon {
         key: GrantKey,
         workspace: String,
         on: bool,
-    ) -> AccountAnswer<Result<bool, ServerError>> {
+    ) -> AccountAnswer<Result<Held<bool>, ServerError>> {
         let workspaces = Arc::clone(&self.workspaces);
         let device = self.cert.clone();
         Box::pin(async move {
@@ -6436,12 +6440,23 @@ impl tilo_api::session::AccountHere for Daemon {
                 .await;
             let mut arguments = Map::new();
             arguments.insert("on".into(), json!(on));
-            let answered =
-                workspace_verb(&workspaces, &workspace, &key, RUN_UNATTENDED, arguments).await?;
-            Ok(answered
-                .get("unattended")
-                .and_then(Value::as_bool)
-                .unwrap_or(on))
+            let unattended = move |answered: Value| {
+                answered
+                    .get("unattended")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(on)
+            };
+            Ok(
+                match workspace_verb_held(&workspaces, &workspace, &key, RUN_UNATTENDED, arguments)
+                    .await?
+                {
+                    Held::Now(answered) => Held::Now(unattended(answered)),
+                    Held::Awaiting(ask, decided) => Held::Awaiting(
+                        ask,
+                        Box::pin(async move { decided.await.map(unattended) }),
+                    ),
+                },
+            )
         })
     }
 
@@ -6657,7 +6672,7 @@ pub(crate) async fn delete_here(
     acting: &DeviceCert,
     device: &DeviceCert,
     workspace: &str,
-) -> Result<(), ServerError> {
+) -> Result<Held<()>, ServerError> {
     // The person's own workspace holds what is theirs alone, and their devices founded it with
     // their root: it is never deleted, whoever asks.
     if workspace == person_workspace(&device.user_public_key).to_string() {
@@ -6679,12 +6694,37 @@ pub(crate) async fn delete_here(
     // asks it itself or its person says yes to a delete an agent asked for them.
     let mut arguments = Map::new();
     arguments.insert("workspace".into(), json!(workspace));
-    workspaces
+    let held = workspaces
         .service()
-        .ask_own(acting, DELETE_WORKSPACE, arguments)
+        .ask_own_held(acting, DELETE_WORKSPACE, arguments)
         .await
-        .map(drop)
-        .map_err(unavailable)
+        .map_err(own_refused)?;
+    Ok(match held {
+        tilo_workspace_service::Held::Answered(_) => Held::Now(()),
+        tilo_workspace_service::Held::Awaiting { ask, invocation } => {
+            let (service, acting) = (Arc::clone(workspaces.service()), acting.clone());
+            Held::Awaiting(
+                ask,
+                Box::pin(async move {
+                    service
+                        .own_decided(&acting, invocation)
+                        .await
+                        .map(drop)
+                        .map_err(own_refused)
+                }),
+            )
+        }
+    })
+}
+
+/// Why the workspace service did not carry out an operation, as the account answers it: the
+/// person's no said as theirs.
+fn own_refused(error: tilo_workspace_service::OwnError) -> ServerError {
+    match error {
+        tilo_workspace_service::OwnError::Declined => ServerError::Declined,
+        tilo_workspace_service::OwnError::Refused(refusal) => refused(&refusal),
+        tilo_workspace_service::OwnError::Failed(why) => unavailable(why),
+    }
 }
 
 /// Enter `workspace` as this device's, as `device`, signing its own row there with this device's
@@ -6754,13 +6794,13 @@ async fn enter_the_key(workspaces: &ServiceWorkspaces, workspace: &str, key: &Gr
     }
 }
 
-async fn workspace_verb(
+async fn workspace_verb_held(
     workspaces: &ServiceWorkspaces,
     workspace: &str,
     key: &GrantKey,
     action: &str,
     arguments: Map<String, Value>,
-) -> Result<Value, ServerError> {
+) -> Result<Held<Value>, ServerError> {
     let id = WorkspaceId::parse(workspace).ok_or(ServerError::NotFound)?;
     enter_the_key(workspaces, workspace, key).await;
     let caller = tilo_workspace_join::key_caller::caller_of_key_here(key.cert());
@@ -6777,28 +6817,48 @@ async fn workspace_verb(
         appearance: None,
         signed: None,
     };
-    let pending = workspaces
+    let actions = workspaces
         .service()
         .actions()
-        .ok_or_else(|| ServerError::Unavailable("this device's part is ending".into()))?
-        .serve_certified(
-            id,
-            &caller,
-            key.cert(),
-            RemoteActionMessage::Invoke(request),
-        )
+        .ok_or_else(|| ServerError::Unavailable("this device's part is ending".into()))?;
+    let serve = {
+        let (actions, caller, cert) = (Arc::clone(&actions), caller.clone(), key.cert().clone());
+        move |message| actions.serve_certified(id, &caller, &cert, message)
+    };
+    let invocation = request.invocation;
+    let receipt = serve(RemoteActionMessage::Invoke(request))
         .ok_or_else(|| ServerError::Refused("this device does not serve that workspace".into()))?;
-    match pending.await {
-        Some(RemoteActionMessage::Receipt(receipt)) => match receipt.status {
-            ReceiptStatus::Completed { output } => Ok(output.value.unwrap_or(Value::Null)),
-            ReceiptStatus::Rejected { error } => Err(refused(&error)),
-            ReceiptStatus::Failed { error } => Err(ServerError::Unavailable(error.message)),
-            ReceiptStatus::Accepted | ReceiptStatus::Cancelled { .. } => Err(
-                ServerError::Unavailable("the workspace did not finish its answer".into()),
+    Ok(
+        match tilo_workspace_service::asked_or_answered(&serve, invocation, receipt)
+            .await
+            .map_err(own_refused)?
+        {
+            tilo_workspace_service::Held::Answered(value) => Held::Now(value),
+            tilo_workspace_service::Held::Awaiting { ask, invocation } => Held::Awaiting(
+                ask,
+                Box::pin(async move {
+                    tilo_workspace_service::decided(&serve, invocation)
+                        .await
+                        .map_err(own_refused)
+                }),
             ),
         },
-        _ => Err(ServerError::Unavailable(
-            "the workspace service dropped the request".into(),
+    )
+}
+
+/// [`workspace_verb_held`] for a verb whose caller has no way to follow it to its person's
+/// answer: one that waits for them is answered so.
+async fn workspace_verb(
+    workspaces: &ServiceWorkspaces,
+    workspace: &str,
+    key: &GrantKey,
+    action: &str,
+    arguments: Map<String, Value>,
+) -> Result<Value, ServerError> {
+    match workspace_verb_held(workspaces, workspace, key, action, arguments).await? {
+        Held::Now(value) => Ok(value),
+        Held::Awaiting(..) => Err(ServerError::Unavailable(
+            "the workspace did not finish its answer".into(),
         )),
     }
 }
