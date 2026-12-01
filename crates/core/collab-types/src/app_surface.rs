@@ -314,10 +314,25 @@ impl Surfaces {
     /// ([`Self::resources_of`]): the kinds of the records it keeps.
     #[must_use]
     pub fn kinds_of(&self, app_id: &str) -> Vec<String> {
-        self.resources_of(app_id)
-            .into_iter()
-            .map(|resource| resource.kind)
-            .collect()
+        // Read off the surface as it is held: a write asks for the kinds of its app's records,
+        // and copying every type it declares to read their names cost each write the whole
+        // surface.
+        let mut kinds: Vec<String> = self.surface_of(app_id).map_or_else(Vec::new, |surface| {
+            surface
+                .resources
+                .iter()
+                .map(|resource| resource.kind.clone())
+                .collect()
+        });
+        kinds.extend(
+            self.system
+                .lock_recover()
+                .get(app_id)
+                .into_iter()
+                .flatten()
+                .map(|resource| resource.kind.clone()),
+        );
+        kinds
     }
 
     /// The resource kinds of other apps `app_id`'s surface imports (`reads`): the joins to their
