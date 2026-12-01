@@ -686,7 +686,7 @@ def tasks_titles(session: Session) -> list[str]:
 
 
 def check_record_open(session: Session, out: Path) -> dict:
-    """A task no window shows opens from search. With both windows of Tasks on Today, Enter on an
+    """A task no window shows opens from search. With a window of Tasks on Today, Enter on an
     Inbox task's row opens it where Tasks shows it: a window of Tasks goes to the Inbox, chooses
     the task's row and, where the window is too narrow to show the page beside the list, shows it
     when the row is pressed there, comes forward with its tab named by the task, and no window is
@@ -722,8 +722,10 @@ def check_record_open(session: Session, out: Path) -> dict:
                 raise Failed(f"window {window['tab']} named {title!r} shows no task's page: "
                              f"{names}") from None
     before = tasks_windows()
-    if [w.get("title") for w in before] != [tasks_place("today")] * len(before):
-        raise Failed(f"Tasks' windows do not all stand on Today: {before}")
+    # One window stands on Today, where the task's row shows and the search takes it: the other
+    # may stand on a task picked from its row's menu since.
+    if not any(w.get("title") == tasks_place("today") for w in before):
+        raise Failed(f"no window of Tasks stands on Today: {before}")
     made = until("Tasks' new_task", lambda: app_action(session, tasks, "new_task", "Document"))
     invoke_found(session, made, {"title": title})
     search_beside(session, title, beside=False)
