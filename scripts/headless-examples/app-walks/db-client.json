@@ -152,7 +152,7 @@
           "press_any": ["Run query"]
         },
         {
-          "wait_for": "2 in"
+          "wait_for": { "prefix": "2 in" }
         },
         {
           "must": {

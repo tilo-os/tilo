@@ -136,9 +136,6 @@
             "press": "Send"
           },
           {
-            "answer": "approve"
-          },
-          {
             "wait_for": {
               "prefix": "Couldn't complete the request"
             }
