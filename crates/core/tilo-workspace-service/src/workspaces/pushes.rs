@@ -48,6 +48,44 @@ pub(super) struct Pushes {
     state: std::sync::Mutex<Pushed>,
     /// Woken as a push is answered or let go.
     moved: tokio::sync::Notify,
+    /// By workspace and host, the contents pushed while a push to that host
+    /// goes, each by its app and hash: they go together once it went
+    /// ([`Workspaces::send_push`]).
+    sending: std::sync::Mutex<BTreeMap<PushedTo, Vec<(String, String)>>>,
+}
+
+/// A workspace and one of its hosts, which content of the workspace is pushed to.
+type PushedTo = (WorkspaceId, [u8; 32]);
+
+/// A push to one host going: when it ends without having said so (its task
+/// dropped as the runtime stops), what waited for it goes again when a link
+/// starts or its patience runs out, and the next push to that host goes at
+/// once.
+struct Sending {
+    workspaces: super::WeakWorkspaces,
+    key: Option<PushedTo>,
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        let Some(key) = self.key.take() else {
+            return;
+        };
+        if let Some(workspaces) = self.workspaces.upgrade() {
+            let mut sending = workspaces.inner.content.pushes.sending.lock_recover();
+            sending.remove(&key);
+        }
+    }
+}
+
+/// `contents` with each content once, in the order first named: a content
+/// pushed again while it waited goes once.
+fn unique(contents: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut named = std::collections::HashSet::new();
+    contents
+        .into_iter()
+        .filter(|(_, hash)| named.insert(hash.clone()))
+        .collect()
 }
 
 #[derive(Default)]
@@ -138,13 +176,75 @@ impl Workspaces {
     }
 
     /// Send every piece of `contents`, each by its app and hash, to `host`, a
+    /// host of `workspace`, behind what goes to that host now: one push goes
+    /// to a host at a time, and what is pushed meanwhile waits for it and then
+    /// goes together ([`Self::send_now`]). A device writing one file after
+    /// another sends its first at once and the rest in full frames, a few for
+    /// a folder rather than one each, and the host takes each frame, and
+    /// answers it, once.
+    fn send_push(&self, workspace: WorkspaceId, host: [u8; 32], contents: Vec<(String, String)>) {
+        // A write may run on a thread that is no runtime's: the service's writes thread carries
+        // the push where its embedder named one, and with none the content stays going to be
+        // pushed when a link starts, never holding up the write.
+        let Some(runtime) = self.record_writes_runtime() else {
+            return;
+        };
+        let key = (workspace, host);
+        {
+            let mut sending = self.inner.content.pushes.sending.lock_recover();
+            if let Some(waiting) = sending.get_mut(&key) {
+                waiting.extend(contents);
+                return;
+            }
+            sending.insert(key, Vec::new());
+        }
+        let workspaces = self.downgrade();
+        runtime.spawn(async move {
+            let mut sending = Sending {
+                workspaces: workspaces.clone(),
+                key: Some(key),
+            };
+            let mut contents = contents;
+            loop {
+                let Some(pushing) = workspaces.upgrade() else {
+                    return;
+                };
+                pushing.send_now(workspace, host, contents).await;
+                // What waited goes next; with nothing waiting, the next push goes at once.
+                let next = {
+                    let mut waiting = pushing.inner.content.pushes.sending.lock_recover();
+                    let next = waiting
+                        .get_mut(&key)
+                        .map(std::mem::take)
+                        .unwrap_or_default();
+                    if next.is_empty() {
+                        waiting.remove(&key);
+                        sending.key = None;
+                    }
+                    drop(waiting);
+                    next
+                };
+                if next.is_empty() {
+                    return;
+                }
+                contents = unique(next);
+            }
+        });
+    }
+
+    /// Send every piece of `contents`, each by its app and hash, to `host`, a
     /// host of `workspace`, many to a frame, waiting for room on the link: the
     /// one serving this device's copy when `host` serves it, and the
     /// workspace's own link otherwise. The contents are read a few at once
     /// ([`super::content::ReadAhead`]) and each frame goes once it is full, so
     /// the first frames travel while the rest are read, and no more than a
     /// couple of frames wait in memory however much goes.
-    fn send_push(&self, workspace: WorkspaceId, host: [u8; 32], contents: Vec<(String, String)>) {
+    async fn send_now(
+        &self,
+        workspace: WorkspaceId,
+        host: [u8; 32],
+        contents: Vec<(String, String)>,
+    ) {
         let serving = self
             .member_material(workspace)
             .is_some_and(|material| material.hint.host.device_public_key == host);
@@ -157,90 +257,78 @@ impl Workspaces {
             return;
         };
         let device = self.device_cert().device_public_key;
-        let workspaces = self.downgrade();
+        let reading = self.clone();
         let cluster = workspace.to_string();
-        // A write may run on a thread that is no runtime's: the service's writes thread carries
-        // the push where its embedder named one, and with none the content stays going to be
-        // pushed when a link starts, never holding up the write.
-        let Some(runtime) = self.record_writes_runtime() else {
-            return;
-        };
-        runtime.spawn(async move {
-            let Some(reading) = workspaces.upgrade() else {
-                return;
+        let (frames, mut made) = tokio::sync::mpsc::channel::<NeighbourMsg>(2);
+        // A file's bytes may be read from its Files daemon: on a thread of its own.
+        let read_cluster = cluster.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            let _reads = tracing::trace_span!("pushes.read").entered();
+            let wanted: Vec<neighbour_wire::content::Wanted> = contents
+                .iter()
+                .map(|(app_id, hash)| neighbour_wire::content::Wanted {
+                    app_id: app_id.clone(),
+                    hash: hash.clone(),
+                    have: Vec::new(),
+                })
+                .collect();
+            let mut ahead = super::content::ReadAhead::new(&wanted);
+            // What the reads ahead read with, held by value: the shared threads read it.
+            let reader: super::content::ReadContent = {
+                let read_cluster = read_cluster.clone();
+                std::sync::Arc::new(move |app: &str, hash: &str| {
+                    reading.read_kept(&read_cluster, app, hash)
+                })
             };
-            let (frames, mut made) = tokio::sync::mpsc::channel::<NeighbourMsg>(2);
-            // A file's bytes may be read from its Files daemon: on a thread of its own.
-            let read_cluster = cluster.clone();
-            let read = tokio::task::spawn_blocking(move || {
-                let _reads = tracing::trace_span!("pushes.read").entered();
-                let wanted: Vec<neighbour_wire::content::Wanted> = contents
-                    .iter()
-                    .map(|(app_id, hash)| neighbour_wire::content::Wanted {
-                        app_id: app_id.clone(),
-                        hash: hash.clone(),
-                        have: Vec::new(),
-                    })
-                    .collect();
-                let mut ahead = super::content::ReadAhead::new(&wanted);
-                // What the reads ahead read with, held by value: the shared threads read it.
-                let reader: super::content::ReadContent = {
-                    let reading = reading.clone();
-                    let read_cluster = read_cluster.clone();
-                    std::sync::Arc::new(move |app: &str, hash: &str| {
-                        reading.read_kept(&read_cluster, app, hash)
-                    })
-                };
-                let gone = std::cell::Cell::new(false);
-                let mut packer = Packer::new(
-                    peer_handle(&device),
-                    peer_handle(&host),
-                    &read_cluster,
-                    |frame| {
-                        if frames.blocking_send(frame).is_err() {
-                            gone.set(true);
-                        }
-                    },
-                );
-                for (app, hash) in &contents {
-                    // The link ended: the rest has nowhere to go, and goes again on the next.
-                    if gone.get() {
-                        break;
+            let gone = std::cell::Cell::new(false);
+            let mut packer = Packer::new(
+                peer_handle(&device),
+                peer_handle(&host),
+                &read_cluster,
+                |frame| {
+                    if frames.blocking_send(frame).is_err() {
+                        gone.set(true);
                     }
-                    let Some(bytes) = ahead.read(app, hash, &reader) else {
-                        tracing::debug!(cluster = %read_cluster, %hash, "content to push is no longer kept here");
-                        continue;
-                    };
-                    let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-                    let mut offset = 0_usize;
-                    loop {
-                        let end = offset.saturating_add(PIECE_BYTES).min(bytes.len());
-                        packer.piece(Piece {
-                            app_id: app.clone(),
-                            hash: hash.clone(),
-                            total,
-                            offset: u64::try_from(offset).unwrap_or(u64::MAX),
-                            bytes: bytes.get(offset..end).unwrap_or_default().to_vec(),
-                        });
-                        offset = end;
-                        if offset >= bytes.len() {
-                            break;
-                        }
-                    }
-                }
-                packer.finish();
-            });
-            while let Some(frame) = made.recv().await {
-                if let Err(error) = link.send_content(frame).await {
-                    tracing::debug!(%cluster, %error, "a push did not reach the host");
+                },
+            );
+            for (app, hash) in &contents {
+                // The link ended: the rest has nowhere to go, and goes again on the next.
+                if gone.get() {
                     break;
                 }
+                let Some(bytes) = ahead.read(app, hash, &reader) else {
+                    tracing::debug!(cluster = %read_cluster, %hash, "content to push is no longer kept here");
+                    continue;
+                };
+                let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+                let mut offset = 0_usize;
+                loop {
+                    let end = offset.saturating_add(PIECE_BYTES).min(bytes.len());
+                    packer.piece(Piece {
+                        app_id: app.clone(),
+                        hash: hash.clone(),
+                        total,
+                        offset: u64::try_from(offset).unwrap_or(u64::MAX),
+                        bytes: bytes.get(offset..end).unwrap_or_default().to_vec(),
+                    });
+                    offset = end;
+                    if offset >= bytes.len() {
+                        break;
+                    }
+                }
             }
-            drop(made);
-            if let Err(error) = read.await {
-                tracing::warn!(%cluster, %error, "reading what goes to the host ended early");
-            }
+            packer.finish();
         });
+        while let Some(frame) = made.recv().await {
+            if let Err(error) = link.send_content(frame).await {
+                tracing::debug!(%cluster, %error, "a push did not reach the host");
+                break;
+            }
+        }
+        drop(made);
+        if let Err(error) = read.await {
+            tracing::warn!(%cluster, %error, "reading what goes to the host ended early");
+        }
     }
 
     /// Push again what is still going to the host of `workspace`: all of it
