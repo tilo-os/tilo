@@ -79,6 +79,9 @@ enum Trust {
     configured_remote (icon: .server, tone: .warning)
     /// A package verified by an attestor this computer already trusts.
     attestor (icon: .shield_check, tone: .info)
+    /// A package file signed by a key nobody the workspace trusts vouches for: it installs as an
+    /// ordinary app once the person has read who signed it.
+    unverified (icon: .triangle_alert, tone: .warning)
 }
 
 /// One signed version of an app, as its source offers it.
@@ -160,6 +163,8 @@ type App (title: name) {
     /// The day its source last changed it.
     updated: Text = ""
     publisher: Text = ""
+    /// The short fingerprint of the publisher's key, as a person compares it by eye.
+    key: Text = ""
     /// The digest of the package this computer fetched, hex.
     digest: Text = ""
     /// A directory bot: what it does and needs, and no version to fetch on this computer.
@@ -214,6 +219,7 @@ type App (title: name) {
         hide notice
         hide updated
         hide publisher
+        hide key
         hide digest
         hide reference
         hide runtime
@@ -351,6 +357,8 @@ type Item {
     featured: Int = 0
     updated: Text = ""
     publisher: Text = ""
+    /// The short fingerprint of the key that signed a package file.
+    key: Text = ""
     digest: Text = ""
     bot: Bool = false
     bot_triggers: List<Text>
@@ -501,7 +509,9 @@ fn verb_of(a: App, flatpak: Bool) -> Text {
         if runtime_package(a.identity) {
             if a.installed != "" { "" } else { "install-runtime" }
         } else if a.installed == "" {
-            "get"
+            // A package file installs only from its review, as the exact package reviewed: no
+            // source offers it to get.
+            if a.origin == "local" { "" } else { "get" }
         } else if newer(a.available, a.installed) { "update" } else { "open" }
     } else if not flatpak {
         "flatpak-setup"
@@ -577,6 +587,8 @@ fn trust_words(a: App) -> Text {
         "This metadata comes from a repository your workspace configured. Tilo has not independently reviewed the app."
     } else if a.trust == "attestor" {
         "Verified by an attestor this computer already trusts."
+    } else if a.trust == "unverified" {
+        "Nobody you trust vouches for the key that signed it, {a.key}. It installs as an ordinary app and keeps only its own records."
     } else { "" }
 }
 
@@ -587,7 +599,9 @@ fn trust_short(a: App) -> Text {
         "Flathub"
     } else if a.trust == "configured_remote" {
         "Configured repository"
-    } else if a.trust == "attestor" { "Verified locally" } else { "" }
+    } else if a.trust == "attestor" {
+        "Verified locally"
+    } else if a.trust == "unverified" { "Unverified publisher" } else { "" }
 }
 
 /// Where the app stands on this workspace: what a person reads on its card and page.
@@ -1405,6 +1419,7 @@ action absorb_text(s: Store, text: Text) -> Option<App> {
                 known.featured = item.featured
                 known.updated = item.updated
                 known.publisher = item.publisher
+                known.key = item.key
                 if item.digest != "" {
                     known.digest = item.digest
                 }
@@ -1476,6 +1491,7 @@ action absorb_text(s: Store, text: Text) -> Option<App> {
                 made.featured = item.featured
                 made.updated = item.updated
                 made.publisher = item.publisher
+                made.key = item.key
                 made.digest = item.digest
                 made.bot = item.bot
                 made.bot_appearance = item.bot_appearance
@@ -1797,8 +1813,9 @@ action unblock_app(s: Store, a: App) (label: "Unblock", icon: .circle_check) {
     }
 }
 
-/// Reviews a package file someone hands the Store. Opening one never installs it: its identity
-/// must match a verified offer, or an attestor this computer trusts.
+/// Reviews a package file someone hands the Store. Opening one never installs it: the review says
+/// who signed it, verified by a registry's offer or an attestor this computer trusts, or from an
+/// unverified publisher with its key's fingerprint, and one press installs that exact package.
 // ---------------------------------------------------------------- packages and references
 action import_package(s: Store, file: File) -> host.Resource (
     icon: .package,
@@ -1828,7 +1845,6 @@ action import_package(s: Store, file: File) -> host.Resource (
                     s.reviewed_root = review.root
                     s.reviewed_app = a.identity
                     s.reviewed_file = .some(file)
-                    s.status = "Package verified. Review its details before installing."
                     // What the person opened the package for: its review stands in front of them,
                     // with the one step that installs this exact file.
                     return a

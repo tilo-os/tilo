@@ -1119,12 +1119,14 @@ d-n4wf76ry = Vertrauensworte
     .w-tilo-has-not-independently-reviewed-this = Tilo hat diese App nicht unabhängig geprüft.
     .w-this-metadata-comes-from-a-repository = Diese Angaben stammen aus einem Repository, das dein Arbeitsbereich eingerichtet hat. Tilo hat die App nicht unabhängig geprüft.
     .w-verified-by-an-attestor-this-computer = Von einem Attestor geprüft, dem dieser Computer schon vertraut.
+    .w-nobody-you-trust-vouches-for-the = Niemand, dem du vertraust, bürgt für den Schlüssel, mit dem es signiert ist: { $key }. Es wird als gewöhnliche App installiert und führt nur seine eigenen Einträge.
 
 d-chuviu52 = Vertrauen kurz
     .w-publisher-verified = Herausgeber geprüft
     .w-flathub = Flathub
     .w-configured-repository = Eingerichtetes Repository
     .w-verified-locally = Lokal geprüft
+    .w-unverified-publisher = Nicht verifizierter Herausgeber
 
 d-yijdkrzm = Geräteworte
     .w-runs-in-the-workspace-it-is = Läuft in dem Arbeitsbereich, dem sie hinzugefügt wird
@@ -1264,6 +1266,8 @@ d-vakqk5y4 = App-Seite
     .w-working = Arbeitet…
     .w-package-verified = Paket geprüft
     .w-review-its-details-before-installing-it = Lies seine Angaben, bevor du es installierst.
+    .w-unverified-publisher = Nicht verifizierter Herausgeber
+    .w-signed-with-key-install-it-only = Signiert mit dem Schlüssel { $key }. Installiere es nur, wenn du weißt, wer es gemacht hat.
     .w-install-reviewed-package = Geprüftes Paket installieren
     .w-latest-version = Neueste: Version { $available }
     .w-waiting-for-an-update-from-the = Wartet auf ein Update vom Entwickler

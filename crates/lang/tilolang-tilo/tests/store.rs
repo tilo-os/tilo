@@ -164,8 +164,13 @@ action open_app(app_name: Text) {
         serde_json::json!({ "items": [EDITOR] }).to_string()
     }
 
-    fn review() -> String {
-        serde_json::json!({ "item": LOCAL, "root": "ee", "trouble": "" }).to_string()
+    fn review(unverified: bool) -> String {
+        let mut item: serde_json::Value = serde_json::from_str(LOCAL).expect("the item reads");
+        if unverified {
+            item["trust"] = "unverified".into();
+            item["key"] = "ab12 cd34 ef56 7890".into();
+        }
+        serde_json::json!({ "item": item.to_string(), "root": "ee", "trouble": "" }).to_string()
     }
 
     fn prepared() -> String {
@@ -196,6 +201,8 @@ action open_app(app_name: Text) {
         missing: Rc<RefCell<Vec<String>>>,
         /// Whether this computer refuses to stop the job once it is under way.
         unstoppable: Rc<RefCell<bool>>,
+        /// Whether a handed package is from a publisher nobody the workspace trusts vouches for.
+        unverified: Rc<RefCell<bool>>,
     }
 
     impl Engine {
@@ -231,7 +238,7 @@ action open_app(app_name: Text) {
                 "details" => Ok(details()),
                 "remotes" => Ok(remotes()),
                 "browse" => Ok(browse()),
-                "review" | "reference" => Ok(review()),
+                "review" | "reference" => Ok(review(*self.unverified.borrow())),
                 "prepare-report" => Ok(prepared()),
                 "report-status" => Ok(case()),
                 "block" => Ok("{}".to_owned()),
@@ -832,7 +839,8 @@ action open_app(app_name: Text) {
             assert_eq!(m.text(&m.root, "reviewed_root"), "ee");
             assert_eq!(
                 m.text(&m.root, "status"),
-                "Package verified. Review its details before installing."
+                "",
+                "the review is said on the package's page, never as what the sources' read came to"
             );
             m.call_root("install_reviewed");
             let asked: serde_json::Value =
@@ -841,6 +849,24 @@ action open_app(app_name: Text) {
             assert_eq!(asked["root"], "ee", "the reviewed root, never a new one");
             assert!(asked["file"].as_str().is_some_and(|file| !file.is_empty()));
             assert_eq!(m.text(&m.root, "reviewed_app"), "", "the review is used once");
+        }
+
+        phase a_package_from_an_unverified_publisher_is_reviewed_and_installed_the_same_way;
+        {
+            let m = Market::new();
+            *m.engine.unverified.borrow_mut() = true;
+            let file = Value::file(FileValue::new("local.tapp", "application/vnd.tilo.package", 10, "h1"));
+            m.call("import_package", vec![Value::resource(&m.root), file]);
+            let local = m.app("so.tilo.local");
+            assert_eq!(m.text(&local, "trust"), "unverified");
+            assert_eq!(m.text(&local, "key"), "ab12 cd34 ef56 7890");
+            // One press installs the package the card names, as any reviewed package.
+            m.call_root("install_reviewed");
+            let asked: serde_json::Value =
+                serde_json::from_str(&m.engine.input_of("install")).unwrap();
+            assert_eq!(asked["kind"], "local");
+            assert_eq!(asked["root"], "ee");
+            assert_eq!(asked["identity"], "so.tilo.local");
         }
 
         phase a_flatpak_reference_is_opened_not_verified_as_a_package;
@@ -1346,6 +1372,8 @@ action open_app(app_name: Text) {
             let reason = "No app source offers it yet, and this computer has no copy of it.";
             let apps = serde_json::json!({"installed": [
                 {"key": "so.tilo.notes", "name": "Notes", "icon": "file-text",
+                 "category": "", "pending": reason},
+                {"key": "so.tilo.files", "name": "Files", "icon": "folder",
                  "category": "", "pending": reason}
             ], "refused": ""}).to_string();
             m.rt.set_reading(
@@ -1357,8 +1385,13 @@ action open_app(app_name: Text) {
             let row = of_kind(tree, "ui.ListRow").into_iter()
                 .find(|r| r.props.get("title").and_then(Value::as_text) == Some("Notes"))
                 .unwrap_or_else(|| panic!("the waiting app stands: {}", dump(tree)));
-            assert_eq!(row.props.get("secondary").and_then(Value::as_text), Some(reason),
-                "the row says why it waits");
+            // Every app waits for the same reason, so it is said once above them, not on each row.
+            let said = of_kind(tree, "ui.Text").into_iter()
+                .filter(|t| t.props.get("value").and_then(Value::as_text) == Some(reason))
+                .count();
+            assert_eq!(said, 1, "why they wait is said once: {}", dump(tree));
+            assert_ne!(row.props.get("secondary").and_then(Value::as_text), Some(reason),
+                "the row does not repeat it");
         }
     }
 }

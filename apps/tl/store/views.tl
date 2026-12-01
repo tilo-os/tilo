@@ -174,13 +174,21 @@ view catalogue_sidebar(s: Store, places: List<Filter<App>>, chosen: State<Text>)
 }
 
 /// The apps this workspace names but runs no version of yet: no source offered them when it was
-/// made, and this computer has no copy. Each says why, and installs once one does.
+/// made, and this computer has no copy. Each installs once a source offers it. Why they wait is
+/// said once above them where it is the same for all, as it is when no source answers, and on
+/// each row only where they differ.
 view waiting_for_sources() {
     let waiting = device.apps.installed.filter(a -> a.pending != .none).sort_by(a -> a.name)
     if not waiting.is_empty() {
+        let first = waiting.first()
+        let shared = if let one = first { one.pending ?? "" } else { "" }
+        let same = waiting.all(a -> (a.pending ?? "") == shared)
         ui.Section("Waiting for an app source") {
+            if same and shared != "" {
+                ui.Text(shared, role: .caption, secondary: true)
+            }
             for a in waiting {
-                ui.ListRow(a.name, secondary: a.pending ?? "", icon: a.icon)
+                ui.ListRow(a.name, secondary: if same { "" } else { a.pending ?? "" }, icon: a.icon)
             }
         }
     }
@@ -401,11 +409,19 @@ view app_page(a: App) {
                 ui.ProgressBar(label: if a.progress != "" { a.progress } else { "Working…" })
             }
             if s.reviewed_app == a.identity {
-                ui.Banner(
-                    "Package verified",
-                    message: "Review its details before installing it.",
-                    kind: .success,
-                )
+                if a.trust == "unverified" {
+                    ui.Banner(
+                        "Unverified publisher",
+                        message: "Signed with key {a.key}. Install it only if you know who made it.",
+                        kind: .warning,
+                    )
+                } else {
+                    ui.Banner(
+                        "Package verified",
+                        message: "Review its details before installing it.",
+                        kind: .success,
+                    )
+                }
                 ui.Button("Install reviewed package", icon: .download, role: .primary) {
                     on press: install_reviewed(s)
                 }
@@ -428,7 +444,10 @@ view app_page(a: App) {
                 if not a.runnable {
                     ui.Fact("Only built for {a.processors}", icon: .triangle_alert, priority: 1)
                 }
-                ui.Fact(trust_short(a), icon: .shield_check)
+                ui.Fact(
+                    trust_short(a),
+                    icon: if a.trust == "unverified" { .triangle_alert } else { .shield_check },
+                )
             }
             if a.summary != "" and a.description == "" {
                 text(a.summary, role: .reading)

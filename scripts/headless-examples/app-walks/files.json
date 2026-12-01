@@ -17,7 +17,8 @@
     "photos",
     "store",
     "code-editor",
-    "hex-editor"
+    "hex-editor",
+    "settings"
   ],
   "steps": [
     {
@@ -371,7 +372,7 @@
     },
     {
       "id": "package",
-      "said": "A package file opens in the Store for review, once the person lets it use the internet",
+      "said": "A package file opens in the Store for review, once the person lets it use the internet; nobody this device trusts vouches for the key that signed it, so the review says it is from an unverified publisher and shows the key",
       "ops": [
         {
           "click": "walk.tapp"
@@ -388,16 +389,92 @@
         {
           "must": {
             "see": [
-              "Package verified"
+              "Unverified publisher"
             ],
             "within": 60
           }
+        }
+      ],
+      "budget_ms": 120000,
+      "dark": true
+    },
+    {
+      "id": "package-install",
+      "said": "One press installs the package the review names, as an ordinary app",
+      "ops": [
+        {
+          "press_any": [
+            "Install reviewed package"
+          ]
+        },
+        {
+          "wait_for": "Package installed. Open it from its app details."
         },
         {
           "close_app": "so.tilo.store"
         }
-      ],
-      "budget_ms": 120000
+      ]
+    },
+    {
+      "id": "package-records",
+      "said": "The installed app keeps its own records: its count goes up",
+      "ops": [
+        {
+          "open": "so.tilo.lang.counter"
+        },
+        {
+          "do_app": {
+            "app": "so.tilo.lang.counter",
+            "operation": "increment"
+          }
+        },
+        {
+          "must": {
+            "see": [
+              "1"
+            ],
+            "within": 30
+          }
+        },
+        {
+          "close_app": "so.tilo.lang.counter"
+        }
+      ]
+    },
+    {
+      "id": "package-settings",
+      "said": "Settings lists the app among the workspace's apps, from an unverified publisher, by its key",
+      "dark": true,
+      "ops": [
+        {
+          "open": "settings"
+        },
+        {
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "apps"
+            }
+          }
+        },
+        {
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "read_installed_apps"
+          }
+        },
+        {
+          "must": {
+            "see": [
+              "Installed",
+              "Counter",
+              "Unverified publisher"
+            ],
+            "within": 30
+          }
+        }
+      ]
     },
     {
       "id": "new-folder",

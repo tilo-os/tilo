@@ -1521,6 +1521,12 @@ file = "apps/tl/speed-test/0004-a-test-that-could-not-reach-the-server.scenario.
 title = "a test that could not reach the server"
 
 [[scenario]]
+name = "store/a-package-from-an-unverified-publisher"
+app = "store"
+file = "apps/tl/store/0001-a-package-from-an-unverified-publisher.scenario.tl"
+title = "a package from an unverified publisher"
+
+[[scenario]]
 name = "tasks/a-busy-week"
 app = "tasks"
 file = "apps/tl/tasks/0001-a-busy-week.scenario.tl"
