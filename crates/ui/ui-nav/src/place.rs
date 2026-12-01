@@ -461,8 +461,9 @@ fn place_header(
         // A row with a whole title keeps it: the controls stand only in what the title leaves,
         // and a control that does not fit there waits in the row's menu instead of taking the
         // title's room. The primary stands on the line under, so it is no control of this row.
-        // Words the row would say give way to a title it keeps whole: the menu runs them.
-        let primary = if primary_line || title_whole > 0.0 {
+        // Words the row would say give way to a title it keeps whole at the window's own bar:
+        // the menu runs them. Elsewhere the primary keeps its words.
+        let primary = if primary_line || (title_whole > 0.0 && inputs.window_controls.is_some()) {
             None
         } else {
             fit.words.and_then(|worded| {
@@ -622,15 +623,7 @@ fn place_header(
         // The primary and the controls stand, the primary at its icon: every other button waits
         // in the menu. The window's own bar gives its whole title the place the buttons before
         // the primary would take: the menu runs those, and the window still says what it shows.
-        (
-            true,
-            false,
-            if title_whole > 0.0 && inputs.window_controls.is_some() {
-                0
-            } else {
-                primary_keep
-            },
-        )
+        (true, false, primary_keep)
     } else if (!title_starved || tabs_line) && trailing(&full, kept) <= band {
         (false, false, kept)
     } else if (!title_starved || tabs_line)
@@ -656,17 +649,7 @@ fn place_header(
             gap + more_w,
             menu_stands,
         );
-        (
-            true,
-            false,
-            fits.min(kept)
-                .max(must)
-                .max(if title_kept && inputs.window_controls.is_some() {
-                    0
-                } else {
-                    primary_keep
-                }),
-        )
+        (true, false, fits.min(kept).max(must).max(primary_keep))
     };
     // What the row never gives up stands, whatever form it settled on: the primary and the
     // control it hosts keep their place in the row.

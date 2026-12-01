@@ -256,3 +256,71 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+tilo_test_env::scenario! {
+    fn a_windows_bar_keeps_its_primary_beside_the_title_while_it_fits;
+
+    // A window's bar holds its title and the app's primary action together where it can: the
+    // primary stands as its icon, the other actions wait in the row's menu, and only where even
+    // the icon would crowd the title out does it too wait in the menu.
+    phase the_primary_stands_until_the_title_and_it_no_longer_fit;
+    {
+        let words = "Jun 29 – Jul 5";
+        let shell = || {
+            let actions: Vec<Element> = std::iter::once(
+                Box::new(Button::new("new", "New event")) as Element,
+            )
+            .chain((0..3).map(|i| {
+                Box::new(Button::icon_only(
+                    &format!("act-{i}"),
+                    Icon::Star,
+                    "Act",
+                )) as Element
+            }))
+            .collect();
+            NavShell::new()
+                .content_kind(ContentKind::Document)
+                .content(TestLeaf::fill("content").boxed().0)
+                .content_header(words, actions)
+        };
+        let primary = |h: &Driver| {
+            h.root::<NavShell>()
+                .test_part(Part::Action(Column::Content, 0))
+                .map_or(0.0, |part| Widget::get_rect(part).width())
+        };
+        let mut roomy = harness(shell(), 430, 844, Theme::dark());
+        roomy
+            .root_mut::<NavShell>()
+            .set_window_bar(Some(WindowBar {
+                controls_width: 48.0,
+                lists_actions: false,
+            }));
+        settle(&mut roomy, 430, 844);
+        assert!(
+            title_rect(&roomy).width() > 0.0,
+            "the bar keeps its title"
+        );
+        assert!(
+            primary(&roomy) > 0.0,
+            "and the primary stands beside it while the row has room"
+        );
+
+        let mut tight = harness(shell(), 320, 844, Theme::dark());
+        tight
+            .root_mut::<NavShell>()
+            .set_window_bar(Some(WindowBar {
+                controls_width: 48.0,
+                lists_actions: false,
+            }));
+        settle(&mut tight, 320, 844);
+        assert!(
+            title_rect(&tight).width() > 0.0,
+            "the title stays when the primary and it no longer fit"
+        );
+        assert_eq!(
+            primary(&tight),
+            0.0,
+            "the primary waits in the row's menu rather than crowding the title out"
+        );
+    }
+}
