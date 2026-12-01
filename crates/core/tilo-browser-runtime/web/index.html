@@ -672,9 +672,10 @@ document.addEventListener('click',function(e){
     .fr-offer-note { flex: 1; margin: 0; padding: 12px 16px; font-size: 14px; color: var(--fr-faint); }
     .fr-offer-note[data-problem=true] { color: var(--fr-problem); }
     /* A setup nobody has asked for yet has no prompt to copy: the button
-       offers to make one, and the box and its caption come with it. */
-    #first-screen:not([data-setup]) .fr-start > .fr-offer,
-    #first-screen:not([data-setup]) .fr-start > .fr-caption { display: none; }
+       offers to make one, and the box and its caption come with it.
+       Scoped to setup mode so sign-in never hides and pops the prompt box in. */
+    #first-screen[data-mode=setup]:not([data-setup]) .fr-start > .fr-offer,
+    #first-screen[data-mode=setup]:not([data-setup]) .fr-start > .fr-caption { display: none; }
     #first-screen:not([data-setup]) #first-screen-agent > .fr-asked,
     #first-screen[data-setup] #first-screen-agent > .fr-not-asked { display: none; }
     /* The prompt takes the box's whole width, so it wraps the same before and after the click; the
@@ -698,11 +699,29 @@ document.addEventListener('click',function(e){
     #first-screen .fr-swap > .fr-hand { visibility: hidden; }
     #first-screen[data-handed=true][data-mode=setup] .fr-swap > .fr-for-setup.fr-hand,
     #first-screen[data-handed=true][data-mode=sign-in] .fr-swap > .fr-for-sign-in.fr-hand { visibility: visible; }
-    /* The ways to sign in stand evenly, one under the other, each named the same way. */
+    /* Sign-in mode: centered single column (no invisible ghost aside), calm segmented
+       switcher between Agent and Terminal so only one code bar shows at a time, and a
+       clean single-line truncated ticket that still copies whole. */
+    #first-screen[data-mode=sign-in] .fr-aside { display: none; }
+    #first-screen[data-mode=sign-in] .fr-page { grid-template-columns: minmax(0, 1fr); width: min(440px, 100%); margin: min(10vh, 88px) auto auto; }
+    #first-screen[data-mode=sign-in] .fr-lead { margin-bottom: 24px; }
+    .fr-sign-in-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; width: 100%; box-sizing: border-box; margin: 0 0 12px; padding: 3px; border: 1px solid var(--fr-line); border-radius: 10px; background: var(--fr-well); }
+    #first-screen .fr-sign-in-tab { min-height: 34px; padding: 0 12px; border: 0; border-radius: 7px; background: none; color: var(--fr-muted); font-size: 13px; font-weight: 500; transition: background 120ms ease, color 120ms ease; }
+    #first-screen .fr-sign-in-tab:hover { color: var(--fr-ink); }
+    #first-screen .fr-sign-in-tab[aria-selected=true] { background: var(--fr-line); color: var(--fr-ink); font-weight: 600; }
+    #first-screen[data-mode=sign-in] .fr-offer { flex-direction: row; align-items: center; min-height: 46px; margin-bottom: 0; padding: 4px 4px 4px 14px; gap: 8px; }
+    #first-screen[data-mode=sign-in] .fr-offer pre { padding: 8px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; max-height: none; }
+    #first-screen[data-mode=sign-in] .fr-offer .fr-copy { align-self: center; margin: 0; }
+    #first-screen[data-mode=sign-in] .fr-ways { margin: 0; }
+    #first-screen[data-mode=sign-in] .fr-ways > .fr-field { min-height: 46px; margin-bottom: 0; }
+    #first-screen[data-mode=sign-in] .fr-ways > .fr-field code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; user-select: all; -webkit-user-select: all; }
+    #first-screen[data-mode=sign-in][data-sign-in-way=terminal] .fr-start > .fr-offer { display: none; }
+    #first-screen[data-mode=sign-in]:not([data-sign-in-way=terminal]) .fr-ways > .fr-field { display: none; }
+    .fr-or { display: flex; align-items: center; gap: 12px; width: 100%; margin: 20px 0 16px; color: var(--fr-faint); font-size: 12px; }
+    .fr-or::before, .fr-or::after { content: ''; flex: 1; height: 1px; background: var(--fr-line); }
     .fr-ways { display: flex; flex-direction: column; align-items: stretch; width: 100%; max-width: 520px; margin: 8px 0 0; }
-    .fr-ways > .fr-field { margin-bottom: 24px; }
     .fr-ways #first-screen-passkey-sign-in { width: 100%; }
-    #first-screen[data-handed=true] .fr-ways, #first-screen[data-handed=true] .fr-way-label,
+    #first-screen[data-handed=true] .fr-ways, #first-screen[data-handed=true] .fr-sign-in-tabs,
     #first-screen[data-handed=true] .fr-offer,
     #first-screen[data-handed=true] .fr-lead,
     #first-screen[data-handed=true] .fr-copied { display: none; }
@@ -779,17 +798,19 @@ document.addEventListener('click',function(e){
         <div class="fr-leads"><p class="fr-lead fr-for-start fr-for-first">Paste this line into Claude Code, Codex or any agent. It installs Tilo and signs in as you, and this tab becomes your workspace, with your agent in it.</p>
         <p class="fr-lead fr-for-start fr-for-reopened">Paste this line into Claude Code, Codex or any agent. It installs Tilo and signs in as you, in the workspace this tab shows, where you see it work.</p>
         <p class="fr-lead fr-for-wait fr-for-setup">Paste the prompt into Claude Code, Codex or any agent; this tab follows along.</p>
-        <p class="fr-lead fr-for-wait fr-for-sign-in">With your agent, the tilo command or a passkey: whichever you have at hand.</p></div>
-        <p class="fr-label fr-way-label fr-for-wait fr-for-sign-in">Ask your agent, on a computer where you use Tilo</p>
+        <p class="fr-lead fr-for-wait fr-for-sign-in">Approve this browser from a device where you use Tilo, or with a passkey.</p></div>
+        <div class="fr-sign-in-tabs fr-for-wait fr-for-sign-in" role="tablist" aria-label="Sign-in method">
+          <button id="first-screen-tab-agent" class="fr-sign-in-tab" type="button" role="tab" aria-selected="true">With your agent</button>
+          <button id="first-screen-tab-terminal" class="fr-sign-in-tab" type="button" role="tab" aria-selected="false">In a terminal</button>
+        </div>
         <div class="fr-well fr-offer"><pre id="first-screen-offer" class="fr-for-start" aria-label="The prompt"></pre><pre id="first-screen-prompt" class="fr-for-wait" aria-label="The prompt"></pre><p id="first-screen-offer-note" class="fr-offer-note fr-for-start" data-problem="false">Getting your code…</p><button id="first-screen-offer-retry" class="fr-copy fr-for-start" type="button" hidden>Try again</button><button id="first-screen-again" class="fr-copy fr-for-wait" type="button">Copy</button></div>
         <button id="first-screen-agent" class="fr-primary fr-for-start" type="button"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span class="fr-not-asked">Set up with your agent</span><span class="fr-asked">Copy prompt</span></button>
         <p class="fr-caption fr-for-start">The code in it works once, for 10 minutes, in this tab only.</p>
         <p class="fr-copied fr-for-wait">Copied to your clipboard.</p>
         <div id="first-screen-ways" class="fr-ways fr-for-wait fr-for-sign-in">
-          <p class="fr-label fr-way-label">Or run it yourself, in a terminal on that computer</p>
           <div class="fr-field"><code id="first-screen-sign-in-command"></code><button id="first-screen-copy-sign-in-command" class="fr-copy" type="button">Copy</button></div>
           <div id="first-screen-way-passkey">
-            <p class="fr-label fr-way-label">Or with a passkey you made on Tilo</p>
+            <div class="fr-or" aria-hidden="true"><span>or</span></div>
             <button id="first-screen-passkey-sign-in" class="fr-secondary" type="button" aria-busy="false"><span class="fr-spinner fr-busy" aria-hidden="true"></span>Use a passkey</button>
           </div>
         </div>

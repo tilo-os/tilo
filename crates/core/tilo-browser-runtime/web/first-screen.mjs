@@ -1532,6 +1532,14 @@ function wireFirstScreenScreen(document, storage, {held = false, signInOnly = fa
   on('first-screen-passkey', () => screen.passkey());
   on('first-screen-passkey-sign-in', () => screen.passkey());
   on('first-screen-copy-sign-in-command', () => screen.again(text('first-screen-sign-in-command'), 'sign-in-command'));
+  const selectSignInWay = way => {
+    const el = document.getElementById('first-screen');
+    if (el) el.dataset.signInWay = way;
+    document.getElementById('first-screen-tab-agent')?.setAttribute('aria-selected', String(way === 'agent'));
+    document.getElementById('first-screen-tab-terminal')?.setAttribute('aria-selected', String(way === 'terminal'));
+  };
+  on('first-screen-tab-agent', () => selectSignInWay('agent'));
+  on('first-screen-tab-terminal', () => selectSignInWay('terminal'));
   watchFirstScreenPage(document);
   pressEarly(document);
   return screen;
