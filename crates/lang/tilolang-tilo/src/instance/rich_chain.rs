@@ -31,6 +31,7 @@ impl Chains {
                 key,
                 edits,
                 gesture,
+                taken_at,
             } => {
                 self.0
                     .insert((level, target.clone(), key.clone()), edits.now.clone());
@@ -40,6 +41,7 @@ impl Chains {
                     key,
                     edits,
                     gesture,
+                    taken_at,
                 })
             }
             ToApp::SpliceRich {
@@ -54,6 +56,7 @@ impl Chains {
                 record,
                 accepted,
                 gesture,
+                taken_at,
             } => {
                 let field = (level, target, key);
                 let Some(held) = self.0.get_mut(&field) else {
@@ -80,6 +83,7 @@ impl Chains {
                         accepted,
                     },
                     gesture,
+                    taken_at,
                 })
             }
             other => Ok(other),
@@ -108,6 +112,7 @@ impl Chains {
                 key,
                 edits,
                 gesture,
+                taken_at,
             }) = self.resolve(message.clone())
             else {
                 out.push((message, 1));
@@ -123,6 +128,7 @@ impl Chains {
                 field: (level, target, key),
                 edits,
                 gesture,
+                taken_at,
                 count: 1,
             };
             let mut after = Vec::new();
@@ -140,8 +146,15 @@ impl Chains {
                         .filter_map(Option::take),
                 );
                 at = next_at.saturating_add(1);
-                if let Ok(ToApp::EditRich { edits, .. }) = self.resolve(next.clone()) {
+                if let Ok(ToApp::EditRich {
+                    edits,
+                    taken_at: next_at,
+                    ..
+                }) = self.resolve(next.clone())
+                {
                     run.edits.now = edits.now;
+                    // The run is taken when the last of its keys was, not the first.
+                    run.taken_at = next_at;
                     run.count = run.count.saturating_add(1);
                 } else {
                     // One that does not go on from the run ends it, and is carried out as it
@@ -163,6 +176,8 @@ struct Run {
     field: Field,
     edits: rich::RichEdits,
     gesture: Option<String>,
+    /// When the window took the last of its keys (`ToApp::Splice`'s `taken_at`).
+    taken_at: Option<u64>,
     /// How many of the window's gestures it is.
     count: u64,
 }
@@ -218,6 +233,7 @@ impl Run {
                 key,
                 edits,
                 gesture,
+                ..
             } => {
                 same(level, target, key, gesture)
                     && (edits.record, edits.accepted) == kind
@@ -246,6 +262,7 @@ impl Run {
                 key,
                 edits: self.edits,
                 gesture: self.gesture,
+                taken_at: self.taken_at,
             },
             self.count,
         )
@@ -320,6 +337,7 @@ mod tests {
                 accepted: false,
             },
             gesture: None,
+            taken_at: None,
         }
     }
 
@@ -336,6 +354,7 @@ mod tests {
             record: false,
             accepted: false,
             gesture: None,
+            taken_at: None,
         }
     }
 

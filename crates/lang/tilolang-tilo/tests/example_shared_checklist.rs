@@ -211,6 +211,45 @@ fn a_run_of_typing_is_one_undo_while_the_others_letters_arrive() {
     assert_eq!(title(&grace, &item), "OBuy milk and bread");
 }
 
+/// A store that takes longer than the pause to write each letter does not end the burst the
+/// person is in: each keystroke says when the person's window took it, and the run is timed by
+/// that, never by when the store comes to write it. One undo takes the whole run back.
+#[test]
+fn a_slow_write_between_two_letters_does_not_end_the_burst() {
+    let (ada, at) = checklist();
+    let item = add(&ada, &at, "Buy milk");
+    let view = ada.view(APP);
+    // The pause is a pause in the person's typing, and the person here types a letter each
+    // millisecond: a store that spends longer than the pause on each write is no pause of theirs.
+    ada.host
+        .store()
+        .set_edit_pause(std::time::Duration::from_millis(5));
+    let key = bound_key(&view, &field_id(&meta(&ada), "Item", "title"));
+    let taken_at = 1_700_000_000_000;
+    let mut text = String::from("Buy milk");
+    for (n, letter) in " today".chars().enumerate() {
+        text.push(letter);
+        let outcome = view
+            .edit_in(
+                &key,
+                &Value::text(text.as_str()),
+                None,
+                Some(taken_at + u64::try_from(n).unwrap()),
+            )
+            .unwrap();
+        assert!(matches!(outcome, tilolang_runtime::EditOutcome::Applied));
+        ada.commit();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(title(&ada, &item), "Buy milk today");
+    assert!(ada.undo_last());
+    assert_eq!(
+        title(&ada, &item),
+        "Buy milk",
+        "one undo takes back the run the person typed, not the store's delays between its writes"
+    );
+}
+
 /// Different fields of one item never conflict, and a register written on both sides settles on
 /// the same value everywhere.
 #[test]

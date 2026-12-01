@@ -2237,7 +2237,7 @@ impl ViewInstance {
     ///
     /// `NotFound` for a missing node or binding; `BadArgs` for a value the field cannot take.
     pub fn edit(&self, key: &str, value: &Value) -> Result<EditOutcome, RuntimeError> {
-        self.edit_in(key, value, None)
+        self.edit_in(key, value, None, None)
     }
 
     /// What a control handed over, as a field of type `ty` holds it.
@@ -2275,7 +2275,9 @@ impl ViewInstance {
     }
 
     /// [`ViewInstance::edit`] as one part of the person's act `gesture`: the change it makes
-    /// names it, as the event that came with it does, so one undo takes both back.
+    /// names it, as the event that came with it does, so one undo takes both back. `typed_at` is
+    /// when the person's window took the keystroke, in milliseconds since the Unix epoch, where
+    /// it says: a run of typing is timed by it rather than by when the store writes each letter.
     ///
     /// # Errors
     ///
@@ -2285,6 +2287,7 @@ impl ViewInstance {
         key: &str,
         value: &Value,
         gesture: Option<&str>,
+        typed_at: Option<u64>,
     ) -> Result<EditOutcome, RuntimeError> {
         let node = self
             .live
@@ -2336,7 +2339,15 @@ impl ViewInstance {
             return Ok(EditOutcome::Applied);
         }
         let said = to_json(value).map_err(RuntimeError::BadArgs)?;
-        self.commit_field_edit(&target, &field, &mutation, &said, &view_module, gesture)
+        self.commit_field_edit(
+            &target,
+            &field,
+            &mutation,
+            &said,
+            &view_module,
+            gesture,
+            typed_at,
+        )
     }
 
     /// Edit the rich-text field a rich editor is bound to, from the gesture it reports: the
@@ -2353,10 +2364,11 @@ impl ViewInstance {
         key: &str,
         edits: &tilo_ui_graph::rich::RichEdits,
     ) -> Result<EditOutcome, RuntimeError> {
-        self.edit_rich_in(key, edits, None)
+        self.edit_rich_in(key, edits, None, None)
     }
 
-    /// [`ViewInstance::edit_rich`] as one part of the person's act `gesture`.
+    /// [`ViewInstance::edit_rich`] as one part of the person's act `gesture`, `typed_at` as
+    /// [`ViewInstance::edit_in`]'s.
     ///
     /// # Errors
     ///
@@ -2366,6 +2378,7 @@ impl ViewInstance {
         key: &str,
         edits: &tilo_ui_graph::rich::RichEdits,
         gesture: Option<&str>,
+        typed_at: Option<u64>,
     ) -> Result<EditOutcome, RuntimeError> {
         let node = self
             .live
@@ -2418,7 +2431,15 @@ impl ViewInstance {
             return Ok(EditOutcome::Applied);
         }
         let said = to_json(&Value::Rich(merged)).map_err(RuntimeError::BadArgs)?;
-        self.commit_field_edit(&target, &field, &mutation, &said, &view_module, gesture)
+        self.commit_field_edit(
+            &target,
+            &field,
+            &mutation,
+            &said,
+            &view_module,
+            gesture,
+            typed_at,
+        )
     }
 
     /// The value a rich-text state of the view holds, by the state's name and, for a list of
@@ -2483,6 +2504,7 @@ impl ViewInstance {
         said: &serde_json::Value,
         view_module: &ModuleHash,
         gesture: Option<&str>,
+        typed_at: Option<u64>,
     ) -> Result<EditOutcome, RuntimeError> {
         let change = ChangeNote {
             invoked: None,
@@ -2500,6 +2522,7 @@ impl ViewInstance {
             effects: Vec::new(),
             invocation: None,
             gesture: gesture.map(str::to_owned),
+            typed_at,
             unfinished: false,
         };
         let mut store = self.core.store.borrow_mut();

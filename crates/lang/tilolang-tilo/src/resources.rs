@@ -421,13 +421,15 @@ pub const DEFAULT_EDIT_PAUSE: std::time::Duration = std::time::Duration::from_mi
 /// The burst of typing a person is in: the letters typed into one field of one resource, each
 /// less than the pause after the one before it. Every keystroke of it is written as it is typed,
 /// and all of them are one invocation: History lists the burst as one entry and one undo takes
-/// it back.
+/// it back. A letter's time is when the person's window took the keystroke, in milliseconds
+/// since the Unix epoch ([`ChangeNote::typed_at`]), where it says: a machine whose store writes
+/// a letter slowly is no pause in the person's typing.
 struct Burst {
     resource: String,
     field: String,
     by: Option<Actor>,
     invocation: String,
-    at: tilo_clock::time::Instant,
+    at: u64,
     /// The shape of the rich text the last keystroke left: its blocks' kinds and attributes.
     shape: Option<Json>,
     /// The words the last keystroke left.
@@ -1497,7 +1499,10 @@ impl ResourceStore {
             return None;
         };
         let mut burst = self.inner.burst.borrow_mut();
-        let now = tilo_clock::now();
+        // When the person typed it: their window's moment for the keystroke where it sends one,
+        // else when this store comes to write it.
+        let now = note.typed_at.unwrap_or_else(tilo_clock::unix_now_ms);
+        let pause = u64::try_from(self.inner.edit_pause.get().as_millis()).unwrap_or(u64::MAX);
         let shape = note.args.get(1).and_then(shape_of);
         let text = note.args.get(1).map(words_of).unwrap_or_default();
         let read = state
@@ -1516,7 +1521,7 @@ impl ResourceStore {
                     && held.shape == shape
                     && (one_keystroke(&held.text, &text)
                         || read.is_some_and(|was| one_keystroke(was, &text)))
-                    && now.duration_since(held.at) < self.inner.edit_pause.get() =>
+                    && now.saturating_sub(held.at) < pause =>
             {
                 held.invocation
             }

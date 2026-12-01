@@ -643,6 +643,13 @@ pub struct ChangeNote {
     /// change its action ends with, never on a step.
     #[serde(skip)]
     pub unfinished: bool,
+    /// When the person's keystroke this change is was taken by their window, in milliseconds
+    /// since the Unix epoch, as the window sends it with the edit: a run of typing is timed by
+    /// it, not by when the store writes each letter, which a busy machine can hold back far
+    /// longer than the person waited. Not kept with the change: a version reads as it did
+    /// without it.
+    #[serde(skip)]
+    pub typed_at: Option<u64>,
 }
 
 fn one() -> u32 {

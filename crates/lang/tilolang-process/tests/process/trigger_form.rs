@@ -78,6 +78,7 @@ fn typing_an_app_id_into_the_trigger_form_reaches_the_draft() {
         target: document.clone(),
         key: kind,
         text: "app_opened".to_owned(),
+        taken_at: None,
     }]);
     settle(&mut host, &mut window);
 

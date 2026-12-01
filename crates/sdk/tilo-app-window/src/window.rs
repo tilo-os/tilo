@@ -2933,6 +2933,10 @@ impl AppWindow {
             return took;
         }
         let messages = std::mem::take(&mut self.out);
+        // What the person typed goes out with when the window took their keystroke: a run of
+        // typing is one step of theirs in the app's history, and a busy app must not mistake
+        // the time it took to write each letter for the person's own pause between them.
+        let messages = took_at(messages, tilo_process_services::time::unix_now_ms());
         let messages = self.signed(messages);
         match wire::encode_batch(&messages) {
             Ok(batch) => {
@@ -3282,6 +3286,7 @@ impl AppWindow {
                 target,
                 key,
                 text: now,
+                taken_at: None,
             });
         }
         let shown = match &held {
@@ -4071,6 +4076,7 @@ impl AppWindow {
             target,
             key: field,
             text,
+            taken_at: None,
         }
     }
 
@@ -4174,6 +4180,7 @@ impl AppWindow {
                         target,
                         key: field,
                         text: now.clone(),
+                        taken_at: None,
                     }),
                 }
             }
@@ -4230,6 +4237,7 @@ impl AppWindow {
                     accepted: *accepted,
                 },
                 gesture: None,
+                taken_at: None,
             },
             (Held::Text { .. }, Value::Rich(before)) => ToApp::EditRich {
                 level,
@@ -4242,6 +4250,7 @@ impl AppWindow {
                     accepted: false,
                 },
                 gesture: None,
+                taken_at: None,
             },
             (Held::Text { .. }, _) => {
                 let before = match shown {
@@ -4260,6 +4269,7 @@ impl AppWindow {
                     delete: u32::try_from(delete).unwrap_or(u32::MAX),
                     insert,
                     shown: before,
+                    taken_at: None,
                 }
             }
         }
@@ -4329,6 +4339,7 @@ impl AppWindow {
             delete: u32::try_from(delete).unwrap_or(u32::MAX),
             insert,
             shown: before.to_owned(),
+            taken_at: None,
         })
     }
 
@@ -4369,6 +4380,7 @@ impl AppWindow {
                 record,
                 accepted,
                 gesture,
+                taken_at: None,
             },
             None => ToApp::EditRich {
                 level,
@@ -4381,6 +4393,7 @@ impl AppWindow {
                     accepted,
                 },
                 gesture,
+                taken_at: None,
             },
         };
         self.rich_sent.insert(field, now);
@@ -5233,6 +5246,16 @@ fn audience_view(
         return Some(provider);
     }
     root.children().into_iter().find_map(audience_view)
+}
+
+/// `messages` with the moment the window took the person's keystrokes, `taken_at`, on the ones
+/// that carry typing: a run of a person's keys is one step of theirs in the app's history,
+/// however long the app's own writes of its letters take.
+fn took_at(messages: Vec<ToApp>, taken_at: u64) -> Vec<ToApp> {
+    messages
+        .into_iter()
+        .map(|message| message.with_taken_at(Some(taken_at)))
+        .collect()
 }
 
 /// Run `act` on the same view, to tell it of the audience's window or have it draw there. Whether

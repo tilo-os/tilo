@@ -71,6 +71,16 @@ fn send(app: &mut local::End, batch: &[ToUi]) {
 }
 
 fn sent(app: &mut local::End) -> Vec<ToApp> {
+    received(app)
+        .into_iter()
+        .map(|message| message.with_taken_at(None))
+        .collect()
+}
+
+/// What the window sent, as it was sent: when the window took each keystroke is the window's own
+/// clock, which [`sent`] leaves out for the tests of what was typed, and which
+/// [`a_keystroke_carries_when_the_window_took_it`] reads.
+fn received(app: &mut local::End) -> Vec<ToApp> {
     let mut out = Vec::new();
     while let Some(batch) = app.recv().expect("receives") {
         out.extend(wire::decode_batch::<ToApp>(&batch).expect("a batch"));
@@ -470,6 +480,30 @@ fn a_view_call_that_reads_its_space_is_told_the_size_layout_gave_it() {
     );
 }
 
+/// What the person types goes to the app with when the window took their keystroke: a run of
+/// typing is one step of theirs, and an app busy writing each letter must not read its own delay
+/// as a pause between them.
+#[test]
+fn a_keystroke_carries_when_the_window_took_it() {
+    let (mut app, mut window) = window();
+    send(&mut app, &titled_page());
+    window.receive();
+    let before = tilo_process_services::time::unix_now_ms();
+    window.act(UiEvent::Edit("title".to_owned(), "Q3 plan".to_owned()));
+    window.flush();
+    let after = tilo_process_services::time::unix_now_ms();
+    assert!(
+        matches!(
+            &received(&mut app)[..],
+            [ToApp::Splice {
+                taken_at: Some(at),
+                ..
+            }] if (before..=after).contains(at)
+        ),
+        "the splice says when the window took the key"
+    );
+}
+
 #[test]
 fn typing_is_sent_as_splices_and_what_the_app_sent_before_it_saw_them_is_not_shown() {
     let (mut app, mut window) = window();
@@ -491,6 +525,7 @@ fn typing_is_sent_as_splices_and_what_the_app_sent_before_it_saw_them_is_not_sho
             delete: 0,
             insert: " plan".to_owned(),
             shown: "Q3".to_owned(),
+            taken_at: None,
         }]
     );
     // What the app sent before it took the splice does not take the typing back.
@@ -768,6 +803,7 @@ fn typing_after_a_press_goes_to_the_field_as_the_press_left_it_once_the_app_ran_
             delete: 0,
             insert: " xy".to_owned(),
             shown: "Untitled".to_owned(),
+            taken_at: None,
         }]
     );
     assert_eq!(
@@ -1070,6 +1106,7 @@ fn typing_into_a_field_put_the_keyboard_in_while_a_press_runs_stays_with_its_not
             delete: 0,
             insert: "!".to_owned(),
             shown: "Alpha".to_owned(),
+            taken_at: None,
         }],
         "what was typed into note a's title goes to note a"
     );
@@ -1112,6 +1149,7 @@ fn typing_after_a_press_in_the_field_that_still_had_the_keyboard_follows_into_wh
             delete: 0,
             insert: "Echo".to_owned(),
             shown: "Untitled".to_owned(),
+            taken_at: None,
         }],
         "only what was typed after the press goes to note b's title, where the press left \
          the keyboard; note a keeps what it held"
@@ -2664,6 +2702,7 @@ fn a_picked_day_is_sent_as_the_day_the_field_now_holds() {
                 target: doc(),
                 key: "field".to_owned(),
                 text: "2026-07-01".to_owned(),
+                taken_at: None,
             }],
             "a picked day is the value the field now holds"
         );

@@ -50,6 +50,7 @@ fn one_paragraph_pasted_past_a_mebibyte_is_kept_and_undoes() {
             accepted: false,
         },
         gesture: None,
+        taken_at: None,
     };
     window.send(&[edit(
         tilo_render_protocol::patch::rich::RichText::default(),

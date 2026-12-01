@@ -3295,7 +3295,7 @@ impl Instance {
                 target,
                 key,
                 checked,
-            } => self.edit(level, &target, &key, Value::Bool(checked), None),
+            } => self.edit(level, &target, &key, Value::Bool(checked), None, None),
             ToApp::Splice {
                 level,
                 target,
@@ -3305,20 +3305,32 @@ impl Instance {
                 delete,
                 insert,
                 shown,
-            } => self.splice(level, &target, &key, seq, (at, delete), &insert, &shown),
+                taken_at,
+            } => self.splice(
+                level,
+                &target,
+                &key,
+                seq,
+                (at, delete),
+                &insert,
+                &shown,
+                taken_at,
+            ),
             ToApp::Edit {
                 level,
                 target,
                 key,
                 text,
-            } => self.edit(level, &target, &key, Value::Text(text), None),
+                taken_at,
+            } => self.edit(level, &target, &key, Value::Text(text), None, taken_at),
             ToApp::EditRich {
                 level,
                 target,
                 key,
                 edits,
                 gesture,
-            } => self.edit_rich(level, &target, &key, edits, gesture.as_deref()),
+                taken_at,
+            } => self.edit_rich(level, &target, &key, edits, gesture.as_deref(), taken_at),
             // Made whole as it arrived ([`Self::event`]).
             ToApp::SpliceRich { .. } => Err(Words::Plain(
                 "a rich-text splice reached the instance unresolved".to_owned(),
@@ -3377,6 +3389,11 @@ impl Instance {
     /// showed. It is laid over the text the field holds for `target` now, which the view need
     /// not be showing when it arrives, and which another member's words may have changed since
     /// the control showed it: theirs stay, and the typing lands where it was typed.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one splice as the window sent it: where it is, what it replaces, and when it \
+                  was taken"
+    )]
     fn splice(
         &mut self,
         level: Level,
@@ -3386,6 +3403,7 @@ impl Instance {
         (at, delete): (u32, u32),
         insert: &str,
         before: &str,
+        typed_at: Option<u64>,
     ) -> Result<(), Words> {
         let place = self.edited(level, target, key)?;
         let shown = place.shown();
@@ -3401,6 +3419,7 @@ impl Instance {
             key,
             &Edited::Value(Value::Text(text)),
             None,
+            typed_at,
         );
         // The splice is the window's to consider taken only once it is in the field: an edit
         // that did not apply is no acknowledgment, and the window keeps the person's text until
@@ -3423,9 +3442,18 @@ impl Instance {
         key: &str,
         value: Value,
         gesture: Option<&str>,
+        typed_at: Option<u64>,
     ) -> Result<(), Words> {
         let place = self.edited(level, target, key)?;
-        self.edit_at(level, target, place, key, &Edited::Value(value), gesture)
+        self.edit_at(
+            level,
+            target,
+            place,
+            key,
+            &Edited::Value(value),
+            gesture,
+            typed_at,
+        )
     }
 
     /// Apply a rich-text gesture of the bound control `key` of the view of `target` in `level`:
@@ -3437,9 +3465,18 @@ impl Instance {
         key: &str,
         edits: tilo_render_protocol::patch::rich::RichEdits,
         gesture: Option<&str>,
+        typed_at: Option<u64>,
     ) -> Result<(), Words> {
         let place = self.edited(level, target, key)?;
-        self.edit_at(level, target, place, key, &Edited::Rich(edits), gesture)
+        self.edit_at(
+            level,
+            target,
+            place,
+            key,
+            &Edited::Rich(edits),
+            gesture,
+            typed_at,
+        )
     }
 
     /// Apply the edit of the bound control `key` made in the view of `target` in `level`, where
@@ -3453,6 +3490,7 @@ impl Instance {
         key: &str,
         edited: &Edited,
         gesture: Option<&str>,
+        typed_at: Option<u64>,
     ) -> Result<(), Words> {
         let shown = place.shown();
         let beside = match &place {
@@ -3473,7 +3511,7 @@ impl Instance {
                 return Err(Words::phrase("tilolang-open-failed"));
             }
             let view = place.into_view();
-            let outcome = Self::edit_view(&view.borrow(), key, edited, gesture);
+            let outcome = Self::edit_view(&view.borrow(), key, edited, gesture, typed_at);
             if let Some(before) = beside
                 && let Err(error) = view.borrow().show(&before)
             {
@@ -3495,7 +3533,7 @@ impl Instance {
             return Ok(());
         }
         let view = place.into_view();
-        Self::edit_view(&view.borrow(), key, edited, gesture)?;
+        Self::edit_view(&view.borrow(), key, edited, gesture, typed_at)?;
         if shown {
             // The app has taken one more edit of the control. A rich text's value is counted as
             // a splice is, so the window can tell a value sent after it took the person's words
@@ -3521,10 +3559,11 @@ impl Instance {
         key: &str,
         edited: &Edited,
         gesture: Option<&str>,
+        typed_at: Option<u64>,
     ) -> Result<(), Words> {
         let outcome = match edited {
-            Edited::Rich(edits) => view.edit_rich_in(key, edits, gesture),
-            Edited::Value(value) => Self::edit_value(view, key, value, gesture),
+            Edited::Rich(edits) => view.edit_rich_in(key, edits, gesture, typed_at),
+            Edited::Value(value) => Self::edit_value(view, key, value, gesture, typed_at),
         };
         match outcome {
             Ok(EditOutcome::Applied) => Ok(()),
@@ -3539,6 +3578,7 @@ impl Instance {
         key: &str,
         value: &Value,
         gesture: Option<&str>,
+        typed_at: Option<u64>,
     ) -> Result<EditOutcome, tilolang_runtime::RuntimeError> {
         let value = match (value, view.bound_value(key)) {
             (Value::Text(text), Some(Value::Int(_))) => {
@@ -3553,7 +3593,7 @@ impl Instance {
             }
             _ => value.clone(),
         };
-        view.edit_in(key, &value, gesture)
+        view.edit_in(key, &value, gesture, typed_at)
     }
 
     /// What the window says about an edit that did not apply: the reason in the person's own

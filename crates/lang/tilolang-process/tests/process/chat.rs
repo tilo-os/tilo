@@ -460,6 +460,7 @@ fn a_members_picture_reaches_another_members_view_of_an_earlier_message() {
             accepted: false,
         },
         gesture: None,
+        taken_at: None,
     }]);
     settle_all(&mut host, &mut [&mut ada, &mut bo], |_| false);
     ada.send(&[ToApp::Fire {

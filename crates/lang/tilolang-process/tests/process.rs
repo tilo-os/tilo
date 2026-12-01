@@ -1733,6 +1733,7 @@ fn key_edit(
                 accepted: false,
             },
             gesture: None,
+            taken_at: None,
         }
     } else {
         ToApp::Splice {
@@ -1749,6 +1750,7 @@ fn key_edit(
                 .into_iter()
                 .chain(shown.get((at as usize).saturating_add(key.len_utf8())..))
                 .collect(),
+            taken_at: None,
         }
     }
 }
@@ -2092,6 +2094,7 @@ fn an_edit_lands_in_the_note_it_was_typed_into_whatever_the_window_shows_when_it
         delete: 0,
         insert: "Plan ".to_owned(),
         shown: String::new(),
+        taken_at: None,
     }]);
     settle(&mut host, &mut window);
     let second = window
@@ -2139,6 +2142,7 @@ fn typing_lands_where_it_was_typed_while_another_members_words_arrive() {
         delete: 0,
         insert: insert.to_owned(),
         shown: shown.to_owned(),
+        taken_at: None,
     };
     window.send(&[splice(1, 0, "Buy milk and bread", "")]);
     settle(&mut host, &mut window);

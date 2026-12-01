@@ -884,6 +884,11 @@ pub enum ToApp {
         delete: u32,
         insert: String,
         shown: String,
+        /// When the window took the person's keystroke, in milliseconds since the Unix epoch,
+        /// as its own clock reads: a run of typing is one undo step, and the store times the
+        /// run by this rather than by when it writes each letter, which a busy machine can
+        /// hold back far longer than the person waited. `None` from a window that does not say.
+        taken_at: Option<u64>,
     },
     /// The bound control `key` of the view of `target`, which edits a value other than text (a
     /// number, a date), now holds `text`.
@@ -892,6 +897,8 @@ pub enum ToApp {
         target: ResourceRef,
         key: String,
         text: String,
+        /// As [`ToApp::Splice`]'s `taken_at`.
+        taken_at: Option<u64>,
     },
     /// The bound rich-text control `key` of the view of `target` made the gesture `edits`: the
     /// value it was shown and the value it made. The runtime writes the difference into the
@@ -905,6 +912,8 @@ pub enum ToApp {
         /// The gesture the edit is one part of, when the person's act made more than one change
         /// ([`ToApp::Fire`]'s `gesture`): both changes are one step of theirs.
         gesture: Option<String>,
+        /// As [`ToApp::Splice`]'s `taken_at`.
+        taken_at: Option<u64>,
     },
     /// The suggestion in the invocation card `key` was allowed or declined, as a window that drew
     /// answers on the card sends it. Only the system's confirm answers a call that asks a person,
@@ -1073,6 +1082,8 @@ pub enum ToApp {
         accepted: bool,
         /// As [`ToApp::EditRich`]'s `gesture`.
         gesture: Option<String>,
+        /// As [`ToApp::Splice`]'s `taken_at`.
+        taken_at: Option<u64>,
     },
     /// The person added `picture`, made the size of an emoji, as one of the workspace's emoji: the
     /// app calls the record's own action for them, and answers how it went
@@ -1089,6 +1100,94 @@ pub enum ToApp {
     RemoveEmoji {
         name: String,
     },
+}
+
+impl ToApp {
+    /// This message with `taken_at`, the moment the window took the person's keystroke, on the
+    /// typing it carries ([`ToApp::Splice`]'s `taken_at` and the edits beside it): every other
+    /// message is as it came.
+    #[must_use]
+    pub fn with_taken_at(self, taken_at: Option<u64>) -> Self {
+        match self {
+            ToApp::Splice {
+                level,
+                target,
+                key,
+                seq,
+                at,
+                delete,
+                insert,
+                shown,
+                ..
+            } => ToApp::Splice {
+                level,
+                target,
+                key,
+                seq,
+                at,
+                delete,
+                insert,
+                shown,
+                taken_at,
+            },
+            ToApp::Edit {
+                level,
+                target,
+                key,
+                text,
+                ..
+            } => ToApp::Edit {
+                level,
+                target,
+                key,
+                text,
+                taken_at,
+            },
+            ToApp::EditRich {
+                level,
+                target,
+                key,
+                edits,
+                gesture,
+                ..
+            } => ToApp::EditRich {
+                level,
+                target,
+                key,
+                edits,
+                gesture,
+                taken_at,
+            },
+            ToApp::SpliceRich {
+                level,
+                target,
+                key,
+                block,
+                at,
+                delete,
+                insert,
+                marks,
+                record,
+                accepted,
+                gesture,
+                ..
+            } => ToApp::SpliceRich {
+                level,
+                target,
+                key,
+                block,
+                at,
+                delete,
+                insert,
+                marks,
+                record,
+                accepted,
+                gesture,
+                taken_at,
+            },
+            other => other,
+        }
+    }
 }
 
 /// Largest batch either side sends or accepts.
@@ -1325,6 +1424,7 @@ mod tests {
                     accepted: false,
                 },
                 gesture: None,
+                taken_at: None,
             }];
             let bytes = encode_batch(&edit).expect("encodes");
             assert_eq!(decode_batch::<ToApp>(&bytes).expect("decodes"), edit);
