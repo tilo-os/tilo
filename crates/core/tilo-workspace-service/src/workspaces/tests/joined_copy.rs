@@ -389,6 +389,99 @@ async fn a_write_made_again_before_its_author_holds_the_keys_that_won_is_made_ag
     home.shutdown().await;
 }
 
+/// The note as a window of `workspaces`' device whose changes are `window`'s has it: started from
+/// the first change every device derives for it, then saying `text`. Each change is typed by the
+/// device's person.
+fn window_note(workspaces: &Workspaces, window: &[u8], text: &str) -> Vec<u8> {
+    use automerge::transaction::{CommitOptions, Transactable as _};
+    let typed = tilo_resource_store::Stamp {
+        verb: "type".to_owned(),
+        invoker: hex::encode(workspaces.signing_device().cert.user_public_key),
+        invocation: "typing".to_owned(),
+        ..tilo_resource_store::Stamp::default()
+    };
+    let mut note =
+        automerge::AutoCommit::new().with_actor(automerge::ActorId::from(b"genesis".to_vec()));
+    note.put(automerge::ROOT, "text", "").unwrap();
+    note.commit_with(
+        CommitOptions::default()
+            .with_message(typed.message())
+            .with_time(0),
+    );
+    note.set_actor(automerge::ActorId::from(window.to_vec()));
+    note.put(automerge::ROOT, "text", text).unwrap();
+    note.commit_with(CommitOptions::default().with_message(typed.message()));
+    note.save()
+}
+
+/// Write `changes` of the note `id` as a window of `workspaces`' device sends them.
+async fn window_writes(
+    workspaces: &Workspaces,
+    workspace: &str,
+    id: &str,
+    changes: Vec<u8>,
+) -> Result<collab_types::store::wire::Reply, String> {
+    let device = workspaces.signing_device();
+    let caller = tilo_actions::remote::Caller::authenticated(
+        device.cert.user_public_key,
+        device.cert.device_public_key,
+    )
+    .in_workspace(workspace);
+    let context =
+        tilo_broker_core::services::ResourceRequestContext::authenticated(APP, workspace, caller)
+            .on_record(id)
+            .of_kind(Some(NOTE.to_owned()));
+    workspaces
+        .resource_command(tilo_broker_core::services::Decided::by_the_test_device(
+            context,
+            Command::RecordChange {
+                record: Some(id.to_owned()),
+                changes: collab_types::store::wire::Bytes(changes),
+                more: false,
+                commit: None,
+            },
+        ))
+        .await
+}
+
+/// A window on Ada's desk founds a note from the first change every device derives for it.
+/// Another window, which started the note from that same first change, writes it in turn: the
+/// store holds that change already, so only the window's own is written, and the write is
+/// answered rather than drafted again for good.
+#[tokio::test]
+async fn a_write_carrying_the_first_change_the_copy_holds_already_writes_only_its_own() {
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
+
+    window_writes(
+        desk.workspaces(),
+        &workspace,
+        "shared",
+        window_note(desk.workspaces(), b"first window", "first"),
+    )
+    .await
+    .expect("the first window founds the note");
+    let written = tilo_test_env::within(
+        "the second window's write is answered",
+        window_writes(
+            desk.workspaces(),
+            &workspace,
+            "shared",
+            window_note(desk.workspaces(), b"second window", "second"),
+        ),
+    )
+    .await;
+    written.expect("the second window's change of the note is kept");
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
 /// The ask the home device would be sent for its note `note`, by the device `requester`, naming
 /// `author` as the note's writer.
 async fn ask_for(

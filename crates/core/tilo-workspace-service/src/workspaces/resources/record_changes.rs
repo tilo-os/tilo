@@ -537,6 +537,22 @@ impl Workspaces {
                 )
                 .map_err(|refused| refused.error.to_string())?
             } else {
+                // A change the store holds already is no write: a window that started the record
+                // from the genesis every device derives sends that first change with its own, and
+                // the store founded the record with it.
+                let parsed: Vec<AmChange> = match store
+                    .content_doc(&kind, record)
+                    .and_then(|doc| store.document(&doc))
+                {
+                    Some(held) => parsed
+                        .into_iter()
+                        .filter(|change| !held.has_change(&change.hash()))
+                        .collect(),
+                    None => parsed,
+                };
+                if parsed.is_empty() {
+                    return Ok(());
+                }
                 store
                     .content_writes(&kind, record, parsed)
                     .map_err(|error| error.to_string())?
@@ -554,8 +570,17 @@ impl Workspaces {
             drop(store);
             (writes, action)
         };
-        self.keep_record_writes(hosted, device, app, writes, action)
+        // The changes are the caller's, so drafting them again writes them the same: a record this
+        // device held already that they found a second time is refused, never drafted forever.
+        match self
+            .keep_record_writes(hosted, device, app, writes, action)
             .await
+        {
+            Err(Unkept::Behind) if !founding => Err(Unkept::Refused(format!(
+                "{kind} {record} was founded here before this change of it, which founds it again"
+            ))),
+            kept => kept,
+        }
     }
 
     /// Keep `writes`, a record's content and the placement that founds it, as `device`'s writes
