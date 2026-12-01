@@ -681,14 +681,14 @@ impl App {
     }
 
     /// Why a device that started gave no answer within its wait: the last refusal it gave, and
-    /// to which workspace, or that joining it used the wait up; what the guest's daemon holds
-    /// and what it said.
+    /// to which workspace, after how long a join; what the guest's daemon holds and what it
+    /// said.
     fn never_answered(
         &mut self,
         vm: &Resolved,
         adapter: &dyn Hypervisor,
         last_refusal: Option<String>,
-        joined_after: Duration,
+        joined: Option<Duration>,
     ) -> CliError {
         let holds = self.guest_holds(vm).unwrap_or_default();
         let said = self.guest_said(vm).unwrap_or_default();
@@ -697,18 +697,16 @@ impl App {
             .device
             .as_ref()
             .map_or("no workspace", |route| route.workspace.as_str());
-        let why = last_refusal.map_or_else(
-            || {
-                format!(
-                    " (never asked: joining it took {}s of them)",
-                    joined_after.as_secs()
-                )
-            },
-            |why| format!(" (last attempt, addressed to workspace {addressed}: {why})"),
+        let why = last_refusal.map_or_else(String::new, |why| {
+            format!(" (last attempt, addressed to workspace {addressed}: {why})")
+        });
+        let after = joined.map_or_else(
+            || "of starting".to_owned(),
+            |took| format!("of joining, which took {}s", took.as_secs()),
         );
         CliError::Unreachable {
             vm: vm.name.clone(),
-            detail: format!("its device did not answer within 180s of starting{why}{holds}{said}"),
+            detail: format!("its device did not answer within 180s {after}{why}{holds}{said}"),
             debug: Self::debug_commands(adapter, &vm.name),
         }
     }
@@ -2544,13 +2542,18 @@ impl App {
             vm = self.resolve_vm(Some(&vm.name))?;
         }
         self.power_up(adapter.as_ref(), &vm)?;
-        let started = Instant::now();
+        // Joining and answering are two steps, each with its own wait: a join that is slow is
+        // told as that, and never takes the time the device has to answer.
+        let mut joined = None;
         if let Some(joining) = &joining {
+            let joining_started = Instant::now();
             vm = self.finish_joining(&vm, joining)?;
+            let took = joining_started.elapsed();
+            self.receipt.record("join", took.as_secs_f64());
+            joined = Some(took);
         }
         drop(joining);
-        // How much of the wait joining took: a device whose join used it all was never asked.
-        let joined_after = started.elapsed();
+        let started = Instant::now();
         let mut remote = None;
         let mut last_whpx_running_check = started;
         // Why the last attempt did not get an answer: what the person reads when none comes.
@@ -2583,7 +2586,7 @@ impl App {
         }
         self.receipt.record("boot", started.elapsed().as_secs_f64());
         let Some(remote) = remote else {
-            return Err(self.never_answered(&vm, adapter.as_ref(), last_refusal, joined_after));
+            return Err(self.never_answered(&vm, adapter.as_ref(), last_refusal, joined));
         };
         self.warnings.extend(self.receipt.slow());
         let seconds = started.elapsed().as_secs_f64();
@@ -2603,10 +2606,19 @@ impl App {
             next,
             ..Outcome::new(
                 format!(
-                    "VM {} is up; its device answered after {seconds:.0}s",
-                    vm.name
+                    "VM {} is up; its device answered after {seconds:.0}s{}",
+                    vm.name,
+                    joined.map_or_else(String::new, |took| format!(
+                        ", once it joined in {:.0}s",
+                        took.as_secs_f64()
+                    ))
                 ),
-                json!({ "vm": vm.name, "boot_seconds": seconds, "accounts": accounts.len() }),
+                json!({
+                    "vm": vm.name,
+                    "boot_seconds": seconds,
+                    "join_seconds": joined.map(|took| took.as_secs_f64()),
+                    "accounts": accounts.len(),
+                }),
             )
         })
     }
