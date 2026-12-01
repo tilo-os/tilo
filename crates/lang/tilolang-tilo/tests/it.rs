@@ -25,6 +25,7 @@ mod asking_effects;
 mod asking_form;
 mod assistant;
 mod atomic;
+mod backups_sheet;
 mod block_search;
 mod board_lists;
 mod browser;
