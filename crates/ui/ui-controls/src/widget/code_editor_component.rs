@@ -1,6 +1,8 @@
 //! [`CodeEditor`] as a described component.
 
-use tilo_ui_base::{component::Bound, component::Component, component::Described, component::Value};
+use tilo_ui_base::{
+    component::Bound, component::Component, component::Described, component::Value,
+};
 
 use super::{CodeEditor, Language};
 use crate::widget::text_input::component::written_at;
@@ -87,9 +89,7 @@ impl Described for CodeEditor {
         // Every edit is reported where the field it binds lives, so what the person types into
         // the code reaches the app's own text rather than only the editor's drawing of it.
         let edits = value.clone();
-        editor
-            .inner_mut()
-            .set_edits(written_at(&value));
+        editor.inner_mut().set_edits(written_at(&value));
         editor
             .inner_mut()
             .set_on_change(move |text| edits.edited(Value::Text(text.to_owned())));

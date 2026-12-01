@@ -347,7 +347,6 @@ mod tests {
             workspace_name: ENTERED.into(),
             app: String::new(),
             action: action.into(),
-            name: String::new(),
             asked_at_ms: 0,
             pressed: None,
             offers: Vec::new(),

@@ -156,12 +156,7 @@ impl Widget for EmojiPane {
             taffy::AvailableSpace::Definite(room) => f64::from(room).max(0.0),
             taffy::AvailableSpace::MinContent | taffy::AvailableSpace::MaxContent => f64::MAX,
         };
-        let viewport = Rect::new(
-            0.0,
-            0.0,
-            extent(available.width),
-            extent(available.height),
-        );
+        let viewport = Rect::new(0.0, 0.0, extent(available.width), extent(available.height));
         self.picker.place_at(None, viewport, &theme);
         let (width, height) = self.picker.size(&theme);
         let fit = |wanted: f64, space: taffy::AvailableSpace| match space {
