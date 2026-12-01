@@ -1281,20 +1281,26 @@ impl Person {
             Arc::new(device_home()),
             unsigned_cert(self.public),
         );
+        // Its daemon runs from the login on, as a computer's does: the person names themself there
+        // through it, and it is stopped once, as a computer turned off after its login.
+        device.restart_daemon();
         device.redeem(founder);
         // The device names the person as they go by, from the record its login took up: a device
         // that took up an unnamed person says so on everyone's bar until their record arrives.
-        let identity_dir = tilo_identity::store::account_identity_dir(
-            &device.directory().join("config/tilo/identity"),
-        );
-        let took_up = tilo_identity::provisioning::take_up_device_person(
-            &identity_dir,
-            &device.identity(),
-            tilo_clock::unix_now_ns(),
-            &self.name,
-        )
-        .expect("the device takes up its person");
-        assert!(took_up, "the device's certificate names its person");
+        // They name themself as a person does in Settings, through the daemon that keeps the
+        // record (`devices#setProfile`), never by the test writing its files behind it.
+        if let Err(refused) = device.device_action(
+            tilo_device_identity::login::SET_PROFILE,
+            json!({ "name": self.name }),
+        ) {
+            panic!(
+                "{} names its person {:?}: {refused:#}\n{}",
+                device.label,
+                self.name,
+                device.diagnostic()
+            );
+        }
+        device.stop();
         device
     }
 }
