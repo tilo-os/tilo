@@ -214,7 +214,7 @@ impl Device {
         // per key, so the two would cut each other off for as long as both dial.
         let unentered = Unentered(Some(device.peer.clone()));
         if through_entry {
-            device.keep_host(&entered(&device.peer).await?);
+            device.keep_host(&entered(&device.peer).await?).await?;
         } else {
             device.connected().await?;
         }
@@ -364,7 +364,7 @@ impl Device {
             ))
         })?;
         #[cfg(not(target_arch = "wasm32"))]
-        self.keep_host(&admission);
+        self.keep_host(&admission).await?;
         Ok(admission)
     }
 
@@ -428,24 +428,53 @@ impl Device {
             ))
         })?;
         #[cfg(not(target_arch = "wasm32"))]
-        self.keep_host(&admission);
+        self.keep_host(&admission).await?;
         Ok(admission)
     }
 
     /// Hand where `admission`'s host said its workspace is held to the member copies the device's
-    /// own service lent this session, which take it in. An address that does not read is the
-    /// host's fault, and the workspace is not held on that word.
+    /// own service lent this session, which take it in, and answer once it is held. An address
+    /// that does not read is the host's fault, and the workspace is not held on that word; a host
+    /// that does not answer in time fails the enter, in words a person can read.
+    ///
+    /// The copy is taken in on this call's task, never the session's loop: the loop draws the
+    /// desktop and answers every press, and an enter waiting on a host must not hold it.
     #[cfg(not(target_arch = "wasm32"))]
-    fn keep_host(&self, admission: &Admission) {
+    async fn keep_host(&self, admission: &Admission) -> Result<(), CertifyError> {
         let (Some(host), Some(links)) = (&admission.host, &self.links) else {
-            return;
+            return Ok(());
         };
+        Self::hand_over(links.as_ref(), admission.workspace_id, host).await
+    }
+
+    /// [`Self::keep_host`] for the links and the host word: take the copy in and answer once it
+    /// is held, or why a person can read.
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn hand_over(
+        links: &(dyn crate::MemberLinks + Send + Sync),
+        workspace: WorkspaceId,
+        host: &[u8],
+    ) -> Result<(), CertifyError> {
         match postcard::from_bytes::<tilo_workspace_join::TransportHint>(host) {
-            Ok(hint) => links.take_in(admission.workspace_id, hint),
+            Ok(hint) => links
+                .take_in(workspace, hint)
+                .await
+                .map_err(|why| CertifyError::Denied(Self::could_not_reach_host(&why))),
             Err(error) => {
-                tracing::warn!(workspace = %admission.workspace_id, %error, "the host's address for a workspace does not read; this device's service does not hold it");
+                tracing::warn!(%workspace, %error, "the host's address for a workspace does not read; this device's service does not hold it");
+                Ok(())
             }
         }
+    }
+
+    /// What an enter says when the host that keeps the workspace did not answer for its copy: a
+    /// person reads why the workspace is not here, not a raw error string.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn could_not_reach_host(why: &str) -> String {
+        format!(
+            "The workspace could not be reached at the host that keeps it: {why}. Try again in a \
+             moment."
+        )
     }
 
     /// One ask of `entering` on this device's session, once it is connected: the host's answer.
@@ -1952,5 +1981,103 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Links whose host takes the copy in as the test says: it says it has begun, waits for the
+    /// gate, and answers `answer`.
+    struct HostLinks {
+        answer: std::sync::Mutex<Result<(), String>>,
+        started: Arc<tokio::sync::Notify>,
+        gate: Arc<tokio::sync::Semaphore>,
+    }
+
+    impl crate::MemberLinks for HostLinks {
+        fn link(&self, _: WorkspaceId) -> Option<tilo_peer_state::direct::DirectSync> {
+            None
+        }
+
+        fn take_in(
+            &self,
+            _: WorkspaceId,
+            _: tilo_workspace_join::TransportHint,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + '_>>
+        {
+            Box::pin(async move {
+                self.started.notify_one();
+                let _permit = self.gate.acquire().await;
+                self.answer.lock().unwrap().clone()
+            })
+        }
+
+        fn keep_entered_list(&self, _: WorkspaceId, _: Vec<Vec<u8>>) {}
+    }
+
+    /// A host's signed word for a workspace, as an admission carries it.
+    fn host_word() -> Vec<u8> {
+        let root = ed25519_dalek::SigningKey::from_bytes(&[0x11; 32]);
+        let key = ed25519_dalek::SigningKey::from_bytes(&[0x12; 32]);
+        let cert = tilo_peer_state::fixture::member_cert(&root, &key, "host");
+        let hint =
+            tilo_peer_state::owner::testing::own_host_hint_here(WorkspaceId::new(), &cert, &key);
+        postcard::to_allocvec(&hint).unwrap()
+    }
+
+    /// An enter whose host is slow to answer holds nothing else: the copy is taken in on the
+    /// call's own task, so the session's loop — which answers every press — goes on while it
+    /// waits, and the enter answers only once the copy is here.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_enter_waiting_on_a_slow_host_holds_no_other_work() {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let links = Arc::new(HostLinks {
+            answer: std::sync::Mutex::new(Ok(())),
+            started: Arc::clone(&started),
+            gate: Arc::clone(&gate),
+        });
+        let word = host_word();
+        let entering = {
+            let links = Arc::clone(&links);
+            tokio::spawn(async move {
+                Device::hand_over(links.as_ref(), WorkspaceId::new(), &word).await
+            })
+        };
+        // The take-in has begun and waits on the host.
+        started.notified().await;
+        assert!(!entering.is_finished(), "the enter waits on the host");
+        // A press on the same runtime is answered while the enter waits.
+        tokio::time::timeout(std::time::Duration::from_millis(200), async {})
+            .await
+            .expect("a press is answered while an enter waits on a host");
+        assert!(!entering.is_finished(), "the enter still waits");
+        gate.add_permits(1);
+        assert!(
+            entering.await.expect("the enter's task").is_ok(),
+            "the enter answers once the copy is held"
+        );
+    }
+
+    /// A host that does not answer for its copy fails the enter in words a person reads, saying
+    /// which host could not be reached, not a raw error string.
+    #[tokio::test]
+    async fn a_host_that_does_not_answer_fails_the_enter_in_words_a_person_reads() {
+        let why = "the device keeping it did not answer within 10 seconds".to_owned();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let gate = Arc::new(tokio::sync::Semaphore::new(1));
+        let links = HostLinks {
+            answer: std::sync::Mutex::new(Err(why.clone())),
+            started,
+            gate,
+        };
+        let refused = Device::hand_over(&links, WorkspaceId::new(), &host_word())
+            .await
+            .expect_err("the host did not answer");
+        let CertifyError::Denied(message) = refused else {
+            panic!("the enter reads a denial: {refused:?}");
+        };
+        assert!(
+            message.contains("The workspace could not be reached at the host that keeps it"),
+            "a person reads what could not be reached: {message}"
+        );
+        assert!(message.contains(&why), "the refusal says why: {message}");
     }
 }

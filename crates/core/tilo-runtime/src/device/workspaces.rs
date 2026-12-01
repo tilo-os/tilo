@@ -1573,20 +1573,28 @@ impl tilo_session_client::MemberLinks for MemberLinks {
         self.0.workspaces().member_link(workspace)
     }
 
-    fn take_in(&self, workspace: WorkspaceId, host: tilo_workspace_join::TransportHint) {
+    fn take_in(
+        &self,
+        workspace: WorkspaceId,
+        host: tilo_workspace_join::TransportHint,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + '_>> {
         let copies = self.0.workspaces().clone();
-        tokio::spawn(async move {
+        Box::pin(async move {
             // A workspace the person is let into is theirs on every device: listed, and taken in
             // by each device's follower of the list, this one's too. Their own workspace, which
             // holds the list, a device that holds no copy of it yet holds itself.
             if copies.takes_in_by_list(&workspace.to_string()).await {
-                if let Err(why) = Box::pin(copies.take_in_joined(workspace, &host)).await {
-                    tracing::warn!(%workspace, %why, "a workspace this device was let into is not here yet");
-                }
+                Box::pin(copies.take_in_joined(workspace, &host))
+                    .await
+                    .map(drop)
             } else {
-                Box::pin(copies.hold_as_members([(workspace, vec![host])])).await;
+                Box::pin(copies.hold_as_members([(workspace, vec![host])]))
+                    .await
+                    .into_iter()
+                    .next()
+                    .map_or(Ok(()), |(_, why)| Err(why))
             }
-        });
+        })
     }
 
     fn up(&self, workspace: WorkspaceId) -> Option<tokio::sync::watch::Receiver<bool>> {

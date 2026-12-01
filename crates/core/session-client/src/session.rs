@@ -306,8 +306,17 @@ pub trait MemberLinks: collab_types::signer::MaybeSendSync {
     fn link(&self, workspace: WorkspaceId) -> Option<DirectSync>;
     /// Take `workspace` in as a member copy, synced with the device `host` signed it is served
     /// at: what a host answered as it let this device in. The session's join waits for that
-    /// copy's link, so the service takes it in now rather than once the join returned.
-    fn take_in(&self, workspace: WorkspaceId, host: tilo_workspace_join::TransportHint);
+    /// copy's link, so the service takes it in now rather than once the join returned: an enter
+    /// that answered has the copy on the device's own task, and a copy still on its way is never
+    /// what the enter leaves behind.
+    ///
+    /// # Errors
+    /// The host did not answer, or refused the copy: why, in words its caller can read.
+    fn take_in(
+        &self,
+        workspace: WorkspaceId,
+        host: tilo_workspace_join::TransportHint,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + '_>>;
 
     /// `workspace`'s member copy coming up, for a session that waits on the device service
     /// rather than dialling a link of its own: the signal is `true` while the copy's link is up.
