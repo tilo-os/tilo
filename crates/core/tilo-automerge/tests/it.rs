@@ -47,6 +47,8 @@ mod new_text;
 mod object_history;
 #[path = "patch_log_memory.rs"]
 mod patch_log_memory;
+#[path = "patch_paths.rs"]
+mod patch_paths;
 #[path = "scattered_apply.rs"]
 mod scattered_apply;
 #[path = "sequence_apply.rs"]

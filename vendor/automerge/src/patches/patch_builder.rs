@@ -1,12 +1,11 @@
 use core::fmt::Debug;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::exid::ExId;
-use crate::iter::SpanInternal;
 use crate::marks::MarkSet;
 use crate::text_value::ConcreteTextValue;
-use crate::types::{Clock, ObjId, ObjType};
+use crate::types::{Clock, ObjId};
 use crate::{Automerge, Prop, TextEncoding, Value};
 
 use super::{Event, Patch, PatchAction};
@@ -17,7 +16,6 @@ pub(crate) struct PatchBuilder<'a> {
     patches: Vec<Patch>,
     last_mark_set: Option<Arc<MarkSet>>, // keep this around for a quick pointer equality test
     path_map: BTreeMap<ObjId, (Prop, ObjId)>,
-    seen: HashSet<ObjId>,
     text_encoding: TextEncoding,
     clock: Option<Clock>,
     doc: &'a Automerge,
@@ -37,7 +35,6 @@ impl<'a> PatchBuilder<'a> {
             patches: Vec::new(),
             last_mark_set: None,
             path_map,
-            seen: HashSet::new(),
             doc,
             clock,
             text_encoding,
@@ -109,37 +106,9 @@ impl PatchBuilder<'_> {
         }
     }
 
-    fn update_path_map(&mut self, parent_id: ObjId, parent_type: ObjType) {
-        match parent_type {
-            ObjType::List => {
-                for item in self.doc.ops.list_range(&parent_id, .., self.clock.clone()) {
-                    if item.value.is_object() {
-                        let prop = Prop::from(item.index);
-                        self.path_map.insert(ObjId(item.op_id()), (prop, parent_id));
-                    }
-                }
-            }
-            ObjType::Text => {
-                for span in self.doc.ops.spans(&parent_id, self.clock.clone()) {
-                    if let SpanInternal::Obj(id, index, _) = span {
-                        let prop = Prop::from(index);
-                        self.path_map.insert(ObjId(id), (prop, parent_id));
-                    }
-                }
-            }
-            _ => {
-                for item in self.doc.ops.map_range(&parent_id, .., self.clock.clone()) {
-                    if item.value.is_object() {
-                        self.path_map.insert(
-                            ObjId(item.op_id()),
-                            (Prop::from(item.key.to_string()), parent_id),
-                        );
-                    }
-                }
-            }
-        }
-    }
-
+    /// The path from the root to `obj`, as its ancestors and the props they hold it under; none
+    /// when an object on the way is not visible. TILO(patch-path-lookup): each object's place is
+    /// looked up on its own, so a path costs the same however many entries its ancestors hold.
     pub(crate) fn get_path(&mut self, obj: &ExId) -> Option<Vec<(ExId, Prop)>> {
         let mut path = vec![];
         let mut obj = obj.to_internal_obj();
@@ -147,14 +116,13 @@ impl PatchBuilder<'_> {
             let (p, o) = if let Some(r) = self.path_map.get(&obj).cloned() {
                 r
             } else {
-                let parent_id = self.doc.ops().object_parent(&obj)?;
-                let parent_type = self.doc.ops().object_type(&parent_id)?;
-                if self.seen.contains(&obj) {
+                let parent = self.doc.ops().parent_object(&obj, self.clock.as_ref())?;
+                if !parent.visible {
                     return None;
                 }
-                self.seen.insert(obj);
-                self.update_path_map(parent_id, parent_type);
-                self.path_map.get(&obj).cloned()?
+                let r = (parent.prop, parent.obj);
+                self.path_map.insert(obj, r.clone());
+                r
             };
             obj = o;
             let parent_obj = self.doc.ops().id_to_exid(obj.0);

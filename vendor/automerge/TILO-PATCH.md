@@ -672,3 +672,23 @@ and value kind), so a column pays a comparison per op and one append per
 run. The change is byte for byte the one made before. The marked spot is
 `TILO(change-runs)`; `Work::change_runs` counts the runs. Pinned by
 `crates/core/tilo-automerge/tests/new_text.rs`.
+
+# Tilo patch: a patch's path does not list its parents
+
+`PatchBuilder::get_path` found where an object sits by listing every entry
+of its parent (`map_range`, `list_range` or `spans`) and noting each child
+object's place, the first time any child of that parent was asked for. A
+patch log is built afresh for each apply, so taking one change to one
+entry of a map of N entries listed all N: a synced folder's record holds
+an entry per file, and recording a change to it with patches grew with
+every file the folder held, about a tenth of the time a device spent
+moving 1,500 files to a server. It now looks up the object's own op
+(`OpSet::parent_object`, which `Automerge::parents` uses too) for its
+parent, its key or index and whether it is visible, and remembers that
+place in the same map. The patches are the same; an object whose op is
+not visible still gives no path. The marked spot is
+`TILO(patch-path-lookup)`. Pinned by
+`crates/core/tilo-automerge/tests/patch_paths.rs`, which compares patches
+with crates.io `automerge` 0.12.0 for changes deep in maps, lists and texts
+of thousands of entries while entries are inserted before them, deleted
+under a concurrent edit and delivered out of order.
