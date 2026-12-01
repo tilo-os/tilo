@@ -1,7 +1,7 @@
 //! A package's native part, as the session runs it beside the package's windows: the first window
 //! of a package that carries one asks the person on the system's sheet; a yes starts the part
 //! through the launcher as the package's own launch (`--native`), and taking the answer back ends
-//! it; a no leaves the app's window and says its own program is off.
+//! it, the app's next window asking again; a no leaves the app's window and says its own program is off.
 
 #![cfg(target_os = "linux")]
 #![allow(
@@ -130,6 +130,20 @@ fn collaboration_socket() -> std::os::unix::net::UnixListener {
     std::os::unix::net::UnixListener::bind(path).unwrap()
 }
 
+/// The tabs of [`APP`]'s windows on the session.
+fn tabs_of(session: &Session) -> Vec<u64> {
+    session.handle().read(|tree| {
+        tree.workspaces
+            .iter()
+            .flat_map(tilo_desktop_model::Workspace::tabs)
+            .filter(|tab| {
+                tilo_desktop_model::apps::canonical_app_id(&tab.tile).is_some_and(|id| id == APP)
+            })
+            .map(|tab| tab.id)
+            .collect()
+    })
+}
+
 /// Open [`APP`]'s window and wait for the question about its native part: the question asked.
 fn opened_and_asked(session: &mut Session, apps: &Apps) -> tilo_service::Question {
     apps.open(&Launch::Package {
@@ -179,13 +193,32 @@ fn a_native_part_starts_once_the_person_allows_it_and_ends_when_they_take_it_bac
     );
     assert!(runs(pid), "the part runs");
 
-    // Taken back, as Settings › Permissions takes it back: the part ends, and is not asked again
-    // while the window stays.
+    // Taken back, as Settings › Permissions takes it back: the part ends, and is not started
+    // again while the window stays.
     assert!(grants.revoke_here(APP, DeviceCap::Native));
     crate::common::wait_for(&mut session, "the part ends", |_| {
         (!runs(pid)).then_some(())
     });
     assert_eq!(native_starts(&native).len(), 1, "it is not started again");
+
+    // The person closes the window and opens the app again: the new window asks again, the
+    // answer that let the part run being gone.
+    let [window] = tabs_of(&session)[..] else {
+        panic!("one window of the app: {:?}", tabs_of(&session));
+    };
+    session
+        .invoke(
+            &tilo_session_core::desktop::verbs::tab_resource_id(window),
+            "close-tab",
+            &serde_json::Map::new(),
+        )
+        .expect("the window closes");
+    crate::common::wait_for(&mut session, "the window closed", |session| {
+        tabs_of(session).is_empty().then_some(())
+    });
+    let again = opened_and_asked(&mut session, &apps);
+    assert_eq!(again.app_id.as_deref(), Some(APP));
+    assert_eq!(native_starts(&native).len(), 1, "nothing runs before the answer");
 }
 
 #[test]

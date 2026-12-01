@@ -25,7 +25,8 @@ type Key = (String, String);
 pub(super) struct NativeParts {
     /// The questions up for the person, each with the package and workspace it is about.
     asking: RefCell<Vec<(Asked, Key)>>,
-    /// The packages asked about this session: a no is not asked again until the next one.
+    /// The packages asked about this session: a no is not asked again until the next one, and a
+    /// part that ran is asked about again once it ended, should its answer be gone by then.
     asked: RefCell<BTreeSet<Key>>,
     /// The launch running each part.
     running: RefCell<BTreeMap<Key, u64>>,
@@ -325,6 +326,7 @@ impl Apps {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(&key);
             self.native.once.borrow_mut().remove(&key);
+            self.native.asked.borrow_mut().remove(&key);
             self.native.running.borrow_mut().remove(&key);
         }
     }
