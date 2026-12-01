@@ -336,12 +336,16 @@ def _base_manifest_packages(root: Path, base: str, metadata: dict, changed_manif
         for idx, pkg in enumerate(metadata["packages"])
     }
     packages = [dict(pkg) for pkg in metadata["packages"]]
+    added_indices: set[int] = set()
     for rel in changed_manifests:
         if rel not in by_rel:
             continue
         raw = git(root, "show", f"{base}:{rel}")
         if raw.returncode != 0:
-            return None
+            # A newly added crate did not exist at `base`; omit it from the base graph so
+            # pre-existing findings on `main` are still distinguished from new ones.
+            added_indices.add(by_rel[rel])
+            continue
         try:
             doc = tomllib.loads(raw.stdout)
         except ValueError:
@@ -363,6 +367,8 @@ def _base_manifest_packages(root: Path, base: str, metadata: dict, changed_manif
                     deps.append({"name": dep_key, "kind": kind, "req": str(spec), "path": None, "optional": False})
         pkg["dependencies"] = deps
         packages[by_rel[rel]] = pkg
+    if added_indices:
+        packages = [pkg for idx, pkg in enumerate(packages) if idx not in added_indices]
     return packages
 
 
