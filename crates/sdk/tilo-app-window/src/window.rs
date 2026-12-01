@@ -1636,6 +1636,58 @@ impl AppWindow {
             }
         }
         self.track_rows();
+        // The page a press shows takes the words the person typed after that press, while the page
+        // was on its way, into its first field: whether the app names the press it answers or not,
+        // and whether the page stands beside the list or as the whole window (an empty notebook's
+        // first note). They go as the field's own edit, so the app reads them where the page shows.
+        let took = self.took;
+        let held = self.typed.iter().any(|typed| {
+            typed.after <= took && typed.follows && !typed.moved && typed.key.is_none()
+        });
+        if held {
+            let tree = match level {
+                Level::Root => self.root.as_ref().map(|view| &view.tree),
+                Level::Detail => self.detail.as_ref().map(|view| &view.tree),
+            };
+            let field = tree.and_then(|tree| {
+                fn first_field(node: &UiNode) -> Option<&UiNode> {
+                    if node.binding.is_some()
+                        && (node.kind == crate::adapter::kind("TextInput")
+                            || node.kind == crate::adapter::kind("RichInput"))
+                    {
+                        return Some(node);
+                    }
+                    node.children.iter().find_map(first_field)
+                }
+                match level {
+                    Level::Root => content_nodes(tree).into_iter().find_map(first_field),
+                    Level::Detail => first_field(tree),
+                }
+            });
+            if let Some(field) = field {
+                let field = field.key.clone();
+                let target = self.target(level);
+                for typed in &mut self.typed {
+                    if typed.after <= took && typed.follows && !typed.moved && typed.key.is_none() {
+                        let insert = match &typed.held {
+                            Held::Text { base, now } => splice_between(base, now).2,
+                            Held::Rich { base, now, .. } => {
+                                splice_between(&rich_text_of(base), &rich_text_of(now)).2
+                            }
+                        };
+                        typed.held = Held::Text {
+                            base: String::new(),
+                            now: insert.trim_end_matches('\n').to_owned(),
+                        };
+                        typed.sent = None;
+                        typed.moved = true;
+                        typed.key = Some(field.clone());
+                        typed.target.clone_from(&target);
+                    }
+                }
+                self.ask_focus(field);
+            }
+        }
         if level == Level::Detail && brought == Some(wire::Front::Input) {
             // Its Took may come in a later batch: what is typed until then follows the press into
             // it.
@@ -3845,14 +3897,24 @@ impl AppWindow {
 
     fn send_typed(&mut self) {
         let mut sent = false;
-        while self.typed.front().is_some_and(|typed| {
-            typed.after <= self.took && !(typed.waits_focus && self.landing.is_some())
-        }) {
-            if let Some(typed) = self.typed.pop_front() {
-                self.send_typed_now(typed);
-                sent = true;
+        let mut kept = std::collections::VecDeque::new();
+        while let Some(typed) = self.typed.pop_front() {
+            // Its press has not run yet, or the field a press opened has not taken the keyboard:
+            // what the person typed waits for it.
+            if typed.after > self.took || (typed.waits_focus && self.landing.is_some()) {
+                kept.push_back(typed);
+                continue;
             }
+            // The page its press showed has not drawn its field yet: the words wait for it, and
+            // go there when it stands.
+            if typed.key.is_none() && self.landing.is_none() && self.focused_field().is_none() {
+                kept.push_back(typed);
+                continue;
+            }
+            self.send_typed_now(typed);
+            sent = true;
         }
+        self.typed = kept;
         if sent {
             self.refresh_bound();
         }
