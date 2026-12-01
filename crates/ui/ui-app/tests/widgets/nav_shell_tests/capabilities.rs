@@ -639,6 +639,57 @@ tilo_test_env::scenario! {
         );
     }
 
+    // A row that cannot hold its switch beside the primary, but holds the primary's words with
+    // its title: the switch keeps the line under the row to itself, and the primary stays in the
+    // row with its words rather than folding to its icon where the row has room for them.
+    phase a_rows_switch_takes_the_line_and_the_primary_keeps_its_words;
+    {
+        let actions = || {
+            vec![
+                Box::new(
+                    Button::new("add", "Add a book")
+                        .with_icon(Icon::FilePlus)
+                        .role(ButtonRole::Primary)
+                        .on_open(|| {}),
+                ) as Element,
+                Box::new(ViewTabs::new(
+                    vec![
+                        Segment::new("Shelf"),
+                        Segment::new("Settings"),
+                        Segment::new("Found online"),
+                        Segment::new("Sort"),
+                        Segment::new("Unread"),
+                    ],
+                    0,
+                )) as Element,
+            ]
+        };
+        let mut h = harness(
+            NavShell::new()
+                .sidebar(TestLeaf::fill("sidebar").boxed().0)
+                .content(TestLeaf::fill("content").boxed().0)
+                .content_header("Books", actions()),
+            629,
+            636,
+            Theme::light(),
+        );
+        settle(&mut h, 629, 636);
+        let primary = part_rect(&h, Part::Action(Column::Content, 0));
+        let tabs = part_rect(&h, Part::Action(Column::Content, 1));
+        assert!(
+            tabs.y0 >= primary.y1 - 0.5,
+            "the switch takes the line under the row: {tabs:?} under {primary:?}"
+        );
+        assert!(
+            primary.width() > primary.height() * 1.5,
+            "the primary keeps its words where the row holds them: {primary:?}"
+        );
+        assert!(
+            primary.y0 < tabs.y0 - 0.5,
+            "the primary stands in the row, above the switch's line: {primary:?}, {tabs:?}"
+        );
+    }
+
     // Where the row's menu stands on the view switch's line, there is one overflow: the menu
     // names the views the switch could not hold whole at its top, and choosing one shows it.
     phase a_rows_menu_and_the_switch_name_their_overflow_once;

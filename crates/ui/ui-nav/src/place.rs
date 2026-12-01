@@ -1066,6 +1066,19 @@ fn give_way(row: &RowWidths<'_>, avail: f64, line: f64) -> GiveWay {
         stands.iter().sum::<f64>() + row.gap * f64_of_usize(stands.len().saturating_sub(1))
             <= avail + 0.5
     };
+    // What the row holds once the switch has left it for the line under: its title, the primary's
+    // words and the menu. A row that holds them keeps the primary's words.
+    let holds_words = |primary: f64| {
+        let parts = [row.title, primary, row.menu];
+        let stands: Vec<f64> = parts
+            .iter()
+            .chain(row.others)
+            .copied()
+            .filter(|width| *width > 0.0)
+            .collect();
+        stands.iter().sum::<f64>() + row.gap * f64_of_usize(stands.len().saturating_sub(1))
+            <= avail + 0.5
+    };
     let primary_line = row.primary > 0.0 && !fits(row.primary);
     let left = if primary_line { 0.0 } else { row.primary };
     let beside = |width: f64| row.switch_least <= line - width + 0.5;
@@ -1078,9 +1091,11 @@ fn give_way(row: &RowWidths<'_>, avail: f64, line: f64) -> GiveWay {
     }) {
         (SwitchPlace::Line, primary_line, false)
     } else if primary_line && beside(0.0) {
-        // The switch keeps the line to itself, its choices whole: the primary goes back to the
-        // row at its icon, and the row's other buttons fold into its menu to leave it room.
-        (SwitchPlace::Line, false, true)
+        // The switch keeps the line to itself, its choices whole. The primary goes back to the
+        // row with its words where the row holds them beside the title and the menu, and at its
+        // icon only where it does not; the row's other buttons fold into its menu to leave it
+        // room.
+        (SwitchPlace::Line, false, !holds_words(row.primary))
     } else {
         (SwitchPlace::Menu, primary_line, false)
     };
