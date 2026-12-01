@@ -6575,10 +6575,12 @@ fn moved_through(was: &str, now: &str, at: usize) -> usize {
         .zip(now.chars())
         .find(|((_, a), b)| a != b)
         .map_or_else(|| was.len().min(now.len()), |((at, _), _)| at);
-    let suffix = was[prefix..]
+    let suffix = was
+        .get(prefix..)
+        .unwrap_or_default()
         .chars()
         .rev()
-        .zip(now[prefix..].chars().rev())
+        .zip(now.get(prefix..).unwrap_or_default().chars().rev())
         .take_while(|(a, b)| a == b)
         .map(|(a, _)| a.len_utf8())
         .sum::<usize>();
