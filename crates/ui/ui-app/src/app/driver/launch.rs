@@ -51,7 +51,7 @@ impl Driver {
         Self::run_staged(spec, driver, stage, Some(&records))
     }
 
-    #[cfg(feature = "model")]
+    #[cfg(feature = "host")]
     /// Drive a mounted window with `spec`'s steps, audit it and write the outputs the spec names.
     /// The window keeps no record, so nothing is flushed when it closes.
     pub fn run_mounted_staged(
