@@ -85,8 +85,9 @@ impl<'a> Authority<'a> {
     /// A person is decided by their grants and their role's; from a device that
     /// is not theirs, by what such a device may do at most
     /// ([`crate::Cap::FOREIGN_DEVICE`]). An agent or bot by the grants naming
-    /// it in the workspace and the ones its person gave it (`granted`). An
-    /// automation by what the people it runs for gave it.
+    /// it in the workspace and the ones its person gave it (`granted`); an
+    /// agent never beyond what its person may do, whether its acting names them
+    /// or not. An automation by what the people it runs for gave it.
     #[must_use]
     pub fn of_acting(
         acting: &'a tilo_member_types::Acting,
@@ -106,10 +107,15 @@ impl<'a> Authority<'a> {
             Some(cause) => crate::session_answers(&policy.grants, cause.as_str()).collect(),
             None => Vec::new(),
         };
+        // The people acting, and those an agent among them belongs to: an agent is held to its
+        // person's reach whether or not its acting names them.
+        let mut acting_people = Vec::new();
+        let mut agents_people = Vec::new();
         for node in acting.nodes() {
             match &node.by {
                 Actor::Member(member) => match member {
                     MemberId::Person(person) => {
+                        acting_people.push(person.as_str());
                         people = people.saturating_add(1);
                         let party = policy
                             .party(person.as_str())
@@ -122,6 +128,9 @@ impl<'a> Authority<'a> {
                         });
                     }
                     MemberId::Agent { .. } | MemberId::Bot(_) => {
+                        if let MemberId::Agent { person, .. } = member {
+                            agents_people.push(person.as_str());
+                        }
                         others.push(
                             software_party(member, policy, granted)
                                 .with_grants(answers.iter().copied()),
@@ -142,6 +151,10 @@ impl<'a> Authority<'a> {
                 ),
             }
         }
+        agents_people.retain(|person| !acting_people.contains(person));
+        agents_people.sort_unstable();
+        agents_people.dedup();
+        others.extend(agents_people.into_iter().map(|person| policy.party(person)));
         let mut parts = person_parts.into_iter().chain(others);
         Self {
             person: parts.next().unwrap_or_default(),
@@ -915,5 +928,74 @@ mod tests {
                 "an attended action its person answered in advance runs unasked"
             );
         }
+    }
+
+    /// An agent a person admits with a preset reaches no further than the person: a preset that
+    /// names more than their role gives (an Operator's changes and outside effects, for a
+    /// viewer) is refused where the person would be, and lowering the person's role lowers the
+    /// agent with the policy that lowers it. An agent whose change names it alone, with no
+    /// person it acts for, is held to its person all the same.
+    #[test]
+    fn an_agents_preset_reaches_no_further_than_its_person() {
+        use crate::agent_answers::Preset;
+        let rank = |answer: Answer| match answer {
+            Answer::Deny => 0,
+            Answer::Ask => 1,
+            Answer::Allow => 2,
+        };
+        let admitted = |person: &str| {
+            let mut policy = policy();
+            policy.grants.extend(Preset::Operator.grants(
+                WORKSPACE,
+                ("scribe", person),
+                &Grantee::person(person),
+            ));
+            policy
+        };
+        let kinds = [ActionKind::Read, ActionKind::Undoable, ActionKind::Outside];
+        for person in ["editor", "viewer"] {
+            let policy = admitted(person);
+            let own = Acting::person(person);
+            for acting in [
+                Acting::agent("scribe", person).acting_for(Acting::person(person)),
+                Acting::agent("scribe", person),
+            ] {
+                for kind in kinds {
+                    assert!(
+                        rank(answer(&acting, &policy, &[], kind))
+                            <= rank(answer(&own, &policy, &[], kind)),
+                        "{acting:?} reaches no further than {person} for {kind:?}"
+                    );
+                }
+            }
+        }
+        let acting = Acting::agent("scribe", "viewer").acting_for(Acting::person("viewer"));
+        assert_eq!(
+            answer(&acting, &admitted("viewer"), &[], ActionKind::Undoable),
+            Answer::Deny,
+            "an operator preset gives a viewer's agent no change"
+        );
+        let mut policy = admitted("editor");
+        let acting = Acting::agent("scribe", "editor").acting_for(Acting::person("editor"));
+        assert_eq!(
+            answer(&acting, &policy, &[], ActionKind::Undoable),
+            Answer::Allow
+        );
+        policy.members.insert("editor".into(), Role::Viewer.into());
+        assert_eq!(
+            answer(&acting, &policy, &[], ActionKind::Undoable),
+            Answer::Deny,
+            "the person made a viewer, their agent changes nothing"
+        );
+        assert_eq!(
+            answer(
+                &Acting::agent("scribe", "editor"),
+                &policy,
+                &[],
+                ActionKind::Undoable
+            ),
+            Answer::Deny,
+            "nor by a change naming the agent alone"
+        );
     }
 }
