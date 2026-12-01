@@ -51,8 +51,18 @@ impl StatePeer {
         person: [u8; 32],
     ) -> Result<(), String> {
         let founder = self.governance().founder();
-        if keeps && founder.is_some_and(|founder| own.contains(&founder)) {
-            return Ok(());
+        if keeps
+            && let Some(founder) = founder
+            && own.contains(&founder)
+        {
+            // The device that made the workspace founds the group only where it is a device of
+            // the person whose workspace it is: a site keeping another person's workspace made
+            // it, and founds none of that person's own.
+            return match self.certifies_as(founder, person) {
+                Some(true) => Ok(()),
+                Some(false) => Err(OUTSIDE.into()),
+                None => Err("the workspace does not certify this device yet".into()),
+            };
         }
         let Some(founder) = founder else {
             return Err("the workspace names no device it was made on yet".into());

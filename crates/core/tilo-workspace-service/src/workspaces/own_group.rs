@@ -101,11 +101,12 @@ impl Workspaces {
             .workspace(workspace)
             .await
             .map_err(|error| error.to_string())?;
-        let person = self.member_identity()?.cert.user_public_key;
         let keys = self
             .device_keys()
             .ok_or("this device keeps no keys, so it founds no group")?;
-        {
+        // The group belongs to the person whose workspace it is: a site keeping another
+        // person's workspace founds none of that person's own reader group.
+        let person = {
             let hosted = state.lock().await;
             if self.holds_as_store(&hosted) {
                 return Err(format!(
@@ -113,17 +114,19 @@ impl Workspaces {
                      them, so it founds no group of its readers"
                 ));
             }
+            let person = hosted.peer().owner();
             let own = self.own_devices();
             hosted
                 .peer()
                 .founds_own_group(&own, hosted.member.is_none(), person)
                 .map_err(|why| {
                     format!(
-                        "this device never founds the group its person's own records seal under \
+                        "this device never founds the group the person's own records seal under \
                          in {workspace}: {why}"
                     )
                 })?;
-        }
+            person
+        };
         let readers = collab_types::Readers::people([person])
             .map(|set| set.text())
             .ok_or("this device's person names no reader set")?;
@@ -227,5 +230,42 @@ impl Workspaces {
                     .arrived(&workspace, keys_wait, &readers);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspaces::fixtures::{device_cert, test_host};
+    use ed25519_dalek::SigningKey;
+    use tilo_user_identity::DeviceCapabilities;
+
+    /// A site keeps another person's workspace: the group it belongs to is that person's own,
+    /// and the site operator's device neither founds nor joins it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_site_run_by_another_person_founds_or_joins_no_group_of_the_workspace_person() {
+        let state = tempfile::tempdir().unwrap();
+        let alice = SigningKey::from_bytes(&[1; 32]);
+        let (site_key, site_cert) = device_cert(&alice, "site", DeviceCapabilities::primary());
+        let site = test_host(state.path(), &site_key, &site_cert).await;
+        let bob = SigningKey::from_bytes(&[2; 32]);
+        let bob_person = bob.verifying_key().to_bytes();
+        let workspace = tilo_action_policy::roles::person_workspace_id(&bob_person);
+        site.workspaces()
+            .create_for("Bob's", Some(&workspace), bob_person)
+            .await
+            .expect("the site makes Bob's workspace");
+        let hosted = site.workspaces().workspace(&workspace).await.unwrap();
+        let decided = site
+            .workspaces()
+            .own_group_of(&*hosted.lock().await, bob_person);
+        assert!(
+            matches!(decided, OwnGroup::Outside),
+            "the site founds or joins no group of Bob's: {decided:?}"
+        );
+        assert!(
+            site.workspaces().found_own_group(&workspace).await.is_err(),
+            "the site never founds the group Bob's own records seal under"
+        );
     }
 }

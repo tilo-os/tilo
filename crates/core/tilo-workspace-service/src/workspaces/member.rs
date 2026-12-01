@@ -2863,13 +2863,6 @@ impl Workspaces {
         };
         let workspace = workspace.to_owned();
         let workspaces = self.downgrade();
-        // The person this device is one of, when it is a person's: whose own reader set's group
-        // is joined or founded below.
-        let person = self
-            .inner
-            .member
-            .device()
-            .map(|device| device.cert.user_public_key);
         tokio::spawn(async move {
             let Some(service) = workspaces.upgrade() else {
                 return;
@@ -2886,7 +2879,12 @@ impl Workspaces {
                 if service.holds_as_store(&hosted) {
                     return;
                 }
-                person.map(|person| (person, service.own_group_of(&hosted, person)))
+                // The group belongs to the person whose workspace it is, never to the person of
+                // the site that keeps it for them.
+                let person = hosted.peer().owner();
+                let decided = service.own_group_of(&hosted, person);
+                drop(hosted);
+                Some((person, decided))
             };
             let held = Arc::downgrade(&state);
             // A copy whose person's devices hold the workspace asks for their own reader group
