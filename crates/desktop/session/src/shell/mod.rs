@@ -2723,7 +2723,7 @@ fn serve_shell(shared: &crate::Shared, shell: &Shell, workspace: &str) {
                 .strip_prefix(tilo_actions::remote::APPLICATION_RESOURCE_PREFIX)
                 .filter(|_| action == tilo_actions::remote::APPLICATION_OPEN_ACTION)
             {
-                return search
+                let performed = search
                     .perform(
                         workspace,
                         tilo_desktop_search::Target::Launch {
@@ -2741,6 +2741,8 @@ fn serve_shell(shared: &crate::Shared, shell: &Shell, workspace: &str) {
                         },
                     )
                     .map_err(|error| error.to_string());
+                tilo_startup_metrics::launch_present_phase("the shell's open performed");
+                return performed;
             }
             let address = ActionAddress::new(resource, action);
             // A press that waits for the person's yes is their asked record: the call goes to
@@ -2789,16 +2791,19 @@ fn serve_shell(shared: &crate::Shared, shell: &Shell, workspace: &str) {
                         })
                         .await;
                 });
+                tilo_startup_metrics::launch_present_phase("the press went to the dispatch");
                 return Ok(());
             }
-            published
+            let invoked = published
                 .invoke(
                     &address,
                     arguments,
                     &mut tilo_session_core::surfaces::Look::none(),
                 )
                 .map(drop)
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string());
+            tilo_startup_metrics::launch_present_phase("the shell's session call");
+            invoked
         },
     );
 }
