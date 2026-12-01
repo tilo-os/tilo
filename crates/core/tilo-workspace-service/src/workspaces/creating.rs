@@ -9,7 +9,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use super::{HostedWorkspace, RELEASED, delete};
 use tilo_peer_state::workspace_membership::AppRelease;
 use tilo_server_protocol::WorkspaceId;
-use tilo_server_protocol::workspaces::WorkspaceSummary;
+use tilo_server_protocol::workspaces::{WorkspaceLabels, WorkspaceSummary};
 
 /// How many workspaces are made at once: each writes and syncs its files on
 /// the runtime's threads, and the rest of the host's traffic needs some free.
@@ -135,23 +135,27 @@ impl super::Workspaces {
     /// [`Self::found_at`] that places the workspace before it answers, and answers the address
     /// `device` signed for it where it took it: a make asked from the site it is placed at is
     /// answered there only once the site holds it, so the site finds the workspace it reads the
-    /// answer of.
+    /// answer of. Labelled with `labels` before it is placed, so the site takes it in labelled.
     ///
     /// # Errors
     ///
-    /// As [`Self::found_at`], or their server did not take the workspace in: it stays here.
+    /// As [`Self::found_at`], the labels were not written, or their server did not take the
+    /// workspace in: it stays here.
     pub(super) async fn found_placed(
         &self,
         name: &str,
         workspace: Option<&str>,
-        at: Option<([u8; 32], iroh_base::EndpointAddr)>,
+        at: ([u8; 32], iroh_base::EndpointAddr),
+        labels: Option<&WorkspaceLabels>,
     ) -> Result<(WorkspaceSummary, Option<tilo_workspace_join::TransportHint>), String> {
         let person = self.device_cert().user_public_key;
-        let Some((device, addr)) = at else {
-            let summary = self.create_for(name, workspace, person).await?;
-            return Ok((summary, None));
-        };
+        let (device, addr) = at;
         let summary = self.create_to_place(name, workspace, person).await?;
+        if let Some(labels) = labels.filter(|labels| !labels.is_empty()) {
+            self.label(&summary.workspace, labels)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
         let placed = self.place(&summary, device, addr).await;
         // Placed or not, this device keeps it, and the person's other devices reach it here.
         self.list_for(&person, &summary.workspace, &summary.name)

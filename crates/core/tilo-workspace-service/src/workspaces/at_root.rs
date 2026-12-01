@@ -1042,7 +1042,8 @@ impl AtRoot {
                 Ok((at, address)) => (at != this_device).then_some((at, address)),
                 Err(why) => return failed(invocation, &why),
             };
-            let (summary, placed) = match workspaces.summary(&workspace).await {
+            let labels = asked.labels.as_ref().filter(|labels| !labels.is_empty());
+            let (summary, placed, labelled) = match workspaces.summary(&workspace).await {
                 // Founded already, before this device started again: placed where it was then,
                 // and the agent enters there as it would have.
                 Ok(summary) if asked.workspace.is_none() || is_member(&summary, person) => {
@@ -1056,7 +1057,7 @@ impl AtRoot {
                         }
                         _ => None,
                     };
-                    (summary, placed)
+                    (summary, placed, false)
                 }
                 Ok(_) => {
                     return failed(
@@ -1078,19 +1079,19 @@ impl AtRoot {
                         .clone()
                         .unwrap_or_else(|| crate::i18n::workspace_name(None));
                     let founded = match placed_at {
-                        // Placed before it answers: the site the make named reads the answer
-                        // and takes the workspace in as the person's own
-                        // ([`Workspaces::took_in`]), so the workspace is handed over there
-                        // before the answer is written, and every reader of the answer finds it.
-                        Some(at) => {
-                            workspaces
-                                .found_placed(&name, Some(&workspace), Some(at))
-                                .await
-                        }
+                        // Placed before it answers, and labelled before it is placed: the site
+                        // the make named reads the answer and takes the workspace in as the
+                        // person's own ([`Workspaces::took_in`]), so the workspace is handed over
+                        // there, labelled, before the answer is written, and every reader of the
+                        // answer finds it so.
+                        Some(at) => workspaces
+                            .found_placed(&name, Some(&workspace), at, labels)
+                            .await
+                            .map(|(summary, placed)| (summary, placed, true)),
                         None => workspaces
                             .found(&name, Some(&workspace))
                             .await
-                            .map(|summary| (summary, None)),
+                            .map(|summary| (summary, None, false)),
                     };
                     match founded {
                         Ok(founded) => founded,
@@ -1098,9 +1099,11 @@ impl AtRoot {
                     }
                 }
             };
-            // Labelled here, where it was founded and its owner writes: the host that asked
-            // takes it in labelled, never as a device no member of it yet.
-            if let Some(labels) = asked.labels.as_ref().filter(|labels| !labels.is_empty())
+            // Labelled here, where it was founded and its owner writes, where it was not before
+            // it was placed: the host that asked takes it in labelled, never as a device no
+            // member of it yet.
+            if !labelled
+                && let Some(labels) = labels
                 && let Err(error) = workspaces.label(&summary.workspace, labels).await
             {
                 return failed(invocation, &error.to_string());
