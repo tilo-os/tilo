@@ -301,7 +301,7 @@ mod tests {
             .unwrap();
             std::fs::write(
                 app.join("src/lib.rs"),
-                "use ui::{location, time};\n\
+                "use tilo_process_services::{location, time};\n\
              pub fn open(files: &dyn Picker) { let _ = files.open_contents(); }\n\
              pub fn save() { let _ = tilo_process_services::portal::PickRequest::save(\"a\", \"b\", \"c\"); }\n\
              pub fn read() { let _ = std::fs::read(\"x\"); }\n\

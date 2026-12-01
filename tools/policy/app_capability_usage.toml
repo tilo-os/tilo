@@ -87,7 +87,7 @@ paths = ["ui::capture"]
 
 [uses.location]
 crates = ["tilo-location"]
-paths = ["ui::location", "tilo_location"]
+paths = ["tilo_process_services::location", "tilo_location"]
 
 # Starting programs, and seeing or ending the machine's processes. The
 # system information service alone is `system-info` (an app reading storage

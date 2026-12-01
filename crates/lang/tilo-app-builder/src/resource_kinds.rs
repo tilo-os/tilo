@@ -364,20 +364,8 @@ mod tests {
 
     #[test]
     fn every_app_manifest_declares_the_record_kinds_its_sources_hold() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../..")
-            .canonicalize()
-            .unwrap();
-        let mut apps: Vec<_> = std::fs::read_dir(root.join("apps"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|dir| dir.join("tilo-app.toml").is_file())
-            .collect();
-        apps.sort();
-        assert!(
-            !apps.is_empty(),
-            "the checkout ships app manifests under apps/"
-        );
+        let apps = crate::sources::workspace_apps(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        assert!(!apps.is_empty(), "the workspace ships no apps");
         let mut missing = Vec::new();
         for app in apps {
             let manifest = tilo_app_package::Manifest::from_toml_str(
@@ -395,7 +383,7 @@ mod tests {
         }
         assert!(
             missing.is_empty(),
-            "kinds missing from `[resources] kinds` (or `own`) in apps/*/tilo-app.toml:\n{}",
+            "kinds missing from `[resources] kinds` (or `own`) in an app's tilo-app.toml:\n{}",
             missing.join("\n")
         );
     }
