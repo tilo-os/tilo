@@ -2467,6 +2467,7 @@ name = "files-at-disk-speed"
 # A workspace of 100k files, 3 GB, moves from a device's own service to the server that hosts it
 # within twice the time a plain copy of the same files over loopback takes, both measured in the
 # run. The suite leaves it out until the content path meets that bound.
+cargo = "test --no-run --locked --release -p tilo-runtime --test it"
 run = "TILO_FILES_SPEED=full cargo test --locked --release -p tilo-runtime --test it keep::files_at_disk_speed -- --ignored --nocapture"
 # The server carries the toolkit, which reads its font catalog at build time.
 needs = ["font-seed"]
@@ -8840,8 +8841,8 @@ on = ["idle", "stable"]
 name = "run-web"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "cargo run --locked -q -p tilo-local -- web --check --bundle /target/publish/web-entry/bundle"
-needs = ["web-entry-bundle", "tilo-sh-binaries", "tilo-sh-caddy", "cli-x86_64"]
+run = "/target/debug/tilo-local web --check --bundle /target/publish/web-entry/bundle"
+needs = ["tilo-local-binaries", "web-entry-bundle", "tilo-sh-binaries", "tilo-sh-caddy", "cli-x86_64"]
 # openssl signs the stack's own releases, as the release key signs production's.
 # Its setup is not pinned: dnf installs the newest build Fedora's updates repository holds, which
 # changes as updates land, from mirrors no fixed list names.

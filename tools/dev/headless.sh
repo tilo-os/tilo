@@ -169,8 +169,16 @@ case $command in
                 fi
             done
             if [[ -z $bin ]]; then
-                cargo build --locked --quiet $(bash dist/dev/nested-session-build.sh --builds | grep -- "--bin tilolang ") >&2 \
-                    || exit 1
+                case ${1:-} in
+                    check | fmt | describe | catalogue | doc)
+                        cargo build --locked --quiet --profile lounge-local -p tilolang-cli --no-default-features --bin tilolang >&2 \
+                            || exit 1
+                        ;;
+                    *)
+                        cargo build --locked --quiet $(bash dist/dev/nested-session-build.sh --builds | grep -- "--bin tilolang ") >&2 \
+                            || exit 1
+                        ;;
+                esac
                 bin=target/lounge-local/tilolang
             fi
             mark=$(mktemp -p target); "$bin" "$@" >&2; status=$?

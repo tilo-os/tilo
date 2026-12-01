@@ -40,7 +40,6 @@ collab-types = { package = "tilo-collab-types", path = "../../core/collab-types"
 tilo-action-policy = { path = "../../core/action-policy" }
 blake3.workspace = true
 # A refusal carries the host contract's typed reason and next steps.
-tilo-actions = { version = "0.1.0", path = "../../core/actions" }
 fnv.workspace = true
 # The placement a workspace VM's daemon is started with, and the endpoint
 # address a guest names the server by: one type the server and this host both
