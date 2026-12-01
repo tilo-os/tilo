@@ -4291,7 +4291,7 @@ default = false
 name = "session-examples"
 # The development session's examples piece: the stand-ins user stories start beside the session.
 run = "bash dist/dev/nested-session-build.sh --piece examples /target/session-pieces/examples"
-cargo = "build --locked --profile lounge-local -p tilo-account-probe --example mail_stand_in --example icloud_double -p tilo-power-mgmt --example fake_power"
+cargo = "build --locked --profile lounge-local -p tilo-account-probe --example mail_stand_in --example icloud_double --example speed_double -p tilo-power-mgmt --example fake_power"
 needs = ["font-seed", "test-assets"]
 env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
 on = ["warm"]

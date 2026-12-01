@@ -521,16 +521,20 @@ pub fn authority() -> Result<CertificateDer<'static>, String> {
     authority_of().map(|authority| authority.certificate.clone())
 }
 
-/// Start both servers. They answer while the [`Started`] is held.
+/// The certificate a stand-in presents for `names`, and the TLS it speaks it with: the
+/// authority's certificate, which is the one a client trusts ([`authority`]), and the
+/// configuration of a leaf for the names. What each stand-in's own listener answers with.
 ///
 /// # Errors
-/// No certificate could be made for the names, or an address could not be listened on.
-pub fn started(serving: Serving) -> Result<Started, String> {
+/// No certificate could be made for the names.
+pub fn tls_for(
+    names: Vec<String>,
+) -> Result<(CertificateDer<'static>, Arc<rustls::ServerConfig>), String> {
     let authority = authority_of()?;
-    let no_certificate =
-        |error: rcgen::Error| format!("no certificate for {:?}: {error}", serving.names);
+    let said = names.clone();
+    let no_certificate = |error: rcgen::Error| format!("no certificate for {said:?}: {error}");
     let signing_key = rcgen::KeyPair::generate().map_err(no_certificate)?;
-    let leaf = rcgen::CertificateParams::new(serving.names.clone())
+    let leaf = rcgen::CertificateParams::new(names)
         .and_then(|params| params.signed_by(&signing_key, &authority.issuer))
         .map_err(no_certificate)?;
     let certificate = authority.certificate.clone();
@@ -546,7 +550,15 @@ pub fn started(serving: Serving) -> Result<Started, String> {
         rustls::pki_types::PrivateKeyDer::Pkcs8(key),
     )
     .map_err(|error| error.to_string())?;
-    let tls = Arc::new(tls);
+    Ok((certificate, Arc::new(tls)))
+}
+
+/// Start both servers. They answer while the [`Started`] is held.
+///
+/// # Errors
+/// No certificate could be made for the names, or an address could not be listened on.
+pub fn started(serving: Serving) -> Result<Started, String> {
+    let (certificate, tls) = tls_for(serving.names.clone())?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .thread_name("mail-stand-in")

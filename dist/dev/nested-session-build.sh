@@ -164,7 +164,7 @@ audio_build=(-p tilo-audio-service --bin tilo-audio)
 # (crates/os/power/examples/fake_power.rs). Examples build with their packages' dev-dependencies,
 # whose test features (tilo-ui-base's fixture fonts among them) must not unify into the session.
 examples_build=(-p tilo-account-probe --example mail_stand_in --example icloud_double
-                -p tilo-power-mgmt --example fake_power)
+                --example speed_double -p tilo-power-mgmt --example fake_power)
 # TILO_NESTED_PROFILE=dev builds them in `dev` instead, the profile every test and lint build
 # compiles in: a session that runs slowly, for a debugger.
 profile=${TILO_NESTED_PROFILE:-lounge-local}
@@ -185,7 +185,7 @@ tilolang_files=(tilolang-process)
 cli_files=(tilolang tilolang-std)
 audio_files=(tilo-audio)
 examples_files=(examples/mail_stand_in:mail-stand-in examples/icloud_double:icloud-double
-                examples/fake_power:fake-power)
+                examples/speed_double:speed-double examples/fake_power:fake-power)
 # Copies piece NAME's programs out of the profile's directory into DIR, each under its name in the
 # session. Copied, never linked or moved: cargo's own files stay as cargo wrote them, so the build
 # t keeps of a check finds them fresh. Their modes and times are kept, not their owner: a file the

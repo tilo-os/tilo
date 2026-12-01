@@ -145,6 +145,11 @@ MAIL_PASSWORD = "walks-stand-in"
 ICLOUD_ADDRESS = "lab@icloud.com"
 ICLOUD_NAMES = ["imap.mail.me.com", "smtp.mail.me.com", "caldav.icloud.com"]
 ICLOUD_CALDAV = "127.0.0.1:443"
+# The speed test's server, under the name the app declares its reach to
+# (crates/integrations/account-probe/examples/speed_double.rs): the endpoints Cloudflare's test
+# answers on, over TLS on the port an https request asks.
+SPEED_NAME = "speed.cloudflare.com"
+SPEED_HTTPS = "127.0.0.1:443"
 MAIL_CA_BUNDLES = (
     "/etc/pki/tls/certs/ca-bundle.crt",
     "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
@@ -315,6 +320,50 @@ class ICloudDouble(LocalMailServer):
 
     def served(self) -> list[str]:
         return ["--caldav", ICLOUD_CALDAV]
+
+
+class SpeedDouble(LocalMailServer):
+    """The server a speed test measures against: Cloudflare's endpoints over TLS at the name the
+    app declares, staged as the mail provider is — the name in `/etc/hosts`, the certificate it
+    writes in the machine's trust bundles — so the app reaches it as it reaches the real one."""
+
+    program = "speed-double"
+    program_env = "TILO_SPEED_DOUBLE"
+    names = [SPEED_NAME]
+    serving_says = "speed double: HTTPS at"
+
+    def stage(self) -> dict:
+        if os.geteuid() != 0:
+            raise Failed("staging the speed test's server takes root: /etc/hosts, the trust "
+                         "bundles and https on 443 (the walk's check runs as root)")
+        self.name_itself()
+        try:
+            self.start()
+            self.trust()
+        except BaseException:
+            self.stop()
+            raise
+        return {"https": f"https://{SPEED_NAME}", "https_listener": SPEED_HTTPS,
+                "log": str(self.log)}
+
+    def start(self) -> None:
+        argv = [str(self.binary()), "--https", SPEED_HTTPS,
+                "--write-certificate", str(self.certificate)]
+        for name in self.names:
+            argv += ["--name", name]
+        with self.log.open("w") as said:
+            self.proc = subprocess.Popen(argv, stdout=said, stderr=subprocess.STDOUT,
+                                         start_new_session=True)
+
+        def serving() -> str | None:
+            text = self.log.read_text(errors="replace") if self.log.is_file() else ""
+            if self.serving_says in text:
+                return text
+            if self.proc is not None and self.proc.poll() is not None:
+                raise Failed(f"{self.program} exited: {text[-1500:]}")
+            return None
+
+        until_value(f"{self.program} to answer", serving, 60, 0.1)
 
 
 def until_value(what: str, check, deadline: float = 30.0, step: float = 0.1):
@@ -2243,6 +2292,8 @@ class Walk:
         self.step_id = ""
         # The stand-in mail server a step started, stopped when the walk ends.
         self.mail: LocalMailServer | None = None
+        # The stand-in server a speed test measures against, staged the same way.
+        self.speed: LocalMailServer | None = None
         # The frames a step's window drew when its `window_frames` first ran.
         self.frames_seen: dict[str, int] = {}
         # What stood where the app's window is at each shot of the step: see `shot`.
@@ -4182,6 +4233,17 @@ class Walk:
         self.mail = ICloudDouble(self.out / "icloud-double", password)
         return self.mail.stage()
 
+    def op_local_speed_server(self, value) -> dict:
+        """The server a speed test measures against: Cloudflare's endpoints at
+        `speed.cloudflare.com` on this machine, under the name the app declares, so the test
+        measures and completes. Staged as the mail provider is, with the machine's files put
+        back when the walk ends. `{}`, or `{"restart": ...}` which nothing reads: a step after
+        it restarts the session as `restart` does."""
+        if self.speed is not None:
+            raise Failed("a walk stages one speed server")
+        self.speed = SpeedDouble(self.out / "speed-double")
+        return self.speed.stage()
+
     def op_read(self, value) -> dict:
         """Call a read action and hold what it answered to the choices a person
         made: `{"app": "so.tilo.settings", "operation": "inspect-appearance",
@@ -4995,6 +5057,9 @@ class Walk:
                 # goes with the walk, and the machine's own files are put back.
                 self.mail.stop()
                 self.mail = None
+            if self.speed is not None:
+                self.speed.stop()
+                self.speed = None
             if any(step.get("failed") for step in self.steps):
                 try:
                     self.diagnose()
