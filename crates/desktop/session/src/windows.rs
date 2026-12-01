@@ -161,6 +161,9 @@ fn window_reading(
         bar_field: bar_field(handle.bar_field(tab.id)).to_owned(),
         bar_typing: handle.bar_takes_typing() && handle.bar_field(tab.id).is_some(),
         find: find_of(handle, tab.id),
+        history: handle
+            .bar_offer(tab.id)
+            .is_some_and(|offer| offer.history.is_some()),
         bar: handle.bar_toolbar(tab.id).as_ref().map(bar_of),
         author: author_of(handle, tab.id),
         ended: handle

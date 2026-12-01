@@ -115,6 +115,10 @@ pub struct Window {
     /// what it does; the shell never searches for the app.
     #[serde(default)]
     pub find: Option<Find>,
+    /// Whether its app offers the window's History: the history of what it shows, which the
+    /// bar's History opens in the window.
+    #[serde(default)]
+    pub history: bool,
     /// The parts its app declared for its bar, when it declared any.
     pub bar: Option<Bar>,
     /// Who opened it, person or agent, when the workspace's shared desktop says.

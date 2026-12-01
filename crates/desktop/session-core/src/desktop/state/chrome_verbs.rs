@@ -275,6 +275,11 @@ impl DesktopHandle {
                     },
                 );
             }
+            // The window's own History part is the window's History control, which its app
+            // runs: the history of what the window shows.
+            ChromeEffect::BarAction { id, .. } if id == ui::part_row::HISTORY => {
+                self.bar_event(tab, ToolbarEvent::History);
+            }
             ChromeEffect::BarAction { id, .. } => {
                 self.bar_event(tab, ToolbarEvent::Action { id: id.clone() });
             }

@@ -969,6 +969,12 @@ view window_bar_parts(w: device.Window, bar: device.Bar) {
     }
 }
 
+/// The part of a window's bar that opens the history of what the window shows, as the app's window
+/// names it.
+fn window_history() -> Text {
+    "tilo.window.history"
+}
+
 /// One control of a window's bar: its glyph alone, its name read on hover, and the mark a
 /// toggle shows while it is on.
 view bar_button(w: device.Window, a: device.BarAction) {
@@ -1402,8 +1408,15 @@ view window_bar_actions(w: device.Window, waits: Bool) {
     ui.Button("Search this window", icon: .search, icon_only: true, role: .plain) {
         on press: find_in_window(w)
     }
+    // The window's History is the history of what it shows, when its app offers one: the press
+    // opens that, in the window. A window that shows nothing with a history of its own (a
+    // terminal, a foreign program) shows its workspace's.
     ui.Button("History of this window", icon: .history, icon_only: true, role: .plain) {
-        on press: session.activity(workspace: w.workspace_key, view: "catch-up", author: .none)
+        on press: if w.history {
+            session.bar_action(tab: w.key, id: window_history())
+        } else {
+            session.activity(workspace: w.workspace_key, view: "catch-up", author: .none)
+        }
     }
     // Back and forward through what the window showed: the app's own history, carried by the
     // window, as the shell's Back and Forward always are.

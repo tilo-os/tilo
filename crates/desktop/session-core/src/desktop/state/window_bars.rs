@@ -355,15 +355,18 @@ impl DesktopHandle {
 
     /// What the person did in the field the window `tab`'s bar holds open, for the app that asked
     /// for it: written to its connection by the next pass. A field nothing else asked for (the
-    /// tab's own name) is the session's to act on, and sends nothing.
+    /// tab's own name) is the session's to act on, and sends nothing. A window that declared no
+    /// bar of its own but offers the bar its search or History hears it on the connection that
+    /// made the offer.
     pub fn bar_event(&self, tab: TabId, event: ToolbarEvent) {
-        let connection = self
-            .shared
-            .borrow()
-            .bars
-            .toolbars
-            .get(&tab)
-            .map(|(connection, _)| *connection);
+        let connection = {
+            let shared = self.shared.borrow();
+            let bars = &shared.bars;
+            bars.toolbars
+                .get(&tab)
+                .map(|(connection, _)| *connection)
+                .or_else(|| bars.offers.get(&tab).map(|(connection, _)| *connection))
+        };
         let Some(connection) = connection else {
             return;
         };
@@ -757,6 +760,40 @@ mod tests {
             handle.take_bar_events(),
             vec![(7, 41, ToolbarEvent::Action { id: "save".into() })],
             "a press goes back to the app that declared the bar"
+        );
+    }
+
+    /// The shell's History button presses the window's own History part: its app is asked to
+    /// open the history of what the window shows, not to run an action of that name. The app's
+    /// own actions still reach it as presses.
+    #[test]
+    fn the_windows_history_part_asks_its_app_for_its_history() {
+        use crate::desktop::navigation::ChromeEffect;
+        let handle = shell();
+        // A tilolang window declares no bar: it offers the bar its History, and hears the press.
+        handle.offer_bar(
+            7,
+            41,
+            ui::window_toolbar::WindowOffer {
+                history: Some(ui::window_toolbar::HistoryOffer::Closed),
+                ..Default::default()
+            },
+        );
+        handle.follow_bars();
+        for id in [ui::part_row::HISTORY, "save"] {
+            handle
+                .perform_verb(&ChromeEffect::BarAction {
+                    tab: "7".into(),
+                    id: id.into(),
+                })
+                .expect("the bar's press is carried");
+        }
+        assert_eq!(
+            handle.take_bar_events(),
+            vec![
+                (7, 41, ToolbarEvent::History),
+                (7, 41, ToolbarEvent::Action { id: "save".into() }),
+            ]
         );
     }
 
