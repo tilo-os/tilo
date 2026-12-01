@@ -2738,3 +2738,23 @@ async fn a_host_certified_again_writes_its_own_rows_under_its_new_certificate() 
     drop(workspaces);
     server.shutdown().await;
 }
+
+/// The newest device of a person the workspace admits answers `newest_device_of`; the device
+/// asked to stand aside and a person it does not admit answer none.
+#[tokio::test]
+async fn the_newest_device_of_a_person_is_the_one_the_workspace_admits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let (_workspace, id, _) = super::fixtures::hosted_permissions(server.workspaces()).await;
+    let w = server.workspaces();
+    let (person, device) = (cert.user_public_key, cert.device_public_key);
+    assert_eq!(w.newest_device_of(id, &person, None).await, Some(device));
+    assert_eq!(
+        w.newest_device_of(id, &person, Some(device)).await,
+        None,
+        "a device asked to stand aside is not answered"
+    );
+    assert_eq!(w.newest_device_of(id, &[9; 32], None).await, None);
+    server.shutdown().await;
+}

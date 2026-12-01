@@ -34,7 +34,7 @@ pub use agent_provider_config::{
     Interaction, ModelDescriptor, ProviderProfile, ProviderProtocol, protocol,
 };
 use tilo_actions::remote::{
-    ActionCallError, ActionProvider as _, Caller, InvokeRequest, ReceiptStatus, UpdateMark,
+    ActionCallError, ActionProvider, Caller, InvokeRequest, ReceiptStatus, UpdateMark,
 };
 use tilo_actions::{InvocationId, InvocationUpdate};
 use tilo_clock::time::Instant;
@@ -878,6 +878,7 @@ impl ModelAnswerer {
         let Some(remote) = workspaces.providers().device(workspace, device) else {
             return Err(ModelRefusal::DeviceOffline { device: label });
         };
+        let remote = Arc::new(remote) as Arc<dyn ActionProvider + Send + Sync>;
         let cert = workspaces.device_cert();
         let caller = Caller::authenticated(cert.user_public_key, cert.device_public_key)
             .in_workspace(workspace.to_owned());
@@ -1163,7 +1164,7 @@ fn tell(piece: crate::device_models::Piece, events: Events<'_>) {
 
 /// Stops the call on the device that serves it when the answer is let go of on its way.
 struct CancelsOnDrop {
-    remote: Option<tilo_peer_state::actions::RemoteDevice>,
+    remote: Option<Arc<dyn ActionProvider + Send + Sync>>,
     caller: Caller,
     invocation: InvocationId,
     armed: bool,

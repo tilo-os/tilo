@@ -28,7 +28,7 @@ use crate::push_addresses::{
     self, AddressList, LIST, Listed, MAX_ADDRESSES, PushEnvironment, PushKind, REGISTER, UNREGISTER,
 };
 
-use tilo_peer_state::fixture::member_cert;
+use tilo_workspace_service::workspaces::fixtures::member_cert;
 /// The app the made-up tokens were given to.
 const APP: &str = "so.tilo.chat";
 

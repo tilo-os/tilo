@@ -480,6 +480,37 @@ impl Workspaces {
             })
         }))
     }
+
+    /// The device of `person`'s own that `workspace`, kept here, admits now and certified most
+    /// recently, besides `not` and any device this host placed ([`Self::placed_here`]).
+    /// `None` for a workspace not kept here, or a person it admits on no device of their own.
+    ///
+    /// A device of a person's own is one their root or another device of theirs certified: one
+    /// the workspace lists as another's delegate speaks for nobody here.
+    pub async fn newest_device_of(
+        &self,
+        workspace: WorkspaceId,
+        person: &[u8; 32],
+        not: Option<[u8; 32]>,
+    ) -> Option<[u8; 32]> {
+        let now = tilo_clock::wall();
+        let now_ns = tilo_clock::unix_now_ns();
+        self.governing(workspace, |governance| {
+            let peer = governance.peer;
+            let listed = peer.governance();
+            peer.certificates()
+                .iter()
+                .filter(|cert| &cert.user_public_key == person)
+                .filter(|cert| listed.listed_delegate(&cert.device_public_key).is_none())
+                .filter(|cert| Some(cert.device_public_key) != not)
+                .filter(|cert| !self.placed_here(&cert.device_public_key, now_ns))
+                .filter(|cert| peer.permissions(cert.device_public_key, now).is_ok())
+                .max_by_key(|cert| cert.issued_at_ns)
+                .map(|cert| cert.device_public_key)
+        })
+        .await
+        .flatten()
+    }
 }
 
 /// A hosted workspace's governance as its replica holds it now: what every

@@ -16,8 +16,8 @@ use accounts::person::AccountList;
 /// kept for, and nowhere else.
 pub use accounts::vault_items::Place;
 use accounts::vault_items::{ItemId, ItemKind, NewItem, Released, UsedFor};
+use collab_types::document_read::DocumentRead;
 use tilo_actions::remote::{Caller, InvokeRequest};
-use tilo_peer_state::workspace_documents::DocumentRead;
 use tilo_resource::{Replica, Resource as _};
 use tilo_workspace_records::vault::ItemRef;
 use zeroize::Zeroizing;

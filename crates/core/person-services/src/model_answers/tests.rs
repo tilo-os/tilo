@@ -1177,48 +1177,27 @@ fn a_sub_agent_with_no_model_of_its_own_works_as_the_task_model() {
         })
     );
 }
-/// The device whose model the workspace asks: `services` answers with `scripted`, and a link to
-/// it is served with `Acts` over which the host reaches it.
-struct ServingDevice {
-    models: Arc<crate::device_models::DeviceModels>,
-    key: ed25519_dalek::SigningKey,
-}
-
-/// One device serves its model to the host over a link with no network between them, as the
-/// device action service carries it in production.
+/// The device whose model the workspace asks: `services` answers with `scripted`, and the way
+/// the host reaches it over the link it serves its actions on.
 fn serving_device(
     services: crate::PersonServices,
     scripted: Arc<ScriptedProvider>,
     workspace: &str,
     (host_key, host): (&ed25519_dalek::SigningKey, &tilo_user_identity::DeviceCert),
 ) -> (
-    ServingDevice,
-    Arc<dyn tilo_peer_state::transport::Transport>,
+    Arc<crate::device_models::DeviceModels>,
+    tilo_workspace_service::workspaces::providers::DevicesOf,
 ) {
     services.answer_models_with(scripted);
+    let workspaces = services.workspaces().clone();
     let models = Arc::new(crate::device_models::DeviceModels::new(services));
-    let service = tilo_peer_state::actions::ActionService::new(
-        host_key.clone(),
+    let reach = crate::fixtures::device_serving(
+        &workspaces,
+        (host_key, host),
+        workspace,
         Arc::clone(&models) as Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>,
     );
-    // The device holds the workspace it serves, its person the host's: what admits the host's
-    // call here, as the workspace's membership does in production.
-    service.hold(tilo_peer_state::direct::Replica::new(
-        tilo_peer_state::fixture::Founding::by(&(host_key.clone(), host.clone()))
-            .named(workspace)
-            .at(tilo_peer_state::fixture::at())
-            .exact(),
-    ));
-    let (device_end, host_end) =
-        tilo_peer_state::actions::testing::duplex(Some(host.device_public_key), None);
-    service.serve_link(Arc::clone(&device_end));
-    (
-        ServingDevice {
-            models,
-            key: host_key.clone(),
-        },
-        host_end,
-    )
+    (models, reach)
 }
 
 /// The workspace's model is one its device runs: the host asks that device for the turn over its
@@ -1295,26 +1274,20 @@ async fn a_models_turn_is_asked_of_the_device_that_serves_it_and_streams() {
         Reply::text("the plan is ready").pausing(std::time::Duration::from_millis(20))
     ]);
     let workspace = ADA.to_string();
-    let (device, host_end) = serving_device(
+    let (_, reach) = serving_device(
         crate::PersonServices::of(server.workspaces()),
         Arc::clone(&scripted),
         &workspace,
         (&key, &owner),
     );
-    // The workspace reaches its devices over the link each holds: what the host printed here is
-    // the device's own link.
-    let actions = server.workspaces().action_service();
-    server
-        .workspaces()
-        .providers()
-        .reach_devices_through(Arc::new(move |workspace: &str, device: [u8; 32]| {
-            Some(actions.remote_over(Arc::clone(&host_end), device, workspace))
-        }));
+    // The workspace reaches its devices over the link each serves them on: what the host
+    // printed here is the device's own link.
+    server.workspaces().providers().reach_devices_through(reach);
     // The workspace's configuration names the device by its key, never an address the host would
     // call: the address is the device's own, and only it calls it.
     let root = host.workspace_root(&workspace);
     let mut config = provider_config(&root);
-    let device_key = hex::encode(device.key.verifying_key().to_bytes());
+    let device_key = hex::encode(key.verifying_key().to_bytes());
     config.profiles.push(ProviderProfile {
         id: "ollama".to_owned(),
         label: "Ollama".to_owned(),
@@ -1419,19 +1392,13 @@ async fn letting_go_of_a_call_stops_the_device() {
     let host = crate::PersonServices::of(server.workspaces());
     let scripted = ScriptedProvider::answering([Reply::never()]);
     let workspace = ADA.to_string();
-    let (device, host_end) = serving_device(
+    let (device, reach) = serving_device(
         crate::PersonServices::of(server.workspaces()),
         Arc::clone(&scripted),
         &workspace,
         (&key, &owner),
     );
-    let actions = server.workspaces().action_service();
-    server
-        .workspaces()
-        .providers()
-        .reach_devices_through(Arc::new(move |workspace: &str, device: [u8; 32]| {
-            Some(actions.remote_over(Arc::clone(&host_end), device, workspace))
-        }));
+    server.workspaces().providers().reach_devices_through(reach);
     let root = host.workspace_root(&workspace);
     let mut config = provider_config(&root);
     config.profiles.push(ProviderProfile {
@@ -1440,7 +1407,7 @@ async fn letting_go_of_a_call_stops_the_device() {
         protocol: ProviderProtocol::OpenAiCompatible,
         endpoint: "http://127.0.0.1:11434/v1".to_owned(),
         location: agent_provider_config::EndpointLocation::Device,
-        device: Some(hex::encode(device.key.verifying_key().to_bytes())),
+        device: Some(hex::encode(key.verifying_key().to_bytes())),
         device_label: Some("Pixel".to_owned()),
         enabled: true,
         models: vec![ModelDescriptor::new("llama3.2")],
@@ -1462,9 +1429,9 @@ async fn letting_go_of_a_call_stops_the_device() {
     // The cancel reached the device: its call ends stopped.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let stopped = loop {
-        let started = device.models.started();
+        let started = device.started();
         if let Some((caller, invocation)) = started.first()
-            && let Some(state) = device.models.state(caller, invocation)
+            && let Some(state) = device.state(caller, invocation)
             && state.is_terminal()
         {
             break Some(state);

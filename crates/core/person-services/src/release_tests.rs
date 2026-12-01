@@ -265,7 +265,7 @@ async fn a_held_connection_is_released_the_one_item_its_person_allowed() {
     let Err(ActionCallError::SignatureRequired(facts)) = asked else {
         panic!("the phone is asked to sign the grant: {asked:?}");
     };
-    let signed = tilo_peer_state::asked_signing::signed_again(
+    let signed = tilo_workspace_service::workspaces::fixtures::signed_again(
         &answer,
         &facts,
         (&phone, &phone_key),

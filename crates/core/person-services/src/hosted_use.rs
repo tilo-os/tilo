@@ -1486,95 +1486,35 @@ impl crate::PersonServices {
     }
 }
 
-/// The device of `person`'s own the workspace `peer` holds certified most recently and admits
-/// now: the one an agent this server runs for them works on, so what the agent may do is the
-/// person's access here at every step, and a person removed from the workspace leaves their
-/// agent nothing.
-///
-/// A device this server placed itself (`placed`) is never that device. It is certified in the
-/// person's name for a window in the workspace's machine, later than any device of their own,
-/// and it is confined to that window: a person with no other device here has none.
-pub(super) fn person_device_in(
-    peer: &tilo_peer_state::StatePeer,
-    person: &[u8; 32],
-    placed: impl Fn(&[u8; 32]) -> bool,
-) -> Option<[u8; 32]> {
-    let now = tilo_clock::wall();
-    peer.certificates()
-        .iter()
-        .filter(|cert| &cert.user_public_key == person)
-        .filter(|cert| {
-            peer.governance()
-                .listed_delegate(&cert.device_public_key)
-                .is_none()
-        })
-        .filter(|cert| !placed(&cert.device_public_key))
-        .filter(|cert| peer.permissions(cert.device_public_key, now).is_ok())
-        .max_by_key(|cert| cert.issued_at_ns)
-        .map(|cert| cert.device_public_key)
-}
-
 impl crate::PersonServices {
-    /// [`person_device_in`] the workspace `workspace` hosted here: `None` for
-    /// a workspace not hosted here, or a person it admits on no device of their own. The
-    /// devices this server placed are those its own list of them holds
-    /// ([`tilo_workspace_service::environment::EnvironmentRegistry`]).
+    /// The device of `person`'s own that `workspace`, kept here, admits now and certified most
+    /// recently, never one this server placed: the one an agent this server runs for them works
+    /// as, so what it may do is the person's access here. `None` for a workspace not kept here,
+    /// or a person it admits on no device of their own.
     pub async fn person_device(
         &self,
         workspace: WorkspaceId,
         person: [u8; 32],
     ) -> Option<[u8; 32]> {
-        self.device_beside(workspace, person, None).await
+        self.newest_device_of(workspace, &person, None).await
     }
 
-    /// The device of `person`'s own that something read for them alone acts as in `workspace`:
-    /// the one it certified most recently and admits now that is neither this server's own
-    /// device nor one this server placed.
-    ///
-    /// This server's own device is a member of every workspace it hosts, and on a person's
-    /// own server it is certified in that person's name: [`Self::person_device`] answers it
-    /// where it is their newest, and a turn in that workspace acts as it. A read for a person
-    /// in another workspace of theirs never does, or it would read with the server's own
-    /// membership there. `None` for a workspace not hosted here, or a person it admits on
-    /// no other device.
+    /// [`Self::person_device`] `workspace`, never this server's own device: what something read
+    /// for `person` alone acts as there. A turn in that workspace acts as it, so a person's own
+    /// server answers their agent with their own access and not the server's. `None` for a
+    /// workspace not kept here, or a person it admits on no other device.
     pub async fn persons_own_device(
         &self,
         workspace: WorkspaceId,
         person: [u8; 32],
     ) -> Option<[u8; 32]> {
         let never = self.device_cert().device_public_key;
-        self.device_beside(workspace, person, Some(never)).await
+        self.newest_device_of(workspace, &person, Some(never)).await
     }
 
-    /// [`person_device_in`] `workspace`, where neither a device this server
-    /// placed nor `never` is the one.
-    async fn device_beside(
-        &self,
-        workspace: WorkspaceId,
-        person: [u8; 32],
-        never: Option<[u8; 32]>,
-    ) -> Option<[u8; 32]> {
-        let now_ns = tilo_clock::unix_now_ns();
-        self.governing(workspace, |governance| {
-            person_device_in(governance.peer, &person, |device| {
-                never.as_ref() == Some(device) || self.placed_here(device, now_ns)
-            })
-        })
-        .await
-        .flatten()
-    }
-
-    /// Whether `workspace`, hosted here, admits `person` on a device now.
+    /// Whether `workspace`, kept here, admits `person` on a device now.
     async fn admits_person(&self, workspace: WorkspaceId, person: [u8; 32]) -> bool {
-        let now_ns = tilo_clock::unix_now_ns();
-        self.governing(workspace, |governance| {
-            person_device_in(governance.peer, &person, |device| {
-                self.placed_here(device, now_ns)
-            })
-            .is_some()
-        })
-        .await
-        .unwrap_or(false)
+        self.newest_device_of(workspace, &person, None).await.is_some()
     }
 }
 

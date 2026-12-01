@@ -22,9 +22,17 @@ pub use key_group::ContentKeys;
 use tilo_action_policy::Change;
 use tilo_actions::remote::ActionProvider as _;
 use tilo_peer_state::fixture::labelled_with;
-use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
 use tilo_server_protocol::WorkspaceId;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList, sign_device_cert};
+
+/// Signs a governance change a host asked a device to sign, as the device's session does.
+pub use tilo_peer_state::asked_signing::signed_again;
+/// A member's certificate, as a device of the person whose root signs it.
+pub use tilo_peer_state::fixture::member_cert;
+/// The action that records a person's use of an app's connection in a workspace.
+pub use tilo_peer_state::signed_actions::DELEGATE;
+/// Where a person joins a workspace, and the change that puts them there.
+pub use tilo_peer_state::workspace_membership::{MemberPlace, WorkspaceMembershipCommand};
 
 use super::{
     DeviceKeyGroups, GroupKeys, GroupKeysAnswerFuture, KeysChangedFuture, KeysNowFuture,
@@ -2611,6 +2619,34 @@ pub fn reach_device_at(
     workspaces
         .action_service()
         .remote(&workspaces.inner.host.endpoint, address, workspace)
+}
+
+/// Serve `answers` in `workspace` as the device `(key, cert)`, and answer with the way
+/// `workspaces` reaches it over a link with no network between them: what a device that runs a
+/// model of its own is asked through, with the workspace its own membership decides.
+#[must_use]
+pub fn device_serving(
+    workspaces: &Workspaces,
+    (key, cert): (&SigningKey, &DeviceCert),
+    workspace: &str,
+    answers: Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>,
+) -> super::providers::DevicesOf {
+    let service = tilo_peer_state::actions::ActionService::new(key.clone(), answers);
+    // The device keeps the workspace it serves, founded by its own person: what admits the
+    // host's call there, as the workspace's membership does in production.
+    service.hold(tilo_peer_state::direct::Replica::new(
+        tilo_peer_state::fixture::Founding::by(&(key.clone(), cert.clone()))
+            .named(workspace)
+            .at(tilo_peer_state::fixture::at())
+            .exact(),
+    ));
+    let (device_end, host_end) =
+        tilo_peer_state::actions::testing::duplex(Some(cert.device_public_key), None);
+    service.serve_link(device_end);
+    let actions = workspaces.action_service();
+    Arc::new(move |workspace: &str, device: [u8; 32]| {
+        Some(actions.remote_over(Arc::clone(&host_end), device, workspace))
+    })
 }
 
 /// The root of the person both devices are of: the one the first device's fixture is

@@ -33,8 +33,8 @@ use tilo_workspace_service::work::{
 use tilo_workspace_service::workspaces::actions::ServiceWorkspaceActions;
 
 use crate::fixtures::{
-    TestHost, admit, caller, device_cert, hosted, hosting_device, member_service, shared_with,
-    test_host,
+    DELEGATE, TestHost, WorkspaceMembershipCommand, admit, caller, device_cert, hosted,
+    hosting_device, member_service, shared_with, test_host,
 };
 use crate::person_vault::vault_tests::ask_at;
 
@@ -610,12 +610,9 @@ async fn holds_from_their_device(
     );
     arguments.insert("app".to_owned(), MAIL.into());
     arguments.insert("live".to_owned(), true.into());
-    let delegate = tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::of_action(
-        tilo_peer_state::signed_actions::DELEGATE,
-        &arguments,
-    )
-    .unwrap()
-    .expect("holding a connection is a signed change");
+    let delegate = WorkspaceMembershipCommand::of_action(DELEGATE, &arguments)
+        .unwrap()
+        .expect("holding a connection is a signed change");
     crate::fixtures::signed_by(device, key, |ask| on.govern(workspace, ask, &delegate))
         .await
         .expect("the person holds Mail's connection from their own device");

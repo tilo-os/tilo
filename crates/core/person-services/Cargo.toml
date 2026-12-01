@@ -93,7 +93,6 @@ tilo-surface-compile = { version = "0.1.0", path = "../../core/tilo-surface-comp
 tilo-oauth = { path = "../../integrations/tilo-oauth", features = ["fake"] }
 fake-model-providers = { path = "../../../tools/fake-model-providers" }
 tilo-actions = { path = "../actions", features = ["test-support"] }
-tilo-peer-state = { path = "../tilo-peer-state", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
 test-http = { package = "tilo-test-http", path = "../../../tools/test-http" }

@@ -2220,7 +2220,7 @@ async fn a_host_kept_from_passwords_signs_in_with_none_of_the_vaults_entries() {
         &ada,
         (
             owner.user_public_key,
-            tilo_peer_state::workspace_membership::MemberPlace::Administrator,
+            tilo_workspace_service::workspaces::fixtures::MemberPlace::Administrator,
         ),
     )
     .await
