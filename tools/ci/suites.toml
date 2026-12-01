@@ -984,6 +984,8 @@ inputs = [
   "apps/tl/gallery/",
   "examples/apps/",
   "crates/lang/tilolang-tilo/tests/native-chat/",
+  # The Rust-app template whose crate and package the rust-actions test compiles as one.
+  "crates/lang/tilo-app-builder/templates/tl/rust/",
   "crates/lang/tilolang-tilo/tests/native-tasks/surface.json",
   "crates/lang/tilolang/tests/fixtures/",
   "crates/engines/tilo-chip-design-engine/fixtures/",
@@ -1092,6 +1094,7 @@ readers = [
   "crates/lang/tilolang-tilo/tests/removed.rs",
   "crates/lang/tilolang-tilo/tests/resource_store.rs",
   "crates/lang/tilolang-tilo/tests/rich_text.rs",
+  "crates/lang/tilolang-tilo/tests/rust_actions.rs",
   "crates/lang/tilolang-tilo/tests/scenarios.rs",
   "crates/lang/tilolang-tilo/tests/surface.rs",
   "crates/lang/tilolang-tilo/tests/triggers.rs",
