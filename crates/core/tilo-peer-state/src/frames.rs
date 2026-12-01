@@ -191,6 +191,19 @@ pub(crate) async fn write_frame<W: AsyncWrite + Unpin>(
         .map_err(|error| error.to_string())
 }
 
+/// `value`, postcard-encoded, as one record of at most `max` bytes behind its
+/// length: what a writer sends in one write, so a stream's packets carry no
+/// record's length apart from the record.
+pub(crate) fn encode_frame<T: serde::Serialize + ?Sized>(
+    value: &T,
+    max: usize,
+) -> Result<Vec<u8>, String> {
+    let _encodes = tracing::trace_span!("link.encode").entered();
+    Framing::little_endian(max)
+        .encode_value(value)
+        .map_err(|error| error.to_string())
+}
+
 /// The next record, at most `max` bytes, or `None` once the stream ended
 /// cleanly before one started. An empty record is a peer bug.
 pub(crate) async fn read_frame<R: AsyncRead + Unpin>(

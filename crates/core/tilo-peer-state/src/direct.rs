@@ -6364,12 +6364,11 @@ fn held_until_linked(message: &NeighbourMsg) -> bool {
 /// Write `authored` as this link's next record: the device that authored it,
 /// then its frame.
 async fn write_authored(send: &mut StreamSend, authored: &Authored) -> Result<(), String> {
-    let bytes = postcard::to_allocvec(&(authored.from, &authored.message))
-        .map_err(|error| error.to_string())?;
-    if bytes.len() > MAX_FRAME_BYTES {
-        return Err("frame too large".into());
-    }
-    crate::frames::write_frame(send, &bytes).await
+    use tokio::io::AsyncWriteExt as _;
+    let framed = crate::frames::encode_frame(&(authored.from, &authored.message), MAX_FRAME_BYTES)?;
+    send.write_all(&framed)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// The next frame this link brought, with its author, or `None` once the
