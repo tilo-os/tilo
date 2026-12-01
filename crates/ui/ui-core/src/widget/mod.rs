@@ -384,6 +384,8 @@ pub use qr::QrWidget;
 pub use qr_component::QrProps;
 #[cfg(test)]
 mod a11y_tree_tests;
+#[cfg(test)]
+mod layout_cache_tests;
 /// Logical screen topology canvas shared by local and native peer displays.
 
 // The helpers a widget's own tests share with the app runner's tests.
