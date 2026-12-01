@@ -866,6 +866,70 @@ fn a_window_of_its_own_opens_in_the_tab_beside_the_one_the_app_has() {
     );
 }
 
+/// The system's `open` of a record brings the app's window forward, as choosing a search row for
+/// it does, even where the device's action catalogue has not listed that item's `open` yet: the
+/// `open` is a view of the item by definition, and the person who chose it sees what it shows.
+#[test]
+fn an_open_of_an_apps_record_brings_its_window_forward() {
+    let mut home = tilo_test_env::TestHome::new().unwrap();
+    installed_tilolang(&mut home, &[APP, OTHER]);
+    let told = home.home().join("told");
+    let launcher = launcher_as_spares(&home, &told);
+    let _collaboration = collaboration_socket();
+    let apps = apps_at(&home, launcher.path().to_owned());
+    let mut session = session(apps.clone());
+    // A window of each app on the shell, Tasks in front: what a person has when another app's
+    // record opens from search.
+    session.desktop().with_policy(|policy| {
+        policy.map(a_window(11)).unwrap();
+        policy
+            .map(Window {
+                id: 12,
+                app_id: Some(OTHER.into()),
+                title: Some("Notes".into()),
+                ..Window::default()
+            })
+            .unwrap();
+    });
+    crate::common::until(&mut session, "both apps' windows on the shell", |session| {
+        !tabs_of(session, APP).is_empty() && !tabs_of(session, OTHER).is_empty()
+    });
+    let tasks = tabs_of(&session, APP)[0];
+    let notes = tabs_of(&session, OTHER)[0];
+    session
+        .desktop()
+        .with_policy(|policy| policy.focus_tab(notes));
+    assert_eq!(
+        session.desktop().with_policy(|policy| policy.focused_tab()),
+        Some(notes),
+        "the test starts with the other app's window in front"
+    );
+
+    // The device's dispatch lists nothing here: the open must bring the window forward on its own.
+    let workspace = front(&session);
+    let mut arguments = serde_json::Map::new();
+    arguments.insert(
+        tilo_desktop_search::OPEN_ANCHOR.name.to_string(),
+        serde_json::Value::String(RECORD.to_owned()),
+    );
+    // Nothing here carries the action to the app (a headless session runs no dispatch): the
+    // window it names comes forward all the same, before the action is delivered.
+    let _ = apps.invoke(
+        tilo_actions::remote::application_action_target(
+            &workspace,
+            APP,
+            RECORD,
+            tilo_desktop_search::OPEN_ACTION,
+        ),
+        arguments,
+    );
+    crate::common::until(
+        &mut session,
+        "the app's window brought forward",
+        |session| session.desktop().with_policy(|policy| policy.focused_tab()) == Some(tasks),
+    );
+}
+
 /// A headless session as [`session`] makes it, keeping the files the person opens in the device's
 /// content store served on `content`, where a hosted window reads them.
 fn session_keeping_content(apps: Rc<Apps>, content: &Path) -> Session {

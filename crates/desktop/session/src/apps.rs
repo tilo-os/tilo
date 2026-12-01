@@ -2350,9 +2350,16 @@ impl Apps {
     /// The app whose own view `target` changes, when it is one: an action of the
     /// [`tilo_actions::OperationKind::View`] kind, as the app published it (a live surface's word
     /// before the one kept from before the app closed).
+    ///
+    /// The system's `open` is a view of the item it shows by definition
+    /// (`collab_types::app_actions::AppOpen`): a search row's open brings the app's window
+    /// forward even where the catalogue read before it does not name that item's action yet.
     fn navigates(&self, target: &RemoteActionTarget) -> Option<String> {
         let (workspace, app) = application_provider(&target.provider)?;
         let address = &target.address;
+        if address.action == tilo_desktop_search::OPEN_ACTION {
+            return Some(app.to_owned());
+        }
         let kind = self
             .published_rows()
             .into_iter()
