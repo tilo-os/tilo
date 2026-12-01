@@ -2731,10 +2731,6 @@ impl Workspaces {
     /// Sync the member copy `state` holds with the device serving it, as `device`:
     /// take in what that device sends, and answer it as a member answers. Asked
     /// again for a copy already synced, the copy's new enrollment alone syncs it.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the copy's link, writes, redials and sync are brought up together"
-    )]
     pub(super) async fn serve_member(
         &self,
         state: &Arc<tokio::sync::Mutex<HostedWorkspace>>,
@@ -2772,77 +2768,22 @@ impl Workspaces {
         if let Ok(mut ups) = self.inner.member.up.lock() {
             ups.insert(workspace_id, up.clone());
         }
-        let endpoint = self.inner.host.endpoint.clone();
         let answering = self.answer_member_writes(workspace_id, &link);
-        let workspaces = self.downgrade();
-        let device = device.clone();
-        let dialing = tokio::spawn(async move {
-            // How long to wait before the next dial: none after a link that served, doubling up
-            // to [`REDIAL`] after a dial that failed or a link that dropped at once.
-            let mut backoff = std::time::Duration::ZERO;
-            loop {
-                // The link the serving device dialled carries the pair while this device's key is
-                // the greater: a link dialled here would end as its duplicate. Wait for that one.
-                if wait_for_servers_link(&link, serving).await {
-                    continue;
-                }
-                let dialed = match proved_link(&endpoint, &member.addr, &device, &host).await {
-                    Ok(carrier) => link
-                        .dial_over(carrier, serving)
-                        .await
-                        .map_err(|refusal| (refusal, Vec::new())),
-                    Err(refused) => Err(refused),
-                };
-                match dialed {
-                    Ok(dialed) => {
-                        let Some(reached) = workspaces.upgrade() else {
-                            return;
-                        };
-                        reached.member_link_reached(workspace_id);
-                        drop(reached);
-                        let made = tilo_clock::now();
-                        let ended = dialed.run(&link).await;
-                        up.send_replace(false);
-                        match ended {
-                            // Its own row is on the member list now: it dials
-                            // again at once, as the member device it is.
-                            Err(Refusal::Listed) => {
-                                backoff = std::time::Duration::ZERO;
-                                continue;
-                            }
-                            // The link ended as the workspace was deleted or this person removed:
-                            // the copy goes only on what whoever did it signed.
-                            Err(
-                                refusal @ (Refusal::WorkspaceDeleted
-                                | Refusal::Deleted(_)
-                                | Refusal::NotAMember(_)),
-                            ) => {
-                                if dial_refused(&workspaces, &name, &device, (refusal, Vec::new()))
-                                    .await
-                                {
-                                    return;
-                                }
-                            }
-                            Err(refusal) => {
-                                tracing::debug!(%name, ?refusal, "a member copy's link ended");
-                            }
-                            Ok(()) => {}
-                        }
-                        back_off(&mut backoff, made);
-                    }
-                    Err(refused) => {
-                        if dial_refused(&workspaces, &name, &device, refused).await {
-                            return;
-                        }
-                        // The dial itself failed: wait longer each time it does, up to [`REDIAL`].
-                        backoff = next_redial(backoff);
-                    }
-                }
-                if !backoff.is_zero() {
-                    tokio::time::sleep(backoff).await;
-                }
+        let dialing = tokio::spawn(
+            MemberDial {
+                link,
+                serving,
+                endpoint: self.inner.host.endpoint.clone(),
+                addr: member.addr,
+                device: device.clone(),
+                host,
+                workspaces: self.downgrade(),
+                workspace_id,
+                name,
+                up,
             }
-        });
+            .run(),
+        );
         let syncing = MemberSyncing {
             dialling: dialing.abort_handle(),
             following,
@@ -3555,6 +3496,103 @@ mod agent_turn_tests;
 #[path = "person_devices_tests.rs"]
 mod person_devices_tests;
 
+/// The dials that keep a member copy's link to the device serving it: one at a time, again as
+/// each link ends, until the copy goes ([`Workspaces::serve_member`]).
+struct MemberDial {
+    link: DirectSync,
+    serving: [u8; 32],
+    endpoint: iroh::Endpoint,
+    addr: iroh_base::EndpointAddr,
+    device: MemberDevice,
+    host: DeviceCert,
+    workspaces: WeakWorkspaces,
+    workspace_id: WorkspaceId,
+    name: String,
+    up: tokio::sync::watch::Sender<bool>,
+}
+
+impl MemberDial {
+    async fn run(self) {
+        let Self {
+            link,
+            serving,
+            endpoint,
+            addr,
+            device,
+            host,
+            workspaces,
+            workspace_id,
+            name,
+            up,
+        } = self;
+        // How long to wait before the next dial: none after a link that served, doubling up
+        // to [`REDIAL`] after a dial that failed or a link that dropped at once.
+        let mut backoff = std::time::Duration::ZERO;
+        loop {
+            // The link the serving device dialled carries the pair while this device's key is
+            // the greater: a link dialled here would end as its duplicate. Wait for that one.
+            if wait_for_servers_link(&link, serving).await {
+                continue;
+            }
+            let dialed = match proved_link(&endpoint, &addr, &device, &host).await {
+                Ok(carrier) => link
+                    .dial_over(carrier, serving)
+                    .await
+                    .map_err(|refusal| (refusal, Vec::new())),
+                Err(refused) => Err(refused),
+            };
+            match dialed {
+                Ok(dialed) => {
+                    let Some(reached) = workspaces.upgrade() else {
+                        return;
+                    };
+                    reached.member_link_reached(workspace_id);
+                    drop(reached);
+                    let made = tilo_clock::now();
+                    let ended = dialed.run(&link).await;
+                    up.send_replace(false);
+                    match ended {
+                        // Its own row is on the member list now: it dials
+                        // again at once, as the member device it is.
+                        Err(Refusal::Listed) => {
+                            backoff = std::time::Duration::ZERO;
+                            continue;
+                        }
+                        // The link ended as the workspace was deleted or this person removed:
+                        // the copy goes only on what whoever did it signed.
+                        Err(
+                            refusal @ (Refusal::WorkspaceDeleted
+                            | Refusal::Deleted(_)
+                            | Refusal::NotAMember(_)),
+                        ) => {
+                            if dial_refused(&workspaces, &name, &device, (refusal, Vec::new()))
+                                .await
+                            {
+                                return;
+                            }
+                        }
+                        Err(refusal) => {
+                            tracing::debug!(%name, ?refusal, "a member copy's link ended");
+                        }
+                        Ok(()) => {}
+                    }
+                    back_off(&mut backoff, made);
+                }
+                Err(refused) => {
+                    if dial_refused(&workspaces, &name, &device, refused).await {
+                        return;
+                    }
+                    // The dial itself failed: wait longer each time it does, up to [`REDIAL`].
+                    backoff = next_redial(backoff);
+                }
+            }
+            if !backoff.is_zero() {
+                tokio::time::sleep(backoff).await;
+            }
+        }
+    }
+}
+
 /// A workspace whose own record could not be read as the service opened: the file, and what
 /// reading it said.
 struct UnopenedRecord {
@@ -3678,6 +3716,36 @@ fn named_copy(reading: &super::readings::Reading) -> (String, StatePeer) {
     let name = peer.governance().workspace_name().unwrap_or_default();
     (name, peer)
 }
+/// The frames a member copy kept and could not take in yet, by line and number, with their
+/// authors ([`HostedWorkspace::unopened`]).
+pub(super) type Unopened =
+    std::collections::BTreeMap<(tilo_peer_state::store::Lineage, u64), ([u8; 32], NeighbourMsg)>;
+
+impl HostedWorkspace {
+    /// Keep `author`'s write `message`, which this copy could not take in, to try again as this
+    /// device's keys change: once the first try after the copy started read the whole history.
+    fn keep_unopened(&mut self, author: [u8; 32], message: &NeighbourMsg) {
+        let (Some(unopened), Ok(frame)) = (
+            self.unopened.as_mut(),
+            tilo_peer_state::store::Frame::of(message),
+        ) else {
+            return;
+        };
+        unopened.insert((frame.lineage, frame.seq), (author, message.clone()));
+    }
+
+    /// `message` was taken in: it is tried no more.
+    fn taken_in(&mut self, message: &NeighbourMsg) {
+        let (Some(unopened), Ok(frame)) = (
+            self.unopened.as_mut(),
+            tilo_peer_state::store::Frame::of(message),
+        ) else {
+            return;
+        };
+        unopened.remove(&(frame.lineage, frame.seq));
+    }
+}
+
 /// How many frames each recall of a member copy read, and each pass as its keys changed tried,
 /// for a test to say neither reads the whole history again.
 #[cfg(test)]
@@ -3720,35 +3788,5 @@ pub(crate) mod recalls {
             .filter(|(of, _)| of == workspace)
             .map(|(_, frames)| *frames)
             .collect()
-    }
-}
-
-/// The frames a member copy kept and could not take in yet, by line and number, with their
-/// authors ([`HostedWorkspace::unopened`]).
-pub(super) type Unopened =
-    std::collections::BTreeMap<(tilo_peer_state::store::Lineage, u64), ([u8; 32], NeighbourMsg)>;
-
-impl HostedWorkspace {
-    /// Keep `author`'s write `message`, which this copy could not take in, to try again as this
-    /// device's keys change: once the first try after the copy started read the whole history.
-    fn keep_unopened(&mut self, author: [u8; 32], message: &NeighbourMsg) {
-        let (Some(unopened), Ok(frame)) = (
-            self.unopened.as_mut(),
-            tilo_peer_state::store::Frame::of(message),
-        ) else {
-            return;
-        };
-        unopened.insert((frame.lineage, frame.seq), (author, message.clone()));
-    }
-
-    /// `message` was taken in: it is tried no more.
-    fn taken_in(&mut self, message: &NeighbourMsg) {
-        let (Some(unopened), Ok(frame)) = (
-            self.unopened.as_mut(),
-            tilo_peer_state::store::Frame::of(message),
-        ) else {
-            return;
-        };
-        unopened.remove(&(frame.lineage, frame.seq));
     }
 }
