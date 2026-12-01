@@ -3841,11 +3841,14 @@ mod tests {
         let offered = hosted.resources.receive(
             doc,
             &readers,
-            vec![tilo_resource_store::Received {
-                change,
-                author: [9; 32],
-                claimed: None,
-            }],
+            (
+                vec![tilo_resource_store::Received {
+                    change,
+                    author: [9; 32],
+                    claimed: None,
+                }],
+                false,
+            ),
             &|_: &tilo_resource_store::Proposal<'_>| true,
         );
         drop(hosted);

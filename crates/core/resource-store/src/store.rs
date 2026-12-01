@@ -2460,6 +2460,81 @@ impl Store {
         self.take_in(doc_id, readers, changes, admit)
     }
 
+    /// [`Self::receive`] of this device's own `changes` to `doc_id`, drafted against this store,
+    /// kept whole or not at all: each is judged against the document as the ones before it leave
+    /// it, and applied, and when one is refused, or builds on a change the document does not
+    /// hold, the document is taken back to where it stood ([`Self::take_back`]). Answers the
+    /// refused change, with why. A write judged here needs no check in a copy before it: the
+    /// store judges and applies each change once.
+    ///
+    /// # Errors
+    /// When the document cannot be read, refuses to apply a change admitted to it, or stays on
+    /// its device; the document is taken back then too.
+    pub fn receive_whole(
+        &mut self,
+        doc_id: &str,
+        readers: &str,
+        changes: Vec<Received>,
+        admit: &dyn Admit,
+    ) -> Result<Option<(ChangeHash, Refusal)>, StoreError> {
+        if collab_types::stays_on_device(doc_id) {
+            return Err(StoreError::StaysOnDevice(doc_id.to_owned()));
+        }
+        let before = self.doc(doc_id)?.get_heads();
+        let taken = self.take_each(doc_id, readers, changes, admit);
+        if !matches!(taken, Ok(None)) {
+            self.take_back(doc_id, &before)?;
+            return taken;
+        }
+        // Changes a peer sent before the ones they build on may be placed now.
+        if self.waiting.contains_key(doc_id) {
+            self.take_in(doc_id, readers, Vec::new(), admit)?;
+        }
+        Ok(None)
+    }
+
+    /// [`Self::receive_whole`] up to taking the document back: the first change refused, with
+    /// why, and the ones before it applied.
+    fn take_each(
+        &mut self,
+        doc_id: &str,
+        readers: &str,
+        changes: Vec<Received>,
+        admit: &dyn Admit,
+    ) -> Result<Option<(ChangeHash, Refusal)>, StoreError> {
+        for received in changes {
+            let hash = received.change.hash();
+            let refused = self.refused.get(doc_id);
+            if received
+                .change
+                .deps()
+                .iter()
+                .any(|dep| refused.is_some_and(|refused| refused.contains(dep)))
+            {
+                return Ok(Some((hash, Refusal::OnRefused)));
+            }
+            let doc = self.doc(doc_id)?;
+            if doc.has_change(&hash) {
+                continue;
+            }
+            // A change whose earlier change is not here would wait for it, kept nowhere: the
+            // writer hears that it is not kept.
+            if received
+                .change
+                .deps()
+                .iter()
+                .any(|dep| !doc.has_change(dep))
+            {
+                return Ok(Some((hash, Refusal::Unplaced)));
+            }
+            if let Err(refusal) = self.judge(doc_id, readers, &received, None, admit) {
+                return Ok(Some((hash, refusal)));
+            }
+            self.apply(doc_id, readers, received.change)?;
+        }
+        Ok(None)
+    }
+
     /// Applies this device's own `writes` of documents that stay on it
     /// ([`collab_types::stays_on_device`]), which [`Self::check_batch`] admitted already: they
     /// are kept in memory alone, never written to disk, sealed or sent. A record removed from

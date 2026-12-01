@@ -6834,6 +6834,118 @@ fn a_change_of_one_apps_kind_stamped_by_another_app_is_refused() {
     );
 }
 
+/// A device's own write of several changes to one document is taken whole or not at all: a later
+/// change the store refuses takes back the ones before it, so the document holds nothing of the
+/// write, and a change whose earlier change is not here is refused rather than left waiting.
+#[test]
+fn an_own_write_with_a_refused_change_keeps_none_of_its_changes() {
+    use tilo_actions::Actor;
+    use tilo_resource_store::{Received, Refusal, Stamp};
+    let stamp = |app: &str, invocation: &str| Stamp {
+        invoked: String::new(),
+        verb: "save".to_owned(),
+        invoker: Stamp::by(&Actor::App(app.into())),
+        invocation: invocation.to_owned(),
+        ..Stamp::default()
+    };
+    let resource = || collab_types::store::Resource {
+        readers: "*".to_owned(),
+        parent: None,
+        order: None,
+        fields: BTreeMap::new(),
+        read: None,
+    };
+    let mut writer = two_apps();
+    let mut made = writer
+        .put("test.a.record", "r1", resource(), &stamp("so.tilo.a", "i1"))
+        .expect("the writer makes it");
+    // App B writing app A's kind, which every holder refuses.
+    made.extend(
+        writer
+            .put("test.a.record", "r2", resource(), &stamp("so.tilo.b", "i2"))
+            .expect("the writer makes it"),
+    );
+    let [first, refused] = made.as_slice() else {
+        panic!("two writes, not {made:?}");
+    };
+    assert_eq!(
+        first.doc, refused.doc,
+        "both records are placed in one document"
+    );
+    let received = |write: &tilo_resource_store::Written| Received {
+        change: write.change.clone(),
+        author: [7; 32],
+        claimed: None,
+    };
+
+    let mut holder = two_apps();
+    let taken = holder
+        .receive_whole(
+            &first.doc,
+            &first.readers,
+            vec![received(first), received(refused)],
+            &admits_everything,
+        )
+        .expect("the holder reads it");
+    assert!(
+        matches!(taken, Some((hash, Refusal::Undeclared(_))) if hash == refused.change.hash()),
+        "the second change is refused, not {taken:?}"
+    );
+    assert_eq!(holder.index().ids_of("test.a.record").count(), 0);
+    assert!(
+        holder.document(&first.doc).is_none(),
+        "the document the write founded is let go with it"
+    );
+
+    // The second change alone builds on one the holder does not hold.
+    let taken = holder
+        .receive_whole(
+            &first.doc,
+            &first.readers,
+            vec![received(refused)],
+            &admits_everything,
+        )
+        .expect("the holder reads it");
+    assert!(
+        matches!(taken, Some((_, Refusal::Unplaced))),
+        "a change whose earlier change is not here is refused, not {taken:?}"
+    );
+    assert!(holder.document(&first.doc).is_none());
+
+    // The first change alone is the store's to keep, and a later refused one takes back only
+    // what its own write applied.
+    let taken = holder
+        .receive_whole(
+            &first.doc,
+            &first.readers,
+            vec![received(first)],
+            &admits_everything,
+        )
+        .expect("the holder reads it");
+    assert_eq!(taken, None);
+    let heads = holder.document(&first.doc).expect("kept").get_heads();
+    let taken = holder
+        .receive_whole(
+            &first.doc,
+            &first.readers,
+            vec![received(refused)],
+            &admits_everything,
+        )
+        .expect("the holder reads it");
+    assert!(
+        matches!(taken, Some((_, Refusal::Undeclared(_)))),
+        "{taken:?}"
+    );
+    assert_eq!(
+        holder.document(&first.doc).expect("still kept").get_heads(),
+        heads
+    );
+    assert_eq!(
+        holder.index().ids_of("test.a.record").collect::<Vec<_>>(),
+        ["r1"]
+    );
+}
+
 /// A store that declares the kind `kind` and no app's surface names it: the holder cannot tell
 /// whose kind it is.
 fn kind_without_owner(kind: &str) -> tilo_resource_store::Store {

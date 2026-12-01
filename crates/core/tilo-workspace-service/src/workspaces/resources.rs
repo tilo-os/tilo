@@ -692,21 +692,31 @@ impl Resources {
     /// when `admit` lets its author make it, and kept beside the document without effect when
     /// not. What was applied is kept before this returns. Answers the changes refused, with why.
     ///
+    /// `whole` takes this device's own changes, drafted against the store, all or none of them
+    /// ([`tilo_resource_store::Store::receive_whole`]): the first refused is the one answered.
+    ///
     /// # Errors
     /// The document cannot be read, or what was applied cannot be kept.
     pub(super) fn receive(
         &mut self,
         doc: &str,
         readers: &str,
-        changes: Vec<Received>,
+        (changes, whole): (Vec<Received>, bool),
         admit: &dyn Admit,
     ) -> Result<Vec<(ChangeHash, Refusal)>, String> {
         let before = self.heads(doc);
         let arrived = Arrived::of(self.store_mut().document(doc), &changes);
-        let refused = self
-            .store_mut()
-            .receive(doc, readers, changes, admit)
-            .map_err(|error| error.to_string())?;
+        let refused = {
+            let mut store = self.store_mut();
+            if whole {
+                store
+                    .receive_whole(doc, readers, changes, admit)
+                    .map(|refused| refused.into_iter().collect())
+            } else {
+                store.receive(doc, readers, changes, admit)
+            }
+        }
+        .map_err(|error| error.to_string())?;
         if tilo_resource_store::apps::holds_records(doc) && self.heads(doc) != before {
             self.apps_moved = true;
         }
@@ -1923,7 +1933,7 @@ impl HostedWorkspace {
             .ok_or("a write of a resource document of readers this device never met")?;
         let Some(action) = action.filter(|action| !whole && action.parts.len() > 1) else {
             // A change the store refused is no change this device holds: it is not taken.
-            return self.receive_changes(author, (app, doc), envelope, &readers, changes);
+            return self.receive_changes(author, (app, doc), envelope, &readers, (changes, false));
         };
         let id = action.id();
         self.resources
@@ -1949,7 +1959,7 @@ impl HostedWorkspace {
                 (&write.app, &write.doc),
                 &write.envelope,
                 &write.readers,
-                write.changes,
+                (write.changes, false),
             )?;
             if matches!(taken, Taken::Kept) {
                 taken = part;
@@ -1979,7 +1989,7 @@ impl HostedWorkspace {
             .readers
             .clone();
         let changes = writes.iter().map(|write| write.change.clone()).collect();
-        self.receive_changes(author, (app, doc), envelope, &readers, changes)
+        self.receive_changes(author, (app, doc), envelope, &readers, (changes, true))
     }
 
     /// The bytes of `envelope`, a write of `doc` of `app`: its own when it is written in the
@@ -2094,7 +2104,8 @@ impl HostedWorkspace {
     }
 
     /// Take `changes`, `author`'s write `envelope` of `doc` of `app` for `readers`, into the
-    /// store: whether any of them took effect.
+    /// store: whether any of them took effect. `whole` takes this device's own drafted changes
+    /// all or none of them ([`Resources::receive`]).
     #[tracing::instrument(level = "trace", name = "records.receive", skip_all)]
     fn receive_changes(
         &mut self,
@@ -2102,7 +2113,7 @@ impl HostedWorkspace {
         (app, doc): (&str, &str),
         envelope: &collab_types::SignedOp,
         readers: &str,
-        changes: Vec<AmChange>,
+        (changes, whole): (Vec<AmChange>, bool),
     ) -> Result<Taken, String> {
         // Every change of one write is its author's: whether they may write the document is
         // asked once, of the workspace's one permission check, and so is who they are.
@@ -2174,8 +2185,14 @@ impl HostedWorkspace {
             })
             .collect();
         let taken = received.len();
-        let refused = self.resources.receive(doc, readers, received, &admit)?;
-        let applied = refused.len() < taken;
+        let refused = self
+            .resources
+            .receive(doc, readers, (received, whole), &admit)?;
+        let applied = if whole {
+            refused.is_empty()
+        } else {
+            refused.len() < taken
+        };
         for (change, refusal) in &refused {
             tracing::info!(workspace = %self.workspace(), %doc, %change, ?refusal, "a member's change to a resource was refused");
         }
@@ -4435,12 +4452,18 @@ impl Workspaces {
         by_document(&mut writes);
         // The store's types and verbs are declared before the origin's leave reads them.
         drop(self.store_of(&mut hosted));
-        // A batch the store refuses a step of keeps none of its steps: check every write against
-        // the store as the writes before it leave it, before a frame of the batch is retained.
-        // The origin's write is judged by the same leave a holder judges it by, so a write this
-        // device carries for a member is no more than one it would take from them.
-        let origin = hosted.origin_leaves(device.device(), &writes, true);
-        self.check_batch_here(&mut hosted, device.device(), &writes, &origin)?;
+        // A batch the store refuses a step of keeps none of its steps. One document's write that
+        // goes out as one frame is judged as the store takes it in, all of it or none
+        // ([`HostedWorkspace::take_drafted`]): each change once, by the leave its author writes
+        // under. Any other batch is checked against the store as the writes before each leave
+        // it, before a frame of it is retained, its origin's write by the same leave a holder
+        // judges it by, so a write this device carries for a member is no more than one it
+        // would take from them.
+        let checked = !taken_whole(&writes, action.is_none());
+        if checked {
+            let origin = hosted.origin_leaves(device.device(), &writes, true);
+            self.check_batch_here(&mut hosted, device.device(), &writes, &origin)?;
+        }
         // A write of a document that stays on this device is kept here alone: never sealed,
         // retained, written to disk or carried to another device.
         let (here, writes): (Vec<_>, Vec<_>) = writes
@@ -4512,7 +4535,13 @@ impl Workspaces {
         // that asked ([`Workspaces::carry_write`]).
         let retained = tilo_peer_state::reach::carrying(async move {
             let (result, carrying) = workspaces
-                .keep_batches(&mut hosted, &device, &apps, (&writes, &requests), whole)
+                .keep_batches(
+                    &mut hosted,
+                    &device,
+                    &apps,
+                    (&writes, &requests),
+                    (whole, checked),
+                )
                 .await;
             hosted.resources.batch_kept();
             // The workspace's copy is written through once for the whole action, before it is
@@ -4639,7 +4668,7 @@ impl Workspaces {
             &[tilo_resource_store::Written],
             &[Vec<neighbour_wire::NeighbourMsg>],
         ),
-        whole: bool,
+        (whole, checked): (bool, bool),
     ) -> (
         Result<collab_types::store::wire::Reply, Unkept>,
         Option<crate::workspace_documents::Carrying>,
@@ -4654,20 +4683,29 @@ impl Workspaces {
         let mut taken = Ok(());
         for (at, (batch, messages)) in batches.iter().zip(messages).enumerate() {
             let app = apps.get(at).map_or("", String::as_str);
-            taken = self
-                .take_resource_write(
-                    hosted,
-                    device,
-                    app,
-                    (batch, whole),
-                    messages,
-                    // Compaction can consume a sequence the batch already drafted: it runs once
-                    // the whole batch went out, below.
-                    false,
-                    // One notice per action, once its every document is kept.
-                    false,
-                )
-                .await;
+            // A batch left to be judged as it is taken in, which went out as more than one frame,
+            // is taken as any holder takes it: it is checked whole first.
+            let judged_as_taken = checked || (whole && messages.len() == 1);
+            if !judged_as_taken
+                && let Err(refusal) = self.store_of(&mut *hosted).check_batch(batch, author)
+            {
+                taken = Err(refused_words(&refusal).into());
+            } else {
+                taken = self
+                    .take_resource_write(
+                        hosted,
+                        device,
+                        app,
+                        (batch, whole),
+                        messages,
+                        // Compaction can consume a sequence the batch already drafted: it runs
+                        // once the whole batch went out, below.
+                        false,
+                        // One notice per action, once its every document is kept.
+                        false,
+                    )
+                    .await;
+            }
             if taken.is_err() {
                 // The documents kept before the refused one keep their numbers: from it on,
                 // nothing was kept.
@@ -4755,6 +4793,24 @@ impl Workspaces {
             }
         }
     }
+}
+
+/// Whether `writes`, `whole` when they are no part of an action whose other writes come apart, are
+/// one document's write that goes out as one frame: what the store takes in all or none of as
+/// it judges it ([`HostedWorkspace::take_drafted`]), with no check before. A write of a document
+/// that stays on this device is kept here alone, never taken in so.
+fn taken_whole(writes: &[tilo_resource_store::Written], whole: bool) -> bool {
+    let Some(first) = writes.first() else {
+        return false;
+    };
+    let bytes: usize = writes
+        .iter()
+        .map(|write| write.change.raw_bytes().len())
+        .sum();
+    whole
+        && !collab_types::stays_on_device(&first.doc)
+        && writes.iter().all(|write| write.doc == first.doc)
+        && bytes <= collab_types::MAX_DOCUMENT_MUTATION_BYTES
 }
 
 /// `writes` as one admitted write per document: each document's changes together, the first of

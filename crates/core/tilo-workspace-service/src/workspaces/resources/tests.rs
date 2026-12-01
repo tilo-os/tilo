@@ -293,7 +293,9 @@ fn a_received_write_is_there_after_a_start_and_a_refused_one_is_not() {
                 claimed: None,
             })
             .collect();
-        let refusals = resources.receive(&doc, "*", received, &admit).unwrap();
+        let refusals = resources
+            .receive(&doc, "*", (received, false), &admit)
+            .unwrap();
         assert_eq!(refusals.is_empty(), index != 3, "{refusals:?}");
     }
     let log = resources.change_log();
