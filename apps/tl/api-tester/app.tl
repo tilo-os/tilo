@@ -574,36 +574,6 @@ action send_failed(w: Workspace, why: Text) {
     w.answered = true
 }
 
-/// Folds what a send's job said of itself into the window, and answers the response the job
-/// brought when it came back with one.
-action settle_send(w: Workspace, state: Text) -> Text uses time {
-    match json.decode<SendState>(state) {
-        .err(why) => {
-            send_failed(w, why)
-            ""
-        }
-        .ok(said) => {
-            w.sending = false
-            w.job = ""
-            w.answered = true
-            if said.state == "done" {
-                w.failure = ""
-                keep_answer(w, said.answer)
-                record_sent(w, said.answer)
-                w.sent_replay = ""
-                said.answer
-            } else {
-                if said.state == "failed" {
-                    w.failure = if said.why == "" { "The request failed" } else { said.why }
-                } else if said.state == "cancelled" {
-                    w.failure = "The request was cancelled."
-                }
-                ""
-            }
-        }
-    }
-}
-
 /// Sends the request again: a send whose job ended without the window hearing it is let go
 /// first.
 action send_again(w: Workspace) {
@@ -626,7 +596,24 @@ action send_ended(w: Workspace, j: host.Job) uses time {
     if not w.sending or w.job != j.id {
         return
     }
-    settle_send(w, j.detail)
+    // A job that did not come back with an answer says why itself: the engine's words for a
+    // request that failed, or the device's for one it refused or stopped.
+    if j.state != .done {
+        send_failed(w, why_ended(j))
+        return
+    }
+    match json.decode<SendState>(j.detail) {
+        .err(why) => { send_failed(w, why) }
+        .ok(said) => {
+            w.sending = false
+            w.job = ""
+            w.answered = true
+            w.failure = ""
+            keep_answer(w, said.answer)
+            record_sent(w, said.answer)
+            w.sent_replay = ""
+        }
+    }
 }
 
 /// Opens a request that was sent before, with what it held when it went out.
@@ -781,13 +768,10 @@ type KeptCredential {
     reference: Text = ""
 }
 
-/// How far a request on its way has got: its state, and what it answered as one JSON text.
+/// What a send's job said of itself once it came back: the answer, as one JSON text.
 type SendState {
-    state: Text = ""
     /// The answer as JSON text, empty while the request is on its way.
     answer: Text = ""
-    /// Why it got no answer, in the engine's words.
-    why: Text = ""
 }
 
 /// What a service answered, as the engine writes it.

@@ -181,7 +181,7 @@ mod cases {
         }
 
         fn job(&self, job: &str) -> Result<Option<serde_json::Value>, String> {
-            let said = || -> Result<String, String> {
+            let said = || -> Result<serde_json::Value, String> {
                 if job != "job-1" {
                     return Err(format!("no job `{job}`"));
                 }
@@ -195,16 +195,17 @@ mod cases {
                     "cancelled" => (String::new(), "The request was cancelled.".to_owned()),
                     _ => (String::new(), String::new()),
                 };
+                // As the device keeps a job's record: where it stands, and the engine's own fields
+                // (its answer, or why it has none) as its detail.
                 Ok(serde_json::json!({
+                    "id": job,
+                    "app": "so.tilo.api-tester",
+                    "op": "send",
                     "state": state,
-                    "answer": answer,
-                    "why": error,
-                })
-                .to_string())
+                    "detail": {"answer": answer, "why": error},
+                }))
             };
-            Ok(said()
-                .ok()
-                .and_then(|said| tilolang_engine::record_of(job, &said)))
+            Ok(said().ok())
         }
 
         fn cancel(&self, job: &str) -> bool {

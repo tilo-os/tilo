@@ -330,13 +330,8 @@ d-77rawkj7 = Sendezustand
        *[other] Sendezustände
     }
 
-d-tgafs5zj = Zustand
-
 d-vvonqua3 = Antwort
     .doc = Die Antwort als JSON-Text, leer solange die Anfrage unterwegs ist.
-
-d-2qk3mzjc = Warum
-    .doc = Warum sie keine Antwort bekam, in den Worten der Maschine.
 
 d-q7tlie2e = Beantwortet
     .doc = Was ein Dienst geantwortet hat, wie die Maschine es schreibt.
@@ -617,11 +612,6 @@ d-eu2tzmeb = Senden fehlgeschlagen
     .doc = Beendet ein Senden, das keine Antwort der Maschine bekam, und sagt am Fenster, warum.
 
 d-eu2tzmeb-why = Warum
-
-d-7n6odtxa = Senden abschließen
-    .doc = Faltet, was der Auftrag eines Sendens über sich gesagt hat, ins Fenster, und antwortet mit der Antwort, die der Auftrag brachte, wenn er mit einer kam.
-
-d-7n6odtxa-state = Zustand
 
 d-gw3xhdma = Anfrage abbrechen
     .doc = Hört auf, auf die Antwort des Dienstes zu warten.

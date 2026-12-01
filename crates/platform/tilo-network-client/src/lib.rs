@@ -425,7 +425,8 @@ pub fn start(
         .lock()
         .map_err(|_| "the job table is unreadable".to_owned())?
         .insert(id.to_owned(), Arc::clone(&job));
-    (job.moved)("running", serde_json::json!({ "answer": "", "error": "" }));
+    // The job's record says why it failed under `why`, where a host reads a job's error.
+    (job.moved)("running", serde_json::json!({ "answer": "", "why": "" }));
     let worker = Arc::clone(&job);
     let named = id.to_owned();
     std::thread::Builder::new()
@@ -435,7 +436,7 @@ pub fn start(
             if let Ok(mut known) = jobs().lock() {
                 known.remove(&named);
             }
-            let (state, answer, error) = if worker.cancel.load(Ordering::Acquire) {
+            let (state, answer, why) = if worker.cancel.load(Ordering::Acquire) {
                 (
                     "cancelled",
                     String::new(),
@@ -447,10 +448,7 @@ pub fn start(
                     Err(error) => ("failed", String::new(), error),
                 }
             };
-            (worker.moved)(
-                state,
-                serde_json::json!({ "answer": answer, "error": error }),
-            );
+            (worker.moved)(state, serde_json::json!({ "answer": answer, "why": why }));
         })
         .map_err(|error| {
             if let Ok(mut known) = jobs().lock() {
