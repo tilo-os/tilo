@@ -58,15 +58,20 @@ impl crate::Shared {
         let Some(store) = (self.held_stores)(workspace.clone(), runtime) else {
             return waits("this device's workspace service holds no store of the workspace");
         };
-        // The move reads what the workspace has of each app before writing there: it waits for
-        // the device's answers, as a refusal on an answer still on its way is asked again only
-        // once the workspace moves on, and would leave the records where they are for good.
+        // The move reads what the workspace has of each app before writing there. On the
+        // session's loop each command is asked without waiting for it, and the answer is read on
+        // the pass the store wakes the loop for ([`patience`]): an answer still on its way is the
+        // move asked again then, never a workspace refusal, which would leave the records where
+        // they are for good. A thread off the loop waits for the device's answers instead.
         let moved = {
             let _waits = WaitsForAnswers::now();
             self.services.borrow_mut().keep_in_workspace(&store)
         };
         let kept = match moved {
             Ok(_) => AppStores::Kept,
+            Err(error) if tilolang_tilo::runtime::store::not_answered(&error) => {
+                return waits("the device's store has not answered the move yet");
+            }
             Err(error) => {
                 tracing::warn!(%error, "the apps' resources are not kept in the workspace");
                 AppStores::Refused(standing, error)
@@ -352,14 +357,25 @@ impl Drop for WaitsForAnswers {
 
 /// Commands this thread makes until the given value is dropped wait for the device's answers,
 /// however slow it is: what a step says that must not go on without one — a root left unmade, or
-/// a record refused on an answer still on its way, is one the session never makes again.
+/// a record refused on an answer still on its way, is one the session never makes again. The
+/// session's loop is no such thread: a pass asks, goes on, and finishes on the pass the store
+/// wakes it for ([`patience`]), so the control socket and the frame answer however slow the
+/// device is.
 pub(crate) fn waits_for_answers() -> impl Drop {
     WaitsForAnswers::now()
 }
 
 /// How long a command on this thread waits for the device now.
+///
+/// Never on the session's loop: it draws every frame, answers every control request and every
+/// app's request, and a device slow to answer — a busy disk, a daemon still holding another
+/// write — would otherwise freeze the desktop for as long as the answer takes. The loop asks,
+/// goes on, and reads the answer on the pass the store wakes it for, which keeps it for exactly
+/// that pass. A thread off the loop waits for the answers its step must not go on without.
 fn patience() -> std::time::Duration {
-    if WAITS_FOR_ANSWERS.get() > 0 {
+    if tilo_session_client::daemon_documents::on_the_loop() {
+        std::time::Duration::ZERO
+    } else if WAITS_FOR_ANSWERS.get() > 0 {
         std::time::Duration::MAX
     } else {
         COMMAND_WAIT
@@ -872,6 +888,44 @@ mod tests {
             after.is_err(),
             "a pass after the move waits no longer: {after:?}"
         );
+    }
+
+    /// The session's loop never waits on the device, however much the step that asks says it
+    /// must: the answer is finished on the pass the store wakes it for, and every pass in between
+    /// answers the person. Without the loop's rule this waits for the device at the step's will.
+    #[test]
+    fn a_command_on_the_loop_is_never_waited_for() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let asked = std::sync::Mutex::new(Asked::default());
+        // The step says it must not go on without the answer, as the move and a shell part do.
+        let waits = WaitsForAnswers::now();
+        let on_the_loop = tilo_session_client::daemon_documents::OnTheLoop::mark();
+        let began = std::time::Instant::now();
+        let first = answered_within(runtime.handle(), &asked, "key".to_owned(), async {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            Ok(b"kept".to_vec())
+        });
+        assert!(
+            first.is_err(),
+            "a loop does not wait for an answer still on its way: {first:?}"
+        );
+        assert!(
+            began.elapsed() < std::time::Duration::from_millis(100),
+            "the loop waited {:?} on the device",
+            began.elapsed()
+        );
+        drop(on_the_loop);
+        drop(waits);
+        // The answer lands, and the pass that asks again reads it without asking the device.
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let second = answered_within(runtime.handle(), &asked, "key".to_owned(), async {
+            panic!("the device is not asked again for an answer that came")
+        });
+        assert_eq!(second.unwrap(), b"kept", "the answer kept for this pass");
     }
 
     /// A device slow to answer costs the pass its patience and no more: the command is answered

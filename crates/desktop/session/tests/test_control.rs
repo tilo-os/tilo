@@ -17,7 +17,7 @@
     reason = "a rectangle the test measured in the output it drew is within that output"
 )]
 
-use std::io::{BufRead as _, BufReader};
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -1150,4 +1150,157 @@ fn an_idle_session_answers_its_control_socket_at_once() {
         took < Duration::from_millis(100),
         "an idle session answered its control socket in {took:?}"
     );
+}
+
+/// A service whose records are kept in the person's workspace, its first moves answered as the
+/// store answers a read it has not answered yet: the device is slow, as it is while its disk is
+/// busy.
+struct Keeps {
+    /// Each move as it was answered, in order.
+    moved: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    /// How many times the move was asked.
+    asked: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+impl tilo_service::Service for Keeps {
+    fn resources(&self) -> Vec<tilo_actions::ResourceSpec> {
+        Vec::new()
+    }
+
+    fn read(&self, _resource: &str) -> Option<serde_json::Value> {
+        None
+    }
+
+    fn invoke(
+        &mut self,
+        resource: &str,
+        action: &str,
+        _arguments: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<tilo_service::Started, tilo_actions::ApiError> {
+        Err(tilo_actions::ApiError::Unavailable {
+            code: "keeps-nothing".to_owned(),
+            reason: format!("{resource}:{action} is not this test's"),
+        })
+    }
+
+    fn keep_in_workspace(
+        &mut self,
+        _store: &std::rc::Rc<dyn tilo_service::WorkspaceStore>,
+    ) -> Result<bool, String> {
+        let asked = self.asked.get() + 1;
+        self.asked.set(asked);
+        if asked <= MOVES_ON_ITS_WAY {
+            self.moved.lock().unwrap().push("on its way".to_owned());
+            return Err(tilolang_tilo::runtime::store::NOT_ANSWERED.to_owned());
+        }
+        self.moved.lock().unwrap().push("kept".to_owned());
+        Ok(true)
+    }
+}
+
+/// How many of the move's asks the device answers as one it has not answered yet.
+const MOVES_ON_ITS_WAY: usize = 5;
+
+/// The session's loop never waits on the device: a move whose answer is still on its way is the
+/// move asked again on the next pass, never a refusal of the workspace, and the control socket
+/// answers within a frame or two while it waits.
+#[test]
+fn the_control_socket_answers_while_the_store_has_not_answered_the_move() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = private_home();
+    let socket = root.path().join("test-control.sock");
+    let moved: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let mut home = tilo_test_env::TestHome::new().expect("a home");
+    let daemon = tilo_session::daemon_fixture::TestDaemon::start();
+    daemon.serve_identity(&mut home);
+    daemon.found_person_workspace();
+    let person = hex::encode(daemon.certificate().user_public_key);
+    let mut session = crate::common::headless_on(
+        &[tilo_compositor::OutputConfig::new(
+            "HEADLESS-1",
+            WIDTH,
+            HEIGHT,
+        )],
+        Options {
+            person,
+            collab: false,
+            state: Some(home.state().to_path_buf()),
+            services: vec![Box::new(Keeps {
+                moved: std::sync::Arc::clone(&moved),
+                asked: std::rc::Rc::clone(&asked),
+            })],
+            shell_link: Some(daemon.shell_link()),
+            shell_daemon: Some(Box::new(daemon)),
+            test_control: Some(socket.clone()),
+            ..Options::default()
+        },
+    );
+    // A pass that waited on the device would be seen here; the bound is loose because a pass that
+    // draws the shell first is work of its own.
+    let pass_bound = Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    // The move is asked, its answer on its way: the pass goes on, and the move is asked again
+    // rather than refused by the workspace.
+    while !session.apps_kept_in_workspace() {
+        let state = session.apps_in_workspace();
+        assert!(
+            state.starts_with("waiting"),
+            "an answer on its way is the move waited on, never refused: {state}"
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the move was never kept: {state}"
+        );
+        // A control request answers within a frame or two while the move waits.
+        let asking = socket.clone();
+        let (sent, sending) = std::sync::mpsc::channel::<()>();
+        let (answer, answered) = std::sync::mpsc::channel::<Result<String, std::io::Error>>();
+        std::thread::spawn(move || {
+            let mut stream = UnixStream::connect(&asking).expect("the test-control socket");
+            stream
+                .write_all(b"{\"op\":\"list_targets\"}\n")
+                .expect("the socket reads");
+            let _ = sent.send(());
+            let mut line = String::new();
+            let read = BufReader::new(stream).read_line(&mut line).map(|_| line);
+            let _ = answer.send(read);
+        });
+        sending
+            .recv_timeout(pass_bound)
+            .expect("the request is made at once");
+        let mut answered_line = None;
+        let mut frames = 0;
+        while answered_line.is_none() {
+            if let Ok(read) = answered.try_recv() {
+                answered_line = Some(read);
+                break;
+            }
+            let began = std::time::Instant::now();
+            session.step(Duration::from_millis(1)).expect("a turn");
+            assert!(
+                began.elapsed() < pass_bound,
+                "a pass waited {:?} while the store had not answered",
+                began.elapsed()
+            );
+            frames += 1;
+            assert!(
+                frames <= 2,
+                "the control socket took {frames} frames while the move waited"
+            );
+        }
+        let line = answered_line
+            .expect("the loop answers")
+            .expect("the socket answered");
+        assert!(line.contains("\"targets\""), "the op is answered: {line}");
+    }
+    // What it came to: every ask answered on its way was asked again, and the last kept the
+    // records in the workspace.
+    let answered = moved.lock().unwrap().clone();
+    assert_eq!(
+        answered.len(),
+        MOVES_ON_ITS_WAY + 1,
+        "the move is asked again after each answer on its way: {answered:?}"
+    );
+    assert_eq!(answered.last().map(String::as_str), Some("kept"));
 }

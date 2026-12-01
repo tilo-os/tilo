@@ -595,8 +595,10 @@ impl Shell {
     /// `seed`, drawing the shell's theme and the windows' pictures.
     fn part(&self, compositor: &Compositor, scale: f64, seed: bool) -> ShellPart {
         // Opening the shell and making the roots it draws reads and writes the person's own
-        // record: the device's answers are waited for here, as at the move, because a root left
-        // unmade is one the shell never writes, and the screen never shows.
+        // record. A root left unmade is one the shell never writes, so a thread opening it waits
+        // for the device's answers; on the session's loop the part opens without waiting, and the
+        // roots are made on the pass the store answers and wakes the loop for
+        // ([`crate::app_stores`]'s patience).
         let _waits = crate::app_stores::waits_for_answers();
         let wake = compositor.waker_named("shell");
         let mut part = ShellPart::new(
