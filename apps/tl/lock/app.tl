@@ -181,10 +181,12 @@ template view prompt(
                     gap: if compact { .tight } else { .section },
                     padding: if compact { .section } else { .group },
                 ) {
-                    if compact {
+                    if compact or keyboard {
                         // A phone's prompt takes what the status line leaves and scrolls when the
                         // words and what plays outgrow it, never drawing over the device's line,
-                        // with its group centred in the room it has.
+                        // with its group centred in the room it has. A monitor's prompt does the
+                        // same while the keys are up: the clock's lead would push the field under
+                        // the device's line, out of sight of what the keys type.
                         scroll(fill, centre: true) {
                             row(align: .center, distribute: .center) {
                                 prompt_content(l, typed, caps, keyboard, compact, width)
@@ -206,9 +208,10 @@ template view prompt(
                     status_row(l, keyboard, compact, width)
                 }
                 if keyboard {
-                    // The pad keeps its own rows and takes no share of the room above them; it
-                    // stands outside the prompt's gutter, so a phone's ten columns reach the
-                    // width a finger presses.
+                    // The pad stands as tall as its own rows, directly under the prompt, and
+                    // takes no share of the room: what the window has to spare is the prompt's,
+                    // which stays centred in it. It stands outside the prompt's gutter, so a
+                    // phone's ten columns reach the width a finger presses.
                     touch_keys(l, typed, keyboard, shifted, symbols)
                 }
             }
@@ -599,7 +602,6 @@ template view touch_keys(
         secret: true,
         label: .some("On-screen keyboard"),
         max: 40rem,
-        fill,
     ) {
         on press(i): touch_asks(l, i, typed, shifted, symbols)
             .then(set(typed, field_after(typed, shifted, symbols, i)))
