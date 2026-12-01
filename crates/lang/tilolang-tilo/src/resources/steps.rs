@@ -56,7 +56,20 @@ impl ResourceStore {
         order: &[String],
     ) -> Vec<Stepping> {
         let mut out = Vec::new();
+        // Steps are what a watched listing takes in: with nothing watching the document no view
+        // reads them, so a run with no window open — an import of a file of contacts — reads
+        // none of the collections it writes.
+        let watched: BTreeSet<DocId> = self
+            .inner
+            .subs
+            .borrow()
+            .iter()
+            .map(|sub| sub.doc.clone())
+            .collect();
         for (doc, keys) in collections {
+            if !watched.contains(doc) {
+                continue;
+            }
             for key in keys {
                 if let Some(stepping) = self.stepping(order, doc, key) {
                     out.push(stepping);

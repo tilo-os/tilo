@@ -3767,20 +3767,33 @@ impl ResourceStore {
         let kind = self.kind_of_type(item_ty)?;
         let local = self.inner.local.borrow();
         // What was written here and not sent stands in for what the store holds of it: the
-        // store's last is the first of its items, newest first, that none of them overrides, so
-        // one page as long as what is unsent reaches it.
-        let query = Query::of(kind.clone(), local.len().saturating_add(1))
-            .filter(Filter::Is(PARENT.to_owned(), Value::Text(holder.clone())))
-            .order(Order::default().descending());
-        let page = match self.command(Command::Query(query))? {
-            Reply::Page(page) => page,
-            other => return Err(backend(format!("a query answered {other:?}"))),
-        };
-        let mut last = page
-            .resources
-            .iter()
-            .find(|(id, _)| !local.contains_key(id))
-            .and_then(|(_, indexed)| indexed.order.clone());
+        // store's last is the first of its items, newest first, that none of them overrides. A
+        // page of one reaches it where nothing here was held before, as a new item of a new
+        // collection is; it grows only to read past the rows this store wrote over, so a
+        // collection of new items never reads a page as long as everything unsent.
+        let mut last = None;
+        let mut page_len = 1_usize;
+        loop {
+            let query = Query::of(kind.clone(), page_len)
+                .filter(Filter::Is(PARENT.to_owned(), Value::Text(holder.clone())))
+                .order(Order::default().descending());
+            let page = match self.command(Command::Query(query))? {
+                Reply::Page(page) => page,
+                other => return Err(backend(format!("a query answered {other:?}"))),
+            };
+            if let Some((_, indexed)) = page
+                .resources
+                .iter()
+                .find(|(id, _)| !local.contains_key(id))
+            {
+                last.clone_from(&indexed.order);
+                break;
+            }
+            if page.next.is_none() {
+                break;
+            }
+            page_len = page_len.saturating_mul(2);
+        }
         for held in local.values().flatten() {
             if held.kind == kind && held.parent.as_deref() == Some(&holder) && held.order > last {
                 last.clone_from(&held.order);
