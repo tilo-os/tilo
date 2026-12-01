@@ -2,6 +2,7 @@
   "app": "tl-apps",
   "said": "Every tilolang app opens, draws and stays up",
   "live": "tl",
+  "runtimes": ["bun"],
   "tl": {
     "id": "so.tilo.notes",
     "packages": [

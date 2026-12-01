@@ -5275,7 +5275,9 @@ class Walk:
         began = time.monotonic()
         started = 0
         if not self.shared:
-            tapps = self.tapps()
+            # The runtimes the walk names go in before its apps, as a family's session installs
+            # them: an app whose program runs on one has nothing to run on otherwise.
+            tapps = self.runtime_tapps() + self.tapps()
             began = time.monotonic()
 
             def further_devices():
