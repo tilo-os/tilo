@@ -22,6 +22,14 @@ set -euo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 cd "$repo_root"
 read -r -a remote <<< "${TILO_DEV_EXEC:-}"
+# `t exec` is not such a command: each call builds first, starts on a copy of the build its session
+# kept and drops what it wrote there, and ends its program when the call ends, so the pieces moved
+# to the server never stay and the session never stays up. A build server runs this itself.
+if [[ ${remote[0]:-} == t || ${remote[0]:-} == */t ]] && [[ ${remote[1]:-} == exec ]]; then
+    echo "headless.sh: TILO_DEV_EXEC=\"${TILO_DEV_EXEC}\" keeps neither the session nor its target" \
+         "between calls; on the build server, run this with TILO_DEV_EXEC unset" >&2
+    exit 2
+fi
 state=target/headless
 build=target/nested-session
 began=${EPOCHREALTIME/[.,]/}
