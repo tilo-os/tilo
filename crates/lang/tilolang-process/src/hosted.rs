@@ -263,15 +263,13 @@ const SURVEYED: usize = 8;
 static GENERATIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// What a [`Surface`]'s resources are built from: the published documents' revision, the
-/// loaded packages, the updates that saw a change, the resources the window shows (its rows, as
-/// published ids) and the documents it reaches that are still to be read — a change in any of
-/// them publishes too.
+/// loaded packages, the updates that saw a change, and the resources the window shows (its
+/// rows, as published ids) — a change in what a person can reach publishes too.
 type SurfaceInputs = (
     u64,
     Vec<tilolang_tilo::runtime::PackageId>,
     u64,
     Vec<String>,
-    usize,
 );
 
 /// The part of [`SurfaceInputs`] the directory depends on: the document's revision, the loaded
@@ -392,15 +390,14 @@ impl Surface {
     }
 
     /// What [`Self::resources`] is built from, besides what never changes for this surface: the
-    /// published documents' revision, the loaded packages, the updates that saw a change, the
-    /// ids of the resources the window shows, and the documents still to be read.
+    /// published documents' revision, the loaded packages, the updates that saw a change, and the
+    /// ids of the resources the window shows.
     fn inputs(&self, shown: &[String]) -> SurfaceInputs {
         (
             self.publications.borrow().revision(),
             self.host.package_ids(),
             self.publications.borrow().moved(),
             shown.to_vec(),
-            self.publications.borrow().unread(),
         )
     }
 
@@ -543,10 +540,10 @@ impl Publication for Held {
         self.0.update();
     }
 
-    /// A document a window reaches that the store has not been asked for yet is still to be
-    /// read: the frames after this one read it, one document a turn.
+    /// What a window reaches is read in the frame that reached it, as far as one pass waits:
+    /// nothing is read off the frame.
     fn pending(&self) -> bool {
-        self.0.publications.borrow().unread() > 0
+        false
     }
 
     fn behind(&self) -> bool {
@@ -6154,11 +6151,7 @@ impl Hosted {
         let Some((from, taken)) = &self.published_from else {
             return false;
         };
-        if !Rc::ptr_eq(from, surface)
-            || taken.1 != inputs.1
-            || taken.3 != inputs.3
-            || taken.4 != inputs.4
-        {
+        if !Rc::ptr_eq(from, surface) || taken.1 != inputs.1 || taken.3 != inputs.3 {
             return false;
         }
         let Some(labels) = surface.publications.borrow().labels_since(taken.0) else {

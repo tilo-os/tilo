@@ -3415,9 +3415,9 @@ impl Instance {
             outcome?;
             self.send_open(level, None);
             // The edit is in the store now, as any write is: the next frame reads again what the
-            // instance publishes of it (a note's label, while its title has none, is what its
-            // body says) and what the rest of the window shows of it, which reads the record
-            // this edit changed.
+            // host publishes of it (a note's label, while its title has none, is what its body
+            // says) and what the rest of the window shows of it, which reads the record this
+            // edit changed.
             self.store_moved();
             return Ok(());
         }
