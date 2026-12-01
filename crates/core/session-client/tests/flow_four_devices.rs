@@ -130,6 +130,16 @@ async fn four_devices() -> Four {
         Some(&fake),
     );
     let server_device = host.device();
+    // The person's computer lists their server among theirs, as `server add` does before it
+    // hands a workspace over: the server's own choices over what it keeps (its entry) are kept
+    // there, and every device of the person reads them.
+    tilo_workspace_service::workspaces::servers::admit(
+        desk_workspaces,
+        &server_device.cert,
+        &host.node_addr(),
+    )
+    .await
+    .expect("the person's computer lists their server among theirs");
     desk_workspaces
         .attach_server(
             &person_workspace,
