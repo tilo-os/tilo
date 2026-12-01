@@ -4,8 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
-  ack2, blake3, browserNotices, hello, ownShellRecord, ownWorkspace, parseExact, serverNonce, signedAct,
-  signedOwnRecord,
+  ack2, blake3, browserNotices, describePageProblem, hello, ownShellRecord, ownWorkspace, parseExact,
+  serverNonce, signedAct, signedOwnRecord,
 } from './page.mjs';
 
 const golden = JSON.parse(readFileSync(new URL('./handshake.json', import.meta.url), 'utf8'));
@@ -220,4 +220,43 @@ test('nothing is raised until the person lets the browser show them', () => {
   Raised.permission = 'granted';
   shown.visibilityChanged();
   assert.deepEqual(raised().map(notification => notification.options.tag), ['7f']);
+});
+
+test('every page refusal and connection failure yields a specific explanation, actions, and details', () => {
+  const address = {workspace: '9cd7d390-16b9-425a-bcf5-d2077dbfa9b9', app: 'chat', show: null};
+  const link = {origin: 'https://link-eu1.tilo.sh:4443'};
+
+  const unavail = describePageProblem('server_refusal', {
+    refusal: {unavailable: 'sandbox failed to start'},
+    address,
+    link,
+  });
+  assert.equal(unavail.heading, 'Couldn’t open Chat');
+  assert.match(unavail.body, /sandbox failed to start/);
+  assert.ok(unavail.actions.some(a => a.action === 'retry'));
+  assert.ok(unavail.actions.some(a => a.href === `/w/${address.workspace}`));
+  assert.match(unavail.details, /reason: unavailable/);
+  assert.match(unavail.details, /server: sandbox failed to start/);
+
+  const notMember = describePageProblem('not_member', {address, link, triedDevices: 2});
+  assert.match(notMember.heading, /access/);
+  assert.ok(notMember.actions.some(a => a.href === '/'));
+  assert.match(notMember.details, /devices tried: 2/);
+
+  const conn = describePageProblem('connection_failed', {
+    address,
+    link,
+    error: new Error('WebTransport handshake timed out'),
+    triedDevices: 1,
+  });
+  assert.match(conn.body, /WebTransport handshake timed out/);
+  assert.ok(conn.actions.some(a => a.action === 'retry'));
+
+  const signedOut = describePageProblem('not_signed_in', {address, link});
+  assert.ok(signedOut.actions.some(a => a.label === 'Sign in' && a.href === '/'));
+
+  for (const refusal of ['stored_copy', 'elsewhere', 'no_such_app']) {
+    const info = describePageProblem('server_refusal', {refusal, address, link});
+    assert.ok(info.heading.length > 0 && info.body.length > 0 && info.actions.length > 0, refusal);
+  }
 });

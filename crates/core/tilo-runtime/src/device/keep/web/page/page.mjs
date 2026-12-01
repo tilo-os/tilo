@@ -517,6 +517,125 @@ export function browserNotices({hidden, Notification: Kind, answer, focus}) {
 
 // ---- The page ----
 
+/** Classify a page refusal or connection failure into user-facing copy,
+ * actionable recovery steps, and copyable technical details. */
+export function describePageProblem(kind, {refusal = null, address = null, link = null, error = null, triedDevices = 0} = {}) {
+  const appName = address?.app ? address.app[0].toUpperCase() + address.app.slice(1) : 'This page';
+  const workspaceUrl = address?.workspace ? `/w/${encodeURIComponent(address.workspace)}` : '/';
+  const hasApp = Boolean(address?.app);
+  const homeAction = {label: 'Open Tilo', href: '/'};
+  const workspaceAction = hasApp ? {label: 'Open workspace', href: workspaceUrl} : null;
+  const retryAction = {label: 'Try again', action: 'retry'};
+
+  const reasonKey = kind === 'server_refusal'
+    ? (typeof refusal === 'string'
+      ? refusal
+      : refusal && typeof refusal === 'object'
+        ? Object.keys(refusal)[0] ?? 'unknown'
+        : 'unknown')
+    : kind;
+  const serverDetail = refusal && typeof refusal === 'object' && typeof refusal.unavailable === 'string'
+    ? refusal.unavailable
+    : refusal && typeof refusal === 'object' && refusal.reopened?.request
+      ? `reopened during ${refusal.reopened.request}`
+      : null;
+
+  const lines = [];
+  lines.push(`reason: ${reasonKey}`);
+  if (serverDetail) lines.push(`server: ${serverDetail}`);
+  if (error) lines.push(`error: ${error?.message ?? String(error)}`);
+  if (address?.workspace) lines.push(`workspace: ${address.workspace}`);
+  if (address?.app) lines.push(`app: ${address.app}`);
+  if (address?.show) lines.push(`show: ${address.show}`);
+  if (link?.origin) lines.push(`origin: ${link.origin}`);
+  if (triedDevices > 0) lines.push(`devices tried: ${triedDevices}`);
+  const details = lines.join('\n');
+
+  switch (reasonKey) {
+    case 'not_member':
+      return {
+        heading: 'You don’t have access to this workspace',
+        body: 'You’re signed in, but this account isn’t a member of this workspace. Open one of your workspaces, or ask a member for an invite.',
+        actions: [{...homeAction, primary: true}, retryAction],
+        details,
+      };
+    case 'stored_copy':
+      return {
+        heading: 'This server can’t open this workspace as a web page',
+        body: 'This server holds an encrypted backup copy of the workspace and doesn’t have the keys to render it.',
+        actions: [{...homeAction, primary: true}],
+        details,
+      };
+    case 'elsewhere':
+      return {
+        heading: 'This workspace isn’t on this server',
+        body: 'The server doesn’t host this workspace. It may live on another host or have been removed.',
+        actions: [{...homeAction, primary: true}, retryAction],
+        details,
+      };
+    case 'no_such_app':
+      return {
+        heading: `${appName} isn’t available in this workspace`,
+        body: 'This server doesn’t have that app available for this workspace.',
+        actions: [workspaceAction ? {...workspaceAction, primary: true} : {...homeAction, primary: true}, ...(workspaceAction ? [homeAction] : []), retryAction],
+        details,
+      };
+    case 'unavailable':
+      return {
+        heading: `Couldn’t open ${appName}`,
+        body: serverDetail
+          ? `The server couldn’t open this page: ${serverDetail}`
+          : 'The server couldn’t open this page right now.',
+        actions: [{...retryAction, primary: true}, ...(workspaceAction ? [workspaceAction] : []), homeAction],
+        details,
+      };
+    case 'reopened_loop':
+      return {
+        heading: `${appName} took too long to respond`,
+        body: 'The app restarted while opening this page and couldn’t finish loading.',
+        actions: [{...retryAction, primary: true}, ...(workspaceAction ? [workspaceAction] : []), homeAction],
+        details,
+      };
+    case 'no_webtransport':
+      return {
+        heading: 'This browser doesn’t support WebTransport',
+        body: 'Tilo pages connect over WebTransport. Open this link in a recent Chrome, Edge, or Firefox browser, or open Tilo directly.',
+        actions: [{...homeAction, primary: true}],
+        details,
+      };
+    case 'no_link':
+      return {
+        heading: 'This server isn’t configured for web pages',
+        body: 'The server didn’t provide a live WebTransport link for this page.',
+        actions: [{...retryAction, primary: true}, homeAction],
+        details,
+      };
+    case 'not_signed_in':
+      return {
+        heading: 'Sign in to open this page',
+        body: 'This browser isn’t signed in to Tilo yet.',
+        actions: [{label: 'Sign in', href: '/', primary: true}, retryAction],
+        details,
+      };
+    case 'connection_failed':
+      return {
+        heading: 'Couldn’t reach this workspace’s server',
+        body: error?.message
+          ? `The connection to the server failed (${error.message}).`
+          : 'The connection to the workspace server failed or timed out.',
+        actions: [{...retryAction, primary: true}, homeAction],
+        details,
+      };
+    default:
+      return {
+        heading: `Couldn’t open ${appName}`,
+        body: serverDetail ?? 'This page isn’t available right now.',
+        actions: [{...retryAction, primary: true}, ...(workspaceAction ? [workspaceAction] : []), homeAction],
+        details,
+      };
+  }
+}
+
 function start() {
   const config = JSON.parse(document.getElementById('tilo-page-config').textContent);
   const page = document.getElementById('tilo-page');
@@ -689,9 +808,82 @@ function start() {
   };
   addEventListener('pagehide', closeCalls);
 
-  const say = (state, words) => {
+  const say = (state, problem = null) => {
     page.dataset.state = state;
-    page.textContent = words ?? '';
+    page.replaceChildren();
+    if (state === 'opening' || state === 'loading') {
+      const wrap = document.createElement('div');
+      wrap.className = 'tilo-state-wait';
+      const spin = document.createElement('span');
+      spin.className = 'tilo-state-spinner';
+      spin.setAttribute('aria-hidden', 'true');
+      const label = document.createElement('span');
+      const appName = config.address?.app
+        ? config.address.app[0].toUpperCase() + config.address.app.slice(1)
+        : 'workspace';
+      label.textContent = state === 'loading' ? 'Loading workspace keys…' : `Opening ${appName}…`;
+      wrap.append(spin, label);
+      page.append(wrap);
+      return;
+    }
+    const info = typeof problem === 'string'
+      ? describePageProblem('unknown', {refusal: {unavailable: problem}, address: config.address, link: config.link})
+      : (problem ?? describePageProblem('unknown', {address: config.address, link: config.link}));
+    const card = document.createElement('section');
+    card.className = 'tilo-state';
+    card.setAttribute('role', 'alert');
+    card.innerHTML = '<svg class="tilo-state-mark" aria-hidden="true" viewBox="0 0 100 100" width="36" height="36"><path class="side" d="M10.98 31.85Q10.98 27.97 14.4 26.12L20.26 22.97Q24.84 20.51 24.84 25.71L24.84 74.29Q24.84 79.49 20.26 77.03L14.4 73.88Q10.98 72.03 10.98 68.15Z"/><path class="side" d="M89.02 31.85Q89.02 27.97 85.6 26.12L79.74 22.97Q75.16 20.51 75.16 25.71L75.16 74.29Q75.16 79.49 79.74 77.03L85.6 73.88Q89.02 72.03 89.02 68.15Z"/><rect class="core" x="29" y="16" width="42" height="68" rx="6"/></svg>';
+    const h1 = document.createElement('h1');
+    h1.textContent = info.heading;
+    const body = document.createElement('p');
+    body.textContent = info.body;
+    card.append(h1, body);
+    if (info.actions?.length) {
+      const actions = document.createElement('div');
+      actions.className = 'tilo-state-actions';
+      for (const act of info.actions) {
+        if (act.href) {
+          const a = document.createElement('a');
+          a.className = `tilo-state-btn${act.primary ? ' tilo-state-primary' : ''}`;
+          a.href = act.href;
+          a.textContent = act.label;
+          actions.append(a);
+        } else {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `tilo-state-btn${act.primary ? ' tilo-state-primary' : ''}`;
+          btn.textContent = act.label;
+          if (act.action === 'retry') btn.addEventListener('click', () => {
+            delete page.dataset.refused;
+            say('opening');
+            void connect();
+          });
+          actions.append(btn);
+        }
+      }
+      card.append(actions);
+    }
+    if (info.details) {
+      const details = document.createElement('details');
+      details.className = 'tilo-state-details';
+      const summary = document.createElement('summary');
+      summary.textContent = 'Technical details';
+      const pre = document.createElement('pre');
+      pre.textContent = info.details;
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'tilo-state-copy';
+      copy.textContent = 'Copy details';
+      copy.addEventListener('click', () => {
+        navigator.clipboard?.writeText?.(info.details).then(
+          () => { copy.textContent = 'Copied'; },
+          () => { copy.textContent = 'Copy failed'; },
+        );
+      });
+      details.append(summary, pre, copy);
+      card.append(details);
+    }
+    page.append(card);
   };
 
   // The person's own actions, which only this browser can run: the root lives
@@ -1061,7 +1253,10 @@ function start() {
     // A page asked for again is asked for at most twice: one that keeps
     // reopening is not shown here.
     if (asked?.value?.open) {
-      if (asked.tries >= 2) { say('refused', 'This page is not available here.'); return; }
+      if (asked.tries >= 2) {
+        say('refused', describePageProblem('reopened_loop', {address: config.address, link: config.link}));
+        return;
+      }
       ask(asked.value, asked.tries + 1);
       return;
     }
@@ -1448,9 +1643,13 @@ function start() {
       for (const act of again) ask({act});
     } else if (answer.patched) patch(answer.patched);
     else if (answer.refused) {
-      say('refused', 'This page is not available here.');
       // Why, for whoever looks into it: the reason is the server's word.
       page.dataset.refused = JSON.stringify(answer.refused);
+      say('refused', describePageProblem('server_refusal', {
+        refusal: answer.refused,
+        address: config.address,
+        link: config.link,
+      }));
     }
   };
 
@@ -1764,21 +1963,58 @@ function start() {
   setInterval(lookForSignIns, 2000);
 
   const connect = async () => {
-    if (!config.link || !globalThis.WebTransport) { say('refused', 'This browser cannot open this page.'); return; }
-    const found = await devices().catch(error => { console.warn("the site's modules", error); return []; });
-    if (!found.length) {
-      say('refused', 'Sign in to Tilo in this browser to open this page.');
+    if (!globalThis.WebTransport) {
+      say('refused', describePageProblem('no_webtransport', {address: config.address, link: config.link}));
       return;
     }
+    if (!config.link) {
+      say('refused', describePageProblem('no_link', {address: config.address, link: config.link}));
+      return;
+    }
+    let devicesError = null;
+    const found = await devices().catch(error => {
+      devicesError = error;
+      console.warn("tilo-page: reading browser devices failed", error);
+      return [];
+    });
+    if (!found.length) {
+      say('refused', describePageProblem('not_signed_in', {
+        address: config.address,
+        link: config.link,
+        error: devicesError,
+      }));
+      return;
+    }
+    let lastError = null;
+    let sawNotMember = false;
+    let triedDevices = 0;
     for (const device of found) {
-      const opened = await session(config, device).catch(() => null);
-      if (!opened) continue;
+      triedDevices += 1;
+      let opened;
+      try {
+        opened = await session(config, device);
+      } catch (error) {
+        lastError = error;
+        console.warn('tilo-page: WebTransport session failed', error);
+        continue;
+      }
+      if (!opened) {
+        lastError = new Error('the server rejected this device certificate');
+        continue;
+      }
       link = opened;
       signer = device;
       ask({open: addressOf()});
       let answer;
-      while ((answer = await link.next().catch(() => null))) {
-        if (answer.refused === 'not_member' && !page.querySelector('[data-p]')) break;
+      while ((answer = await link.next().catch(error => {
+        lastError = error;
+        console.warn('tilo-page: stream read failed', error);
+        return null;
+      }))) {
+        if (answer.refused === 'not_member' && !page.querySelector('[data-p]')) {
+          sawNotMember = true;
+          break;
+        }
         answered(answer);
       }
       link.close();
@@ -1798,8 +2034,16 @@ function start() {
         setTimeout(connect, 1000);
         return;
       }
+      if (page.dataset.refused) return;
     }
-    if (!page.querySelector('[data-p]')) say('refused', 'This page is not available to you.');
+    if (!page.querySelector('[data-p]') && !page.dataset.refused) {
+      say('refused', describePageProblem(sawNotMember ? 'not_member' : 'connection_failed', {
+        address: config.address,
+        link: config.link,
+        error: lastError,
+        triedDevices,
+      }));
+    }
   };
   say('opening');
   connect();
