@@ -11,10 +11,9 @@ use serde_json::Value;
 use super::answers::{ActionRow, Listing, Param, Row};
 use super::pick::{pick_action_anywhere, published_on};
 use super::{
-    Address, AppRef, Level, Levels, LsCursor, Names, Node, PageMark, Resolved, Titles, Tree,
-    TypeNames, Unresolved, action_rank, app_names, app_of, below_app, is_window,
-    named_beyond_its_start, names_files, not_allowed, only_by_id, pick_action, reads_action,
-    shared_names,
+    Address, AppRef, Level, LsCursor, Names, Node, PageMark, Resolved, Titles, Tree, TypeNames,
+    Unresolved, action_rank, app_names, app_of, below_app, named_beyond_its_start, names_files,
+    not_allowed, only_by_id, pick_action, reads_action, shared_names,
 };
 use crate::remote::{ActionProvider, CatalogueQuery};
 use crate::{ActionDescriptor, ActionParam};
@@ -837,8 +836,8 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             resolved = if pinned {
                 self.resolve_in(
                     parsed,
-                    app_id,
-                    provider,
+                    app_id.clone(),
+                    provider.clone(),
                     false,
                     None,
                     &mut levels,
@@ -848,8 +847,8 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             } else {
                 self.resolve_published(
                     parsed,
-                    app_id,
-                    provider,
+                    app_id.clone(),
+                    provider.clone(),
                     false,
                     None,
                     &mut levels,
@@ -863,65 +862,58 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         let calling = self
             .in_target(parsed, action, resolved, ask.arguments)
             .await?;
-        // An app several services publish is what all of them list (its listing reads every
-        // one), so an action none of the one it was resolved at offers is looked for at the
-        // others before the call is told the app has no such action.
+        // An app several services publish is what all of them list: an action the service the
+        // path resolved at does not offer is looked for where the app's listing shows it,
+        // every service read and the newest first, before the call is told the app has no
+        // such action.
         let Calling::Unnamed { resolved, error } = calling else {
             return Ok(calling);
         };
-        if pinned {
+        if pinned || !below_app(parsed).is_empty() {
             return Ok(Calling::Unnamed { resolved, error });
         }
-        Ok(self
-            .at_other_services((parsed, action, ask.arguments, ask.forms), &resolved)
+        match self
+            .in_listing(
+                parsed,
+                action,
+                (&app_id, &provider),
+                ask.arguments,
+                ask.forms,
+            )
             .await
-            .unwrap_or(Calling::Unnamed { resolved, error }))
+        {
+            Some(Ok(calling)) => Ok(calling),
+            Some(Err(why @ Unresolved::Said(_))) => Err(why),
+            Some(Err(_)) | None => Ok(Calling::Unnamed { resolved, error }),
+        }
     }
 
-    /// The call of `action` at `parsed`, at a service publishing the app `resolved` names other
-    /// than the one it was resolved at, where one offers it: `None` when none does.
-    async fn at_other_services(
+    /// The action `action` at `parsed`, resolved as the app `(app_id, newest)`'s listing
+    /// resolves it: every service publishing the app merged, newest first, and the call made
+    /// at the one offering it. `None` where the app's services could not be read, so the call
+    /// keeps what it said before listing them.
+    async fn in_listing(
         &self,
-        (parsed, action, arguments, forms): (
-            &Address,
-            &str,
-            &serde_json::Map<String, Value>,
-            Option<&dyn TypeNames>,
-        ),
-        resolved: &Resolved,
-    ) -> Option<Calling> {
-        let providers = self.providers().await.ok()?.1;
-        if (providers.iter()).any(|(peer, app)| *peer == resolved.provider && is_window(peer, app))
-        {
-            return None;
-        }
-        let services = providers.into_iter().filter(|(peer, app)| {
-            app["app_id"].as_str() == Some(resolved.app_id.as_str())
-                && *peer != resolved.provider
-                && !is_window(peer, app)
-        });
-        for (provider, _) in services {
-            let mut levels = Levels::new();
-            let Ok(other) = self
-                .resolve_in(
-                    parsed,
-                    resolved.app_id.clone(),
-                    provider,
-                    false,
-                    forms,
-                    &mut levels,
-                    usize::MAX,
-                )
-                .await
-            else {
-                continue;
-            };
-            match self.in_target(parsed, action, other, arguments).await {
-                Ok(Calling::Unnamed { .. }) | Err(_) => {}
-                Ok(found) => return Some(found),
-            }
-        }
-        None
+        parsed: &Address,
+        action: &str,
+        (app_id, newest): (&str, &str),
+        arguments: &serde_json::Map<String, Value>,
+        forms: Option<&dyn TypeNames>,
+    ) -> Option<Result<Calling, Unresolved>> {
+        let mut levels = self.levels_kept(newest);
+        let listed = self
+            .resolve_published(
+                parsed,
+                app_id.to_owned(),
+                newest.to_owned(),
+                true,
+                forms,
+                &mut levels,
+                super::LISTED_NEAR,
+            )
+            .await
+            .ok()?;
+        Some(self.in_target(parsed, action, listed, arguments).await)
     }
 
     /// The app and provider the action `action` on `parsed` runs in, and whether the path pinned
@@ -1041,9 +1033,14 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             }
         };
         self.keep_levels(&resolved.provider, &resolved.levels);
+        // An action the app's listing shows from a service beside the one the path resolved
+        // at is called there: the path names the app, and its services are all of it.
+        let provider = resolved
+            .offering(&descriptor.address)
+            .map_or_else(|| resolved.provider.clone(), str::to_owned);
         Ok(Calling::At(Box::new(Call {
             app_id: resolved.app_id,
-            provider: resolved.provider,
+            provider,
             path: named_at,
             action: descriptor,
         })))

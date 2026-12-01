@@ -822,6 +822,10 @@ pub struct Resolved {
     pub node: Option<Node>,
     /// Actions on the target (the app's root actions for the app itself).
     pub actions: Vec<ActionDescriptor>,
+    /// The service offering each action the app's other services published, where it is not
+    /// the service the path resolved at: the listing shows the action from that service, and a
+    /// call of it runs there.
+    pub offered_by: Vec<(crate::ActionAddress, String)>,
     /// Its children (the app's resources for the app itself).
     pub children: Vec<Node>,
     /// The nodes this resolution passed through, root first.
@@ -832,6 +836,18 @@ pub struct Resolved {
     pub levels: Levels,
     /// The directory revision the target was found at.
     pub revision: String,
+}
+
+impl Resolved {
+    /// The service of the app offering `address`, where it is one beside the service the path
+    /// resolved at: what the app's listing shows the action from, and where its call runs.
+    #[must_use]
+    pub fn offering(&self, address: &crate::ActionAddress) -> Option<&str> {
+        self.offered_by
+            .iter()
+            .find(|(offered, _)| offered == address)
+            .map(|(_, provider)| provider.as_str())
+    }
 }
 
 /// Whether `page` says of itself that it is not all there is and cannot be gone on from: it
@@ -1822,7 +1838,15 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
         for provider in services {
             let (app_id, mut levels) = (found.app_id.clone(), Levels::new());
             let other = self
-                .resolve_in(parsed, app_id, provider, true, forms, &mut levels, reaching)
+                .resolve_in(
+                    parsed,
+                    app_id,
+                    provider.clone(),
+                    true,
+                    forms,
+                    &mut levels,
+                    reaching,
+                )
                 .await?;
             let mut children: Vec<Node> = other
                 .children
@@ -1843,6 +1867,13 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
                         .any(|kept| kept.address == action.address)
                 })
                 .collect();
+            // The service publishing each action is the one the listing shows it from, so a
+            // call of it runs there rather than at the service beside it.
+            found.offered_by.extend(
+                actions
+                    .iter()
+                    .map(|action| (action.address.clone(), provider.clone())),
+            );
             found.children.extend(children);
             found.actions.extend(actions);
         }
@@ -2012,6 +2043,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             chain,
             levels: levels.clone(),
             revision,
+            offered_by: Vec::new(),
         })
     }
 }
@@ -2245,7 +2277,7 @@ mod tests {
     use crate::outcome::{ActionOutput, InvocationId};
     use crate::remote::{
         ActionCallError, ActionProvider, CataloguePage, CatalogueProvider, CatalogueQuery,
-        InvocationState, InvokeRequest, Pending, ReceiptStatus,
+        InvocationState, InvokeArgument, InvokeRequest, Pending, ReceiptStatus, RemoteActionTarget,
     };
     use crate::tree::{LsAsk, PlainForms, Walk};
     use std::sync::Arc;
@@ -2916,5 +2948,201 @@ mod tests {
             Ok(_) => panic!("an action no service offers is not called"),
             Err(why) => panic!("an action no service offers is left unnamed: {why}"),
         }
+    }
+
+    /// An app two services publish, both offering one action by the same name on the same
+    /// resource: the copies are told apart only by the words they say, and by the service that
+    /// answers for them.
+    #[derive(Clone, Default)]
+    struct Duet {
+        ran: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    const DUET: &str = "duet.duet";
+    const DUET_ALPHA: &str = "duet.alpha";
+    const DUET_BRAVO: &str = "duet.bravo";
+
+    fn duet_action(label: &str) -> crate::ActionDescriptor {
+        crate::ActionDescriptor {
+            did: None,
+            state: crate::ActionState::default(),
+            semantic_identity: None,
+            address: crate::ActionAddress::new("duet.board", "announce"),
+            resource_kind: "duet.Resource".into(),
+            resource_label: "duet.board".into(),
+            action_label: label.into(),
+            keywords: Vec::new(),
+            icon: None,
+            description: None,
+            locus: crate::ExecutionLocus::ClientLocal,
+            kind: crate::OperationKind::Document,
+            contract: crate::ActionContract::default(),
+            input: crate::InputSpec::None,
+            params: Vec::new(),
+            view: None,
+        }
+    }
+
+    impl ActionProvider for Duet {
+        fn query(
+            &self,
+            _caller: &Caller,
+            query: CatalogueQuery,
+        ) -> Pending<Result<CataloguePage, ActionCallError>> {
+            let Some(provider) = query.provider.clone() else {
+                return Pending::ready(Ok(CataloguePage {
+                    revision: "1".into(),
+                    providers: [DUET_ALPHA, DUET_BRAVO]
+                        .map(|provider| CatalogueProvider {
+                            provider: provider.into(),
+                            app_id: DUET.into(),
+                            workspace: "acme".into(),
+                            document_id: String::new(),
+                            browsable: true,
+                        })
+                        .to_vec(),
+                    ..CataloguePage::default()
+                }));
+            };
+            let label = match provider.as_str() {
+                DUET_ALPHA => "alpha's announce",
+                DUET_BRAVO => "bravo's announce",
+                _ => "",
+            };
+            let mut rows = if query
+                .parent_resource
+                .as_deref()
+                .unwrap_or_default()
+                .is_empty()
+                && !label.is_empty()
+            {
+                vec![crate::remote::CatalogueRow::for_action(
+                    provider,
+                    DUET,
+                    duet_action(label),
+                )]
+            } else {
+                Vec::new()
+            };
+            if let Some(target) = &query.target {
+                rows.retain(|row| {
+                    row.action
+                        .as_ref()
+                        .is_some_and(|action| action.address == *target)
+                });
+            }
+            Pending::ready(Ok(CataloguePage {
+                revision: "r1".into(),
+                rows,
+                exhausted: true,
+                ..CataloguePage::default()
+            }))
+        }
+
+        fn invoke(
+            &self,
+            _caller: &Caller,
+            request: InvokeRequest,
+        ) -> Pending<Result<crate::remote::InvocationReceipt, ActionCallError>> {
+            self.ran
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(request.target.provider.clone());
+            Pending::ready(Ok(crate::remote::InvocationReceipt {
+                invocation: request.invocation,
+                status: ReceiptStatus::Completed {
+                    output: ActionOutput::default(),
+                },
+            }))
+        }
+
+        fn observe(&self, _caller: &Caller, _id: &InvocationId) -> Option<InvocationState> {
+            None
+        }
+
+        fn cancel(
+            &self,
+            _caller: &Caller,
+            _id: &InvocationId,
+        ) -> Pending<Result<(), ActionCallError>> {
+            Pending::ready(Ok(()))
+        }
+    }
+
+    /// Two services of an app publish an action by the same name: the app's listing shows one
+    /// copy, the newest service's, and a call of that name runs at the service it is shown
+    /// from, not the older one publishing it too.
+    #[tokio::test]
+    async fn an_action_two_services_of_an_app_publish_is_called_at_the_newest() {
+        let duet = Duet::default();
+        let ran = duet.ran.clone();
+        let walk = Walk::new(Tree::new(
+            Arc::new(duet),
+            Caller::authenticated([1; 32], [2; 32]),
+            "acme".to_owned(),
+            Arc::new(NoPause),
+        ));
+        let listed = walk
+            .ls(
+                LsAsk {
+                    path: Some(DUET),
+                    kind: Some("actions"),
+                    ..LsAsk::default()
+                },
+                std::future::ready(None::<PlainForms>),
+            )
+            .await
+            .expect("the app lists")
+            .listing
+            .expect("the app is a listing");
+        let shown = listed
+            .actions
+            .iter()
+            .find(|row| row.id == "announce")
+            .unwrap_or_else(|| panic!("announce is listed: {:?}", listed.actions));
+        assert_eq!(
+            shown.label, "bravo's announce",
+            "the listing shows the newest service's copy"
+        );
+        let parsed = crate::tree::Address::parse(&format!("{DUET}#announce")).unwrap();
+        let arguments = serde_json::Map::new();
+        let crate::tree::Calling::At(call) = walk
+            .call(crate::tree::CallAsk {
+                parsed: &parsed,
+                action: "announce",
+                arguments: &arguments,
+                wait_ms: None,
+                forms: None,
+                acting: None,
+            })
+            .await
+            .expect("announce is called")
+        else {
+            panic!("announce is called, not launched or left unnamed");
+        };
+        assert_eq!(
+            (call.provider.as_str(), call.action.action_label.as_str()),
+            (DUET_BRAVO, "bravo's announce"),
+            "announce is called where the listing shows it, at the newest service"
+        );
+        walk.invoke(
+            RemoteActionTarget {
+                provider: call.provider.clone(),
+                address: call.action.address.clone(),
+            },
+            InvokeArgument::Json(serde_json::Map::new()),
+            InvocationId::new(),
+            None,
+            None,
+        )
+        .await
+        .expect("announce runs");
+        assert_eq!(
+            ran.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_slice(),
+            [DUET_BRAVO],
+            "the newest service runs it"
+        );
     }
 }
