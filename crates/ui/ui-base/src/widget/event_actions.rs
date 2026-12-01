@@ -4,11 +4,12 @@
 //! A component's event bound to an action ([`crate::component::Event::Action`]) carries the
 //! action's binding, and the binding carries the queue its invocations wait in
 //! ([`super::BoundAction`]). A widget that fires the event, keeps it as a handler or hands it to a
-//! part it draws reports through that queue; the registry wraps each component built with such an
-//! event in this decorator ([`crate::component::Registry::build`]), so the host reaches the queue
-//! whatever the widget does with the event. A widget that holds an emitter of its own for the
-//! event's binding (a button, a checkbox) shares that queue, and lists the control itself: the
-//! decorator lists only the actions its widget does not.
+//! part it draws reports through that queue. What is built of a source whose events run actions
+//! stands in this decorator ([`crate::component::reading_actions`]): each component the registry
+//! builds, and each row a list builds once the row scrolls into view, so the host reaches the
+//! queue whatever the widget does with the event. A widget that holds an emitter of its own for
+//! the event's binding (a button, a checkbox) shares that queue, and lists the control itself:
+//! the decorator lists only the actions its widget does not.
 
 use std::collections::HashSet;
 
@@ -40,6 +41,17 @@ impl EventActions {
             actions,
             attached: None,
             allowed: None,
+        }
+    }
+
+    /// `content`, built for the instance `key`, standing where the host reaches the actions its
+    /// events run: `content` itself when they run none.
+    #[must_use]
+    pub fn around(content: Element, key: &str, actions: Vec<ActionEmitter<()>>) -> Element {
+        if actions.is_empty() {
+            content
+        } else {
+            Box::new(Self::new(content, key, actions))
         }
     }
 

@@ -1371,7 +1371,7 @@ fn a_done_item_reads_struck_through_in_either_kind_of_row() {
     };
     for done in [false, true] {
         let rows = DescribedRows::given(vec![row(done)]);
-        let (mut built, _, _) = bare_row(
+        let (mut built, _, _, _) = bare_row(
             &rows,
             "bare",
             tilo_ui_base::motion::Feel::Standard,
@@ -1445,6 +1445,66 @@ fn a_keyed_row_answers_whichever_way_it_is_drawn() {
             "the row it answered on is the one on screen (a view: {views})"
         );
     }
+}
+
+/// An action a row's key is bound to, read of the row's own props (not of a control the row
+/// holds), is the row's control: the row lists it, and a press of the key runs it where the host
+/// drains every control's.
+#[test]
+fn a_rows_key_bound_to_an_action_runs_it() {
+    let spec = tilo_actions::ResourceSpec::new("task-1", "test.task", "Task").with_action(
+        tilo_actions::ActionSpec::operation(
+            "complete",
+            "Complete",
+            tilo_actions::OperationKind::Effect,
+            "test.task.effect",
+            &(),
+        )
+        .expect("a test action"),
+    );
+    let binding = tilo_actions::ActionBinding::unit_for(&spec, "complete").expect("published");
+    let address = binding.address().clone();
+    let rows = ViewRows::new(&[("row-0", None), ("row-1", None)], 20.0, 8.0).keys(
+        &["s"],
+        Event::Action(tilo_ui_controls::Bind::bound(binding)),
+    );
+    let rendered: SharedRows = Rc::new(RefCell::new(rows));
+    let mut list = DescribedList::from_props(
+        "keys",
+        VirtualListProps {
+            rows: DescribedRows::test_holding(Held::Rendered(rendered)),
+            ..VirtualListProps::default()
+        },
+    );
+    let inner = list.list_mut().expect("the list stands");
+    let (taffy, node) = lay_out_tree(inner, 400.0);
+    let listed = tilo_ui_base::widget::controls::action_control_bindings(inner)
+        .into_iter()
+        .filter(|binding| matches!(&binding.kind, ControlBindingKind::Action(at) if *at == address))
+        .map(|binding| binding.control_id)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        listed,
+        ["row-0/complete", "row-1/complete"],
+        "each row lists the action its key runs, once"
+    );
+    Widget::set_focus(inner, true);
+    inner.focus_row("row-0".to_owned());
+    let handled = tilo_ui_app::testing::Dispatch::new()
+        .layout(&taffy, node)
+        .send(inner, &tilo_ui_base::synthetic_input::char_key("s"))
+        .handled;
+    assert!(handled, "the row's key answers");
+    let ran = tilo_ui_base::widget::controls::take_control_invocation(inner);
+    assert_eq!(
+        ran.map(|invocation| invocation.address),
+        Some(address),
+        "the key runs the action"
+    );
+    assert!(
+        tilo_ui_base::widget::controls::take_control_invocation(inner).is_none(),
+        "once"
+    );
 }
 
 /// What a narrow window reads of the list: the row a person chose, reported once, so the shell

@@ -1293,9 +1293,21 @@ pub trait Source {
     }
 }
 
-/// A [`Source`] that notes the actions the events it hands out run, for the component built of it
-/// to stand where the host reaches them ([`Registry::build`]): its own events, and those of the
-/// components its parts read.
+/// Read `source` with `read`, and the actions the events it hands out run: its own events, and
+/// those of the components its parts read. What is built of it stands where the host reaches
+/// them ([`crate::widget::EventActions::around`]) however its widget fires those events: a
+/// component the registry builds ([`Registry::build`]), and a row a list builds of what it reads
+/// of the row only once the row scrolls into view.
+pub fn reading_actions<R>(
+    source: &mut dyn Source,
+    read: impl FnOnce(&mut dyn Source) -> R,
+) -> (R, Vec<crate::widget::ActionEmitter<()>>) {
+    let mut actions = Vec::new();
+    let read = read(&mut Running::new(source, &mut actions));
+    (read, actions)
+}
+
+/// A [`Source`] that notes the actions the events it hands out run ([`reading_actions`]).
 struct Running<'a> {
     source: &'a mut dyn Source,
     actions: &'a mut Vec<crate::widget::ActionEmitter<()>>,
@@ -1642,13 +1654,8 @@ impl Registry {
     /// its event.
     pub fn build(&self, name: &str, source: &mut dyn Source) -> Result<Element, Error> {
         let entry = self.get(name).ok_or_else(|| self.cannot_stand(name))?;
-        let mut actions = Vec::new();
-        let built = (entry.build)(&mut Running::new(source, &mut actions))?;
-        let built: Element = if actions.is_empty() {
-            built
-        } else {
-            Box::new(crate::widget::EventActions::new(built, source.key(), actions))
-        };
+        let (built, actions) = reading_actions(source, |source| (entry.build)(source));
+        let built = crate::widget::EventActions::around(built?, source.key(), actions);
         // What the control does is part of the control: it says so however the window composes
         // around it, so a person, an assistive technology and an agent that names it reach the one
         // operation.
@@ -1669,8 +1676,8 @@ impl Registry {
         source: &mut dyn Source,
     ) -> Result<bool, Error> {
         let entry = self.get(name).ok_or_else(|| self.cannot_stand(name))?;
-        let mut actions = Vec::new();
-        if !(entry.update)(widget, &mut Running::new(source, &mut actions))? {
+        let (taken, actions) = reading_actions(source, |source| (entry.update)(widget, source));
+        if !taken? {
             return Ok(false);
         }
         let key = source.key();

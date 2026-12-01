@@ -585,17 +585,37 @@ impl DescribedRows {
     }
 
     fn with_item<R>(&self, key: &str, read: impl FnOnce(ListItemProps) -> R) -> Option<R> {
-        self.with(key, RowRead::Built, read)
+        self.with(key, RowRead::Built, None, read)
+    }
+
+    /// [`Self::with_item`], for the row the list builds of the item, with the actions the events
+    /// it reads of a rendered row run: the row stands where the host reaches them
+    /// ([`tilo_ui_base::widget::EventActions::around`]). A row given whole was read with the
+    /// list, which holds its actions already.
+    fn with_built_item<R>(
+        &self,
+        key: &str,
+        read: impl FnOnce(ListItemProps) -> R,
+    ) -> Option<(R, Vec<tilo_ui_base::widget::ActionEmitter<()>>)> {
+        let mut actions = Vec::new();
+        let read = self.with(key, RowRead::Built, Some(&mut actions), read)?;
+        Some((read, actions))
     }
 
     /// The same item, for what its props alone say (the keys its commands answer, the menu it
     /// offers): the host renders its props without building its views, where it renders them at
     /// all, which each key the list answers asks of the row it is on.
     fn with_props<R>(&self, key: &str, read: impl FnOnce(ListItemProps) -> R) -> Option<R> {
-        self.with(key, RowRead::PropsOnly, read)
+        self.with(key, RowRead::PropsOnly, None, read)
     }
 
-    fn with<R>(&self, key: &str, how: RowRead, read: impl FnOnce(ListItemProps) -> R) -> Option<R> {
+    fn with<R>(
+        &self,
+        key: &str,
+        how: RowRead,
+        actions: Option<&mut Vec<tilo_ui_base::widget::ActionEmitter<()>>>,
+        read: impl FnOnce(ListItemProps) -> R,
+    ) -> Option<R> {
         if let Some(item) = self.removed.iter().find(|item| item.key == key) {
             return Some(read(reusable(item)?));
         }
@@ -607,10 +627,16 @@ impl DescribedRows {
             }
             Held::Rendered(rows) => {
                 let mut found = None;
+                let mut actions = actions;
                 let read_one = &mut |source: &mut dyn Source| {
-                    found = Some(
-                        ListItemProps::from_source(source).map_err(|error| error.to_string())?,
-                    );
+                    let (item, running) =
+                        tilo_ui_base::component::reading_actions(source, |source| {
+                            ListItemProps::from_source(source).map_err(|error| error.to_string())
+                        });
+                    if let Some(actions) = actions.as_deref_mut() {
+                        actions.extend(running);
+                    }
+                    found = Some(item?);
                     Ok(())
                 };
                 let Ok(mut rows) = rows.try_borrow_mut() else {
@@ -1230,7 +1256,9 @@ fn row_of(
     build: RowBuild,
 ) -> Element {
     match bare_row(rows, key, feel, tree, build) {
-        Some((row, swipe, attached)) => attach(row, swipe, attached),
+        Some((row, swipe, attached, actions)) => {
+            tilo_ui_base::widget::EventActions::around(attach(row, swipe, attached), key, actions)
+        }
         None => Box::new(ListRow::new(key.to_owned(), "")),
     }
 }
@@ -1267,8 +1295,17 @@ fn indent_view(
     Box::new(line)
 }
 
+/// A row as the list builds it: the row, the swipe and what its view attached, to put around it,
+/// and the actions the events read of it run, for the row to stand where the host reaches them.
+pub type RowParts = (
+    Element,
+    Option<SwipeActionProps>,
+    Attachments,
+    Vec<tilo_ui_base::widget::ActionEmitter<()>>,
+);
+
 /// The row of an item, with the swipe and what its view attached, to put around it (or around
-/// the message it is in).
+/// the message it is in), and the actions its events run.
 pub fn bare_row(
     rows: &DescribedRows,
     key: &str,
@@ -1280,7 +1317,7 @@ pub fn bare_row(
         chevron_column,
         ..
     }: RowBuild,
-) -> Option<(Element, Option<SwipeActionProps>, Attachments)> {
+) -> Option<RowParts> {
     let parent_meta = nesting_parent(rows, key, tree).and_then(|parent| {
         rows.with_item(&parent, |item| match item.row {
             ItemRow::Row(row) => row.meta,
@@ -1291,7 +1328,7 @@ pub fn bare_row(
     // The badges the list's rows lead with, measured into one column: a row's title stands after
     // it however long its own badge is, as the rows of a list read alike.
     let badges = rows.badge_column();
-    rows.with_item(key, |item| {
+    let ((row, swipe, attached), actions) = rows.with_built_item(key, |item| {
         let ListItemProps {
             presence,
             swipe,
@@ -1431,7 +1468,8 @@ pub fn bare_row(
             (true, ItemRow::None) | (false, _) => row,
         };
         (row, swipe, attached)
-    })
+    })?;
+    Some((row, swipe, attached, actions))
 }
 
 /// The key of the row `key` stands under in its tree, when it stands nested under it: its
@@ -1551,7 +1589,9 @@ fn message_of(
                     _ => true,
                 }
         });
-    let Some((said, swipe, attached)) = bare_row(rows, key, feel, None, RowBuild::default()) else {
+    let Some((said, swipe, attached, actions)) =
+        bare_row(rows, key, feel, None, RowBuild::default())
+    else {
         let row = row_of(rows, key, feel, None, RowBuild::default());
         return page_row(under_unread(row, first_unread), RUN_GAP, measure);
     };
@@ -1598,7 +1638,11 @@ fn message_of(
     } else {
         message.push(read_faces(key, read_by))
     };
-    let message = attach(Box::new(message), swipe, attached);
+    let message = tilo_ui_base::widget::EventActions::around(
+        attach(Box::new(message), swipe, attached),
+        key,
+        actions,
+    );
     let gap = if continues { Rhythm::Tight } else { RUN_GAP };
     // // The band over this line: the day it opens, the place reading starts again, or — where the //
     // day turns over at the reader's first unseen line — one band in the accent saying both, // never
