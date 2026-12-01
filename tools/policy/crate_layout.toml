@@ -37,7 +37,6 @@ core = [
     "registry-server -> tilo-bot-directory",
     "tilo-action-policy -> tilo-app-fleet",
     "tilo-agent-session -> tilo-agent-provider-config",
-    "tilo-agent-session -> tilo-ui",
     "tilo-app-host -> app-cli",
     "tilo-app-host -> tilo-accounts",
     "tilo-app-host -> tilo-agent-provider-config",
@@ -143,8 +142,6 @@ core = [
     "tilo-workspace-service -> tilo-history",
     "tilo-workspace-service -> tilo-settings-store",
     "tilo-workspace-service -> tilo-test-env",
-    "tilo-workspace-service -> tilo-ui",
-    "tilo-workspace-service -> tilo-ui-model",
     "tilo-workspace-service -> tilo-workspace-agent",
 ]
 
