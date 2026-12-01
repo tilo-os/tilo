@@ -317,8 +317,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_default_app_no_registry_offers_yet_is_recorded_pending() {
+    #[tokio::test]
+    async fn a_default_app_no_registry_offers_yet_is_recorded_pending() {
         let root = "a".repeat(64);
         let surface = "c".repeat(64);
         let offered = vec![entry(
@@ -333,26 +333,46 @@ mod tests {
             vec![pending("so.tilo.notes")],
             "a default app the catalogue does not carry yet is recorded pending, with its reason"
         );
-        // Founding a workspace with it records it, and the reason, as the founder's install.
+        // Founding a workspace with it records it, and the reason, as the founder's install: on
+        // a device no registry answers and whose cache holds nothing, every default is pending.
         let dir = tempfile::tempdir().unwrap();
+        let (store, config) = (dir.path().join("apps"), dir.path().join("store-config"));
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.remove("TILO_APPS_SYSTEM_DIR")
+            .set("TILO_APPS_DATA_DIR", &store)
+            .set("TILO_STORE_CONFIG_DIR", &config)
+            .set("TILO_WORKSPACE_REGISTRIES", r#"{"registries": []}"#);
         let (key, cert) = crate::workspaces::fixtures::hosting_device();
-        let workspace = crate::workspaces::HostedWorkspace::create(
-            dir.path(),
-            "Studio",
-            &cert,
-            &key,
-            Some(&crate::workspaces::fixtures::founding_device()),
-            (&[], &[pending("so.tilo.notes")]),
-            web_time::SystemTime::now(),
-        )
-        .unwrap();
-        let recorded = workspace
-            .peer()
-            .governance()
-            .app_version("so.tilo.notes")
-            .expect("the workspace names the default app");
+        let server =
+            crate::workspaces::fixtures::test_host(&dir.path().join("host"), &key, &cert).await;
+        let workspaces = server.workspaces();
+        let made = workspaces.create_workspace("Studio", None).await.unwrap();
+        let app = fleet_catalogue::default_apps()[0];
+        let recorded = tilo_test_env::within("the founding records the default app", async {
+            loop {
+                if let Some(recorded) = workspaces
+                    .app_versions(&made.workspace)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .find(|installed| installed.release.app == app)
+                {
+                    return recorded;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await;
         assert_eq!(recorded.release.pending.as_deref(), Some(PENDING_REASON));
         assert!(recorded.release.version.is_empty(), "no version runs yet");
+        assert_eq!(
+            recorded.installed_by,
+            hex::encode(cert.user_public_key),
+            "the founder installed it"
+        );
+        server.shutdown().await;
     }
 
     #[test]
