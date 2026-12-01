@@ -4460,7 +4460,7 @@ impl TextInput {
 
     pub fn display_text(&self) -> String {
         if self.masked() {
-            '\u{25cf}'.to_string().repeat(self.text.chars().count())
+            "•".repeat(self.text.chars().count())
         } else {
             self.text.clone()
         }
@@ -4512,7 +4512,7 @@ impl TextInput {
             return String::new();
         };
         if self.masked() {
-            '\u{25cf}'.to_string().repeat(prefix.chars().count())
+            "•".repeat(prefix.chars().count())
         } else {
             prefix.to_string()
         }
@@ -4523,7 +4523,7 @@ impl TextInput {
             return String::new();
         };
         if self.masked() {
-            '\u{25cf}'.to_string().repeat(slice.chars().count())
+            "•".repeat(slice.chars().count())
         } else {
             slice.to_string()
         }
