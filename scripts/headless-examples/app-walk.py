@@ -2395,7 +2395,11 @@ class Walk:
         that gave `budget` did not walk when its first frame is slower; one whose open the
         timings record not at all records none, and a step that gave no budget is not failed
         for it."""
-        pressed = next((op["epoch"] for op in record["ops"] if "epoch" in op), None)
+        # The press is the op that opened or launched the app: a step that only finds a window
+        # another step opened (a device showing what the first one opened) pressed nothing, and
+        # waits for no first frame of its own.
+        pressed = next((op["epoch"] for op in record["ops"]
+                        if ("open" in op or "launch" in op) and "epoch" in op), None)
         ident = next((op["window_of"] for op in record["ops"] if "window_of" in op), None)
         if pressed is None or ident is None:
             if budget is not None:
