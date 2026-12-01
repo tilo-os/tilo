@@ -112,7 +112,8 @@ APPS = ["notes", "chat", "tasks", "today"]
 # window's instance to its host (`tilo::launch_latency`) and what a host its apps run in says
 # (`tilo::app_output`, the probe's routes among it) are asked for here.
 SESSION_LOG = ("warn,tilo::launch_latency=info,tilo::app_output=info,"
-               "tilo_session::apps::spares=info,tilo::publications=debug")
+               "tilo_session::apps::spares=info,tilo::publications=debug,"
+               "tilo::collaboration::shovel=debug")
 PROBE_RUNTIME = "0.1.0+probe"
 # The routes the probe tries as each app: Today declares that it reads Notes'
 # kinds; Chat declares no read of them.
@@ -1313,7 +1314,11 @@ def check_idle(session: Session, processes: dict, session_pid: int, seconds: flo
         if woke:
             problems.append(f"{who} woke with nothing to do: {woke}")
     if problems:
-        raise Failed(f"{'; '.join(problems)} ({json.dumps(out)})")
+        # What the hosts' collaboration shovels did while they woke: the arms of the loop that
+        # took the rounds, so a wake with nothing to do names its source.
+        shovels = log_lines(session, "the shovel's rounds")[-6:]
+        raise Failed(f"{'; '.join(problems)} ({json.dumps(out)})\n  the shovels' rounds: "
+                     f"{shovels}")
     return out
 
 

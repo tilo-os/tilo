@@ -3025,6 +3025,51 @@ fn follow_channel_keys(
     });
 }
 
+/// What the shovel's loop takes each second, by the arm that woke it: a loop that wakes while
+/// nothing arrives names the arm, logged at debug only when it kept waking.
+#[derive(Default)]
+struct ShovelRounds {
+    since: Option<crate::time::Instant>,
+    queued: u64,
+    joined: u64,
+    keys: u64,
+    timer: u64,
+    fetched: u64,
+    replay: u64,
+}
+
+impl ShovelRounds {
+    fn took(&mut self, arm: &'static str) {
+        match arm {
+            "queued" => self.queued = self.queued.saturating_add(1),
+            "joined" => self.joined = self.joined.saturating_add(1),
+            "keys" => self.keys = self.keys.saturating_add(1),
+            "timer" => self.timer = self.timer.saturating_add(1),
+            "fetched" => self.fetched = self.fetched.saturating_add(1),
+            _ => self.replay = self.replay.saturating_add(1),
+        }
+        let now = crate::time::now();
+        let since = *self.since.get_or_insert(now);
+        if now.saturating_duration_since(since) < crate::time::Duration::from_secs(1) {
+            return;
+        }
+        tracing::debug!(
+            target: "tilo::collaboration::shovel",
+            queued = self.queued,
+            joined = self.joined,
+            keys = self.keys,
+            timer = self.timer,
+            fetched = self.fetched,
+            replay = self.replay,
+            "the shovel's rounds"
+        );
+        *self = Self {
+            since: Some(now),
+            ..Self::default()
+        };
+    }
+}
+
 /// SDK-side event loop: dispatches outbound requests to SDK calls, and
 /// spawns one subscription task per stream on the first call naming a record.
 // Not `Send`: the route state it holds stays on `run_shovel`'s `LocalSet`.
@@ -3128,19 +3173,27 @@ async fn drive_shovel(
             }
         };
     }
+    // What the loop does each round, counted: an endpoint that wakes while nothing arrives says
+    // which arm of the loop woke it, logged once a second while it keeps waking.
+    let mut rounds = ShovelRounds::default();
     loop {
         let timed = asks_channel_keys
             && key_fetch.is_none()
             && key_schedule.timed(any_route_asking_on_timer(&routes));
         let (queued, decided) = if let Some((arrival, next)) = replay.pop_front() {
+            rounds.took("replay");
             (Some((arrival, next)), true)
         } else {
             let queued = tokio::select! {
-            queued = outbound_rx.recv() => queued.map(|queued| {
-                arrivals = arrivals.wrapping_add(1);
-                (arrivals, queued)
-            }),
+            queued = outbound_rx.recv() => {
+                rounds.took("queued");
+                queued.map(|queued| {
+                    arrivals = arrivals.wrapping_add(1);
+                    (arrivals, queued)
+                })
+            },
             Some((spec, joined)) = joined_rx.recv() => {
+                rounds.took("joined");
                 let key = spec.channel_id();
                 let mut waiting = joining.remove(&key).unwrap_or_default();
                 let began = join_began.remove(&key).unwrap_or(u64::MAX);
@@ -3275,6 +3328,7 @@ async fn drive_shovel(
                 break;
             }
             Some(signal) = key_signal_rx.recv() => {
+                rounds.took("keys");
                 key_schedule.note(signal);
                 if key_fetch.is_none()
                     && let Some(round) = key_schedule.marked_round()
@@ -3284,6 +3338,7 @@ async fn drive_shovel(
                 continue;
             }
             () = key_schedule.timer.as_mut(), if timed => {
+                rounds.took("timer");
                 #[cfg(test)]
                 {
                     key_timer_rounds += 1;
@@ -3299,6 +3354,7 @@ async fn drive_shovel(
                 }
             }, if key_fetch.is_some() =>
             {
+                rounds.took("fetched");
                 key_fetch = None;
                 if apply_fetched_keys(&routes, fetched, &inbound_tx) {
                     key_schedule.restart();
