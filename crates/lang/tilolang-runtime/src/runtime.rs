@@ -2271,11 +2271,17 @@ impl Runtime {
         self.core.view_states.borrow_mut().restore(key, value)
     }
 
+    /// The staged view states no view of a window has read since: a run that staged one the
+    /// window never looks at showed a picture nobody asked for.
+    pub fn unread_view_states(&self) -> Vec<String> {
+        self.core.view_states.borrow().unread_seeds()
+    }
+
     /// Stage the value the view state `state` of the app `app` starts from, before anyone
     /// picks there: `text` names the value as the app's own code writes it (`Task.today`,
     /// `Side.right`), read against the state's declared type. A window that reads the state
     /// shows it until its person picks there, and it is no one's change to keep.
-    pub fn stage_view_state(&self, app: &str, state: &str, text: &str) -> Result<(), String> {
+    pub fn stage_view_state(&self, app: &str, state: &str, text: &str) -> Result<String, String> {
         let (id, value) = {
             let reg = self.core.registry.borrow();
             let pkg = reg
@@ -2290,7 +2296,7 @@ impl Runtime {
             (declared.id, crate::exec::boxed(value))
         };
         self.core.view_states.borrow_mut().seed(&id, value);
-        Ok(())
+        Ok(id)
     }
 
     /// The workspace's policy now: the role of each member it names, the software its grants

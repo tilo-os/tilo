@@ -284,3 +284,29 @@ tilo_test_env::scenario! {
         assert!(chips < 5, "only the slots a cell has show, the rest is more");
     }
 }
+
+/// The hour a week's scroll stops at reads under the header, never cut by its edge: a label the
+/// scroll has carried half above the body's top keeps its words whole, and one gone entirely
+/// above it says nothing.
+#[test]
+fn a_hour_label_the_scroll_carried_up_reads_under_the_header() {
+    use super::face::hour_label_top;
+    let body_top = 100.0;
+    let pad = 2.0;
+    let label = 16.0;
+    assert_eq!(
+        hour_label_top(200.0, body_top, pad, label),
+        Some(202.0),
+        "a line in the body keeps its label on its line"
+    );
+    assert_eq!(
+        hour_label_top(95.0, body_top, pad, label),
+        Some(102.0),
+        "a line just above the body's top stands its label under the header"
+    );
+    assert_eq!(
+        hour_label_top(60.0, body_top, pad, label),
+        None,
+        "a line whose label is gone above the body says nothing"
+    );
+}

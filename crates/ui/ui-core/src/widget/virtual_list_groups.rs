@@ -64,6 +64,25 @@ pub(super) fn group_of(model: &dyn AnyModel, index: usize, tail: Option<&str>) -
     })
 }
 
+/// The words a band's heading reads: the day it stands for in the person's own format
+/// (`Mon, Jun 29`), where it stands for one, and the words its rows name otherwise. A week the
+/// person reads by its days reads them the toolkit's way, in their language, wherever the list
+/// stands.
+pub(super) fn heading_words(heading: &str, date: Option<&str>) -> String {
+    date.and_then(tilo_formats::day_of)
+        .map(|day| tilo_ui_base::format::day_heading_short(day))
+        .unwrap_or_else(|| heading.to_owned())
+}
+
+/// What a band's heading counts beside it: nothing where the band stands for a day, which is
+/// what its heading says, and the rows left to do under any other heading.
+fn heading_count_of(band: &Band, open_rows: usize) -> Option<usize> {
+    if band.date.is_some() {
+        return None;
+    }
+    heading_count(open_rows, None)
+}
+
 /// Whether `date` is the day a person is on: the heading of that day reads in the accent, as the
 /// timeline marks today.
 fn on_today(date: Option<&str>) -> bool {
@@ -281,7 +300,10 @@ impl VirtualRows {
             return false;
         };
         let open = (0..len).filter(|index| !self.model.done(*index)).count();
-        if first.tail || first.heading != title || self.view_count.unwrap_or(0) != open {
+        if first.tail
+            || heading_words(&first.heading, first.date.as_deref()) != title
+            || self.view_count.unwrap_or(0) != open
+        {
             return false;
         }
         (1..len).all(|index| {
@@ -506,7 +528,7 @@ impl VirtualRows {
             // left of it, and how many of the rows it holds are left to do on the edge their
             // facts end on, where that number says something the rows do not.
             let count = self.shown_heading_count(band);
-            SectionHeaderFace::group(&band.heading)
+            SectionHeaderFace::group(&heading_words(&band.heading, band.date.as_deref()))
                 .tone(band.tone)
                 .accent(on_today(band.date.as_deref()))
                 .disclosure(!band.closed)
@@ -526,9 +548,10 @@ impl VirtualRows {
 
     /// The number the heading of `band` shows over its rows, where the number says something
     /// the rows do not ([`heading_count`]): a group of one row draws no count, since the row
-    /// under it says the one thing there is to count.
+    /// under it says the one thing there is to count. A heading that stands for a day carries
+    /// none: the day is what it says, and the rows under it already say how many they are.
     pub(super) fn shown_heading_count(&self, band: &Band) -> Option<usize> {
-        heading_count(self.heading_open_rows(band), None)
+        heading_count_of(band, self.heading_open_rows(band))
     }
 
     /// How many of the rows under the band's heading a person still has to do: the ones they are
@@ -821,5 +844,34 @@ impl VirtualRows {
             _ => return None,
         };
         Some(stop.is_some_and(|stop| self.focus_stop(stop, extend)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A band that stands for a day says the day in the person's own words — `Mon, Jun 29`,
+    /// never the bare words the app grouped by — and counts nothing beside it, since the day is
+    /// what it says and the rows under it say how many they are.
+    #[test]
+    fn a_band_that_stands_for_a_day_reads_the_day_and_counts_nothing() {
+        let day = tilo_formats::day_of("2026-06-29").expect("a day");
+        assert_eq!(
+            heading_words("Jun 29", Some("2026-06-29")),
+            tilo_ui_base::format::day_heading_short(day)
+        );
+        assert_eq!(heading_words("Upcoming", None), "Upcoming");
+        let band = |date: Option<&str>| Band {
+            index: 0,
+            top: 0.0,
+            heading: "Jun 29".to_owned(),
+            closed: false,
+            tail: false,
+            tone: Tone::Neutral,
+            date: date.map(str::to_owned),
+        };
+        assert_eq!(heading_count_of(&band(Some("2026-06-29")), 3), None);
+        assert_eq!(heading_count_of(&band(None), 3), Some(3));
     }
 }

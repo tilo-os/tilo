@@ -63,12 +63,6 @@ impl HeaderTitle {
         }
     }
 
-    /// The least width the title needs to read as words rather than as an ellipsis alone, as the
-    /// last measure found it.
-    pub(super) fn least_width(&self) -> f64 {
-        self.least_width
-    }
-
     /// Whether the row's `has` leaves the title width to show its first letter and an ellipsis,
     /// rather than an ellipsis alone (`HeaderRowLayout::title_opens`). A title given no width at
     /// all is not painted, so there is no ellipsis to misread.

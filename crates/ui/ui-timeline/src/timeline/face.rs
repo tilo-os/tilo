@@ -93,6 +93,17 @@ fn line_height(ctx: &mut PaintCtx<'_>, style: &TextStyle) -> f64 {
     f64::from(ctx.text.measure_style("Ag", None, style).1)
 }
 
+/// Where the label of an hour line at `y` stands in the gutter, once the scroll has carried it:
+/// under the body's top, where half of it would hang over the header, and nowhere once the whole
+/// label is gone above it. A label a person reads is never cut by the header's edge.
+pub(super) fn hour_label_top(y: f64, body_top: f64, pad: f64, label_h: f64) -> Option<f64> {
+    let natural = y + pad;
+    if natural + label_h <= body_top {
+        return None;
+    }
+    Some(natural.max(body_top + pad))
+}
+
 fn wrap_lines(
     ctx: &mut PaintCtx<'_>,
     text: &str,
@@ -382,6 +393,10 @@ impl TimelineFace<'_> {
                 colors.intent.selection,
             );
         }
+        // The hour labels stand in the gutter with the body: a line the scroll has carried above
+        // the body's top keeps its label under the header where the label still shows, and one
+        // whose label is gone entirely says nothing.
+        let label_h = line_height(ctx, &ty.hour);
         for hour in 0..=24 {
             let y = y_at(f64::from(hour) * 60.0);
             hairline(
@@ -391,12 +406,14 @@ impl TimelineFace<'_> {
                 Point::new(grid_x0, y),
                 Point::new(geom.grid_right, y),
             );
-            if hour < 24 {
+            if hour < 24
+                && let Some(top) = hour_label_top(y, body.y0, s1 / 2.0, label_h)
+            {
                 ctx.text(
                     &hour_label(hour),
                     &ty.hour,
                     colors.text_dim,
-                    Point::new(area.x0 + s3, y + s1 / 2.0),
+                    Point::new(area.x0 + s3, top),
                     None,
                 );
             }

@@ -193,9 +193,9 @@ view home(b: Board) {
 }
 "#;
             let w = install(FILTERED);
-            assert_eq!(
-                w.rt.stage_view_state(&w.app.meta().app, "place", "Task.done"),
-                Ok(()),
+            assert!(
+                w.rt.stage_view_state(&w.app.meta().app, "place", "Task.done")
+                    .is_ok(),
                 "a filter the type declares"
             );
             let error = |state: &str, text: &str| {

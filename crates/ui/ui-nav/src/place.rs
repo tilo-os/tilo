@@ -436,8 +436,15 @@ fn place_header(
         primary_keep.max(control).min(items.len())
     };
     // A column too narrow to hold even those keeps none of them in its row: what it cannot stand
-    // waits in the row's menu, rather than spilling past the column's own edge.
-    let must = if trailing(&compact, never) <= avail {
+    // waits in the row's menu, rather than spilling past the column's own edge. A row whose title
+    // stands whole leaves its buttons only what the title does not take: the ones that do not fit
+    // there wait in the row's menu, so a narrow window still says what it shows.
+    let title_room = if title_whole > 0.0 {
+        title_whole + gap
+    } else {
+        0.0
+    };
+    let must = if trailing(&compact, never) + title_room <= avail {
         never
     } else {
         0
@@ -454,7 +461,8 @@ fn place_header(
         // A row with a whole title keeps it: the controls stand only in what the title leaves,
         // and a control that does not fit there waits in the row's menu instead of taking the
         // title's room. The primary stands on the line under, so it is no control of this row.
-        let primary = if primary_line {
+        // Words the row would say give way to a title it keeps whole: the menu runs them.
+        let primary = if primary_line || title_whole > 0.0 {
             None
         } else {
             fit.words.and_then(|worded| {
@@ -517,12 +525,6 @@ fn place_header(
     // column goes unnamed there, as it does where the page shows its own title.
     let mut start = lead;
     let mut title: Option<(usize, f64, f64, f64)> = None;
-    let least = measured_title.map_or(0.0, |(index, _, _)| {
-        ctx.widget(index)
-            .and_then(|widget| widget.as_any())
-            .and_then(|any| any.downcast_ref::<super::header_parts::HeaderTitle>())
-            .map_or(0.0, super::header_parts::HeaderTitle::least_width)
-    });
     if let Some((index, tw, th)) = measured_title {
         let floor = if let Some(forced) = &forced {
             if title_whole > 0.0 {
@@ -601,6 +603,10 @@ fn place_header(
     // The title is cut short only once every action has given what it can: where the row leaves it
     // nothing at all, its buttons show their icons rather than their words.
     let title_starved = title.is_some_and(|(_, width, words, _)| words > 0.5 && width <= 0.5);
+    // A title the row keeps whole is what it shows, and what the actions give way to: an action
+    // that would crowd it waits in the row's menu, the app's primary included, where a narrow
+    // window still says the place one is in.
+    let title_kept = title.is_some_and(|(_, width, words, _)| words > 0.5 && width + 0.5 >= words);
     // The form the row stands in: every action's words where they fit, else the secondary ones as
     // icons with the primary saying its words, else the primary alone, else all as icons.
     // A primary on the line under the row says its words there: the row weighs no words of it.
@@ -614,8 +620,17 @@ fn place_header(
         .collect();
     let (mut use_compact, words_labelled, shown) = if forced.is_some() {
         // The primary and the controls stand, the primary at its icon: every other button waits
-        // in the menu.
-        (true, false, primary_keep)
+        // in the menu. The window's own bar gives its whole title the place the buttons before
+        // the primary would take: the menu runs those, and the window still says what it shows.
+        (
+            true,
+            false,
+            if title_whole > 0.0 && inputs.window_controls.is_some() {
+                0
+            } else {
+                primary_keep
+            },
+        )
     } else if (!title_starved || tabs_line) && trailing(&full, kept) <= band {
         (false, false, kept)
     } else if (!title_starved || tabs_line)
@@ -641,16 +656,28 @@ fn place_header(
             gap + more_w,
             menu_stands,
         );
-        (true, false, fits.min(kept).max(must).max(primary_keep))
+        (
+            true,
+            false,
+            fits.min(kept)
+                .max(must)
+                .max(if title_kept && inputs.window_controls.is_some() {
+                    0
+                } else {
+                    primary_keep
+                }),
+        )
     };
     // What the row never gives up stands, whatever form it settled on: the primary and the
     // control it hosts keep their place in the row.
     let mut shown = shown.max(must);
     // A title the row first gave no width at all is never left unnamed for actions that could
-    // wait in the row's menu: those that do not fit beside the least width its words read in fold
-    // there, so the column keeps the title it has.
-    if title_starved && least > 0.0 && !tabs_line {
-        let room = (band - least - gap).max(0.0);
+    // wait in the row's menu: those that do not fit beside its whole words fold there, so a
+    // narrow window still says what it shows — the day, the document, the page — and its
+    // actions wait a press away in the row's menu. A title the row cannot hold even then goes,
+    // as it did.
+    if title_starved && title_whole > 0.5 && !tabs_line {
+        let room = (band - title_whole - gap).max(0.0);
         let beside = shown_in_row(
             &row_widths,
             items.len(),
@@ -775,7 +802,7 @@ fn place_header(
             .filter(|index| {
                 *index >= must
                     && Some(*index) != words
-                    && Some(*index) != primary
+                    && (Some(*index) != primary || (title_kept && inputs.window_controls.is_some()))
                     && !controls.contains(index)
                     && !strips.get(*index).copied().unwrap_or(false)
                     && forced

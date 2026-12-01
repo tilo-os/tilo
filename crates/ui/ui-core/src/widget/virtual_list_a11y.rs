@@ -669,18 +669,22 @@ impl VirtualRows {
             .focused_group
             .as_ref()
             .is_some_and(|(heading, _)| *heading == band.heading);
-        AccessNode::new(Role::Button)
-            .with_name(band.heading.clone())
-            .with_value(self.heading_open_rows(band).to_string())
-            .with_action_target(format!("{HEADING_TARGET}{}", band.heading))
-            .with_bounds(self.band_rect(band.top))
-            .with_state(
-                AccessState::new()
-                    .focusable(true)
-                    .focused(self.is_focused && focused)
-                    .disabled(!enabled)
-                    .expanded(!band.closed),
-            )
+        let mut node = AccessNode::new(Role::Button)
+            .with_name(super::groups::heading_words(
+                &band.heading,
+                band.date.as_deref(),
+            ))
+            .with_action_target(format!("{HEADING_TARGET}{}", band.heading));
+        if let Some(count) = self.shown_heading_count(band) {
+            node = node.with_value(count.to_string());
+        }
+        node.with_bounds(self.band_rect(band.top)).with_state(
+            AccessState::new()
+                .focusable(true)
+                .focused(self.is_focused && focused)
+                .disabled(!enabled)
+                .expanded(!band.closed),
+        )
     }
 }
 

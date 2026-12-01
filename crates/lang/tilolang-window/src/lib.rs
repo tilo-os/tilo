@@ -226,6 +226,14 @@ impl Window {
         })
     }
 
+    /// The view states the window was staged at (`--state`) and never read: what a check asked
+    /// the window to stand on and the window did not, so the picture it took is not the one it
+    /// asked for.
+    #[must_use]
+    pub fn unread_states(&self) -> Vec<String> {
+        self.instance.unread_states()
+    }
+
     /// Whether the app's view fills a whole screen (`screen "Lock screen"`): the window was laid
     /// at the display's full size, with no app-window frame and no window bar.
     #[must_use]

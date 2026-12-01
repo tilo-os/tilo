@@ -200,3 +200,59 @@ impl tilo_ui_base::widget::Decorator for ListRow {
         tilo_ui_base::widget::Marks::ITEM_OPENED_IN_PLACE
     }
 }
+
+tilo_test_env::scenario! {
+    fn a_narrow_bar_keeps_the_title_and_folds_the_actions_beside_it;
+
+    // A window too narrow to stand its title and its actions side by side keeps the title — what
+    // the window shows is what the person reads first, and it names the place one is in — while
+    // the actions that would crowd it wait a press away in the row's menu. A wide row keeps them
+    // all beside the title.
+    phase the_narrow_bar_says_the_title_and_the_wide_one_keeps_its_actions;
+    {
+        let actions = |fold: usize| -> Vec<Element> {
+            (0..6)
+                .map(|i| {
+                    Box::new(Button::icon_only(
+                        &format!("act-{i}"),
+                        Icon::Star,
+                        "Act",
+                    )) as Element
+                })
+                .take(fold)
+                .collect()
+        };
+        let words = "Quarterly planning";
+        let shell = |count: usize| {
+            NavShell::new()
+                .content_kind(ContentKind::Document)
+                .content(TestLeaf::fill("content").boxed().0)
+                .content_header(words, actions(count))
+        };
+        let widths = |w: u32| {
+            let mut h = harness(shell(6), w, 844, Theme::dark());
+            settle(&mut h, w, 844);
+            let action = |i: usize| {
+                h.root::<NavShell>()
+                    .test_part(Part::Action(Column::Content, i))
+                    .map_or(0.0, |part| Widget::get_rect(part).width())
+            };
+            (title_rect(&h).width(), (0..6).map(action).collect::<Vec<_>>())
+        };
+        let (narrow, narrow_actions) = widths(320);
+        assert!(
+            narrow > 0.0,
+            "a phone's bar keeps the window's title: the actions take {narrow_actions:?}"
+        );
+        assert!(
+            narrow_actions.contains(&0.0),
+            "the actions that would crowd the title wait in the row's menu: {narrow_actions:?}"
+        );
+        let (wide, wide_actions) = widths(1280);
+        assert!(wide > 0.0, "the laptop's bar names the window too");
+        assert!(
+            wide_actions.iter().all(|width| *width > 0.0),
+            "and keeps its actions beside the title: {wide_actions:?}"
+        );
+    }
+}

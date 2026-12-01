@@ -582,6 +582,9 @@ pub struct Instance {
     /// view is made: the window stands in them from its first frame, never sliding into them
     /// after it has shown.
     seeded_states: Vec<String>,
+    /// The states [`Self::seeded_states`] staged, each with the declaration id it landed in:
+    /// what a check asks a window to stand on, read back to see the window stood there.
+    seeded_ids: Vec<(String, String)>,
     started: bool,
     /// The package has no root of its own to open: everything it shows is opened by its
     /// embedder ([`Instance::without_root`]).
@@ -761,6 +764,7 @@ impl Instance {
             root_on_its_way: false,
             opened_ran: false,
             seeded_states: Vec::new(),
+            seeded_ids: Vec::new(),
             started: false,
             rootless: false,
             windowless: false,
@@ -1610,12 +1614,30 @@ impl Instance {
                     host.runtime()
                         .stage_view_state(&self.app, name.trim(), text.trim())
                         .map_err(|error| format!("--state {state}: {error}"))
+                        .map(|id| (state.clone(), id))
                 });
-            if let Err(why) = staged {
-                self.open_failed = Some(why);
-                return;
+            match staged {
+                Ok(staged) => self.seeded_ids.push(staged),
+                Err(why) => {
+                    self.open_failed = Some(why);
+                    return;
+                }
             }
         }
+    }
+
+    /// The states the window was staged at and never read: a check that asked for a place the
+    /// window does not stand on read a picture nobody asked for, and says so rather than passing.
+    pub fn unread_states(&self) -> Vec<String> {
+        let Some(host) = self.host() else {
+            return Vec::new();
+        };
+        let unread = host.runtime().unread_view_states();
+        self.seeded_ids
+            .iter()
+            .filter(|(_, id)| unread.contains(id))
+            .map(|(state, _)| state.clone())
+            .collect()
     }
 
     /// Why the app's root did not open, once the host ran it: a window opens on it, so a host

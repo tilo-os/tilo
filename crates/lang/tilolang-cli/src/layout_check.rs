@@ -2295,14 +2295,17 @@ impl AppCheck<'_> {
         self.stage_at(packages, unit, (first.size.width, first.size.height))
     }
 
-    /// The scenario as staged, drawn at `viewport` rather than at the smallest window.
+    /// The scenario as staged, drawn at `viewport` rather than at the smallest window. A state
+    /// the window never reads shows a picture nobody asked for: the run fails on it, as it fails
+    /// on a state no view declares. A run that presses or types says nothing here, since the
+    /// page a press opens is where the state it staged reads.
     fn stage_at(
         &self,
         packages: &Rc<stage::Packages>,
         unit: &Unit,
         viewport: (u32, u32),
     ) -> Result<stage::Staged, String> {
-        stage::Staged::over(
+        let staged = stage::Staged::over(
             &self.meta.app,
             packages,
             &unit.scene.scenario,
@@ -2310,7 +2313,18 @@ impl AppCheck<'_> {
             tilo_ui_base::Theme::light(),
             unit.scene.root.as_deref(),
             self.states,
-        )
+        )?;
+        if self.presses.is_empty() && self.keys.is_empty() && self.hovers.is_empty() {
+            let unread = staged.unread_states();
+            if !unread.is_empty() {
+                return Err(format!(
+                    "--state {}: the window read none of the states it was staged at, so it is \
+                     not showing them",
+                    unread.join(", ")
+                ));
+            }
+        }
+        Ok(staged)
     }
 
     /// The views of types the scenario did not open, on a resource its window names; the views

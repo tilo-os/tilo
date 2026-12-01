@@ -95,6 +95,13 @@ pub struct Staging {
 }
 
 impl Staged {
+    /// The view states the window was staged at and never read ([`Window::unread_states`]): a
+    /// check that asked for a place the window does not stand on read a picture nobody asked
+    /// for.
+    pub fn unread_states(&self) -> Vec<String> {
+        self.window.unread_states()
+    }
+
     /// The app `app` of `packages` with `scenario` staged, its window laid out at `viewport`, showing
     /// the layer `root` names rather than the package's first root: a package with more than one root
     /// (the shell's `Shell` beside its `Layout`) shows each, and each is laid out as a person sees
@@ -3040,6 +3047,92 @@ mod maps_layout {
         }
         path.pop();
         false
+    }
+
+    /// The Calendar at a laptop's width, opened at the place `--state place=` stages it at: what
+    /// a check reads when it is told which place the window stands on. A narrow window opens on
+    /// its sidebar's first screen, which names no place, so the window's own place is read wide.
+    fn a_calendar_place(states: &[&str]) -> Result<Staged, String> {
+        tilo_app_window::i18n::ensure();
+        let packages = super::tests::app_packages("calendar");
+        let app = packages.compiled.last().expect("the app").meta.app.clone();
+        let theme = tilo_ui_base::Theme::light();
+        let size = (1280, 800);
+        let states: Vec<String> = states.iter().map(|state| (*state).to_owned()).collect();
+        let mut staged = Staged::over(
+            &app,
+            &packages,
+            "a week of work",
+            size,
+            theme.clone(),
+            None,
+            &states,
+        )?;
+        staged
+            .lay_out(
+                size,
+                theme,
+                tilo_ui_base::interaction::InteractionEnvironment::POINTER,
+                1.0,
+            )
+            .expect("the calendar lies out");
+        Ok(staged)
+    }
+
+    /// A state the check stages is the place the window stands on: the week it is given, not the
+    /// month the app opens on, and the same window as one that never staged a state.
+    #[test]
+    fn a_staged_place_is_the_place_the_window_stands_on() {
+        fn names(root: &ui::headless::InspectionNode, out: &mut Vec<String>) {
+            if let Some(semantics) = &root.semantics
+                && let Some(name) = &semantics.name
+            {
+                out.push(name.clone());
+            }
+            for child in &root.children {
+                names(child, out);
+            }
+        }
+        let month = a_calendar_place(&[]).expect("the calendar opens");
+        let mut month_names = Vec::new();
+        names(&month.harness().inspection().root, &mut month_names);
+        let week = a_calendar_place(&["place=week"]).expect("the calendar opens");
+        let mut week_names = Vec::new();
+        names(&week.harness().inspection().root, &mut week_names);
+        assert!(
+            !month_names.iter().any(|name| name == "Jun 29 – Jul 5"),
+            "the calendar opens on its month: {month_names:?}"
+        );
+        assert!(
+            week_names.iter().any(|name| name == "Jun 29 – Jul 5"),
+            "the week the check staged reads as the week it stands on: {week_names:?}"
+        );
+    }
+
+    /// A state the check is given and the window never reads is reported, not passed over: a
+    /// state no view declares is an error, and one a view declares but the window it opened does
+    /// not look at is named as unread, where the check fails the run on it.
+    #[test]
+    fn a_state_the_window_does_not_read_is_reported() {
+        let unknown = a_calendar_place(&["nope=week"])
+            .map(|_| ())
+            .expect_err("no view declares it");
+        assert!(
+            unknown.contains("no view of `so.tilo.calendar` declares the state `nope`"),
+            "{unknown}"
+        );
+        let unread = a_calendar_place(&["tasks.typed=hello"])
+            .expect("the event page declares it, though the window draws none");
+        assert_eq!(
+            unread.unread_states(),
+            vec!["tasks.typed=hello".to_owned()],
+            "the window read none of it"
+        );
+        let week = a_calendar_place(&["place=week"]).expect("the calendar opens");
+        assert!(
+            week.unread_states().is_empty(),
+            "the week the window stood on was read"
+        );
     }
 
     /// The rect of the node named `name`, and of the stack that holds it: the layer a view placed

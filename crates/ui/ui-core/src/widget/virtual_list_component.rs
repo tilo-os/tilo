@@ -111,6 +111,8 @@ pub struct ListItemProps {
     pub change: Option<ChangeMarkProps>,
     /// The group the row is in, as the platform reads it over the group's first row: a day
     /// for a date. Rows of one group stand together under its heading, in the order they come.
+    /// A group that stands for a day ([`Self::group_date`]) reads its heading from that day;
+    /// these words then keep the rows together and never name the band.
     pub group: Option<String>,
     /// The group's day is the day the item was done on, not the day it is due: it reads as the
     /// day it happened (`Yesterday`, `Sunday`, `Jun 21`), never as a day gone by, and in no
@@ -120,7 +122,9 @@ pub struct ListItemProps {
     /// date the heading holds asks for (a day gone by is overdue), unless the view names one.
     pub group_tone: Option<Tone>,
     /// The day the group's heading stands for, as a stored date (`2026-06-29`): a list grouped
-    /// by days marks the day a person is on in the accent, as the timeline marks today.
+    /// by days writes the heading as the toolkit writes days (`Mon, Jun 29`, in the person's
+    /// words) and marks the day a person is on in the accent, as the timeline marks today. The
+    /// heading carries no count: the day is what it says.
     pub group_date: Option<String>,
     /// The row is one of the items done with: they stand after every group, under the list's
     /// tail title, closed until the person opens them.

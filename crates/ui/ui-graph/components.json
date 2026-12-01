@@ -12786,7 +12786,7 @@
         },
         {
           "name": "group",
-          "doc": "The group the row is in, as the platform reads it over the group's first row: a day for a date. Rows of one group stand together under its heading, in the order they come.",
+          "doc": "The group the row is in, as the platform reads it over the group's first row: a day for a date. Rows of one group stand together under its heading, in the order they come. A group that stands for a day ([`Self::group_date`]) reads its heading from that day; these words then keep the rows together and never name the band.",
           "type": {
             "option": "text"
           }
@@ -12816,7 +12816,7 @@
         },
         {
           "name": "group_date",
-          "doc": "The day the group's heading stands for, as a stored date (`2026-06-29`): a list grouped by days marks the day a person is on in the accent, as the timeline marks today.",
+          "doc": "The day the group's heading stands for, as a stored date (`2026-06-29`): a list grouped by days writes the heading as the toolkit writes days (`Mon, Jun 29`, in the person's words) and marks the day a person is on in the accent, as the timeline marks today. The heading carries no count: the day is what it says.",
           "type": {
             "option": "text"
           }

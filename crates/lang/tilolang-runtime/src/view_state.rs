@@ -122,6 +122,9 @@ pub struct ViewStates {
     /// The value a run stages a declaration at (`layout-check --state place=Task.today`), by
     /// the declaration's id: what a window that reads it shows until its person sets the slot.
     seeds: HashMap<String, (Value, u64)>,
+    /// The staged declarations a view has read: what a check that staged a state the window
+    /// never looks at reads as a check of the wrong picture, rather than passing.
+    seeds_read: std::cell::RefCell<std::collections::HashSet<String>>,
     clock: u64,
     /// What the person changed here since the host last took it
     /// ([`ViewStates::take_writes`]), in the order they changed it.
@@ -153,7 +156,23 @@ impl ViewStates {
     /// shows where the person has set nothing. A screen's states are the runtime's kept slots
     /// (`kept_state`), and a run stages them as it stages a view's declared ones.
     pub fn seeded(&self, key: &StateKey) -> Option<&Value> {
-        self.seeds.get(&key.state).map(|(v, _)| v)
+        let seeded = self.seeds.get(&key.state)?;
+        self.seeds_read.borrow_mut().insert(key.state.clone());
+        Some(&seeded.0)
+    }
+
+    /// The staged declarations no view read: a run that staged one the window never looks at
+    /// showed a picture nobody asked for, and says so rather than passing.
+    pub fn unread_seeds(&self) -> Vec<String> {
+        let read = self.seeds_read.borrow();
+        let mut unread: Vec<String> = self
+            .seeds
+            .keys()
+            .filter(|state| !read.contains(*state))
+            .cloned()
+            .collect();
+        unread.sort();
+        unread
     }
 
     /// A number that moves with every change of any slot.
