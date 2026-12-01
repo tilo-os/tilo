@@ -78,6 +78,9 @@ use tilo_workspace_service::workspaces::person_workspace;
 use tilo_workspace_service::workspaces::person_workspace::devices::{self, Devices};
 use uuid::Uuid;
 
+/// How long a page of the shell's listing may take before the daemon's log says where it went.
+const SLOW_PAGE: std::time::Duration = std::time::Duration::from_millis(30);
+
 /// How long a daemon runs before it keeps its first spare tilolang process
 /// (`apps::Apps::keep_spares`).
 #[cfg(target_os = "linux")]
@@ -1402,6 +1405,44 @@ fn adopt_root_file(
         .lock_recover()
         .push(SigningKey::from_bytes(&seed).verifying_key().to_bytes());
     Ok(())
+}
+
+/// The page `asked` lists as `listed`, built on `runtime`'s blocking pool rather than on the
+/// broker's thread: a listing decides every row it offers, which on a device with many apps takes
+/// long enough that the broker's other calls (reads, writes, a window's actions) would wait behind
+/// it. A slow page says whether it waited for a thread or for the listing.
+fn listed_beside(
+    runtime: &tokio::runtime::Handle,
+    state: Arc<tilo_app_host::collab_app_broker::AppBrokerState>,
+    listed: Caller,
+    asked: CatalogueQuery,
+) -> Pending<Result<CataloguePage, ActionCallError>> {
+    let (done, answer) = tilo_actions::remote::pending();
+    let spawned = tilo_clock::now();
+    runtime.spawn_blocking(move || {
+        // Where a slow page of the listing went: the wait for a blocking thread, or
+        // the listing itself.
+        let began = tilo_clock::now();
+        let listing = state.action_query(&listed, &asked);
+        let done_at = tilo_clock::now();
+        let took = done_at.saturating_duration_since(spawned);
+        if took >= SLOW_PAGE {
+            tracing::info!(
+                waited_ms = began.saturating_duration_since(spawned).as_millis(),
+                listed_ms = done_at.saturating_duration_since(began).as_millis(),
+                continues = !asked.cursor.is_empty(),
+                "a page of the shell's listing was slow"
+            );
+        }
+        listing.then(move |page| {
+            done.complete(page.unwrap_or_else(|| {
+                Err(ActionCallError::Unavailable {
+                    reason: "the device stopped before it listed what it offers".to_owned(),
+                })
+            }));
+        });
+    });
+    answer
 }
 
 /// In a test: the record [`device_root_record`] answers while [`root_record_for_test`]'s guard
@@ -8490,25 +8531,17 @@ impl RuntimeActionProvider {
                 } else {
                     on_this_device(caller)
                 };
-                // Built beside the broker's thread rather than on it: a listing decides every row
-                // it offers, which on a device with many apps takes long enough that the broker's
-                // other calls (reads, writes, a window's actions) would wait behind it.
+                // Built beside the broker's thread rather than on it ([`listed_beside`]).
                 let Ok(runtime) = tokio::runtime::Handle::try_current() else {
                     let answer = self.broker.state().action_query(&listed, &query);
                     return self.with_devices(caller, answer, &query);
                 };
-                let (state, asked) = (Arc::clone(self.broker.state()), query.clone());
-                let (done, answer) = tilo_actions::remote::pending();
-                runtime.spawn_blocking(move || {
-                    state.action_query(&listed, &asked).then(move |page| {
-                        done.complete(page.unwrap_or_else(|| {
-                            Err(ActionCallError::Unavailable {
-                                reason: "the device stopped before it listed what it offers"
-                                    .to_owned(),
-                            })
-                        }));
-                    });
-                });
+                let answer = listed_beside(
+                    &runtime,
+                    Arc::clone(self.broker.state()),
+                    listed,
+                    query.clone(),
+                );
                 return self.with_devices(caller, answer, &query);
             }
             if let Err(refusal) = session.check(caller, &self.workspaces) {
