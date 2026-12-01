@@ -151,6 +151,11 @@
           "open": "settings"
         },
         {
+          "press_any": [
+            "Show sidebar"
+          ]
+        },
+        {
           "press": "Apps"
         },
         {
