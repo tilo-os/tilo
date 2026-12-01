@@ -278,6 +278,73 @@
       ]
     },
     {
+      "id": "model",
+      "said": "Link the test model the workspace's assistant answers with",
+      "ops": [
+        {
+          "serve": {
+            "model-providers": true
+          }
+        },
+        {
+          "do": {
+            "do": [
+              "tilo.models",
+              "models",
+              "add-provider",
+              {
+                "name": "Fake",
+                "protocol": "open-ai-compatible",
+                "endpoint": {
+                  "served": "openai-api"
+                }
+              }
+            ],
+            "as": "provider"
+          }
+        },
+        {
+          "do": [
+            "tilo.models",
+            "models",
+            "set-key",
+            {
+              "provider": {
+                "served": "provider.id"
+              },
+              "key": "sk-fake-api-walk"
+            }
+          ]
+        },
+        {
+          "do": [
+            "tilo.models",
+            "models",
+            "add-model",
+            {
+              "provider": {
+                "served": "provider.id"
+              },
+              "model": "fake-model"
+            }
+          ]
+        },
+        {
+          "do": [
+            "tilo.models",
+            "models",
+            "set-default",
+            {
+              "provider": {
+                "served": "provider.id"
+              },
+              "model": "fake-model"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "assistant",
       "said": "Make the workspace's assistant from its Assistant section",
       "ops": {
