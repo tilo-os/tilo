@@ -79,11 +79,14 @@ fn the_words_menu_a_slide_opens_from_the_keyboard_stands_inside_the_window() {
         let bounds = controls
             .iter()
             .find(|(label, _)| label == name)
-            .map(|(_, bounds)| *bounds)
-            .unwrap_or_else(|| {
-                let shown: Vec<&str> = controls.iter().map(|(label, _)| label.as_str()).collect();
-                panic!("the words' menu publishes {name:?}: {shown:?}")
-            });
+            .map_or_else(
+                || {
+                    let shown: Vec<&str> =
+                        controls.iter().map(|(label, _)| label.as_str()).collect();
+                    panic!("the words' menu publishes {name:?}: {shown:?}")
+                },
+                |(_, bounds)| *bounds,
+            );
         assert!(
             bounds.x0 >= 0.0
                 && bounds.y0 >= 0.0
