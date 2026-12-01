@@ -155,7 +155,12 @@ impl super::App {
         // A press the window took changes what it shows — the box a Text press made takes the
         // keyboard — and that change is drawn once the app answers the press: a key typed in
         // between waits for that answer, so it reaches the box rather than the tree it left.
-        if HeldInput::waits(&event) && self.press_awaits_answer() {
+        // A press the window sent its app and the app has not answered holds the keys after it,
+        // whether the window queued the press itself or handed it to its app as that action's
+        // call: both answer with what they opened, and the keys typed meanwhile are its field's.
+        let awaited = self.press_awaits_answer()
+            || awaits(self.root_widget.as_ref(), |widget| widget.awaits_answer());
+        if HeldInput::waits(&event) && awaited {
             self.input.held.owe_frame();
         }
         if !self.input.held.behind(&event) {
