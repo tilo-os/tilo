@@ -159,6 +159,49 @@ type PressedWrite<'a> = (&'a str, &'a tilo_actions::remote::SignedCall);
 #[derive(Default)]
 struct SpentPresses(std::sync::Mutex<tilo_server_protocol::invocation::InvocationReplay>);
 
+/// The stamp a record this device founds is written under: the device's own write of it, and the
+/// person it acts for, or the press that person signed, which every holder checks.
+fn founding_stamp(
+    parsed: &[AmChange],
+    device: &super::super::MemberDevice,
+    known_as: Option<[u8; 32]>,
+    pressed: Option<PressedWrite<'_>>,
+) -> Stamp {
+    // Founded under the verb of the first change that names one: a record's derived
+    // founding names none, its steps to its version are the store's own, and a record
+    // opened empty is founded as created.
+    let mut stamp = parsed
+        .iter()
+        .filter_map(Stamp::of)
+        .find(|stamp| !stamp.verb.is_empty() && stamp.verb != tilo_resource_store::MIGRATE_VERB)
+        .unwrap_or_else(|| Stamp {
+            verb: tilo_resource_store::CREATE_VERB.to_owned(),
+            ..Stamp::default()
+        });
+    stamp.device = hex::encode(device.device());
+    stamp.device_name.clone_from(&device.cert.device_label);
+    // The placement is this device's own write of the record, and names the person
+    // it is for: a store's change that names no invoker is refused wherever it is
+    // read. That is the person the workspace knows this device as, which can differ
+    // from the one its certificate names: a device certified again for another
+    // person stays in the workspaces it joined under the first.
+    // A record a person founds with a press they signed is theirs, whichever device
+    // writes it: its founding keeps the press, which every holder checks.
+    if let Some((person, call)) = pressed {
+        stamp.invoker = Stamp::by(&tilo_member_types::Acting::person(person).by);
+        stamp.invocation = call.signed.statement().invocation.0.to_string();
+        stamp.signed = Some(Box::new(call.clone()));
+        stamp.context = parsed
+            .iter()
+            .find_map(|change| tilo_actions::ActionContext::from_change_message(change.message()?))
+            .map(Box::new);
+    } else if stamp.invoker.is_empty() {
+        let person = known_as.map_or_else(|| hex::encode(device.cert.user_public_key), hex::encode);
+        stamp.invoker = Stamp::by(&tilo_member_types::Acting::person(person).by);
+    }
+    stamp
+}
+
 impl Workspaces {
     /// The page from byte `from` of the changes of `app`'s `record` (of `kind`, when the route
     /// named it) in `workspace` past the heads `after` (hex), in the clear, and the heads they
@@ -489,43 +532,7 @@ impl Workspaces {
             // A new record is founded by the writes that hold its first changes: in an action,
             // it is founded with the action, or not at all.
             let writes = if founding {
-                // Founded under the verb of the first change that names one: a record's derived
-                // founding names none, its steps to its version are the store's own, and a record
-                // opened empty is founded as created.
-                let mut stamp = parsed
-                    .iter()
-                    .filter_map(Stamp::of)
-                    .find(|stamp| {
-                        !stamp.verb.is_empty() && stamp.verb != tilo_resource_store::MIGRATE_VERB
-                    })
-                    .unwrap_or_else(|| Stamp {
-                        verb: tilo_resource_store::CREATE_VERB.to_owned(),
-                        ..Stamp::default()
-                    });
-                stamp.device = hex::encode(device.device());
-                stamp.device_name.clone_from(&device.cert.device_label);
-                // The placement is this device's own write of the record, and names the person
-                // it is for: a store's change that names no invoker is refused wherever it is
-                // read. That is the person the workspace knows this device as, which can differ
-                // from the one its certificate names: a device certified again for another
-                // person stays in the workspaces it joined under the first.
-                // A record a person founds with a press they signed is theirs, whichever device
-                // writes it: its founding keeps the press, which every holder checks.
-                if let Some((person, call)) = pressed {
-                    stamp.invoker = Stamp::by(&tilo_member_types::Acting::person(person).by);
-                    stamp.invocation = call.signed.statement().invocation.0.to_string();
-                    stamp.signed = Some(Box::new(call.clone()));
-                    stamp.context = parsed
-                        .iter()
-                        .find_map(|change| {
-                            tilo_actions::ActionContext::from_change_message(change.message()?)
-                        })
-                        .map(Box::new);
-                } else if stamp.invoker.is_empty() {
-                    let person = known_as
-                        .map_or_else(|| hex::encode(device.cert.user_public_key), hex::encode);
-                    stamp.invoker = Stamp::by(&tilo_member_types::Acting::person(person).by);
-                }
+                let stamp = founding_stamp(&parsed, &device, known_as, pressed);
                 // Read by whom its type names, when it names anyone; else by every member.
                 let readers = if store.reads_by_rule(&kind) {
                     ""
