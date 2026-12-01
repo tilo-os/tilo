@@ -82,3 +82,49 @@ fn a_copy_the_workspace_refuses_is_a_notice() {
         "the notice says why: {said}"
     );
 }
+
+/// With clipboard continuity off, what is copied never leaves this device, and is not forgotten
+/// either: the next session on the device lists it again, its bytes whole.
+#[test]
+fn a_history_that_stays_on_the_device_outlasts_the_session() {
+    let _home = tilo_test_env::TestHome::new().expect("a home");
+    let state = tempfile::tempdir().expect("the session's state");
+    settings_store::register_outside();
+    settings_store::update_section(
+        settings_store::continuity_privacy::SECTION,
+        serde_json::Map::from_iter([("clipboard".to_owned(), serde_json::Value::Bool(false))]),
+    )
+    .expect("continuity of the clipboard is turned off");
+    let workspace = Workspace::new();
+    let picture = vec![9; 100 * 1024];
+    {
+        let clipboard = clipboard(&workspace);
+        clipboard.keep_on_device(state.path());
+        clipboard.take_copy(&[TEXT_MIME.to_owned()], TEXT_MIME, b"a note".to_vec());
+        clipboard.take_copy(&["image/png".to_owned()], "image/png", picture.clone());
+        assert!(
+            clipboard.pin(&clipboard.copies()[1].key, true),
+            "the note is pinned"
+        );
+    }
+    // Nothing of it reached the person's workspace: the records' thread had every chance.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(workspace.records().is_empty(), "no copy left the device");
+    assert!(workspace.kept().is_empty(), "no bytes left the device");
+
+    let next = clipboard(&workspace);
+    next.keep_on_device(state.path());
+    let copies = next.copies();
+    assert_eq!(copies.len(), 2, "the next session lists both copies");
+    assert_eq!(copies[1].text.as_deref(), Some("a note"));
+    assert!(copies[1].pinned, "pinned as the person left it");
+    assert_eq!(copies[0].mime, "image/png");
+    assert_eq!(
+        next.history
+            .borrow()
+            .find(&copies[0].key)
+            .map(|copy| copy.bytes.clone()),
+        Some(picture),
+        "the picture's bytes are whole"
+    );
+}

@@ -7,6 +7,9 @@
 /// person's own certified devices, so it is on until they turn it off.
 pub const ON_UNLESS_SET: bool = true;
 
+/// The settings section the switches are kept in.
+pub const SECTION: &str = "continuity";
+
 /// A separately revocable Continuity facet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "model", derive(tilo_resource::Model))]
@@ -62,7 +65,7 @@ impl ContinuityCapability {
     /// Whether `document`, the device's settings, lets this facet run.
     #[must_use]
     pub fn allowed_in(self, document: &serde_json::Map<String, serde_json::Value>) -> bool {
-        let on = |name: &str| match document.get("continuity") {
+        let on = |name: &str| match document.get(SECTION) {
             None => ON_UNLESS_SET,
             Some(serde_json::Value::Object(section)) => section
                 .get(name)

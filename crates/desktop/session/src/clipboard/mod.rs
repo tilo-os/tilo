@@ -40,6 +40,7 @@ use crate::hosted::ClipboardCopy;
 use tilo_service::{Service, Started, decode, offer, reading};
 use tilo_ui_base::dnd::CopiedFiles;
 
+mod on_device;
 pub(crate) mod paste;
 mod records;
 mod surface;
@@ -77,6 +78,11 @@ pub(crate) struct Clipboard {
     /// The history's records in the person's workspace, once the session reaches it: what keeps
     /// each copy, and what brings the copies made on their other devices.
     records: RefCell<Option<Records>>,
+    /// Where this device keeps the history while it does not leave it, so that it outlasts the
+    /// session: continuity is off, or no workspace of the person's keeps it.
+    on_device: RefCell<Option<on_device::OnDevice>>,
+    /// What keeping the history on this device failed with, until the person is told.
+    not_kept: RefCell<Vec<String>>,
     /// What wakes the session's loop when a paste on its own thread is over.
     wake: tilo_service::Wake,
     /// The clipboard the session's own surfaces copy to and paste from.
@@ -136,6 +142,8 @@ impl Clipboard {
             // A paste the last session was in the middle of is undone here.
             paste: RefCell::new(paste::Paste::unfinished(&wake)),
             records: RefCell::default(),
+            on_device: RefCell::default(),
+            not_kept: RefCell::default(),
             shell: SurfaceClipboard::new(wake.clone()),
             wake,
             partners: RefCell::default(),
@@ -429,6 +437,7 @@ impl Clipboard {
             .map(Records::take_refused)
             .unwrap_or_default()
             .into_iter()
+            .chain(self.not_kept.borrow_mut().drain(..))
             .map(|reason| crate::notices::clipboard_refused_notice(&reason))
             .collect();
         let mut paste = self.paste.borrow_mut();
@@ -724,9 +733,41 @@ impl Clipboard {
         }
     }
 
-    /// Tell the history's readers it moved.
+    /// Tell the history's readers it moved, and keep it on this device while it stays here.
     fn moved(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));
+        if self.leaves_device() {
+            return;
+        }
+        if let Some(on_device) = self.on_device.borrow().as_ref()
+            && let Err(error) = on_device.write(self.history.borrow().copies())
+        {
+            tracing::warn!(%error, "the clipboard history was not kept on this device");
+            self.not_kept.borrow_mut().push(error);
+        }
+    }
+
+    /// Keep the history in `state`, the session's own state directory, while it does not leave
+    /// this device, and take back what was kept there.
+    pub(crate) fn keep_on_device(&self, state: &std::path::Path) {
+        let on_device = on_device::OnDevice::under(state);
+        if !self.leaves_device() && self.history.borrow().copies().next().is_none() {
+            match on_device.read() {
+                Ok(copies) => self.history.borrow_mut().restore(copies),
+                Err(error) => {
+                    tracing::warn!(%error, "the clipboard history kept on this device was lost");
+                    self.not_kept.borrow_mut().push(error);
+                }
+            }
+            self.generation.set(self.generation.get().wrapping_add(1));
+        }
+        *self.on_device.borrow_mut() = Some(on_device);
+    }
+
+    /// Whether the history is the person's records, which keep it and carry it to their other
+    /// devices: continuity is on and the session reaches their workspace.
+    fn leaves_device(&self) -> bool {
+        continuing() && self.records.borrow().is_some()
     }
 }
 

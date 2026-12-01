@@ -1980,6 +1980,11 @@ impl Session {
                 "the clipboard history is not kept in the person's workspace: no daemon, person or device"
             );
         }
+        // While what is copied does not leave this device, the device keeps it, in the session's
+        // own state, never synced.
+        if let Some(state) = &options.state {
+            clipboard.keep_on_device(state);
+        }
         // The shell's own fields copy and paste through the shell's clipboard, as apps do.
         tilo_process_services::process::install_default(
             tilo_process_services::process::ProcessServices::null()
