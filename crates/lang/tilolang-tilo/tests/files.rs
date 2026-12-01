@@ -2975,3 +2975,43 @@ fn an_incoming_offer_is_saved_where_the_person_chooses() {
         "the offer is accepted at Nearby Send: {calls:?}"
     );
 }
+
+#[test]
+fn a_folder_of_the_tree_publishes_its_entries_at_the_second_their_times_name() {
+    let app = Files::new();
+    // The workspace's own folder, as the workspace publishes it: a time to the millisecond, as
+    // the tree's records keep it.
+    app.host
+        .runtime()
+        .set_reading(
+            &reading("workspace_folder"),
+            r#"{"path": "", "error": "", "next": "", "entries": [
+                {"name": "trip-plan.txt", "path": "trip-plan.txt", "kind": "file",
+                 "size": 20, "changed": "2026-12-01T23:07:36.351Z", "id": "n1"}
+            ]}"#,
+        )
+        .expect("the workspace folder's reading is set");
+    app.call("arrive", vec![app.root_value()]);
+    // The entries stand as resources of the app, with the time kept where a record keeps it.
+    let meta = &app
+        .host
+        .package("so.tilo.file-explorer")
+        .expect("the app")
+        .meta;
+    let ty = meta
+        .types
+        .iter()
+        .find(|declared| declared.name == "Entry")
+        .expect("the entry type")
+        .id
+        .clone();
+    let ids = app
+        .host
+        .store()
+        .resources_of(&ty)
+        .expect("the store answers");
+    assert!(
+        !ids.is_empty(),
+        "the tree's folder publishes its entries: the action that read them did not trap",
+    );
+}

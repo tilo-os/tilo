@@ -553,11 +553,15 @@ agents action sync_tree(f: Files, path: Text) {
 /// Makes the entries the listing publishes the ones `wanted` names. The same places in the same
 /// order change only the fields that moved; a different set or order is put in place whole, so a
 /// folder read writes what changed on the disk and nothing else.
-agents action hold_entries(l: Listing, wanted: List<Entry>) {
+agents action hold_entries(l: Listing, wanted: List<Entry>) uses time {
+    // A folder's reading names times to the millisecond; a record keeps the second it fell in,
+    // so a time the device wrote is stored as every other time is.
+    let times = wanted.map(w -> Time.parse(w.modified.iso(), near: now) ?? now)
     if l.entries.map(e -> e.path) == wanted.map(e -> e.path) {
         for i in wanted.map((w, i) -> i) {
             if let held = l.entries.at(i) {
                 if let w = wanted.at(i) {
+                    let modified = times.at(i) ?? now
                     if held.name != w.name {
                         held.name = w.name
                     }
@@ -567,8 +571,8 @@ agents action hold_entries(l: Listing, wanted: List<Entry>) {
                     if held.size != w.size {
                         held.size = w.size
                     }
-                    if held.modified != w.modified {
-                        held.modified = w.modified
+                    if held.modified != modified {
+                        held.modified = modified
                     }
                     if held.hidden != w.hidden {
                         held.hidden = w.hidden
@@ -584,8 +588,20 @@ agents action hold_entries(l: Listing, wanted: List<Entry>) {
     for held in l.entries.map(e -> e) {
         l.entries.remove(held)
     }
-    for w in wanted {
-        l.entries.insert(w)
+    for i in wanted.map((w, i) -> i) {
+        if let w = wanted.at(i) {
+            l.entries.insert(
+                Entry(
+                    name: w.name,
+                    path: w.path,
+                    folder: w.folder,
+                    size: w.size,
+                    modified: times.at(i) ?? now,
+                    hidden: w.hidden,
+                    original: w.original,
+                ),
+            )
+        }
     }
 }
 
