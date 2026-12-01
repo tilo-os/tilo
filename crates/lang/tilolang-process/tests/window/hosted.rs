@@ -3192,23 +3192,21 @@ fn the_windows_command_palette_offers_the_apps_actions_with_their_keys() {
 }
 
 #[test]
-fn a_window_given_the_keyboard_before_its_instance_answered_types_into_the_entry() {
-    use ui::winit::keyboard::NamedKey;
+fn a_window_given_the_keyboard_before_its_instance_answered_types_into_its_field() {
     let _settled = ui::motion::testing::settled();
-    let mut session = Session::opened(TASKS, "ada", Window::live);
+    let mut session = Session::opened(FIELDBOX, "ada", Window::live);
     // The shell gives a window the keyboard as it maps it, before what its instance sends has
-    // arrived: the entry the window shows once it does takes what the person types.
+    // arrived: the field the window starts in once it does takes what the person types. (A
+    // list's entry is no such field: the keyboard stays with the window's shortcuts.)
     if let Window::Live(app) = &mut session.window {
         Window::live_input(app, ui::winit::event::WindowEvent::Focused(true));
     }
     session.settle();
     session.window.type_text("Water the plants");
-    session.window.press_key(NamedKey::Enter);
     session.settle();
-    let titles = session.titles();
-    assert!(
-        titles.iter().any(|title| title == "Water the plants"),
-        "{titles:?}"
+    assert_eq!(
+        session.field_value("title"),
+        Some(tilo_app_window::Value::Text("Water the plants".to_owned()))
     );
 }
 
