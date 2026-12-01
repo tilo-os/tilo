@@ -113,7 +113,10 @@ case $command in
             echo $! > "$state/runner.pid"
             until [[ -f $state/ready.json ]]; do
                 kill -0 "$(<"$state/runner.pid")" 2>/dev/null \
-                    || { tail -40 "$state/runner.log" >&2; echo "the session ended before it answered" >&2; exit 1; }
+                    || { tail -40 "$state/runner.log" >&2
+                         # A build that failed earlier than its last lines still names itself.
+                         grep -E "failed with exit status|^[a-z0-9_-]+: error" "$state/runner.log" | tail -20 >&2
+                         echo "the session ended before it answered (all of it: $state/runner.log)" >&2; exit 1; }
                 sleep 1
             done
             sed -n "/^==> Tilo is running/,\$p" "$state/runner.log" >&2' _ "$state" "$@"

@@ -105,6 +105,22 @@ fi
 export TILO_TEST_ASSET_CACHE=${TILO_TEST_ASSET_CACHE:-$target/test-assets}
 # Each line of a build's output carries its name, as the pieces build side by side.
 label() { sed -u "s/^/$1: /"; }
+# Wait for each piece started in the background, given as pid and name pairs: one that failed is
+# named with its exit status, as a step that stops under `set -e` or keeps its output to itself
+# says nothing of its own. The names of those that failed are left in `failed_pieces`.
+failed_pieces=()
+wait_pieces() {
+    local status
+    while (( $# )); do
+        wait "$1" && status=0 || status=$?
+        if (( status != 0 )); then
+            echo "$2: failed with exit status $status" >&2
+            failed_pieces+=("$2")
+        fi
+        shift 2
+    done
+    (( ${#failed_pieces[@]} == 0 ))
+}
 
 # --- Host programs -----------------------------------------------------------------------------
 # The `lounge-local` profile (Cargo.toml): release optimisation, compiled incrementally in many
@@ -243,12 +259,11 @@ build_piece() {
 build_host() {
     # A t job given the pieces by its needs compiles none of them.
     [[ -z ${TILO_NESTED_PIECES:-} ]] || return 0
-    local pids=() failed=0 name
+    local started=() name
     for name in "${pieces[@]}"; do
-        (build_piece "$name" 2>&1 | label "$name"; exit "${PIPESTATUS[0]}") & pids+=($!)
+        (build_piece "$name" 2>&1 | label "$name"; exit "${PIPESTATUS[0]}") & started+=("$!" "$name")
     done
-    for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
-    return "$failed"
+    wait_pieces "${started[@]}"
 }
 
 
@@ -516,31 +531,31 @@ if [[ -z $from_t ]]; then
 fi
 rm -f "$target"/nested-session.{thin,env-runtime,chromium,fonts}
 # The env-runtime sealed here needs the host build's packer, so without t it follows that build.
-pids=()
+started=()
 if [[ -n ${TILO_ENV_RUNTIME:-} || -n $from_t ]]; then
-    (build_host) & pids+=($!)
-    (seal_env_runtime 2>&1 | label env-runtime; exit "${PIPESTATUS[0]}") & pids+=($!)
+    (build_host) & started+=("$!" host)
+    (seal_env_runtime 2>&1 | label env-runtime; exit "${PIPESTATUS[0]}") & started+=("$!" env-runtime)
 else
-    (build_host && { seal_env_runtime 2>&1 | label env-runtime; exit "${PIPESTATUS[0]}"; }) & pids+=($!)
+    (build_host && { seal_env_runtime 2>&1 | label env-runtime; exit "${PIPESTATUS[0]}"; }) & started+=("$!" host-and-env-runtime)
 fi
-(build_thin 2>&1 | label thin; exit "${PIPESTATUS[0]}") & pids+=($!)
-(build_chromium_engine 2>&1 | label chromium; exit "${PIPESTATUS[0]}") & pids+=($!)
-(prepare_fonts 2>&1 | label fonts; exit "${PIPESTATUS[0]}") & pids+=($!)
+(build_thin 2>&1 | label thin; exit "${PIPESTATUS[0]}") & started+=("$!" thin)
+(build_chromium_engine 2>&1 | label chromium; exit "${PIPESTATUS[0]}") & started+=("$!" chromium)
+(prepare_fonts 2>&1 | label fonts; exit "${PIPESTATUS[0]}") & started+=("$!" fonts)
 # The tree's translations, packed as the OS image packs them: every language a catalogue is
 # translated into, one directory per language, beside the apps that read them. An app package
 # carries its source language alone, so without these a session started from this build shows
 # every app in English whatever language the session speaks.
 language_packs=$target/nested-session-language-packs
 rm -rf "$language_packs"
-(python3 tools/apps/language_packs.py build . "$language_packs" 2>&1 | label languages; exit "${PIPESTATUS[0]}") & pids+=($!)
+(python3 tools/apps/language_packs.py build . "$language_packs" 2>&1 | label languages; exit "${PIPESTATUS[0]}") & started+=("$!" languages)
 failed=0
-for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+wait_pieces "${started[@]}" || failed=1
 if [[ -z $from_t ]]; then
     exec 9<&-
     rm -f "$jobserver"
     unset MAKEFLAGS
 fi
-(( failed == 0 )) || { echo "a nested-session build failed (see above)" >&2; exit 1; }
+(( failed == 0 )) || { echo "the nested-session build failed: ${failed_pieces[*]}" >&2; exit 1; }
 printf 'built the pieces in %s s\n' "$((SECONDS - began))" >&2
 thin_dir=$(<"$target/nested-session.thin")
 env_runtime_dir=$(<"$target/nested-session.env-runtime")
