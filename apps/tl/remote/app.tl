@@ -796,7 +796,7 @@ view window(r: Remote) {
                     }
                 }
             } else if not r.connections.is_empty() {
-                ui.Button("New connection", icon: .plus, role: .primary, key: "Ctrl+N") {
+                ui.Button("Add connection", icon: .plus, role: .primary, key: "Ctrl+N") {
                     on press: set(editing, .none)
                         .then(set(name, ""))
                         .then(set(host, ""))
@@ -960,7 +960,7 @@ view connection_list(
             "No saved connections",
             icon: .monitor,
             message: "Save a machine to reach it over SSH or VNC, or another of your Tilo devices.",
-            action: "New connection",
+            action: "Add connection",
         ) {
             on act: set(editing, .none)
                 .then(set(name, ""))

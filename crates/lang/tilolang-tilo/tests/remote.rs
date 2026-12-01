@@ -391,7 +391,7 @@ mod cases {
             let desk = Desk::new();
             let window = desk.window();
             assert!(shows(&window, "No saved connections"), "{}", dump(window.tree()));
-            assert!(shows(&window, "New connection"));
+            assert!(shows(&window, "Add connection"));
         }
 
         phase a_connection_is_refused_until_it_says_where_and_how;
@@ -559,7 +559,7 @@ mod cases {
                 .expect("the person's devices read");
             desk.add(&[("name", Value::text("Build box")), ("host", Value::text("build.lan"))]);
             let mut window = desk.window();
-            let new = node(window.tree(), "ui.Button", "label", "New connection").key.clone();
+            let new = node(window.tree(), "ui.Button", "label", "Add connection").key.clone();
             window.fire(&new, "press").unwrap();
             window.poll_patches().unwrap();
             let protocol = node(window.tree(), "ui.ToggleGroup", "label", "Protocol").key.clone();

@@ -51,7 +51,7 @@ fn type_into(session: &mut Session, name: &str, word: &str) {
 fn a_name_typed_into_the_tilo_device_form_is_kept_whole() {
     let mut session = Session::open("so.tilo.remote", "ada", Window::live);
     // A first connection, so the window's own bar offers the next one.
-    session.window.press_named("New connection");
+    session.window.press_named("Add connection");
     session.settle();
     type_into(&mut session, "Name", "Build box");
     type_into(&mut session, "Host", "build.lan");
@@ -59,11 +59,15 @@ fn a_name_typed_into_the_tilo_device_form_is_kept_whole() {
     session.window.press_named("Save");
     session.settle();
 
-    session.window.press_named("New connection");
+    session.window.press_named("Add connection");
     session.settle();
     session.window.press_named("Tilo device");
     session.settle();
-    type_into(&mut session, "Name", "Studio");
+    // As a person and the walk do: press what is named "Name", then type.
+    session.window.press_named("Name");
+    session.settle();
+    session.window.type_text("Studio");
+    session.settle();
     let shown = fields(&mut session);
     assert!(
         shown
@@ -93,7 +97,7 @@ fn buttons(session: &mut Session, name: &str) -> usize {
 #[test]
 fn the_apps_new_control_is_its_primary_once_in_the_bar_the_palette_and_on_its_key() {
     let mut session = Session::open("so.tilo.remote", "ada", Window::live);
-    session.window.press_named("New connection");
+    session.window.press_named("Add connection");
     session.settle();
     type_into(&mut session, "Name", "Build box");
     type_into(&mut session, "Host", "build.lan");
@@ -101,14 +105,13 @@ fn the_apps_new_control_is_its_primary_once_in_the_bar_the_palette_and_on_its_ke
     session.window.press_named("Save");
     session.settle();
 
-    assert_eq!(buttons(&mut session, "New connection"), 1);
-    for placed in ["Add connection", "Add connection…"] {
-        assert_eq!(
-            buttons(&mut session, placed),
-            0,
-            "the bar places the primary beside the app's own control: {placed}"
-        );
-    }
+    // The app's own control is the primary: one button by its one label, and none beside it.
+    assert_eq!(buttons(&mut session, "Add connection"), 1);
+    assert_eq!(
+        buttons(&mut session, "Add connection…"),
+        0,
+        "the bar places the primary beside the app's own control"
+    );
     // What a person's palette lists: the package's own row of the same action is the one an
     // agent or a script names.
     let on_new: Vec<String> = session
