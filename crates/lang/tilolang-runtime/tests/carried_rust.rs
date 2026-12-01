@@ -29,7 +29,7 @@ action reset(c: Counter) {
 }
 
 view board(c: Counter) {
-    engine.view("board", "{c.value}", actions: [increment(c), reset(c)])
+    engine.view("board", "{c.value}", places: [c])
 }
 "#;
 
@@ -60,7 +60,7 @@ view board(c: Counter) {
             "children": [
                 {"kind": "ui.Text", "props": {"value": "drawn in Rust", "role": "title"}},
                 {"kind": "ui.Button", "key": "add", "props": {"label": "Add one"},
-                 "on": {"press": "increment"}},
+                 "on": {"press": {"run": "increment", "args": [{"place": 0}]}}},
             ],
         });
         serde_json::json!({ "ok": tree.to_string() })
@@ -104,23 +104,35 @@ view board(c: Counter) {
             );
         }
 
-        phase a_control_running_an_action_the_view_did_not_hand_it_stops_the_view;
+        phase a_control_reaching_past_its_package_or_its_view_stops_the_view;
         {
-            let mut app = App::compile(SOURCE, &[]);
-            let tree = serde_json::json!({
-                "kind": "ui.Button", "props": {"label": "Wipe"}, "on": {"press": "wipe"},
-            });
-            let answer = serde_json::json!({ "ok": tree.to_string() });
-            app.compiled.wasm = tilolang::meta::with_rust(&app.compiled.wasm, &guest(&answer, ""));
-            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
-            app.load(&rt);
-            let c = rt.create("Counter").unwrap();
-            let refused = rt
-                .open_view(&me(), &app.view("board"), vec![Value::resource(&c)])
-                .err()
-                .expect("a press of an action the view never handed over is refused");
-            let said = refused.to_string();
-            assert!(said.contains("`wipe`") && said.contains("increment"), "{said}");
+            let refused = |press: serde_json::Value| {
+                let mut app = App::compile(SOURCE, &[]);
+                let tree = serde_json::json!({
+                    "kind": "ui.Button", "props": {"label": "Wipe"}, "on": {"press": press},
+                });
+                let answer = serde_json::json!({ "ok": tree.to_string() });
+                app.compiled.wasm =
+                    tilolang::meta::with_rust(&app.compiled.wasm, &guest(&answer, ""));
+                let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
+                app.load(&rt);
+                let c = rt.create("Counter").unwrap();
+                rt.open_view(&me(), &app.view("board"), vec![Value::resource(&c)])
+                    .err()
+                    .expect("the view is refused")
+                    .to_string()
+            };
+            let undeclared = refused(serde_json::json!({ "run": "wipe" }));
+            assert!(
+                undeclared.contains("`wipe`") && undeclared.contains("does not declare"),
+                "{undeclared}"
+            );
+            let unhanded =
+                refused(serde_json::json!({ "run": "increment", "args": [{"place": 3}] }));
+            assert!(
+                unhanded.contains("resource 3") && unhanded.contains("handed 1"),
+                "{unhanded}"
+            );
         }
 
         phase rust_that_imports_anything_is_refused_with_the_package;
