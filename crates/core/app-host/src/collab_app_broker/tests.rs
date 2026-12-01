@@ -1118,3 +1118,77 @@ mod lifecycle;
 mod made_from;
 #[cfg(test)]
 mod routing;
+
+/// An ask to an app's action directory ends with the connection that answers it: one whose
+/// window closed is refused then, not after the hung-owner patience.
+#[tokio::test(flavor = "current_thread")]
+async fn a_directory_ask_ends_when_its_connection_goes_away() {
+    use std::cell::Cell;
+    use tilo_actions::remote::Caller;
+
+    /// A directory that never answers a page, saying when it was asked.
+    struct NeverAnswers {
+        asked: Rc<Cell<bool>>,
+    }
+
+    impl wire::DirectorySource for NeverAnswers {
+        fn query(
+            &self,
+            _: runtime_collab::ActionDirectoryQuery,
+            _: u32,
+        ) -> wire::Asked<runtime_collab::ActionDirectoryPage> {
+            self.asked.set(true);
+            Box::pin(std::future::pending())
+        }
+
+        fn resolve(
+            &self,
+            _: (&str, &str, &str),
+            _: bool,
+            _: u32,
+        ) -> wire::Asked<runtime_collab::ActionDirectoryResolution> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = local_directory_fixture();
+            let asked = Rc::new(Cell::new(false));
+            {
+                let mut registered = fixture.directories.directories.borrow_mut();
+                registered.get_mut(&fixture.peer_id).unwrap().directory = Rc::new(NeverAnswers {
+                    asked: Rc::clone(&asked),
+                });
+            }
+            let caller =
+                Caller::local_person("fixture-owner").in_workspace(fixture.cluster_id.clone());
+            let query = tilo_actions::remote::CatalogueQuery {
+                provider: Some(fixture.peer_id.to_string()),
+                max_results: tilo_actions::remote::MAX_CATALOGUE_PAGE,
+                ..tilo_actions::remote::CatalogueQuery::default()
+            };
+            let pending = fixture.state.action_query(&caller, &query);
+            for _ in 0..64 {
+                fixture.state.take_turn(&fixture.directories);
+                tokio::task::yield_now().await;
+                if asked.get() {
+                    break;
+                }
+            }
+            assert!(asked.get(), "the app's directory is asked");
+            fixture.directories.remove(fixture.peer_id);
+            let answered = tilo_test_env::within(
+                "the ask ends when its owner goes away",
+                fixture.answer_of(pending),
+            )
+            .await
+            .expect("the broker answers");
+            assert!(
+                matches!(&answered, Err(tilo_actions::remote::ActionCallError::Unavailable { reason })
+                    if reason.contains(super::directory::APP_DIRECTORY_GONE)),
+                "the ask heard the window that answers it closed: {answered:?}"
+            );
+        })
+        .await;
+}

@@ -59,17 +59,32 @@ pub(super) struct LocalActionDirectoryRegistry {
     /// Moves when an application publishes its directory, or publishes it again at a new
     /// revision: what an ask waiting for one wakes on rather than asking on a clock.
     published: tokio::sync::watch::Sender<u64>,
+    /// Moves when a connection's directory registration is removed: an ask waiting on that
+    /// directory hears its owner went away, and looks again for the one that stands now.
+    removed: tokio::sync::watch::Sender<u64>,
 }
+
+/// What an ask hears when the connection that owns the directory it asks went away: the window
+/// answered no more, and the app's call is refused there rather than waiting a hung owner out.
+pub(super) const APP_DIRECTORY_GONE: &str = "the window that answers it closed";
 
 impl LocalActionDirectoryRegistry {
     pub(super) fn new(bridge_rx: std::sync::mpsc::Receiver<ActionDirectoryBridgeRequest>) -> Self {
         let (published, _) = tokio::sync::watch::channel(0);
+        let (removed, _) = tokio::sync::watch::channel(0);
         Self {
             directories: RefCell::new(HashMap::new()),
             bridge_rx: RefCell::new(bridge_rx),
             resolved_permits: Arc::new(tokio::sync::Semaphore::new(64)),
             published,
+            removed,
         }
+    }
+
+    /// The moment a connection's directory is removed from now, and the removals already made:
+    /// subscribe before looking for the directory, so a removal between the two is not missed.
+    pub(super) fn removals(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.removed.subscribe()
     }
 
     /// Note that an application published its directory, or published it again: an ask that
@@ -105,6 +120,10 @@ impl LocalActionDirectoryRegistry {
         // an ordinary absent entry instead of panicking on RefCell reborrow.
         let removed = self.directories.borrow_mut().remove(&peer_id);
         drop(removed);
+        // A registration put back between that removal and here is the one an ask goes to, and
+        // every waiting ask looks again either way.
+        self.removed
+            .send_modify(|removed| *removed = removed.wrapping_add(1));
     }
 }
 
@@ -1163,30 +1182,48 @@ impl AppBrokerState {
             return Err("directory query requires one peer and non-zero budgets".into());
         }
         validate_directory_query_input(query).map_err(|error| error.to_string())?;
+        // Watched from before the first lookup: a removal between it and an ask's wait wakes
+        // the ask, which ends with the owner it was going to hear from.
+        let mut removals = directories.removals();
         loop {
             // Watched from before the lookup: a publication between the two wakes this ask.
             let mut republications = directories.republications();
             let Ok(registered) = directories.registered(query.peer_id, cluster_id) else {
-                // A republish replaces the registration: the app's turn that does it wakes
-                // this ask, which answers from the directory it published.
-                if republications.changed().await.is_err() {
-                    return Err("the application's directories are gone".into());
-                }
-                continue;
+                // No registration stands for it: the window that answered the directory closed,
+                // and the call is refused there rather than waiting a hung owner out.
+                return Err(APP_DIRECTORY_GONE.into());
             };
-            match self
-                .registered_directory_page(&registered, actor, query)
-                .await
-            {
+            // The ask answers from `registered`; one whose connection goes away ends with it,
+            // so a replay never waits out an owner that is no longer there.
+            let answered = tokio::select! {
+                answered = self.registered_directory_page(&registered, actor, query) => answered,
+                changed = removals.changed() => {
+                    if changed.is_err() {
+                        return Err("the application's directories are gone".into());
+                    }
+                    continue;
+                }
+            };
+            match answered {
                 Ok(page) => return Ok(page),
                 Err(Unserved::Refused(reason)) => return Err(reason),
                 Err(Unserved::Stale) => {
                     return Err(super::directory_pagination::STALE_CONTINUATION.into());
                 }
                 Err(Unserved::BetweenRevisions) => {
-                    // The app is publishing its next revision: it wakes this when it has.
-                    if republications.changed().await.is_err() {
-                        return Err("the application's directories are gone".into());
+                    // The app is publishing its next revision: it wakes this when it has, and a
+                    // connection that goes away meanwhile wakes this too, which asks again.
+                    tokio::select! {
+                        changed = republications.changed() => {
+                            if changed.is_err() {
+                                return Err("the application's directories are gone".into());
+                            }
+                        }
+                        changed = removals.changed() => {
+                            if changed.is_err() {
+                                return Err("the application's directories are gone".into());
+                            }
+                        }
                     }
                 }
             }
@@ -1287,29 +1324,43 @@ impl AppBrokerState {
         let (revision, resource, action) = target;
         validate_directory_target_input(cluster_id, revision, resource, action, None)
             .map_err(|error| error.to_string())?;
+        let mut removals = directories.removals();
         loop {
             let mut republications = directories.republications();
             let Ok(registered) = directories.registered(peer_id, cluster_id) else {
-                if republications.changed().await.is_err() {
-                    return Err("the application's directories are gone".into());
-                }
-                continue;
+                return Err(APP_DIRECTORY_GONE.into());
             };
-            match self
-                .registered_directory_resolution(
+            // A resolution whose connection goes away ends with it, as a page's ask does.
+            let answered = tokio::select! {
+                answered = self.registered_directory_resolution(
                     &registered,
                     actor,
                     (revision, resource, action),
                     naming,
-                )
-                .await
-            {
+                ) => answered,
+                changed = removals.changed() => {
+                    if changed.is_err() {
+                        return Err("the application's directories are gone".into());
+                    }
+                    continue;
+                }
+            };
+            match answered {
                 Ok(resolution) => return Ok(resolution),
                 Err(Unserved::Refused(reason)) => return Err(reason),
                 // A resolution names no page, so no continuation is stale here.
                 Err(Unserved::Stale | Unserved::BetweenRevisions) => {
-                    if republications.changed().await.is_err() {
-                        return Err("the application's directories are gone".into());
+                    tokio::select! {
+                        changed = republications.changed() => {
+                            if changed.is_err() {
+                                return Err("the application's directories are gone".into());
+                            }
+                        }
+                        changed = removals.changed() => {
+                            if changed.is_err() {
+                                return Err("the application's directories are gone".into());
+                            }
+                        }
                     }
                 }
             }
