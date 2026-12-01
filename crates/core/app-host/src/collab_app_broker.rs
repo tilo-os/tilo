@@ -1015,3 +1015,7 @@ mod host_worker_capacity_tests;
 #[cfg(test)]
 #[path = "collab_app_broker/resource_view_tests.rs"]
 mod resource_view_tests;
+
+#[cfg(test)]
+#[path = "collab_app_broker/published_revision_tests.rs"]
+mod published_revision_tests;

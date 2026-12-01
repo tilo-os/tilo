@@ -604,13 +604,22 @@ impl AppBrokerState {
         inputs: InvocationInputs<'_>,
         origin: Option<InvocationCaller>,
     ) -> Result<StagedJob, Refusal> {
-        let offered = self
-            .publishers
-            .surfaces
-            .lock()
-            .ok()
-            .and_then(|surfaces| surfaces.get(&peer_id).cloned())
-            .and_then(|surface| {
+        // What the peer publishes now, or what it published a moment before the page moved on:
+        // a row a listing named before that is delivered, and the app answers for it.
+        let offered = {
+            let current = self
+                .publishers
+                .surfaces
+                .lock()
+                .ok()
+                .and_then(|surfaces| surfaces.get(&peer_id).cloned());
+            let previous = self
+                .publishers
+                .superseded
+                .lock()
+                .ok()
+                .and_then(|superseded| superseded.get(&peer_id).cloned());
+            current.into_iter().chain(previous).find_map(|surface| {
                 let action = surface
                     .actions
                     .iter()
@@ -620,7 +629,8 @@ impl AppBrokerState {
                     .cloned()?;
                 Some((surface, action))
             })
-            .ok_or_else(|| "the application no longer publishes that action".to_string())?;
+        }
+        .ok_or_else(|| "the application no longer publishes that action".to_string())?;
         let _admission = self
             .admission_lock
             .lock()

@@ -24,6 +24,10 @@ pub struct Publishers<E> {
     /// came: the catalogue lists them in it, so a caller is offered the same list each time it
     /// asks.
     pub surfaces: Mutex<BTreeMap<u64, PublishedSurface>>,
+    /// What each connection published before its latest surface, by peer: a row a listing named
+    /// a moment before the page moved on is still delivered to the app, which answers for it,
+    /// rather than refused as unknown by the host that guessed it could not.
+    pub superseded: Mutex<BTreeMap<u64, PublishedSurface>>,
     pub streams: Mutex<HashMap<u64, mpsc::UnboundedSender<E>>>,
     /// The connected apps the host runs with no window, by peer id: they take actions on their
     /// records, never an `open`.
@@ -39,6 +43,7 @@ impl<E> Default for Publishers<E> {
     fn default() -> Self {
         Self {
             surfaces: Mutex::new(BTreeMap::new()),
+            superseded: Mutex::new(BTreeMap::new()),
             streams: Mutex::new(HashMap::new()),
             windowless: Mutex::new(HashSet::new()),
             changes: watch::Sender::new(0),
@@ -109,8 +114,10 @@ impl<E> Publishers<E> {
     ) -> Option<(u64, ActionAddress)> {
         let streams = self.streams.lock().ok()?;
         let surfaces = self.surfaces.lock().ok()?;
+        let superseded = self.superseded.lock().ok()?;
         surfaces
             .values()
+            .chain(superseded.values())
             .filter(|surface| {
                 surface.live
                     && self.shows(surface.peer_id, &address.action)

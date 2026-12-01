@@ -3395,6 +3395,47 @@ impl AppBrokerState {
         }
     }
 
+    /// The action `address` names as `peer` publishes it now, or as it published it a moment
+    /// before the page moved on — a row a listing named then is delivered, and the app answers
+    /// for it — with the app and the workspace it belongs to.
+    fn peer_action(
+        &self,
+        peer: u64,
+        address: &tilo_actions::ActionAddress,
+    ) -> Option<(String, String, String, ActionDescriptor)> {
+        let current = self
+            .publishers
+            .surfaces
+            .lock()
+            .ok()
+            .and_then(|surfaces| surfaces.get(&peer).filter(|surface| surface.live).cloned());
+        let previous = self
+            .publishers
+            .superseded
+            .lock()
+            .ok()
+            .and_then(|superseded| {
+                superseded
+                    .get(&peer)
+                    .filter(|surface| surface.live)
+                    .cloned()
+            });
+        current.into_iter().chain(previous).find_map(|surface| {
+            let resource = surface
+                .current_resource(&address.resource, &address.action)?
+                .to_owned();
+            let action = surface.actions.iter().find(|action| {
+                action.address.resource == resource && action.address.action == address.action
+            })?;
+            Some((
+                surface.app_id.clone(),
+                surface.route.cluster_id.clone(),
+                resource,
+                action.clone(),
+            ))
+        })
+    }
+
     fn start_for(
         self: &Arc<Self>,
         caller: &Caller,
@@ -3432,23 +3473,7 @@ impl AppBrokerState {
         // effect's follow-up does; the action is then delivered under the
         // alias carrying it now ([`PublishedSurface::current_resource`]).
         let (app_id, workspace, resource, action) = self
-            .publishers
-            .surfaces
-            .lock()
-            .ok()
-            .and_then(|surfaces| {
-                let surface = surfaces.get(&peer_id).filter(|surface| surface.live)?;
-                let resource = surface.current_resource(&address.resource, &address.action)?;
-                let action = surface.actions.iter().find(|action| {
-                    action.address.resource == resource && action.address.action == address.action
-                })?;
-                Some((
-                    surface.app_id.clone(),
-                    surface.route.cluster_id.clone(),
-                    resource.to_owned(),
-                    action.clone(),
-                ))
-            })
+            .peer_action(peer_id, address)
             .ok_or(ActionCallError::UnknownAction)?;
         // Offered when the caller may take it or would be asked first;
         // admission requires the confirmation an ask needs.

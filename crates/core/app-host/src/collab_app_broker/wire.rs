@@ -1303,6 +1303,13 @@ impl JoinedChannel {
             .lock()
             .map_err(|_| unavailable())?
             .insert(peer_id, surface.clone());
+        // What the connection published a moment ago is kept beside its latest: a row a listing
+        // named before the page moved on is delivered to the app, which answers for it.
+        if let Some(previous) = &previous
+            && let Ok(mut superseded) = self.state.publishers.superseded.lock()
+        {
+            superseded.insert(peer_id, previous.clone());
+        }
         self.state
             .surface_republished(peer_id, &surface, previous.as_ref());
         // A catalogue offering its record is what an `open` of it waits for:
