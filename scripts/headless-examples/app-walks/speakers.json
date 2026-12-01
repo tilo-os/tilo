@@ -26,7 +26,7 @@
         {
           "published": {
             "app": "so.tilo.settings",
-            "action": "create-speaker-set",
+            "action": "create_speaker_set",
             "within": 30
           }
         }
@@ -38,15 +38,17 @@
       "ops": [
         {
           "use": {
-            "kind": "settings.section",
-            "label": "Speakers",
-            "action": "open-pane"
+            "app": "so.tilo.settings",
+            "action": "open_pane",
+            "args": {
+              "page": "speakers"
+            }
           }
         },
         {
           "use": {
             "app": "so.tilo.settings",
-            "action": "begin-speaker-setup"
+            "action": "begin_speaker_setup"
           }
         },
         {
@@ -76,11 +78,41 @@
         {
           "use": {
             "app": "so.tilo.settings",
-            "action": "continue-speaker-setup"
+            "action": "create_speaker_set"
           }
         },
         {
           "targets": true
+        }
+      ]
+    },
+    {
+      "id": "pick-by-catalogue",
+      "said": "An agent picks a speaker for a set through the catalogue",
+      "ops": [
+        {
+          "use": {
+            "app": "so.tilo.settings",
+            "action": "begin_speaker_setup"
+          }
+        },
+        {
+          "use": {
+            "app": "so.tilo.settings",
+            "action": "pick_speaker",
+            "args": {
+              "output": "{pick:output}"
+            },
+            "expect": {
+              "": 1
+            }
+          }
+        },
+        {
+          "use": {
+            "app": "so.tilo.settings",
+            "action": "close_speaker_setup"
+          }
         }
       ]
     },

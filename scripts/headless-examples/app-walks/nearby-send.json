@@ -37,8 +37,9 @@
       "ops": [
         {
           "published": {
-            "kind": "files.entry",
-            "action": "send-to",
+            "kind": "Entry",
+            "app": "so.tilo.file-explorer",
+            "action": "send_to",
             "label": "trip-plan.txt",
             "within": 30
           }
@@ -80,11 +81,12 @@
       "ops": [
         {
           "use": {
-            "kind": "files.entry",
-            "action": "send-to",
+            "kind": "Entry",
+            "app": "so.tilo.file-explorer",
+            "action": "send_to",
             "label": "trip-plan.txt",
             "args": {
-              "target": "{choice:target}"
+              "target": "{pick:target}"
             }
           }
         }
@@ -100,8 +102,9 @@
         },
         {
           "published": {
-            "kind": "files.nearby-transfer",
-            "action": "accept-nearby",
+            "kind": "NearbyTransfer",
+            "app": "so.tilo.file-explorer",
+            "action": "accept_nearby",
             "within": 30
           }
         }
@@ -114,10 +117,11 @@
       "ops": [
         {
           "use": {
-            "kind": "files.nearby-transfer",
-            "action": "accept-nearby",
+            "kind": "NearbyTransfer",
+            "app": "so.tilo.file-explorer",
+            "action": "accept_nearby",
             "args": {
-              "destination": "{choice:destination}"
+              "destination": "{pick:destination}"
             }
           }
         }
@@ -142,7 +146,8 @@
       "ops": [
         {
           "use": {
-            "kind": "files.nearby-transfer",
+            "kind": "NearbyTransfer",
+            "app": "so.tilo.file-explorer",
             "action": "status"
           }
         }
