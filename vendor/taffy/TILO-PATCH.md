@@ -182,8 +182,10 @@ column was measured three or four times for each width in one solve. The
 gallery's page switches measured their leaves about 7,700 times a round; with
 three sizes kept per kind of query they measure about 4,200.
 
-- `src/tree/cache.rs`: `WAYS` entries per measure slot and for the final
-  layout, the most recent first; `remember` keeps an entry in place of one for
-  the same inputs, or before the others.
+- `src/tree/cache.rs`: `WAYS` entries per measure slot, the most recent first;
+  `remember` keeps an entry in place of one for the same inputs, or before the
+  others. The final layout keeps one entry, as upstream: a final layout read
+  from the cache lays none of the node's children out again, so only the
+  layout its children were last laid out at can answer.
 
 Remove this part once upstream keeps more than one entry per slot.
