@@ -449,6 +449,10 @@ pub struct SearchHostFeed {
     /// ([`tilo_desktop_search::providers::ResourceSource`]).
     pub resource_options:
         Option<std::sync::Arc<dyn tilo_desktop_search::providers::ResourceSource>>,
+    /// What one window's app answers a search with over a service it connects to: its own
+    /// search action, asked by the host when the search is scoped to that app. `None` for a
+    /// search over a workspace, which never asks an app.
+    pub window_source: Option<std::rc::Rc<dyn tilo_desktop_search::Source>>,
     /// The host's own sources, each over what is published or a service answers.
     pub sources: Vec<tilo_desktop_search::Held>,
     /// The sources the person switched off.

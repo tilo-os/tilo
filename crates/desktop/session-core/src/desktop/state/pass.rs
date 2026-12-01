@@ -664,6 +664,7 @@ impl DesktopPass {
             published: feed.published,
             sources: feed.sources,
             resource_options: feed.resource_options,
+            window_source: feed.window_source,
             scope: scope.clone(),
             placeholder: searched.map(|name| {
                 crate::desktop::i18n::t_args(

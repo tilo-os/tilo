@@ -24,6 +24,7 @@ use std::sync::Arc;
 use tilo_session_search::apps::{Apps, Reading};
 
 /// What the session publishes that search reads, fed every pass.
+mod app_search;
 #[cfg(target_os = "linux")]
 mod host;
 
@@ -1702,11 +1703,23 @@ fn feed(search: &SessionSearch, workspace: &str, scope: &Scope) -> SearchHostFee
             catalogue, caller, wake,
         )) as std::sync::Arc<dyn tilo_desktop_search::providers::ResourceSource>
     });
+    // A window's own search asks the app's own search over the service it connects to: its
+    // declared action, run through the action host when the person types. A search over a
+    // workspace asks no app for what it holds.
+    let window_source = match scope {
+        Scope::InApp(app) => app.app.as_deref().and_then(|name| {
+            let apps = search.apps.clone()?;
+            app_search::app_search(name, workspace, apps, search.wake.clone())
+                .map(|source| source as Rc<dyn Source>)
+        }),
+        _ => None,
+    };
     SearchHostFeed {
         applications,
         published,
         sources,
         resource_options,
+        window_source,
         preferences: search.preferences.borrow().clone(),
         now: tilo_process_services::time::unix_now(),
         usage: search.usage.borrow().clone(),
@@ -1781,6 +1794,70 @@ mod tests {
                 packages: std::collections::BTreeMap::new(),
             }
         }
+    }
+
+    /// An app that declares its own search over the service it connects to, as Tube does.
+    struct DeclaresSearch;
+
+    impl AppActions for DeclaresSearch {
+        fn published(&self, workspace: &str) -> Vec<PublishedActions> {
+            let mut search = tilo_actions::ActionSpec::immediate_encoded(
+                "search",
+                "Search",
+                tilo_actions::ExecutionLocus::ClientLocal,
+                tilo_actions::EncodedAction {
+                    type_id: "collab.app.action".into(),
+                    payload: Vec::new(),
+                },
+            );
+            search
+                .type_mut()
+                .contract
+                .tags
+                .push(tilo_actions::SEARCH_TAG.into());
+            let root = tilo_actions::ResourceSpec::new("tl:so.tilo.tube", "tube", "YouTube")
+                .with_action(search);
+            vec![PublishedActions::of("so.tilo.tube", workspace, &[root])]
+        }
+
+        fn invoke(
+            &self,
+            _: RemoteActionTarget,
+            _: serde_json::Map<String, serde_json::Value>,
+        ) -> Result<(), ApiError> {
+            Ok(())
+        }
+    }
+
+    /// A window's search asks the app's own search; a search over the workspace never asks an
+    /// app for what it holds.
+    #[test]
+    fn a_window_search_asks_the_app_and_a_workspace_search_does_not() {
+        let search = SessionSearch::new(
+            SearchOptions::default(),
+            None,
+            "ada",
+            Some(Rc::new(DeclaresSearch)),
+            None,
+            None,
+        );
+        let window = ui::search::Scope::InApp(ui::search::AppScope::of("so.tilo.tube"));
+        assert!(
+            feed(&search, "workspace", &window).window_source.is_some(),
+            "the app's own search is asked when the search is scoped to it"
+        );
+        assert!(
+            feed(&search, "workspace", &Scope::Workspace)
+                .window_source
+                .is_none(),
+            "a search over the workspace asks no app"
+        );
+        assert!(
+            feed(&search, "workspace", &Scope::Everywhere)
+                .window_source
+                .is_none(),
+            "nor one over every workspace"
+        );
     }
 
     /// The installed apps and the host apps matching `needle` that a search opened now is fed.

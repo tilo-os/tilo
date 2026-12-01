@@ -24,6 +24,8 @@
 //!   collect. An action on the selection names it in its label.
 //! - Actions that act on what the person selected lead the other actions.
 
+use std::rc::Rc;
+
 use tilo_actions::{ActionSpec, ContextRequirement, FlatAction, ResourceSpec};
 use ui::search::system::{MAX_PROVIDER_SCORE, ResourceKind};
 
@@ -151,6 +153,9 @@ pub fn selection_first(hits: &mut [Hit]) {
 pub struct WindowSearch {
     resources: Vec<ResourceSpec>,
     content: Content,
+    /// What the app answers over a service it connects to, asked only for this window's
+    /// search: its own search action, which the host runs by address.
+    extra: Option<Rc<dyn Source>>,
 }
 
 impl WindowSearch {
@@ -164,7 +169,17 @@ impl WindowSearch {
         Self {
             content: Content::new(providers, resources.clone()).browsing(),
             resources,
+            extra: None,
         }
+    }
+
+    /// Ask `source`, the app's own search over a service it connects to, beside what it
+    /// publishes: a query typed here reaches the service, and the rows it found open in
+    /// the app.
+    #[must_use]
+    pub fn asking(mut self, source: Option<Rc<dyn Source>>) -> Self {
+        self.extra = source;
+        self
     }
 
     /// Narrow every query to `scope`, one part of the app (a
@@ -178,12 +193,13 @@ impl WindowSearch {
     /// Ask the providers whose answers were still coming; whether one
     /// arrived, so the query should run again.
     pub fn poll(&self) -> bool {
-        self.content.poll()
+        let extra = self.extra.as_ref().is_some_and(|source| source.poll());
+        self.content.poll() || extra
     }
 
     /// Whether an answer is still coming.
     pub fn waiting(&self) -> bool {
-        self.content.waiting()
+        self.content.waiting() || self.extra.as_ref().is_some_and(|source| source.waiting())
     }
 
     /// Whether the window publishes anything to search.
@@ -207,6 +223,11 @@ impl Source for WindowSearch {
             }
             .query(needle),
         );
+        // What the app's own search over a service it connects to found: asked here, since
+        // it holds the app's live handles, and only ever for this window's search.
+        if let Some(extra) = &self.extra {
+            hits.extend(extra.query(needle));
+        }
         hits
     }
 }

@@ -4,6 +4,7 @@
 //! the address the host's action API resolves against the live resource
 //! tree.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use tilo_actions::ResourceSpec;
@@ -82,6 +83,11 @@ pub struct SearchData {
     pub resource_options: Option<Arc<dyn ResourceSource>>,
     /// The search providers open applications publish.
     pub providers: Vec<Box<dyn ui::search::SearchProvider>>,
+    /// What one window's app answers a search with over a service it connects to, asked
+    /// only when the search is scoped to that app: rows it finds by asking its own action.
+    /// Asked on the frame, since it holds the app's live handles (`AppActions`); `None`
+    /// for a search over a workspace, which never asks an app.
+    pub window_source: Option<Rc<dyn Source>>,
     /// The exchange rates the host last fetched, which money is answered
     /// with, and now, in Unix seconds, to say how old they are.
     pub rates: Option<crate::answers::currency::Rates>,
@@ -176,7 +182,11 @@ impl Sources {
                 published: Arc::new(Published(data.published)),
                 captures: Arc::new(Captures(Vec::new())),
                 answers: None,
-                window: Some(WindowSearch::new(data.resources, data.providers).within(anchor)),
+                window: Some(
+                    WindowSearch::new(data.resources, data.providers)
+                        .within(anchor)
+                        .asking(data.window_source),
+                ),
                 resource_options: data.resource_options,
                 // What the host adds for this window: the app's own entries in the session's
                 // index, which is what it holds whether or not it runs.

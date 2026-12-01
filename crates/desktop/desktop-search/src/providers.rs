@@ -746,7 +746,10 @@ fn set_values(action: &tilo_actions::ActionDescriptor) -> Vec<SetValue> {
         tilo_actions::ParamType::Boolean
         | tilo_actions::ParamType::Integer
         | tilo_actions::ParamType::Number => {
-            serde_json::from_str(value).unwrap_or_else(|_| value.into())
+            tilo_failure::ignored!(
+                "a flag or number an action's state shows is read as written; words stay words",
+                serde_json::from_str(value).unwrap_or_else(|_| value.into())
+            )
         }
         _ => serde_json::Value::String(value.to_owned()),
     };
@@ -852,8 +855,10 @@ impl Source for Captures {
     }
 }
 
-/// The palette kind for an application provider's group label.
-fn content_kind(label: &str) -> ResourceKind {
+/// The palette kind for an application provider's group label, from the resource kind its
+/// app tags its records with (`tube.video`).
+#[must_use]
+pub fn content_kind(label: &str) -> ResourceKind {
     match label {
         "Notes" => ResourceKind::Note,
         "Files" => ResourceKind::File,
