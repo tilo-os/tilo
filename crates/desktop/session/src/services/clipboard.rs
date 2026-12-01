@@ -201,6 +201,10 @@ impl Side {
                         Pulled::Lost => {}
                     }
                 }
+                // An image larger than the pipe holds arrives over several passes.
+                if !remaining.is_empty() {
+                    (self.wake)();
+                }
                 read.reads = remaining;
             }
             let done = pending

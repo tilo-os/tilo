@@ -251,6 +251,9 @@ impl Clipboard {
             match reading.pull.drain() {
                 Pulled::Pending => {
                     *self.reading.borrow_mut() = Some(reading);
+                    // A copy larger than the pipe holds arrives over several passes: ask for the
+                    // next one rather than wait for something else to move.
+                    (self.wake)();
                     return;
                 }
                 Pulled::Ready(bytes) => Some((

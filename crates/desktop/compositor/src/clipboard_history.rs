@@ -33,7 +33,8 @@ pub const PASSWORD_MANAGER_HINT_MIME: &str = "x-kde-passwordManagerHint";
 pub const MAX_COPIES: usize = 50;
 /// The most bytes one kept copy carries.
 pub const MAX_COPY_BYTES: usize = 256 * 1024;
-/// How long a read waits for the app that owns the copy to answer.
+/// How long a read waits for the app that owns the copy to write more: a copy larger than a pipe
+/// holds arrives over several passes, and only a writer that stopped is given up on.
 pub const PULL_DEADLINE: Duration = Duration::from_secs(2);
 
 /// The formats a history keeps, most preferred first: what a person copies to paste again. A list
@@ -304,7 +305,8 @@ impl History {
 /// writing them.
 pub struct Pull {
     reader: std::io::PipeReader,
-    started: Instant,
+    /// When bytes last arrived, or the read started.
+    heard: Instant,
     mime: String,
     bytes: Vec<u8>,
     /// The most bytes one read may take: a copy the history keeps is held to
@@ -346,7 +348,7 @@ impl Pull {
             .map_err(std::io::Error::from)?;
         Ok(Self {
             reader,
-            started: Instant::now(),
+            heard: Instant::now(),
             mime: mime.to_owned(),
             bytes: Vec::new(),
             limit,
@@ -366,6 +368,7 @@ impl Pull {
             match self.reader.read(&mut chunk) {
                 Ok(0) => return Pulled::Ready(std::mem::take(&mut self.bytes)),
                 Ok(read) => {
+                    self.heard = Instant::now();
                     if let Some(arrived) = chunk.get(..read) {
                         self.bytes.extend_from_slice(arrived);
                     }
@@ -374,7 +377,7 @@ impl Pull {
                     }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    return if self.started.elapsed() > PULL_DEADLINE {
+                    return if self.heard.elapsed() > PULL_DEADLINE {
                         Pulled::Lost
                     } else {
                         Pulled::Pending
