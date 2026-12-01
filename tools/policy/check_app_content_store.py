@@ -44,7 +44,7 @@ SCANNED = (Path("apps"), Path("crates"), Path("tools"))
 ALLOWED = (
     crate("tilo-content"),
     crate("tilo-content-device"),
-    crate("tilo-app") / "src/framework/app.rs",
+    crate("tilo-app") / "src/framework/mount.rs",
     crate("tilolang-process") / "src/lib.rs",
     crate("tilo-fs") / "src/main.rs",
     crate("tilo-runtime") / "src/cli.rs",
