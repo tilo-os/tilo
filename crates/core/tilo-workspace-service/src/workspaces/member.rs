@@ -3328,7 +3328,7 @@ impl Workspaces {
                     continue;
                 }
                 // The answering is gone only with the member copy's host.
-                if asks.send((frame.author, body)).await.is_err() {
+                if asks.send((frame.author, body)).is_err() {
                     return;
                 }
             }

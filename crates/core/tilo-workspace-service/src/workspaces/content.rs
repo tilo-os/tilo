@@ -32,7 +32,7 @@ use neighbour_wire::NeighbourMsg;
 use neighbour_wire::content::ContentWants;
 
 use super::readings::Reading;
-use super::{CollaborationError, Workspaces};
+use super::{CollaborationError, WeakWorkspaces, Workspaces};
 use tilo_action_types::ActionKind;
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 use tilo_peer_state::StatePeer;
@@ -649,60 +649,36 @@ impl Workspaces {
     }
 
     /// One link's answers to what members ask this device for in `workspace`
-    /// ([`Self::content_answer`]): each ask is read once the link to its asker
-    /// has room for its answer, so the link decides how many are read at once
-    /// ([`tilo_peer_state::direct::DirectSync::content_room`]). One by one,
-    /// every ask waited for each read before it, and so did its asker.
+    /// ([`Self::content_answer`]): each asker's asks are answered in the order they came, each
+    /// read once the link to that asker has room for its answer, so the link decides how many
+    /// are read at once ([`tilo_peer_state::direct::DirectSync::content_room`]).
+    ///
+    /// Handing an ask over never waits. A link's reader held while an answer waits for room on
+    /// the link back to its asker reads nothing more from that asker, whose own answers then
+    /// wait for this device to read them: when both ends ask each other at once, neither link
+    /// moves again, and every write either sends after that is held with them. An asker whose
+    /// link is full holds back only its own answers, never another asker's.
     pub(super) fn content_asks(
         &self,
         workspace: &str,
         link: &tilo_peer_state::direct::DirectSync,
-    ) -> tokio::sync::mpsc::Sender<([u8; 32], Vec<u8>)> {
-        // The reader hands over one ask at a time: an ask waiting for room
-        // holds the reader, and so the link's other frames, no longer than that.
-        let (sender, mut asks) = tokio::sync::mpsc::channel::<([u8; 32], Vec<u8>)>(1);
+    ) -> tokio::sync::mpsc::UnboundedSender<([u8; 32], Vec<u8>)> {
+        let (sender, mut asks) = tokio::sync::mpsc::unbounded_channel::<([u8; 32], Vec<u8>)>();
         let workspaces = self.downgrade();
         let (workspace, link) = (workspace.to_owned(), link.clone());
         tokio::spawn(async move {
+            let mut answering: HashMap<[u8; 32], tokio::sync::mpsc::UnboundedSender<Vec<u8>>> =
+                HashMap::new();
             while let Some((asker, body)) = asks.recv().await {
-                tracing::debug!(%workspace, asker = %hex::encode(asker), "an ask for content came; its answer waits for room on the link to its asker");
-                let Some(room) = link.content_room(asker).await else {
-                    tracing::debug!(%workspace, asker = %hex::encode(asker), "an ask for content came from a device no link here carries content to; it goes unanswered");
-                    continue;
-                };
-                // The host is gone: so is what it was asked.
-                let Some(workspaces) = workspaces.upgrade() else {
-                    return;
-                };
-                let (workspace, link) = (workspace.clone(), link.clone());
-                tokio::spawn(async move {
-                    // A mounted workspace's file bytes are read from its Files daemon: the read
-                    // waits on a thread of its own, never on the runtime's. Each frame goes out
-                    // once made, so the first of a large answer travels while the rest is read.
-                    let (frames, mut made) = tokio::sync::mpsc::channel::<NeighbourMsg>(2);
-                    let read = tokio::task::spawn_blocking(move || {
-                        workspaces.content_answer_each(&workspace, &asker, &body, |message| {
-                            // The asker's link ended: the rest of the answer has nowhere to go.
-                            let _ = frames.blocking_send(message);
-                        });
-                    });
-                    let mut room = Some(room);
-                    while let Some(message) = made.recv().await {
-                        // The first answer goes in the room the ask took; the
-                        // rest wait while the asker's link is full.
-                        let sent = match room.take() {
-                            Some(room) => link.send_content_in(room, message).await,
-                            None => link.send_content(message).await,
-                        };
-                        if let Err(error) = sent {
-                            tracing::debug!(%error, "a content answer did not reach its asker");
-                        }
-                    }
-                    drop(room);
-                    if let Err(error) = read.await {
-                        tracing::warn!(%error, "reading what a member asked for ended early");
-                    }
-                });
+                let start = || answer_asker(workspaces.clone(), &workspace, &link, asker);
+                let queue = answering.entry(asker).or_insert_with(start);
+                // The asker's answering ended with the link to it: a link made since answers
+                // anew.
+                if let Err(unsent) = queue.send(body) {
+                    let fresh = start();
+                    let _ = fresh.send(unsent.0);
+                    answering.insert(asker, fresh);
+                }
             }
         });
         sender
@@ -1193,6 +1169,61 @@ impl Workspaces {
         self.app_file(workspace, hash)
             .or_else(|| crate::surfaces::kept(app_id, hash))
     }
+}
+
+/// Answer the asks `asker` makes of `workspace` on `link`, in the order they come, each once
+/// the link to `asker` has room for its answer: what [`Workspaces::content_asks`] hands each
+/// asker's asks to. Ends with the link to `asker`, or with the host.
+fn answer_asker(
+    workspaces: WeakWorkspaces,
+    workspace: &str,
+    link: &tilo_peer_state::direct::DirectSync,
+    asker: [u8; 32],
+) -> tokio::sync::mpsc::UnboundedSender<Vec<u8>> {
+    let (sender, mut asks) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    let (workspace, link) = (workspace.to_owned(), link.clone());
+    tokio::spawn(async move {
+        while let Some(body) = asks.recv().await {
+            let Some(room) = link.content_room(asker).await else {
+                tracing::debug!(%workspace, asker = %hex::encode(asker), "an ask for content came from a device no link here carries content to; it goes unanswered");
+                return;
+            };
+            // The host is gone: so is what it was asked.
+            let Some(workspaces) = workspaces.upgrade() else {
+                return;
+            };
+            let (workspace, link) = (workspace.clone(), link.clone());
+            tokio::spawn(async move {
+                // A mounted workspace's file bytes are read from its Files daemon: the read
+                // waits on a thread of its own, never on the runtime's. Each frame goes out
+                // once made, so the first of a large answer travels while the rest is read.
+                let (frames, mut made) = tokio::sync::mpsc::channel::<NeighbourMsg>(2);
+                let read = tokio::task::spawn_blocking(move || {
+                    workspaces.content_answer_each(&workspace, &asker, &body, |message| {
+                        // The asker's link ended: the rest of the answer has nowhere to go.
+                        let _ = frames.blocking_send(message);
+                    });
+                });
+                let mut room = Some(room);
+                while let Some(message) = made.recv().await {
+                    // The first answer goes in the room the ask took; the
+                    // rest wait while the asker's link is full.
+                    let sent = match room.take() {
+                        Some(room) => link.send_content_in(room, message).await,
+                        None => link.send_content(message).await,
+                    };
+                    if let Err(error) = sent {
+                        tracing::debug!(%error, "a content answer did not reach its asker");
+                    }
+                }
+                drop(room);
+                if let Err(error) = read.await {
+                    tracing::warn!(%error, "reading what a member asked for ended early");
+                }
+            });
+        }
+    });
+    sender
 }
 
 /// Contents an answer reads at once, on threads of their own: a member's

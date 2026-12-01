@@ -1706,7 +1706,7 @@ fn is_content(message: &NeighbourMsg) -> bool {
 /// host still takes content.
 async fn take_content(
     intake: &tokio::sync::mpsc::Sender<([u8; 32], NeighbourMsg)>,
-    asks: &tokio::sync::mpsc::Sender<([u8; 32], Vec<u8>)>,
+    asks: &tokio::sync::mpsc::UnboundedSender<([u8; 32], Vec<u8>)>,
     author: [u8; 32],
     message: NeighbourMsg,
 ) -> bool {
@@ -1715,7 +1715,7 @@ async fn take_content(
             return true;
         };
         // The answering is gone only with the host.
-        return asks.send((author, body)).await.is_ok();
+        return asks.send((author, body)).is_ok();
     }
     if !is_content(&message) {
         return true;
