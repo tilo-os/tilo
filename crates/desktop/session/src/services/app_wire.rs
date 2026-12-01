@@ -1239,12 +1239,12 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = "Reading lamp";
         moves.store(true, Ordering::SeqCst);
         assert!(services.poll());
-        let moved = parts.list(&services);
+        let relisted = parts.list(&services);
         assert_ne!(
-            moved, first,
+            relisted, first,
             "a page that lists another resource is another page"
         );
-        let page = parts.page(moved);
+        let page = parts.page(relisted);
         let fresh = super::services_page(&services, false);
         assert_eq!(
             page.revision, fresh.revision,
