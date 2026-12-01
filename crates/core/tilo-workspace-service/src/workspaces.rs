@@ -616,7 +616,22 @@ impl HostedWorkspace {
         self.device.is_some()
     }
     fn open(path: PathBuf, device: Option<&DeviceKeys>) -> Result<Self, String> {
-        let mut parts = peer_parts::PeerParts::open(&path)?;
+        let parts = peer_parts::PeerParts::open(&path)?;
+        let log = parts.files().change_log();
+        let opened = Self::opened(path, device, parts);
+        if opened.is_err() {
+            // This part never opened the workspace: its opening is given back, so a record that
+            // does not read is left on disk exactly as it was.
+            log.give_back_opening();
+        }
+        opened
+    }
+
+    fn opened(
+        path: PathBuf,
+        device: Option<&DeviceKeys>,
+        mut parts: peer_parts::PeerParts,
+    ) -> Result<Self, String> {
         let (mut record, mut peer, older) = read_kept(&path, &parts, true)?;
         select_exact_admission(&mut peer)?;
         // The file and its log's changes are the state as it was kept: changes go on being

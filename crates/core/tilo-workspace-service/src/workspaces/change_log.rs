@@ -755,6 +755,39 @@ impl ChangeLog {
         Ok(Some(file))
     }
 
+    /// A part that counted its opening ([`Self::count_opening`]) and found it cannot keep the
+    /// workspace takes the count back: the files are as they were before it opened. Only while
+    /// no part opened the workspace since this one did; a later part's opening stays counted.
+    pub(super) fn give_back_opening(&self) {
+        use std::io::{Seek as _, Write as _};
+        let Some((path, count)) = self.lock().opened.take() else {
+            return;
+        };
+        let Some(previous) = count.checked_sub(1) else {
+            return;
+        };
+        let (mut file, now) = match opened_count(&path) {
+            Ok(opened) => opened,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "a workspace's opening count was not given back"
+                );
+                return;
+            }
+        };
+        if now != count {
+            return;
+        }
+        if let Err(error) = file
+            .seek(std::io::SeekFrom::Start(0))
+            .and_then(|_| file.write_all(&previous.to_le_bytes()))
+            .map_err(|error| format!("{}: {error}", path.display()))
+        {
+            tracing::warn!(%error, "a workspace's opening count was not given back");
+        }
+    }
+
     /// Records appended to the log from now on are kept in `file` too: before a segment is
     /// removed, everything appended to it is made durable, as a start reads it from there once
     /// the log no longer holds it.
