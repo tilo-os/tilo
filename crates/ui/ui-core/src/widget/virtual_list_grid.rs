@@ -66,6 +66,10 @@ pub(super) struct ListGrid {
     pub(super) line_estimate: f64,
     /// The node standing in for the lines above the mounted ones.
     pub(super) above: Option<NodeId>,
+    /// Where the solve stood the room below the mounted lines, for the lines mounted then: the
+    /// layout grid places it after the lines as they were laid, a pixel or so off where their
+    /// heights add up to, so the room is sized from there to the heights' end.
+    pub(super) end_laid_at: Option<(Range<usize>, f64)>,
 }
 
 impl VirtualRows {
@@ -81,6 +85,7 @@ impl VirtualRows {
             kept: count,
             line_estimate,
             above: None,
+            end_laid_at: None,
         });
         self
     }
@@ -243,6 +248,16 @@ impl VirtualRows {
         }
     }
 
+    /// Where the room below the mounted lines starts: where the solve stood it while the same
+    /// lines are mounted, else where their heights end.
+    pub(super) fn end_room_top(&self) -> f64 {
+        self.grid
+            .as_ref()
+            .and_then(|grid| grid.end_laid_at.as_ref())
+            .filter(|(lines, _)| *lines == self.mounted_range)
+            .map_or_else(|| self.mounted_bottom(), |(_, top)| *top)
+    }
+
     /// Where the mounted rows of a grid end, as its heights have them.
     pub(super) fn mounted_bottom(&self) -> f64 {
         let end = self.mounted_range.end;
@@ -324,13 +339,24 @@ impl VirtualRows {
                 let _ = styles.set_style_of(child, style);
             }
         }
+        let first = self.mounted.first().map_or(0, |row| row.index);
         if columns == kept {
+            // At the columns its heights were kept for, the rooms above and below the mounted
+            // cards are what the heights make them, whatever a probe at another width set them to.
+            let rooms = [
+                above.map(|above| (above, Self::spanning_style(self.row_top(first)))),
+                self.natural.map(|natural| (natural, self.natural_style())),
+            ];
+            for (room, style) in rooms.into_iter().flatten() {
+                if styles.style_of(room) != Some(&style) {
+                    let _ = styles.set_style_of(room, style);
+                }
+            }
             return;
         }
         // At other columns than its heights were kept for, the lines above and below the mounted
         // cards are taken at the estimate.
         let len = self.model.len();
-        let first = self.mounted.first().map_or(0, |row| row.index);
         let rest = len.saturating_sub(self.mounted_range.end);
         let per_card = line_estimate / f64_of(columns);
         if let Some(above) = above {

@@ -1046,7 +1046,7 @@ impl VirtualRows {
         let rows = self.natural_end();
         if self.grid.is_some() {
             // A grid's rows stand in its cells: this node is the room below the mounted lines.
-            return Self::spanning_style(rows - self.mounted_bottom());
+            return Self::spanning_style(rows - self.end_room_top());
         }
         taffy::Style {
             size: taffy::Size {
@@ -2561,6 +2561,12 @@ impl Widget for VirtualRows {
         // A list as tall as its rows ends where the flow ended them, unless they come to more
         // than a fill list says it holds ([`NATURAL_MOST`]): then it says so again.
         if let Some(laid) = self.natural.and_then(|natural| taffy.layout(natural).ok()) {
+            // A grid's room below its lines starts where the layout grid placed it, a pixel or so
+            // off where the lines' heights end: the next remount sizes it from there.
+            let mounted = self.mounted_range.clone();
+            if let Some(grid) = self.grid.as_mut() {
+                grid.end_laid_at = Some((mounted, f64::from(laid.location.y)));
+            }
             // Past the most a fill list says it holds, the rows coming to a little more or less
             // changes nothing it shows.
             let at = f64::from(laid.location.y + laid.size.height);

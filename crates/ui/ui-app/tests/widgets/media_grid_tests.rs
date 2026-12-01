@@ -1,6 +1,8 @@
 //! A grid of ten thousand cards a host renders: laid out in the columns its width holds in the
 //! solve that first lays it out, costing the cards on screen as it scrolls, and keeping the cards
-//! the person looks at where they are while someone else adds cards above them.
+//! the person looks at where they are while someone else adds cards above them. A wallpaper
+//! picker's grid of wide cards, in a section of a scrolling page in a narrow window, settles into
+//! lines of the cards its width holds.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -353,4 +355,362 @@ fn arrows_move_a_line_of_cards_up_and_down_and_a_card_across() {
         shown.iter().any(|(name, _)| name == "card 9999"),
         "the keyboard's card is shown"
     );
+}
+
+/// The wallpaper picker's library: wide pictures, each titled and credited, as a host holds
+/// them.
+struct Wallpapers {
+    keys: Vec<String>,
+}
+
+impl Wallpapers {
+    fn of(count: usize) -> Self {
+        Self {
+            keys: (0..count).map(|card| format!("Wallpaper {card}")).collect(),
+        }
+    }
+}
+
+impl RowSource for Wallpapers {
+    fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    fn key_at(&self, index: usize) -> Option<String> {
+        self.keys.get(index).cloned()
+    }
+
+    fn index_of(&self, key: &str) -> Option<usize> {
+        self.keys.iter().position(|held| held == key)
+    }
+
+    fn request_range(&mut self, _range: Range<usize>, _open: Option<String>) {}
+
+    fn rendered(&self, _key: &str) -> bool {
+        true
+    }
+
+    fn read(
+        &mut self,
+        key: &str,
+        read: &mut dyn FnMut(&mut dyn Source) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        read(&mut Wallpaper(key))?;
+        Ok(true)
+    }
+
+    fn key_presenting(&self, _id: &str) -> Option<String> {
+        None
+    }
+
+    fn take_changes(&mut self) -> Vec<ListModelChange<String>> {
+        Vec::new()
+    }
+
+    fn has_changes(&self) -> bool {
+        false
+    }
+}
+
+/// The catalogue a window answers for: the keys at once, and each row's card when the list asks
+/// for the range it shows, as a window's rows arrive.
+struct LazyWallpapers {
+    keys: Vec<String>,
+    rendered: std::collections::HashSet<String>,
+    changes: Vec<ListModelChange<String>>,
+}
+
+impl LazyWallpapers {
+    fn of(count: usize) -> Self {
+        Self {
+            keys: (0..count).map(|card| format!("Wallpaper {card}")).collect(),
+            rendered: std::collections::HashSet::new(),
+            changes: Vec::new(),
+        }
+    }
+}
+
+impl RowSource for LazyWallpapers {
+    fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    fn key_at(&self, index: usize) -> Option<String> {
+        self.keys.get(index).cloned()
+    }
+
+    fn index_of(&self, key: &str) -> Option<usize> {
+        self.keys.iter().position(|held| held == key)
+    }
+
+    fn request_range(&mut self, range: Range<usize>, _open: Option<String>) {
+        let mut arrived = Vec::new();
+        for index in range {
+            let Some(key) = self.keys.get(index) else {
+                continue;
+            };
+            if self.rendered.insert(key.clone()) {
+                arrived.push(key.clone());
+            }
+        }
+        if !arrived.is_empty() {
+            self.changes
+                .push(ListModelChange::RowsChanged { keys: arrived });
+        }
+    }
+
+    fn rendered(&self, key: &str) -> bool {
+        self.rendered.contains(key)
+    }
+
+    fn read(
+        &mut self,
+        key: &str,
+        read: &mut dyn FnMut(&mut dyn Source) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        if !self.rendered.contains(key) {
+            return Ok(false);
+        }
+        read(&mut Wallpaper(key))?;
+        Ok(true)
+    }
+
+    fn key_presenting(&self, _id: &str) -> Option<String> {
+        None
+    }
+
+    fn take_changes(&mut self) -> Vec<ListModelChange<String>> {
+        std::mem::take(&mut self.changes)
+    }
+
+    fn has_changes(&self) -> bool {
+        !self.changes.is_empty()
+    }
+}
+
+/// One wallpaper, as the host renders it: a wide picture with a title and its credit under it.
+struct Wallpaper<'a>(&'a str);
+
+impl Source for Wallpaper<'_> {
+    fn key(&self) -> &str {
+        self.0
+    }
+
+    fn prop(&mut self, name: &str) -> Option<Value> {
+        match name {
+            "title" => Some(Value::Text(self.0.to_owned())),
+            "aspect" => Some(Value::Choice("wide".to_owned())),
+            "meta" => Some(Value::List(vec![
+                Value::Text("An Author".to_owned()),
+                Value::Text("CC0".to_owned()),
+            ])),
+            _ => None,
+        }
+    }
+
+    fn event(&mut self, _name: &str) -> Event {
+        Event::None
+    }
+
+    fn binding(&mut self, _name: &str) -> Option<BoundValue> {
+        None
+    }
+
+    fn children(&mut self, _part: &str) -> Vec<tilo_ui_base::widget::Element> {
+        Vec::new()
+    }
+
+    fn components(
+        &mut self,
+        _part: &str,
+        _read: &mut dyn FnMut(&mut dyn Source) -> Result<(), String>,
+    ) -> Result<usize, String> {
+        Ok(0)
+    }
+}
+
+/// The wallpaper grid as the Settings view gives it: small cards, the host's.
+struct WallpaperGrid(SharedRows);
+
+impl Source for WallpaperGrid {
+    fn key(&self) -> &str {
+        "wallpaper"
+    }
+
+    fn prop(&mut self, name: &str) -> Option<Value> {
+        (name == "size").then(|| Value::Choice("small".to_owned()))
+    }
+
+    fn event(&mut self, _name: &str) -> Event {
+        Event::None
+    }
+
+    fn binding(&mut self, _name: &str) -> Option<BoundValue> {
+        None
+    }
+
+    fn children(&mut self, _part: &str) -> Vec<tilo_ui_base::widget::Element> {
+        Vec::new()
+    }
+
+    fn components(
+        &mut self,
+        _part: &str,
+        _read: &mut dyn FnMut(&mut dyn Source) -> Result<(), String>,
+    ) -> Result<usize, String> {
+        Ok(0)
+    }
+
+    fn rows(&mut self, part: &str) -> Option<SharedRows> {
+        (part == "items").then(|| Rc::clone(&self.0))
+    }
+}
+
+/// The grid, built over `rows` as the Settings view gives it.
+fn wallpaper_grid(rows: SharedRows) -> MediaGrid {
+    let props = MediaGridProps::from_source(&mut WallpaperGrid(rows)).expect("the grid reads");
+    MediaGrid::from_props("wallpaper", props)
+}
+
+/// The Settings window's Appearance page: the wallpaper picker's grid of wide cards in a
+/// section of a scrolling page, as the view lays it out.
+fn appearance_page(rows: SharedRows, viewport: (u32, u32)) -> Driver {
+    use tilo_ui_app::widget::{Page, Section};
+    let page = Page::new().full_width().section(Box::new(Section::titled(
+        "Wallpaper",
+        vec![Box::new(wallpaper_grid(rows))],
+    )));
+    Driver::new_with_theme(
+        tilo_ui_app::State::new(),
+        Box::new(page),
+        viewport,
+        Theme::dark(),
+    )
+}
+
+/// Run frames until the window owes none, no more than `frames`.
+fn settle_within(window: &mut Driver, frames: usize) -> bool {
+    for _ in 0..frames {
+        if !window.frame_owed() {
+            return true;
+        }
+        let _ = window.poll_frame();
+    }
+    !window.frame_owed()
+}
+
+/// The widths a strip window gives the page, the page keeping a gutter each side: the
+/// narrowest that holds two cards a line, the next that holds three, the session's own window,
+/// and a wide one.
+const NARROW_WINDOWS: [u32; 4] = [388, 518 + 48, 604, 760];
+
+/// The wallpaper picker lays out in the narrow column the Settings window gives it: its frames
+/// settle, no layout is skipped, and the pictures stand as cards.
+#[test]
+fn the_wallpaper_grid_lays_out_on_the_appearance_page_at_every_narrow_width() {
+    // What arrives fades in: the grid is held to its layout settling, not to the fade's clock.
+    let _settled = tilo_ui_base::motion::testing::settled();
+    for width in NARROW_WINDOWS {
+        for count in [6, 16, 30] {
+            let rows: SharedRows = Rc::new(RefCell::new(Wallpapers::of(count)));
+            let mut window = appearance_page(rows, (width, 784));
+            assert!(
+                settle_within(&mut window, 60),
+                "the {count}-card grid at {width}px settles"
+            );
+            assert_eq!(
+                window.take_skip_report(),
+                None,
+                "the {count}-card grid is laid out at {width}px"
+            );
+            assert!(
+                !cards(&window).is_empty(),
+                "the pictures stand as cards at {width}px"
+            );
+        }
+    }
+}
+
+/// The window's rows arrive after the list asks for them: the grid settles with them, and the
+/// cards that came stand in lines of the window's width.
+#[test]
+fn the_wallpaper_grid_settles_as_its_pictures_arrive() {
+    // What arrives fades in: the grid is held to its layout settling, not to the fade's clock.
+    let _settled = tilo_ui_base::motion::testing::settled();
+    for width in [388, 604] {
+        for count in [6, 16] {
+            let rows: SharedRows = Rc::new(RefCell::new(LazyWallpapers::of(count)));
+            let mut window = appearance_page(rows, (width, 784));
+            assert!(
+                settle_within(&mut window, 60),
+                "the {count}-card grid settles as its rows arrive at {width}px"
+            );
+            assert_eq!(
+                window.take_skip_report(),
+                None,
+                "the {count}-card grid is laid out as its rows arrive at {width}px"
+            );
+            assert!(
+                !cards(&window).is_empty(),
+                "the rows that arrived stand as cards at {width}px"
+            );
+        }
+    }
+}
+
+/// A display of one and a half device pixels per point rounds each edge to another pixel: the
+/// grid still settles, on the pixels its rows are drawn at.
+#[test]
+fn the_wallpaper_grid_settles_on_a_high_density_display() {
+    // What arrives fades in: the grid is held to its layout settling, not to the fade's clock.
+    let _settled = tilo_ui_base::motion::testing::settled();
+    for width in [388, 604] {
+        for count in [6, 16] {
+            let rows: SharedRows = Rc::new(RefCell::new(Wallpapers::of(count)));
+            let mut window = appearance_page(rows, (width, 784));
+            window
+                .set_input_scale(1.5)
+                .expect("a display of one and a half device pixels per point");
+            assert!(
+                settle_within(&mut window, 60),
+                "the {count}-card grid settles at {width}px at 1.5x"
+            );
+            assert_eq!(
+                window.take_skip_report(),
+                None,
+                "the {count}-card grid is laid out at {width}px at 1.5x"
+            );
+            assert!(!cards(&window).is_empty());
+        }
+    }
+}
+
+/// The same grid on its own, as the existing tests give it: at a narrow width its cards stand
+/// two to a line, and the window settles.
+#[test]
+fn the_wallpaper_grid_lays_out_on_its_own_at_a_narrow_width() {
+    // What arrives fades in: the grid is held to its layout settling, not to the fade's clock.
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let rows: SharedRows = Rc::new(RefCell::new(Wallpapers::of(6)));
+    let mut window = Driver::for_root(
+        tilo_ui_app::State::new(),
+        wallpaper_grid(rows),
+        (340, 784),
+        Theme::dark(),
+    );
+    assert!(
+        settle_within(&mut window, 60),
+        "the grid on its own at 340px settles"
+    );
+    assert_eq!(
+        window.take_skip_report(),
+        None,
+        "the grid on its own is laid out at 340px"
+    );
+    let shown = cards(&window);
+    let line = shown
+        .iter()
+        .take_while(|(_, rect)| (rect.y0 - shown[0].1.y0).abs() < 0.5)
+        .count();
+    assert_eq!(line, 2, "two cards to a line at 340px: {shown:?}");
 }
