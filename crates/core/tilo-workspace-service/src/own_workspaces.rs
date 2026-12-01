@@ -220,20 +220,24 @@ impl WorkspaceService {
         target: RemoteActionTarget,
         arguments: Map<String, Value>,
     ) -> Result<Value, OwnError> {
-        let pending = self
-            .actions()
-            .ok_or_else(|| {
-                OwnError::Failed("this workspace service answers nothing while it ends".into())
-            })?
-            .serve_host(
-                &local_caller(caller),
-                caller,
-                RemoteActionMessage::Invoke(invocation(target, arguments)),
-            )
-            .ok_or_else(|| {
-                OwnError::Failed("this workspace service does not answer in process".into())
-            })?;
-        answered(pending).await
+        let actions = self.actions().ok_or_else(|| {
+            OwnError::Failed("this workspace service answers nothing while it ends".into())
+        })?;
+        let asking = local_caller(caller);
+        let request = invocation(target, arguments);
+        let id = request.invocation;
+        let serve = |message| actions.serve_host(&asking, caller, message);
+        let receipt = serve(RemoteActionMessage::Invoke(request)).ok_or_else(|| {
+            OwnError::Failed("this workspace service does not answer in process".into())
+        })?;
+        // A call the host takes up is followed to what it answered: its caller hears the value or
+        // the refusal, never a bare "taken up" it has to guess about.
+        match asked_or_answered(serve, id, receipt).await? {
+            Held::Answered(value) => Ok(value),
+            Held::Awaiting { .. } => Err(OwnError::Failed(
+                "the call waits for its person, and its caller asked for its answer".into(),
+            )),
+        }
     }
 
     /// Hold `workspace`, a workspace called `name`, on this host for `caller`,
@@ -305,23 +309,6 @@ impl WorkspaceService {
         Ok(tilo_workspace_join::encode_invitation_text(
             &entered.invitation.decode()?.signed_invitation,
         ))
-    }
-}
-
-/// What the service answered `pending` with: the value the operation answered, or why it did not.
-async fn answered(pending: Pending<RemoteActionMessage>) -> Result<Value, OwnError> {
-    let failed = |why: &str| Err(OwnError::Failed(why.to_owned()));
-    match pending.await {
-        Some(RemoteActionMessage::Receipt(receipt)) => match receipt.status {
-            ReceiptStatus::Completed { output } => Ok(output.value.unwrap_or_default()),
-            ReceiptStatus::Rejected { error } => Err(OwnError::Refused(error)),
-            ReceiptStatus::Failed { error } => Err(OwnError::Failed(error.message)),
-            ReceiptStatus::Accepted | ReceiptStatus::Cancelled { .. } => {
-                failed("the request did not finish")
-            }
-        },
-        Some(_) => failed("the workspace service answered with something else"),
-        None => failed("the workspace service dropped the request"),
     }
 }
 
