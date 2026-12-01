@@ -84,7 +84,6 @@ core = [
     "tilo-mcp -> tilo-test-env",
     "tilo-package-store -> tilo-formats",
     "tilo-peer-state -> tilo-desktop-model",
-    "tilo-peer-state -> tilo-session-core",
     "tilo-person-services -> account-credentials",
     "tilo-person-services -> tilo-account-probe",
     "tilo-person-services -> tilo-accounts",

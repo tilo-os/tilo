@@ -5,7 +5,18 @@
 //! the workspace's other devices then draw: a page one device opens arrives over
 //! the peer replication and stands on another device's shell, with what the first
 //! device changed about it afterwards.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::too_many_lines,
+    reason = "in a test these are the assertion, not a hazard"
+)]
+
 use std::collections::HashMap;
+
+tilo_automerge_isolate::test_worker!();
 
 use automerge::AutoCommit;
 use ed25519_dalek::SigningKey;
@@ -15,11 +26,11 @@ use tilo_desktop_model::{Layout, StripId, WindowWidth, Workspace, WorkspaceId, s
 use tilo_session_core::desktop::state::DesktopHandle;
 use tilo_user_identity::{DeviceCert, RevocationList};
 
-use crate::join::Role;
-use crate::owner::testing::receive;
-use crate::{NeighbourMsg, StatePeer};
+use collab_types::Role;
+use tilo_peer_state::owner::testing::receive;
+use tilo_peer_state::{NeighbourMsg, StatePeer};
 
-use crate::fixture::{at, member_cert};
+use tilo_peer_state::fixture::{at, member_cert};
 const WORKSPACE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab";
 
 fn tab(id: u64) -> Tab {
@@ -87,11 +98,11 @@ fn workspace_with(role: Role) -> (StatePeer, String, SigningKey, DeviceCert) {
     let mut record = AutoCommit::new();
     shared_resource::write(&mut record, &desktop(&[(1, &owner_person)])).unwrap();
     record.commit();
-    crate::fixture::found(
+    tilo_peer_state::fixture::found(
         &mut peer,
         (&owner_key, &owner),
         std::slice::from_ref(&owner),
-        vec![crate::fixture::document(
+        vec![tilo_peer_state::fixture::document(
             DESKTOP_APP,
             DESKTOP_DOCUMENT,
             DESKTOP_KIND,
@@ -102,12 +113,12 @@ fn workspace_with(role: Role) -> (StatePeer, String, SigningKey, DeviceCert) {
 
     let guest_key = SigningKey::from_bytes(&[42; 32]);
     let guest = member_cert(&SigningKey::from_bytes(&[41; 32]), &guest_key, "guest");
-    let signed = crate::fixture::invitation(&peer, &owner_key, at(), |grant| {
+    let signed = tilo_peer_state::fixture::invitation(&peer, &owner_key, at(), |grant| {
         grant.role = role;
         grant.nonce = [43; 16];
         grant.recipient_user_public_key = Some(guest.user_public_key);
     });
-    let redemption = crate::fixture::redeem(&signed, (&guest_key, &guest), 44, at());
+    let redemption = tilo_peer_state::fixture::redeem(&signed, (&guest_key, &guest), 44, at());
     assert!(
         peer.governance_mut()
             .admit_invited_member(&redemption, &guest_key, at())
@@ -243,7 +254,7 @@ fn signed(
     );
     collab_types::sign_op(&mut envelope, key).unwrap();
     NeighbourMsg::AppDocument {
-        peer: crate::peer_handle(author.as_bytes()),
+        peer: tilo_peer_state::peer_handle(author.as_bytes()),
         app_id: DESKTOP_APP.into(),
         cluster_id: WORKSPACE.into(),
         document_id: record.into(),
@@ -285,7 +296,7 @@ tilo_test_env::scenario! {
         });
         let taken = peer
             .receive_from(
-                crate::TransportOrigin::ServerDelta(guest.device_public_key),
+                tilo_peer_state::TransportOrigin::ServerDelta(guest.device_public_key),
                 looks,
                 at(),
             )
@@ -504,7 +515,7 @@ fn strip_names(peer: &StatePeer) -> Vec<String> {
 fn desktop_with_page(owner: &str, person: &str, title: &str, record: &str) -> SharedDesktop {
     let mut desktop = desktop(&[(1, owner), (2, person)]);
     let page = &mut desktop.tree.workspaces[0].strips[0].window_groups[1].tabs[0];
-    page.title = title.to_owned();
+    title.clone_into(&mut page.title);
     desktop.records.push((page.id, record.to_owned()));
     desktop
 }

@@ -123,7 +123,6 @@ tilo-net = { path = "../../platform/tilo-net", features = ["webtransport"] }
 rustls.workspace = true
 rcgen.workspace = true
 sha2.workspace = true
-tilo-session-core = { path = "../../desktop/session-core" }
 
 # The workspace engine's integration tests: one binary, its files included as
 # modules by `tests/it.rs` (a file per binary linked the whole crate once
