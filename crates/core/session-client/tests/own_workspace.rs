@@ -725,6 +725,22 @@ async fn an_agent_held_to_one_workspace_makes_another_only_at_its_persons_root()
         .unwrap();
     assert_eq!(device.join(&own.workspace).await.unwrap(), own.workspace_id);
     take_in(bob_workspaces, workspaces, &own.workspace).await;
+    // Opening the site and entering the workspace it made for him writes no choice of it: only
+    // his press of make there lists the site among his servers.
+    let listed =
+        tilo_workspace_service::workspaces::servers::read_on(bob_workspaces, &own.workspace)
+            .await
+            .expect("his servers record reads");
+    assert!(
+        listed
+            .servers
+            .get(&tilo_workspace_service::workspaces::servers::device_id(
+                &host_device.cert.device_public_key
+            ))
+            .is_none(),
+        "opening the site writes no listing of it: {:?}",
+        listed.servers.iter().map(|(id, _)| id).collect::<Vec<_>>()
+    );
 
     // A key Bob made for that one workspace.
     let script_key = new_key();
@@ -827,6 +843,50 @@ async fn an_agent_held_to_one_workspace_makes_another_only_at_its_persons_root()
         .answer_of(&plans, FOLLOWING)
         .await
         .expect("his yes makes it, and the key reads it");
+    // His yes is his choice of the site: it is listed among his servers, as his own device's
+    // change.
+    let site =
+        tilo_workspace_service::workspaces::servers::device_id(&host_device.cert.device_public_key);
+    let listed =
+        tilo_workspace_service::workspaces::servers::read_on(bob_workspaces, &own.workspace)
+            .await
+            .expect("his servers record reads");
+    assert!(
+        listed.servers.get(&site).is_some(),
+        "his yes lists the site among his servers: {:?}",
+        listed.servers.iter().map(|(id, _)| id).collect::<Vec<_>>()
+    );
+    let bytes = tilo_workspace_service::workspaces::person_workspace::document_on(
+        bob_workspaces,
+        &own.workspace,
+        tilo_workspace_service::workspaces::servers::SERVERS,
+    )
+    .await
+    .expect("the servers record reads")
+    .expect("his computer holds it");
+    let doc = automerge::AutoCommit::load(&bytes).expect("the servers record loads");
+    let (automerge::Value::Object(automerge::ObjType::Map), servers) =
+        automerge::ReadDoc::get(&doc, automerge::ROOT, "servers")
+            .expect("the record reads")
+            .expect("the record lists servers")
+    else {
+        panic!("the servers record holds a list");
+    };
+    let (automerge::Value::Object(automerge::ObjType::Map), entry) =
+        automerge::ReadDoc::get(&doc, &servers, site.as_str())
+            .expect("the record reads")
+            .expect("the site is listed")
+    else {
+        panic!("the site's listing is an entry");
+    };
+    let automerge::ObjId::Id(_, writer, _) = entry else {
+        panic!("the listing has an author");
+    };
+    assert_eq!(
+        writer,
+        automerge::ActorId::from(bob_computer.cert.device_public_key.to_vec()),
+        "Bob's own device wrote the listing his yes chose"
+    );
     let made_workspace = made["workspace"].as_str().unwrap().to_owned();
     assert_eq!(made["name"], json!("Plans"), "{made}");
     assert!(

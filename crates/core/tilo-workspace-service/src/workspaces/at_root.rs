@@ -235,6 +235,11 @@ impl Place {
         [Fact::new("Kept at", site), Fact::new("Address", address)]
     }
 
+    /// The device it names, where its address reads as one.
+    fn device(&self) -> Option<[u8; 32]> {
+        hex::decode(&self.device).ok()?.try_into().ok()
+    }
+
     /// Where the make is placed, once the site's signed address is checked: the device that
     /// signs it, and the address it answers at for `workspace`.
     ///
@@ -484,6 +489,47 @@ impl Workspaces {
         })
         .and_then(|(_, answer)| answer.ok())
         .unwrap_or(tilo_action_policy::Answer::Deny)
+    }
+
+    /// List the site at `(device, address)`, called `site`, in the person's servers record here,
+    /// as this device of theirs: the same signed change a `server add` makes, written by the
+    /// person's own yes on this device before the workspace it names is made there. A site the
+    /// record lists at that address already is listed once.
+    async fn list_their_site(
+        &self,
+        person: [u8; 32],
+        (device, address): ([u8; 32], iroh_base::EndpointAddr),
+        site: &str,
+    ) -> Result<(), String> {
+        if !crate::workspaces::person_workspace::holds_person_workspace_of(self, &person).await {
+            return Err(
+                "this device holds no copy of the person's own workspace, so their choice cannot                  be listed there"
+                    .to_owned(),
+            );
+        }
+        let endpoint = serde_json::to_string(&address).map_err(|error| error.to_string())?;
+        let listed = crate::workspaces::servers::read(self)
+            .await
+            .ok()
+            .and_then(|servers| {
+                servers
+                    .servers
+                    .get(&crate::workspaces::servers::device_id(&device))
+                    .cloned()
+            })
+            .is_some_and(|server| server.endpoint == endpoint);
+        if listed {
+            return Ok(());
+        }
+        crate::workspaces::servers::apply(
+            self,
+            crate::workspaces::servers::Servers::ENROLL_SERVER.with((
+                hex::encode(device),
+                site.to_owned(),
+                endpoint,
+            )),
+        )
+        .await
     }
 
     /// Whether the person's servers record lists `device` because one of the person's own devices
@@ -938,6 +984,10 @@ impl AtRoot {
                  place: nothing was made",
             ));
         }
+        // The person's yes here is their choice of the site the question named, answered on this
+        // device of theirs: it is listed among their servers as this device's change before the
+        // workspace is made. A make run without it, as their grants allow, lists nothing.
+        let approved = approval.is_some();
         // Picked among the choices the person was shown with the question, and only then.
         let let_in = asked.enters()
             || approval.is_some_and(|approval| {
@@ -957,6 +1007,18 @@ impl AtRoot {
                 .unwrap_or_else(|| made_id(invocation));
             // Where it is placed: the site the make named, its address checked against its key,
             // the workspace, and the person's own keepers before anything is founded there.
+            // The person's yes at this device is their choice of the site the question named: it
+            // is listed among their servers first, as this device's change, and then the site's
+            // address is checked, which their own listing is what makes one of theirs.
+            if approved
+                && let Some(at) = place.device()
+                && at != this_device
+                && let Err(why) = workspaces
+                    .list_their_site(person, (at, place.address.clone()), &place.site)
+                    .await
+            {
+                return failed(invocation, &why);
+            }
             let placed_at = match place.verified(&workspaces, person, &workspace).await {
                 Ok((at, address)) => (at != this_device).then_some((at, address)),
                 Err(why) => return failed(invocation, &why),
