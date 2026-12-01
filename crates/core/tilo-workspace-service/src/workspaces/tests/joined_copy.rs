@@ -1034,7 +1034,12 @@ async fn a_layout_written_whole_again_on_a_joined_copy_is_answered() {
 /// How long the home device may take to hold a surface once a device that keeps it links: one
 /// ask and its answer on a link that just started. A host that asked again only once its earlier
 /// ask lapsed would hold it a minute later.
+#[cfg(feature = "agents")]
 const ASKED_ON_LINK: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The app whose surface the home device lacks until the laptop links.
+#[cfg(feature = "agents")]
+const OTHER: &str = "test.other";
 
 /// The home device lacks the surface a change names. It asks the desk, which keeps none of it and
 /// says so. Then the laptop, which runs that version, links: the home device asks again as that
@@ -1043,8 +1048,6 @@ const ASKED_ON_LINK: std::time::Duration = std::time::Duration::from_secs(20);
 #[cfg(feature = "agents")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_host_asks_again_for_a_surface_it_lacks_when_a_device_links() {
-    use tilo_lock::MutexRecover as _;
-    const OTHER: &str = "test.other";
     // The surfaces a device keeps are the process's: no other test runs here.
     if !tilo_test_env::in_own_process_here(
         module_path!(),
@@ -1073,7 +1076,8 @@ async fn a_host_asks_again_for_a_surface_it_lacks_when_a_device_links() {
             .inner
             .content
             .surfaces_lacked
-            .lock_recover()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(&hash)
         {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
