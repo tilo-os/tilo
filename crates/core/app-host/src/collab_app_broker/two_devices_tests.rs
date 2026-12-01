@@ -500,7 +500,7 @@ fn refused_by_the_grant(laptop: &Arc<AppBrokerState>, workspace: &str, asked: &I
     {
         Ok(ReceiptStatus::Rejected {
             error: ActionCallError::Refused { reason },
-        }) => assert_eq!(reason, own_device::missing_drive_grant(REMOTE, true)),
+        }) => assert_eq!(reason, own_device::missing_drive_grant("Settings", true)),
         other => panic!("the desktop refuses in words naming the grant: {other:?}"),
     }
 }
@@ -575,7 +575,7 @@ tilo_test_env::scenario! {
         {
             Ok(ReceiptStatus::Rejected {
                 error: ActionCallError::Refused { reason },
-            }) => assert_eq!(reason, own_device::missing_drive_grant(REMOTE, true)),
+            }) => assert_eq!(reason, own_device::missing_drive_grant("Settings", true)),
             other => panic!("the desktop refuses in words naming the grant: {other:?}"),
         }
     }

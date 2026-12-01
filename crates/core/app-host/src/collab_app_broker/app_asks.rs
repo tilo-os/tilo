@@ -291,13 +291,24 @@ impl AppBrokerState {
         })
     }
 
-    /// The name the person knows app `app` by: its installed manifest's, else its id.
+    /// The name the person knows app `app` by: its installed manifest's, else the name the
+    /// session's apps give it, else its id in words. Never the id: a question titled
+    /// `so.tilo.contacts` names nothing a person knows, and an installed app whose catalogue
+    /// entry names it by its id (a tilolang app's) has no name of its own there.
     pub(super) fn app_title(&self, app: &str) -> String {
         self.services
             .launcher
             .as_ref()
             .and_then(|launcher| launcher.applications_for(app).into_iter().next())
-            .map_or_else(|| app.to_owned(), |installed| installed.display_name)
+            .map(|installed| installed.display_name)
+            .filter(|name| !name.trim().is_empty() && name != app)
+            .unwrap_or_else(|| {
+                let language = settings_store::appearance::preferred_language();
+                collab_types::history::authors::app_name(
+                    app,
+                    language.as_deref().unwrap_or("en-US"),
+                )
+            })
     }
 
     /// Answer `message` of app `app`'s connection, made as `caller`, when it follows or cancels

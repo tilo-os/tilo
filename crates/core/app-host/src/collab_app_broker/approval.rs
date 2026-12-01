@@ -387,7 +387,20 @@ pub(super) fn described(
             .collect();
     }
     let kind = descriptor.contract.kind;
-    facts.destructive = kind == tilo_actions::ActionKind::Outside;
+    // Only what reaches past the workspace is beyond Undo, and of that only what takes something
+    // away is destructive: a step its contract declares destructive or privileged (removing an
+    // identity, revoking a device), or an edit whose argument decides (removing an item of a
+    // collection Undo does not keep). Telling notifications who the favourites are, or importing
+    // media, takes nothing away.
+    let contract = &descriptor.contract;
+    let takes_away = matches!(
+        contract.risk,
+        tilo_actions::RiskLevel::Destructive | tilo_actions::RiskLevel::Privileged
+    ) || contract
+        .tags
+        .iter()
+        .any(|tag| tag == tilo_actions::ARGUMENT_RISK_TAG);
+    facts.destructive = kind == tilo_actions::ActionKind::Outside && takes_away;
     facts.name.clone_from(&descriptor.action_label);
     facts.verb = descriptor.action_label;
     facts.on = Some(descriptor.resource_label.clone()).filter(|label| !label.is_empty());
@@ -401,7 +414,50 @@ pub(super) fn described(
 
 #[cfg(test)]
 mod tests {
-    use super::resource_in_words;
+    use super::{described, resource_in_words};
+    use tilo_actions::remote::asked::AskedFacts;
+    use tilo_actions::{ActionKind, RiskLevel};
+
+    /// What the person is asked of an action that reaches past the workspace with `risk`.
+    fn asked_of_outside(risk: RiskLevel) -> AskedFacts {
+        let descriptor = tilo_actions::ActionDescriptor {
+            did: None,
+            state: tilo_actions::ActionState::default(),
+            semantic_identity: None,
+            address: tilo_actions::ActionAddress::new("tl:so.tilo.contacts", "publish-priority"),
+            resource_kind: "so.tilo.contacts.book".into(),
+            resource_label: "Book".into(),
+            action_label: "Tell notifications who your favorites are".into(),
+            keywords: Vec::new(),
+            icon: None,
+            description: None,
+            locus: tilo_actions::ExecutionLocus::default(),
+            kind: tilo_actions::OperationKind::Effect,
+            contract: tilo_actions::ActionContract {
+                kind: ActionKind::Outside,
+                risk,
+                ..tilo_actions::ActionContract::default()
+            },
+            input: tilo_actions::InputSpec::None,
+            params: Vec::new(),
+            view: None,
+        };
+        described(
+            AskedFacts::default(),
+            descriptor,
+            &tilo_actions::remote::InvokeArgument::None,
+        )
+    }
+
+    /// Telling another service something takes nothing away: its question is no warning that
+    /// Undo can't bring something back. A step declared destructive, or a privileged one past
+    /// the workspace, is.
+    #[test]
+    fn reaching_past_the_workspace_alone_destroys_nothing() {
+        assert!(!asked_of_outside(RiskLevel::Low).destructive);
+        assert!(asked_of_outside(RiskLevel::Destructive).destructive);
+        assert!(asked_of_outside(RiskLevel::Privileged).destructive);
+    }
 
     /// A record nothing in the catalogue names is still said in words the person reads, and one
     /// that names no part says nothing rather than a slash.

@@ -955,7 +955,7 @@ mod tests {
             match invoked(&state, &other_caller, &other) {
                 Err(ActionCallError::Refused { reason }) => assert_eq!(
                     reason,
-                    own_device::missing_drive_grant(SETTINGS, false),
+                    own_device::missing_drive_grant("Settings", false),
                     "the refusal names the missing grant"
                 ),
                 other => panic!("expected a refusal naming the grant, got {other:?}"),
@@ -1108,7 +1108,7 @@ mod tests {
                     error: ActionCallError::Refused { reason },
                 }) => assert_eq!(
                     reason,
-                    own_device::missing_drive_grant(SETTINGS, false),
+                    own_device::missing_drive_grant("Settings", false),
                     "the refusal names the missing grant"
                 ),
                 other => panic!("expected a refusal naming the grant, got {other:?}"),

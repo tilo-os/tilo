@@ -139,7 +139,8 @@ fn waits_to_import() -> ActionCallError {
         on: Some("Legacy media".into()),
         name: "Import".into(),
         verb: "Import".into(),
-        destructive: true,
+        // Importing reaches past the workspace and takes nothing away.
+        destructive: false,
         plural: Some("Legacy media".into()),
         kind: RESOURCE.into(),
         effect: Some(tilo_action_types::ActionKind::Outside),

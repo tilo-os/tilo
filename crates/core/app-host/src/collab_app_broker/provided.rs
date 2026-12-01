@@ -3299,6 +3299,7 @@ mod registered_ask_tests {
             kind: tilo_actions::OperationKind::Effect,
             contract: tilo_actions::ActionContract {
                 kind: tilo_actions::ActionKind::Outside,
+                risk: tilo_actions::RiskLevel::Destructive,
                 confirmation: tilo_actions::ConfirmationPolicy::Confirm,
                 ..tilo_actions::ActionContract::default()
             },
