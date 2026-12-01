@@ -1184,3 +1184,56 @@ async fn an_agents_delete_waits_for_its_person_and_is_followed_to_their_answer()
         assert!(signed, "the person's device signed the deletion on their yes");
     }
 }
+
+/// The daemon's start opens the device's workspaces from a thread of its own, on the part's
+/// runtime, whose timers and sockets only that runtime's thread turns. With that thread held, a
+/// wait inside the open, bounded as it may be, never ends: the open is given up after its own
+/// deadline with an error that names it, rather than the start waiting in silence. Once the
+/// runtime is free again, the same open finishes.
+#[test]
+fn an_open_whose_runtime_is_held_fails_saying_what_did_not_finish() {
+    let part = tilo_rt::Part::begin().expect("a part's runtime");
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (holding, holds) = std::sync::mpsc::channel::<()>();
+    tilo_rt::part().handle().spawn(async move {
+        holding.send(()).unwrap();
+        // A task that blocks the runtime's one thread: what a synchronous wait on it does.
+        let _ = held.recv();
+    });
+    holds.recv().unwrap();
+
+    let began = std::time::Instant::now();
+    let error = super::block_on_owned_within(
+        "opening this device's workspaces",
+        Duration::from_millis(300),
+        async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        },
+    )
+    .expect_err("an open whose runtime is held does not finish");
+    let waited = began.elapsed();
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(
+        error
+            .to_string()
+            .starts_with("opening this device's workspaces did not finish within"),
+        "{error}"
+    );
+    assert!(
+        waited < Duration::from_secs(5),
+        "the open was given up at its deadline, not after {waited:?}"
+    );
+
+    release.send(()).unwrap();
+    let opened = super::block_on_owned_within(
+        "opening this device's workspaces",
+        Duration::from_secs(30),
+        async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            "opened"
+        },
+    )
+    .expect("an open on a free runtime finishes");
+    assert_eq!(opened, "opened");
+    part.end(Duration::from_secs(1));
+}

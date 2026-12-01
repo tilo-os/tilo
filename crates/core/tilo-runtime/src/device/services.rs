@@ -17,7 +17,9 @@
 
 use super::commits::{RecordCreation, ServiceCommits};
 use super::ticket::Tickets;
-use super::workspaces::{MemberListGrants, Opening, ServiceWorkspaces, block_on_owned};
+use super::workspaces::{
+    MemberListGrants, Opening, ServiceWorkspaces, block_on_owned, block_on_owned_within,
+};
 use super::{host_runs, take_work};
 #[cfg(unix)]
 use crate::host;
@@ -2878,6 +2880,7 @@ impl Daemon {
         let lan = super::lan::Lan::new(identity.cert.clone());
         // The device's endpoint, which its daemon keeps from its first part on, is the one every
         // part serves on: the device is reached at one port with one connection for its key.
+        stage("binding the device's endpoint");
         let (endpoint, relay) = match (bound, keeping.as_mut()) {
             // A server binds its own endpoint with the packet relay it runs: the one its last
             // part bound is let go of first, so the address can be bound again with the relay.
@@ -2943,6 +2946,7 @@ impl Daemon {
         );
         #[cfg(not(feature = "agents"))]
         let app_serving = key_sessions_serving;
+        stage("opening the device's workspaces");
         let workspaces = open_workspaces(
             &identity,
             endpoint,
@@ -4462,22 +4466,37 @@ fn open_workspaces(
         Box::new(keeping.configuring())
             as Box<dyn FnOnce(ServiceConfig) -> ServiceConfig + Send + 'static>
     });
-    block_on_owned(async move {
-        ServiceWorkspaces::open(Opening {
-            dir: &dir,
-            key: &key,
-            identity: device,
-            endpoint,
-            seal_checks: Arc::new(BrokerSealChecks(brokers)),
-            apps,
-            configure,
-            founding_registries,
-            itself,
-        })
-        .await
-    })
+    block_on_owned_within(
+        "opening this device's workspaces",
+        WORKSPACES_OPEN_WITHIN,
+        async move {
+            ServiceWorkspaces::open(Opening {
+                dir: &dir,
+                key: &key,
+                identity: device,
+                endpoint,
+                seal_checks: Arc::new(BrokerSealChecks(brokers)),
+                apps,
+                configure,
+                founding_registries,
+                itself,
+            })
+            .await
+        },
+    )?
     .map_err(io::Error::other)
 }
+
+/// The longest opening a device's workspaces may take before its daemon gives up with an error
+/// saying so: reading every workspace kept on a server's disk takes seconds, and a relay that
+/// does not answer is waited for [`tilo_endpoint_reachability::RELAY_WAIT`] at most. Past this,
+/// what it waits for will not come, and a daemon that says so is restarted; one that waits in
+/// silence is not.
+const WORKSPACES_OPEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// The longest binding the device's endpoint may take: its sockets and the tasks that serve
+/// them start at once, and nothing in a bind waits on the network.
+const ENDPOINT_BINDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The device action service this profile answers its server's work on, when it takes
 /// work: served on the endpoint its other devices reach it at.
@@ -10370,9 +10389,27 @@ pub(super) fn listen_endpoint(
         builder =
             tilo_server_client::host::listening_on(builder, port).map_err(io::Error::other)?;
     }
-    endpoint_runtime()?
-        .block_on(builder.bind())
-        .map_err(io::Error::other)
+    bound_within(endpoint_runtime()?, ENDPOINT_BINDS_WITHIN, builder.bind())
+}
+
+/// `bind`, run on `runtime` for at most `within`: an endpoint that does not bind in that time
+/// is an error that says so, never a daemon start that waits in silence.
+fn bound_within<E: std::fmt::Display>(
+    runtime: &tokio::runtime::Runtime,
+    within: std::time::Duration,
+    bind: impl std::future::Future<Output = Result<iroh::Endpoint, E>>,
+) -> io::Result<iroh::Endpoint> {
+    // The timer is made inside the runtime it runs on: one made outside has no clock to read.
+    match runtime.block_on(async move { tokio::time::timeout(within, bind).await }) {
+        Ok(bound) => bound.map_err(|error| io::Error::other(error.to_string())),
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!(
+                "this device's endpoint did not bind within {} s",
+                within.as_secs()
+            ),
+        )),
+    }
 }
 
 /// The runtime this device's endpoint binds and runs on: one of its own, so binding it and

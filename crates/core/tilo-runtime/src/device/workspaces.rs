@@ -13,6 +13,7 @@
 //! device's key would take the first one's place at the server and in each group.
 
 use std::{
+    io,
     path::Path,
     sync::{Arc, Mutex, OnceLock},
 };
@@ -1480,6 +1481,52 @@ where
     // pressure) on the broker's thread, which asks this on every catalogue read.
     let _entered = runtime.handle().enter();
     futures::executor::block_on(future)
+}
+
+/// [`block_on_owned`], given up after `within` with an error that says `what` did not finish.
+///
+/// A thread that is not one of the app runtime's drives `future` with that runtime's timers and
+/// sockets, which only its own thread turns: while that thread is held (a task that blocks on
+/// it, a synchronous lock or a full disk), a timer `future` awaits never fires and its sockets
+/// never wake it, so a bound inside `future` bounds nothing. The deadline here is kept by a
+/// thread of its own, so the wait ends whatever holds the runtime.
+///
+/// # Errors
+/// `future` did not finish within `within`; it is dropped then.
+#[track_caller]
+pub(crate) fn block_on_owned_within<F>(
+    what: &str,
+    within: std::time::Duration,
+    future: F,
+) -> io::Result<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    let (fire, fired) = futures::channel::oneshot::channel::<()>();
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    std::thread::Builder::new()
+        .name("tilo-deadline".into())
+        .spawn(move || {
+            // Finished first: the sender is dropped, and the wait ends at once.
+            if finished.recv_timeout(within) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                let _ = fire.send(());
+            }
+        })?;
+    let runtime = tilo_rt::part();
+    let _entered = runtime.handle().enter();
+    let outcome = futures::executor::block_on(futures::future::select(Box::pin(future), fired));
+    drop(done);
+    match outcome {
+        futures::future::Either::Left((output, _)) => Ok(output),
+        futures::future::Either::Right(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!(
+                "{what} did not finish within {} s, and nothing it waited for said why",
+                within.as_secs()
+            ),
+        )),
+    }
 }
 
 #[cfg(test)]
