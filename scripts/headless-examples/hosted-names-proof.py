@@ -186,9 +186,13 @@ def main() -> int:
             try:
                 return until(f"Bo's window to read {step}", read, deadline, 0.1)
             except Failed as error:
-                # What the window named, so a step that failed says what it drew.
+                # What the window named, so a step that failed says what it drew, and what the
+                # session said of the workspace's members the window reads.
                 named = [name for names in last.values() for name in names]
-                raise Failed(f"{error}; Bo's window names {named}") from None
+                said = [line for line in bo.log().splitlines()
+                        if "members" in line or "a host serves" in line][-8:]
+                raise Failed(f"{error}; Bo's window names {named}; the session said {said}") \
+                    from None
             finally:
                 (out / f"bo-{step}.json").write_text(json.dumps(last, indent=1))
                 bo.snapshot(out / f"bo-{step}.png")
