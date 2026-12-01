@@ -2189,12 +2189,10 @@ impl Workspaces {
     }
 
     /// Follow what a host watches once its workspaces are open: their
-    /// activity, the app surfaces their writes wait for, each record's
-    /// repair, and the address it answers at, then whatever its hosted
+    /// activity, each record's repair, and the address it answers at, then whatever its hosted
     /// workspaces left running.
     fn start_following(&self) {
         self.follow_activity();
-        self.follow_missing_surfaces();
         self.follow_own_address();
         // The keys the operator blocks are a record of their own workspace, read
         // again as it changes ([`blocked`]).

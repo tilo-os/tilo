@@ -191,6 +191,10 @@ pub(super) struct ContentSlot {
     /// content ([`Workspaces::content_answer`]): answered again once it keeps
     /// it ([`Workspaces::content_kept`]).
     pub(super) owed: Mutex<OwedAsks>,
+    /// The surfaces a member said it keeps none of, as the host asked for them: what a test
+    /// reads to know a member answered before the one that keeps the surface links.
+    #[cfg(test)]
+    pub(super) surfaces_lacked: Mutex<Vec<String>>,
     /// The content this device pushed to its workspaces' hosts.
     pub(super) pushes: super::pushes::Pushes,
     /// The shelf this device keeps its workspaces' content on, once its record content is
@@ -661,7 +665,9 @@ impl Workspaces {
         let (workspace, link) = (workspace.to_owned(), link.clone());
         tokio::spawn(async move {
             while let Some((asker, body)) = asks.recv().await {
+                tracing::debug!(%workspace, asker = %hex::encode(asker), "an ask for content came; its answer waits for room on the link to its asker");
                 let Some(room) = link.content_room(asker).await else {
+                    tracing::debug!(%workspace, asker = %hex::encode(asker), "an ask for content came from a device no link here carries content to; it goes unanswered");
                     continue;
                 };
                 // The host is gone: so is what it was asked.
@@ -756,6 +762,17 @@ impl Workspaces {
         // answered with it. Everything else addressed to it was pushed here.
         let device = self.device_cert().device_public_key;
         let mut surfaces = self.inner.content.surfaces.lock_recover();
+        if let NeighbourMsg::DocumentContentLacks { hash, .. } = &message
+            && surfaces.awaits_in(&device, &message)
+        {
+            tracing::debug!(%workspace, member = %hex::encode(from), surface = %hash, "a member keeps none of a surface this host asked for");
+            #[cfg(test)]
+            self.inner
+                .content
+                .surfaces_lacked
+                .lock_recover()
+                .push(hash.to_ascii_lowercase());
+        }
         if !surfaces.expects_in(&device, &message) && !surfaces.awaits_in(&device, &message) {
             drop(surfaces);
             let mut message = message;
@@ -856,7 +873,10 @@ impl Workspaces {
         };
         let request = neighbour_wire::content::asks(&device, workspace, [wanted]).remove(0);
         match self.ask_members(workspace, request).await {
-            Ok(reached) => reached,
+            Ok(reached) => {
+                tracing::debug!(%workspace, %app, %hash, reached, "the host asked its members for a surface");
+                reached
+            }
             Err(error) => {
                 tracing::debug!(%workspace, %hash, %error, "could not ask the workspace for a surface");
                 0
@@ -1060,10 +1080,14 @@ impl Workspaces {
             asker,
             &request,
             |app_id, _, hash| {
-                let asking = asking.as_ref()?;
+                let Some(asking) = asking.as_ref() else {
+                    tracing::debug!(%workspace, asker = %hex::encode(asker), %app_id, %hash, "an ask for content came from a device this one knows no member by; it is told none is kept");
+                    return None;
+                };
                 // An app's own code is the workspace's, named by its releases rather than a
                 // resource's fields: every member that runs the app reads it.
                 if let Some(code) = self.app_code(workspace, app_id, hash) {
+                    tracing::debug!(%workspace, asker = %hex::encode(asker), %app_id, %hash, "an ask for an app's code is answered with it");
                     return Some(code);
                 }
                 if !self.reads(
@@ -1079,6 +1103,7 @@ impl Workspaces {
                 }
                 let kept = ahead.read(app_id, hash, &reader);
                 if kept.is_none() {
+                    tracing::debug!(%workspace, asker = %hex::encode(asker), %app_id, %hash, "this device keeps none of the content asked for");
                     lacked.push(neighbour_wire::content::Wanted {
                         app_id: app_id.to_owned(),
                         hash: hash.to_owned(),

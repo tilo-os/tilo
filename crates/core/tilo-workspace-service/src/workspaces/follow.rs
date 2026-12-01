@@ -752,6 +752,7 @@ impl Workspaces {
         self.tell_apps(workspace);
         self.follow_link(workspace, &link);
         self.keep_pushing(workspace.workspace(), &link);
+        self.ask_surfaces_when_linked(workspace.workspace(), &link);
         Ok(())
     }
 

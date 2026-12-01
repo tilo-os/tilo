@@ -152,9 +152,20 @@ async fn desk_joins(
     workspace: &str,
     keys: Arc<TestGroupKeys>,
 ) -> TestHost {
+    device_joins(dir, home, workspace, keys, "desk").await
+}
+
+/// [`desk_joins`] for another device of Ada's, named `name`.
+async fn device_joins(
+    dir: &std::path::Path,
+    home: &TestHost,
+    workspace: &str,
+    keys: Arc<TestGroupKeys>,
+    name: &str,
+) -> TestHost {
     let (key, cert) = device_cert(
         &ed25519_dalek::SigningKey::from_bytes(&[1; 32]),
-        "desk",
+        name,
         DeviceCapabilities::member(),
     );
     let desk = test_host_holding_as_member(dir, &key, &cert, keys).await;
@@ -1016,6 +1027,76 @@ async fn a_layout_written_whole_again_on_a_joined_copy_is_answered() {
             written.err().map(|refused| refused.to_string())
         );
     }
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
+/// How long the home device may take to hold a surface once a device that keeps it links: one
+/// ask and its answer on a link that just started. A host that asked again only once its earlier
+/// ask lapsed would hold it a minute later.
+const ASKED_ON_LINK: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The home device lacks the surface a change names. It asks the desk, which keeps none of it and
+/// says so. Then the laptop, which runs that version, links: the home device asks again as that
+/// link starts, and holds the surface from the answer, without waiting out the ask the desk
+/// answered.
+#[cfg(feature = "agents")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_host_asks_again_for_a_surface_it_lacks_when_a_device_links() {
+    // The surfaces a device keeps are the process's: no other test runs here.
+    if !tilo_test_env::in_own_process_here(
+        module_path!(),
+        "a_host_asks_again_for_a_surface_it_lacks_when_a_device_links",
+    ) {
+        return;
+    }
+    use tilo_lock::MutexRecover as _;
+    const OTHER: &str = "test.other";
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(dirs[0].path(), Arc::clone(&home_keys)).await;
+    let joined_keys = || {
+        let keys = Arc::new(TestGroupKeys::of_reader_sets());
+        keys.hand_every_member_of(&home_keys, &workspace);
+        keys
+    };
+    let desk = desk_joins(dirs[1].path(), &home, &workspace, joined_keys()).await;
+    let other = surface_of("tl.test.other.Thing");
+    let hash = blake3::hash(&other).to_hex().to_string();
+
+    // A change names a surface nothing here keeps: the desk is asked, and says it keeps none.
+    home.workspaces()
+        .note_missing_surface(&workspace, OTHER, &hash);
+    tilo_test_env::within("the desk to say it keeps none of the surface", async {
+        while !home
+            .workspaces()
+            .inner
+            .content
+            .surfaces_lacked
+            .lock_recover()
+            .contains(&hash)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(!crate::surfaces::holds(&hash), "nobody answered with it");
+
+    // The laptop runs the version that names it, and links.
+    collab_types::app_surface::register_package(OTHER, &other);
+    let laptop = device_joins(dirs[2].path(), &home, &workspace, joined_keys(), "laptop").await;
+
+    let held = tokio::time::timeout(ASKED_ON_LINK, async {
+        while !crate::surfaces::holds(&hash) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(
+        held.is_ok(),
+        "the home device holds the surface once the laptop, which keeps it, linked"
+    );
+    laptop.shutdown().await;
     desk.shutdown().await;
     home.shutdown().await;
 }

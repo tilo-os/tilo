@@ -1772,7 +1772,11 @@ impl HostedWorkspace {
             }
             if !unresolvable.is_empty() {
                 tracing::debug!(
-                    apps = %unresolvable.keys().cloned().collect::<Vec<_>>().join(", "),
+                    apps = %unresolvable
+                        .iter()
+                        .map(|(app, hash)| format!("{app} {}", hex::encode(hash)))
+                        .collect::<Vec<_>>()
+                        .join(", "),
                     "the store waits for the surfaces of versions the workspace runs"
                 );
             }
