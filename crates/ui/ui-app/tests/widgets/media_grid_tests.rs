@@ -268,3 +268,89 @@ fn ten_thousand_cards_lay_out_in_columns_and_cost_what_shows() {
         moved.1
     );
 }
+
+/// The card the keyboard is on: where the accessibility tree's focus is.
+fn keyboard_card(window: &Driver) -> Option<usize> {
+    let (_, node) = window.a11y_focus()?;
+    node.label()?.strip_prefix("card ")?.parse().ok()
+}
+
+#[test]
+fn arrows_move_a_line_of_cards_up_and_down_and_a_card_across() {
+    let library = Rc::new(RefCell::new(Library {
+        keys: (0..10_000).map(|card| format!("card {card}")).collect(),
+        asked: Vec::new(),
+        changes: Vec::new(),
+    }));
+    let rows: SharedRows = library.clone();
+    let props = MediaGridProps::from_source(&mut Grid(rows)).expect("the grid reads");
+    let mut window = Driver::for_root(
+        tilo_ui_app::State::new(),
+        MediaGrid::from_props("library", props),
+        (1000, 700),
+        Theme::dark(),
+    );
+    settle(&mut window);
+    let shown = cards(&window);
+    let line = shown
+        .iter()
+        .take_while(|(_, rect)| (rect.y0 - shown[0].1.y0).abs() < 0.5)
+        .count();
+    assert!(line > 1, "a line holds several cards: {shown:?}");
+    // A reader puts the keyboard on the first card.
+    let first = window
+        .a11y_node_named("card 0")
+        .expect("the first card is shown");
+    window
+        .perform_a11y_action(first, &tilo_ui_base::a11y::Action::Focus)
+        .expect("the card takes the keyboard");
+    settle(&mut window);
+    assert_eq!(
+        keyboard_card(&window),
+        Some(0),
+        "the keyboard is on the first card: {:?}",
+        window.a11y_focus()
+    );
+
+    let mut press = |spec: &str| {
+        window.key(spec);
+        settle(&mut window);
+        keyboard_card(&window)
+    };
+    assert_eq!(press("Right"), Some(1), "Right moves one card");
+    assert_eq!(
+        press("Down"),
+        Some(1 + line),
+        "Down moves a line, to the same column"
+    );
+    assert_eq!(press("Down"), Some(1 + 2 * line));
+    assert_eq!(press("Left"), Some(2 * line), "Left moves one card");
+    assert_eq!(press("Up"), Some(line), "Up moves a line");
+    assert_eq!(press("Up"), Some(0));
+    assert_eq!(press("Up"), Some(0), "the first line has none above it");
+    assert_eq!(press("Left"), Some(0));
+
+    // Far down the ten thousand, the last line holds what is left: Down from a column it has
+    // no card in lands on the last card, and the last line has no line below it.
+    assert_eq!(press("End"), Some(9_999));
+    let last_line = 9_999 - 9_999 % line;
+    if 9_999 % line + 1 < line {
+        let above = last_line - 1;
+        let mut at = None;
+        for _ in 0..(9_999 - above) {
+            at = press("Left");
+        }
+        assert_eq!(at, Some(above));
+        assert_eq!(press("Down"), Some(9_999), "Down to a shorter last line");
+    }
+    assert_eq!(
+        press("Down"),
+        Some(9_999),
+        "the last line has none below it"
+    );
+    let shown = cards(&window);
+    assert!(
+        shown.iter().any(|(name, _)| name == "card 9999"),
+        "the keyboard's card is shown"
+    );
+}

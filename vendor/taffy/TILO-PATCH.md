@@ -146,3 +146,44 @@ most of its layout there.
   item whose spanned tracks the step would not grow, before measuring it.
 
 Remove this part once upstream skips the measurement there.
+
+## A block container can stand its children on the rounding grid
+
+A virtual list hugs its rows: its height is the sum of their heights, and its
+model of where each row stands has to agree with where the rows are drawn. A
+row is drawn at its height rounded to the device-pixel grid, but block layout
+advanced by the unrounded height, so a column of rows with fractional heights
+drifted against the drawn rows by up to a pixel and the hugged height was off by
+a fraction until the next solve. A flex column could not stand in: it measures
+each row twice per solve.
+
+`Style::pitch_on_grid` makes a block container advance each in-flow child by its
+height rounded to `rounding_scale`, and makes it a formatting context of its
+own whose children's margins never collapse together or through it, so a row's
+margin is exactly the gap the list placed.
+
+- `src/style/mod.rs`: the `pitch_on_grid` field; `src/style/block.rs`:
+  `BlockContainerStyle::pitch_on_grid`.
+- `src/tree/traits.rs`: `LayoutBlockContainer::rounding_scale`, which
+  `TaffyView` answers from the tree's config.
+- `src/compute/block.rs`: a pitched container is a scroll-container-like root,
+  its children are never collapsed through, and the committed offset advances
+  by the rounded child height.
+
+Remove this part once upstream can lay out a column on the rounding grid.
+
+## A node keeps the sizes of the last few widths it was solved at
+
+The cache kept one final layout and one size per kind of query, so a node its
+parents probe at several widths in turn (its min-content width, the width
+offered, the width it is laid out at) was solved again each time the probes
+came back to a width: every row of a list and every line of text under a probed
+column was measured three or four times for each width in one solve. The
+gallery's page switches measured their leaves about 7,700 times a round; with
+three sizes kept per kind of query they measure about 4,200.
+
+- `src/tree/cache.rs`: `WAYS` entries per measure slot and for the final
+  layout, the most recent first; `remember` keeps an entry in place of one for
+  the same inputs, or before the others.
+
+Remove this part once upstream keeps more than one entry per slot.

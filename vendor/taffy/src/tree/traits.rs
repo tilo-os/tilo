@@ -301,6 +301,13 @@ pub trait LayoutBlockContainer: LayoutPartialTree {
     /// Get the child's styles
     fn get_block_child_style(&self, child_node_id: NodeId) -> Self::BlockItemStyle<'_>;
 
+    /// Steps of the rounding grid per unit: what a container whose children stand on the grid
+    /// rounds their heights to. (Tilo patch.)
+    #[inline(always)]
+    fn rounding_scale(&self) -> f32 {
+        1.0
+    }
+
     /// Compute the specified node's size or full layout given the specified constraints
     #[cfg(feature = "block_layout")]
     fn compute_block_child_layout(

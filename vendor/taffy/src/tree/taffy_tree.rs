@@ -676,6 +676,11 @@ impl<NodeContext> LayoutBlockContainer for TaffyView<'_, NodeContext> {
     }
 
     #[inline(always)]
+    fn rounding_scale(&self) -> f32 {
+        self.taffy.config.rounding_scale
+    }
+
+    #[inline(always)]
     fn compute_block_child_layout(
         &mut self,
         node_id: NodeId,

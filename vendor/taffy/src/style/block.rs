@@ -8,6 +8,13 @@ pub trait BlockContainerStyle: CoreStyle {
     fn text_align(&self) -> TextAlign {
         Style::<Self::CustomIdent>::DEFAULT.text_align
     }
+
+    /// Whether the in-flow children stand on the rounding grid ([`Style::pitch_on_grid`]). (Tilo
+    /// patch.)
+    #[inline(always)]
+    fn pitch_on_grid(&self) -> bool {
+        false
+    }
 }
 
 /// The set of styles required for a Block layout item (child of a Block container)

@@ -520,6 +520,11 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     /// How items elements should aligned in the inline axis
     #[cfg(feature = "block_layout")]
     pub text_align: TextAlign,
+    /// A block container whose in-flow children stand one after another on the rounding grid:
+    /// each takes the room its height rounds to, and its children's margins never collapse
+    /// through it. (Tilo patch.)
+    #[cfg(feature = "block_layout")]
+    pub pitch_on_grid: bool,
 
     // Flexbox container properties
     /// Which direction does the main axis flow in?
@@ -623,6 +628,8 @@ impl<S: CheapCloneStr> Style<S> {
         // Block
         #[cfg(feature = "block_layout")]
         text_align: TextAlign::Auto,
+        #[cfg(feature = "block_layout")]
+        pitch_on_grid: false,
         // Flexbox
         #[cfg(feature = "flexbox")]
         flex_direction: FlexDirection::Row,
@@ -812,6 +819,10 @@ impl<S: CheapCloneStr> BlockContainerStyle for Style<S> {
     fn text_align(&self) -> TextAlign {
         self.text_align
     }
+    #[inline(always)]
+    fn pitch_on_grid(&self) -> bool {
+        self.pitch_on_grid
+    }
 }
 
 #[cfg(feature = "block_layout")]
@@ -819,6 +830,10 @@ impl<T: BlockContainerStyle> BlockContainerStyle for &'_ T {
     #[inline(always)]
     fn text_align(&self) -> TextAlign {
         (*self).text_align()
+    }
+    #[inline(always)]
+    fn pitch_on_grid(&self) -> bool {
+        (*self).pitch_on_grid()
     }
 }
 
@@ -1227,6 +1242,8 @@ mod tests {
             gap: Size::zero(),
             #[cfg(feature = "block_layout")]
             text_align: Default::default(),
+            #[cfg(feature = "block_layout")]
+            pitch_on_grid: false,
             #[cfg(feature = "flexbox")]
             flex_grow: 0.0,
             #[cfg(feature = "flexbox")]

@@ -436,10 +436,6 @@ pub struct VirtualRows {
     /// Where the last mounted row was expected to end, in the list's layout, when the rows were
     /// placed ([`Self::place_rows`]): the end node stands on from there.
     laid_bottom: f64,
-    /// What each mounted row's laid height rounds by onto the device pixels the list keeps
-    /// it on: its column takes the row that much taller or shorter, so the rows after it stand
-    /// one rounded pitch apart.
-    trims: HashMap<ListKey, f64>,
     /// The columns a list whose rows stand in a grid holds ([`Self::in_grid`]).
     grid: Option<grid::ListGrid>,
     fit_rows: bool,
@@ -658,7 +654,6 @@ impl VirtualRows {
             fill_height: false,
             natural: None,
             laid_bottom: 0.0,
-            trims: HashMap::new(),
             grid: None,
             fit_rows: false,
             most: None,
@@ -1800,6 +1795,9 @@ impl VirtualRows {
             self.report_selection(Choosing::ByHand);
             return true;
         }
+        if !toggle && let Some(moved) = self.grid_step(key, extend) {
+            return moved;
+        }
         if let Some(moved) = self.move_stop(key, extend) {
             return moved;
         }
@@ -2239,8 +2237,11 @@ impl Widget for VirtualRows {
             Style {
                 // The mounted rows stand in a column, in the flow: a row that turns out taller or
                 // shorter than it was thought moves the rows after it and the end of the list in
-                // the solve that lays it out ([`Self::place_rows`]).
-                flex_direction: taffy::FlexDirection::Column,
+                // the solve that lays it out ([`Self::place_rows`]). A block lays each row once,
+                // at the list's width, and stands each on the device pixels it is drawn at, so
+                // the list's height is what its rows are drawn at in that same solve.
+                display: taffy::Display::Block,
+                pitch_on_grid: true,
                 size: Size {
                     width: percent(1.0_f32),
                     height: if self.fit_rows || self.fill_height {
@@ -2464,16 +2465,14 @@ impl Widget for VirtualRows {
                 measurements.push((row.index, row.key.clone(), laid));
             }
         }
-        let mut drift = 0.0;
         let measurements = measurements
             .into_iter()
             .map(|(index, key, laid)| {
-                let height = tilo_ui_base::widget::layout::snap_to_device_pixels(laid);
-                let trim = height - laid;
-                if self.trims.insert(key.clone(), trim).is_none() {
-                    drift += trim.abs();
-                }
-                (index, key, height)
+                (
+                    index,
+                    key,
+                    tilo_ui_base::widget::layout::snap_to_device_pixels(laid),
+                )
             })
             .collect::<Vec<_>>();
         // The rows stood in the flow, so the solve already moved the rows after one measured
@@ -2563,10 +2562,8 @@ impl Widget for VirtualRows {
             let at = f64::from(laid.location.y + laid.size.height);
             let past_most =
                 !self.fit_rows && self.natural_end() >= NATURAL_MOST && at >= NATURAL_MOST - 0.5;
-            // Rows laid for the first time stand the fractions of a pixel their heights
-            // round by from where the list keeps them, until they are placed again.
             if (self.rect.height() - at).abs() < 0.5
-                && (at - self.natural_end()).abs() > 0.5 + drift
+                && (at - self.natural_end()).abs() > 0.5
                 && !past_most
             {
                 self.remount = true;

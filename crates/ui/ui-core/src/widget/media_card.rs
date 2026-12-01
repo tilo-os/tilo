@@ -2517,4 +2517,66 @@ impl Widget for MediaGrid {
     fn name(&self) -> &'static str {
         "MediaGrid"
     }
+
+    // A grid a host renders is its list to the keyboard and to a reader: the list takes the
+    // keyboard as its cards are stepped through, and reads as a list of them.
+    fn is_focusable(&self) -> bool {
+        self.inner
+            .as_ref()
+            .is_some_and(|inner| inner.is_focusable())
+    }
+
+    fn set_focus(&mut self, focused: bool) {
+        if let Some(inner) = self.inner.as_mut() {
+            inner.set_focus(focused);
+        }
+    }
+
+    fn is_focused(&self) -> bool {
+        self.inner.as_ref().is_some_and(|inner| inner.is_focused())
+    }
+
+    fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        self.inner.as_ref()?.accessibility()
+    }
+
+    fn accessibility_root(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        self.inner.as_ref()?.accessibility_root()
+    }
+
+    fn accessibility_shared(&self) -> Option<tilo_ui_base::a11y::SharedAccessNode> {
+        self.inner.as_ref()?.accessibility_shared()
+    }
+
+    fn accessibility_represents_child(&self, child_index: usize) -> bool {
+        self.inner
+            .as_ref()
+            .is_some_and(|inner| inner.accessibility_represents_child(child_index))
+    }
+
+    fn accessibility_child_path(&self, child_index: usize) -> Option<Vec<usize>> {
+        self.inner.as_ref()?.accessibility_child_path(child_index)
+    }
+
+    fn accessibility_child_node(&self, child_index: usize) -> Option<Vec<usize>> {
+        self.inner.as_ref()?.accessibility_child_node(child_index)
+    }
+
+    fn focus_synthetic_accessibility(&mut self, path: &[usize]) -> bool {
+        self.inner
+            .as_mut()
+            .is_some_and(|inner| inner.focus_synthetic_accessibility(path))
+    }
+
+    fn perform_semantic_action(
+        &mut self,
+        target: &str,
+        action: &tilo_ui_base::a11y::Action,
+        state: &mut tilo_ui_base::widget::Edits<'_>,
+        path: &tilo_ui_base::widget::ModelPath,
+    ) -> bool {
+        self.inner
+            .as_mut()
+            .is_some_and(|inner| inner.perform_semantic_action(target, action, state, path))
+    }
 }

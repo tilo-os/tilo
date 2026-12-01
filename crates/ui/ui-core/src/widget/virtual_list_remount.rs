@@ -133,12 +133,6 @@ impl VirtualRows {
 impl VirtualRows {
     pub(super) fn place_rows(&mut self, taffy: &mut impl Styles) {
         self.rows_beside_bar = self.keeps_bar_gutter();
-        let mounted = self
-            .mounted
-            .iter()
-            .map(|row| &row.key)
-            .collect::<std::collections::HashSet<_>>();
-        self.trims.retain(|key, _| mounted.contains(key));
         if self.grid.is_some() {
             self.place_cards(taffy);
             return;
@@ -155,9 +149,11 @@ impl VirtualRows {
             })
             .collect::<Vec<_>>();
         self.place_bands(places.iter().map(|(index, ..)| *index));
-        // The rows stand one after another in the list's column: each a gap from where the row
-        // before it was thought to end, so one that turns out taller or shorter moves the rows
-        // after it in the solve that lays it out, and the list ends where they do.
+        // The rows stand one after another in the list's column, each taking the device pixels
+        // its height is drawn at: each a gap from where the row before it was thought to end, so
+        // one that turns out taller or shorter moves the rows after it in the solve that lays it
+        // out, and the list ends where they do. Only top margins: the column never collapses
+        // them together, so each is exactly the gap.
         let mut bottom = 0.0;
         for (index, key, top, node) in places {
             let Some(child) = node else {
@@ -168,14 +164,14 @@ impl VirtualRows {
             // The list's own offset is snapped where it places them; a row's top within it
             // stands on a device pixel too, whatever offset the rows were laid out from.
             let top = tilo_ui_base::widget::layout::snap_to_device_pixels(top + band);
-            // A row opening or closing is laid at the height it comes to, and takes the room it
-            // shows so far: the rows after it stand on from there.
-            let shown = self
-                .growth
-                .iter()
-                .find(|(grown, _)| *grown == key)
-                .map_or(item - band, |(_, motion)| motion.target() - band);
-            let trim = self.trims.get(&key).copied().unwrap_or_default();
+            // A row opening or closing is laid at the height it comes to; the gap before the
+            // next row takes back what it does not show yet.
+            let shown = tilo_ui_base::widget::layout::snap_to_device_pixels(
+                self.growth
+                    .iter()
+                    .find(|(grown, _)| *grown == key)
+                    .map_or(item - band, |(_, motion)| motion.target() - band),
+            );
             let Some(current) = taffy.style_of(child) else {
                 continue;
             };
@@ -186,14 +182,13 @@ impl VirtualRows {
                 left,
                 right,
                 top: length(px(top - bottom)),
-                bottom: length(px(item - band - shown + trim)),
+                bottom: length(0.0_f32),
             };
-            style.flex_shrink = 0.0;
             style.size.width = Dimension::auto();
             if style != *current {
                 let _ = taffy.set_style_of(child, style);
             }
-            bottom = top + item - band;
+            bottom = top + shown;
         }
         self.laid_bottom = bottom;
     }

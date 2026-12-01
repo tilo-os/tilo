@@ -252,7 +252,10 @@ pub fn compute_block_layout(
 
     // Pull these out earlier to avoid borrowing issues
     let overflow = style.overflow();
-    let is_scroll_container = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
+    // A container whose children stand on the grid is a formatting context of its own: their
+    // margins never collapse through it.
+    let is_scroll_container =
+        overflow.x.is_scroll_container() || overflow.y.is_scroll_container() || style.pitch_on_grid();
     let aspect_ratio = style.aspect_ratio();
     let padding = style.padding().resolve_or_zero(parent_size.width, |val, basis| tree.calc(val, basis));
     let border = style.border().resolve_or_zero(parent_size.width, |val, basis| tree.calc(val, basis));
@@ -383,7 +386,8 @@ fn compute_inner(
         .maybe_add(box_sizing_adjustment);
 
     let overflow = style.overflow();
-    let is_scroll_container = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
+    let is_scroll_container =
+        overflow.x.is_scroll_container() || overflow.y.is_scroll_container() || style.pitch_on_grid();
 
     // Determine margin collapsing behaviour
     let own_margins_collapse_with_children = Line {
@@ -411,6 +415,9 @@ fn compute_inner(
         || matches!(min_size.height, Some(h) if h > 0.0);
 
     let text_align = style.text_align();
+    // Children standing on the rounding grid advance by their height rounded to it, so the
+    // container's content height is the sum of the heights its children are drawn at.
+    let pitch_scale = style.pitch_on_grid().then(|| tree.rounding_scale());
     drop(style);
 
     // 1. Generate items
@@ -447,6 +454,7 @@ fn compute_inner(
             text_align,
             direction,
             own_margins_collapse_with_children,
+            pitch_scale,
             block_ctx,
         );
 
@@ -672,6 +680,7 @@ fn perform_final_layout_on_in_flow_children(
     text_align: TextAlign,
     direction: Direction,
     own_margins_collapse_with_children: Line<bool>,
+    pitch_scale: Option<f32>,
     block_ctx: &mut BlockContext<'_>,
 ) -> (Size<f32>, f32, CollapsibleMarginSet, CollapsibleMarginSet) {
     // Resolve container_inner_width for sizing child nodes using initial content_box_inset
@@ -933,7 +942,8 @@ fn perform_final_layout_on_in_flow_children(
             let float_or_not_clear = true;
 
             item.computed_size = item_layout.size;
-            item.can_be_collapsed_through = item_layout.margins_can_collapse_through && float_or_not_clear;
+            item.can_be_collapsed_through =
+                pitch_scale.is_none() && item_layout.margins_can_collapse_through && float_or_not_clear;
             item.static_position = if item.is_in_same_bfc {
                 let uncleared_y = committed_y_offset + active_collapsible_margin_set.resolve();
                 Point {
@@ -1050,7 +1060,11 @@ fn perform_final_layout_on_in_flow_children(
                     y_offset_for_float = committed_y_offset + item_layout.size.height + y_margin_offset;
                 }
             } else {
-                committed_y_offset = location.y - inset_offset.y + item_layout.size.height;
+                let pitch = match pitch_scale {
+                    Some(scale) if scale > 0.0 => (item_layout.size.height * scale).round() / scale,
+                    _ => item_layout.size.height,
+                };
+                committed_y_offset = location.y - inset_offset.y + pitch;
                 active_collapsible_margin_set = bottom_margin_set;
                 y_offset_for_absolute = committed_y_offset + active_collapsible_margin_set.resolve();
                 #[cfg(feature = "float_layout")]

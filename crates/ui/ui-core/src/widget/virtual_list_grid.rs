@@ -90,6 +90,42 @@ impl VirtualRows {
         self.grid.as_ref().map_or(1, |grid| grid.kept)
     }
 
+    /// Where an arrow moves the keyboard in a grid: Up and Down a line of cards, to the card in the
+    /// same column (Down to the last card when the line below ends before that column), Left and
+    /// Right one card. `None` for a list that is no grid, or a key that is no arrow.
+    pub(super) fn grid_step(&mut self, key: &winit::keyboard::Key, extend: bool) -> Option<bool> {
+        use winit::keyboard::{Key, NamedKey};
+        let columns = self.grid.as_ref()?.columns.count().max(1);
+        let last = self.model.len().checked_sub(1)?;
+        let current = self
+            .focused_key
+            .clone()
+            .and_then(|key| self.model.index_of(&key));
+        let to = match (key, current) {
+            (
+                Key::Named(
+                    NamedKey::ArrowDown
+                    | NamedKey::ArrowUp
+                    | NamedKey::ArrowLeft
+                    | NamedKey::ArrowRight,
+                ),
+                None,
+            ) => 0,
+            (Key::Named(NamedKey::ArrowDown), Some(at)) => {
+                if at / columns == last / columns {
+                    at
+                } else {
+                    at.saturating_add(columns).min(last)
+                }
+            }
+            (Key::Named(NamedKey::ArrowUp), Some(at)) => at.checked_sub(columns).unwrap_or(at),
+            (Key::Named(NamedKey::ArrowRight), Some(at)) => at.saturating_add(1).min(last),
+            (Key::Named(NamedKey::ArrowLeft), Some(at)) => at.saturating_sub(1),
+            _ => return None,
+        };
+        Some(self.focus_index(to, extend))
+    }
+
     /// Where the row `index` stands from the top of the rows: for a grid, the top of its line.
     pub(super) fn row_top(&self, index: usize) -> f64 {
         let columns = self.grid_columns();

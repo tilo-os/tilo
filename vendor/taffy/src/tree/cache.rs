@@ -3,8 +3,13 @@ use crate::geometry::Size;
 use crate::style::AvailableSpace;
 use crate::tree::{LayoutInput, LayoutOutput, RunMode};
 
-/// The number of cache entries for each node in the tree
+/// The number of cache slots for each node in the tree
 const CACHE_SIZE: usize = 9;
+/// How many sizes each slot keeps, the most recent first: a node its parents probe at several
+/// widths in turn (a min-content probe, the width offered, the width it is laid out at) is
+/// answered from the cache for each of them, rather than solved again each time the probes
+/// alternate. (Tilo patch.)
+const WAYS: usize = 3;
 
 /// Cached intermediate layout results
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -42,10 +47,10 @@ impl Taint {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Cache {
-    /// The cache entry for the node's final layout
-    final_layout_entry: Option<CacheEntry<LayoutOutput>>,
-    /// The cache entries for the node's preliminary size measurements
-    measure_entries: [Option<CacheEntry<Size<f32>>>; CACHE_SIZE],
+    /// The cache entries for the node's final layout, the most recent first
+    final_layout_entries: [Option<CacheEntry<LayoutOutput>>; WAYS],
+    /// The cache entries for the node's preliminary size measurements, [`WAYS`] for each slot
+    measure_entries: [Option<CacheEntry<Size<f32>>>; CACHE_SIZE * WAYS],
     /// Tracks if all cache entries are empty
     is_empty: bool,
 }
@@ -104,10 +109,23 @@ fn answers<T: Copy>(
         && (known_dimensions.height.is_some() || entry.available_space.height.is_roughly_equal(available_space.height))
 }
 
+/// Keep `entry` first in `ways`: in place of an entry solved for the same inputs, or else before
+/// the others, the oldest of them let go.
+fn remember<T: Copy>(ways: &mut [Option<CacheEntry<T>>], entry: CacheEntry<T>) {
+    let same = ways.iter().position(|held| {
+        held.is_some_and(|held| {
+            held.known_dimensions == entry.known_dimensions && held.available_space == entry.available_space
+        })
+    });
+    let end = same.unwrap_or(ways.len() - 1);
+    ways[..=end].rotate_right(1);
+    ways[0] = Some(entry);
+}
+
 impl Cache {
     /// Create a new empty cache
     pub const fn new() -> Self {
-        Self { final_layout_entry: None, measure_entries: [None; CACHE_SIZE], is_empty: true }
+        Self { final_layout_entries: [None; WAYS], measure_entries: [None; CACHE_SIZE * WAYS], is_empty: true }
     }
 
     /// Return the cache slot to cache the current computed result in
@@ -188,8 +206,10 @@ impl Cache {
 
         match input.run_mode {
             RunMode::PerformLayout => self
-                .final_layout_entry
-                .filter(|entry| answers(entry, known_dimensions, available_space, entry.content.size))
+                .final_layout_entries
+                .iter()
+                .flatten()
+                .find(|entry| answers(entry, known_dimensions, available_space, entry.content.size))
                 .map(|e| (e.content, e.tainted)),
             RunMode::ComputeSize => {
                 for entry in self.measure_entries.iter().flatten() {
@@ -217,14 +237,18 @@ impl Cache {
         match input.run_mode {
             RunMode::PerformLayout => {
                 self.is_empty = false;
-                self.final_layout_entry =
-                    Some(CacheEntry { known_dimensions, available_space, content: layout_output, tainted })
+                remember(
+                    &mut self.final_layout_entries,
+                    CacheEntry { known_dimensions, available_space, content: layout_output, tainted },
+                );
             }
             RunMode::ComputeSize => {
                 self.is_empty = false;
                 let cache_slot = Self::compute_cache_slot(known_dimensions, available_space);
-                self.measure_entries[cache_slot] =
-                    Some(CacheEntry { known_dimensions, available_space, content: layout_output.size, tainted });
+                remember(
+                    &mut self.measure_entries[cache_slot * WAYS..(cache_slot + 1) * WAYS],
+                    CacheEntry { known_dimensions, available_space, content: layout_output.size, tainted },
+                );
             }
             RunMode::PerformHiddenLayout => {}
         }
@@ -236,14 +260,15 @@ impl Cache {
             return ClearState::AlreadyEmpty;
         }
         self.is_empty = true;
-        self.final_layout_entry = None;
-        self.measure_entries = [None; CACHE_SIZE];
+        self.final_layout_entries = [None; WAYS];
+        self.measure_entries = [None; CACHE_SIZE * WAYS];
         ClearState::Cleared
     }
 
     /// Returns true if all cache entries are None, else false
     pub fn is_empty(&self) -> bool {
-        self.final_layout_entry.is_none() && !self.measure_entries.iter().any(|entry| entry.is_some())
+        !self.final_layout_entries.iter().any(|entry| entry.is_some())
+            && !self.measure_entries.iter().any(|entry| entry.is_some())
     }
 }
 
