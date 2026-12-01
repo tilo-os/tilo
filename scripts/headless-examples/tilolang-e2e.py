@@ -821,8 +821,14 @@ def check_places(session: Session, out: Path) -> dict:
     # A person whose window keeps its places open chooses one where it stands; one whose places
     # the window hides behind its toggle shows them first.
     focus(session, window)
-    if inbox not in window_controls(session, window):
-        toggle = toolkit_word("tasks", "window-toolbar-show-sidebar")
+    toggle = toolkit_word("tasks", "window-toolbar-show-sidebar")
+    # The window's places are its app's to draw, a moment after its frame lands: wait for the
+    # place or for the toggle that keeps them, rather than read the window as one with none.
+    def offered():
+        names = window_controls(session, window)
+        return names if inbox in names or toggle in names else None
+    names = until(f"window {window['tab']} to offer its places or their toggle", offered, 30)
+    if inbox not in names:
         press_in(session, window, toggle)
     time.sleep(1.0)
     session.control_cmd("snapshot", str(out / "places-sidebar.png"))
@@ -1048,17 +1054,8 @@ def history_total(session: Session, name: str) -> int:
 
 
 def check_actions(session: Session) -> dict:
-    out = {}
-    news = {name: action for name, action in
-            [("notes", "new_note"), ("chat", "new_channel"), ("tasks", "new_task")]}
     try:
-        for name in APPS:
-            published = until(
-                f"{app_id(name)}'s actions",
-                lambda: [a for a in session.actions(app_id(name))
-                         if a.get("app_id") == app_id(name) and address(a)],
-            )
-            out[app_id(name)] = {"published": len(published)}
+        return actions_listed(session)
     except Failed as failed:
         # A listing that never settles is a catalogue whose revision moves under every page: the
         # broker's own log says how often and where the action directory roots moved.
@@ -1068,6 +1065,19 @@ def check_actions(session: Session) -> dict:
             causes[line.get("cause")] = causes.get(line.get("cause"), 0) + 1
         raise Failed(f"{failed}\n  the catalogue's directory roots moved {len(moved)} times: "
                      f"{causes}") from None
+
+
+def actions_listed(session: Session) -> dict:
+    out = {}
+    news = {name: action for name, action in
+            [("notes", "new_note"), ("chat", "new_channel"), ("tasks", "new_task")]}
+    for name in APPS:
+        published = until(
+            f"{app_id(name)}'s actions",
+            lambda: [a for a in session.actions(app_id(name))
+                     if a.get("app_id") == app_id(name) and address(a)],
+        )
+        out[app_id(name)] = {"published": len(published)}
     for name, title in news.items():
         action = until(f"{app_id(name)}'s {title!r}",
                        lambda: app_action(session, app_id(name), title, "Document"))
