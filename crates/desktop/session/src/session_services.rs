@@ -590,6 +590,11 @@ impl SessionServices {
         (self.wake)();
     }
 
+    /// Whether a connection asked something the loop has not answered yet.
+    pub(crate) fn asked(&self) -> bool {
+        !self.asks.lock_recover().is_empty()
+    }
+
     /// Read the page `query` asks of a level of the services' records on the loop's next pass,
     /// answering `done` with it.
     pub(crate) fn level(

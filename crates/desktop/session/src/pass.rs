@@ -385,6 +385,10 @@ impl Session {
             .shell_seat
             .set(!self.compositor.locked() && !self.compositor.keyboard_client());
         self.follow_logout_request();
+        // A step asked while the loop slept is answered before the pass's own work: the services'
+        // turn and the shell's asks take hundreds of milliseconds on a busy machine, and the
+        // caller waits on none of it.
+        self.answer_asked_steps();
         tilo_startup_metrics::launch_present_phase("input");
         self.pump()?;
         tilo_startup_metrics::launch_present_phase("pump");
@@ -414,6 +418,9 @@ impl Session {
             self.compositor.render()?;
             tilo_startup_metrics::launch_present_phase("arrivals");
         }
+        // A step asked while the frame was drawn is answered as it is out, not on the next pass
+        // after that pass's own work: drawing in software holds the loop for a frame at a time.
+        self.answer_asked_steps();
         self.first_frame_presented();
         self.desktop_ready();
         // What the session does once the frame is out, the control socket's answer aside (its own
@@ -451,6 +458,14 @@ impl Session {
             .mark_after(after.elapsed().saturating_sub(answering));
         self.compositor.end_tick();
         Ok(())
+    }
+
+    /// Answer the steps connections asked of the session since it last looked.
+    fn answer_asked_steps(&mut self) {
+        self.shared.answer_asked_steps(&mut crate::look::look(
+            &mut self.compositor,
+            Some(&self.content),
+        ));
     }
 
     /// Take the input this pass carries: a tool's, and the keyboard and pointer of another of the

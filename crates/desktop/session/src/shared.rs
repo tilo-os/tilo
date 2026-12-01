@@ -488,6 +488,17 @@ impl Shared {
         }
     }
 
+    /// Answer the steps asked of the session since it last looked, where the pass stands now: a
+    /// step asked while the loop drew a frame is answered as that frame is out, and one asked
+    /// while it slept as it wakes, rather than after the services' turn and the shell's asks
+    /// that come before the sheets. What a step changes is in the frame that pass draws.
+    pub(crate) fn answer_asked_steps(&self, look: &mut tilo_session_core::surfaces::Look<'_>) {
+        if self.session_services.asked() {
+            self.session_services
+                .answer(&self.published, &self.services, look);
+        }
+    }
+
     /// Carry out what the person chose in the sheets.
     pub(crate) fn follow_sheets(&self, look: &mut tilo_session_core::surfaces::Look<'_>) {
         self.session_services.keep_tabs(&self.handle);
