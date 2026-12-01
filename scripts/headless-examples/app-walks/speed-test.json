@@ -9,6 +9,15 @@
   },
   "steps": [
     {
+      "id": "server",
+      "said": "Stage the tree's speed-test double at the server the app measures against, and start the session on it",
+      "ops": [
+        { "local_speed_server": true },
+        { "restart": "session" }
+      ],
+      "budget_ms": 180000
+    },
+    {
       "id": "open",
       "said": "Open Speed Test before anything is measured, letting it use the internet when it asks",
       "ops": [
@@ -21,27 +30,31 @@
     },
     {
       "id": "run",
-      "said": "Start the test: the dial measures and the action becomes Stop",
+      "said": "Start the test: it measures, and the result stands with its numbers",
       "ops": [
         { "press": { "tl": "Run speed test" } },
+        { "wait_for": "Stop the test" },
+        { "wait_for": { "shown": "Test complete" } },
+        { "must": [{ "prefix": "Ping" }, { "prefix": "Download" }, { "prefix": "Upload" }] },
         {
-          "press_when_any": {
-            "selectors": [
-              "Allow"
-            ],
-            "within": 20
+          "read": {
+            "record": { "app": "so.tilo.speed-test" },
+            "is": { "results#len": 1 }
           }
-        },
-        { "wait_for": "Stop the test" }
-      ]
+        }
+      ],
+      "budget_ms": 60000
     },
     {
       "id": "stop",
-      "said": "Stop the test: the dial goes back to ready",
+      "said": "Stop a second test in flight: nothing of it is kept, and the dial goes back to ready",
       "ops": [
+        { "press": { "tl": "Run speed test" } },
+        { "wait_for": "Stop the test" },
         { "press": { "tl": "Stop the test" } },
         { "wait_for": "Ready to test" }
-      ]
+      ],
+      "budget_ms": 30000
     },
     {
       "id": "dark",
