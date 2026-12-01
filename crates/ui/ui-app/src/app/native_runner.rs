@@ -589,6 +589,11 @@ static BOUND_APP_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// names nothing, instead of the process the spare started as.
 static BOUND_APP_TITLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+/// The instance the first window of a process bound to its app ([`BOUND_APP_ID`]) shows: the
+/// window is tagged with it, however it is made, so the compositor gives it the place the shell
+/// holds for that instance.
+static BOUND_INSTANCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
 /// This process's windows are `app`'s, called `title`, from now on, and its first shows the
 /// instance `instance`: a spare window process, bound to an app after it made its first window
 /// for none ([`startup::adopt_warm_window`]), or before it makes it.
@@ -598,6 +603,7 @@ pub(crate) fn bind_window_app(app: &str, title: &str, instance: u64) {
         return;
     }
     let _ = BOUND_APP_TITLE.set(title.to_owned());
+    let _ = BOUND_INSTANCE.set(instance);
     #[cfg(all(any(windows, target_os = "linux"), feature = "host"))]
     startup::adopt_warm_window(&primary_window_app_id(None), title, instance);
     #[cfg(not(all(any(windows, target_os = "linux"), feature = "host")))]
@@ -3889,12 +3895,19 @@ impl ApplicationHandler<UserEvent> for AppHandler {
             Early::Absent => None,
         };
         let window = early.unwrap_or_else(|| {
+            // A bound spare whose warm window gave way makes its first window here: it shows the
+            // instance the spare was bound to, which the shell holds its place for.
+            let instance = self
+                .app
+                .window
+                .instance
+                .or_else(|| BOUND_INSTANCE.get().copied());
             let window_attributes = primary_window_attributes(
                 title,
                 icon.clone(),
                 &app_id,
                 !stands_on_ground,
-                self.app.window.instance,
+                instance,
             );
             // `resumed` is a winit `ApplicationHandler` callback returning `()`,
             // so a `create_window` failure (compositor gone) has nowhere to

@@ -431,13 +431,14 @@ smithay::delegate_xdg_toplevel_tag!(State);
 impl XdgToplevelTagHandler for State {
     /// A window that is tagged after it was made (a spare window process's, made before the session
     /// bound it to an app) is configured again for the place its tag names, before its first
-    /// buffer.
+    /// buffer; one that drew before its tag arrived takes that place now.
     fn set_tag(
         &mut self,
         toplevel: smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::XdgToplevel,
         _tag: String,
     ) {
         self.configure_for_its_place(&toplevel);
+        self.map_once_tagged(&toplevel);
     }
 }
 smithay::delegate_xdg_activation!(State);

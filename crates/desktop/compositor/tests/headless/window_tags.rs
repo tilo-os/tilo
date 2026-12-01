@@ -126,3 +126,75 @@ fn a_spare_connections_windows_are_the_app_the_session_bound_it_to() {
         "no window is the app a client claimed"
     );
 }
+
+/// A bound spare's window that draws before it names its instance waits for the name: placed
+/// untagged, it would take a tab of its own beside the place the shell holds for that instance.
+/// Once its tag arrives it is placed, known by it.
+#[test]
+fn a_bound_spares_window_is_placed_once_it_names_its_instance() {
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let mut compositor = headless(Box::new(Asked {
+        tags: Rc::clone(&asked),
+    }));
+    let (mut bound, spare) = TestClient::connect_spare(&compositor);
+    spare.started(4242);
+    assert!(spare.bind("so.tilo.tasks", "workspace-a"));
+    pump(&mut compositor, &mut [&mut bound], |_, clients| {
+        clients[0].seen.wm_base.is_some() && clients[0].seen.tag_manager.is_some()
+    });
+    bound.create_window("so.tilo.tasks");
+    bound.commit();
+    pump(&mut compositor, &mut [&mut bound], |_, clients| {
+        clients[0].seen.configured
+    });
+    bound.show(120, 90, [40, 80, 120, 255]);
+    let mut rounds = 0;
+    pump(&mut compositor, &mut [&mut bound], |_, _| {
+        rounds += 1;
+        rounds >= 10
+    });
+    assert!(
+        facts(&compositor, "so.tilo.tasks").is_none(),
+        "a bound window that has not named its instance is not placed"
+    );
+
+    let tags = bound.seen.tag_manager.clone().expect("the tag manager");
+    tags.set_toplevel_tag(bound.toplevel.as_ref().expect("toplevel"), "9".into());
+    pump(&mut compositor, &mut [&mut bound], |compositor, _| {
+        facts(compositor, "so.tilo.tasks").is_some()
+    });
+    let window = facts(&compositor, "so.tilo.tasks").expect("placed once it named its instance");
+    assert_eq!(window.tag.as_deref(), Some("9"));
+    assert!(
+        asked.borrow().iter().all(|tag| tag.as_deref() == Some("9")),
+        "the policy is never asked about the window before it names its instance: {:?}",
+        asked.borrow()
+    );
+}
+
+/// A stack that notes the tag of every window it is asked to size or place: a policy that holds
+/// places gives an untagged window a place of its own.
+struct Asked {
+    tags: Rc<RefCell<Vec<Option<String>>>>,
+}
+
+impl WindowPolicy for Asked {
+    fn initial_size(
+        &mut self,
+        window: &WindowInfo,
+        outputs: &[Rectangle<i32, Logical>],
+    ) -> Option<(i32, i32)> {
+        self.tags.borrow_mut().push(window.tag.clone());
+        StackPolicy.initial_size(window, outputs)
+    }
+
+    fn place(
+        &mut self,
+        window: &WindowInfo,
+        size: (i32, i32),
+        outputs: &[Rectangle<i32, Logical>],
+    ) -> Point<i32, Logical> {
+        self.tags.borrow_mut().push(window.tag.clone());
+        StackPolicy.place(window, size, outputs)
+    }
+}

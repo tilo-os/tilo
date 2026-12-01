@@ -2448,6 +2448,66 @@ fn handed(client: Option<&Client>) -> bool {
 }
 
 impl State {
+    /// Map the toplevel `toplevel` once it names the instance it shows: a window of a connection
+    /// the session bound to an app that drew before its tag arrived waits unmapped for it
+    /// ([`Self::awaits_its_instance`]), and takes its place now.
+    pub(crate) fn map_once_tagged(
+        &mut self,
+        toplevel: &smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::XdgToplevel,
+    ) {
+        let Some(index) = self.unmapped.iter().position(|window| {
+            window
+                .toplevel()
+                .is_some_and(|surface| surface.xdg_toplevel() == toplevel)
+        }) else {
+            return;
+        };
+        let Some(window) = self.unmapped.get(index).cloned() else {
+            return;
+        };
+        let Some(surface) = window.toplevel() else {
+            return;
+        };
+        let drawn = surface.is_initial_configure_sent()
+            && with_renderer_surface_state(surface.wl_surface(), |state| state.buffer().is_some())
+                .unwrap_or(false);
+        if drawn && !self.awaits_its_instance(surface) {
+            self.unmapped.remove(index);
+            self.map_window(&window);
+        }
+    }
+
+    /// Whether `toplevel` is the first window of a connection the session bound to an app, and has
+    /// not named the instance it shows yet. The session holds a place for that instance, and the
+    /// window takes it only once its tag says which: placed before, it would land in a tab of its
+    /// own beside the place held for it. Its process names the instance as soon as it is bound, but
+    /// what it draws can reach the compositor first. A dialog, and a later window of the
+    /// connection, are placed as they come.
+    fn awaits_its_instance(&self, toplevel: &ToplevelSurface) -> bool {
+        let client = toplevel.wl_surface().client();
+        if toplevel.parent().is_some()
+            || !matches!(
+                made_for(client.as_ref()),
+                Some(crate::policy::MadeFor::App { .. })
+            )
+        {
+            return false;
+        }
+        let shows_one = self.space.elements().any(|window| {
+            window
+                .toplevel()
+                .is_some_and(|other| other.wl_surface().client() == client)
+        });
+        !shows_one
+            && smithay::wayland::compositor::with_states(toplevel.wl_surface(), |states| {
+                states
+                    .data_map
+                    .get::<smithay::wayland::xdg_toplevel_tag::XdgToplevelTagSurfaceData>()
+                    .and_then(smithay::wayland::xdg_toplevel_tag::XdgToplevelTagSurfaceData::tag)
+                    .is_none()
+            })
+    }
+
     /// Configure the unmapped toplevel `toplevel` again for the place the policy gives it now: its
     /// tag came after its first configure, as a spare window process's does once the session bound
     /// it to an app and an instance. A window that shows a buffer already, or whose first configure
@@ -2646,12 +2706,16 @@ impl CompositorHandler for State {
                                 );
                                 state.size = Some(display.size);
                             });
+                        } else if self.awaits_its_instance(toplevel) {
+                            // Asking the policy its size would give it a place of its own: its
+                            // tag configures it again for the place held for it.
                         } else if let Some((w, h)) = self.policy.initial_size(&info, &outputs) {
                             toplevel.with_pending_state(|state| state.size = Some((w, h).into()));
                         }
                         toplevel.send_configure();
                     } else if with_renderer_surface_state(&root, |state| state.buffer().is_some())
                         .unwrap_or(false)
+                        && !self.awaits_its_instance(toplevel)
                     {
                         self.unmapped.remove(index);
                         self.map_window(&window);
