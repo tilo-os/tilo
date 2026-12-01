@@ -300,6 +300,37 @@ pub enum Part {
     Band,
 }
 
+/// Where `part` stands in the keyboard's reading of the shell, as a rank its parts sort by: the
+/// window bar first, then the columns from the leading edge, each column's header parts above
+/// its body, with the filter it holds at the top of that body. `filter`, `history` and
+/// `inspector` are the columns those parts stand in.
+#[must_use]
+fn focus_part_rank(
+    part: Part,
+    filter: Option<Column>,
+    history: Option<Column>,
+    inspector: Option<Column>,
+) -> (u8, usize, u8) {
+    match part {
+        Part::Toggle | Part::Back | Part::StatusAction => (0, 0, 0),
+        // The overview's rail stands where the overview would, after the sidebar.
+        Part::Rail => (2, Column::Overview.index(), 0),
+        Part::Title(own) => (2, own.index(), 0),
+        Part::Leading(own) => (2, own.index(), 1),
+        Part::Action(own, _) => (2, own.index(), 2),
+        Part::More(own) => (2, own.index(), 3),
+        // A column's trailing chips stand at the end of its header row.
+        Part::History(_) => (2, history.unwrap_or(Column::Content).index(), 4),
+        Part::InspectorToggle => (2, inspector.unwrap_or(Column::Inspector).index(), 4),
+        // The filter stands at the top of its column's body; the overview's controls under its
+        // header.
+        Part::Filter => (2, filter.unwrap_or(Column::Content).index(), 5),
+        Part::Controls => (2, Column::Overview.index(), 5),
+        Part::Body(own) => (2, own.index(), 6),
+        Part::Band => (5, 0, 0),
+    }
+}
+
 pub struct Header {
     title: HeaderTitle,
     pub binding: Option<LocalBinding<String>>,
@@ -3457,24 +3488,10 @@ impl Widget for NavShell {
     /// stands over. The app's menu and the sync status stand after every part, as they are
     /// listed.
     fn focus_child_order(&self) -> Option<Vec<usize>> {
-        fn rank(part: Part) -> (u8, usize, u8) {
-            match part {
-                Part::Toggle
-                | Part::Back
-                | Part::InspectorToggle
-                | Part::History(_)
-                | Part::StatusAction => (0, 0, 0),
-                Part::Rail => (1, 0, 0),
-                Part::Title(own) => (2, own.index(), 0),
-                Part::Leading(own) => (2, own.index(), 1),
-                Part::Action(own, _) => (2, own.index(), 2),
-                Part::More(own) => (2, own.index(), 3),
-                Part::Body(own) => (2, own.index(), 5),
-                Part::Controls => (2, Column::Overview.index(), 4),
-                Part::Filter => (3, 0, 0),
-                Part::Band => (5, 0, 0),
-            }
-        }
+        let filter = self.geometry.filter_column(&self.inputs.borrow());
+        let history = self.geometry.history_column;
+        let inspector = self.geometry.inspector_toggle_column;
+        let rank = |part: Part| focus_part_rank(part, filter, history, inspector);
         // The parts `children` lists, in its order, and then the menu and the status it appends.
         let parts: Vec<Part> = self
             .exposed_parts()
@@ -4900,3 +4917,114 @@ pub static COMPONENTS: tilo_ui_base::component::Set = tilo_ui_base::component::S
     parts: GENERATED_PARTS,
     enums: Vec::new,
 };
+
+#[cfg(test)]
+mod focus_order_tests {
+    use super::{Column, Part, focus_part_rank};
+
+    /// The parts sorted as the keyboard walks them, `filter`, `history` and `inspector` naming
+    /// the columns those parts stand in.
+    fn walked(
+        parts: Vec<Part>,
+        filter: Option<Column>,
+        history: Option<Column>,
+        inspector: Option<Column>,
+    ) -> Vec<Part> {
+        let mut walked = parts;
+        walked.sort_by_key(|&part| focus_part_rank(part, filter, history, inspector));
+        walked
+    }
+
+    fn at(walked: &[Part], part: Part) -> usize {
+        walked
+            .iter()
+            .position(|placed| *placed == part)
+            .expect("the part is walked")
+    }
+
+    /// A filter narrows the list it stands over: the keyboard reads it inside that column, after
+    /// the column's header and before the body it narrows.
+    #[test]
+    fn a_filter_reads_at_the_top_of_the_body_it_narrows() {
+        let filter = Some(Column::Overview);
+        let walked = walked(
+            vec![
+                Part::Body(Column::Overview),
+                Part::Filter,
+                Part::Action(Column::Overview, 0),
+            ],
+            filter,
+            Some(Column::Content),
+            None,
+        );
+        assert!(
+            at(&walked, Part::Action(Column::Overview, 0)) < at(&walked, Part::Filter),
+            "the filter reads after its column's header: {walked:?}"
+        );
+        assert!(
+            at(&walked, Part::Filter) < at(&walked, Part::Body(Column::Overview)),
+            "and before the body it narrows: {walked:?}"
+        );
+    }
+
+    /// The overview's rail stands where the overview would: after the sidebar and before the
+    /// content beside it, though it is painted first.
+    #[test]
+    fn a_rail_reads_at_the_overviews_place() {
+        let walked = walked(
+            vec![
+                Part::Body(Column::Content),
+                Part::Rail,
+                Part::Body(Column::Sidebar),
+            ],
+            None,
+            None,
+            None,
+        );
+        assert!(
+            at(&walked, Part::Body(Column::Sidebar)) < at(&walked, Part::Rail),
+            "the rail reads after the sidebar: {walked:?}"
+        );
+        assert!(
+            at(&walked, Part::Rail) < at(&walked, Part::Body(Column::Content)),
+            "and before the content: {walked:?}"
+        );
+    }
+
+    /// The chips a column's header row trails with read at the end of that row, after its title
+    /// and actions, not at the window's far edge.
+    #[test]
+    fn a_columns_trailing_chips_read_after_its_title_and_actions() {
+        let walked = walked(
+            vec![
+                Part::History(true),
+                Part::InspectorToggle,
+                Part::Body(Column::Content),
+                Part::Title(Column::Content),
+                Part::Action(Column::Content, 0),
+            ],
+            Some(Column::Content),
+            Some(Column::Content),
+            Some(Column::Content),
+        );
+        for header in [
+            Part::Title(Column::Content),
+            Part::Action(Column::Content, 0),
+        ] {
+            assert!(
+                at(&walked, header) < at(&walked, Part::History(true)),
+                "the header reads before its History chip: {walked:?}"
+            );
+            assert!(
+                at(&walked, header) < at(&walked, Part::InspectorToggle),
+                "and before its inspector toggle: {walked:?}"
+            );
+        }
+        for chip in [Part::History(true), Part::InspectorToggle] {
+            assert!(
+                at(&walked, chip) < at(&walked, Part::Body(Column::Content)),
+                "a header's chips read before the body under them: {walked:?}"
+            );
+        }
+    }
+}
