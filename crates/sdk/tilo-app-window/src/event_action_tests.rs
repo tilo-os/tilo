@@ -705,3 +705,38 @@ fn a_rows_events_are_let_go_with_the_row() {
         "nothing of a row taken away is held: {held:?}"
     );
 }
+
+/// What the window holds of a standing control's event stays with it as the window composes again:
+/// the app opening its view anew (a theme change, a reload) draws the tree it already showed, and
+/// the button still runs its action. Only a view that no longer draws it takes its binding with it.
+#[test]
+fn a_standing_controls_binding_survives_the_windows_composes() {
+    let controls = page(vec![button("New note", "new")], &[("new", "New")]);
+    let (mut app, mut harness) = shown(&controls);
+    send(&mut app, &controls);
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    drawn_window(&mut harness).flush();
+    sent(&mut app);
+    let told = press(&mut app, &mut harness, "New note");
+    assert!(
+        told.iter()
+            .any(|message| matches!(message, ToApp::Invoke { .. })),
+        "the standing button still runs its action: {told:?}"
+    );
+
+    let without = page(Vec::new(), &[("new", "New")]);
+    send(&mut app, &without);
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    drawn_window(&mut harness).flush();
+    let held = drawn_window(&mut harness)
+        .reconciler
+        .borrow()
+        .adapter()
+        .held_keys();
+    assert!(
+        !held.iter().any(|key| key.contains("page#new")),
+        "the view's button left, and its binding went with it: {held:?}"
+    );
+}

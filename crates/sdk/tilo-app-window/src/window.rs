@@ -2348,9 +2348,18 @@ impl AppWindow {
                 walk(child, out);
             }
         }
+        // What the window built now, by key: the composed tree and the surfaces beside it, read
+        // where they stand. A compose runs for every frame that changes anything, so rebuilding
+        // the tree to walk it costs more than the keys it yields.
         let mut now = HashSet::new();
-        if let Some(built) = self.built_whole() {
-            walk(&built, &mut now);
+        if let Some(built) = self.built.as_ref() {
+            walk(built, &mut now);
+            if !self.built_beside.is_empty() {
+                now.insert(format!("{}~beside", built.key));
+            }
+        }
+        for beside in &self.built_beside {
+            walk(beside, &mut now);
         }
         let Ok(reconciler) = self.reconciler.try_borrow() else {
             return;
