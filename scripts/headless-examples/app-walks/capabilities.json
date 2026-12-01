@@ -260,12 +260,66 @@
     },
     {
       "id": "open-tl-agent",
-      "said": "Open the tilolang agent",
+      "said": "Open the workspace's agent from Chat, and the conversation its turn reads",
       "ops": [
         {
           "open": {
-            "app": "so.tilo.agent",
+            "app": "chat",
             "deadline": 30
+          }
+        },
+        {
+          "press_any": [
+            "Sub-agents"
+          ]
+        },
+        {
+          "must": {
+            "see": [
+              "Create assistant"
+            ],
+            "within": 20
+          }
+        },
+        {
+          "press_any": [
+            "Create assistant"
+          ]
+        },
+        {
+          "must": {
+            "see": [
+              "No sub-agents"
+            ],
+            "within": 20
+          }
+        },
+        {
+          "press_any": [
+            "Start a sub-agent"
+          ]
+        },
+        {
+          "click_any": [
+            {
+              "prefix": "What the sub-agent should do"
+            }
+          ]
+        },
+        {
+          "type": "Read the build logs"
+        },
+        {
+          "press_any": [
+            "Start"
+          ]
+        },
+        {
+          "must": {
+            "see": [
+              "Start a sub-agent for this job: Read the build logs"
+            ],
+            "within": 20
           }
         }
       ]

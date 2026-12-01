@@ -36,11 +36,11 @@
           "press": "Displays"
         },
         {
-          "wait_for": "Arrangement"
+          "wait_for": "Number the screens"
         },
         {
           "must": [
-            "Arrangement",
+            "Layout",
             "Number the screens"
           ]
         }
