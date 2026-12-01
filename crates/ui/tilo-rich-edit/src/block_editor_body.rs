@@ -304,10 +304,12 @@ impl BodyBinding {
         true
     }
 
-    /// Show a value the field got from elsewhere, unless the person is typing here.
+    /// Show a value the field got from elsewhere, as the person's own edits leave it: what
+    /// another member, an agent or an action wrote reaches the document a person is typing in
+    /// too, merged with the words already sent, so a note is drawn as the record stands.
     fn follow(&mut self, editor: &mut BlockEditor) -> bool {
         let revision = self.field.revision();
-        if revision == self.seen || editor.is_focused() {
+        if revision == self.seen {
             return false;
         }
         self.seen = revision;
