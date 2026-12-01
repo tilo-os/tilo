@@ -33,7 +33,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use tilo_compositor::{OutputConfig, Screenshot};
 use tilo_service::{AskReceiver, AskSender, Question};
-use tilo_session::{Options, Session};
+use tilo_session::{AppSocket, Launches, Options, Session};
 
 /// One display's refresh: how often the session asks its clients for their next frame.
 const REFRESH: Duration = Duration::from_millis(16);
@@ -819,12 +819,17 @@ fn reaching_session(
         |device| {
             install_reaching(&device.store());
             Options {
+                // The person's yes is the workspace's grant: the answer is written where the
+                // workspace keeps it, which a session with no workspace view has nowhere to do.
+                // The shell joins this device's daemon as a computer's shell does, with the
+                // seeded apps' services and the socket the launcher hands it.
+                collab: true,
+                services: crate::common::seeded_apps_of(device),
                 asks: Some((asks.clone(), questions.clone())),
                 apps: Some(Rc::clone(&apps) as Rc<dyn tilo_session::AppActions>),
                 launch: Some(Rc::clone(&apps)),
-                // The person's yes is the workspace's grant: the answer is written where the
-                // workspace keeps it, which a session with no workspace view has nowhere to do.
-                collab: true,
+                app_socket: AppSocket::Launcher,
+                launches: std::sync::Arc::new(Launches::default()),
                 ..Options::default()
             }
         },
