@@ -675,6 +675,30 @@ pub(crate) fn wait_until_joined(manager: &mut ::collaboration::CollaborationMana
     }
 }
 
+/// Wait until the app has taken in its record's first read: an app publishes onto its record only
+/// over the history it holds, so a write before then is refused as unavailable.
+fn wait_until_read(manager: &mut ::collaboration::CollaborationManager) {
+    let started = Instant::now();
+    loop {
+        let _ = manager.poll();
+        let route = manager
+            .primary_route()
+            .map(|accepted| accepted.route().clone());
+        if route.is_some_and(|route| manager.document_route_ready(Some(&route))) {
+            return;
+        }
+        if let ::collaboration::CollaborationState::Offline(reason) = manager.state() {
+            panic!("the app went offline before its record was read: {reason}");
+        }
+        assert!(
+            started.elapsed() < tilo_test_env::hang_bound(),
+            "the app's record was never read: {:?}",
+            manager.state()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Stay in the helper until the test that started it stops it, failing the
 /// moment the SDK stops publishing the write that was queued: a manager that
 /// went offline keeps nothing more, so its reason is the failure rather than
@@ -728,6 +752,7 @@ fn an_sdk_apps_sealed_write_in_the_runtimes_own_workspace_is_durable_across_rest
         );
         let mut manager = ::collaboration::CollaborationManager::for_resource(&checkout);
         wait_until_joined(&mut manager);
+        wait_until_read(&mut manager);
         let mut doc = automerge::AutoCommit::new();
         doc.put(automerge::ROOT, "text", WRITTEN).unwrap();
         // The app's own edit of the note's content, as a window's typing is: no invocation was
