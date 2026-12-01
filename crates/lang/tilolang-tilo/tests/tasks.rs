@@ -1818,7 +1818,15 @@ fn history_texts(ada: &Replica, task: &Value) -> Vec<String> {
         )
         .unwrap();
     history.poll_patches().unwrap();
-    texts(history.tree())
+    // Who, what and when are one sentence in `ui.Time`'s lead: its parts are the words the
+    // history shows, beside the labels and values the notes carry.
+    let mut shown = texts(history.tree());
+    for node in crate::fixtures::nodes(history.tree()) {
+        if let Some(Value::Text(lead)) = node.props.get("lead") {
+            shown.extend(lead.split(" · ").map(str::to_owned));
+        }
+    }
+    shown
 }
 
 /// The text a person field hands back for the person `id`: their identity as the runtime sent it.
@@ -2070,16 +2078,15 @@ tilo_test_env::scenario! {
         );
 
         // The picks fold into one step of the task's history with its making, the way one person's
-        // changes made in a row do: the step says whose they are and how many, and each says what
-        // it did where the step is opened. The page itself draws the assignee as a chip, with no
-        // label beside it.
+        // changes made in a row do: the step reads as its making, whatever was filled in with it,
+        // and each change says what it did where the step is opened. The page itself draws the
+        // assignee as a chip, with no label beside it.
         let shown = history_texts(&ada, &task);
         assert!(
-            // The words where the host reads its catalogue, the phrase's key where not.
             shown
                 .iter()
-                .any(|text| text.ends_with(" changes") || text == "tilolang-history-changes"),
-            "the step says how many changes it holds: {shown:?}"
+                .any(|text| text == "You created Write the launch post"),
+            "the step reads as its making: {shown:?}"
         );
         assert!(
             !shown.join(" ").contains("You unassigned it")
