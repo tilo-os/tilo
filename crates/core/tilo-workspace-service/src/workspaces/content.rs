@@ -181,12 +181,12 @@ pub(super) struct ContentSlot {
     /// the workspaces alive — and the host's endpoint with them — for as long
     /// as the process runs.
     pub(super) keepers: RwLock<Vec<Weak<dyn ContentKeeper>>>,
-    /// The app surfaces this host asked the workspace for, by hash
+    /// The app versions this host asked the workspace for, by hash
     /// ([`Workspaces::ask_surface`]).
     pub(super) surfaces: Mutex<ContentWants<()>>,
-    /// The surfaces the host lacks and asks for until they arrive, by hash:
-    /// the workspace and app each is of.
-    pub(super) missing: Mutex<HashMap<[u8; 32], (String, String)>>,
+    /// The app versions the host lacks and asks for until they arrive, by hash: the workspace
+    /// and app each is of, and the record whose change named the version.
+    pub(super) missing: Mutex<HashMap<[u8; 32], (String, String, String)>>,
     /// The asks this device answered with word that it keeps none of the
     /// content ([`Workspaces::content_answer`]): answered again once it keeps
     /// it ([`Workspaces::content_kept`]).
@@ -972,14 +972,17 @@ impl Workspaces {
     /// manifest and the chunks it names, are named by the workspace's files tree rather than by a
     /// resource's fields: whoever reads the tree reads them, as every read of the workspace's
     /// files is decided (the tree's own records, read in `workspace`), and a device that does not
-    /// reads none of them. Any other content is read through a resource that names it
-    /// ([`Self::reads_content`]).
+    /// reads none of them. An app's own code — the version a change in `workspace` named — is
+    /// read through the record that change was written to, as every read of a record is: a change
+    /// carries only the version's hash, so the record is the one the host noted that version
+    /// missing for this workspace and app in ([`Self::note_missing_surface`]). Any other content
+    /// is read through a resource that names it ([`Self::reads_content`]).
     fn reads(
         &self,
-        #[cfg(feature = "files")] workspace: &str,
+        workspace: &str,
         asking: &Asking,
         asker: &[u8; 32],
-        #[cfg(feature = "files")] app_id: &str,
+        app_id: &str,
         hash: &str,
     ) -> bool {
         #[cfg(feature = "files")]
@@ -992,8 +995,50 @@ impl Workspaces {
                 .read_access(*asker, app_id, &tree, now)
                 .is_ok_and(|access| access.allows(&records, ActionKind::Read, now));
         }
+        if let Some(document) = self.named_app_version(workspace, app_id, hash) {
+            return Self::reads_record(asking, asker, workspace, app_id, &document);
+        }
         tilo_actions::content_resource(hash)
             .is_some_and(|address| self.reads_content(asking, asker, &address))
+    }
+
+    /// The record a change in `workspace` named the app version `hash` of `app_id` in, when this
+    /// host lacks that version: what [`Self::reads`] names for an app's own code. The ask carries
+    /// only the app and the hash, never the record, so a version noted missing for another
+    /// workspace or another app names nothing here.
+    fn named_app_version(&self, workspace: &str, app_id: &str, hash: &str) -> Option<String> {
+        let hash = crate::surfaces::address(hash)?;
+        let missing = self.inner.content.missing.lock_recover();
+        let named = match missing.get(&hash) {
+            Some((named_in, named_app, document))
+                if named_in.as_str() == workspace && named_app.as_str() == app_id =>
+            {
+                Some(document.clone())
+            }
+            _ => None,
+        };
+        drop(missing);
+        named
+    }
+
+    /// Whether `asking` reads the record `(workspace, app, document)`: the record an app's version
+    /// wrote, decided as every read of a record is. A device the workspace knows no member by
+    /// reads none of it, and a member whose part of the workspace does not reach the record reads
+    /// none of it either.
+    fn reads_record(
+        asking: &Asking,
+        asker: &[u8; 32],
+        workspace: &str,
+        app: &str,
+        document: &str,
+    ) -> bool {
+        let now = tilo_clock::wall();
+        let peer = asking.reading.replica.read(StatePeer::clone);
+        let Ok(access) = peer.read_access(*asker, app, document, now) else {
+            return false;
+        };
+        let node = collab_types::document_node(workspace, app, document);
+        access.allows(&node, ActionKind::Read, now)
     }
 
     /// Answer `body`, a presence the member device `asker` of `workspace`
@@ -1060,21 +1105,15 @@ impl Workspaces {
                     tracing::debug!(%workspace, asker = %hex::encode(asker), %app_id, %hash, "an ask for content came from a device this one knows no member by; it is told none is kept");
                     return None;
                 };
-                // An app's own code is the workspace's, named by its releases rather than a
-                // resource's fields: every member that runs the app reads it.
+                // An app's own code is the workspace's, named by the version a change here named
+                // rather than a resource's fields: whoever reads the record that change was
+                // written to reads it.
                 if let Some(code) = self.app_code(workspace, app_id, hash) {
                     tracing::debug!(%workspace, asker = %hex::encode(asker), %app_id, %hash, "an ask for an app's code is answered with it");
                     return Some(code);
                 }
-                if !self.reads(
-                    #[cfg(feature = "files")]
-                    workspace,
-                    asking,
-                    asker,
-                    #[cfg(feature = "files")]
-                    app_id,
-                    hash,
-                ) {
+                let reads = self.reads(workspace, asking, asker, app_id, hash);
+                if !reads {
                     return None;
                 }
                 let kept = ahead.read(app_id, hash, &reader);
@@ -1736,6 +1775,129 @@ mod tests {
             ))
             .is_some(),
             "a stranger's device is answered as content not kept"
+        );
+        fixture.server.shutdown().await;
+    }
+
+    /// An app version an app's change in the workspace named is answered to a member who reads the
+    /// record that change was written to, and to nobody else: a stranger's device and a member the
+    /// workspace refuses the app's records are told the host keeps none, as for content nothing
+    /// names.
+    #[tokio::test]
+    #[allow(
+        clippy::significant_drop_tightening,
+        reason = "the server stays live until its consuming shutdown"
+    )]
+    async fn app_code_is_answered_only_to_a_member_who_reads_the_record_that_named_it() {
+        let code = b"the version of the app a record's history was written with".to_vec();
+        let hash = blake3::hash(&code).to_hex().to_string();
+        let record = "notes";
+        let fixture = fixture(|_, _| vec![]).await;
+        // The host keeps the version's code, so what answers is the read and never what is kept.
+        fixture.workspaces.serve_content(Arc::new(One {
+            workspace: fixture.workspace.clone(),
+            bytes: code.clone(),
+        }));
+        let owner = fixture.cert.device_public_key;
+
+        // No change named it yet: the host answers as for content it keeps none of.
+        assert!(
+            lacks_of(&fixture.workspaces.content_answer(
+                &fixture.workspace,
+                &owner,
+                &want(&fixture.workspace, &owner, &hash),
+            ))
+            .is_some(),
+            "a version no change named is no app's code"
+        );
+
+        // A change in the record `notes` named this version: a member who reads the record reads
+        // the version's code.
+        fixture
+            .workspaces
+            .note_missing_surface(&fixture.workspace, APP, record, &hash);
+        assert_eq!(
+            gathered(&fixture.workspaces.content_answer(
+                &fixture.workspace,
+                &owner,
+                &want(&fixture.workspace, &owner, &hash),
+            ))
+            .0,
+            code,
+            "the owner reads the record, and the version's code with it"
+        );
+
+        // A visitor, a device of no member, reads no member's record: it is refused.
+        let visitor = [9_u8; 32];
+        assert!(
+            lacks_of(&fixture.workspaces.content_answer(
+                &fixture.workspace,
+                &visitor,
+                &want(&fixture.workspace, &visitor, &hash),
+            ))
+            .is_some(),
+            "a visitor's device is refused the version's code"
+        );
+
+        // A member the workspace refuses the app's records is refused the version's code too.
+        let editor = admit_device(&fixture.workspaces, &fixture.workspace, &fixture.cert, 7).await;
+        let editor_device = editor.1.device_public_key;
+        let editor_person = hex::encode(editor.1.user_public_key);
+        answer_grant(
+            &fixture.workspaces,
+            &fixture.workspace,
+            Grant::new(
+                "editor-reads-no-app-records",
+                Grantee::person(editor_person),
+                TreePath::workspace(&fixture.workspace).app(APP),
+                KindSet::READ,
+                Answer::Deny,
+                Grantee::person(fixture.person.clone()),
+            ),
+        )
+        .await
+        .expect("the owner refuses the editor the app's records");
+        assert!(
+            lacks_of(&fixture.workspaces.content_answer(
+                &fixture.workspace,
+                &editor_device,
+                &want(&fixture.workspace, &editor_device, &hash),
+            ))
+            .is_some(),
+            "a member refused the app's records reads none of the version"
+        );
+
+        fixture.server.shutdown().await;
+    }
+
+    /// A version a change named in another workspace is no code of this one: the record it names
+    /// is there, so an ask here is answered as for content nothing names.
+    #[tokio::test]
+    #[allow(
+        clippy::significant_drop_tightening,
+        reason = "the server stays live until its consuming shutdown"
+    )]
+    async fn app_code_a_change_named_in_another_workspace_is_not_answered_here() {
+        let code = b"the version another workspace's change named".to_vec();
+        let hash = blake3::hash(&code).to_hex().to_string();
+        let fixture = fixture(|_, _| vec![]).await;
+        fixture.workspaces.serve_content(Arc::new(One {
+            workspace: fixture.workspace.clone(),
+            bytes: code.clone(),
+        }));
+        let owner = fixture.cert.device_public_key;
+        let other = "8a1d3d5e-2c7a-4f4e-9c3a-1b2d3e4f5a6b";
+        fixture
+            .workspaces
+            .note_missing_surface(other, APP, "notes", &hash);
+        assert!(
+            lacks_of(&fixture.workspaces.content_answer(
+                &fixture.workspace,
+                &owner,
+                &want(&fixture.workspace, &owner, &hash),
+            ))
+            .is_some(),
+            "a version named in another workspace is not answered here"
         );
         fixture.server.shutdown().await;
     }

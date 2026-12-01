@@ -20,10 +20,18 @@ use super::Workspaces;
 use crate::surfaces::address;
 
 impl Workspaces {
-    /// Note that this host lacks the surface `hash` of `app` in `workspace`, so a change naming it
-    /// is decided once a member answers: asked for at once, and again each time a link to the
-    /// workspace's devices starts ([`Self::ask_surfaces_when_linked`]).
-    pub(super) fn note_missing_surface(&self, workspace: &str, app: &str, hash: &str) {
+    /// Note that this host lacks the app version `hash` of `app` in `workspace`, named by a
+    /// change in the record `document`, so a change naming it is decided once a member answers:
+    /// asked for at once, and again each time a link to the workspace's devices starts
+    /// ([`Self::ask_surfaces_when_linked`]). The record is the resource a member reads to read
+    /// the version's code ([`Self::content_answer_each`]).
+    pub(super) fn note_missing_surface(
+        &self,
+        workspace: &str,
+        app: &str,
+        document: &str,
+        hash: &str,
+    ) {
         let Some(hash) = address(hash) else {
             return;
         };
@@ -32,7 +40,10 @@ impl Workspaces {
             .content
             .missing
             .lock_recover()
-            .insert(hash, (workspace.to_owned(), app.to_owned()))
+            .insert(
+                hash,
+                (workspace.to_owned(), app.to_owned(), document.to_owned()),
+            )
             .is_none();
         if !noted {
             return;
@@ -90,8 +101,8 @@ impl Workspaces {
             .missing
             .lock_recover()
             .iter()
-            .filter(|(_, (named, _))| named == workspace)
-            .map(|(hash, (_, app))| (*hash, app.clone()))
+            .filter(|(_, (named, _, _))| named == workspace)
+            .map(|(hash, (_, app, _))| (*hash, app.clone()))
             .collect();
         let mut lacked = Vec::new();
         for (hash, app) in missing {

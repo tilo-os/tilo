@@ -3814,15 +3814,23 @@ impl Workspaces {
     /// is created from it, if `author` is a device of an editor. A write to a
     /// record the workspace has updates this host's copy, written through to
     /// the workspace file soon after ([`Self::keep_soon`]).
-    /// Note the surface a change's op names when this host does not keep it: the change is
-    /// decided against the surface its op names, the one this host runs the app with or one the
+    /// Note the app version a change's op names when this host does not keep it: the change is
+    /// decided against the version its op names, the one this host runs the app with or one the
     /// workspace keeps for it ([`crate::surfaces`]), and what it lacks it asks the workspace's
-    /// members for, holding the change until one answers.
-    fn note_named_surface(&self, workspace: &str, app_id: &str, surface: Option<&[u8; 32]>) {
+    /// members for, holding the change until one answers. The record the version's change was
+    /// written to is noted with it, so a member that reads the record reads the version's code
+    /// ([`Self::content_answer_each`]).
+    fn note_named_surface(
+        &self,
+        workspace: &str,
+        app_id: &str,
+        document: &str,
+        surface: Option<&[u8; 32]>,
+    ) {
         if let Some(surface) = surface
             && crate::surfaces::kept(app_id, &hex::encode(surface)).is_none()
         {
-            self.note_missing_surface(workspace, app_id, &hex::encode(surface));
+            self.note_missing_surface(workspace, app_id, document, &hex::encode(surface));
         }
     }
 
@@ -3856,10 +3864,13 @@ impl Workspaces {
         // Asked for before anything takes the write: a store record's write is the store's, which
         // waits for the surface as the record's write does, and asks no one for it.
         if let neighbour_wire::NeighbourMsg::AppDocument {
-            app_id, envelope, ..
+            app_id,
+            document_id,
+            envelope,
+            ..
         } = &message
         {
-            self.note_named_surface(workspace, app_id, envelope.surface.as_ref());
+            self.note_named_surface(workspace, app_id, document_id, envelope.surface.as_ref());
         }
         self.absorb_notice(workspace, author, message, carried)
             .await

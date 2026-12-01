@@ -1066,7 +1066,7 @@ async fn a_host_asks_again_for_a_surface_it_lacks_when_a_device_links() {
 
     // A change names a surface nothing here keeps: the desk is asked, and says it keeps none.
     home.workspaces()
-        .note_missing_surface(&workspace, OTHER, &hash);
+        .note_missing_surface(&workspace, OTHER, "notes", &hash);
     tilo_test_env::within("the desk to say it keeps none of the surface", async {
         while !home
             .workspaces()
