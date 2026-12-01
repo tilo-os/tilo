@@ -337,6 +337,39 @@ tilo_test_env::scenario! {
         let node = Widget::accessibility(&untitled).unwrap();
         assert_eq!(node.name.as_deref(), Some("/home/quinten"));
         assert_eq!(node.value, None);
+
+        // A row that stands in something it is not drawn under says where, after its title:
+        // the subtask a person, a voice or an agent asks for by "Find the number, in Call the
+        // landlord". Where it stands is part of its name, so its secondary line is not said
+        // again as its description.
+        let subtask = ListRow::new("task", "Find the number")
+            .secondary("in Call the landlord")
+            .within("in Call the landlord");
+        let node = Widget::accessibility(&subtask).unwrap();
+        assert_eq!(
+            node.name.as_deref(),
+            Some("Find the number, in Call the landlord"),
+            "the row is named by what it shows"
+        );
+        assert_eq!(
+            node.description, None,
+            "where it stands is in its name, said once"
+        );
+
+        // Its own line is still said: a subtask's preview follows in its description.
+        let previewed = ListRow::new("task", "Find the number")
+            .secondary("in Call the landlord")
+            .within("in Call the landlord")
+            .description("Call the number in the letter");
+        let node = Widget::accessibility(&previewed).unwrap();
+        assert_eq!(
+            node.name.as_deref(),
+            Some("Find the number, in Call the landlord")
+        );
+        assert_eq!(
+            node.description.as_deref(),
+            Some("Call the number in the letter")
+        );
     }
 }
 

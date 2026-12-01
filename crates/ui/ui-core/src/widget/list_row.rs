@@ -225,6 +225,10 @@ pub struct ListRowFace<'a> {
     subtitle: Option<&'a str>,
     secondary: Option<&'a str>,
     described: bool,
+    /// Where the row stands, when it is part of something it is not drawn under: a subtask's
+    /// task ("in Call the landlord"). The row draws it as its secondary line and says it after
+    /// its title in its name.
+    within: Option<&'a str>,
     /// The line under the title as separate facts, painted where a secondary line would stand:
     /// facts are their own components, never one string joined by a separator glyph.
     facts: &'a [Fact],
@@ -335,6 +339,7 @@ impl<'a> ListRowFace<'a> {
             subtitle: None,
             secondary: None,
             described: false,
+            within: None,
             facts: &[],
             note: None,
             note_under: false,
@@ -484,6 +489,14 @@ impl<'a> ListRowFace<'a> {
     #[must_use]
     pub fn secondary(mut self, text: &'a str) -> Self {
         self.secondary = Some(text);
+        self
+    }
+
+    /// Where the row stands, when it is part of something it is not drawn under: a subtask's
+    /// task. The row says it after its title in its name, as it draws it under the title.
+    #[must_use]
+    pub fn within(mut self, text: &'a str) -> Self {
+        self.within = Some(text);
         self
     }
 
@@ -873,6 +886,15 @@ impl<'a> ListRowFace<'a> {
             name.push(' ');
         }
         name.push_str(title.as_ref());
+        // Where the row stands, when it is part of something it is not drawn under, is part of
+        // what it shows: "Find the number, in Call the landlord" is the row a person, a voice or
+        // an agent asks for, as the row draws that under its title.
+        if titled
+            && let Some(within) = self.within.map(str::trim).filter(|within| !within.is_empty())
+        {
+            name.push_str(", ");
+            name.push_str(within);
+        }
         name
     }
 
@@ -1133,6 +1155,9 @@ pub struct ListRow {
     title_family: Option<FontChoice>,
     subtitle: Option<String>,
     secondary: Option<String>,
+    /// Where the row stands, when it is part of something it is not drawn under: a subtask's
+    /// task. Said after the title in the row's name.
+    within: Option<String>,
     /// The most lines the secondary text may take: the count the row asked for.
     secondary_line_count: u8,
     /// The lines it takes at the width the row leaves it, once laid out: a caption
@@ -1242,6 +1267,7 @@ impl ListRow {
             title_family: None,
             subtitle: None,
             secondary: None,
+            within: None,
             note: None,
             secondary_line_count: 1,
             secondary_shown: None,
@@ -1424,6 +1450,14 @@ impl ListRow {
     pub fn secondary(mut self, text: impl Into<String>) -> Self {
         self.secondary = Some(text.into());
         self.secondary_shown = None;
+        self
+    }
+
+    /// Where the row stands, when it is part of something it is not drawn under: a subtask's
+    /// task. The row says it after its title in its name, as it draws it under the title.
+    #[must_use]
+    pub fn within(mut self, text: impl Into<String>) -> Self {
+        self.within = Some(text.into());
         self
     }
 
@@ -2291,6 +2325,9 @@ impl ListRow {
             face = face
                 .secondary(secondary)
                 .secondary_lines(secondary_lines.unwrap_or(self.secondary_line_count).max(1));
+        }
+        if let Some(within) = &self.within {
+            face = face.within(within);
         }
         face.described = self.description.is_some();
         if let Some(note) = &self.note {
@@ -3592,8 +3629,10 @@ impl Widget for ListRow {
             node.description = Some(tooltip.clone());
         }
         // The secondary line is said under the name it does not change: a message is its
-        // sender, and its subject follows.
+        // sender, and its subject follows. A row that says where it stands in its name has
+        // said its secondary line already; only the line's own words are said again.
         if node.description.is_none()
+            && self.within.is_none()
             && !self.title.trim().is_empty()
             && let Some(secondary) = self.secondary.as_deref().filter(|s| !s.is_empty())
         {

@@ -1320,10 +1320,18 @@ pub fn bare_row(
         let row = match row {
             ItemRow::Row(mut props) => {
                 if let Some(title) = &breadcrumb {
-                    props.secondary = Some(match props.secondary.take() {
-                        Some(own) if !own.is_empty() => format!("in {title} · {own}"),
-                        _ => format!("in {title}"),
+                    let own = props.secondary.take().filter(|own| !own.is_empty());
+                    props.secondary = Some(match &own {
+                        Some(own) => format!("in {title} · {own}"),
+                        None => format!("in {title}"),
                     });
+                    // The row stands in the thing it names, and says where in its name: a
+                    // subtask asked for by its title alone would also answer for its siblings.
+                    // What its own line says stays its description, said once.
+                    props.within = Some(format!("in {title}"));
+                    if props.description.is_none() {
+                        props.description = own;
+                    }
                 }
                 // // The list paces the rows it builds unless a row says its own, so one option on // the list
                 // covers its content.

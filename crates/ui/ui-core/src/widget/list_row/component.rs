@@ -38,6 +38,9 @@ pub struct ListRowProps {
     pub edits: Option<String>,
     /// The line under the title: the start of the item's content, the last message.
     pub secondary: Option<String>,
+    /// Where the row stands, when it is part of something it is not drawn under: a subtask's
+    /// task, said after its title in its name and drawn as the secondary line.
+    pub within: Option<String>,
     /// A line of the row's own under its text: what waits on the item and is not its
     /// content, as a proposal about it reads ("Suggested: move this to the end").
     pub note: Option<String>,
@@ -122,6 +125,7 @@ impl ListRowProps {
             item: self.item.clone(),
             edits: self.edits.clone(),
             secondary: self.secondary.clone(),
+            within: self.within.clone(),
             note: self.note.clone(),
             description: self.description.clone(),
             meta: self.meta.clone(),
@@ -238,6 +242,7 @@ impl ListRow {
             item: _,
             edits,
             secondary,
+            within,
             note,
             description,
             meta,
@@ -275,6 +280,7 @@ impl ListRow {
         self.edits = written.map(|at| at.action);
         self.prefix = shown(prefix);
         self.secondary = shown(secondary);
+        self.within = shown(within);
         self.note = shown(note);
         self.description = shown(description);
         self.meta = shown(meta);

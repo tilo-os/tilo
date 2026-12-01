@@ -286,6 +286,11 @@
           "name": "bare",
           "doc": "It draws no card of its own: the panel it stands on draws the card, and the banner's words and controls go on that panel's ground (a notification banner in the shell's corner).",
           "type": "bool"
+        },
+        {
+          "name": "in_place",
+          "doc": "It stands at rest in the frame it is built in rather than opening into place. What a page sets on the banners it brings in with itself: the page a person opens shows as it will stay, and nothing under their pointer moves as it appears ([`Banner::arrives_in_place`]).",
+          "type": "bool"
         }
       ],
       "events": [
@@ -1761,6 +1766,13 @@
         {
           "name": "secondary",
           "doc": "The line under the title: the start of the item's content, the last message.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "within",
+          "doc": "Where the row stands, when it is part of something it is not drawn under: a subtask's task, said after its title in its name and drawn as the secondary line.",
           "type": {
             "option": "text"
           }
@@ -4164,7 +4176,7 @@
       "props": [
         {
           "name": "selected",
-          "doc": "Which tab shows, counted from 0.",
+          "doc": "Which tab shows, counted from 0: the owner's, which a press asks to change through `change` and never changes itself. The first unless said.",
           "type": {
             "option": "int"
           }
@@ -4215,7 +4227,7 @@
       "events": [
         {
           "name": "change",
-          "doc": "Another tab was chosen: carries its index, counted from 0.",
+          "doc": "A person chose another tab: carries its index, counted from 0. The tabs' one report; a tab has no press of its own.",
           "value": "int"
         }
       ],
@@ -12343,14 +12355,14 @@
         },
         {
           "name": "chosen",
-          "doc": "Whether it is the choice the strip shows as made: what a setting holds, where the strip's choices run their own actions and hold no index of their own.",
+          "doc": "Whether it is the choice the strip shows as made: what a setting holds, where the strip's choices run their own actions and hold no index of their own. A [`ToggleGroup`]'s only: tabs say which shows with their `selected`.",
           "type": "bool"
         }
       ],
       "events": [
         {
           "name": "press",
-          "doc": "It was pressed: what a choice runs when each choice is a setting's own action at its case. A strip whose choices say this one shows what they say and never chooses for them.",
+          "doc": "It was pressed: what a choice runs when each choice is a setting's own action at its case. A strip whose choices say this one shows what they say and never chooses for them. A [`ToggleGroup`]'s only: tabs report the one chosen with their `change`.",
           "press": true
         }
       ],
