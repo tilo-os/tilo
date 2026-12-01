@@ -126,6 +126,67 @@ async fn a_setting_is_written_in_a_workspace_that_runs_no_app() {
     written.await.unwrap();
 }
 
+/// A record kind its app's signed package names is written after a restart, before the app
+/// runs anywhere: a start names the packages this device holds, so a person's edit that arrives
+/// by sync after a reboot is admitted, and a record kind never waits for the app to run again.
+#[cfg(feature = "apps")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_declared_kind_is_written_after_a_restart_before_any_app_runs() {
+    const APP: &str = "test.after-restart";
+    const KIND: &str = "test.after-restart.Kept";
+    let declared = tilo_surface_compile::compile(
+        "[[resources]]\nkind = \"test.after-restart.Kept\"\nlabel = \"Kept\"\nversion = 1\nfields = [{ path = \"title\", type = \"text\" }]\n\n[[resources.verbs]]\nid = \"keep\"\nkind = \"undoable\"\nlabel = \"Keep\"\n",
+    )
+    .expect("a package's declaration");
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = super::hosting_device();
+    let server = super::test_host(dir.path(), &key, &cert).await;
+    let member = || {
+        std::sync::Arc::new(crate::workspaces::MemberDevice {
+            cert: cert.clone(),
+            signer: std::sync::Arc::new(key.clone()),
+        })
+    };
+    let workspaces = server.workspaces();
+    workspaces.set_member_device(member());
+    workspaces.declare_package_surface(APP, declared.as_bytes());
+    let workspace = workspaces.create("Restarted").await.unwrap().workspace;
+    server.shutdown().await;
+
+    // A start names every package this device holds, as the daemon's does from its package
+    // store; no app of the workspace is run.
+    let server = super::test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    workspaces.set_member_device(member());
+    workspaces.declare_package_surface(APP, declared.as_bytes());
+    let put = Command::Put {
+        kind: KIND.to_owned(),
+        id: "kept-1".to_owned(),
+        resource: Resource {
+            readers: "*".to_owned(),
+            fields: BTreeMap::from([("title".to_owned(), Cell::One(Value::Text("kept".into())))]),
+            ..Resource::default()
+        },
+        stamp: Stamp {
+            verb: "keep".to_owned(),
+            invoker: "ada".to_owned(),
+            invocation: "i1".to_owned(),
+            ..Stamp::default()
+        },
+    };
+    workspaces
+        .own_resource_command(
+            &tilo_broker_core::services::DeviceSelf::for_tests(),
+            &workspace,
+            APP,
+            put,
+            Vec::new(),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("the declared kind is written after a restart: {error}"));
+    server.shutdown().await;
+}
+
 /// Every settings section is written in a workspace that runs no app: the person's and the
 /// device's alike, the hint record the shell teaches from and the search history it keeps.
 #[cfg(feature = "apps")]
@@ -200,10 +261,10 @@ async fn every_settings_section_is_written_in_a_workspace_that_runs_no_app() {
 async fn an_apps_command_under_the_platforms_verb_is_refused() {
     const APP: &str = "test.platform-command";
     const KIND: &str = "test.platform-command.kind";
-    let surface = tilo_surface_compile::compile(
+    let declared = tilo_surface_compile::compile(
         "[[resources]]\nkind = \"test.platform-command.kind\"\nlabel = \"Own\"\nversion = 1\nfields = [{ path = \"title\", type = \"text\" }]\n\n[[resources.verbs]]\nid = \"type\"\nkind = \"undoable\"\n",
     )
-    .expect("a surface");
+    .expect("a package's declaration");
     let dir = tempfile::tempdir().unwrap();
     let (key, cert) = super::hosting_device();
     let server = super::test_host(dir.path(), &key, &cert).await;
@@ -212,7 +273,7 @@ async fn an_apps_command_under_the_platforms_verb_is_refused() {
         cert: cert.clone(),
         signer: std::sync::Arc::new(key.clone()),
     }));
-    workspaces.declare_package_surface(APP, surface.as_bytes());
+    workspaces.declare_package_surface(APP, declared.as_bytes());
     let workspace = workspaces.create("Platform").await.unwrap().workspace;
     crate::workspaces::fixtures::install_app(workspaces, &workspace, APP)
         .await
@@ -261,14 +322,16 @@ async fn an_apps_command_under_the_platforms_verb_is_refused() {
 }
 
 /// One service keeps two workspaces that run different versions of one app, and a third that
-/// runs none of it: each judges the app's writes by the version it runs, and only by that one.
+/// runs none of it: every one of them declares the kinds of the packages this device names, so an
+/// edit that arrives by sync is judged the same in each; a version this device holds no package
+/// of, kept only as content, is declared where the workspace runs it and nowhere else.
 #[cfg(feature = "apps")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[expect(
     clippy::too_many_lines,
-    reason = "two versions of one app, three workspaces and the write each judges"
+    reason = "two versions of one app, three workspaces and the writes each takes"
 )]
-async fn each_workspace_judges_an_apps_writes_by_the_version_it_runs() {
+async fn every_workspace_declares_the_kinds_of_the_packages_this_device_names() {
     const APP: &str = "test.pin";
     // The record a queued effect waits in, which no verb of the app writes, and the app's mail,
     // whose `send` queues `smtp.send` in the new version alone; the old version has a type more.
@@ -363,26 +426,24 @@ async fn each_workspace_judges_an_apps_writes_by_the_version_it_runs() {
         let written = wire::draft(&mut store, queued()).expect("the effect is drafted");
         store.check_batch(&written, [7; 32])
     };
-    judged(0)
-        .await
-        .expect("the version that declares the effect queues it");
-    let refused = judged(1)
-        .await
-        .expect_err("the old version declares no such effect");
-    assert!(
-        format!("{refused:?}").contains("outside capability"),
-        "{refused:?}"
-    );
+    // The queued effect names the version this device runs, and every workspace declares the
+    // kinds of the packages this device names: the workspace that runs the new version, the one
+    // that runs the old, and the one that runs none of it all take it.
+    for at in 0..runs.len() {
+        judged(at)
+            .await
+            .unwrap_or_else(|refused| panic!("workspace {at} declares the effect: {refused:?}"));
+    }
     let old_kind = || put("tl.test.pin.Old", [("title", "t"), ("title", "t")], "old");
     write(1, old_kind())
         .await
-        .expect("the old version's own type is declared where it runs");
+        .expect("the version the workspace runs declares its own type");
     write(0, old_kind())
         .await
-        .expect_err("the new version declares no old type");
+        .expect_err("a version this device holds no package of declares no type");
     write(2, old_kind())
         .await
-        .expect_err("a workspace that runs no version declares none of it");
+        .expect_err("a version this device holds no package of declares no type");
     server.shutdown().await;
 }
 

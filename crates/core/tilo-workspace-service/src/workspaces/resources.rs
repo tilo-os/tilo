@@ -1406,23 +1406,6 @@ fn logged_tails(
     Ok(())
 }
 
-/// Whether `app` is the system's own, whose records every workspace keeps whatever apps it
-/// runs: those the service declares as it starts (`ServiceSessions::declare_start_surfaces`).
-fn system_app(app: &str) -> bool {
-    if app == settings_store::workspace::SURFACE_APP {
-        return true;
-    }
-    #[cfg(feature = "agents")]
-    if app == tilo_workspace_agent::OWNER {
-        return true;
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if app == super::refused::APP || app == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER {
-        return true;
-    }
-    super::system_records::keeps(app)
-}
-
 /// The types `app` declares at the version whose surface is `hash`: the one this device runs it
 /// with when it is that one, else the bytes it keeps of it. The records the system keeps, and the
 /// apps the workspace runs, are the system's types, not a version's.
@@ -1598,17 +1581,15 @@ impl HostedWorkspace {
                 })
                 .map(|(hash, release)| (release.app, hash))
                 .collect();
+            // The kinds every app this device names declares: the signed packages installed
+            // here, which a start names, and the system's own. A record
+            // kind must never depend on an app having run since the start: a person's edits
+            // arriving by sync after a reboot are judged by the kind their app declares, not by
+            // whatever the workspace ran before it stopped.
             let mut types: Vec<(String, tilo_actions::surface::Surface)> = surfaces
                 .resources()
                 .into_iter()
-                .filter(|(app, surface)| {
-                    surface.kind != tilo_resource_store::apps::KIND
-                        && (system_app(app)
-                            || surfaces.system_resource(app, &surface.kind).is_some()
-                            // The host's own app ships no package and so runs at no version: its
-                            // types are the same in every workspace, which declares them all.
-                            || surfaces.is_built_in(app))
-                })
+                .filter(|(_, declared)| declared.kind != tilo_resource_store::apps::KIND)
                 .collect();
             let mut unresolvable: BTreeMap<String, [u8; 32]> = BTreeMap::new();
             for (app, hash) in &running {
