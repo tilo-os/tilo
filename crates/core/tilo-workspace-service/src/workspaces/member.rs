@@ -355,12 +355,40 @@ impl ServedWrites {
 /// device it syncs with ([`member_of`]).
 pub(super) const MEMBER: &str = "member";
 
-/// How long after the link ends this device dials that device again.
 /// How long one workspace's member copy is waited for as the device takes it in
 /// ([`Workspaces::hold_as_members`]).
 const HOLD_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// The longest this device waits before dialling the device serving a workspace again.
 const REDIAL: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long after a dial that failed, or a link that ended as it was made, the next one waits:
+/// doubling from here up to [`REDIAL`], so an unreachable device is not dialled in a loop.
+const REDIAL_FIRST: std::time::Duration = std::time::Duration::from_millis(250);
+/// How long a link serves before one that ends is dialled again at once: a link that drops
+/// sooner was not a connection to keep, and the next retry backs off.
+const LINK_SETTLED: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How long to wait before dialling again, `waited` the wait before this one: none until the
+/// first failure, then [`REDIAL_FIRST`], doubling up to [`REDIAL`].
+fn next_redial(waited: std::time::Duration) -> std::time::Duration {
+    if waited.is_zero() {
+        REDIAL_FIRST
+    } else {
+        waited.saturating_mul(2).min(REDIAL)
+    }
+}
+
+/// Set `backoff` for the dial after a link that served `since`: none, so a link that was made and
+/// then ended is dialled again at once and the writes it missed are caught up now. One that ended
+/// within [`LINK_SETTLED`] of being made was no connection to keep, and backs off instead, so a
+/// host that keeps dropping it is not dialled in a loop.
+fn back_off(backoff: &mut std::time::Duration, since: std::time::Instant) {
+    *backoff = if since.elapsed() >= LINK_SETTLED {
+        std::time::Duration::ZERO
+    } else {
+        next_redial(*backoff)
+    };
+}
 /// How long a test of the member copy's link waits for it to come up.
 #[cfg(test)]
 const REACHED_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -2722,6 +2750,9 @@ impl Workspaces {
         let workspaces = self.downgrade();
         let device = device.clone();
         let dialing = tokio::spawn(async move {
+            // How long to wait before the next dial: none after a link that served, doubling up
+            // to [`REDIAL`] after a dial that failed or a link that dropped at once.
+            let mut backoff = std::time::Duration::ZERO;
             loop {
                 let dialed = match proved_link(&endpoint, &member.addr, &device, &host).await {
                     Ok(carrier) => link
@@ -2737,12 +2768,16 @@ impl Workspaces {
                         };
                         reached.member_link_reached(workspace_id);
                         drop(reached);
+                        let made = std::time::Instant::now();
                         let ended = dialed.run(&link).await;
                         up.send_replace(false);
                         match ended {
                             // Its own row is on the member list now: it dials
                             // again at once, as the member device it is.
-                            Err(Refusal::Listed) => continue,
+                            Err(Refusal::Listed) => {
+                                backoff = std::time::Duration::ZERO;
+                                continue;
+                            }
                             // The link ended as the workspace was deleted or this person removed:
                             // the copy goes only on what whoever did it signed.
                             Err(
@@ -2761,14 +2796,19 @@ impl Workspaces {
                             }
                             Ok(()) => {}
                         }
+                        back_off(&mut backoff, made);
                     }
                     Err(refused) => {
                         if dial_refused(&workspaces, &name, &device, refused).await {
                             return;
                         }
+                        // The dial itself failed: wait longer each time it does, up to [`REDIAL`].
+                        backoff = next_redial(backoff);
                     }
                 }
-                tokio::time::sleep(REDIAL).await;
+                if !backoff.is_zero() {
+                    tokio::time::sleep(backoff).await;
+                }
             }
         });
         let syncing = MemberSyncing {
