@@ -38,6 +38,10 @@ use tilo_workspace_service::service::{ServiceConfig, ServiceIdentity, WorkspaceS
 use tilo_workspace_service::workspaces::fixtures::TestHost;
 use tilo_workspace_service::workspaces::{IssueInvitationRequest, IssuedInvitation, Workspaces};
 
+#[allow(
+    unused_imports,
+    reason = "shared by parallel test binaries; each binary uses a subset of re-exports"
+)]
 pub use tilo_peer_state::sealed_records::{
     opened, sealed_changes, sealed_checkpoint, sealed_write,
 };

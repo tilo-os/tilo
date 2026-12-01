@@ -35,11 +35,15 @@ agents = ["dep:linux-vm"]
 # they issue tickets for a new computer with ([`device::issuing::test_support`]).
 test-support = ["tilo-workspace-service/test-support", "tilo-peer-state/test-support"]
 
-# The integration tests: one binary, its files included as modules by
-# `tests/it.rs` (a file per binary linked the whole crate once each).
+# Parallel integration test binaries: split into balanced harnesses so rustc
+# compiles and clippy lints them concurrently without per-file link overhead.
 [[test]]
 name = "it"
 path = "tests/it.rs"
+
+[[test]]
+name = "it_keep"
+path = "tests/it_keep.rs"
 
 # What an active member costs a server in CPU, memory and egress: the scheduled job's `server`
 # group (tools/ci/perf-scheduled.sh). An example, not a binary, so images that build `--bins`
