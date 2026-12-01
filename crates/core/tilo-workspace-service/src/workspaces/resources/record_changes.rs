@@ -1594,6 +1594,7 @@ pub(crate) mod kept_on {
     }
 
     /// Every thread a change was decoded and sealed on so far, in this test process.
+    #[cfg(feature = "agents")]
     pub(crate) fn parsed_threads() -> Vec<ThreadId> {
         PARSED
             .lock()

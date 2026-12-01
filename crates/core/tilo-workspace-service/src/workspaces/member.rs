@@ -3761,6 +3761,7 @@ pub(crate) mod recalls {
     }
 
     /// The frames each recall of `workspace` read so far, in order.
+    #[cfg(feature = "apps")]
     pub(crate) fn of(workspace: &str) -> Vec<usize> {
         READ.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -3780,6 +3781,7 @@ pub(crate) mod recalls {
     }
 
     /// The frames each pass of `workspace` as its keys changed tried to take in, in order.
+    #[cfg(feature = "apps")]
     pub(crate) fn tried_of(workspace: &str) -> Vec<usize> {
         TRIED
             .lock()
