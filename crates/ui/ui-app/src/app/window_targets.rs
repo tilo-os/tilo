@@ -59,12 +59,9 @@ impl App {
     fn window_targets(&mut self) -> Vec<WindowTarget> {
         let mut targets = Vec::new();
         let mut words: Vec<WindowTarget> = Vec::new();
-        for (_, described) in self.build_a11y_tree_update(1.0).nodes {
+        for (_, described, bounds) in seen(self.build_a11y_tree_update(1.0)) {
             if targets.len() == MAX_TARGETS {
                 break;
-            }
-            if described.role() == tilo_ui_base::accesskit::Role::Window || described.is_hidden() {
-                continue;
             }
             // A control is known by its name, or — where it invokes an app action or edits a
             // field and the toolkit gives it no words of its own — by what it does.
@@ -86,9 +83,6 @@ impl App {
                 .or_else(|| says.then(|| described.value()).flatten())
                 .map(str::trim)
                 .filter(|name| !name.is_empty());
-            let Some(bounds) = pressable(&described) else {
-                continue;
-            };
             let actions: Vec<TargetAction> =
                 [TargetAction::Activate, TargetAction::ShowContextMenu]
                     .into_iter()
@@ -313,27 +307,29 @@ impl App {
         // where a person can point at it takes a press.
         let tree = self.build_a11y_tree_update(1.0);
         let in_dialog = under_open_dialogs(&tree.nodes);
+        let shown: Vec<(
+            tilo_ui_base::accesskit::NodeId,
+            tilo_ui_base::accesskit::Node,
+        )> = seen(tree)
+            .into_iter()
+            .map(|(id, described, _)| (id, described))
+            .collect();
         if !in_dialog.is_empty() {
             let in_dialog_by_name: Vec<(
                 tilo_ui_base::accesskit::NodeId,
                 tilo_ui_base::accesskit::Node,
-            )> = tree
-                .nodes
+            )> = shown
                 .iter()
-                .filter(|(id, described)| {
-                    in_dialog.contains(id)
-                        && shows_by_name(described)
-                        && pressable(described).is_some()
-                })
+                .filter(|(id, described)| in_dialog.contains(id) && shows_by_name(described))
                 .cloned()
                 .collect();
             if !in_dialog_by_name.is_empty() {
                 return in_dialog_by_name;
             }
         }
-        tree.nodes
+        shown
             .into_iter()
-            .filter(|(_, described)| shows(described) && pressable(described).is_some())
+            .filter(|(_, described)| shows(described))
             .collect()
     }
 
@@ -643,6 +639,86 @@ fn pressable(described: &tilo_ui_base::accesskit::Node) -> Option<tilo_ui_base::
         return None;
     }
     described.bounds().and_then(pressed_area)
+}
+
+/// The nodes of `update` a person can point at, in reading order, each with the part of it they
+/// see: its bounds on the window ([`pressable`]), cut to every scroll it stands in (a node that
+/// clips its children). A control a
+/// scroll holds past its edge is not seen there, so it is neither listed nor pressed by name: a
+/// person scrolls to it first, and so does a caller. A menu, a dialog or a tooltip is drawn over
+/// the window wherever it opens, so the scrolls around where it opened from cut nothing of it.
+#[cfg(feature = "native")]
+fn seen(
+    update: tilo_ui_base::accesskit::TreeUpdate,
+) -> Vec<(
+    tilo_ui_base::accesskit::NodeId,
+    tilo_ui_base::accesskit::Node,
+    tilo_ui_base::accesskit::Rect,
+)> {
+    use tilo_ui_base::accesskit::{NodeId, Rect, Role};
+    let index: std::collections::HashMap<NodeId, usize> = update
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(at, (id, _))| (*id, at))
+        .collect();
+    let held: std::collections::HashSet<NodeId> = update
+        .nodes
+        .iter()
+        .flat_map(|(_, node)| node.children().iter().copied())
+        .collect();
+    // The part of the window each node may be seen in, from the scrolls around it: `None` for a
+    // node not reached yet, `Some(None)` for one no scroll cuts.
+    let mut clips: Vec<Option<Option<Rect>>> = vec![None; update.nodes.len()];
+    let mut open: Vec<(usize, Option<Rect>)> = update
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, (id, _))| !held.contains(id))
+        .map(|(at, _)| (at, None))
+        .collect();
+    while let Some((at, clip)) = open.pop() {
+        if clips[at].is_some() {
+            continue;
+        }
+        clips[at] = Some(clip);
+        let node = &update.nodes[at].1;
+        let inner = match node.role() {
+            Role::Menu
+            | Role::MenuBar
+            | Role::MenuListPopup
+            | Role::Dialog
+            | Role::AlertDialog
+            | Role::Tooltip => None,
+            _ if node.clips_children() => match (clip, node.bounds()) {
+                (Some(outer), Some(own)) => Some(outer.intersect(own)),
+                (outer, own) => outer.or(own),
+            },
+            _ => clip,
+        };
+        open.extend(
+            node.children()
+                .iter()
+                .filter_map(|child| index.get(child))
+                .map(|child| (*child, inner)),
+        );
+    }
+    update
+        .nodes
+        .into_iter()
+        .zip(clips)
+        .filter_map(|((id, node), clip)| {
+            let bounds = pressable(&node)?;
+            let bounds = match clip.flatten() {
+                Some(clip) => {
+                    let inside = bounds.intersect(clip);
+                    (inside.x1 > inside.x0 && inside.y1 > inside.y0).then_some(inside)?
+                }
+                None => bounds,
+            };
+            Some((id, node, bounds))
+        })
+        .collect()
 }
 
 /// Where a control is pressed on the window it is shown in: the part of its described bounds that

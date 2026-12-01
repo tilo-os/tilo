@@ -1388,3 +1388,61 @@ fn a_press_on_an_open_menus_row_near_the_windows_foot_runs_it() {
     press_from_the_shell(&mut app, "Terminal", "MenuItem");
     assert_eq!(pressed.get(), 1, "the row ran: {rows:?}");
 }
+
+/// A window whose scroll, 200 pixels tall, holds `Seen` at its top and `Below` past its edge,
+/// counting the presses on `Below`.
+fn scrolled_window() -> (App, UnixStream, Rc<Cell<u32>>) {
+    let pressed = Rc::new(Cell::new(0));
+    let count = Rc::clone(&pressed);
+    let below =
+        crate::widget::Button::new("below", "Below").on_click(move || count.set(count.get() + 1));
+    let content = crate::widget::Column::new()
+        .push(Box::new(crate::widget::Button::new("seen", "Seen")))
+        .push(Box::new(
+            crate::widget::Container::new()
+                .with_no_padding()
+                .with_size(320.0, 900.0),
+        ))
+        .push(Box::new(below));
+    let scroll = crate::widget::Scrollable::new_vertical()
+        .fill_parent_height()
+        .with_child(Box::new(content));
+    let place = crate::widget::Container::new()
+        .with_no_padding()
+        .with_height(200.0)
+        .with_child(Box::new(scroll));
+    let root = crate::widget::Column::new()
+        .with_no_padding()
+        .push(Box::new(place));
+    let mut app = app_with_root(crate::State::new(), Box::new(root));
+    let (app_side, shell_side) = UnixStream::pair().unwrap();
+    app.floating.client = Some(FloatingSurfaceServiceClient::from_stream(app_side).unwrap());
+    layout(&mut app);
+    (app, shell_side, pressed)
+}
+
+/// A control a scroll holds past its edge is not where a person can point: the window does not
+/// offer it, and a press by its name reaches nothing until it is scrolled into view, as a person
+/// has to scroll to it too.
+#[test]
+fn a_control_scrolled_out_of_view_is_neither_listed_nor_pressed() {
+    let (mut app, mut shell, pressed) = scrolled_window();
+    let targets = described(&mut app, &mut shell).expect("the window describes its controls");
+    let names: Vec<&str> = targets.iter().map(|target| target.name.as_str()).collect();
+    assert!(
+        names.contains(&"Seen"),
+        "the control in view is listed: {names:?}"
+    );
+    assert!(
+        !names.contains(&"Below"),
+        "the control past the scroll's edge is not: {names:?}"
+    );
+
+    press(&mut shell, "Below", "Button", TargetAction::Activate);
+    app.pump_floating_surface_service();
+    assert_eq!(
+        pressed.get(),
+        0,
+        "a control scrolled out of view takes no press"
+    );
+}

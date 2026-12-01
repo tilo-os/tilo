@@ -1002,6 +1002,12 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
             (outer, inner) => outer.or(inner),
         };
         let mut ak = AkNode::new(map_role(access.role));
+        // A scroll, or any widget that cuts what it holds to its box, says so: what it holds past
+        // that box is not seen, which a reader of the tree that keeps a field's whole bounds
+        // learns here.
+        if own_clip.is_some() {
+            ak.set_clips_children();
+        }
         apply_semantics(&mut ak, &access, w, self.scale, clip, transform);
         Visit::Node(
             PendingWidget {

@@ -137,6 +137,12 @@
             "type": "ada@example.org"
           },
           {
+            "scroll": {
+              "dy": 1200,
+              "at": "ada@example.org"
+            }
+          },
+          {
             "click_any": [
               {
                 "prefix": "Where they work"
