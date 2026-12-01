@@ -676,3 +676,26 @@ fn a_detail_page_is_drawn_again_after_a_typed_edit() {
         "the detail page reads the title it edits: {said:?}"
     );
 }
+
+/// A template view given view state is drawn again with the typing: the badge its head reads
+/// from the title appears once the field below it holds a title.
+#[test]
+fn a_template_view_given_state_is_drawn_again_with_typing() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::open(STATEBOX, "ada", Window::in_harness);
+    let at = session.field("title");
+    session.window.click_at(at.0, at.1);
+    session.settle();
+    session.window.type_text("hello");
+    session.settle();
+    let said: Vec<String> = session
+        .window
+        .a11y()
+        .into_iter()
+        .filter_map(|(_, node)| node.label().map(|label| label.trim().to_owned()))
+        .collect();
+    assert!(
+        said.iter().any(|label| label == "Changed"),
+        "the template's head reads the title it edits: {said:?}"
+    );
+}

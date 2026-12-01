@@ -7,7 +7,7 @@ use tilolang_tilo::bundle::Bundle;
 
 use super::{
     CHAT, DETAILBOX, DIRTYBOX, FIELDBOX, GALLERY, HANDMADE, NOTES, OPENBY, RICHBODY, SIGNED, SOUND,
-    TASKS, TODAY,
+    STATEBOX, TASKS, TODAY,
 };
 
 /// The package in `dir` (from this crate's), built with the packages it uses.
@@ -85,6 +85,7 @@ pub(super) fn package_of(app: &str) -> &'static str {
         FIELDBOX => "tests/window/fieldbox",
         DIRTYBOX => "tests/window/dirtybox",
         DETAILBOX => "tests/window/detailbox",
+        STATEBOX => "tests/window/statebox",
         OPENBY => "tests/window/openby",
         HANDMADE => "tests/window/handmade",
         SOUND => "tests/window/sound",

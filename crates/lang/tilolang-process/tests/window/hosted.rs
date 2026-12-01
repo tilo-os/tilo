@@ -151,6 +151,8 @@ mod terminal_shell;
 mod ticking;
 #[path = "hosted/two_windows.rs"]
 mod two_windows;
+#[path = "hosted/notes_edit.rs"]
+mod notes_edit;
 #[path = "hosted/window.rs"]
 mod window;
 #[path = "hosted/workspaces.rs"]
@@ -181,6 +183,8 @@ const FIELDBOX: &str = "so.tilo.lang.fieldbox";
 const DIRTYBOX: &str = "so.tilo.lang.dirtybox";
 /// A shelf whose rows open a book beside the list: a detail page that reads the field it edits.
 const DETAILBOX: &str = "so.tilo.lang.detailbox";
+/// A page whose head is a template given view state, reading the title typed below it.
+const STATEBOX: &str = "so.tilo.lang.statebox";
 /// The shelf whose rows open a type the app gives a view of, and one it does not.
 const OPENBY: &str = "so.tilo.lang.openby";
 /// The shelf, whose window its own view composes of the toolkit's components.
@@ -236,6 +240,12 @@ thread_local! {
     /// The person's clipboard the windows opened from here on are handed, as the session opens
     /// its clipboard for an app's instance: none unless a test serves one
     /// ([`Session::keeping_a_clipboard`]).
+    /// The device's engine work the windows opened from here on are handed, as the device's own
+    /// engines answer an app's `engine.*` asks: none unless a test stands one in
+    /// ([`Session::running_engines_with`]).
+    static DEVICE_ENGINE: std::cell::RefCell<
+        Option<std::sync::Arc<dyn tilolang_runtime::host_work::EngineHost>>,
+    > = const { std::cell::RefCell::new(None) };
     static DEVICE_CLIPBOARD: std::cell::RefCell<
         Option<std::sync::Arc<tilo_clipboard::service::Connected>>,
     > = const { std::cell::RefCell::new(None) };
@@ -929,6 +939,12 @@ impl Session {
         DEVICE_CHOOSER.with(|chosen| *chosen.borrow_mut() = Some(Arc::clone(chooser)));
     }
 
+    /// The windows this thread opens from here on ask `engine` for the work an app's
+    /// `engine.call` names, as the device's own engines answer it.
+    fn running_engines_with(engine: &Arc<dyn tilolang_runtime::host_work::EngineHost>) {
+        DEVICE_ENGINE.with(|kept| *kept.borrow_mut() = Some(Arc::clone(engine)));
+    }
+
     /// The windows this thread opens from here on ask `tools` which app opens a file and open it
     /// there, as the session answers an app's `File.open`.
     fn opening_files_through(tools: &Arc<runtime_interface::tools::Service>) {
@@ -1180,6 +1196,7 @@ impl Session {
             content: Some(content.clone()),
             chooser: DEVICE_CHOOSER.with(|chooser| chooser.borrow().clone()),
             tools: DEVICE_TOOLS.with(|tools| tools.borrow().clone()),
+            engine: DEVICE_ENGINE.with(|engine| engine.borrow().clone()),
             clipboard: DEVICE_CLIPBOARD.with(|kept| kept.borrow().clone()),
             presence,
             ..tilolang_process::hosted::Kept::default()
