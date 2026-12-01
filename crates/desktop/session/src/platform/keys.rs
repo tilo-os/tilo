@@ -592,9 +592,14 @@ impl Shared {
                             .get("all")
                             .and_then(serde_json::Value::as_bool)
                             .unwrap_or(false);
-                        // The press answers on this pass: the pill shows the level the step lands
-                        // on, which the key knows, not the one it left behind.
-                        let now = self.predicted(kind, invocation.address.action.as_str());
+                        // The press answers on this pass. A device that has not answered yet
+                        // still reads the level the key left behind, so the pill shows the level
+                        // the step lands on, which the key knows; one that answered reads it.
+                        let now = if started == ResourceOperationStart::Accepted {
+                            self.predicted(kind, invocation.address.action.as_str())
+                        } else {
+                            self.reading(kind)
+                        };
                         self.show_readout_on(&now, all);
                         if started == ResourceOperationStart::Accepted {
                             // The device has not answered yet: where its answer differs from what
