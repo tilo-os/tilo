@@ -22,6 +22,8 @@ mod app_roots;
 mod change_log;
 mod declared_kinds;
 mod frames;
+#[cfg(feature = "device-keys")]
+mod handed_and_entered;
 #[cfg(feature = "agents")]
 mod host_address;
 #[cfg(all(feature = "apps", feature = "test-support"))]

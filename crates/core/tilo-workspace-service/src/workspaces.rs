@@ -2747,9 +2747,10 @@ impl Workspaces {
         self.inner.changes.subscribe()
     }
 
-    /// What moves whenever a workspace is held here that was not before: what a follower of what
-    /// the workspaces name reads again on, a device that enters its person's workspace after it
-    /// started among them.
+    /// What moves whenever a workspace is held here that was not before, or is hosted here that
+    /// was held as a member copy before: what a follower of what the workspaces name reads again
+    /// on, a device that enters its person's workspace after it started among them, and what a
+    /// login waiting on a workspace handed to this device hears.
     #[must_use]
     pub fn holds_changed(&self) -> tokio::sync::watch::Receiver<u64> {
         self.inner.readings.holds()

@@ -273,20 +273,38 @@ pub(crate) async fn entered_while_running(
         }));
     let workspace = WorkspaceId::parse(&device.workspace)
         .ok_or_else(|| format!("the login names no workspace: {}", device.workspace))?;
+    // One deadline for the whole entry: when it passes, the step still waiting says what it
+    // waited for.
+    let deadline = tokio::time::sleep(ENTER_WITHIN).deadline();
+    let within = ENTER_WITHIN.as_secs();
+    let server = hex::encode(&device.server_cert.device_public_key[..4]);
     // The session this device's service lent takes the workspace in as its host answers the
     // address it keeps it at, which is told here as it is kept. A copy the host does not take in
     // is the login's to say, not one to pass over: the person's list reads what the part keeps.
     let entering = async {
-        let entered = entered_here(workspaces, device).await?;
-        let kept = workspaces.kept_within(workspace, ENTER_WITHIN).await;
+        let entered = tokio::time::timeout_at(deadline, entered_here(workspaces, device))
+            .await
+            .map_err(|_| {
+                format!(
+                    "the workspace {workspace} this computer logged into is not here after \
+                     {within} s: the server its login enters through ({server}) has not let it \
+                     in, and no device handed it the workspace"
+                )
+            })??;
+        let kept = workspaces
+            .kept_within(
+                workspace,
+                deadline.saturating_duration_since(tokio::time::Instant::now()),
+            )
+            .await;
         entered.close();
         if kept {
             Ok(())
         } else {
             Err(format!(
-                "the workspace {workspace} this computer logged into is not kept here yet: the \
-                 device keeping it did not answer within {} seconds",
-                ENTER_WITHIN.as_secs()
+                "the workspace {workspace} this computer logged into is not here after {within} \
+                 s: the server its login enters through ({server}) let it in, but this device's \
+                 service has not taken the workspace in"
             ))
         }
     };
@@ -298,6 +316,9 @@ pub(crate) async fn entered_while_running(
         entered = entering => entered?,
         () = served_here(workspaces, workspace) => {}
     }
+    // The workspace is entered: writing the person's list from it is no step of the entry, and
+    // is bounded by its own steps' deadlines, not the entry's. Failing the entry there would have
+    // it entered again and again while this device already serves the workspace.
     list_the_persons_workspaces(Arc::clone(workspaces), cert.clone(), device.clone()).await;
     Ok(())
 }

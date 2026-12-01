@@ -3117,21 +3117,18 @@ impl Daemon {
                     if attempt {
                         let entering =
                             super::home::entered_while_running(&entering_with, &cert, &login);
+                        // The entry keeps its own deadline, and says what it waited for when it
+                        // passes.
                         let answered = tokio::select! {
-                            answered = tokio::time::timeout(ENTER_WITHIN, entering) => answered,
+                            answered = entering => answered,
                             _ = stops.changed() => return,
                         };
                         match answered {
-                            Ok(Ok(())) => return,
-                            Ok(Err(why)) => tracing::info!(
-                                %why,
-                                "the workspace this login named is not kept here yet"
-                            ),
-                            Err(_) => tracing::warn!(
+                            Ok(()) => return,
+                            Err(why) => tracing::warn!(
                                 workspace = %login.workspace,
-                                "the workspace this login named is not here yet: the device \
-                                 keeping it did not answer within {} seconds",
-                                ENTER_WITHIN.as_secs()
+                                %why,
+                                "the workspace this login named is not here yet"
                             ),
                         }
                     }

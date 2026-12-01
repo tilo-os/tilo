@@ -148,7 +148,8 @@ type Listed = std::sync::Weak<tokio::sync::Mutex<HostedWorkspace>>;
 /// next turn and never be polled to take it.
 pub(super) struct Readings(
     pub(super) std::sync::Mutex<HashMap<WorkspaceId, (Listed, Reading)>>,
-    /// Moves whenever a workspace is held here that was not before.
+    /// Moves whenever a workspace is held here that was not before, or is hosted here that was
+    /// held as a member copy before.
     tokio::sync::watch::Sender<u64>,
 );
 
@@ -168,18 +169,22 @@ impl Readings {
         hosted: &std::sync::Arc<tokio::sync::Mutex<HostedWorkspace>>,
         reading: Reading,
     ) {
+        let member = reading.member;
         let mut known = self.0.lock_recover();
         known.retain(|_, (of, _)| of.strong_count() > 0);
-        let held = known
+        // A member copy handed over in place becomes one this device hosts: what waits on this
+        // device serving the workspace hears it then, not at the next workspace taken in.
+        let moved = known
             .insert(workspace, (std::sync::Arc::downgrade(hosted), reading))
-            .is_none();
+            .is_none_or(|(_, before)| before.member && !member);
         drop(known);
-        if held {
+        if moved {
             self.1.send_modify(|holds| *holds = holds.wrapping_add(1));
         }
     }
 
-    /// What moves whenever a workspace is held here that was not before.
+    /// What moves whenever a workspace is held here that was not before, or is hosted here that
+    /// was held as a member copy before.
     pub(crate) fn holds(&self) -> tokio::sync::watch::Receiver<u64> {
         self.1.subscribe()
     }
