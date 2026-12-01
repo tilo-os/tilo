@@ -18,7 +18,7 @@ homepage.workspace = true
 [dependencies]
 tilo-server-protocol = { version = "0.1.0", path = "../tilo-server-protocol" }
 collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../collab-types" }
-tilo-workspace-join = { path = "../workspace-join" }
+tilo-workspace-join = { version = "0.1.0", path = "../workspace-join" }
 tilo-user-identity = { version = "0.1.0", path = "../tilo-user-identity" }
 # The one link grammar the page writes a login code with, read here.
 tilo-reference = { version = "0.1.0", path = "../reference" }
