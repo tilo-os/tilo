@@ -530,7 +530,9 @@ fn copy_into_folder(
 ) {
     let pid = std::process::id();
     let mut folders = std::collections::HashMap::<&str, u64>::new();
-    for (name, path) in names.iter().zip(in_folder) {
+    let window = names.len().div_ceil(20).max(1);
+    let (mut at, mut thread_at, mut process_at) = (Instant::now(), thread_cpu(), cpu_used().0);
+    for (index, (name, path)) in names.iter().zip(in_folder).enumerate() {
         if Instant::now() >= until {
             return;
         }
@@ -570,7 +572,36 @@ fn copy_into_folder(
         fs.release_request(ino, handle)
             .unwrap_or_else(|errno| panic!("the folder releases {path}: errno {errno}"));
         copying.files.fetch_add(1, Ordering::Relaxed);
+        if (index + 1) % window == 0 {
+            let (thread, process) = (thread_cpu(), cpu_used().0);
+            let files = u32::try_from(window).unwrap_or(u32::MAX);
+            eprintln!(
+                "copied {}: per file {:.3?} ({:.3?} on the copying thread, {:.3?} in the process)",
+                index + 1,
+                at.elapsed() / files,
+                thread.saturating_sub(thread_at) / files,
+                process.saturating_sub(process_at) / files,
+            );
+            (at, thread_at, process_at) = (Instant::now(), thread, process);
+        }
     }
+}
+
+/// The process's peak resident memory, page faults and context switches, for the report.
+fn usage() -> String {
+    // SAFETY: an all-zero rusage is valid for `getrusage` to fill.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: `usage` is a valid rusage for the call to fill.
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &raw mut usage) };
+    format!(
+        "peak RSS {} MB, {} minor and {} major page faults, {} voluntary and {} involuntary \
+         context switches",
+        usage.ru_maxrss / 1024,
+        usage.ru_minflt,
+        usage.ru_majflt,
+        usage.ru_nvcsw,
+        usage.ru_nivcsw,
+    )
 }
 
 /// Wait until the files are copied into the folder and the laptop's pushes of their pieces are
@@ -836,7 +867,7 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         rate,
         live,
     });
-    eprintln!("{report}");
+    eprintln!("{report}; {}", usage());
     if let Some(times) = &span_times {
         eprintln!("time in each span:\n{}", times.report(size.files));
     }
