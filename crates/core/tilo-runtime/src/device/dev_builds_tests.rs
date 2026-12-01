@@ -119,6 +119,9 @@ fn a_development_build_is_installed_with_no_grant_until_its_person_consents() {
         .unwrap();
     let device = SigningIdentity::from_seed(&[0x42; 32]);
     let dev = tilo_app_package::dev_app_id(OF, &device.public_key_bytes());
+    // This process stands in for the daemon that runs the build's device: it says the development
+    // builds that device signs are its own, as a development state's start does.
+    tilo_peer_state::admit_dev_builds_of(device.public_key_bytes());
     let workspace = placed.to_string();
     assert!(
         !keeps_records(&workspaces, placed, &dev),

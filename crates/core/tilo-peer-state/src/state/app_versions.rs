@@ -637,3 +637,51 @@ fn read_version_at(
             .filter(|row| row.release.app == app && row.release.validate().is_ok())
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{InstalledApp, WorkspaceApps, with_installed_apps};
+    use crate::workspace_membership::AppRelease;
+
+    /// A development build's records grant stands only while this process runs that device's
+    /// builds: a state that never said so gives it nothing, and one that did gives it the grant
+    /// installing it wrote. The record's grant is there either way; what filters it is being
+    /// installed here, never a cache.
+    #[test]
+    fn a_development_builds_records_grant_stands_once_this_process_runs_its_device() {
+        let key = [0x5e_u8; 32];
+        let app = format!("org.example.notes.dev.{}", hex::encode(&key[..8]));
+        let workspace = "0b7c7a52-6f7e-4a55-9a51-1c2f4b3f7e10";
+        let release = AppRelease {
+            app: app.clone(),
+            version: "0.1.0".to_owned(),
+            publisher: hex::encode(key),
+            dev: true,
+            ..AppRelease::default()
+        };
+        let apps = WorkspaceApps::new(
+            std::collections::BTreeMap::from([(
+                app.clone(),
+                InstalledApp {
+                    release,
+                    installed_by: "ada".to_owned(),
+                    installed_at_ns: 1,
+                },
+            )]),
+            std::collections::BTreeMap::new(),
+        );
+        let grant = tilo_action_policy::roles::app_records_grant(workspace, &app, "ada");
+        let policy = tilo_action_policy::WorkspacePolicy::new(workspace, "ada");
+        let before = with_installed_apps(policy.clone(), &apps, std::slice::from_ref(&grant));
+        assert!(
+            !before.grants.iter().any(|held| held.id == grant.id),
+            "a build this process does not run holds nothing"
+        );
+        crate::admit_dev_builds_of(key);
+        let after = with_installed_apps(policy, &apps, std::slice::from_ref(&grant));
+        assert!(
+            after.grants.iter().any(|held| held.id == grant.id),
+            "the build's records grant stands once its device is this process's"
+        );
+    }
+}
