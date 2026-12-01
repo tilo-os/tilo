@@ -25,12 +25,56 @@ mod cases {
         jobs: DeviceJobs,
     }
 
+    /// How long every statement takes in these tests. The engine measures a statement on the
+    /// wall clock, and the strip's words turn on a millisecond ("under a millisecond", "4 ms"),
+    /// which a busy machine stretches any statement past: the device's answers say this instead.
+    const HELD_MS: f64 = 0.4;
+
+    /// `detail`, a job's move, with the answer it carries saying each statement took
+    /// [`HELD_MS`].
+    fn held(mut detail: serde_json::Value) -> serde_json::Value {
+        if let Some(result) = detail.get_mut("result")
+            && let Some(answer) = result.as_str().filter(|answer| !answer.is_empty())
+        {
+            *result = serde_json::Value::String(held_text(answer));
+        }
+        detail
+    }
+
+    /// `answer`, an engine's JSON answer, with each statement in it taking [`HELD_MS`].
+    fn held_text(answer: &str) -> String {
+        fn hold(value: &mut serde_json::Value) {
+            match value {
+                serde_json::Value::Object(fields) => {
+                    for (name, field) in fields {
+                        if name == "elapsed_ms" && field.is_number() {
+                            *field = serde_json::json!(HELD_MS);
+                        } else {
+                            hold(field);
+                        }
+                    }
+                }
+                serde_json::Value::Array(items) => items.iter_mut().for_each(hold),
+                _ => {}
+            }
+        }
+        match serde_json::from_str::<serde_json::Value>(answer) {
+            Ok(mut value) => {
+                hold(&mut value);
+                value.to_string()
+            }
+            Err(_) => answer.to_owned(),
+        }
+    }
+
     impl EngineHost for Engine {
         fn call(&self, app: &str, op: &str, input: &str) -> Result<String, String> {
             if app != "so.tilo.db-client" {
                 return Err(format!("`{app}` is not the app this engine answers for"));
             }
-            self.database.call(op, input)
+            self.database
+                .call(op, input)
+                .map(|answer| held_text(&answer))
         }
 
         fn start(
@@ -51,7 +95,7 @@ mod cases {
                 std::sync::Arc::new(move |state, detail| {
                     let state = tilolang_engine::State::from_word(state)
                         .unwrap_or(tilolang_engine::State::Running);
-                    moved.moved(state, detail);
+                    moved.moved(state, held(detail));
                 }),
             )?;
             self.handlers.borrow_mut().push(handlers.clone());
