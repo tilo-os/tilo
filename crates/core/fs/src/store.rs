@@ -850,31 +850,23 @@ impl ContentStore {
 
     async fn persist_owned_batch(&self, data: Vec<Bytes>) -> Result<Vec<Hash>> {
         let files = Arc::clone(&self.files);
-        let stored = tokio::task::spawn_blocking(move || -> io::Result<Vec<(Hash, Bytes)>> {
-            let mut inline = Vec::new();
-            let mut stored = Vec::with_capacity(data.len());
-            for bytes in data {
-                let hash = Hash::new(&bytes);
-                let key = *hash.as_bytes();
-                // A manifest shares its content id with the file-backed entry of the same content, so
-                // it stays inline even beyond the inline size rather than replacing that entry.
-                if bytes.len() <= INLINE_MAX || files.entry(&key).is_some() {
-                    inline.push((key, bytes.clone()));
-                } else {
-                    let outboard = outboard_of_reader(bytes.as_ref(), bytes.len() as u64)?;
-                    files.adopt_blob_bytes(&key, &bytes, &outboard)?;
-                }
-                stored.push((hash, bytes));
-            }
-            files.put_inline(inline)?;
-            Ok(stored)
-        })
-        .await??;
+        let stored = tokio::task::spawn_blocking(move || store_owned(&files, data)).await??;
+        Ok(self.owned_stored(stored))
+    }
+
+    /// [`Self::persist_owned_batch`] on the calling thread, one that may wait on the disk.
+    pub(crate) fn persist_owned_now(&self, data: Vec<Bytes>) -> Result<Vec<Hash>> {
+        let stored = store_owned(&self.files, data)?;
+        Ok(self.owned_stored(stored))
+    }
+
+    /// What a batch of owned blobs stored: its writes noted and its blobs cached.
+    fn owned_stored(&self, stored: Vec<(Hash, Bytes)>) -> Vec<Hash> {
         self.note_write_durability();
         for (hash, bytes) in &stored {
             self.cache_insert(*hash, bytes.clone());
         }
-        Ok(stored.into_iter().map(|(hash, _)| hash).collect())
+        stored.into_iter().map(|(hash, _)| hash).collect()
     }
 
     pub async fn has(&self, hash: Hash) -> bool {
@@ -1668,6 +1660,28 @@ pub const MAX_BLOB_LOOKUP_CHUNKS_PER_RECORD: usize = 100_000;
 /// persisted outboard, and a manifest at the same key as a file-backed content id always stays inline
 /// so the two never collide.
 pub const INLINE_MAX: usize = 1024 * 1024;
+
+/// Store `data`, blobs this store owns, in `files` in one commit: inline, or as a whole blob with
+/// its outboard when too large to inline. Each blob with its hash.
+fn store_owned(files: &FileArea, data: Vec<Bytes>) -> io::Result<Vec<(Hash, Bytes)>> {
+    let mut inline = Vec::new();
+    let mut stored = Vec::with_capacity(data.len());
+    for bytes in data {
+        let hash = Hash::new(&bytes);
+        let key = *hash.as_bytes();
+        // A manifest shares its content id with the file-backed entry of the same content, so
+        // it stays inline even beyond the inline size rather than replacing that entry.
+        if bytes.len() <= INLINE_MAX || files.entry(&key).is_some() {
+            inline.push((key, bytes.clone()));
+        } else {
+            let outboard = outboard_of_reader(bytes.as_ref(), bytes.len() as u64)?;
+            files.adopt_blob_bytes(&key, &bytes, &outboard)?;
+        }
+        stored.push((hash, bytes));
+    }
+    files.put_inline(inline)?;
+    Ok(stored)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg(feature = "filesystem")]

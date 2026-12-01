@@ -520,6 +520,11 @@ impl Hydrator {
         matches!(self.file_writer(workspace), Ok(None))
     }
 
+    /// [`ContentStore::write_new_content_inline`] for this mount's plain content.
+    pub(crate) fn write_new_content_inline(&self, data: &[u8]) -> Result<Option<Hash>> {
+        self.store.write_new_content_inline(data)
+    }
+
     /// [`ContentStore::adopt_staged_inline`] for this mount's plain content.
     pub(crate) fn adopt_staged_inline(
         &self,

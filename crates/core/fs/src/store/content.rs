@@ -67,6 +67,37 @@ fn link_staged(
     })
 }
 
+/// The chunks of `data`, which `manifest` lists, and the manifest after them: one batch, which is
+/// one commit of the store, for a version kept as loose blobs.
+fn loose_batch(manifest: &Manifest, data: &[u8]) -> Vec<Bytes> {
+    let mut batch = manifest
+        .chunks()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, _)| {
+            let range = manifest.chunk_range(index)?;
+            let bytes =
+                data.get(usize::try_from(range.start).ok()?..usize::try_from(range.end).ok()?)?;
+            Some(Bytes::copy_from_slice(bytes))
+        })
+        .collect::<Vec<_>>();
+    batch.push(Bytes::from(manifest.encode()));
+    batch
+}
+
+/// The content id a [`loose_batch`] of `manifest` was stored under: its last blob's.
+fn stored_manifest(manifest: &Manifest, stored: &[Hash]) -> Result<Hash> {
+    let hash = stored
+        .last()
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("the stored manifest went missing"))?;
+    anyhow::ensure!(
+        hash.as_bytes() == &manifest.id(),
+        "stored manifest has another hash"
+    );
+    Ok(hash)
+}
+
 /// The largest file that is published by reading it into memory rather than chunking it as a
 /// stream: a version this size costs less held once than read from the disk twice.
 const IN_MEMORY_PUBLISH_MAX: u64 = 256 * 1024;
@@ -112,34 +143,27 @@ impl ContentStore {
                 )?;
             }
         } else {
-            // The chunks and the manifest that names them go in as one batch: a batch is one
-            // database commit and one sync, and a checkout writes one version per file.
-            let mut batch = manifest
-                .chunks()
-                .iter()
-                .enumerate()
-                .filter_map(|(index, _)| {
-                    let range = manifest.chunk_range(index)?;
-                    let bytes = data.get(
-                        usize::try_from(range.start).ok()?..usize::try_from(range.end).ok()?,
-                    )?;
-                    Some(Bytes::copy_from_slice(bytes))
-                })
-                .collect::<Vec<_>>();
-            let encoded = manifest.encode();
-            batch.push(Bytes::from(encoded));
-            let stored = self.persist_owned_batch(batch).await?;
-            let hash = stored
-                .last()
-                .copied()
-                .ok_or_else(|| anyhow::anyhow!("the stored manifest went missing"))?;
-            anyhow::ensure!(
-                hash.as_bytes() == &manifest.id(),
-                "stored manifest has another hash"
-            );
-            return Ok(Some(hash));
+            let stored = self.persist_owned_batch(loose_batch(&manifest, data)).await?;
+            return stored_manifest(&manifest, &stored).map(Some);
         }
         self.persist_manifest(&manifest).await.map(Some)
+    }
+
+    /// [`Self::write_content`] of non-empty `data` on the calling thread, one that may wait on
+    /// the disk (a mount's close): a new file's small content is chunked and stored here, with
+    /// no hand-off to another thread and back for each file a copy closes. `None` when the
+    /// content is large enough to be kept as a file of its own, which the async path stores.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the content cannot be stored.
+    pub(crate) fn write_new_content_inline(&self, data: &[u8]) -> Result<Option<Hash>> {
+        let (manifest, _) = content::build(data, None);
+        if data.is_empty() || content::is_file_backed(&manifest) {
+            return Ok(None);
+        }
+        let stored = self.persist_owned_now(loose_batch(&manifest, data))?;
+        stored_manifest(&manifest, &stored).map(Some)
     }
 
     /// A staged file becomes the entry itself on the calling thread: its bytes are read for their

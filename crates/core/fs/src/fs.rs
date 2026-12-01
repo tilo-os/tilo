@@ -3194,6 +3194,17 @@ impl QuickFS {
         match source {
             VersionSource::Bytes(data) => {
                 let len = data.len() as u64;
+                // A new file's bytes, stored plainly, are chunked and kept on this thread, as a
+                // staged file's are: a copy's thousands of small files each cost no thread
+                // hand-off. A version that replaces another (whose chunk tier matters), or a
+                // workspace that seals its content, takes the path that waits on the store.
+                if !data.is_empty()
+                    && previous.is_none()
+                    && self.hydrator.stores_plainly(workspace)
+                    && let Some(hash) = self.hydrator.write_new_content_inline(data).map_err(wrap)?
+                {
+                    return Ok((Some((hash, len)), false));
+                }
                 let hash = self
                     .hydrator
                     .block_on(self.hydrator.write_file_content(data, previous, workspace))
