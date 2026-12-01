@@ -3549,12 +3549,17 @@ class Walk:
             return []
         try:
             reading = record(self.session.control, workspace, INVOCATIONS_APP, "")
-        except Refused:
+        except Refused as error:
             # A daemon reconnecting, or a workspace not looked at yet: nothing
-            # is answered for it now, which is no question waiting.
+            # is answered for it now, which is no question waiting. What it said
+            # is kept for a step that waits in vain to name.
+            self.asks_read = f"the read of {workspace}'s invocations was refused: {error}"
             return []
-        return [row for row in asked_rows(reading)
-                if row.get("status") == "waiting" and row.get("asked")]
+        rows = asked_rows(reading)
+        self.asks_read = (f"{workspace}'s invocations list {len(rows)} calls: "
+                          + ", ".join(f"{row.get('status')}{' asked' if row.get('asked') else ''}"
+                                      for row in rows[:12]))
+        return [row for row in rows if row.get("status") == "waiting" and row.get("asked")]
 
     def op_must(self, value) -> dict:
         """What a person must see now: every control the list names drawn on the
@@ -5025,8 +5030,11 @@ class Walk:
         its shot is the step's evidence that the person was asked, not only that
         a call waited: `<step>-asked.png`, linked with the step's shots."""
         resolution = value if isinstance(value, str) else (value or {}).get("resolution", "approve")
-        question = until_value("the call waiting for the person's yes",
-                               self.answerable_question, 30)
+        try:
+            question = until_value("the call waiting for the person's yes",
+                                   self.answerable_question, 30)
+        except Failed as error:
+            raise Failed(f"{error}; {getattr(self, 'asks_read', 'nothing was read')}") from None
         invocation = question.get("id") or ""
         if not invocation:
             raise Failed(f"the question names no asked record: {question!r}")
