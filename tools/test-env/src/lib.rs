@@ -60,7 +60,7 @@ pub use fixture::{Fixture, WORKSPACE_DOCUMENT};
 pub use hang::exited;
 pub use hang::{
     Within, hang_bound, hang_deadline, hang_left, recv, wait_for, wait_for_within, wait_until,
-    within,
+    whole_test_within, within,
 };
 #[cfg(feature = "document")]
 pub use net::document::{FakeDocumentNet, at_path};

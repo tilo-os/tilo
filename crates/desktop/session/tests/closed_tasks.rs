@@ -111,16 +111,31 @@ fn wait_for_the_task(device: &Device) {
     let deadline = tilo_test_env::hang_deadline();
     let mut pause = std::time::Duration::from_millis(10);
     loop {
-        let rows = tasks_rows(device);
+        // A look the device never answers fails with what it said of content too.
+        let rows = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tasks_rows(device)))
+            .unwrap_or_else(|failed| {
+                let why = failed
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| failed.downcast_ref::<&str>().map(|why| (*why).to_owned()))
+                    .unwrap_or_default();
+                panic!(
+                    "{why}\nwhat {} said of surfaces and content asked for:\n{}",
+                    device.label,
+                    said_of_content(device)
+                )
+            });
         let read = titles_of(&rows);
         if read.iter().any(|title| title == TITLE) {
             return;
         }
         assert!(
             Instant::now() < deadline,
-            "{} reads {read:?} instead of a task titled {TITLE:?}; of Tasks it lists:\n{}\n{}",
+            "{} reads {read:?} instead of a task titled {TITLE:?}; of Tasks it lists:\n{}\n\
+             what it said of surfaces and content asked for:\n{}\n{}",
             device.label,
             listed_tasks(&rows),
+            said_of_content(device),
             device.diagnostic()
         );
         std::thread::sleep(pause.min(deadline.saturating_duration_since(Instant::now())));
@@ -128,6 +143,22 @@ fn wait_for_the_task(device: &Device) {
             .saturating_mul(2)
             .min(std::time::Duration::from_millis(500));
     }
+}
+
+/// What `device` logged of app surfaces and of content asked of it: a task the workspace's host
+/// holds until a member hands it the surface the task was written with reaches no other device
+/// until then, and these lines say where that stopped.
+fn said_of_content(device: &Device) -> String {
+    device
+        .log()
+        .lines()
+        .filter(|line| {
+            line.contains("surface")
+                || line.contains("content asked")
+                || line.contains("ask for content")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Tasks' `new_task` as the instance `peer` publishes it: what the agent's step names, once that
@@ -178,6 +209,17 @@ fn step(device: &Device, action: &RemoteActionTarget, args: &Value) -> Value {
 
 #[test]
 fn an_agents_step_makes_a_task_with_tasks_closed_and_the_persons_devices_read_it() {
+    // Every step here waits for something a person waits seconds for: a test that never sees one
+    // fails within five minutes of its start, not after a bound for each wait in turn.
+    tilo_test_env::whole_test_within(std::time::Duration::from_secs(300));
+    // The devices say at debug how they answer the content the workspace's host asks them for,
+    // and what their stores wait for: what a task that reaches no other device stopped at.
+    crate::common::people::log_sessions_at(
+        "info,tilo_peer_state::direct=debug,tilo_peer_state::join_transport=debug,\
+         tilo_workspace_service::workspaces::content=debug,\
+         tilo_workspace_service::workspaces::surfaces=debug,\
+         tilo_workspace_service::workspaces::resources=debug",
+    );
     let ada = Person::new("Ada");
     let site = Site::start(&ada, "Studio");
     site.publish(Role::Editor);

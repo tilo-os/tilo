@@ -80,9 +80,29 @@ pub fn hang_deadline() -> Instant {
     let suites = now
         .checked_add(hang_bound())
         .expect("the hang bound fits in an Instant");
-    started()
+    let deadline = started()
         .and_then(|started| started.checked_add(RUNNER_GIVES_UP))
-        .map_or(suites, |killed| suites.min(killed))
+        .map_or(suites, |killed| suites.min(killed));
+    whole_test().map_or(deadline, |whole| deadline.min(whole))
+}
+
+/// The end [`whole_test_within`] set for every wait of this process, if a test set one.
+static WHOLE_TEST: OnceLock<Instant> = OnceLock::new();
+
+/// End every wait this test starts from now on by `limit` from now, all of them together: a test
+/// whose steps each wait for something that should come within seconds fails inside `limit` when
+/// one never comes, rather than after a bound per wait, one after another. Each test runs in a
+/// process of its own under nextest; in a process that runs several, the first test that set it
+/// sets it for all of them.
+pub fn whole_test_within(limit: Duration) {
+    let end = Instant::now()
+        .checked_add(limit)
+        .expect("the test's limit fits in an Instant");
+    let _ = WHOLE_TEST.set(end);
+}
+
+fn whole_test() -> Option<Instant> {
+    WHOLE_TEST.get().copied()
 }
 
 /// How long a blocking read started now may take: the suite's bound, ending just before the runner
@@ -97,7 +117,7 @@ pub fn hang_left() -> Duration {
     let read_until = started()
         .and_then(|started| started.checked_add(RUNNER_KILLS.saturating_sub(LAST_WORDS)))
         .map_or(suites, |killed| suites.min(killed));
-    left(read_until)
+    left(whole_test().map_or(read_until, |whole| read_until.min(whole)))
 }
 
 /// The time a wait started now may take: the suite's bound, no more than what is left of what the
@@ -159,6 +179,11 @@ const fn started() -> Option<Instant> {
 #[track_caller]
 fn hung(what: &dyn Display, deadline: Instant) -> ! {
     let suites = hang_bound();
+    assert!(
+        whole_test().is_none_or(|whole| whole > deadline),
+        "gave up waiting for {what}: this test has used the whole time it gives all of its steps \
+         together"
+    );
     // Whether the runner's clock, rather than the suite's bound, is what the wait ran out of:
     // then no bound the environment sets reaches past the runner.
     let capped = started()
@@ -207,16 +232,23 @@ pub fn wait_for_within<T>(
     bound: Duration,
     mut probe: impl FnMut() -> Option<T>,
 ) -> T {
-    let deadline = Instant::now()
+    let began = Instant::now();
+    let own = began
         .checked_add(bound)
         .expect("the bound fits in an Instant");
+    // A test bounded as a whole ([`whole_test_within`]) ends this wait by then too.
+    let deadline = whole_test().map_or(own, |whole| own.min(whole));
     let mut pause = POLL_MIN;
     loop {
         if let Some(value) = probe() {
             return value;
         }
         let now = Instant::now();
-        assert!(now < deadline, "gave up waiting for {what} after {bound:?}");
+        assert!(
+            now < deadline,
+            "gave up waiting for {what} after {:?}",
+            now.saturating_duration_since(began)
+        );
         thread::sleep(pause.min(deadline.saturating_duration_since(now)));
         pause = pause.saturating_mul(2).min(POLL_MAX);
     }
