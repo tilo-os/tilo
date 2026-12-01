@@ -136,31 +136,49 @@ impl VirtualRows {
             .map(|row| {
                 let top =
                     self.viewport.item_top(row.index).unwrap_or_default() - self.layout_offset;
-                (row.index, top, row.node)
+                (row.index, row.key.clone(), top, row.node)
             })
             .collect::<Vec<_>>();
-        self.place_bands(places.iter().map(|(index, _, _)| *index));
-        for (index, top, node) in places {
+        self.place_bands(places.iter().map(|(index, ..)| *index));
+        // The rows stand one after another in the list's column: each a gap from where the row
+        // before it was thought to end, so one that turns out taller or shorter moves the rows
+        // after it in the solve that lays it out, and the list ends where they do.
+        let mut bottom = 0.0;
+        for (index, key, top, node) in places {
             let Some(child) = node else {
                 continue;
             };
+            let band = self.band_gap(index);
+            let item = self.viewport.item_height(index).unwrap_or_default();
             // The list's own offset is snapped where it places them; a row's top within it
             // stands on a device pixel too, whatever offset the rows were laid out from.
-            let top =
-                tilo_ui_base::widget::layout::snap_to_device_pixels(top + self.band_gap(index));
+            let top = tilo_ui_base::widget::layout::snap_to_device_pixels(top + band);
+            // A row opening or closing is laid at the height it comes to, and takes the room it
+            // shows so far: the rows after it stand on from there.
+            let shown = self.growth.iter().find(|(grown, _)| *grown == key).map_or(
+                item - band,
+                |(_, motion)| motion.target() - band,
+            );
             let Some(current) = taffy.style_of(child) else {
                 continue;
             };
             let mut style = current.clone();
-            style.position = taffy::Position::Absolute;
-            style.inset.left = left;
-            style.inset.right = right;
-            style.inset.top = length(px(top));
+            style.position = taffy::Position::Relative;
+            style.inset = taffy::Rect::auto();
+            style.margin = taffy::Rect {
+                left,
+                right,
+                top: length(px(top - bottom)),
+                bottom: length(px(item - band - shown)),
+            };
+            style.flex_shrink = 0.0;
             style.size.width = Dimension::auto();
             if style != *current {
                 let _ = taffy.set_style_of(child, style);
             }
+            bottom = top + item - band;
         }
+        self.laid_bottom = bottom;
     }
 
     pub(super) fn remount_rows(&mut self, remount: &mut Remount<'_>) -> bool {

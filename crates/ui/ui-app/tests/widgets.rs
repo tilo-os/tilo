@@ -62,5 +62,7 @@ mod toggle_tests;
 mod virtual_list_open_tests;
 #[path = "widgets/virtual_list_tests.rs"]
 mod virtual_list_tests;
+#[path = "widgets/virtual_list_scale_tests.rs"]
+mod virtual_list_scale_tests;
 #[path = "widgets/virtual_list_tree_tests.rs"]
 mod virtual_list_tree_tests;

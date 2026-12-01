@@ -104,10 +104,6 @@ enum FitShown {
     Band(f64, f64),
 }
 
-fn fit_needs_layout(box_height: f64, rows: f64, viewport: f64) -> bool {
-    (box_height - rows).abs() > 0.5 && (viewport - rows).abs() > 0.5
-}
-
 fn px(value: f64) -> f32 {
     #[allow(
         clippy::cast_possible_truncation,
@@ -427,11 +423,16 @@ pub struct VirtualRows {
     content_gutter: f64,
     rows_beside_bar: bool,
     fill_height: bool,
-    /// What a list that fills its parent's height says its rows come to where that parent has no
-    /// height of its own to give (a place on a canvas that hugs what it holds): an empty node in
-    /// the layout as tall as the rows, up to [`NATURAL_MOST`]. Under a parent with a height the
-    /// list takes that height and the node is only inside it.
+    /// Where the rows a list as tall as them comes to end: an empty node after the mounted rows,
+    /// which stand in its layout's flow, that carries the list on from the last of them to the end
+    /// of the rows it does not mount (up to [`NATURAL_MOST`] for one that fills its parent's
+    /// height). A row that turns out taller or shorter than it was thought moves it with it, so
+    /// the list's own height follows its rows in the solve that lays them out. Under a parent
+    /// with a height the list takes that height and the node is only inside it.
     natural: Option<NodeId>,
+    /// Where the last mounted row was expected to end, in the list's layout, when the rows were
+    /// placed ([`Self::place_rows`]): the end node stands on from there.
+    laid_bottom: f64,
     fit_rows: bool,
     /// The most room a list as tall as its rows takes, in logical pixels
     /// ([`Self::most_height`]): past it the list scrolls what it does not show, so a place that
@@ -647,6 +648,7 @@ impl VirtualRows {
             rows_beside_bar: false,
             fill_height: false,
             natural: None,
+            laid_bottom: 0.0,
             fit_rows: false,
             most: None,
             fit_shown: FitShown::Unplaced,
@@ -1016,16 +1018,30 @@ impl VirtualRows {
         }
     }
 
-    /// The empty node a list that fills its parent stands in the layout ([`Self::natural`]): no
-    /// width, and as tall as its rows up to [`NATURAL_MOST`]. The list's own height is its
-    /// parent's whenever the parent has one; where it has none (a place hugging what it holds is
-    /// measured with no height to fill), the list is as tall as this, so the place hugs its rows.
+    /// Where a list as tall as its rows says they end.
+    fn natural_end(&self) -> f64 {
+        if self.fit_rows {
+            self.viewport.content_extent()
+        } else {
+            (self.viewport.content_extent() + self.content_gutter).clamp(0.0, NATURAL_MOST)
+        }
+    }
+
+    /// The empty node after the rows ([`Self::natural`]): no size of its own, and standing where
+    /// the rows end: all of them for a list as tall as its rows, and up to [`NATURAL_MOST`] for
+    /// one that fills its parent. The list's own height is its parent's whenever the parent has
+    /// one; where it has none (a place hugging what it holds is measured with no height to fill),
+    /// the list is as tall as its rows come to, so the place hugs them.
     pub(super) fn natural_style(&self) -> taffy::Style {
-        let rows = self.viewport.content_extent() + self.content_gutter;
+        let rows = self.natural_end();
         taffy::Style {
             size: taffy::Size {
                 width: taffy::Dimension::length(0.0),
-                height: taffy::Dimension::length(px(rows.clamp(0.0, NATURAL_MOST))),
+                height: taffy::Dimension::length(0.0),
+            },
+            margin: taffy::Rect {
+                top: taffy::LengthPercentageAuto::length(px(rows - self.laid_bottom)),
+                ..taffy::Rect::zero()
             },
             flex_shrink: 0.0,
             ..taffy::Style::default()
@@ -2167,18 +2183,19 @@ impl Widget for VirtualRows {
         self.place_rows(taffy);
         // A list that fills its parent says how tall its rows come to, for a parent that has no
         // height to give and asks what it holds (`natural_style`).
-        self.natural = self
-            .fill_height
+        self.natural = (self.fill_height || self.fit_rows)
             .then(|| taffy.new_leaf(self.natural_style()).ok())
             .flatten();
         child_nodes.extend(self.natural);
         let node = taffy.parent_node(
             Style {
+                // The mounted rows stand in a column, in the flow: a row that turns out taller or
+                // shorter than it was thought moves the rows after it and the end of the list in
+                // the solve that lays it out ([`Self::place_rows`]).
+                flex_direction: taffy::FlexDirection::Column,
                 size: Size {
                     width: percent(1.0_f32),
-                    height: if self.fit_rows {
-                        Dimension::length(px(self.viewport.content_extent()))
-                    } else if self.fill_height {
+                    height: if self.fit_rows || self.fill_height {
                         Dimension::auto()
                     } else {
                         Dimension::length(px(self.viewport.viewport()))
@@ -2262,14 +2279,10 @@ impl Widget for VirtualRows {
                     self.viewport.content_extent().to_bits(),
                 );
         }
-        if !moved {
-            return false;
-        }
-        self.place_rows(styles);
-        if let Some(natural) = self.natural {
-            styles.set_style(natural, self.natural_style());
-        }
-        true
+        // The rows stand in the flow: the solve placed each where the heights above it put it,
+        // and the list ends where they do. Nothing is styled again.
+        let _ = moved;
+        false
     }
 
     fn remount_children(&mut self, remount: &mut tilo_ui_base::widget::Remount<'_>) -> bool {
@@ -2373,9 +2386,10 @@ impl Widget for VirtualRows {
                 measurements.push((row.index, row.key.clone(), row.widget.get_rect().height()));
             }
         }
-        // A row measured anew moves the rows after it: a rebuild no damage describes.
+        // The rows stood in the flow, so the solve already moved the rows after one measured
+        // anew, and the list's end with them. Only what the flow does not carry lays them out
+        // again: a row opening or closing, the edges, and a scroll the heights bring.
         let mut remeasured = self.update_edges();
-        let mut first_measured = false;
         for (index, key, height) in measurements {
             let height = self.grouped_height(index, height);
             let geometry = |viewport: &SparseVirtualViewport<ListKey>| {
@@ -2389,15 +2403,16 @@ impl Widget for VirtualRows {
             let before = geometry(&self.viewport);
             let shown = self.grown_height(index, &key, height.max(1.0), first);
             self.viewport.measure(index, key, shown);
-            let moved = geometry(&self.viewport) != before;
-            if first {
-                first_measured |= moved;
-            } else {
-                remeasured |= moved;
-            }
+            remeasured |= geometry(&self.viewport) != before && (shown - height).abs() > 0.25;
         }
         remeasured |= self.keep_end();
         remeasured |= (self.end_slack() - slack).abs() > 0.5;
+        // Rows measured above the one the person reads keep it in place: the list scrolled by
+        // what they came to, and its rows stand that much higher in this frame.
+        let content = tilo_ui_base::widget::layout::snap_to_device_pixels(
+            self.end_slack() + self.layout_offset - self.viewport.offset(),
+        );
+        let child_origin = Point::new(self.rect.x0, self.rect.y0 + content);
         // Stand every row where its own measured height puts it, in this frame: one placed before
         // its height was measured, or whose place the last solve left behind, would stand over
         // the row after it in what is drawn and read now. The next solve takes these tops as the
@@ -2434,21 +2449,24 @@ impl Widget for VirtualRows {
         // the band it shows.
         if self.fit_rows
             && self.most.is_none()
-            && fit_needs_layout(self.rect.height(), extent, self.viewport.viewport())
+            && (self.viewport.viewport() - extent).abs() > 0.5
         {
             self.viewport.set_viewport(extent);
-            self.box_dirty = true;
-            remeasured = true;
         }
         if remeasured {
             self.visible_window_changed();
-        } else if first_measured {
-            self.remount = true;
-            self.layout_dirty = true;
-            self.refresh_anchor();
         } else {
             self.layout_dirty = false;
             self.refresh_anchor();
+        }
+        // A list as tall as its rows ends where the flow ended them, unless they come to more
+        // than a fill list says it holds ([`NATURAL_MOST`]): then it says so again.
+        if let Some(laid) = self.natural.and_then(|natural| taffy.layout(natural).ok()) {
+            let at = f64::from(laid.location.y);
+            if (self.rect.height() - at).abs() < 0.5 && (at - self.natural_end()).abs() > 0.5
+            {
+                self.remount = true;
+            }
         }
         if !self.mounted_covers(&self.rows_to_hold()) {
             self.remount = true;
