@@ -909,6 +909,20 @@ pub async fn install_app(
     app: &str,
 ) -> Result<(), String> {
     let release = release(app).expect("a test's host has a release of every app");
+    install_release(workspaces, workspace, app, release).await
+}
+
+/// [`install_app`] at `release`: a version of `app` whose surface the test names itself, where the
+/// one this device declares is not the version the workspace runs.
+///
+/// # Errors
+/// The workspace refused the install.
+pub async fn install_release(
+    workspaces: &Workspaces,
+    workspace: &str,
+    app: &str,
+    release: tilo_peer_state::workspace_membership::AppRelease,
+) -> Result<(), String> {
     let installed = tilo_peer_state::InstalledApp {
         release,
         installed_by: hex::encode(workspaces.signing_device().cert.user_public_key),

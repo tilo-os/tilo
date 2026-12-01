@@ -868,26 +868,20 @@ async fn a_joined_device_holds_a_record_until_its_app_record_arrives() {
         }
     })
     .await;
-    assert!(
-        !reads_record(desk.workspaces(), &workspace, (KEPT, "early")).await,
-        "the app record alone declares nothing: the copy still reads none of it"
-    );
-    // The copy runs the package the record's app ships, and the declaration arrives: the record
-    // written before either is applied, not dropped.
-    declare_app(&desk, WAITING, &surface_of(KEPT));
-    // The surface's arrival replays the writes it declares, as a device that runs the package
-    // does: the same replay asked for here, so the wait does not depend on the arrival's watch.
+    // The version the app record names declares the kind, so the record written before it is
+    // applied, not dropped: the copy declares the version's types from its surface, which a member
+    // that has it answers with where this device does not keep it. The replay the version's
+    // arrival asks for is asked here too, so the wait does not depend on the arrival's watch.
     desk.workspaces().replay_soon(workspace.clone());
-    let applied = tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while !reads_record(desk.workspaces(), &workspace, (KEPT, "early")).await {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    })
+    tilo_test_env::within(
+        "the copy applies the record its app record declares",
+        async {
+            while !reads_record(desk.workspaces(), &workspace, (KEPT, "early")).await {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        },
+    )
     .await;
-    assert!(
-        applied.is_ok(),
-        "the copy applies the record once its app is declared"
-    );
     desk.shutdown().await;
     home.shutdown().await;
 }
@@ -913,7 +907,13 @@ async fn a_joined_device_refuses_a_record_of_a_kind_its_app_record_excludes() {
         "excluded",
     )
     .await;
-    crate::workspaces::fixtures::install_app(home.workspaces(), &workspace, EXCLUDES)
+    // The workspace runs the version that declares its own kind alone: the app record names that
+    // version's surface, never the one the writing device declared.
+    let its = collab_types::app_surface::Surfaces::default();
+    its.register_package(EXCLUDES, &surface_of(ITS));
+    let mut release = crate::workspaces::fixtures::release(EXCLUDES).expect("a release of the app");
+    release.surface = hex::encode(its.hash_of(EXCLUDES).expect("the version's surface"));
+    crate::workspaces::fixtures::install_release(home.workspaces(), &workspace, EXCLUDES, release)
         .await
         .expect("the person installs the app");
     let readers = own_readers(home.workspaces());
