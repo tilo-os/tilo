@@ -579,6 +579,11 @@ def check_windows(session: Session, processes: dict, session_pid: int, out: Path
     # apart while nothing happens, so an edit is the only thing left to see. The windows' chrome
     # animates as they come forward, so the captures below are not held to standing still.
     shot(None)
+    # A pointer left over a window's edge shows a tooltip, and panning the strip moves another
+    # control under it: the pointer waits over the desktop's corner, where nothing hovers.
+    session.control({"op": "pointer_move", "x": 1276, "y": 796})
+    time.sleep(0.5)
+
     def stable_controls() -> list[list[str]]:
         last = [window_controls(session, w) for w in windows]
         deadline = time.monotonic() + 20
@@ -587,6 +592,9 @@ def check_windows(session: Session, processes: dict, session_pid: int, out: Path
             now = [window_controls(session, w) for w in windows]
             if now == last:
                 return now
+            if time.monotonic() > deadline:
+                raise Failed(f"{tasks}'s windows do not settle: their controls keep changing: "
+                             f"{(last, now)}")
             last = now
         raise Failed(f"{tasks}'s windows do not settle: their controls keep changing")
     first = stable_controls()
