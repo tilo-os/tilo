@@ -957,3 +957,55 @@ async fn a_joined_device_refuses_a_record_of_a_kind_its_app_record_excludes() {
     desk.shutdown().await;
     home.shutdown().await;
 }
+
+/// The shared layout is written whole each time, so every write of it carries the change that
+/// founded its document. On the desk, a copy whose store holds that document after its first
+/// write, the next write is kept and answered as any other: it is not drafted again and again for
+/// a record it is behind on, holding the workspace's writes for as long.
+#[tokio::test]
+async fn a_layout_written_whole_again_on_a_joined_copy_is_answered() {
+    use automerge::transaction::CommitOptions;
+    use tilo_desktop_model::ownership::{DESKTOP_APP, DESKTOP_DOCUMENT, DESKTOP_KIND};
+
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
+
+    let person = hex::encode(desk.workspaces().signing_device().cert.user_public_key);
+    let mut layout = tilo_desktop_model::record::founded(&workspace).unwrap();
+    for (asked, kind) in [("files", Some(DESKTOP_KIND)), ("notes", None)] {
+        let view = tilo_desktop_model::asked::AskedView {
+            app_id: format!("so.tilo.{asked}"),
+            title: asked.to_owned(),
+            document: String::new(),
+            person: person.clone(),
+            opened_by: None,
+        };
+        tilo_desktop_model::asked::ask(&mut layout, &format!("{person}:{asked}:"), &view).unwrap();
+        layout.commit_with(CommitOptions::default().with_message(
+            tilo_desktop_model::shared_resource::housekeeping_message(&person, &layout),
+        ));
+        let written = tilo_test_env::within(
+            "the layout's write is answered",
+            desk.workspaces().own_record_write(
+                &workspace,
+                (DESKTOP_APP, kind, DESKTOP_DOCUMENT),
+                &layout.save(),
+                None,
+            ),
+        )
+        .await;
+        assert!(
+            written.is_ok(),
+            "the desk keeps the layout asking for {asked}: {:?}",
+            written.err().map(|refused| refused.to_string())
+        );
+    }
+    desk.shutdown().await;
+    home.shutdown().await;
+}

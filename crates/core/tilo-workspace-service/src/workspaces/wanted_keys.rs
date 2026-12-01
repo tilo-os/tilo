@@ -140,7 +140,11 @@ impl std::fmt::Debug for Unkept {
 /// under its own opens for every reader once it hands those keys over), so the write is made
 /// again under the winner's keys.
 #[derive(Default)]
-pub(in crate::workspaces) struct KeyWaits(Option<(String, String, ContentKeys)>);
+pub(in crate::workspaces) struct KeyWaits {
+    answered: Option<(String, String, ContentKeys)>,
+    /// Whether the write was drafted again for a record it was behind on ([`Unkept::Behind`]).
+    behind: bool,
+}
 
 impl KeyWaits {
     /// Wait for the keys `unkept` names, with no workspace's lock taken: `Ok` to make the write
@@ -148,7 +152,18 @@ impl KeyWaits {
     pub(in crate::workspaces) async fn wait(&mut self, unkept: Unkept) -> Result<(), String> {
         let wanted = match unkept {
             Unkept::Refused(why) => return Err(why),
-            Unkept::Behind => return Ok(()),
+            // Drafted again on what the store just took in, a write is behind no more: one that
+            // is behind again took nothing in, and drafting it once more would never end.
+            Unkept::Behind if self.behind => {
+                return Err(
+                    "the write was drafted again on the records it lacked and still lacked them"
+                        .to_owned(),
+                );
+            }
+            Unkept::Behind => {
+                self.behind = true;
+                return Ok(());
+            }
             Unkept::Keys(wanted) => wanted,
             // The keys were here and the pass that hid them is waited out: they are no arrival
             // the write looked for and found gone, so they are not kept against it.
@@ -158,7 +173,7 @@ impl KeyWaits {
             }
         };
         let keys = wanted.arrive().await?;
-        if let Some((group, readers, answered)) = &self.0
+        if let Some((group, readers, answered)) = &self.answered
             && *group == wanted.group
             && *readers == wanted.readers
             && answered.same_write_key(&keys)
@@ -168,7 +183,7 @@ impl KeyWaits {
                 wanted.group
             ));
         }
-        self.0 = Some((wanted.group, wanted.readers, keys));
+        self.answered = Some((wanted.group, wanted.readers, keys));
         Ok(())
     }
 }

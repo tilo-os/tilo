@@ -4323,22 +4323,38 @@ impl Workspaces {
     /// drafted to found because its store had not taken it in yet, which the keys open now:
     /// [`Unkept::Behind`] when it did, so the write is drafted again on top of it rather than
     /// founding it a second time. Whether it took anything in.
+    ///
+    /// Only a record this take-in brought into the store is behind: one the store held already
+    /// when the write was drafted is founded again by the caller's own changes, which a second
+    /// draft carries as they are, and naming it behind would draft them again without end.
     async fn took_in_behind(
         &self,
         hosted: &mut HostedWorkspace,
         app: &str,
         writes: &[tilo_resource_store::Written],
     ) -> Result<bool, Unkept> {
-        let founds_held = |hosted: &HostedWorkspace, write: &tilo_resource_store::Written| {
-            write.change.deps().is_empty() && hosted.peer().holds_document(app, &write.doc)
-        };
-        if hosted.member.is_none() || !writes.iter().any(|write| founds_held(hosted, write)) {
+        if hosted.member.is_none() {
+            return Ok(false);
+        }
+        let mut behind: Vec<&str> = writes
+            .iter()
+            .filter(|write| {
+                write.change.deps().is_empty() && hosted.peer().holds_document(app, &write.doc)
+            })
+            .map(|write| write.doc.as_str())
+            .collect();
+        {
+            let store = self.store_of(hosted);
+            behind.retain(|doc| store.document(doc).is_none());
+        }
+        if behind.is_empty() {
             return Ok(false);
         }
         self.recall_member_resources(hosted, None).await?;
-        if writes.iter().any(|write| {
-            write.change.deps().is_empty() && self.store_of(hosted).document(&write.doc).is_some()
-        }) {
+        if behind
+            .iter()
+            .any(|doc| self.store_of(hosted).document(doc).is_some())
+        {
             return Err(Unkept::Behind);
         }
         Ok(true)
