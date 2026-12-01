@@ -45,6 +45,7 @@ tilolang-did-renamed = renamed
 # A change of when something is, its times told as one span under the sentence.
 tilolang-did-rescheduled = rescheduled it
 tilolang-did-created = created it
+tilolang-did-checkpoint = named this version
 tilolang-did-created-record = created { $title }
 tilolang-did-removed = removed it
 tilolang-did-moved = moved it to
@@ -226,12 +227,14 @@ tilolang-history-revert = Revert this change
 tilolang-history-restore = Restore this version…
 tilolang-history-review-title = Restore this version
 tilolang-history-review-body = { $name } goes back to the version you picked. If anything changed here since you looked, refresh the review first.
-tilolang-history-review-differs = { $count ->
-    [one] 1 resource changes
-   *[other] { $count } resources change
-}
 tilolang-history-review-confirm = Restore version
 tilolang-history-review-cancel = Cancel
+# What a restore goes back to, and what it takes back: one line per field change.
+tilolang-history-review-none = This is how the record stands now.
+tilolang-history-review-more = { $count ->
+    [one] and 1 more change
+   *[other] and { $count } more changes
+}
 tilolang-history-review-refresh = Refresh review
 
 # Naming the version a resource stands at, and the versions that carry a name.

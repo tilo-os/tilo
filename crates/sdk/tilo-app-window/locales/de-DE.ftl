@@ -32,6 +32,7 @@ tilolang-also-writes = Schreibt außerdem in { $app }: { $what }
 tilolang-did-changed = hat { $field } geändert
 tilolang-did-renamed = hat es umbenannt
 tilolang-did-rescheduled = hat es verlegt
+tilolang-did-checkpoint = diesen Stand benannt
 tilolang-did-created = hat es erstellt
 tilolang-did-created-record = hat { $title } erstellt
 tilolang-did-removed = hat es entfernt
@@ -190,12 +191,14 @@ tilolang-history-revert = Diese Änderung zurücknehmen
 tilolang-history-restore = Diese Version wiederherstellen…
 tilolang-history-review-title = Diese Version wiederherstellen
 tilolang-history-review-body = { $name } geht auf die gewählte Version zurück. Hat sich hier seit dem Blick etwas geändert, prüfe die Wiederherstellung zuerst neu.
-tilolang-history-review-differs = { $count ->
-    [one] 1 Ressource ändert sich
-   *[other] { $count } Ressourcen ändern sich
-}
 tilolang-history-review-confirm = Version wiederherstellen
 tilolang-history-review-cancel = Abbrechen
+# Worauf eine Wiederherstellung zurückgeht, und was sie zurücknimmt: eine Zeile je Feldänderung.
+tilolang-history-review-none = So steht der Datensatz jetzt.
+tilolang-history-review-more = { $count ->
+    [one] und 1 weitere Änderung
+   *[other] und { $count } weitere Änderungen
+}
 tilolang-history-review-refresh = Prüfung aktualisieren
 
 # Die Version benennen, auf der eine Ressource steht, und die Versionen mit einem Namen.

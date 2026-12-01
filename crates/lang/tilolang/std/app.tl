@@ -1456,6 +1456,11 @@ view history<R>(of: R) {
     let name_of = if titled.trim() == "" { phrase("tilolang-untitled") } else { titled }
     let steps = steps(of)
     let coverage = history_coverage(of)
+    // What a restore of the version the review holds would take back: every field change made
+    // after it, newest first, read the way the timeline reads them.
+    let review_changes: List<host.Change> = if let r = review {
+        changes_flat(steps_since(steps, 0, r.version), 0, [])
+    } else { [] }
     if not steps.is_empty() {
         ui.Scroll(fill_height: true) {
             page {
@@ -1744,11 +1749,32 @@ view history<R>(of: R) {
             on dismiss: set(review, .none)
             body: {
                 ui.Text(phrase("tilolang-history-review-body", name: name_of), role: .caption)
-                ui.Text(
-                    phrase("tilolang-history-review-differs", count: r.paths.len()),
-                    role: .caption,
-                    secondary: true,
-                )
+                if review_changes.is_empty() {
+                    ui.Text(phrase("tilolang-history-review-none"), role: .caption, secondary: true)
+                } else {
+                    for c in changes_head(review_changes, 0, 6, []) {
+                        row(gap: .related, align: .start) {
+                            ui.Text(c.label, role: .caption, secondary: true)
+                            stack(fill: 1.0) {
+                                std.value_change {
+                                    before: {
+                                        c.before
+                                    }
+                                    after: {
+                                        c.after
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if review_changes.len() > 6 {
+                        ui.Text(
+                            phrase("tilolang-history-review-more", count: review_changes.len() - 6),
+                            role: .caption,
+                            secondary: true,
+                        )
+                    }
+                }
                 row(gap: .related, align: .center) {
                     ui.Button(
                         phrase("tilolang-history-review-refresh"),
@@ -1775,6 +1801,28 @@ fn steps_since(steps: List<host.Step>, at: Int, change: Text) -> List<host.Step>
             [[s], steps_since(steps, at + 1, change)].flat_map(x -> x)
         }
     } else { [] }
+}
+
+/// Every field change the steps from `at` made, newest first, the acts they fold listed once:
+/// what a restore of the version before them takes back.
+fn changes_flat(steps: List<host.Step>, at: Int, held: List<host.Change>) -> List<host.Change> {
+    if let s = steps.at(at) {
+        changes_flat(steps, at + 1, [held, s.versions.flat_map(v -> v.changes)].flat_map(x -> x))
+    } else { held }
+}
+
+/// The first `limit` of `changes` from `at`, holding the ones taken so far.
+fn changes_head(
+    changes: List<host.Change>,
+    at: Int,
+    limit: Int,
+    held: List<host.Change>,
+) -> List<host.Change> {
+    if at < limit and at < changes.len() {
+        if let c = changes.at(at) {
+            changes_head(changes, at + 1, limit, [held, [c]].flat_map(x -> x))
+        } else { held }
+    } else { held }
 }
 
 /// How many changes the steps from `at` fold together.

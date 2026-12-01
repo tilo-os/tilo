@@ -1031,6 +1031,11 @@ impl Core {
                 "changed { $count }",
             );
         }
+        // A version a person named says so: a checkpoint names the version it stands at, and
+        // its own change holds no field of the record to read.
+        if v.named.is_some() {
+            return self.word("tilolang-did-checkpoint", "named this version");
+        }
         let declared = self.declared_did(v, 1);
         if !declared.is_empty() {
             return declared;
