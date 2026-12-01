@@ -29123,6 +29123,7 @@ dependencies = [
  "tilo-keyboard-catalog",
  "tilo-keyboard-engine",
  "tilo-keyboard-map",
+ "tilo-layout-check",
  "tilo-libvirt-domain",
  "tilo-live",
  "tilo-liveness",

@@ -291,20 +291,76 @@ SYNTHETIC_MANIFESTS = frozenset({
 })
 
 
+def _root_manifest_profile_only(root: Path, push: "Push") -> bool:
+    """Whether every changed hunk in the root `Cargo.toml` across `push.comparisons` lies inside a
+    `[profile.*]` table (which cannot alter the dependency or license graph)."""
+    if not push.comparisons:
+        return False
+    lines = (root / WORKSPACE_MANIFEST).read_text().splitlines()
+    # Map 1-based line number -> enclosing TOML table header.
+    section_of: list[str] = [""]
+    current = ""
+    for raw in lines:
+        stripped = raw.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            current = stripped
+        section_of.append(current)
+    for base, head in push.comparisons:
+        result = subprocess.run(
+            ["git", "diff", "-U0", f"{base}..{head}", "--", WORKSPACE_MANIFEST],
+            cwd=root, capture_output=True, text=True, check=False,
+        )
+        if result.returncode != 0:
+            return False
+        for line in result.stdout.splitlines():
+            if not line.startswith("@@ "):
+                continue
+            match = re.search(r"\+(\d+)(?:,(\d+))?", line)
+            if not match:
+                return False
+            start = int(match.group(1))
+            count = int(match.group(2)) if match.group(2) is not None else 1
+            for lineno in range(max(1, start), min(len(section_of), start + max(1, count))):
+                if not section_of[lineno].startswith("[profile."):
+                    return False
+    return True
+
+
 def builder_licenses_range(root: Path, push: "Push") -> int:
     """Refuse a push whose manifests put a crate LICENSING.md does not allow under a builder
-    crate; a push that changes no non-synthetic manifest and not the policy cannot, and is not
-    asked, and neither is a workspace that publishes no builder crates (no policy names any)."""
+    crate; a push that changes no manifest reachable from a builder crate and not the policy
+    cannot, and is not asked, and neither is a workspace that publishes no builder crates (no
+    policy names any)."""
     if not (root / LICENSE_POLICY).is_file():
         return 0
-    if not any(
-        (Path(path).name == WORKSPACE_MANIFEST and path not in SYNTHETIC_MANIFESTS)
+    changed_manifests = [
+        path for path in push.files
+        if (Path(path).name == WORKSPACE_MANIFEST and path not in SYNTHETIC_MANIFESTS)
         or path == LICENSE_POLICY
-        for path in push.files
-    ):
+    ]
+    if not changed_manifests:
         return 0
     try:
-        findings = builder_license_findings(root, cargo_metadata(root))
+        metadata = cargo_metadata(root)
+        spec = importlib.util.spec_from_file_location("check_builder_licenses", root / BUILDER_LICENSES)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        policy = tomllib.loads((root / LICENSE_POLICY).read_text())
+        reached = module.manifest_closure(metadata["packages"], policy["builder_roots"])
+        reached_manifests = {
+            os.path.relpath(pkg["manifest_path"], root).replace(os.sep, "/")
+            for pkg in reached.values()
+        }
+        affects_builder = any(
+            path == LICENSE_POLICY
+            or path in reached_manifests
+            or (path == WORKSPACE_MANIFEST and not _root_manifest_profile_only(root, push))
+            for path in changed_manifests
+        )
+        if not affects_builder:
+            return 0
+        findings = (module.manifest_findings(reached, frozenset(policy["allowed_expressions"]))
+                    + module.publishable_findings(reached))
     except (OSError, RuntimeError, ValueError, KeyError) as error:
         say(f"pre-push: cannot read the builder crates' licenses: {error}")
         return 1
