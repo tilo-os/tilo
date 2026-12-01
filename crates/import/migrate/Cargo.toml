@@ -78,7 +78,7 @@ bounded-command = { package = "tilo-bounded-command", path = "../../platform/bou
 [target.'cfg(target_os = "linux")'.dependencies]
 tilo-paths.workspace = true
 # The key a Chromium-family browser keeps its `v11` passwords under, in the system keyring.
-tilo-secrets = { path = "../../platform/tilo-secrets" }
+tilo-secrets = { path = "../../platform/tilo-secrets", features = ["host-keyring"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

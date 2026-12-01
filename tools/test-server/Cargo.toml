@@ -67,6 +67,9 @@ apps = [
     "dep:runtime-bundle",
     "dep:launcher",
     "dep:tilo-ui-base",
+    # The font catalog a device's apps set their text from ([`dev_apps`]) is found by the native
+    # toolkit.
+    "tilo-ui-base/native",
     "dep:tilo-paths",
     "dep:tilo-advisory-lock",
     # A device's install compiles the machine code its apps run, which the runtime offers to
