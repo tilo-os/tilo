@@ -228,7 +228,6 @@ pub const VM_RUNTIME_SERVICES: &[&str] = &["fs"];
 /// components are separate.
 pub const USERSPACE_COMPONENTS: &[&str] = &[
     "launcher",
-    "install",
     "apps+runtime",
     "native-runtime-host",
     "device-steps",

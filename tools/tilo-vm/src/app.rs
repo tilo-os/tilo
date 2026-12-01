@@ -3671,7 +3671,7 @@ impl App {
             ),
         );
         let mut outcomes = Vec::new();
-        for component in ["launcher", "install"] {
+        for component in ["launcher", "app-cli"] {
             inputs.unchanged(&root)?;
             let outcome = self.swap(
                 Some(account.into()),

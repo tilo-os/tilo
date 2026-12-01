@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 SCHEMA = "tilo.vm.layer-artifacts/v1"
-COHORT = ("launcher", "install", "tilo-session", "apps+runtime")
+COHORT = ("launcher", "app-cli", "tilo-session", "apps+runtime")
 
 
 def sha(path: Path) -> str:

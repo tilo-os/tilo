@@ -105,7 +105,7 @@ impl App {
         })?;
         let account = self.account_name(request.account.clone())?;
         let order: Vec<&str> = if request.component == "apps+runtime" {
-            vec!["launcher", "install", "shell", "apps+runtime"]
+            vec!["launcher", "app-cli", "tilo-session", "apps+runtime"]
         } else {
             vec![request.component.as_str()]
         };

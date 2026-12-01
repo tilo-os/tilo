@@ -297,7 +297,7 @@ mod tests {
             let stack = [
                 member("tilo-session", &current(), true),
                 member("launcher", &current(), false),
-                member("install", &current(), false),
+                member("control", &current(), false),
             ];
             let refused = conflict(Some(&image), &stack, &[]).expect("the swap is refused");
             assert!(refused.contains("the tilo-session layer's"), "{refused}");
@@ -326,13 +326,13 @@ mod tests {
         {
             let image = declared(&current());
             assert_eq!(
-                conflict(Some(&image), &[member("install", &current(), false)], &[]),
+                conflict(Some(&image), &[member("control", &current(), false)], &[]),
                 None
             );
             let older = versions(&[("runtime", 2), ("shell-ui", 10), ("system", 1)]);
-            let refused = conflict(Some(&image), &[member("install", &older, false)], &[])
+            let refused = conflict(Some(&image), &[member("control", &older, false)], &[])
                 .expect("a layer built for shell-ui 10 is refused on a shell-ui 11 image");
-            assert!(refused.contains("the install layer"), "{refused}");
+            assert!(refused.contains("the control layer"), "{refused}");
             assert!(refused.contains("shell-ui 10"), "{refused}");
         }
 
@@ -361,7 +361,7 @@ mod tests {
                 Some(&image),
                 &[
                     member("tilo-session", &current(), true),
-                    member("install", &current(), true),
+                    member("control", &current(), true),
                 ],
                 &[],
             )
@@ -383,13 +383,13 @@ mod tests {
             assert_eq!(
                 conflict(
                     Some(&Declaration::Absent),
-                    &[member("install", &older, false)],
+                    &[member("control", &older, false)],
                     &[],
                 ),
                 None
             );
             assert_eq!(
-                conflict(None, &[member("install", &older, false)], &[]),
+                conflict(None, &[member("control", &older, false)], &[]),
                 None
             );
         }

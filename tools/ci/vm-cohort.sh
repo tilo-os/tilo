@@ -2,7 +2,7 @@
 # The prebuilt layer cohort vm-acceptance-cohort installs through verified
 # swap-artifact, as two checks:
 #
-#   vm-cohort.sh produce   vm-cohort-x86_64: this commit's launcher, install,
+#   vm-cohort.sh produce   vm-cohort-x86_64: this commit's launcher, app-cli,
 #                          tilo-session and apps+runtime as full signed layer streams,
 #                          packed by this tree's tilo-vm (tilo-vm-binary-x86_64)
 #                          through scripts/vm-acceptance/layer_artifacts.py, into
@@ -23,7 +23,7 @@ mode=${1:?usage: vm-cohort.sh produce|verify}
 arch=x86_64
 cohort=/target/vm-cohort
 verifier=/target/vm-cohort-verifier
-# The cohort's components: apps+runtime brings launcher, install and tilo-session with it.
+# The cohort's components: apps+runtime brings launcher, app-cli and tilo-session with it.
 components=apps+runtime
 forge=https://code.tilo.so/tilo/tilo.git
 

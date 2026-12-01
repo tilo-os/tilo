@@ -53,7 +53,7 @@ kernel_build_packages=(bc bison diffutils dwarves elfutils-libelf-devel findutil
 # workspace and starts the session as its client, as a login's daemon does. The
 # `tilo` command is the tenant's way to that daemon, as the person's agent, as
 # it is on any device: an agent's run in the VM asks the VM's own actions.
-session_components=(native-runtime-host tilo-session control launcher install app-package runtime-bundle cli-shim tilo-cli)
+session_components=(native-runtime-host tilo-session control launcher app-cli app-package runtime-bundle cli-shim tilo-cli)
 
 # Everything that ends up in the guest image: its recipe, the agent, what
 # arranges a session and an app store, the sources of the components it builds
