@@ -900,6 +900,9 @@ pub fn argument_json(
         )),
         // A person and rich text as every caller gives them.
         (_, Value::Actor(_) | Value::Rich(_)) => tilolang_runtime::value::to_argument(value),
+        // A `json.Value` travels as the document it is: an action called by address receives
+        // the arguments object the caller passed, not the runtime's tagged encoding of it.
+        (Ty::Json, Value::Json(json)) => Ok((**json).clone()),
         _ => to_json(value),
     }
 }
@@ -2702,5 +2705,33 @@ impl Host {
     /// case by its name, a person as the workspace target they are.
     pub fn argument(&self, meta: &Meta, json: &Json, ty: &str) -> Result<Value, String> {
         value_of(&self.inner, meta, json, ty)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::argument_json;
+    use tilolang_runtime::meta::{Meta, Ty};
+    use tilolang_runtime::value::Value;
+
+    /// A `json.Value` argument is the document the code passed: an action called by its address
+    /// receives its `arguments` object unchanged, never the runtime's tagged encoding of it.
+    #[test]
+    fn a_json_value_argument_travels_as_the_document_it_is() {
+        let meta = Meta {
+            app: "tilo.actions".to_owned(),
+            ..Meta::default()
+        };
+        let document = serde_json::json!({"title": "Take the ferry"});
+        let owner = |app: &str| -> Result<Meta, String> { Err(format!("no package {app}")) };
+        assert_eq!(
+            argument_json(
+                &owner,
+                &meta,
+                &Value::Json(Box::new(document.clone())),
+                &Ty::Json
+            ),
+            Ok(document)
+        );
     }
 }
