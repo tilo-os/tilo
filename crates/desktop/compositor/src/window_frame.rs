@@ -190,6 +190,11 @@ struct Raster {
 
 impl Raster {
     /// Paint the shadow and edge a [`Signature`] describes.
+    #[allow(
+        clippy::too_many_lines,
+        clippy::similar_names,
+        reason = "one paint pass over a card's texels: its skip edges are the same arithmetic on x and y"
+    )]
     fn of(signature: &Signature) -> Option<Self> {
         let to_px = |quantized: u32| f64::from(quantized) / 64.0;
         let width = to_px(signature.size.0);

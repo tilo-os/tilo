@@ -589,6 +589,10 @@ where
         .map(OutputRenderElement::Frame)
 }
 
+#[allow(
+    clippy::many_single_char_names,
+    reason = "a card's width and height stand as w and h through the arithmetic of its bounds"
+)]
 pub(crate) fn frame_bounds(
     card: Rectangle<f64, Logical>,
     frame: &WindowFrame,
