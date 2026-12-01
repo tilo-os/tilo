@@ -859,9 +859,12 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
             .into_iter()
             .flat_map(|(_, node)| {
                 // A live region is heard by what it says, which it carries
-                // as its value: a confirmation has no name of its own.
+                // as its value: a confirmation has no name of its own. One
+                // whose name is the same words is heard once.
                 let words = if node.live().is_some() {
-                    node.value().map(str::to_owned)
+                    node.value()
+                        .filter(|words| node.label() != Some(*words))
+                        .map(str::to_owned)
                 } else {
                     None
                 };
