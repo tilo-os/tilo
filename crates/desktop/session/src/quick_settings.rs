@@ -24,7 +24,7 @@ impl crate::Session {
     /// was typing: what stands over that field goes down first.
     pub(crate) fn serve_clipboard_asks(&mut self) {
         if self.shared.clipboard.pasting() {
-            self.shared.overlays.close(Part::QuickSettings);
+            close(&self.shared);
         }
         self.shared.clipboard.serve_asks(&mut self.compositor);
     }
