@@ -1364,6 +1364,7 @@ impl JoinedChannel {
                 directory,
             },
         );
+        self.directories.note_published();
         if let Ok(mut roots) = self.state.action_directory_roots.lock() {
             roots.insert(
                 self.peer_id,

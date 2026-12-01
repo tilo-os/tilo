@@ -56,15 +56,33 @@ pub(super) struct LocalActionDirectoryRegistry {
     pub(super) directories: RefCell<HashMap<u64, RegisteredActionDirectory>>,
     pub(super) bridge_rx: RefCell<std::sync::mpsc::Receiver<ActionDirectoryBridgeRequest>>,
     pub(super) resolved_permits: Arc<tokio::sync::Semaphore>,
+    /// Moves when an application publishes its directory, or publishes it again at a new
+    /// revision: what an ask waiting for one wakes on rather than asking on a clock.
+    published: tokio::sync::watch::Sender<u64>,
 }
 
 impl LocalActionDirectoryRegistry {
     pub(super) fn new(bridge_rx: std::sync::mpsc::Receiver<ActionDirectoryBridgeRequest>) -> Self {
+        let (published, _) = tokio::sync::watch::channel(0);
         Self {
             directories: RefCell::new(HashMap::new()),
             bridge_rx: RefCell::new(bridge_rx),
             resolved_permits: Arc::new(tokio::sync::Semaphore::new(64)),
+            published,
         }
+    }
+
+    /// Note that an application published its directory, or published it again: an ask that
+    /// could not answer from the one before asks again now.
+    pub(super) fn note_published(&self) {
+        self.published
+            .send_modify(|published| *published = published.wrapping_add(1));
+    }
+
+    /// The moment an application publishes its directory from now. Read before looking for the
+    /// directory here, so a publication between the look and the wait is not missed.
+    pub(super) fn republications(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.published.subscribe()
     }
 
     pub(super) fn registered(
@@ -418,11 +436,6 @@ pub(super) const DIRECTORY_MAX_QUERY_NEEDLE_BYTES: usize = 4 * 1024;
 pub(super) const DIRECTORY_MAX_CURSOR_BYTES: usize = 4 * 1024;
 
 pub(super) const DIRECTORY_MAX_CONFIRMATION_BYTES: usize = 4 * 1024;
-
-/// How long between asks of an app's directory while it is between
-/// revisions. Publishing a change is one of the app's own turns; the asker's
-/// deadline, never this pause, decides when to stop.
-const DIRECTORY_REPUBLISH_PAUSE: Duration = Duration::from_millis(5);
 
 /// Why one ask of an app's directory did not answer: the app is between
 /// revisions, so asking again once its next one is published answers it, or
@@ -1048,75 +1061,75 @@ impl AppBrokerState {
             tokio::task::spawn_local(super::load::named(
                 super::load::Running::DirectoryAsk,
                 async move {
-                match request {
-                    // Admission waits for its journal write, and an app's open for the
-                    // launcher: both block, so they run beside this loop, which goes on
-                    // serving every app meanwhile.
-                    ActionDirectoryBridgeRequest::InvokeEager(invoke) => {
-                        tokio::task::spawn_blocking(move || state.invoke_bridged(*invoke));
-                    }
-                    ActionDirectoryBridgeRequest::Query {
-                        actor,
-                        cluster_id,
-                        query,
-                        reply,
-                    } => {
-                        if reply.is_closed() {
-                            return;
+                    match request {
+                        // Admission waits for its journal write, and an app's open for the
+                        // launcher: both block, so they run beside this loop, which goes on
+                        // serving every app meanwhile.
+                        ActionDirectoryBridgeRequest::InvokeEager(invoke) => {
+                            tokio::task::spawn_blocking(move || state.invoke_bridged(*invoke));
                         }
-                        let response = reply
-                            .awaited(state.query_action_directory_for_actor(
-                                &directories,
-                                &actor,
-                                &cluster_id,
-                                &query,
-                            ))
-                            .await
-                            .and_then(|result| {
-                                result
-                                    .map(ActionDirectoryBridgeResponse::Page)
-                                    .map_err(|reason| {
-                                        tracing::warn!(
-                                            %reason,
-                                            peer = query.peer_id,
-                                            "an app's action directory page was refused"
-                                        );
-                                        ActionDirectoryBridgeError::Refused(reason)
-                                    })
-                            });
-                        reply.send(response);
-                    }
-                    ActionDirectoryBridgeRequest::Resolve {
-                        actor,
-                        cluster_id,
-                        peer_id,
-                        revision,
-                        resource,
-                        action,
-                        reply,
-                    } => {
-                        if reply.is_closed() {
-                            return;
+                        ActionDirectoryBridgeRequest::Query {
+                            actor,
+                            cluster_id,
+                            query,
+                            reply,
+                        } => {
+                            if reply.is_closed() {
+                                return;
+                            }
+                            let response = reply
+                                .awaited(state.query_action_directory_for_actor(
+                                    &directories,
+                                    &actor,
+                                    &cluster_id,
+                                    &query,
+                                ))
+                                .await
+                                .and_then(|result| {
+                                    result.map(ActionDirectoryBridgeResponse::Page).map_err(
+                                        |reason| {
+                                            tracing::warn!(
+                                                %reason,
+                                                peer = query.peer_id,
+                                                "an app's action directory page was refused"
+                                            );
+                                            ActionDirectoryBridgeError::Refused(reason)
+                                        },
+                                    )
+                                });
+                            reply.send(response);
                         }
-                        let response = reply
-                            .awaited(state.resolve_action_directory_for_actor(
-                                &directories,
-                                &actor,
-                                &cluster_id,
-                                peer_id,
-                                (&revision, &resource, &action),
-                                true,
-                            ))
-                            .await
-                            .and_then(|result| {
-                                result
-                                    .map(ActionDirectoryBridgeResponse::Resolution)
-                                    .map_err(ActionDirectoryBridgeError::Refused)
-                            });
-                        reply.send(response);
+                        ActionDirectoryBridgeRequest::Resolve {
+                            actor,
+                            cluster_id,
+                            peer_id,
+                            revision,
+                            resource,
+                            action,
+                            reply,
+                        } => {
+                            if reply.is_closed() {
+                                return;
+                            }
+                            let response = reply
+                                .awaited(state.resolve_action_directory_for_actor(
+                                    &directories,
+                                    &actor,
+                                    &cluster_id,
+                                    peer_id,
+                                    (&revision, &resource, &action),
+                                    true,
+                                ))
+                                .await
+                                .and_then(|result| {
+                                    result
+                                        .map(ActionDirectoryBridgeResponse::Resolution)
+                                        .map_err(ActionDirectoryBridgeError::Refused)
+                                });
+                            reply.send(response);
+                        }
                     }
-                }
-            },
+                },
             ));
         }
     }
@@ -1151,10 +1164,14 @@ impl AppBrokerState {
         }
         validate_directory_query_input(query).map_err(|error| error.to_string())?;
         loop {
+            // Watched from before the lookup: a publication between the two wakes this ask.
+            let mut republications = directories.republications();
             let Ok(registered) = directories.registered(query.peer_id, cluster_id) else {
-                // A republish replaces the registration: the app's turn
-                // that does it answers the next ask.
-                tokio::time::sleep(DIRECTORY_REPUBLISH_PAUSE).await;
+                // A republish replaces the registration: the app's turn that does it wakes
+                // this ask, which answers from the directory it published.
+                if republications.changed().await.is_err() {
+                    return Err("the application's directories are gone".into());
+                }
                 continue;
             };
             match self
@@ -1167,7 +1184,10 @@ impl AppBrokerState {
                     return Err(super::directory_pagination::STALE_CONTINUATION.into());
                 }
                 Err(Unserved::BetweenRevisions) => {
-                    tokio::time::sleep(DIRECTORY_REPUBLISH_PAUSE).await;
+                    // The app is publishing its next revision: it wakes this when it has.
+                    if republications.changed().await.is_err() {
+                        return Err("the application's directories are gone".into());
+                    }
                 }
             }
         }
@@ -1268,8 +1288,11 @@ impl AppBrokerState {
         validate_directory_target_input(cluster_id, revision, resource, action, None)
             .map_err(|error| error.to_string())?;
         loop {
+            let mut republications = directories.republications();
             let Ok(registered) = directories.registered(peer_id, cluster_id) else {
-                tokio::time::sleep(DIRECTORY_REPUBLISH_PAUSE).await;
+                if republications.changed().await.is_err() {
+                    return Err("the application's directories are gone".into());
+                }
                 continue;
             };
             match self
@@ -1285,7 +1308,9 @@ impl AppBrokerState {
                 Err(Unserved::Refused(reason)) => return Err(reason),
                 // A resolution names no page, so no continuation is stale here.
                 Err(Unserved::Stale | Unserved::BetweenRevisions) => {
-                    tokio::time::sleep(DIRECTORY_REPUBLISH_PAUSE).await;
+                    if republications.changed().await.is_err() {
+                        return Err("the application's directories are gone".into());
+                    }
                 }
             }
         }

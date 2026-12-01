@@ -239,6 +239,10 @@ pub struct TestActionDirectory {
     /// How many asks are answered as an app publishing a change does before
     /// its next directory answers them.
     pub publishing: usize,
+    /// How the fake app publishes the directory it is changing, as the real
+    /// app's next `Publish` does: the broker's ask waits for it, on a clock
+    /// of its own no longer.
+    pub republish: Option<Rc<dyn Fn()>>,
 }
 
 impl TestActionDirectory {
@@ -308,6 +312,9 @@ impl wire::DirectorySource for TestActionDirectoryServer {
         state.query_count = state.query_count.saturating_add(1);
         if state.publishing > 0 {
             state.publishing = state.publishing.saturating_sub(1);
+            if let Some(republish) = state.republish.clone() {
+                republish();
+            }
             return Box::pin(std::future::ready(Err(runtime_collab::PUBLISHING.into())));
         }
         let page = runtime_collab::ActionDirectoryPage {
@@ -336,6 +343,9 @@ impl wire::DirectorySource for TestActionDirectoryServer {
         state.resolve_count = state.resolve_count.saturating_add(1);
         if state.publishing > 0 {
             state.publishing = state.publishing.saturating_sub(1);
+            if let Some(republish) = state.republish.clone() {
+                republish();
+            }
             return Box::pin(std::future::ready(Err(runtime_collab::PUBLISHING.into())));
         }
         let resolution = match state.resolve_mode {
@@ -690,6 +700,11 @@ fn local_directory_fixture_with_authority_on(
         query_count: 0,
         resolve_count: 0,
         publishing: 0,
+        republish: None,
+    }));
+    directory_state.borrow_mut().republish = Some(Rc::new({
+        let directories = Rc::clone(&directories);
+        move || directories.note_published()
     }));
     let directory: Rc<dyn wire::DirectorySource> = Rc::new(TestActionDirectoryServer {
         state: Rc::clone(&directory_state),

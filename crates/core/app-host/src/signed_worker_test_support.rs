@@ -179,6 +179,7 @@ pub fn directory_state(revision: &str) -> Rc<RefCell<TestActionDirectory>> {
         query_count: 0,
         resolve_count: 0,
         publishing: 0,
+        republish: None,
     }))
 }
 
