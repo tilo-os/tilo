@@ -133,12 +133,13 @@ action begin_speaker_setup() -> SpeakerSetup (label: "Set up a speaker set") {
 }
 
 /// Picks the output `key`, or lets it go: a set's speakers are the outputs the person picked.
-action pick_speaker(made: SpeakerSetup, output: SpeakerOutput) {
+action pick_speaker(made: SpeakerSetup, output: SpeakerOutput) -> Int {
     let key = speaker_key(output.device, output.selector)
     if not made.chosen.contains(key) {
         made.chosen = made.chosen + [key]
         made.roles = []
     }
+    made.chosen.len()
 }
 
 /// Lets the output `output` go from the set: its speakers are the outputs the person kept.

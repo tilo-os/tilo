@@ -446,6 +446,9 @@ opened action arrive(f: Files) uses files, time {
     add_standard_places(f)
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     if s.listings.find(l -> l.path == s.here) == .none { read_listing(f, s.here) }
+    // The devices a row can send to and the folders a file may land in are published as the
+    // window opens, and kept in step while it shows.
+    sync_nearby(f)
 }
 
 /// Reads the place `place` into this window's listing for it: a folder's entries, this device's
