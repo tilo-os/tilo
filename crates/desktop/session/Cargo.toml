@@ -28,11 +28,24 @@ name = "tilo-window-probe"
 path = "tests/bin/window_probe.rs"
 test = false
 
-# The session's integration tests: one binary, its files included as modules by
-# `tests/it.rs` (a file per binary linked the whole crate once each).
+# The session's integration tests: split into 4 balanced binaries compiled in parallel (keeping
+# `it` for all modules named with `--test it` / `binary(it)`), rather than one 100k-LOC serial
+# `rustc` unit or one binary per file.
 [[test]]
 name = "it"
 path = "tests/it.rs"
+
+[[test]]
+name = "it_layout"
+path = "tests/it_layout.rs"
+
+[[test]]
+name = "it_workspace"
+path = "tests/it_workspace.rs"
+
+[[test]]
+name = "it_apps"
+path = "tests/it_apps.rs"
 
 # The session's loop walks no path after startup. The audit watches the
 # process's main thread, and `libtest` runs every test on a thread of its own,
