@@ -73,7 +73,7 @@
           "type": "\n#undefined_thing\n"
         },
         {
-          "wait_for": "This document does not typeset"
+          "wait_for": "The page shown is from before this change"
         },
         {
           "press": {
