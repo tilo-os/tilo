@@ -110,8 +110,7 @@ pub async fn when_held(workspaces: &Workspaces) -> bool {
 /// copy reads what has not arrived yet as absent.
 pub fn linked_and_caught_up(workspaces: &Workspaces) -> bool {
     tilo_server_protocol::WorkspaceId::parse(&workspace_id(workspaces))
-        .and_then(|id| workspaces.member_caught_up(id))
-        .is_some_and(|caught_up| *caught_up.borrow())
+        .is_some_and(|id| workspaces.member_settled(id))
 }
 
 /// [`apply`], once this device holds its person's workspace ([`when_held`]).

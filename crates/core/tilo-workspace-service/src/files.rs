@@ -190,11 +190,7 @@ impl Copy {
     /// holds it once the copy does and the serving device holds every write of this device's to
     /// it.
     fn answer_now(&self, chunk: TreeChunk) -> Option<DocumentAnswer> {
-        let caught_up = self.hosted()
-            || self
-                .workspaces
-                .member_caught_up(self.workspace)
-                .is_some_and(|caught_up| *caught_up.borrow());
+        let caught_up = self.hosted() || self.workspaces.member_settled(self.workspace);
         if !caught_up {
             return None;
         }
@@ -321,7 +317,7 @@ impl tilo_fs::tree_sync::TreePeer for Copy {
     /// the same link, kept up or not, whose answers [`Self::answer_now`] reads. A workspace this
     /// device hosts is here from the moment it hosts it.
     fn holds_workspace(&self) -> Option<bool> {
-        Some(self.hosted() || self.workspaces.member_caught_up(self.workspace).is_some())
+        Some(self.hosted() || self.workspaces.member_link(self.workspace).is_some())
     }
 }
 

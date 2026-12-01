@@ -1598,19 +1598,106 @@ impl Workspaces {
     }
 
     /// Whether the history the device serving `workspace` keeps is in hand on
-    /// this copy's link, and a watch of it: true once the link caught up, false
-    /// again while a link being made catches up.
+    /// this copy's link and taken into its store, and a watch of it: true once
+    /// the link caught up and no replay of the workspace runs, false again while
+    /// a link being made catches up or a replay takes in what waited.
     ///
-    /// Only once it is true does this copy's [`crate::workspace_documents::DocumentRead::Absent`]
-    /// mean the workspace holds nothing, rather than that what it holds has not
-    /// arrived: a folder synced from this copy reads what is absent here as
-    /// absent there.
+    /// A record that arrived before the app record installing its kind waits,
+    /// and the app record's arrival replays it: only after that replay does the
+    /// copy hold what its history carries. Only once this is true does this
+    /// copy's [`crate::workspace_documents::DocumentRead::Absent`] mean the
+    /// workspace holds nothing, rather than that what it holds has not arrived:
+    /// a folder synced from this copy reads what is absent here as absent there.
     #[must_use]
     pub fn member_caught_up(
         &self,
         workspace: WorkspaceId,
     ) -> Option<tokio::sync::watch::Receiver<bool>> {
-        Some(self.member_link(workspace)?.caught_up())
+        self.member_caught_up_watched(workspace)
+    }
+
+    /// Whether `workspace`'s member copy is caught up now, as [`Self::member_caught_up`] says it.
+    /// `false` for a workspace held here as no member copy.
+    #[must_use]
+    pub fn member_settled(&self, workspace: WorkspaceId) -> bool {
+        self.member_caught_up(workspace)
+            .is_some_and(|caught_up| *caught_up.borrow())
+    }
+
+    /// [`Self::member_caught_up`]'s watch, one per member copy while its link lasts: false until
+    /// the link caught up, the copy's reader took in every frame the link told it by then, and no
+    /// replay of the workspace runs.
+    fn member_caught_up_watched(
+        &self,
+        workspace: WorkspaceId,
+    ) -> Option<tokio::sync::watch::Receiver<bool>> {
+        let name = workspace.to_string();
+        if let Some(said) = self.inner.member_caught.lock_recover().get(&name) {
+            return Some(said.subscribe());
+        }
+        let mut link = self.member_link(workspace)?.caught_up();
+        let mut moved = self.inner.replays_moved.subscribe();
+        let said = {
+            let mut caught = self.inner.member_caught.lock_recover();
+            if let Some(said) = caught.get(&name) {
+                return Some(said.subscribe());
+            }
+            caught
+                .entry(name.clone())
+                .or_insert_with(|| tokio::sync::watch::channel(false).0)
+                .clone()
+        };
+        let caught_up = said.subscribe();
+        let weak = Arc::downgrade(&self.inner);
+        tokio::spawn(async move {
+            loop {
+                link.mark_unchanged();
+                moved.mark_unchanged();
+                let linked = *link.borrow();
+                let now = if linked {
+                    let Some(inner) = weak.upgrade() else {
+                        return;
+                    };
+                    let (ask, answer) = tokio::sync::oneshot::channel();
+                    let asked = inner
+                        .member_followers
+                        .lock_recover()
+                        .get(&name)
+                        .is_some_and(|follower| follower.send(ask).is_ok());
+                    drop(inner);
+                    if asked {
+                        let _ = answer.await;
+                    }
+                    // The frames taken in asked for their replay as they landed: none running
+                    // now means what waited for them is in.
+                    let Some(inner) = weak.upgrade() else {
+                        return;
+                    };
+                    !inner.replaying.lock_recover().contains_key(&name)
+                } else {
+                    false
+                };
+                said.send_if_modified(|was| std::mem::replace(was, now) != now);
+                let gone = tokio::select! {
+                    changed = link.changed() => changed.is_err(),
+                    changed = moved.changed() => changed.is_err(),
+                };
+                if gone {
+                    // The link is gone: the next reader watches the one made after it.
+                    if let Some(inner) = weak.upgrade() {
+                        let mut caught = inner.member_caught.lock_recover();
+                        if caught
+                            .get(&name)
+                            .is_some_and(|kept| kept.same_channel(&said))
+                        {
+                            caught.remove(&name);
+                        }
+                    }
+                    return;
+                }
+            }
+        });
+        Some(caught_up)
     }
 
     /// `workspace`'s member copy as this device holds it: the name its
@@ -3256,8 +3343,25 @@ impl Workspaces {
         self.keep_pushing(workspace, link);
         let governance = self.follow_member_group_frames(workspace, link);
         let mut reader = link.reader();
+        let (follower, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        self.inner
+            .member_followers
+            .lock_recover()
+            .insert(name.clone(), follower);
         let writes = async move {
-            while let Some(frame) = reader.recv().await {
+            loop {
+                // An ask is answered only while no frame waits: every frame told before it is in.
+                let frame = tokio::select! {
+                    biased;
+                    frame = reader.recv() => frame,
+                    Some(ask) = asked.recv() => {
+                        let _ = ask.send(());
+                        continue;
+                    }
+                };
+                let Some(frame) = frame else {
+                    return;
+                };
                 // Group governance went to the key service as the link brought it.
                 if frame.message.governance_workspace().is_some() {
                     continue;

@@ -1313,6 +1313,12 @@ struct WorkspacesInner {
     /// What each served workspace's follower answers once it took in every frame its link told
     /// it before the ask ([`Workspaces::followed`]), by the workspace.
     followers: std::sync::Mutex<HashMap<String, Follower>>,
+    /// What each member copy's reader answers once it took in every frame its link told it
+    /// before the ask ([`Workspaces::member_caught_up`]), by the workspace.
+    member_followers: std::sync::Mutex<HashMap<String, Follower>>,
+    /// Whether each member copy is caught up, as [`Workspaces::member_caught_up`] says it, by the
+    /// workspace: one watch every reader of it shares, kept while its link lasts.
+    member_caught: std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
     /// Whether this service takes no handed frames in, as a build before the hand-over carried
     /// them does not ([`Workspaces::take_no_frames`]).
     #[cfg(any(test, feature = "test-support"))]
@@ -1496,6 +1502,9 @@ struct WorkspacesInner {
     /// The workspaces a replay runs for, each with whether another was asked for while it runs
     /// ([`Workspaces::replay_soon`]).
     replaying: std::sync::Mutex<HashMap<String, bool>>,
+    /// A ping each time a workspace's replays start or end: what a member copy's caught-up watch
+    /// reads `replaying` again on ([`Workspaces::member_caught_up`]).
+    replays_moved: tokio::sync::watch::Sender<()>,
     /// When each workspace was last written to, and a ping after each entry
     /// that changed: the directory's own, beside the entries' governance.
     directory: listing::Directory,
@@ -2002,6 +2011,8 @@ impl Workspaces {
                 arrivals: still_arriving::Arrivals::default(),
                 remakes: remake::Remakes::default(),
                 followers: std::sync::Mutex::default(),
+                member_followers: std::sync::Mutex::default(),
+                member_caught: std::sync::Mutex::default(),
                 #[cfg(any(test, feature = "test-support"))]
                 takes_no_frames: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(any(test, feature = "test-support"))]
@@ -2079,6 +2090,7 @@ impl Workspaces {
                 queued_writes: std::sync::Mutex::default(),
                 replays: std::sync::atomic::AtomicU64::default(),
                 replaying: std::sync::Mutex::default(),
+                replays_moved: tokio::sync::watch::channel(()).0,
                 directory: listing::Directory::default(),
                 host,
                 entry: wait_list::EntrySettings::default(),

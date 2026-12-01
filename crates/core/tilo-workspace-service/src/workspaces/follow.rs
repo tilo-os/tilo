@@ -608,6 +608,7 @@ impl Workspaces {
             }
             replaying.insert(workspace.clone(), false);
         }
+        self.inner.replays_moved.send_replace(());
         let workspaces = Arc::downgrade(&self.inner);
         tokio::spawn(async move {
             loop {
@@ -632,6 +633,7 @@ impl Workspaces {
                     again
                 };
                 if !again {
+                    inner.replays_moved.send_replace(());
                     return;
                 }
             }
