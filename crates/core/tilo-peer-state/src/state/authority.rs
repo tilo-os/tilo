@@ -16,13 +16,18 @@ use collab_types::signer::DeviceSigner;
 /// How a write is read: `retained` for one a holder hands on from what it kept, and `applied`
 /// for one this device already applied or admitted, whose surface was decided then.
 #[derive(Clone, Copy)]
-pub(super) struct Reading {
+pub(super) struct Reading<'base> {
     pub retained: bool,
     pub applied: bool,
     /// A write read again from a record's log, as opening, checking or compacting the record
     /// reads every write it holds: its refusal was told where the write was admitted, and a read
     /// names what it reads without, so it is not told again at each read.
     pub in_log: bool,
+    /// The record an opened write of a sealed record is decided over: its plaintext as the
+    /// writes before it that were taken in build it ([`super::decided_base::DecidedBase`]).
+    /// This device holds such a record sealed, so the copy it keeps names none of what the
+    /// write changes. `None` decides a write over that copy, as a write in the clear is.
+    pub base: Option<&'base AutoCommit>,
 }
 
 /// What a refused change made by a key adds: the workspace holds no grant
@@ -1666,6 +1671,7 @@ impl StatePeer {
                 retained,
                 applied: false,
                 in_log: false,
+                base: None,
             },
         )
     }
@@ -1686,7 +1692,7 @@ impl StatePeer {
         envelope: &SignedOp,
         changes: (&SignedOp, Option<&[automerge::Change]>),
         authorization_time: SystemTime,
-        reading: Reading,
+        reading: Reading<'_>,
     ) -> Result<Authorized, AuthorizeRefusal> {
         let decided = self.authorized_as(
             source,
@@ -1725,7 +1731,7 @@ impl StatePeer {
         envelope: &SignedOp,
         changes: (&SignedOp, Option<&[automerge::Change]>),
         authorization_time: SystemTime,
-        reading: Reading,
+        reading: Reading<'_>,
     ) -> Result<Authorized, AuthorizeRefusal> {
         if envelope.author.as_bytes() != source {
             return Err(AuthorizeRefusal::Denied(crate::AdmissionError::forbidden(
@@ -1886,7 +1892,7 @@ impl StatePeer {
         envelope: &SignedOp,
         (changes, opened): (&SignedOp, Option<&[automerge::Change]>),
         authorization_time: SystemTime,
-        reading: Reading,
+        reading: Reading<'_>,
     ) -> Result<Authorized, AuthorizeRefusal> {
         let written = self
             .written_as(app_id, record, envelope, authorization_time)
@@ -1911,17 +1917,25 @@ impl StatePeer {
         // The document as this peer holds it, read only when changes are
         // decided against app surfaces: which of the app's resources it is,
         // and which units a change writes.
+        // An opened write of a sealed record is read over the record opened so far, never over
+        // the copy this peer keeps of it, which holds none of its writes.
+        let read_over = reading.base.or_else(|| {
+            self.core
+                .documents
+                .get(&route)
+                .map(|document| &*document.doc)
+        });
         let enforced = self.surfaces.enforced();
-        let document = enforced.then(|| self.core.documents.get(&route)).flatten();
-        let kind = document.and_then(|document| resource_type(&*document.doc));
-        let pinned = document.and_then(|document| document_surface(&*document.doc));
+        let document = enforced.then_some(read_over).flatten();
+        let kind = document.and_then(resource_type);
+        let pinned = document.and_then(document_surface);
         // A document this peer does not hold yet is read from its first
         // changes: they carry its unit index from the start. A sealed write
         // not opened here is decided by the claims its envelope carries, never
         // by the record's units, so the record is not copied for it.
         let held = match document {
             Some(_) if opened.is_none() && changes.encryption.is_some() => None,
-            Some(document) => Some(held_units(&document.doc, changes, opened)),
+            Some(document) => Some(held_units(document, changes, opened)),
             None => enforced.then(AutoCommit::new),
         };
         let cx = tilo_action_policy::Context::at_time(authorization_time);
@@ -1970,10 +1984,7 @@ impl StatePeer {
                 (kind.as_deref(), held, pinned),
                 // The record as this peer keeps it, surfaces enforced or not: what decides a
                 // genesis-named change is whether the record already has what someone made.
-                self.core
-                    .documents
-                    .get(&route)
-                    .map(|document| document.doc.committed_document()),
+                read_over.map(AutoCommit::committed_document),
                 surfaces,
                 &allows,
                 // A framework change that names no one is its signer's: the device's person, or

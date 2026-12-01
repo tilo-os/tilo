@@ -208,7 +208,7 @@ impl StatePeer {
         drafted: u64,
         now: SystemTime,
     ) -> Result<SignedOp, String> {
-        self.draft_checked_write(route, readers, frame, seal, author, drafted, now)
+        self.draft_checked_write(route, readers, frame, (seal, None), author, drafted, now)
             .map_err(|refusal| refusal.to_string())
     }
 
@@ -217,7 +217,8 @@ impl StatePeer {
     ///
     /// A sealed write is decided here as every device that opens it decides it
     /// ([`Self::check_opened_write`]): a device without the key cannot, and a
-    /// write every reader would leave out is better never sent.
+    /// write every reader would leave out is better never sent. It is decided over `base`, the
+    /// record its history opens to; without it, where the record is read.
     ///
     /// # Errors
     ///
@@ -227,7 +228,10 @@ impl StatePeer {
         (app, record): (&str, &str),
         readers: Option<&str>,
         frame: &[u8],
-        seal: Option<&mut super::SealCheckpoint<'_>>,
+        (seal, base): (
+            Option<&mut super::SealCheckpoint<'_>>,
+            Option<&automerge::AutoCommit>,
+        ),
         author: [u8; 32],
         drafted: u64,
         now: SystemTime,
@@ -337,7 +341,7 @@ impl StatePeer {
         // yet (they are still arriving here) goes, and its readers decide it.
         if let Some(mutation) = &mutation
             && let Err(super::document_capture::OpenedRefusal::Refused(refused)) =
-                self.check_opened_write((app, record), &op, mutation)
+                self.check_opened_write((app, record), &op, mutation, base)
         {
             return Err(DraftRefusal::Change(refused));
         }

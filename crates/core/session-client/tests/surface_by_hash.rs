@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 use std::time::SystemTime;
-use tilo_session_client::{Link, Outbox};
+use tilo_session_client::{Cmd, Link, Outbox};
 
 use automerge::ReadDoc as _;
 use automerge::transaction::Transactable as _;
@@ -103,8 +103,6 @@ fn write_history(
     note: &collab_types::DocumentRoute,
     surface: &[u8],
 ) -> automerge::AutoCommit {
-    let artifact = document_artifact_id(&note.app_id, &note.cluster_id, &note.document);
-    let laptop_device = laptop.device.key.verifying_key().to_bytes();
     let mut document = automerge::AutoCommit::new();
     let units = document
         .put_object(
@@ -124,33 +122,75 @@ fn write_history(
         Vec::new(),
     )];
     for issue_number in 1..=3 {
-        let before = document.clone();
         let issue = format!("issue-{issue_number}");
-        document
-            .put(&issues, issue.clone(), format!("issue {issue_number}"))
-            .unwrap();
+        let (mutation, claims) = edited(laptop, &mut document, (&issues, &issue), &issue);
+        writes.push((mutation, Some(*blake3::hash(surface).as_bytes()), claims));
+    }
+    send(laptop, note, 1, writes);
+    document
+}
+
+/// `document` with `key` of `under` set, committed by the laptop's person as the tasks app's
+/// edit of `issue`, with the claims its executor makes: an edit the version's footprint covers
+/// where `under` is the record's issues and `key` that issue, and one it does not otherwise.
+/// The claims name the units an edit of `issue` itself writes, whatever the edit writes: a
+/// device without the record's keys reads no more than the claims, and lets an edit outside the
+/// footprint in that says it is inside; only a device that opens it sees what it writes.
+fn edited(
+    laptop: &NativeDevice,
+    document: &mut automerge::AutoCommit,
+    (under, key): (&automerge::ObjId, &str),
+    issue: &str,
+) -> (DocumentMutation, Vec<collab_types::ChangeClaim>) {
+    let mut before = document.clone();
+    let write = |document: &mut automerge::AutoCommit, (under, key): (&automerge::ObjId, &str)| {
+        let heads = document.get_heads();
+        document.put(under, key, format!("{issue} edited")).unwrap();
         commit_edit(
-            &mut document,
+            document,
             laptop.device.cert.user_public_key,
             "tasks.issues",
             vec![
                 tilo_actions::PathStep::Field("issues".to_owned()),
-                tilo_actions::PathStep::Item(issue.clone()),
+                tilo_actions::PathStep::Item(issue.to_owned()),
             ],
         );
-        let mutation = DocumentMutation::Incremental(document.save_incremental());
-        let claims = automerge::Automerge::parse_changes(mutation.data())
-            .unwrap()
-            .iter()
-            .map(|change| {
-                let units = collab_types::units::written_units(&before, change).unwrap();
-                collab_types::ChangeClaim::of_change(change.hash().0, change.message(), units)
-                    .unwrap()
-            })
-            .collect();
-        writes.push((mutation, Some(*blake3::hash(surface).as_bytes()), claims));
-    }
-    for (seq, (mutation, named, claims)) in (1..).zip(writes) {
+        DocumentMutation::Incremental(document.save_after(&heads))
+    };
+    let changes =
+        |mutation: &DocumentMutation| automerge::Automerge::parse_changes(mutation.data()).unwrap();
+    let issues = before.get(automerge::ROOT, "issues").unwrap().unwrap().1;
+    let mut scratch = before.fork();
+    let units = changes(&write(&mut scratch, (&issues, issue)))
+        .iter()
+        .map(|change| collab_types::units::written_units(&before, change).unwrap())
+        .collect::<Vec<_>>();
+    let mutation = write(document, (under, key));
+    let claims = changes(&mutation)
+        .iter()
+        .zip(units)
+        .map(|(change, units)| {
+            collab_types::ChangeClaim::of_change(change.hash().0, change.message(), units).unwrap()
+        })
+        .collect();
+    (mutation, claims)
+}
+
+/// Seal `writes` of `note` with its content key and send them from the laptop, numbered from
+/// `first`, each naming the app version it was written under.
+fn send(
+    laptop: &NativeDevice,
+    note: &collab_types::DocumentRoute,
+    first: u64,
+    writes: Vec<(
+        DocumentMutation,
+        Option<[u8; 32]>,
+        Vec<collab_types::ChangeClaim>,
+    )>,
+) {
+    let artifact = document_artifact_id(&note.app_id, &note.cluster_id, &note.document);
+    let laptop_device = laptop.device.key.verifying_key().to_bytes();
+    for (seq, (mutation, named, claims)) in (first..).zip(writes) {
         let frame = mutation.encode().unwrap();
         let (metadata, sealed) = laptop.seal(note, &frame);
         let op = SignedOp::new_unsigned_with_encryption(
@@ -167,8 +207,6 @@ fn write_history(
         .with_surface(named);
         laptop.write(note, op);
     }
-
-    document
 }
 
 /// A workspace whose laptop joined, on a server whose content keeps `older_surface`, answering
@@ -354,4 +392,87 @@ async fn the_server_s_own_device_decides_what_an_older_version_wrote_from_its_se
         async move { (!held.contains("for its app surface")).then_some(()) }
     })
     .await;
+}
+
+/// A record sealed from its first write reads each edit its app version lets its writer make,
+/// decided over the record the history before it opens to: the copy a device keeps of a sealed
+/// record holds none of its writes. An edit outside the version's footprint is refused, kept as
+/// the device's verdict where the shell shows refusals, and the edit after it, which does not
+/// build on it, is decided without it. Two devices receiving the same history read the same
+/// record and reach the same verdict.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sealed_record_reads_the_edits_its_version_allows_and_names_the_one_it_does_not() {
+    let started = started().await;
+    started.keeps.answer();
+    let laptop = enrol(&started.root, "laptop", DeviceCapabilities::primary());
+    let laptop = Box::pin(joined(&started, laptop)).await;
+    let writer = laptop.device.key.verifying_key().to_bytes();
+    let note = issues_route();
+    let mut document = write_history(&laptop, &note, &started.surface);
+    let issues = document.get(automerge::ROOT, "issues").unwrap().unwrap().1;
+
+    // Two members' pages read all three edits.
+    let mut pages = Vec::new();
+    for label in ["browser", "tablet"] {
+        let device = enrol(&started.root, label, DeviceCapabilities::member());
+        let page = start_peer(
+            started.server.iroh(),
+            device.cert.clone(),
+            started.server_device.cert.clone(),
+            device.key.clone(),
+        );
+        page.join_placed(WORKSPACE, "Workspace").unwrap();
+        ready(&[&page]).await;
+        page.send(Cmd::OpenRoute(note.clone())).unwrap();
+        wait_keyed(&page, &note).await;
+        crate::support::holds(&page, &note, &document).await;
+        pages.push(page);
+    }
+
+    // The laptop edits the record's title, outside what editing an issue may write.
+    let named = Some(*blake3::hash(&started.surface).as_bytes());
+    let mut outside = document.fork();
+    let refused = edited(
+        &laptop,
+        &mut outside,
+        (&automerge::ROOT, "title"),
+        "issue-1",
+    );
+    send(&laptop, &note, 5, vec![(refused.0, named, refused.1)]);
+
+    // Each page keeps its verdict on the title, which shows until the author's next write lands,
+    // and reads nothing of it.
+    for page in &pages {
+        wait_for("the page's verdict on the title edit", || {
+            let refused = page
+                .engine()
+                .owner()
+                .write_refusals(workspace())
+                .into_iter()
+                .filter(|refusal| refusal.author == writer)
+                .map(|refusal| refusal.seq)
+                .collect::<Vec<_>>();
+            async move { (refused == [5]).then_some(()) }
+        })
+        .await;
+        let read = crate::support::resource_of(page, &note).unwrap();
+        assert!(
+            read.get(automerge::ROOT, "title").unwrap().is_none(),
+            "nothing of the refused edit reads"
+        );
+    }
+
+    // A fourth issue on the record without the title is decided without it, alike on both.
+    let fourth = edited(&laptop, &mut document, (&issues, "issue-4"), "issue-4");
+    send(&laptop, &note, 6, vec![(fourth.0, named, fourth.1)]);
+    let mut here = crate::support::holds(&pages[0], &note, &document).await;
+    let mut there = crate::support::holds(&pages[1], &note, &document).await;
+    assert_eq!(
+        there.get_heads(),
+        here.get_heads(),
+        "both devices read the same record"
+    );
+    for read in [&here, &there] {
+        assert!(read.get(automerge::ROOT, "title").unwrap().is_none());
+    }
 }

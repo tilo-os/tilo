@@ -179,10 +179,13 @@ fn a_document_read_over_its_last_read_reads_as_its_whole_history_does() {
     else {
         panic!("a change is an app document write")
     };
-    let mutation = DocumentMutation::decode(&open(&keys, envelope).unwrap()).unwrap();
+    let (mutation, base) = (
+        DocumentMutation::decode(&open(&keys, envelope).unwrap()).unwrap(),
+        AutoCommit::new(),
+    );
     assert!(
         matches!(
-            peer.check_write_in_log((APP, RESOURCE), envelope, &mutation),
+            peer.check_write_in_log((APP, RESOURCE), envelope, &mutation, &base),
             Err(OpenedRefusal::CannotDecide(_))
         ),
         "a new change is still checked against the version the workspace runs"

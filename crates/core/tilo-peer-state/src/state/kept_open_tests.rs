@@ -469,7 +469,7 @@ tilo_test_env::scenario! {
             super::super::sealed_compaction::merge_sealed(
                 &peer.core.documents[&route()],
                 &mut |op| open(&keys, op),
-                &mut |_, _| Ok(()),
+                &mut |_, _, _| Ok(()),
             )
         };
         assert!(
@@ -817,9 +817,18 @@ fn a_refused_sealed_change_is_read_without_together_with_what_its_author_built_o
         .unwrap()
         .clone();
     let mutation = collab_types::DocumentMutation::decode(&open(&keys, &op).unwrap()).unwrap();
+    let base = f
+        .replica
+        .publication()
+        .held_document(APP, RECORD)
+        .unwrap()
+        .decided_base(&mut |op| open(&keys, op))
+        .unwrap()
+        .unwrap();
     let told = refusals_told(|| {
         assert!(matches!(
-            f.replica.check_opened_write((APP, RECORD), &op, &mutation),
+            f.replica
+                .check_opened_write((APP, RECORD), &op, &mutation, Some(base.record())),
             Err(OpenedRefusal::Refused(_))
         ));
     });

@@ -118,6 +118,8 @@ mod checkpoints;
 pub use checkpoints::CHECKPOINT_CHECKS_KEY;
 pub(crate) use checkpoints::kept_by as checkpoint_check_kept_by;
 mod compaction_set;
+mod decided_base;
+pub(crate) use decided_base::DecidedBase;
 mod quarantine;
 mod sealed_compaction;
 mod sealed_history;
@@ -559,7 +561,7 @@ type SurfaceOf = dyn Fn(&str) -> Option<[u8; 32]> + Send + Sync;
 /// units is not copied for every change it receives: an empty record stands
 /// in, by which each change writes the record itself, its only unit.
 fn held_units(
-    doc: &crate::cached_document::CachedDocument,
+    doc: &AutoCommit,
     envelope: &SignedOp,
     opened: Option<&[automerge::Change]>,
 ) -> AutoCommit {
@@ -576,8 +578,8 @@ fn held_units(
             )
             .is_some_and(|changes| collab_types::units::brings_index(&changes))
     };
-    if collab_types::units::has_units(&**doc) || brings_index() {
-        AutoCommit::clone(doc)
+    if collab_types::units::has_units(doc) || brings_index() {
+        doc.clone()
     } else {
         AutoCommit::new()
     }

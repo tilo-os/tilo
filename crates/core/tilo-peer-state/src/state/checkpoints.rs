@@ -331,6 +331,10 @@ fn complete_below(
 /// from `start` (a checkpoint every device with the record's keys checked, by its place in
 /// `cached`, read as itself), each decided by `check`: the checkpoint is read as itself when it
 /// holds exactly that, and as that otherwise.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass over the writes a checkpoint stands in for, each decided and taken in turn"
+)]
 fn merged_writes(
     document: &super::Document,
     cached: &[SignedOp],
@@ -353,6 +357,8 @@ fn merged_writes(
     let mut writes = Vec::new();
     let mut refused = RefusedChanges::of(document);
     let mut named = Vec::new();
+    // Each write is decided over the record the writes before it that were taken in build.
+    let mut decided = super::decided_base::DecidedBase::over((*document.doc).clone());
     for (index, op) in cached.iter().enumerate() {
         let of_start = from.as_ref().is_some_and(|(first, parsed)| {
             first.signature == op.signature || segment_of(op, parsed)
@@ -374,11 +380,15 @@ fn merged_writes(
             continue;
         };
         if of_start {
+            decided.take(&mutation).map_err(cannot)?;
             writes.push((index, mutation));
             continue;
         }
-        match check(op, &mutation) {
-            Ok(()) => writes.push((index, mutation)),
+        match check(op, &mutation, decided.record()) {
+            Ok(()) => {
+                decided.take(&mutation).map_err(cannot)?;
+                writes.push((index, mutation));
+            }
             Err(OpenedRefusal::Refused(refusal)) => {
                 refused.refuse(&mutation);
                 named.push(UnmergedWrite {
@@ -670,7 +680,10 @@ impl PeerPublication<'_> {
             document,
             &opened,
             open,
-            &mut |write, mutation| self.peer.check_write_in_log((app, record), write, mutation),
+            &mut |write, mutation, base| {
+                self.peer
+                    .check_write_in_log((app, record), write, mutation, base)
+            },
             &|_| false,
         )
         .ok()?;

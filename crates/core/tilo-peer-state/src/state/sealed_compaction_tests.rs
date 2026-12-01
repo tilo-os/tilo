@@ -1081,11 +1081,11 @@ tilo_test_env::scenario! {
         let opened = {
             let mut read_write = |op: &SignedOp| Ok(plaintexts[&op.seq].clone());
             assert_eq!(
-                sealed_compaction::merge_sealed(&document, &mut read_write, &mut |_, _| Ok(())).unwrap_err(),
+                sealed_compaction::merge_sealed(&document, &mut read_write, &mut |_, _, _| Ok(())).unwrap_err(),
                 "sealed history does not merge into a complete record",
                 "as the workspace service refused to start on it"
             );
-            sealed_compaction::open_sealed(&document, &mut read_write, &mut |_, _| Ok(())).unwrap()
+            sealed_compaction::open_sealed(&document, &mut read_write, &mut |_, _, _| Ok(())).unwrap()
         };
         let waiting: Vec<(u64, &UnmergedReason)> = opened
             .unmerged
@@ -1113,13 +1113,13 @@ tilo_test_env::scenario! {
         plaintexts.insert(5, lost.clone());
         document.sealed.push(op(5), false);
         let mut read_write = |op: &SignedOp| Ok(plaintexts[&op.seq].clone());
-        let opened = sealed_compaction::open_sealed(&document, &mut read_write, &mut |_, _| Ok(())).unwrap();
+        let opened = sealed_compaction::open_sealed(&document, &mut read_write, &mut |_, _, _| Ok(())).unwrap();
         assert_eq!(opened.unmerged, []);
         // The same record as the whole history merged at once: the same changes, so the same
         // heads and the same contents. Its bytes may order them otherwise, as a compaction loaded
         // on its own and merged into does.
         let merged =
-            sealed_compaction::merge_sealed(&document, &mut read_write, &mut |_, _| Ok(()))
+            sealed_compaction::merge_sealed(&document, &mut read_write, &mut |_, _, _| Ok(()))
                 .unwrap();
         let (mut opened, mut merged) = (
             AutoCommit::load(&opened.document).unwrap(),

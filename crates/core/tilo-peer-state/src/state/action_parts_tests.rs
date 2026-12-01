@@ -119,7 +119,10 @@ fn sealed_write(
             (APP, record),
             None,
             &frame,
-            seal.as_mut().map(|seal| seal as &mut SealCheckpoint<'_>),
+            (
+                seal.as_mut().map(|seal| seal as &mut SealCheckpoint<'_>),
+                None,
+            ),
             device,
             earlier,
             now,

@@ -174,6 +174,9 @@ pub fn draft_local_write(
                 .map_err(|error| error.to_string())
         }
     });
+    // A write of a sealed record is decided over the record its history opens to, as every
+    // reader that opens it decides it.
+    let base = sealed.and_then(|keys| decided_record(peer, keys, (app, document)));
     let envelopes = frames
         .into_iter()
         .zip(0u64..)
@@ -188,7 +191,10 @@ pub fn draft_local_write(
                 (app, document),
                 readers,
                 &frame,
-                seal.as_mut().map(|seal| seal as &mut SealCheckpoint<'_>),
+                (
+                    seal.as_mut().map(|seal| seal as &mut SealCheckpoint<'_>),
+                    base.as_ref(),
+                ),
                 *device,
                 drafted,
                 now,
@@ -216,6 +222,30 @@ pub fn draft_local_write(
         peer.check_drafted_write((app, document), envelope, &mutation)?;
     }
     Ok((envelopes, author))
+}
+
+/// `record` of `app` as a device with `keys` opens it, for a write of it to be decided over: `None`
+/// where it is kept in the clear, or a write of its history does not open or cannot be decided
+/// here, and the write is decided where it is read instead.
+fn decided_record(
+    peer: &StatePeer,
+    keys: &key_group::ContentKeys,
+    (app, record): (&str, &str),
+) -> Option<automerge::AutoCommit> {
+    let mut open = |op: &collab_types::SignedOp| {
+        let metadata = op.encryption.ok_or("the write is not sealed")?;
+        let ciphertext = collab_types::sealed_ciphertext(op).map_err(|error| error.to_string())?;
+        keys.open_content(op.artifact, &metadata, &ciphertext)
+            .map(|plaintext| plaintext.to_vec())
+            .map_err(|error| error.to_string())
+    };
+    let stored = peer.publication().held_document(app, record)?;
+    tilo_failure::ignored!(
+        "a write whose record does not open here is decided where the record is read",
+        stored.decided_base(&mut open).ok()
+    )
+    .flatten()
+    .map(crate::state::DecidedBase::into_record)
 }
 
 /// The write as it was admitted, for a caller that keeps the frame it was carried as.

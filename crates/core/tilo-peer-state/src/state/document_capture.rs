@@ -355,6 +355,10 @@ struct Opened {
     refusing: super::sealed_compaction::RefusedChanges,
     /// The writes left out for that.
     refused: Vec<super::sealed_compaction::UnmergedWrite>,
+    /// The record the writes opened so far and taken in build, in the history's order: what the
+    /// next write opened is decided over. It goes on from one read to the next as `document`
+    /// does, so a read that stopped when its turn was over decides the rest as one read would.
+    decided: super::decided_base::DecidedBase,
 }
 
 impl Opened {
@@ -389,28 +393,50 @@ impl StatePeer {
     /// the key must name exactly the changes it carries, as they say them. A
     /// refusal names the write as a received change's is named, so the reader
     /// tells its author.
+    ///
+    /// A write of a record kept sealed is decided over `base`, the record its history opens to
+    /// ([`super::decided_base::DecidedBase`]): the copy this device keeps of it holds none of its
+    /// writes. Without it the write is decided where the record is read.
     pub(crate) fn check_opened_write(
         &self,
         (app, record): (&str, &str),
         write: &SignedOp,
         mutation: &collab_types::DocumentMutation,
+        base: Option<&AutoCommit>,
     ) -> Result<(), OpenedRefusal> {
         self.check_carried((app, record), write, mutation)?;
+        if base.is_none() && self.holds_sealed((app, record)) {
+            return Err(OpenedRefusal::CannotDecide(
+                "a write of a sealed record is decided over the record its history opens to".into(),
+            ));
+        }
         let applied = self.applied_or_admitted((app, record), write, mutation);
         // A resource store's change reads the kinds of the records it writes from the changes it
         // builds on. Where this device holds the record without them (it holds it sealed), it
         // decides the write by the kinds its claims name, checked above against the changes it
         // carries, as a device without the key decides it; claims that name none yet (the
         // writer's own draft) leave it to where it is admitted.
-        if self.store_write_without_its_base((app, record), mutation) {
+        if self.store_write_without_its_base((app, record), mutation, base) {
             if claims_name_no_kinds(record, write) {
                 return Err(OpenedRefusal::CannotDecide(
                     "the record is held here without the changes the write builds on".into(),
                 ));
             }
-            return self.decide_opened(app, record, write, (write, None), admitted(applied));
+            return self.decide_opened(app, record, write, (write, None), admitted(applied, base));
         }
-        self.check_opened_write_whole((app, record), write, mutation, admitted(applied))
+        self.check_opened_write_whole((app, record), write, mutation, admitted(applied, base))
+    }
+
+    /// Whether this device holds `record` of `app` sealed: its writes are in its history, and the
+    /// copy it keeps holds none of them.
+    fn holds_sealed(&self, (app, record): (&str, &str)) -> bool {
+        self.core
+            .documents
+            .get(&Route {
+                app: app.into(),
+                record: record.into(),
+            })
+            .is_some_and(|document| document.encryption_required)
     }
 
     /// That `write` is a write, and carries what its claims say: what every decision of an
@@ -441,12 +467,14 @@ impl StatePeer {
 
     /// Decide `write` of a record read in the order its log holds the writes, as opening it,
     /// checking its checkpoint and compacting it read it: by the changes it carries, as admission
-    /// decides the same write in the clear, before the writes it builds on are merged here.
+    /// decides the same write in the clear, over `base`, the record the writes before it that
+    /// were taken in build ([`super::decided_base::DecidedBase`]).
     pub(crate) fn check_write_in_log(
         &self,
         (app, record): (&str, &str),
         write: &SignedOp,
         mutation: &collab_types::DocumentMutation,
+        base: &AutoCommit,
     ) -> Result<(), OpenedRefusal> {
         self.check_carried((app, record), write, mutation)?;
         self.check_opened_write_whole(
@@ -457,6 +485,7 @@ impl StatePeer {
                 retained: true,
                 applied: self.applied_or_admitted((app, record), write, mutation),
                 in_log: true,
+                base: Some(base),
             },
         )
     }
@@ -468,7 +497,7 @@ impl StatePeer {
         (app, record): (&str, &str),
         write: &SignedOp,
         mutation: &collab_types::DocumentMutation,
-        reading: super::authority::Reading,
+        reading: super::authority::Reading<'_>,
     ) -> Result<(), OpenedRefusal> {
         let mut opened = write.clone();
         // A cleartext op names each change's action in the change itself; the
@@ -509,20 +538,27 @@ impl StatePeer {
     }
 
     /// Whether `mutation` is a change of a resource store's record that builds on changes this
-    /// state does not hold of it.
+    /// state does not hold of it: in `base`, the record its history opens to, where it is sealed.
     fn store_write_without_its_base(
         &self,
         (app, record): (&str, &str),
         mutation: &collab_types::DocumentMutation,
+        base: Option<&AutoCommit>,
     ) -> bool {
         matches!(mutation, collab_types::DocumentMutation::Incremental(bytes)
             if collab_types::is_store_document(record)
-                && !self.holds_what_changes_build_on((app, record), bytes))
+                && !self.holds_what_changes_build_on((app, record), bytes, base))
     }
 
     /// Whether this state holds every change that the changes `bytes` encode build on, in
-    /// `record` of `app`: what reading the records they write needs.
-    fn holds_what_changes_build_on(&self, (app, record): (&str, &str), bytes: &[u8]) -> bool {
+    /// `record` of `app` (or in `base`, the record a sealed one opens to): what reading the
+    /// records they write needs.
+    fn holds_what_changes_build_on(
+        &self,
+        (app, record): (&str, &str),
+        bytes: &[u8],
+        base: Option<&AutoCommit>,
+    ) -> bool {
         use automerge::ReadDoc as _;
         let Ok(changes) = tilo_automerge_isolate::parse_changes(bytes) else {
             return false;
@@ -540,6 +576,9 @@ impl StatePeer {
             .collect();
         if deps.is_empty() {
             return true;
+        }
+        if let Some(base) = base {
+            return base.get_missing_deps(&deps).is_empty();
         }
         self.core
             .documents
@@ -595,7 +634,7 @@ impl StatePeer {
         if write.encryption.is_some() {
             return Ok(());
         }
-        match self.check_opened_write((app, record), write, mutation) {
+        match self.check_opened_write((app, record), write, mutation, None) {
             Ok(()) | Err(OpenedRefusal::CannotDecide(_)) => Ok(()),
             Err(OpenedRefusal::Refused(refused)) => Err(WriteRefusal::ChangeRefused(refused)),
         }
@@ -610,7 +649,7 @@ impl StatePeer {
         record: &str,
         write: &SignedOp,
         (opened, changes): (&SignedOp, Option<&[automerge::Change]>),
-        reading: super::authority::Reading,
+        reading: super::authority::Reading<'_>,
     ) -> Result<(), OpenedRefusal> {
         match self.authorize_document_as(
             write.author.as_bytes(),
@@ -853,6 +892,7 @@ fn opened_history(
                 waiting: Vec::new(),
                 refusing: super::sealed_compaction::RefusedChanges::of(document),
                 refused: Vec::new(),
+                decided: super::decided_base::DecidedBase::over((*document.doc).clone()),
                 // The document's cleartext part as it stands, which is what a sealed history opens
                 // onto ([`super::sealed_compaction::open_sealed_after`]): a compaction folds the
                 // writes it opened into it and leaves the checkpoint it was covered by behind, so
@@ -883,12 +923,13 @@ fn merge_a_look(
 /// What a checkpoint this reader cannot read yet makes of the read: one whose writes are not
 /// here waits for them; one this device cannot decide is not opened.
 /// How a write this device opens to admit it is read: as one a holder handed on from what it kept,
-/// `applied` when this device already applied or admitted it.
-const fn admitted(applied: bool) -> super::authority::Reading {
+/// `applied` when this device already applied or admitted it, over `base` where it is sealed.
+const fn admitted(applied: bool, base: Option<&AutoCommit>) -> super::authority::Reading<'_> {
     super::authority::Reading {
         retained: true,
         applied,
         in_log: false,
+        base,
     }
 }
 
@@ -991,20 +1032,31 @@ fn open_history<'a>(
                     document,
                     &mutation,
                     &mut *open,
-                    &mut |write, mutation| peer.check_write_in_log((app, record), write, mutation),
+                    &mut |write, mutation, base| {
+                        peer.check_write_in_log((app, record), write, mutation, base)
+                    },
                     &|checkpoint| peer.checkpoint_settled((app, record), checkpoint),
                 )
                 .map_err(checkpoint_refused)?;
                 read.refuse_in(&mut opened.refusing);
                 opened.refused.extend(read.named().iter().cloned());
-                writes.push((index, read.instead.unwrap_or(mutation)));
+                let read = read.instead.unwrap_or(mutation);
+                opened
+                    .decided
+                    .take(&read)
+                    .map_err(PeerDocumentReadError::Opening)?;
+                writes.push((index, read));
                 fresh = fresh.saturating_add(1);
                 opened.count = index.saturating_add(1);
                 opened.last = Some(op.signature);
                 continue;
             }
-            match peer.check_write_in_log((app, record), op, &mutation) {
+            match peer.check_write_in_log((app, record), op, &mutation, opened.decided.record()) {
                 Ok(()) => {
+                    opened
+                        .decided
+                        .take(&mutation)
+                        .map_err(PeerDocumentReadError::Opening)?;
                     writes.push((index, mutation));
                     fresh = fresh.saturating_add(1);
                 }

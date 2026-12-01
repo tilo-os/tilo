@@ -1,6 +1,7 @@
 //! A key holder compacts an encrypted document's sealed history; a replica
 //! without the document's key accepts a verified compaction in place of exactly
 //! the writes it covers, and never opens it.
+use super::decided_base::DecidedBase;
 use super::{
     AutoCommit, DocumentMutation, Ed25519PublicKey, NeighbourMsg, OpKind, PeerPublication,
     PeerPublicationMut, Route, SignedOp, StatePeer, SystemTime, err, peer_handle,
@@ -276,9 +277,9 @@ impl<'peer> PeerPublication<'peer> {
             None => merge_sealed_reading(
                 document,
                 open,
-                &mut |write, mutation| {
+                &mut |write, mutation, base| {
                     self.peer
-                        .check_write_in_log((app, document_id), write, mutation)
+                        .check_write_in_log((app, document_id), write, mutation, base)
                 },
                 &|checkpoint| self.peer.checkpoint_settled((app, document_id), checkpoint),
             )?,
@@ -642,7 +643,9 @@ impl PeerPublicationMut<'_> {
             (&pieces, &replaced),
             candidate.publication().document((app, document))?,
             open,
-            &mut |write, mutation| candidate.check_write_in_log((app, document), write, mutation),
+            &mut |write, mutation, base| {
+                candidate.check_write_in_log((app, document), write, mutation, base)
+            },
             &|checkpoint| candidate.checkpoint_settled((app, document), checkpoint),
         )?;
         candidate.publication_mut().take_sealed_compaction(
@@ -690,6 +693,7 @@ fn holds_every_change(
     let mut transfers = collab_types::Transfers::default();
     let mut refused = RefusedChanges::of(document);
     let mut writes = Vec::new();
+    let mut decided = DecidedBase::over((*document.doc).clone());
     for (index, write) in replaced.iter().enumerate() {
         let Some(mutation) = transfers.take(*write.author.as_bytes(), &open(write)?)? else {
             continue;
@@ -704,11 +708,16 @@ fn holds_every_change(
             )
             .map_err(|refusal| refusal.to_string())?;
             read.refuse_in(&mut refused);
-            writes.push((index, read.instead.unwrap_or(mutation)));
+            let read = read.instead.unwrap_or(mutation);
+            decided.take(&read)?;
+            writes.push((index, read));
             continue;
         }
-        match check(write, &mutation) {
-            Ok(()) => writes.push((index, mutation)),
+        match check(write, &mutation, decided.record()) {
+            Ok(()) => {
+                decided.take(&mutation)?;
+                writes.push((index, mutation));
+            }
             Err(super::document_capture::OpenedRefusal::Refused(_)) => refused.refuse(&mutation),
             Err(refusal @ super::document_capture::OpenedRefusal::CannotDecide(_)) => {
                 return Err(refusal.to_string());
@@ -788,6 +797,7 @@ pub(super) fn merge_sealed_reading(
     // A write too large for one op, a compaction's snapshot among them, is
     // read once all of its segments are.
     let mut transfers = collab_types::Transfers::default();
+    let mut decided = DecidedBase::over((*document.doc).clone());
     for (index, write) in document.sealed.iter().enumerate() {
         let Some(mutation) = transfers.take(*write.author.as_bytes(), &open(write)?)? else {
             continue;
@@ -803,13 +813,19 @@ pub(super) fn merge_sealed_reading(
             )
             .map_err(|refusal| refusal.to_string())?;
             read.refuse_in(&mut refused);
-            writes.push((index, read.instead.unwrap_or(mutation)));
+            let read = read.instead.unwrap_or(mutation);
+            decided.take(&read)?;
+            writes.push((index, read));
             continue;
         }
         // A write this device opened is decided as admission decides the same
-        // write in the clear, before the compaction folds it in.
-        match check(write, &mutation) {
-            Ok(()) => writes.push((index, mutation)),
+        // write in the clear, over the record the writes before it build, before the
+        // compaction folds it in.
+        match check(write, &mutation, decided.record()) {
+            Ok(()) => {
+                decided.take(&mutation)?;
+                writes.push((index, mutation));
+            }
             Err(super::document_capture::OpenedRefusal::Refused(_)) => refused.refuse(&mutation),
             Err(refusal @ super::document_capture::OpenedRefusal::CannotDecide(_)) => {
                 return Err(refusal.to_string());
@@ -1492,7 +1508,11 @@ fn missing_dependencies(
 
 /// What decides each write a reader opened before it is merged: the check admission runs on the
 /// same write in the clear ([`StatePeer::check_opened_write`]).
-pub(super) type CheckOpened<'a> = dyn FnMut(&SignedOp, &DocumentMutation) -> Result<(), super::document_capture::OpenedRefusal>
+pub(super) type CheckOpened<'a> = dyn FnMut(
+        &SignedOp,
+        &DocumentMutation,
+        &AutoCommit,
+    ) -> Result<(), super::document_capture::OpenedRefusal>
     + 'a;
 
 /// `merge_sealed` for reading: every write that opens, passes `check` and merges is in the
@@ -1589,12 +1609,34 @@ pub(super) fn open_sealed_after(
     settled: &dyn Fn(&SignedOp) -> bool,
     waits: &WaitsForAction<'_>,
 ) -> Result<(OpenedDocument, Option<MergedDocument>), OpenSealedError> {
+    open_sealed_deciding(document, open, prior, check, settled, waits)
+        .map(|(opened, next, _)| (opened, next))
+}
+
+/// [`open_sealed_after`], and the record its writes taken in build, which the next write is
+/// decided over: `None` where nothing was written since `prior`, and nothing opened.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass over the history, each write opened, decided and taken in turn"
+)]
+fn open_sealed_deciding(
+    document: &super::Document,
+    open: &mut dyn FnMut(&SignedOp) -> Result<Vec<u8>, String>,
+    prior: Option<MergedDocument>,
+    check: &mut CheckOpened<'_>,
+    settled: &dyn Fn(&SignedOp) -> bool,
+    waits: &WaitsForAction<'_>,
+) -> Result<(OpenedDocument, Option<MergedDocument>, Option<DecidedBase>), OpenSealedError> {
     let sealed: Vec<&SignedOp> = document.sealed.iter().collect();
     let base = document.doc.committed_document().get_heads();
     let (from, merged) = match continued(document, &sealed, &base, prior) {
         Ok(continued) => continued,
-        Err(unchanged) => return Ok(*unchanged),
+        Err(unchanged) => {
+            let (opened, next) = *unchanged;
+            return Ok((opened, next, None));
+        }
     };
+    let mut decided = DecidedBase::over(merged.clone());
     let mut unmerged = Vec::new();
     let mut writes = Vec::new();
     let mut refused = RefusedChanges::of(document);
@@ -1628,10 +1670,14 @@ pub(super) fn open_sealed_after(
                     &mut refused,
                     &mut beside,
                 )?;
+                decided.take(&mutation)?;
                 writes.push((index, mutation));
             }
-            Ok(Some(mutation)) => match check(write, &mutation) {
-                Ok(()) => writes.push((index, mutation)),
+            Ok(Some(mutation)) => match check(write, &mutation, decided.record()) {
+                Ok(()) => {
+                    decided.take(&mutation)?;
+                    writes.push((index, mutation));
+                }
                 Err(super::document_capture::OpenedRefusal::Refused(refusal)) => {
                     refused.refuse(&mutation);
                     unmerged.push((
@@ -1690,7 +1736,7 @@ pub(super) fn open_sealed_after(
             }))
             .collect(),
     };
-    Ok((opened, next))
+    Ok((opened, next, Some(decided)))
 }
 
 /// The write a checkpoint stands in for, its refusals taken: [`OpenSealedError`] where the
@@ -1819,12 +1865,48 @@ impl HeldDocument {
             &self.document,
             open,
             None,
-            &mut |write, mutation| self.check(write, mutation),
+            &mut |write, mutation, base| self.check(write, mutation, base),
             &|checkpoint| self.settled(checkpoint),
             &|write, plaintext| self.waits(write, plaintext),
         )
         .map(|(opened, _)| opened)
         .map_err(|error| error.to_string())
+    }
+
+    /// The record a write of the document is decided over, as every reader decides it: its
+    /// plaintext as the writes of its history taken in build it, in the history's order. `None`
+    /// for a document written in the clear, whose writes are decided over the copy itself.
+    ///
+    /// # Errors
+    ///
+    /// A sealed write's opening, or its decision, fails here and now.
+    pub(crate) fn decided_base(
+        &self,
+        open: &mut dyn FnMut(&SignedOp) -> Result<Vec<u8>, String>,
+    ) -> Result<Option<DecidedBase>, String> {
+        if !self.document.encryption_required {
+            return Ok(None);
+        }
+        let (opened, _, decided) = open_sealed_deciding(
+            &self.document,
+            open,
+            None,
+            &mut |write, mutation, base| self.check(write, mutation, base),
+            &|checkpoint| self.settled(checkpoint),
+            &|write, plaintext| self.waits(write, plaintext),
+        )
+        .map_err(|error| error.to_string())?;
+        // A write that does not open here builds the record for its other readers: the record
+        // without it decides nothing as they do.
+        if let Some(unread) = opened.unmerged.iter().find_map(|left| match &left.reason {
+            UnmergedReason::Unreadable(why) => Some(why),
+            _ => None,
+        }) {
+            return Err(format!(
+                "a write of the record does not open here: {unread}"
+            ));
+        }
+        Ok(decided)
     }
 
     /// Whether every device with the record's keys checked `checkpoint`, which leads the document's
@@ -1845,9 +1927,10 @@ impl HeldDocument {
         &self,
         write: &SignedOp,
         mutation: &DocumentMutation,
+        base: &AutoCommit,
     ) -> Result<(), super::document_capture::OpenedRefusal> {
         self.peer
-            .check_write_in_log((&self.route.app, &self.route.record), write, mutation)
+            .check_write_in_log((&self.route.app, &self.route.record), write, mutation, base)
     }
 
     /// [`Self::opened`] over `prior`, what an earlier opening of this document left
@@ -1870,7 +1953,7 @@ impl HeldDocument {
             &self.document,
             open,
             prior,
-            &mut |write, mutation| self.check(write, mutation),
+            &mut |write, mutation, base| self.check(write, mutation, base),
             &|checkpoint| self.settled(checkpoint),
             &|write, plaintext| self.waits(write, plaintext),
         )
