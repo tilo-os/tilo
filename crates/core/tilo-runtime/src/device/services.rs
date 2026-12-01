@@ -9522,6 +9522,13 @@ impl tilo_app_host::certificate_authority::CertificateAuthority for Certificates
         Some(self.held().ok()?.device_cert().user_public_key)
     }
 
+    /// The device's own certificate: what runs here with nobody signed in to act for (an app the
+    /// daemon started by itself, a package's native part) reads as the device in a workspace whose
+    /// member list makes its person owner or administrator, and nowhere else.
+    fn own_device(&self) -> Option<DeviceCert> {
+        Some(self.held().ok()?.device_cert())
+    }
+
     fn authorize_join(&self, workspace: uuid::Uuid, cert: &DeviceCert) -> Result<(), String> {
         let now = self
             .policy_time

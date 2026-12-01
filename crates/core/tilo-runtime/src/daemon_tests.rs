@@ -5063,3 +5063,53 @@ fn a_native_parts_link_is_served_as_its_package_and_reaches_no_account() {
         other => panic!("a native part reached the person's account: {other:?}"),
     }
 }
+
+const NATIVE_PART_READ_TEST: &str =
+    "daemon::tests::a_native_parts_read_of_its_packages_record_is_answered_not_left_arriving";
+
+/// A package's native part reads its package's records over its link, as the app by itself on
+/// the person's own computer: the read is decided as this device in the workspace its person
+/// owns, and answered. A record the workspace holds none of reads as absent, never as one still
+/// arriving, which a follower would wait out for good.
+#[test]
+fn a_native_parts_read_of_its_packages_record_is_answered_not_left_arriving() {
+    use crate::RuntimeServices as _;
+    use tilo_actions::remote::{
+        Caller, ReadAnswer, RemoteActionMessage, ResourceReadRequest, ResourceReads as _,
+    };
+    const PART: &str = "com.example.shapes";
+    let Some(root) = crate::device::services::tests::isolated_root(NATIVE_PART_READ_TEST) else {
+        return;
+    };
+    let daemon = std::sync::Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().expect("the person's workspace");
+    let (served, held) = std::os::unix::net::UnixStream::pair().unwrap();
+    served.set_nonblocking(true).unwrap();
+    super::serve_native_part(&daemon, PART, &workspace, served).unwrap();
+    let line = std::sync::Arc::new(tilo_action_line::LineClient::of_stream(held).unwrap());
+    // The part names nobody: the link says whose it is.
+    let caller = Caller::local_person("").in_workspace(&workspace);
+    let read = ResourceReadRequest {
+        workspace,
+        app: PART.to_owned(),
+        record: "root-unwritten".to_owned(),
+        joined: false,
+        after: None,
+        wait_ms: None,
+        answer: ReadAnswer::Reading,
+    };
+    let answer = futures::executor::block_on(tilo_test_env::within(
+        "the part's read of its package's record",
+        std::sync::Arc::clone(&line).answer_read(&caller, 0, read),
+    ));
+    let RemoteActionMessage::ResourceReading { result, .. } = answer else {
+        panic!("the device answered a read with {answer:?}");
+    };
+    let readings: serde_json::Value =
+        serde_json::from_str(&result.expect("the part reads its package's records")).unwrap();
+    assert_eq!(
+        readings["records"][0]["absent"],
+        serde_json::Value::Bool(true),
+        "a record nobody wrote reads as absent, not as still arriving: {readings}"
+    );
+}
