@@ -103,9 +103,8 @@ tilo-actions = { path = "../actions", features = ["test-support"] }
 tilo-workspace-join = { path = "../workspace-join", features = ["test-support"] }
 # The sanctioned patch-log-free way to take changes into an AutoCommit (clippy.toml).
 tilo-automerge.workspace = true
-# The record API apps open their own records with: a person's record reaches
-# their other device through the store the same way an app writes it.
-ui = { package = "tilo-ui", path = "../../ui/ui-core", features = ["model", "host"] }
+# Thread CPU time measurement for the concurrent write benchmark.
+tilo-rt.workspace = true
 tempfile.workspace = true
 # The refusals a test tells apart from the ones a device only reads again.
 tracing-subscriber.workspace = true

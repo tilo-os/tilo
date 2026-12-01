@@ -3741,7 +3741,7 @@ mod tests {
             for writer in 0..WRITERS {
                 let (store, signed, spent) = (&store, &signed, &spent);
                 scope.spawn(move || {
-                    let cpu = ui::rt::thread_cpu_time().expect("the thread's processor time");
+                    let cpu = tilo_rt::thread_cpu_time().expect("the thread's processor time");
                     for write in (writer..WRITES).step_by(WRITERS) {
                         let resource = write % RESOURCES;
                         let mut frame = signed[resource].clone();
@@ -3749,7 +3749,7 @@ mod tests {
                         frame.authored_at_ns = frame.seq;
                         assert_eq!(store.retain(workspace(), &frame).unwrap(), Retained::New);
                     }
-                    *spent.lock().unwrap() += ui::rt::thread_cpu_time()
+                    *spent.lock().unwrap() += tilo_rt::thread_cpu_time()
                         .expect("the thread's processor time")
                         .saturating_sub(cpu);
                 });

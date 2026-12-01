@@ -46,7 +46,6 @@ tokio-tungstenite = { version = "=0.28.0", default-features = false, features = 
 [dev-dependencies]
 # What Messages asks its device for, driven over the broker's own clients.
 tilo-messaging = { path = "../tilo-messaging", features = ["engine"] }
-ui = { package = "tilo-ui", path = "../../ui/ui-core", default-features = false }
 tilo-resource = { path = "../../core/tilo-resource" }
 tempfile.workspace = true
 tilo-clock = { path = "../../platform/tilo-clock", features = ["test-support"] }
