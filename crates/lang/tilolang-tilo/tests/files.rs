@@ -1368,6 +1368,16 @@ fn a_device_path_in_the_workspaces_mount_opens_that_folder() {
         "the file inside it stands in its folder: {words:?}"
     );
     assert!(
+        words.iter().any(|text| text == "Text"),
+        "the inspector shows the file itself, not the folder: {words:?}"
+    );
+    assert!(
+        words
+            .iter()
+            .any(|text| text == "No app or person was given this file."),
+        "the file's own access stands beside it: {words:?}"
+    );
+    assert!(
         !words.iter().any(|text| text.contains("Couldn’t look at")),
         "nothing was refused: {words:?}"
     );
@@ -1413,6 +1423,90 @@ fn a_device_path_in_the_mounts_layout_opens_the_tree() {
     assert!(
         !words.iter().any(|text| text.contains("Couldn’t look at")),
         "nothing was refused: {words:?}"
+    );
+}
+
+/// The access reading names a grant by the host path its node stands at, and the window names
+/// the file by the tree's own path: the grant reaches the file shown beside it, with who gave it
+/// and the control that takes it back.
+#[test]
+fn a_grant_named_by_its_host_path_reaches_the_file_the_window_shows() {
+    let app = Files::new();
+    let mount = "/var/workspace";
+    app.host
+        .runtime()
+        .set_reading(
+            &reading("folders"),
+            r#"{"folders": [{"workspace": "w1", "name": "Studio", "server": "",
+                "path": "", "waiting": false, "state": "in-sync", "stuck": "",
+                "refused": "", "files": 2}]}"#,
+        )
+        .expect("the folders reading is set");
+    set_workspace_folder(
+        &app,
+        "Plans",
+        r#"{"id": "record:trip", "name": "trip.md", "path": "Plans/trip.md", "kind": "file",
+            "size": 3, "changed": "2026-01-01T00:00:00Z"}"#,
+    );
+    app.host
+        .runtime()
+        .set_reading(
+            &reading("access"),
+            &serde_json::json!({
+                "known": true,
+                "workspaces": [{
+                    "id": "w1", "name": "Home",
+                    "grants": [{
+                        "id": "grant-1", "section": "apps", "holder": "Notes",
+                        "allows": "Read", "expiry": "", "granted_by": "ada",
+                        "app": "so.tilo.notes",
+                        "path": format!("{mount}/.workspaces/w1/Plans/trip.md"),
+                        "workspace": "w1", "holder_kind": "app",
+                        "granted_by_name": "Ada", "granted_by_kind": "you",
+                        "granted_by_you": true, "device": false, "can_revoke": true
+                    }]
+                }],
+                "outside": [], "shares": [],
+                "governance": {
+                    "workspace": "w1", "name": "Home", "you": "ada", "owner": "ada",
+                    "can_govern": true, "can_administer": true, "can_rename": true,
+                    "can_invite": true, "can_grant": true, "can_transfer": true,
+                    "roles": [], "custom_roles": [], "people": [], "holders": [],
+                    "subjects": [], "permissions": [], "expiries": [],
+                    "sole_member": true, "leavable": false, "deletable": false
+                }
+            })
+            .to_string(),
+        )
+        .expect("the access reading is set");
+    app.call("arrive", vec![app.root_value()]);
+    app.call(
+        "show",
+        vec![
+            app.root_value(),
+            Files::text(&format!("{mount}/.workspaces/w1/Plans/trip.md")),
+        ],
+    );
+
+    let mut window = app.window();
+    let words = shown(&mut window);
+    assert!(
+        words.iter().any(|text| text == "Notes"),
+        "the app that holds the grant stands beside the file: {words:?}"
+    );
+    assert!(
+        words.iter().any(|text| text == "You gave this"),
+        "the person reads that they gave it: {words:?}"
+    );
+    assert!(
+        words.iter().any(|text| text == "Take back"),
+        "the grant can be taken back here: {words:?}"
+    );
+    assert!(
+        !words
+            .iter()
+            .any(|text| text == "No app or person was given this file."),
+        "the file is not read as unshared: {words:?}"
     );
 }
 

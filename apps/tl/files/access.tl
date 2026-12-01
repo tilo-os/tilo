@@ -62,13 +62,16 @@ template view access_list(
 }
 
 /// The grants that reach `path`: one on the thing itself, or one on a folder above it. A grant on
-/// a folder reaches everything under it, so a file inside a shared folder says so.
+/// a folder reaches everything under it, so a file inside a shared folder says so. The access
+/// reading names each thing by the host path its node stands at on this device; the window names
+/// its tree by the workspace's own path, so a grant is matched in the tree's form.
 fn access_reaching(path: Text) -> List<workspace.AccessEntry> {
     workspace.access.workspaces
         .flat_map(w -> w.grants)
         .filter(
             entry -> entry.path != ""
-                and (entry.path == path or path.starts_with(entry.path + "/")),
+                and (workspace_form(entry.path) == path
+                    or path.starts_with(workspace_form(entry.path) + "/")),
         )
         .sort_by(entry -> entry.holder)
 }

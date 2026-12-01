@@ -624,19 +624,18 @@ action show(f: Files, path: Text) uses files, time {
                         s.ahead = []
                     }
                     s.here = folder
-                    s.selected = ""
-                    s.chosen = []
                     s.opening = ""
                     s.openers = []
                     s.preview = .none
                     s.previewed = ""
                     s.words = ""
+                    // The file a person was sent to is chosen by its path at once, before the
+                    // folder's reading is there: its row shows as the chosen one when it
+                    // arrives, and the inspector looks for the entry by that path beside it.
+                    s.chosen = [e.path]
+                    s.selected = e.path
                     read_listing(f, folder)
-                    if let picked = place_entry(f, e.path) {
-                        s.chosen = [e.path]
-                        s.selected = e.path
-                        inspect(f, picked.path)
-                    }
+                    inspect(f, e.path)
                 }
             } else {
                 s.notice = "“{place_name(at)}” is not here anymore"

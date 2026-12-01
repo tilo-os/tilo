@@ -113,7 +113,7 @@
             "tl.so.tilo.file-explorer.Files",
             "show",
             {
-              "path": "$FILES"
+              "path": "$FILES/Shared plan.md"
             }
           ]
         },
@@ -133,6 +133,11 @@
             "Notes",
             "You gave this",
             "Take back"
+          ]
+        },
+        {
+          "press_any": [
+            "Hide inspector"
           ]
         }
       ],
@@ -195,6 +200,16 @@
           "click": "Shared plan.md"
         },
         {
+          "press_any": [
+            "Show inspector"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": "No app or person was given this file."
+          }
+        },
+        {
           "must": [
             "No app or person was given this file."
           ]
@@ -231,6 +246,16 @@
         },
         {
           "click": "Shared plan.md"
+        },
+        {
+          "press_any": [
+            "Show inspector"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": "No app or person was given this file."
+          }
         },
         {
           "must": [
