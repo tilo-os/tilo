@@ -364,6 +364,8 @@ type Project (title: folder, untitled: "Untitled project") {
 type Settings (readers: author) {
     /// The size the code reads at, as a factor of the editor's own text size.
     editor_zoom: Float = 1.0
+    /// The panel under the code: `problems`, `terminal`, `search`, or empty while it is hidden.
+    panel: Text = "problems"
 }
 
 root project: Project
@@ -2025,11 +2027,15 @@ action show_problems(p: Project) (
     label: "Show the problems",
     key: "Ctrl+Shift+M",
 ) {
+    let s = ensure_settings(p)
+    s.panel = "problems"
     window_state("panel", "problems")
 }
 
-/// Shows the project's terminal under the code, as Ctrl+J does anywhere in the window.
-action show_terminal(p: Project) (icon: .terminal, label: "Show the terminal", key: "Ctrl+J") {
+/// Shows the project's terminal under the code, as the panel's own menu does.
+action show_terminal(p: Project) (icon: .terminal, label: "Show the terminal") {
+    let s = ensure_settings(p)
+    s.panel = "terminal"
     window_state("panel", "terminal")
 }
 
@@ -2040,7 +2046,22 @@ action show_search_results(p: Project) (
     label: "Show the search results",
     key: "Ctrl+Shift+F",
 ) {
+    let s = ensure_settings(p)
+    s.panel = "search"
     window_state("panel", "search")
+}
+
+/// Shows the panel under the code again when it is hidden, or takes it away when it shows: the
+/// window's own toggle, as Ctrl+J is.
+action toggle_bottom_panel(p: Project) (
+    icon: .panel_bottom,
+    label: "Toggle the bottom panel",
+    key: "Ctrl+J",
+) {
+    let s = ensure_settings(p)
+    let shut = if s.panel == "" { "problems" } else { "" }
+    s.panel = shut
+    window_state("panel", shut)
 }
 
 /// This person's settings, made by their own first change so they are theirs to read and write.

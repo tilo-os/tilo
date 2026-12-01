@@ -1344,3 +1344,9 @@ d-ivfwweyt-line = Zeile
 d-pnged4ux-label = Beschriftung
 
 d-pnged4ux-insert = Einfügen
+
+d-gswg4r75 = Bereich
+    .doc = Der Bereich unter dem Code: `problems`, `terminal`, `search`, oder leer, solange er verborgen ist.
+
+d-qi5bn6hf = Unteren Bereich umschalten
+    .doc = Zeigt den Bereich unter dem Code wieder, wenn er verborgen ist, oder nimmt ihn weg, wenn er steht: das Umschalten des Fensters, wie es Strg+J ist.

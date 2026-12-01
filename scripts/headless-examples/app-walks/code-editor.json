@@ -37,6 +37,17 @@
       ]
     },
     {
+      "id": "panel",
+      "said": "The panel under the code is taken away by its key and comes back",
+      "ops": [
+        { "wait_for": "Problems" },
+        { "chord": ["Control", "j"] },
+        { "must_not": ["Problems"] },
+        { "chord": ["Control", "j"] },
+        { "must": ["Problems"] }
+      ]
+    },
+    {
       "id": "run-a-command",
       "said": "Run a command in the project and read what it answered",
       "ops": [

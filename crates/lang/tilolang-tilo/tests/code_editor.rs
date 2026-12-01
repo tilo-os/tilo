@@ -1711,4 +1711,35 @@ mod cases {
             );
         }
     }
+
+    tilo_test_env::scenario! {
+        fn e2e_code_editor_panel;
+
+        phase the_bottom_panel_is_taken_away_and_comes_back_with_the_toggle;
+        {
+            let editor = Editor::new();
+            let _main = editor.file("main.rs", None);
+            let settings = returned_ref(editor.call(
+                "ensure_settings",
+                vec![Value::resource(&editor.root)],
+            ));
+            assert_eq!(
+                editor.value(&settings, "panel"),
+                Value::text("problems"),
+                "the panel stands under the code at first"
+            );
+            editor.call("toggle_bottom_panel", vec![Value::resource(&editor.root)]);
+            assert_eq!(
+                editor.value(&settings, "panel"),
+                Value::text(""),
+                "the toggle takes the panel away"
+            );
+            editor.call("toggle_bottom_panel", vec![Value::resource(&editor.root)]);
+            assert_eq!(
+                editor.value(&settings, "panel"),
+                Value::text("problems"),
+                "and brings it back"
+            );
+        }
+    }
 }
