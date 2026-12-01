@@ -156,8 +156,11 @@ fn the_published_surface_offers_the_undo_the_person_can_take_back() {
             CollabRequest::UpdateInvocation { id: 92, update } => Some(update.clone()),
             _ => None,
         });
-    assert!(
-        matches!(answer, Some(InvocationUpdate::Failed { .. })),
-        "an undo with nothing to take back is refused: {answer:?}"
-    );
+    match answer {
+        Some(InvocationUpdate::Failed { error, .. }) => assert!(
+            error.message.contains("nothing to undo"),
+            "the refusal says what there was nothing of: {error:?}"
+        ),
+        other => panic!("an undo with nothing to take back is refused: {other:?}"),
+    }
 }

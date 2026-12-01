@@ -6808,16 +6808,10 @@ fn edit_value(
         UndoRequest::Redo => HistoryAsk::Redo,
     };
     let held = surface.history_trees();
+    // A caller with nothing to take back is refused by the shared edit itself, in its words, so
+    // the Edit resource and an app's published history verb say the same thing.
     let taken = carry_history(host, &held, &asked, &invoker.acting.by)
         .map_err(|error| Refused::new("action_failed", error))?;
-    if taken == 0 {
-        // The step the surface offered is gone: refused in the shape the Edit action is
-        // unavailable in, never a success that did nothing.
-        return Err(Refused::new(
-            "nothing_to_undo",
-            UndoStatus::empty().description(request),
-        ));
-    }
     Ok(match request {
         UndoRequest::Undo => serde_json::json!({ "undone": taken }),
         UndoRequest::Redo => serde_json::json!({ "redone": taken }),

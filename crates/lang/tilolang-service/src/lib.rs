@@ -1008,12 +1008,21 @@ pub fn edit(
             let undone = store
                 .undo_steps(steps.unwrap_or(1), Some(by))
                 .map_err(failed)?;
+            // A caller with no step of their own to take back is refused, in the words both
+            // the window's Edit resource and an app's published history verb answer with: a
+            // success of nothing tells a person or an agent nothing.
+            if undone == 0 {
+                return Err("nothing to undo".to_owned());
+            }
             Ok(serde_json::json!({ "undone": undone }))
         }
         HistoryEdit::Redo { steps, undos: None } => {
             let redone = store
                 .redo_steps(steps.unwrap_or(1), Some(by))
                 .map_err(failed)?;
+            if redone == 0 {
+                return Err("nothing to redo".to_owned());
+            }
             Ok(serde_json::json!({ "redone": redone }))
         }
         HistoryEdit::Redo { undos: Some(_), .. } => {
