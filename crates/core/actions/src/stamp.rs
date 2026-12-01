@@ -356,6 +356,11 @@ impl Stamp {
     /// empty, which no surface declares.
     #[must_use]
     pub fn read(message: &str) -> Option<(Label, Self)> {
+        read_memo::read(message, Self::read_uncached)
+    }
+
+    /// [`Self::read`], parsed again.
+    fn read_uncached(message: &str) -> Option<(Label, Self)> {
         if let Some(context) = crate::context::entry_of_message(message) {
             return Some((Label::Entry, Self::of_context(context)));
         }
@@ -746,4 +751,69 @@ pub enum CallUnresolved {
     Mismatch,
     #[error("the parts of the argument the change keeps are not the ones its caller signed")]
     Unproven,
+}
+
+/// What [`Stamp::read`] read of the messages it was asked for last. One change is judged,
+/// claimed, drafted and kept by several steps on a device, and each reads its message, whose
+/// entry is JSON: a folder written in bulk read every change's message about ten times over.
+/// A message reads the same every time, so the last ones are kept by their text.
+mod read_memo {
+    use std::collections::{HashMap, VecDeque};
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use super::{Label, Stamp};
+
+    /// How many messages are kept: about what one write of a folder in bulk carries, whose
+    /// changes each step reads one after another.
+    const KEPT: usize = 1024;
+    /// Messages shorter than this cost less to read again than to look up.
+    const SHORTEST: usize = 64;
+
+    type Read = Option<(Label, Stamp)>;
+
+    #[derive(Default)]
+    struct Memo {
+        read: HashMap<Arc<str>, Read>,
+        order: VecDeque<Arc<str>>,
+    }
+
+    static MEMO: Mutex<Option<Memo>> = Mutex::new(None);
+
+    pub(super) fn read(message: &str, uncached: fn(&str) -> Read) -> Read {
+        if message.len() < SHORTEST {
+            return uncached(message);
+        }
+        if let Some(read) = MEMO
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(|memo| memo.read.get(message))
+        {
+            return read.clone();
+        }
+        let read = uncached(message);
+        keep(
+            MEMO.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert_with(Memo::default),
+            message,
+            &read,
+        );
+        read
+    }
+
+    /// Keep what `message` read as, letting the oldest go once [`KEPT`] are kept.
+    fn keep(memo: &mut Memo, message: &str, read: &Read) {
+        if memo.read.contains_key(message) {
+            return;
+        }
+        if memo.order.len() >= KEPT
+            && let Some(oldest) = memo.order.pop_front()
+        {
+            memo.read.remove(&oldest);
+        }
+        let message: Arc<str> = Arc::from(message);
+        memo.order.push_back(Arc::clone(&message));
+        memo.read.insert(message, read.clone());
+    }
 }
