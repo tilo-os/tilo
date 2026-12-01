@@ -23,6 +23,8 @@ pub mod action_emitter;
 pub mod disclosing;
 pub use action_directory_identity::ActionDirectoryInvocationDomain;
 pub use action_emitter::{ActionEmitter, ArgumentsRefused, BoundAction};
+pub mod event_actions;
+pub use event_actions::EventActions;
 pub use {
     disclosing::BandMotion, disclosing::Ghosts, disclosing::content_box,
     disclosing::follower_shifts, disclosing::place_bands, disclosing::route_to_shifted_children,

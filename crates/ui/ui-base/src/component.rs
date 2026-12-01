@@ -938,7 +938,8 @@ impl Intent {
 impl Event {
     /// The event happened, carrying `value`: a view intent is queued for the host, and an action
     /// is invoked through the binding's queue, which every emitter of that binding shares
-    /// ([`crate::widget::BoundAction`]), so the control that holds it reports it. An action takes no value of the event's: the window
+    /// ([`crate::widget::BoundAction`]) and the host drains through the component that holds the
+    /// event ([`crate::widget::EventActions`]). An action takes no value of the event's: the window
     /// binds one only to an event whose call gives it no arguments.
     pub fn fire(&self, value: Option<Value>) {
         self.fire_in_gesture(value, None);
@@ -970,6 +971,14 @@ impl Event {
                 let mut emitter = crate::widget::ActionEmitter::new(binding);
                 Some(Box::new(move || run_action(&mut emitter)))
             }
+        }
+    }
+
+    /// The action the event runs, as the emitter its component's host attaches and drains.
+    pub(crate) fn emitter(&self) -> Option<crate::widget::ActionEmitter<()>> {
+        match self {
+            Self::Action(binding) => Some(crate::widget::ActionEmitter::new(binding.clone())),
+            Self::None | Self::View(_) => None,
         }
     }
 }
@@ -1284,6 +1293,81 @@ pub trait Source {
     }
 }
 
+/// A [`Source`] that notes the actions the events it hands out run, for the component built of it
+/// to stand where the host reaches them ([`Registry::build`]): its own events, and those of the
+/// components its parts read.
+struct Running<'a> {
+    source: &'a mut dyn Source,
+    actions: &'a mut Vec<crate::widget::ActionEmitter<()>>,
+}
+
+impl<'a> Running<'a> {
+    fn new(
+        source: &'a mut dyn Source,
+        actions: &'a mut Vec<crate::widget::ActionEmitter<()>>,
+    ) -> Self {
+        Self { source, actions }
+    }
+}
+
+impl Source for Running<'_> {
+    fn key(&self) -> &str {
+        self.source.key()
+    }
+
+    fn prop(&mut self, name: &str) -> Option<Value> {
+        self.source.prop(name)
+    }
+
+    fn state(&mut self, name: &str) -> Option<Value> {
+        self.source.state(name)
+    }
+
+    fn event(&mut self, name: &str) -> Event {
+        let event = self.source.event(name);
+        self.actions.extend(event.emitter());
+        event
+    }
+
+    fn binding(&mut self, name: &str) -> Option<BoundValue> {
+        self.source.binding(name)
+    }
+
+    fn children(&mut self, part: &str) -> Vec<Element> {
+        self.source.children(part)
+    }
+
+    fn components(
+        &mut self,
+        part: &str,
+        read: &mut dyn FnMut(&mut dyn Source) -> Result<(), String>,
+    ) -> Result<usize, String> {
+        let actions = &mut *self.actions;
+        self.source
+            .components(part, &mut |source| read(&mut Running::new(source, actions)))
+    }
+
+    fn part_kinds(&mut self, part: &str) -> Vec<Option<String>> {
+        self.source.part_kinds(part)
+    }
+
+    fn holds(&mut self, part: &str) -> bool {
+        self.source.holds(part)
+    }
+
+    fn rows(&mut self, part: &str) -> Option<SharedRows> {
+        self.source.rows(part)
+    }
+
+    fn identity(&mut self) -> Option<String> {
+        self.source.identity()
+    }
+
+    fn press(&mut self) -> Option<String> {
+        self.source.press()
+    }
+}
+
 /// Rows its host renders only when the widget shows them: a loop over ten thousand items costs the rows
 /// on screen.
 pub trait RowSource {
@@ -1553,10 +1637,18 @@ impl Registry {
         self.entries.iter().find(|entry| entry.name == name)
     }
 
-    /// Build the component `name` of `source`.
+    /// Build the component `name` of `source`. One whose events run actions stands in an
+    /// [`crate::widget::EventActions`], so the host reaches each action however the widget fires
+    /// its event.
     pub fn build(&self, name: &str, source: &mut dyn Source) -> Result<Element, Error> {
         let entry = self.get(name).ok_or_else(|| self.cannot_stand(name))?;
-        let built = (entry.build)(source)?;
+        let mut actions = Vec::new();
+        let built = (entry.build)(&mut Running::new(source, &mut actions))?;
+        let built: Element = if actions.is_empty() {
+            built
+        } else {
+            Box::new(crate::widget::EventActions::new(built, source.key(), actions))
+        };
         // What the control does is part of the control: it says so however the window composes
         // around it, so a person, an assistive technology and an agent that names it reach the one
         // operation.
@@ -1577,7 +1669,23 @@ impl Registry {
         source: &mut dyn Source,
     ) -> Result<bool, Error> {
         let entry = self.get(name).ok_or_else(|| self.cannot_stand(name))?;
-        (entry.update)(widget, source)
+        let mut actions = Vec::new();
+        if !(entry.update)(widget, &mut Running::new(source, &mut actions))? {
+            return Ok(false);
+        }
+        let key = source.key();
+        match crate::widget::capability::capability_mut::<crate::widget::EventActions>(
+            widget.as_mut(),
+        )
+        .filter(|held| held.key() == key)
+        {
+            Some(held) => held.set_actions(actions),
+            // A component built with no action now runs one: built again, it stands where the
+            // host reaches the action.
+            None if !actions.is_empty() => return Ok(false),
+            None => {}
+        }
+        Ok(true)
     }
 
     /// Why no widget builds where `name` stands: nothing describes it, or it is one a view places
