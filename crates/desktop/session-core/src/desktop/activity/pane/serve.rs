@@ -511,11 +511,18 @@ impl WorkspaceActivityPane {
         refused: Option<&[wire::Refusal]>,
     ) -> wire::Entry {
         let context = entry.context.as_ref();
+        let origin = self.projected_origins.get(&entry.id);
+        // A change of a record the workspace's store keeps says the app that keeps it, even where
+        // the change carries no action's words: the app is the record's own, from its origin.
+        let record_app = || match origin.map(|address| &address.origin) {
+            Some(super::super::index::HistoryOrigin::AppRecord { app, .. }) => {
+                self.host.app_display_name(app)
+            }
+            _ => None,
+        };
         wire::Entry {
             id: hex(&entry.id),
-            change: self
-                .projected_origins
-                .get(&entry.id)
+            change: origin
                 .filter(|origin| origin.change != entry.id)
                 .map(|origin| hex(&origin.change)),
             author: author(&entry.author),
@@ -540,7 +547,8 @@ impl WorkspaceActivityPane {
             }),
             app: context
                 .and_then(|context| context.app.as_ref())
-                .and_then(ui::history_source::place_app),
+                .and_then(ui::history_source::place_app)
+                .or_else(record_app),
             resource: context.and_then(ui::history_source::place_record),
             group: group.cloned().flatten(),
             redacted: entry.redaction.is_some(),
