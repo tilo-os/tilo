@@ -30,9 +30,11 @@ const USAGE: &[(&str, &str)] = &[
         "build",
         "\
   tilolang build|package [DIR] [--search DIR]... [--out DIR] [--identity FILE]
-                         [--tilo-runtime tilo-runtime/<release>] [--version V] [--locked] [--dev]
+                         [--tilo-runtime tilo-runtime/<release>] [--tilolang-runtime tilolang/<version>]
+                         [--version V] [--locked] [--dev]
       compile the package in DIR (default: .) and the packages it uses, and write each as a
-      signed Tilo app: OUT/<name>.tapp (default OUT: DIR/target). A build writes a package's
+      signed Tilo app: OUT/<name>.tapp (default OUT: DIR/target). --tilolang-runtime names the
+      tilolang runtime it runs on in place of the one this tool builds for. A build writes a package's
       ids lock and source catalogue when its sources changed them; --locked refuses instead,
       as a check does, so it builds only what is committed.
       --dev stages the package instead as this device's development build of it, in
@@ -318,7 +320,7 @@ fn dispatch(verb: &str, argv: Vec<OsString>, help: bool) -> ExitCode {
 /// first argument that is no flag nor a flag's value, else the working directory) holds `.tl`
 /// files. A Rust app's command line reads the same way: no flag of its names a package.
 fn names_package(args: &[String]) -> bool {
-    const VALUE_FLAGS: [&str; 15] = [
+    const VALUE_FLAGS: [&str; 16] = [
         "--search",
         "-o",
         "--viewport",
@@ -329,6 +331,7 @@ fn names_package(args: &[String]) -> bool {
         "--out",
         "--identity",
         "--tilo-runtime",
+        "--tilolang-runtime",
         "--version",
         "--state",
         "--repo",
@@ -629,6 +632,7 @@ fn build(args: &[String]) -> Result<(), String> {
     let mut out = None;
     let mut identity = None;
     let mut tilo_runtime = package::DEFAULT_TILO_RUNTIME.to_owned();
+    let mut tilolang_runtime = None;
     let mut version = "0.1.0".to_owned();
     let mut locked = false;
     let mut dev = false;
@@ -641,6 +645,7 @@ fn build(args: &[String]) -> Result<(), String> {
             "--out" => out = Some(PathBuf::from(value(&mut iter, arg)?)),
             "--identity" => identity = Some(PathBuf::from(value(&mut iter, arg)?)),
             "--tilo-runtime" => tilo_runtime = value(&mut iter, arg)?,
+            "--tilolang-runtime" => tilolang_runtime = Some(value(&mut iter, arg)?),
             "--version" => version = value(&mut iter, arg)?,
             flag if flag.starts_with('-') => {
                 return Err(format!("unknown option {flag}\n{}", usage("build")));
@@ -654,10 +659,9 @@ fn build(args: &[String]) -> Result<(), String> {
         search: common.search,
         // The tilolang runtime built against the Tilo runtime the apps name: its binary links
         // that build's libraries, so a package names the pair it runs on.
-        tilolang_runtime: runtime_bundle::linked_for(
-            &package::default_tilolang_runtime(),
-            &tilo_runtime,
-        ),
+        tilolang_runtime: tilolang_runtime.unwrap_or_else(|| {
+            runtime_bundle::linked_for(&package::default_tilolang_runtime(), &tilo_runtime)
+        }),
         tilo_runtime,
         version,
         locked,
