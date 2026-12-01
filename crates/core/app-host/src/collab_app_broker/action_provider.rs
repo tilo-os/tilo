@@ -578,6 +578,9 @@ fn app_close_descriptor(package_id: &str, display_name: &str) -> ActionDescripto
 /// one workspace.
 type RetainedAddresses = std::collections::HashSet<(String, String, String)>;
 
+/// Which of a surface's actions a listing builds rows of.
+pub(super) type Keeps<'a> = &'a dyn Fn(&ActionDescriptor) -> bool;
+
 /// Which rows a [`AppBrokerState::eager_catalogue`] pass builds. Every
 /// scope lists the same providers and puts each row it builds through the
 /// same checks; a narrower one only skips rows nobody asked about — another
@@ -1251,7 +1254,14 @@ impl AppBrokerState {
     /// before the connection it published on goes. What it published last is then the
     /// catalogue's to list as a closed app's, under its launcher, so a caller launching the
     /// app takes the place of calling a connection that answers no more.
-    pub(super) fn live_surfaces(&self, scope: RowScope<'_>) -> Vec<PublishedSurface> {
+    ///
+    /// Each carries only the actions `keep` keeps: a listing of what cannot run now copies those
+    /// alone, never every app's whole surface.
+    pub(super) fn live_surfaces(
+        &self,
+        scope: RowScope<'_>,
+        keep: Keeps<'_>,
+    ) -> Vec<PublishedSurface> {
         // Streams before surfaces, as every routing read of both takes them.
         let Ok(streams) = self.publishers.streams.lock() else {
             return Vec::new();
@@ -1274,7 +1284,12 @@ impl AppBrokerState {
                         actions: if scope.wants_peer(surface.peer_id)
                             && scope.wants_app(&surface.app_id)
                         {
-                            surface.actions.clone()
+                            surface
+                                .actions
+                                .iter()
+                                .filter(|action| keep(action))
+                                .cloned()
+                                .collect()
                         } else {
                             Vec::new()
                         },
@@ -1337,9 +1352,20 @@ impl AppBrokerState {
         on_this_device: bool,
         filters: Option<&CatalogueQuery>,
     ) -> (Vec<CatalogueRow>, Vec<CatalogueProvider>) {
+        // What cannot run now is what an app published as such: the checks below leave a
+        // person's row's availability as it is (only an agent's is made not allowed), so a
+        // person's listing of it builds no row of any other action, and lists no app to open.
+        let only_unavailable = unavailable_only && !caller.acting().is_agent();
+        let keep = |action: &ActionDescriptor| {
+            !only_unavailable
+                || matches!(
+                    action.contract.availability,
+                    tilo_actions::Availability::Unavailable { .. }
+                )
+        };
         // Retained surfaces of closed apps are the launchable catalogue's,
         // and only the providers whose rows are built need their actions.
-        let surfaces = self.live_surfaces(scope);
+        let surfaces = self.live_surfaces(scope, &keep);
         let roots = self.action_directory_roots();
         // Listed at most once, for every workspace's open and close rows.
         let mut applications = None;
@@ -1415,10 +1441,8 @@ impl AppBrokerState {
             }
             if caller.workspace().is_some() {
                 let retained = self.launchable_catalogue(
-                    &workspace,
-                    &policy,
-                    now,
-                    &live_apps,
+                    (&workspace, &policy, now),
+                    (&live_apps, &keep),
                     (scope, &mut rows),
                     &mut providers,
                 );
@@ -1426,7 +1450,7 @@ impl AppBrokerState {
                     .services
                     .launcher
                     .as_ref()
-                    .filter(|_| scope.wants_application_providers())
+                    .filter(|_| scope.wants_application_providers() && !only_unavailable)
                 {
                     let applications = applications.get_or_insert_with(|| {
                         (
@@ -1579,6 +1603,7 @@ impl AppBrokerState {
                 );
             }
             if caller.workspace().is_some()
+                && !only_unavailable
                 && let Some(launcher) = self.services.launcher.as_ref()
             {
                 let applications = applications.get_or_insert_with(|| {
@@ -1912,22 +1937,16 @@ impl AppBrokerState {
     /// and use the action. Invoking one launches the app first. Returns
     /// every `(app, resource, action)` retained in the workspace, offered or
     /// not: what an app published supersedes what its manifest declares.
+    /// `keep` keeps the actions whose rows are built, as [`Self::live_surfaces`]'s does.
     fn launchable_catalogue(
         &self,
-        workspace: &Workspace,
-        policy: &BrokerActor,
-        now: u64,
-        live_apps: &std::collections::HashSet<String>,
+        (workspace, policy, now): (&Workspace, &BrokerActor, u64),
+        (live_apps, keep): (&std::collections::HashSet<String>, Keeps<'_>),
         (scope, rows): (RowScope<'_>, &mut Vec<CatalogueRow>),
         providers: &mut Vec<CatalogueProvider>,
     ) -> RetainedAddresses {
         let workspace_id = workspace.id().to_string();
-        let in_workspace = self
-            .launchable
-            .surfaces()
-            .into_iter()
-            .filter(|surface| surface.route.cluster_id == workspace_id)
-            .collect::<Vec<_>>();
+        let in_workspace = self.launchable.surfaces_in(&workspace_id, keep);
         let retained = in_workspace
             .iter()
             .flat_map(|surface| {
@@ -2146,6 +2165,7 @@ impl AppBrokerState {
                     rows = rows.len(),
                     took_ms = took.as_millis(),
                     continues = !query.cursor.is_empty(),
+                    unavailable_only = query.unavailable_only,
                     "a listing built its rows slowly"
                 );
             }

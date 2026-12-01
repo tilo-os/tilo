@@ -439,6 +439,36 @@ impl LaunchableCatalogue {
         self.save(&surfaces);
     }
 
+    /// The surfaces retained in the workspace `cluster_id`, each carrying only the actions `keep`
+    /// keeps: a listing copies the actions it builds rows of, never every closed app's.
+    pub(super) fn surfaces_in(
+        &self,
+        cluster_id: &str,
+        keep: super::action_provider::Keeps<'_>,
+    ) -> Vec<PublishedSurface> {
+        self.surfaces
+            .lock()
+            .map(|surfaces| {
+                surfaces
+                    .values()
+                    .filter(|surface| surface.route.cluster_id == cluster_id)
+                    .map(|surface| PublishedSurface {
+                        peer_id: surface.peer_id,
+                        app_id: surface.app_id.clone(),
+                        route: surface.route.clone(),
+                        actions: surface
+                            .actions
+                            .iter()
+                            .filter(|action| keep(action))
+                            .cloned()
+                            .collect(),
+                        live: surface.live,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Every retained surface.
     pub(super) fn surfaces(&self) -> Vec<PublishedSurface> {
         self.surfaces

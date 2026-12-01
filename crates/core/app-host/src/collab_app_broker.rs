@@ -60,6 +60,8 @@ mod observed_launch;
 mod presses;
 mod subscriptions;
 mod surface_publication;
+#[cfg(test)]
+mod unavailable_listing_tests;
 pub use observed_launch::AppOpen;
 mod offload_api;
 use execution_activity::{ActivityBus, ActivityTarget, ExecutionScope};

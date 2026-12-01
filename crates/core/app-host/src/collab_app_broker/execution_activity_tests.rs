@@ -814,7 +814,7 @@ async fn eighty_synthetic_runs_keep_exact_record_and_invocation_identity() {
 #[test]
 fn the_catalogue_lists_connections_in_the_order_they_came() {
     let (state, caller, _app) = fixture();
-    let published = state.live_surfaces(action_provider::RowScope::All);
+    let published = state.live_surfaces(action_provider::RowScope::All, &|_| true);
     let surface = published.first().expect("the fixture's surface").clone();
     let peers: Vec<u64> = (0..24).map(|i| (i * 7) % 24 + 10).collect();
     state.replace_published_surfaces_for_test(

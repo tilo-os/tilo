@@ -1431,6 +1431,7 @@ fn listed_beside(
                 waited_ms = began.saturating_duration_since(spawned).as_millis(),
                 listed_ms = done_at.saturating_duration_since(began).as_millis(),
                 continues = !asked.cursor.is_empty(),
+                unavailable_only = asked.unavailable_only,
                 "a page of the shell's listing was slow"
             );
         }
