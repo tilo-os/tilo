@@ -659,11 +659,11 @@ impl ServedServices {
     /// A record a service publishes after the session started (an app's records, once they load)
     /// is listed through the dispatch as the first ones were.
     pub(crate) fn offer(&self, services: &Services) {
-        let mut listing = self
+        let mut held = self
             .listing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(listing) = listing.as_mut() else {
+        let Some(listing) = held.as_mut() else {
             return;
         };
         if listing.revision == services.revision() {
@@ -676,10 +676,12 @@ impl ServedServices {
             .borrow()
             .as_ref()
             .is_none_or(|offered| offered.revision != revision);
-        if moved {
-            self.offered
-                .send_replace(Some(listing.parts.page(revision)));
+        if !moved {
+            return;
         }
+        let page = listing.parts.page(revision);
+        drop(held);
+        self.offered.send_replace(Some(page));
     }
 
     /// Run `request` of the services, or say what the person is shown when it waits for them.
@@ -944,7 +946,7 @@ impl PageParts {
         let kept = &mut self.services;
         let mut count = 0;
         services.each_listed(&mut |at, stamp, resources| {
-            count = at + 1;
+            count = at.saturating_add(1);
             if kept.get(at).is_some_and(|(kept, _, _)| *kept == stamp) {
                 return;
             }
