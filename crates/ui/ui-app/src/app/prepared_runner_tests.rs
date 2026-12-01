@@ -187,6 +187,65 @@ fn a_settings_write_rethemes_an_open_app_over_an_unset_host_scheme() {
     );
 }
 
+/// A theme switch reaches a window in a shell twice, as the shell's theme and as the person's
+/// settings, in either order. Settings that arrive while the window still wears the shell's theme
+/// from before change nothing it draws, and the window is not built, laid out and painted again
+/// in the theme it already wears; the shell's theme rethemes it once, and a settings change after
+/// it that leaves the window as it is changes nothing either.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_windows_settings_change_only_rethemes_what_it_changes() {
+    let session = tempfile::tempdir().expect("session settings");
+    let _session = settings_store::scoped_source(Some(settings_store::profile(session.path())));
+    let write = |section: &str, key: &str, value: &str| {
+        let mut values = serde_json::Map::new();
+        values.insert(key.into(), serde_json::Value::String(value.into()));
+        settings_store::update_section(section, values).expect("write settings");
+    };
+    let mut app = App::from_factory_with_inputs(
+        State::new(),
+        || Box::new(crate::widget::Column::new()),
+        || {
+            let mut inputs = AppConstructionInputs::controlled();
+            inputs.configured_theme = ConstructionValue::Lazy(Theme::configured);
+            inputs.theme_store_stamp = settings_store::stamp;
+            inputs
+        },
+    );
+    let next_tick = |app: &mut App| {
+        if let Some(due) =
+            tilo_process_services::time::now().checked_sub(std::time::Duration::from_millis(750))
+        {
+            app.last_theme_store_check = due;
+        }
+        app.reconcile_configured_theme()
+    };
+    write("appearance", "mode", "dark");
+    app.floating.host_theme = Some(Theme::dark());
+    next_tick(&mut app);
+    assert_eq!(app.theme.name, Theme::dark().name);
+    let epoch = app.theme_epoch;
+
+    write("appearance", "mode", "light");
+    assert!(
+        !next_tick(&mut app),
+        "settings ahead of the shell's theme leave the window in the theme it wears"
+    );
+    assert_eq!(app.theme_epoch, epoch, "the window is not themed again");
+    assert_eq!(app.theme.name, Theme::dark().name);
+
+    app.floating.host_theme = Some(Theme::light());
+    app.set_theme(Theme::light());
+    assert_eq!(app.theme.name, Theme::light().name);
+    let epoch = app.theme_epoch;
+    write("appearance", "theme_package", "");
+    assert!(
+        !next_tick(&mut app),
+        "a settings change that leaves the window as it is changes nothing"
+    );
+    assert_eq!(app.theme_epoch, epoch);
+}
+
 #[test]
 fn prepared_presentation_replaces_effective_factors_across_runners_and_setters() {
     for theme_scale in [0.5, 1.0, 1.5, 2.0] {

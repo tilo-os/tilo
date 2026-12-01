@@ -2235,11 +2235,38 @@ impl App {
             return false;
         }
         self.theme_store_stamp = stamp;
+        // Every change to the person's settings moves the stamp, and most leave what this window
+        // draws as it was: a theme switch reaches a window in the shell as the shell's theme too,
+        // and the settings may arrive first, while the window still holds the shell's theme from
+        // before. Re-theming then rebuilt, laid out and repainted the whole window in the theme it
+        // already wore, a frame before the one in the new theme.
+        let before = self.configured_presentation();
         apply(self);
+        if self.configured_presentation() == before {
+            return false;
+        }
         self.rebuild_theme();
         self.layout.layout_dirty = true;
         self.layout.request_rebuild();
         true
+    }
+
+    /// What the person's settings decide of how this window draws: its base theme, comforts,
+    /// scales and language.
+    #[cfg(feature = "native")]
+    fn configured_presentation(&self) -> ConfiguredPresentation {
+        let accessibility = &self.accessibility;
+        ConfiguredPresentation {
+            theme: accessibility.base_theme.document.clone(),
+            reduce_transparency: accessibility.base_theme.reduce_transparency,
+            high_contrast: accessibility.a11y.high_contrast,
+            reduce_motion: accessibility.a11y.reduce_motion,
+            screen_reader: accessibility.a11y.screen_reader,
+            text_scale: accessibility.text_scale.to_bits(),
+            ui_scale: accessibility.ui_scale.to_bits(),
+            language: tilo_ui_base::i18n::I18nManager::current_locale(),
+            region: tilo_ui_base::format::region::revision(),
+        }
     }
 
     #[cfg(feature = "native")]
@@ -2307,6 +2334,22 @@ impl App {
                 | CollabEvent::RemoteName { .. }
         )
     }
+}
+
+/// What the person's settings decide of how a window draws ([`App::configured_presentation`]):
+/// a settings change that leaves it as it was leaves the window as it was.
+#[cfg(feature = "native")]
+#[derive(PartialEq)]
+struct ConfiguredPresentation {
+    theme: tilo_ui_base::theme_document::ThemeDocument,
+    reduce_transparency: bool,
+    high_contrast: bool,
+    reduce_motion: bool,
+    screen_reader: bool,
+    text_scale: u32,
+    ui_scale: u32,
+    language: String,
+    region: u64,
 }
 
 /// Hand a component's wake on to the App that runs it, as it was raised: a
