@@ -2388,10 +2388,11 @@ template view file_head(p: Project, e: Entry, panel: State<Text>, goto: State<Te
             ui.MenuItem("Search results", icon: .search, checked: panel == "search") {
                 on choose: set(panel, "search")
             }
-            if panel != "" {
-                ui.MenuItem("Hide panel", icon: .panel_bottom) {
-                    on choose: set(panel, "")
-                }
+            ui.MenuItem(
+                if panel == "" { "Show the panel" } else { "Hide the panel" },
+                icon: .panel_bottom,
+            ) {
+                on choose: toggle_bottom_panel(p)
             }
         }
         // The code's own text size, as the person chose it: the menu reads the setting and each

@@ -1532,7 +1532,7 @@ mod cases {
                 ("new_file", "Ctrl+n"),
                 ("save_all", "Ctrl+Alt+s"),
                 ("show_problems", "Ctrl+Shift+m"),
-                ("show_terminal", "Ctrl+j"),
+                ("toggle_bottom_panel", "Ctrl+j"),
                 ("show_search_results", "Ctrl+Shift+f"),
             ] {
                 let meta = editor
@@ -1715,6 +1715,8 @@ mod cases {
     tilo_test_env::scenario! {
         fn e2e_code_editor_panel;
 
+        // The panel's own menu item toggles it: the person takes the panel away and brings it
+        // back without leaving the page, and the window's state follows the key the item wears.
         phase the_bottom_panel_is_taken_away_and_comes_back_with_the_toggle;
         {
             let editor = Editor::new();
@@ -1728,13 +1730,23 @@ mod cases {
                 Value::text("problems"),
                 "the panel stands under the code at first"
             );
-            editor.call("toggle_bottom_panel", vec![Value::resource(&editor.root)]);
+            let mut window = editor.window();
+            let fire = |window: &tilolang_runtime::ViewInstance, label: &str| {
+                let key = node_with(window.tree(), "ui.MenuItem", "label", label)
+                    .unwrap_or_else(|| panic!("the panel menu offers `{label}`"))
+                    .key
+                    .clone();
+                window.fire(&key, "choose").expect(label);
+            };
+            fire(&window, "Hide the panel");
+            window.poll_patches().expect("the window draws the hide");
             assert_eq!(
                 editor.value(&settings, "panel"),
                 Value::text(""),
                 "the toggle takes the panel away"
             );
-            editor.call("toggle_bottom_panel", vec![Value::resource(&editor.root)]);
+            fire(&window, "Show the panel");
+            window.poll_patches().expect("the window draws the panel");
             assert_eq!(
                 editor.value(&settings, "panel"),
                 Value::text("problems"),
