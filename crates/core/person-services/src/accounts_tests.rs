@@ -99,3 +99,102 @@ async fn a_window_following_the_accounts_is_sent_them_again_when_they_change() {
         ["ada@example.test"]
     );
 }
+
+/// Names each change by its verb, as the daemon's words do where no person's names are at hand.
+struct VerbWords;
+
+impl collab_types::history::authors::ResolveAuthor for VerbWords {
+    fn resolve(&self, actor_hex: &str) -> collab_types::history::authors::HistoryAuthor {
+        collab_types::history::authors::ResolveAuthor::resolve(
+            &collab_types::history::authors::Unnamed,
+            actor_hex,
+        )
+    }
+}
+
+impl collab_types::history::words::HistoryWords for VerbWords {
+    fn sentence(&self, entry: &tilo_actions::ActionContext) -> String {
+        entry.purpose.clone().unwrap_or_default()
+    }
+}
+
+/// The accounts record's changes, as the workspace's watch reads them in `page`.
+fn accounts_changes(page: &tilo_actions::remote::ChangePage) -> Vec<&serde_json::Value> {
+    let record = crate::account_logins::accounts_document();
+    page.changes
+        .iter()
+        .filter(|change| change.app == accounts::person::ACCOUNTS_OWNER && change.record == record)
+        .map(|change| &change.entry)
+        .collect()
+}
+
+/// A program that keeps a copy of the workspace's accounts (the files service mounting cloud
+/// accounts) follows the workspace's events, not a timer: an account kept, and a sign-in
+/// reported on it, each wake the watch and are read on its feed as a change of the accounts.
+#[tokio::test]
+async fn an_account_kept_and_signed_in_wakes_the_workspace_watch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = &crate::PersonServices::of(server.workspaces());
+    let (_, workspace_id, _host) = hosted(workspaces).await;
+    let workspace = workspace_id.to_string();
+    let watching = caller(&owner).in_workspace(workspace.clone());
+    let feed =
+        tilo_workspace_service::change_feed::DocumentsFeed::new(std::sync::Arc::new(VerbWords));
+    let now = feed
+        .page_of_service(server.workspaces(), &watching, None)
+        .await
+        .expect("the workspace is watched");
+
+    let mut writes = server.workspaces().document_writes();
+    keep(workspaces, &workspace, "ada@example.test").await;
+    tilo_test_env::within("the kept account wakes the watch", writes.recv())
+        .await
+        .expect("a write is told");
+    let kept = feed
+        .page_of_service(server.workspaces(), &watching, Some(&now.cursor))
+        .await
+        .unwrap();
+    assert!(
+        !accounts_changes(&kept).is_empty(),
+        "the kept account is a change of the accounts: {kept:?}"
+    );
+
+    let mut writes = server.workspaces().document_writes();
+    workspaces
+        .report_account_sync(
+            (&workspace, &workspaces.acting_or_own(None), None),
+            "ada@example.test",
+            accounts::SyncHealth::Healthy,
+            true,
+            ("", ""),
+            (true, false),
+            None,
+        )
+        .await
+        .expect("the sign-in is reported");
+    tilo_test_env::within("the sign-in wakes the watch", writes.recv())
+        .await
+        .expect("a write is told");
+    let signed_in = feed
+        .page_of_service(server.workspaces(), &watching, Some(&kept.cursor))
+        .await
+        .unwrap();
+    let changes = accounts_changes(&signed_in);
+    assert!(
+        !changes.is_empty(),
+        "the sign-in is a change of the accounts: {signed_in:?}"
+    );
+    // The event stream tells each change by what it did to its resource: one that names none
+    // would end the stream's read rather than reach the follower.
+    for entry in changes {
+        let happened = entry.get("happened").and_then(serde_json::Value::as_str);
+        assert!(
+            happened
+                .and_then(tilo_actions::remote::What::of_word)
+                .is_some(),
+            "the change says what it did: {entry}"
+        );
+    }
+}
