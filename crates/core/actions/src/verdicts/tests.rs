@@ -106,6 +106,38 @@ fn a_window_offers_what_its_device_allows_and_names_nothing_it_refuses() {
     assert!(viewer.permitted_resource(CHAT, chat).is_none());
 }
 
+/// The questions a window asks and its device has not answered are the ones a window whose
+/// device cannot be asked decides itself: asking after them here answers nothing and leaves
+/// what the window waits on as it stands.
+#[test]
+fn a_window_lists_the_questions_its_device_has_not_answered() {
+    let chat = chat();
+    let mut verdicts = Verdicts::default();
+    let asked: Vec<ShownAction> = chat
+        .actions
+        .iter()
+        .map(|action| ShownAction::published(CHAT, &chat, action))
+        .collect();
+    verdicts.ask(asked.iter().cloned());
+    let unanswered = verdicts.unanswered();
+    assert_eq!(unanswered.len(), asked.len(), "none is answered yet");
+    assert!(verdicts.undecided(), "the window waits on its device");
+    // The device answers one of them: it is no longer among the unanswered, and asking after
+    // them changed nothing the window waits on.
+    let said = ActionDecision {
+        action: asked[0].clone(),
+        verdict: ActionVerdict::Allowed,
+    };
+    verdicts.decide(&[said]);
+    let unanswered = verdicts.unanswered();
+    assert_eq!(unanswered.len(), asked.len() - 1);
+    assert!(
+        unanswered.iter().all(|question| question != &asked[0]),
+        "the answered question is not asked again"
+    );
+    assert!(verdicts.undecided(), "the rest still wait on the device");
+}
+
 /// Before its device answers, a window shows its controls as not yet decided and acts on none
 /// of them; what it reads of a question it never asked, it asks next.
 #[test]

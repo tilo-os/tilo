@@ -124,6 +124,18 @@ impl Verdicts {
         self.shown.actions().cloned().collect()
     }
 
+    /// What the window asks its device about and it has not answered: the questions a window
+    /// whose device cannot be asked decides itself. Asking them for the answer here asks
+    /// nothing, and leaves [`Self::undecided`] as it stands.
+    #[must_use]
+    pub fn unanswered(&self) -> Vec<ShownAction> {
+        self.shown
+            .actions()
+            .filter(|action| matches!(self.shown.verdict(action), Some(None)))
+            .cloned()
+            .collect()
+    }
+
     /// Ask the device about `questions` too, from now on, as the window's own questions are: what
     /// a scenario staged on the window runs, which the window shows no control of.
     pub fn ask_also(&mut self, questions: impl IntoIterator<Item = ShownAction>) {
