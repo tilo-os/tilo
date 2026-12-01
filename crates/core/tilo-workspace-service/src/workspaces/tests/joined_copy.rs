@@ -836,9 +836,18 @@ async fn a_joined_device_holds_a_record_until_its_app_record_arrives() {
     let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
     let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
-    // The kind is declared on the device that writes, which installs no version of its app: the
-    // workspace names no app record of it yet.
+    // The workspace ran the app when the record was written, then the person uninstalled it: the
+    // record stays, and the workspace names no app record of it.
     declare_app(&home, WAITING, &surface_of(KEPT));
+    let written = crate::workspaces::fixtures::release(WAITING).expect("the app has a release");
+    crate::workspaces::fixtures::install_release(
+        home.workspaces(),
+        &workspace,
+        WAITING,
+        written.clone(),
+    )
+    .await
+    .expect("the person installs the app");
     write_record_of(
         home.workspaces(),
         &workspace,
@@ -847,10 +856,12 @@ async fn a_joined_device_holds_a_record_until_its_app_record_arrives() {
         "early",
     )
     .await;
-    // The version the record was written with is the one the person installs; the writing device
-    // runs a later one from now on. The desk shares this process's surfaces with it, so only then
-    // is the record's version one the desk has nowhere until it runs it.
-    let written = crate::workspaces::fixtures::release(WAITING).expect("the app has a release");
+    crate::workspaces::fixtures::uninstall_app(home.workspaces(), &workspace, WAITING)
+        .await
+        .expect("the person uninstalls the app");
+    // The version the record was written with is the one the person installs again; the writing
+    // device runs a later one from now on. The desk shares this process's surfaces with it, so
+    // only then is the record's version one the desk has nowhere until it runs it.
     declare_app(&home, WAITING, &surface_of(LATER));
     let readers = own_readers(home.workspaces());
     let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
@@ -868,7 +879,7 @@ async fn a_joined_device_holds_a_record_until_its_app_record_arrives() {
         !reads_record(desk.workspaces(), &workspace, (KEPT, "early")).await,
         "the copy reads no record whose app record has not arrived"
     );
-    // The app record arrives: the workspace installs the app, and the copy runs it.
+    // The app record arrives: the workspace installs the app again, and the copy runs it.
     crate::workspaces::fixtures::install_release(home.workspaces(), &workspace, WAITING, written)
         .await
         .expect("the person installs the app");
@@ -907,74 +918,64 @@ async fn a_joined_device_holds_a_record_until_its_app_record_arrives() {
     home.shutdown().await;
 }
 
-/// A record whose kind the app record really excludes is refused on the joined copy, though the
-/// copy keeps its frame: it waits for nothing, because the declaration it waits for is here and
-/// names no such kind.
+/// A record written under a version the workspace ran before is read on a copy that joins after
+/// the workspace moved to a version without its kind: every copy judges a record by the version
+/// its history names, so the copy reads what the writing device reads, whichever version it runs
+/// when the record reaches it.
 #[tokio::test]
-async fn a_joined_device_refuses_a_record_of_a_kind_its_app_record_excludes() {
-    const EXCLUDES: &str = "test.excludes";
-    const EXCLUDED: &str = "tl.test.excludes.Excluded";
-    const ITS: &str = "tl.test.excludes.Its";
+async fn a_joined_device_reads_a_record_its_earlier_version_declared() {
+    const EARLIER: &str = "test.earlier";
+    const GONE: &str = "tl.test.earlier.Gone";
+    const ITS: &str = "tl.test.earlier.Its";
     let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
     let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
-    // The version that writes the record declares its kind, so the write is admitted here.
-    declare_app(&home, EXCLUDES, &surface_of(EXCLUDED));
+    // The version the workspace ran when the record was written declares its kind, and the
+    // devices that ran it keep its declaration.
+    let earlier = surface_of(GONE);
+    assert!(crate::surfaces::keep(
+        &blake3::hash(&earlier).to_hex(),
+        &earlier
+    ));
+    declare_app(&home, EARLIER, &earlier);
+    crate::workspaces::fixtures::install_app(home.workspaces(), &workspace, EARLIER)
+        .await
+        .expect("the person installs the version that writes the record");
     write_record_of(
         home.workspaces(),
         &workspace,
-        EXCLUDES,
-        (EXCLUDED, "excluded"),
-        "excluded",
+        EARLIER,
+        (GONE, "gone"),
+        "gone",
     )
     .await;
-    // The workspace runs the version that declares its own kind alone: the app record names that
-    // version's surface, never the one the writing device declared.
+    // The workspace moves to a version that declares its own kind alone.
     let its = collab_types::app_surface::Surfaces::default();
-    its.register_package(EXCLUDES, &surface_of(ITS));
-    let mut release = crate::workspaces::fixtures::release(EXCLUDES).expect("a release of the app");
-    release.surface = hex::encode(its.hash_of(EXCLUDES).expect("the version's surface"));
-    crate::workspaces::fixtures::install_release(home.workspaces(), &workspace, EXCLUDES, release)
+    its.register_package(EARLIER, &surface_of(ITS));
+    let mut release = crate::workspaces::fixtures::release(EARLIER).expect("a release of the app");
+    release.surface = hex::encode(its.hash_of(EARLIER).expect("the version's surface"));
+    crate::workspaces::fixtures::install_release(home.workspaces(), &workspace, EARLIER, release)
         .await
-        .expect("the person installs the app");
+        .expect("the person moves to the later version");
+    assert!(
+        reads_record(home.workspaces(), &workspace, (GONE, "gone")).await,
+        "the writing device reads the record after the move"
+    );
     let readers = own_readers(home.workspaces());
     let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
     desk_keys.hand_every_member_of(&home_keys, &workspace);
     desk_keys.hand_group_of(&home_keys, &workspace, &readers);
     let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
-    tilo_test_env::within("the copy keeps the record it refuses", async {
-        while !retains_app(desk.workspaces(), &workspace, EXCLUDES).await {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    })
+    declare_app(&desk, EARLIER, &surface_of(ITS));
+    tilo_test_env::within(
+        "the copy reads the record as the writing device does",
+        async {
+            while !reads_record(desk.workspaces(), &workspace, (GONE, "gone")).await {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        },
+    )
     .await;
-    // The copy runs the version of the app that the workspace's app record names, and that
-    // version declares no such kind: the record is refused, not applied.
-    declare_app(&desk, EXCLUDES, &surface_of(ITS));
-    tilo_test_env::within("the copy runs the app its app record names", async {
-        while !desk
-            .workspaces()
-            .app_versions(&workspace)
-            .await
-            .unwrap_or_default()
-            .iter()
-            .any(|installed| installed.release.app == EXCLUDES)
-        {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    })
-    .await;
-    let reads = async {
-        while !reads_record(desk.workspaces(), &workspace, (EXCLUDED, "excluded")).await {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    };
-    assert!(
-        tokio::time::timeout(std::time::Duration::from_secs(2), reads)
-            .await
-            .is_err(),
-        "a record of a kind the app record excludes is refused"
-    );
     desk.shutdown().await;
     home.shutdown().await;
 }

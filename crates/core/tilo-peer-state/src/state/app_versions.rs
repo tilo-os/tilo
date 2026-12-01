@@ -141,6 +141,13 @@ impl WorkspaceApps {
         self.ran.get(app).map_or(&[], Vec::as_slice)
     }
 
+    /// Every release the workspace ran each app with, an app it uninstalled since included.
+    pub fn every_ran(&self) -> impl Iterator<Item = (&str, &AppRelease)> {
+        self.ran
+            .iter()
+            .flat_map(|(app, releases)| releases.iter().map(move |release| (app.as_str(), release)))
+    }
+
     /// These apps once `app` runs `installed`, or once it is uninstalled with `None`: what
     /// installing or uninstalling it leaves.
     #[must_use]

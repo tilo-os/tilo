@@ -314,6 +314,11 @@ pub(super) struct Resources {
     /// The apps whose version's surface is not here, so their types are not declared yet, by the
     /// hash that surface names: the store looks again when one arrives, whichever way it comes.
     undeclared: BTreeMap<String, [u8; 32]>,
+    /// The earlier versions the workspace ran whose types are declared, by app and surface.
+    declared_ran: BTreeSet<(String, [u8; 32])>,
+    /// The earlier versions the workspace ran whose surface is not here, by app and surface: the
+    /// store looks again when one arrives, as it does for the versions it runs.
+    undeclared_ran: BTreeSet<(String, [u8; 32])>,
     /// The surfaces named and arrived on this device, and the heads of the apps whose versions
     /// the store last read to declare their types: unchanged, there is nothing new to find.
     looked: (u64, [u8; 32]),
@@ -552,6 +557,8 @@ impl Resources {
             unsnapshotted,
             declared: BTreeMap::new(),
             undeclared: BTreeMap::new(),
+            declared_ran: BTreeSet::new(),
+            undeclared_ran: BTreeSet::new(),
             looked: (u64::MAX, [0; 32]),
             readers: None,
             opened: BTreeMap::new(),
@@ -1731,9 +1738,9 @@ pub(crate) fn refused_words(refusal: &tilo_resource_store::Refusal) -> String {
 
 impl HostedWorkspace {
     /// The workspace's store, with the types and verbs of the records the system keeps and of
-    /// each app the workspace runs, at the version it runs, declared: what this device's writes
-    /// and the members' are judged by. An app it does not run declares nothing here, and another
-    /// workspace's version of it widens nothing.
+    /// each app the workspace runs, at the version it runs and at every version it ran before,
+    /// declared: what this device's writes and the members' are judged by. An app it never ran
+    /// declares nothing here, and another workspace's version of it widens nothing.
     fn store_with_surfaces<'a>(
         &'a mut self,
         surfaces: &collab_types::app_surface::Surfaces,
@@ -1772,6 +1779,7 @@ impl HostedWorkspace {
             .resources
             .undeclared
             .values()
+            .chain(self.resources.undeclared_ran.iter().map(|(_, hash)| hash))
             .any(|hash| crate::surfaces::holds(&hex::encode(hash)));
         if self.resources.looked != (named, heads) || retry {
             let running: BTreeMap<String, [u8; 32]> = (self.peer().governance().app_versions())
@@ -1808,11 +1816,18 @@ impl HostedWorkspace {
                     }
                 }
             }
+            types.extend(self.earlier_types(surfaces, &running));
             if !unresolvable.is_empty() {
                 tracing::debug!(
                     apps = %unresolvable
                         .iter()
-                        .map(|(app, hash)| format!("{app} {}", hex::encode(hash)))
+                        .map(|(app, hash)| format!(
+                            "{app} {} (this device runs {}, the process names {})",
+                            hex::encode(hash),
+                            surfaces.hash_of(app).map_or_else(|| "none".to_owned(), hex::encode),
+                            collab_types::app_surface::hash_of(app)
+                                .map_or_else(|| "none".to_owned(), hex::encode),
+                        ))
                         .collect::<Vec<_>>()
                         .join(", "),
                     "the store waits for the surfaces of versions the workspace runs"
@@ -1844,6 +1859,42 @@ impl HostedWorkspace {
             self.resources.publish_live();
         }
         self.resources.store_mut()
+    }
+
+    /// The types of the versions the workspace ran before the ones it runs, `running` by app,
+    /// and of the apps it ran and uninstalled, that the store has not declared yet: a record
+    /// written under one of them was admitted where it was written, so every copy takes it in
+    /// alike, by the version its history names, whatever version the copy runs when the record
+    /// reaches it. A kind no version the workspace ran declares is declared by none of them.
+    fn earlier_types(
+        &mut self,
+        surfaces: &collab_types::app_surface::Surfaces,
+        running: &BTreeMap<String, [u8; 32]>,
+    ) -> Vec<(String, tilo_actions::surface::Surface)> {
+        let earlier: Vec<(String, [u8; 32])> = self
+            .peer()
+            .apps()
+            .every_ran()
+            .filter_map(|(app, release)| Some((app.to_owned(), release.surface_hash()?)))
+            .filter(|(app, hash)| running.get(app) != Some(hash))
+            .collect();
+        self.resources.undeclared_ran.clear();
+        let mut types = Vec::new();
+        for (app, hash) in earlier {
+            if self.resources.declared_ran.contains(&(app.clone(), hash)) {
+                continue;
+            }
+            match running_types(surfaces, &app, &hash) {
+                Some(resources) => {
+                    types.extend(resources.into_iter().map(|surface| (app.clone(), surface)));
+                    self.resources.declared_ran.insert((app, hash));
+                }
+                None => {
+                    self.resources.undeclared_ran.insert((app, hash));
+                }
+            }
+        }
+        types
     }
 
     /// Declare the surface `named` when the workspace runs it, so the write is decided by it: a
