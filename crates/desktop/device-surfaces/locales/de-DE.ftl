@@ -44,6 +44,7 @@ so-tilo-session-devices-back-up-identity = Die Identität dieses Rechners sicher
 so-tilo-session-devices-found = Auf diesem Gerät neu beginnen
 so-tilo-session-devices-hand-off = Zubehör weitergeben
 so-tilo-session-devices-log-in = Mit einem Ticket anmelden
+so-tilo-session-devices-read = Die Geräte der Person lesen
 so-tilo-session-devices-press = Eines der Geräte drücken
 so-tilo-session-devices-rename = Einen Schlüssel der Person benennen
 so-tilo-session-devices-revoke = Ein weiteres Gerät der Person zurücknehmen

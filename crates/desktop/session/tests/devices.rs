@@ -1516,3 +1516,34 @@ fn a_hand_over_at_a_locked_screen_is_asked_and_continues_on_yes() {
     );
     until(&mut harness, |harness| offered(harness).is_none());
 }
+
+/// The person's devices read as an action: the reading the panel's section shows, answered at the
+/// same address to a script or an agent that reads it, and the same devices in it.
+#[test]
+fn the_persons_devices_read_as_an_action() {
+    let mut harness = session(&[("phone", "Phone", true, true)], Rc::new(Host::default()));
+    harness.step();
+    let output = harness
+        .session
+        .invoke(tilo_session::DEVICES_RESOURCE, "read", &Arguments::new())
+        .expect("the person's devices read as an action")
+        .completed()
+        .expect("the read answers on return");
+    let value = output.value.expect("the read answers the devices reading");
+    let devices = value["devices"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the read answers the devices reading: {value}"));
+    let mut ids: Vec<&str> = devices
+        .iter()
+        .filter_map(|device| device["id"].as_str())
+        .collect();
+    ids.sort_unstable();
+    let local = hex::encode(harness.daemon.certificate().device_public_key);
+    let phone = key_of("phone");
+    let mut expected = vec![local.as_str(), phone.as_str()];
+    expected.sort_unstable();
+    assert_eq!(
+        ids, expected,
+        "the read lists this computer and the phone: {value}"
+    );
+}

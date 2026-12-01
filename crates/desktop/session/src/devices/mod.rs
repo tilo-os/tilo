@@ -691,6 +691,19 @@ impl Service for Served {
                     });
                 }
             },
+            // The reading, as an action: what every view of the person's devices shows, read by
+            // a script or an agent at the same address.
+            DevicesAction::Read => {
+                let current = self
+                    .published
+                    .borrow()
+                    .clone()
+                    .unwrap_or_else(|| self.current());
+                return Ok(Started::Done(tilo_actions::ActionOutput {
+                    value: Some(reading(&current)),
+                    resources: Vec::new(),
+                }));
+            }
         }
         Ok(Started::Done(tilo_actions::ActionOutput::default()))
     }

@@ -137,6 +137,12 @@ pub enum DevicesAction {
     #[effect(kind = "outside")]
     #[effect(own_device)]
     BackUpIdentity,
+    /// Read the person's devices
+    ///
+    /// The reading every view of them shows — what each is, what it can take, and the sets they
+    /// form — as an action a script or an agent reads too.
+    #[effect(kind = "read")]
+    Read,
 }
 
 /// The Devices section as a view of another language reads it (`device.devices`): the person's
