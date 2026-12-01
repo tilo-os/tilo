@@ -2819,3 +2819,81 @@ async fn a_retire_refused_behind_the_apps_ask_is_told_to_the_next() {
     );
     drop(serving);
 }
+
+/// A short link names its invitation at the host that keeps it, with the routes to ask it at:
+/// the device fetches the bytes the link names and joins with them exactly as with the
+/// invitation's own text.
+#[tokio::test]
+async fn a_device_joins_through_the_short_link_its_host_keeps() {
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (_serving, device, created, invitation) = shared(serving_state.path(), "Short", 13).await;
+    let signed =
+        tilo_workspace_join::invitation_bytes(&invitation).expect("the invitation's bytes read");
+    let now = tilo_clock::unix_now_ns();
+    let short = tilo_peer_state::join_transport::retained_invitation_link(&signed, now)
+        .expect("the host makes its short link");
+    let member = member_service(member_state.path(), device).await;
+    let entered = member
+        .workspaces()
+        .join_member(&short)
+        .await
+        .expect("the short link is redeemed at its host");
+    assert_eq!(entered.to_string(), created.workspace);
+}
+
+/// A short link whose host answers nowhere is answered in words on the joining side, never as
+/// a dial timeout: the person reads what stands in the way of the link.
+#[tokio::test]
+async fn a_short_link_whose_host_is_unreachable_is_answered_in_words() {
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (_serving, device, _created, invitation) = shared(serving_state.path(), "Lonely", 14).await;
+    let signed =
+        tilo_workspace_join::invitation_bytes(&invitation).expect("the invitation's bytes read");
+    let now = tilo_clock::unix_now_ns();
+    let short = tilo_peer_state::join_transport::retained_invitation_link(&signed, now)
+        .expect("the host makes its short link");
+    let mut locator =
+        tilo_workspace_join::native::InvitationLink::parse(&short).expect("the short link reads");
+    locator.service = [0xAB; 32];
+    let nowhere = locator.to_link().expect("the link is still a link");
+    let member = member_service(member_state.path(), device).await;
+    let refused = member
+        .workspaces()
+        .join_member(&nowhere)
+        .await
+        .expect_err("no host answers");
+    assert!(
+        refused.starts_with("the invitation's host could not be reached"),
+        "the refusal is in words: {refused}"
+    );
+}
+
+/// A page link is read without the network: the invitation's own text under its `invite=`
+/// parameter is redeemed as it stands, and the site's secret alone is answered in words, since
+/// only the site hands that invitation over.
+#[test]
+fn a_page_link_is_read_as_the_invitation_it_carries() {
+    let signed = b"an invitation's own bytes";
+    let text = tilo_workspace_join::encode_invitation_text(signed);
+    let page = format!("https://tilo.example/#/w/abc?invite={text}");
+    match super::invitation_source(&page) {
+        Ok(super::InvitationSource::PageSecret(secret)) => assert_eq!(secret, text),
+        other => panic!("the page link carries the invitation's text: {other:?}"),
+    }
+    let bearer = tilo_workspace_join::native::bearer_text(signed);
+    let site = format!("https://tilo.example/#/w/abc?invite={bearer}");
+    assert!(
+        matches!(super::invitation_source(&site), Err(words) if words == super::SITE_ONLY_LINK),
+        "a site's secret is answered in words"
+    );
+    let own = tilo_workspace_join::native_invitation_link(signed);
+    assert!(
+        matches!(
+            super::invitation_source(&own),
+            Ok(super::InvitationSource::Text)
+        ),
+        "the invitation's own link is its text"
+    );
+}

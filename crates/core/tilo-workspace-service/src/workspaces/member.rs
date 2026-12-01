@@ -866,6 +866,42 @@ impl Workspaces {
         })
     }
 
+    /// The signed invitation `link` hands over: its own text, or the bytes the host a retained
+    /// link names keeps for the reference it carries.
+    ///
+    /// # Errors
+    ///
+    /// The link names no invitation this device can read, the host a retained link names cannot
+    /// be reached, or it answers with anything but the invitation the link names.
+    async fn invitation_bytes(&self, link: &str, device: &MemberDevice) -> Result<Vec<u8>, String> {
+        match invitation_source(link)? {
+            InvitationSource::Text => tilo_workspace_join::invitation_bytes(link),
+            InvitationSource::PageSecret(text) => tilo_workspace_join::invitation_bytes(text),
+            InvitationSource::Retained(locator) => {
+                let client = WorkspaceJoinClient::new(self.inner.host.endpoint.clone());
+                let signed = client
+                    .resolve_invitation(&locator, device.cert.clone())
+                    .await
+                    .map_err(|error| {
+                        format!(
+                            "the invitation's host could not be reached, so this link cannot be \
+                             opened yet: {error}"
+                        )
+                    })?;
+                // Only the invitation the link names is redeemed: the bytes its host answered are
+                // checked against the link before anything in them is used.
+                if !locator.reference.matches(&signed) {
+                    return Err(
+                        "the invitation's host answered with a different invitation than \
+                                this link names"
+                            .to_owned(),
+                    );
+                }
+                Ok(signed)
+            }
+        }
+    }
+
     /// Redeem `invitation` with the device it names and hold the workspace as a
     /// member copy.
     ///
@@ -906,8 +942,11 @@ impl Workspaces {
         let device = self.member_identity()?;
         holds_copies(&device.cert)?;
         let now_ns = tilo_clock::try_unix_now_ns().ok_or("the clock is before the Unix epoch")?;
-        let join = tilo_workspace_join::decode_and_verify_invitation_text(
-            invitation,
+        let signed = self.invitation_bytes(invitation, &device).await?;
+        // The invitation's own signature is what is redeemed here, whatever carried it: a link
+        // that named the invitation at its host only fetched these bytes.
+        let join = tilo_workspace_join::decode_and_verify_invitation(
+            &signed,
             Some(device.cert.user_public_key),
             &tilo_user_identity::RevocationList::new(),
             now_ns,
@@ -3791,4 +3830,47 @@ pub(crate) mod recalls {
             .map(|(_, frames)| *frames)
             .collect()
     }
+}
+
+/// What an invitation link hands over: the invitation's own text, a page link's secret (the
+/// invitation's text where the entry carries it whole), or the locator of an invitation its host
+/// retains.
+#[derive(Debug)]
+enum InvitationSource<'a> {
+    /// The link is the invitation's own text.
+    Text,
+    /// The link is a page link, and this is the secret under its `invite=` parameter.
+    PageSecret(&'a str),
+    /// The link names an invitation the host that made it keeps, with the routes to ask it at.
+    Retained(Box<tilo_workspace_join::native::InvitationLink>),
+}
+
+/// The words a page link that names its invitation only by the site's secret is answered with: its
+/// site keeps the invitation and hands it through a page, never to a device that names it.
+const SITE_ONLY_LINK: &str =
+    "this link is opened on its site in a browser; ask for the link your Tilo opens";
+
+/// What `link` hands over, read without touching the network: a retained link names its host
+/// (asked for the invitation later), and a page link's secret is the invitation's text or the
+/// site's alone.
+fn invitation_source(link: &str) -> Result<InvitationSource<'_>, String> {
+    if let Some(locator) = tilo_workspace_join::native::InvitationLink::parse(link) {
+        return Ok(InvitationSource::Retained(Box::new(locator)));
+    }
+    if let Some(secret) = page_secret(link) {
+        if tilo_workspace_join::native::parse_bearer(secret).is_some() {
+            return Err(SITE_ONLY_LINK.to_owned());
+        }
+        return Ok(InvitationSource::PageSecret(secret));
+    }
+    Ok(InvitationSource::Text)
+}
+
+/// The secret under a page link's `invite=` parameter, when the link is a page's.
+fn page_secret(link: &str) -> Option<&str> {
+    let at = link.find("invite=")?;
+    let rest = link.get(at.saturating_add("invite=".len())..)?;
+    let end = rest.find(['&', '#']).unwrap_or(rest.len());
+    let secret = rest.get(..end)?.trim();
+    (!secret.is_empty()).then_some(secret)
 }
