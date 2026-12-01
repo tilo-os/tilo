@@ -112,6 +112,8 @@ mod style_packages;
 mod surface_input_frames;
 #[path = "surface_lifted.rs"]
 mod surface_lifted;
+#[path = "surface_list_controls.rs"]
+mod surface_list_controls;
 #[path = "targets_of_the_drawn_page.rs"]
 mod targets_of_the_drawn_page;
 #[path = "theme_reaches_windows.rs"]
