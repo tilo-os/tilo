@@ -202,7 +202,7 @@ pub enum Held {
 }
 pub use crate::documents::device_keys::{
     AskingBehind, DeviceKeyGroups, DeviceKeys, GroupKeys, GroupKeysAnswer, GroupKeysAnswerFuture,
-    KeySink, KeysChangedFuture, KeysFuture,
+    KeySink, KeysChangedFuture, KeysFuture, KeysNowFuture,
 };
 #[cfg(test)]
 mod asked_kept_tests;

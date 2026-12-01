@@ -1856,7 +1856,10 @@ impl HostedWorkspace {
                 else {
                     return Ok(OpenedWrite::Waiting(Taken::Partial));
                 };
-                let keys = device.group_keys_now(&scope.to_string(), readers).await;
+                let keys = device
+                    .group_keys_now(&scope.to_string(), readers)
+                    .await
+                    .into_answer();
                 (scope.to_string(), keys)
             }
             _ => (self.workspace().to_owned(), self.reader_keys(readers).await),

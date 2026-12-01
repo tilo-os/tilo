@@ -75,6 +75,7 @@ pub mod encryption;
 pub mod errors;
 pub mod group;
 pub mod history;
+pub mod keys_now;
 pub mod peer;
 pub mod persistence;
 pub mod pump;
@@ -109,6 +110,7 @@ pub use encryption::*;
 pub use errors::{Error, Result, WelcomeRefusal};
 pub use group::{KeyGroup, MemberAddition};
 pub use history::*;
+pub use keys_now::KeysNow;
 #[cfg(not(target_arch = "wasm32"))]
 pub use peer::Files;
 pub use peer::{Access, GroupPeer, PeerEvent, PeerStates, Reconciled, Signed, Staged, backs};

@@ -23,7 +23,7 @@ use tilo_user_identity::DeviceCert;
 use crate::service::{ServiceConfig, ServiceError, ServiceIdentity, WorkspaceService};
 use crate::workspaces::{
     AskingBehind, DeviceKeyGroups, GroupKeys, GroupKeysAnswerFuture, KeySink, KeysChangedFuture,
-    KeysFuture, MemberDevice,
+    KeysFuture, KeysNowFuture, MemberDevice,
 };
 
 #[cfg(all(feature = "device-keys", not(target_arch = "wasm32")))]
@@ -226,26 +226,20 @@ impl GroupKeys for DeviceGroupKeys {
         Box::pin(async move { self.keys.join_group(workspace, readers).await })
     }
 
-    fn group_keys_now<'a>(
-        &'a self,
-        workspace: &'a str,
-        readers: &'a str,
-    ) -> GroupKeysAnswerFuture<'a> {
+    fn group_keys_now<'a>(&'a self, workspace: &'a str, readers: &'a str) -> KeysNowFuture<'a> {
         Box::pin(async move {
             if readers == collab_types::EVERY_MEMBER
                 && let Some(keys) = self.handed.as_ref().and_then(|handed| handed(workspace))
             {
-                return Some(Ok(keys));
+                return key_group::KeysNow::Keys(keys);
             }
             if self.keys.get().is_none() {
-                return Some(Err("this device's key service is not running".into()));
+                return key_group::KeysNow::Absent(
+                    "this device's key service is not running".into(),
+                );
             }
             self.keys.group_keys_now(workspace, readers)
         })
-    }
-
-    fn in_a_pass(&self) -> bool {
-        self.keys.in_a_pass()
     }
 
     fn keys_changed<'a>(&'a self, workspace: &'a str, after: u64) -> KeysChangedFuture<'a> {

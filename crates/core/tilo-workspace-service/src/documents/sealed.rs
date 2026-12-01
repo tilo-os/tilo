@@ -8,7 +8,7 @@
 //! beside the workspaces it serves.
 
 use collab_types::{ArtifactId, SignedOp};
-use key_group::ContentKeys;
+use key_group::{ContentKeys, KeysNow};
 
 use crate::documents::device_keys::DeviceKeys;
 
@@ -113,10 +113,14 @@ pub(crate) async fn read_document_keys_for(
             .ok_or("no keys are available for this document")??;
         return Ok(ask.with_keys(device, keys).await);
     }
-    let keys = device
-        .group_keys_now(&ask.group, ask.readers())
-        .await
-        .ok_or("no keys are available for this document")??;
+    let keys = match device.group_keys_now(&ask.group, ask.readers()).await {
+        KeysNow::Keys(keys) => keys,
+        KeysNow::Absent(why) => return Err(why),
+        KeysNow::Busy => return Err("the key service is busy with a pass of its own".into()),
+        KeysNow::Uninvolved => {
+            return Err("no keys are available for this document".into());
+        }
+    };
     Ok(ask.with_keys_now(device, keys).await)
 }
 
@@ -216,6 +220,7 @@ impl DocumentKeyAsk {
             device
                 .group_keys_now(workspace, collab_types::EVERY_MEMBER)
                 .await
+                .into_answer()
                 .and_then(Result::ok)
         } else {
             None
@@ -224,6 +229,7 @@ impl DocumentKeyAsk {
             device
                 .group_keys_now(workspace, self.readers())
                 .await
+                .into_answer()
                 .and_then(Result::ok)
         } else if self.scoped {
             workspace_keys.clone()

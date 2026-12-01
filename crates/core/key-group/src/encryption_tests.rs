@@ -2,6 +2,7 @@ use super::*;
 use crate::seal_checks::SealChecks;
 use crate::testing::*;
 use collab_types::{ArtifactId, ContentRetention};
+use crate::KeysNow;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
@@ -3017,7 +3018,9 @@ fn pages_found_their_calls_keys_and_a_device_the_call_leaves_out_opens_none_of_t
 
 /// A lookup of a record's keys taken under a workspace's lock answers while the key service is
 /// in a pass of its own, instead of waiting for that pass: the pass reads a workspace's
-/// governance in return, and would wait on the very lock the lookup is taken under.
+/// governance in return, and would wait on the very lock the lookup is taken under. It answers
+/// [`KeysNow::Busy`], not the keys' absence, and keeps answering one answer taken in one look, so
+/// a pass that ends before anyone asks again is never read as the keys not being here.
 #[test]
 fn a_lookup_under_a_workspace_lock_never_waits_for_the_key_service() {
     let workspace = Arc::new(Workspace::default());
@@ -3029,15 +3032,19 @@ fn a_lookup_under_a_workspace_lock_never_waits_for_the_key_service() {
     let keys = KeyProvider::default();
     keys.set(Some(SharedKeys::new(owner.service)));
     let access = keys.get().expect("the key service is installed");
+    let every_member = collab_types::EVERY_MEMBER;
 
     // A pass of the service holds its state: the lookup answers, and answers at once.
-    let answered = access.with_service(|_| access.record_keys_now(workspace_id));
+    let answered = access.with_service(|_| access.group_keys_now(&workspace_id.to_string(), every_member));
     assert!(
-        matches!(answered, Some(Some(Err(_)))),
+        matches!(answered, Some(KeysNow::Busy)),
         "a lookup taken while the service is in a pass answers that it is busy: {answered:?}"
     );
     assert!(
-        matches!(access.record_keys_now(workspace_id), Some(Ok(_))),
+        matches!(
+            access.group_keys_now(&workspace_id.to_string(), every_member),
+            KeysNow::Keys(_)
+        ),
         "the keys are read once the pass let go"
     );
 }

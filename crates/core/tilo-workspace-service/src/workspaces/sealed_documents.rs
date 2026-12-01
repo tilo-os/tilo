@@ -209,7 +209,10 @@ impl HostedWorkspace {
     /// workspace's governance in return.
     pub(super) async fn reader_keys(&self, readers: &str) -> Option<Result<ContentKeys, String>> {
         let device = self.device.as_ref()?;
-        device.group_keys_now(self.workspace(), readers).await
+        device
+            .group_keys_now(self.workspace(), readers)
+            .await
+            .into_answer()
     }
 
     /// Whether this host holds the workspace's keys: it can then read sealed

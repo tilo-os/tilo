@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use iroh::protocol::Router;
-use key_group::{KeyGroup, MemberKey};
+use key_group::{KeyGroup, KeysNow, MemberKey};
 
 /// The content keys a fixture's device seals its records under
 /// ([`GroupKeys`]): what a test that builds its own documents hands the service.
@@ -27,8 +27,8 @@ use tilo_server_protocol::WorkspaceId;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList, sign_device_cert};
 
 use super::{
-    DeviceKeyGroups, GroupKeys, GroupKeysAnswerFuture, KeysChangedFuture, MemberDevice,
-    PreAdmitRequest, WorkspaceSummary, Workspaces,
+    DeviceKeyGroups, GroupKeys, GroupKeysAnswerFuture, KeysChangedFuture, KeysNowFuture,
+    MemberDevice, PreAdmitRequest, WorkspaceSummary, Workspaces,
 };
 use crate::service::{ServiceConfig, ServiceIdentity, WorkspaceService};
 
@@ -203,9 +203,6 @@ pub struct TestGroupKeys {
     /// How many lookups that never wait the key service is in a pass for: it answers that the
     /// keys are not here yet that many times, as its pump holds it, though it holds them.
     passes: std::sync::atomic::AtomicUsize,
-    /// Whether the lookup answered last was one the pass hid the keys from, for
-    /// [`GroupKeys::in_a_pass`].
-    pass_answered: std::sync::atomic::AtomicUsize,
     /// Whether each reader set of a workspace has a group of its own, as on a device: else every
     /// reader set reads under the workspace's group.
     reader_sets: bool,
@@ -225,7 +222,6 @@ impl Default for TestGroupKeys {
             paused: std::sync::atomic::AtomicBool::new(false),
             openings: tokio::sync::watch::Sender::new((false, 0)),
             passes: std::sync::atomic::AtomicUsize::new(0),
-            pass_answered: std::sync::atomic::AtomicUsize::new(0),
             reader_sets: false,
             joining: Mutex::default(),
             founded: Mutex::default(),
@@ -256,13 +252,11 @@ impl TestGroupKeys {
             .expect("the fixture's openings");
     }
 
-    /// The key service is in a pass: its next `lookups` lookups that never wait answer that the
-    /// keys are not here yet, as its pump holding it makes them, though the keys it holds are
-    /// here, and each says it looked during a pass ([`GroupKeys::in_a_pass`]). A lookup that
-    /// waits reads them as ever, so what wanted them goes on once the pass is over.
+    /// The key service is in a pass: its next `lookups` lookups that never wait answer
+    /// [`KeysNow::Busy`], as its pump holding it makes them, though the keys it holds are here.
+    /// A lookup that waits reads them as ever, so what wanted them goes on once the pass is
+    /// over.
     pub fn key_service_in_a_pass(&self, lookups: usize) {
-        self.pass_answered
-            .store(0, std::sync::atomic::Ordering::Release);
         self.passes
             .store(lookups, std::sync::atomic::Ordering::Release);
     }
@@ -509,13 +503,9 @@ impl GroupKeys for TestGroupKeys {
     }
 
     /// The fixture's keys as a lookup that never waits: a key service in a pass
-    /// ([`Self::key_service_in_a_pass`]) answers that they are not here yet, as the device's
-    /// service answers while its pump holds it; else it answers the keys it holds.
-    fn group_keys_now<'a>(
-        &'a self,
-        workspace: &'a str,
-        readers: &'a str,
-    ) -> GroupKeysAnswerFuture<'a> {
+    /// ([`Self::key_service_in_a_pass`]) answers [`KeysNow::Busy`], as the device's service
+    /// answers while its pump holds it; else it answers the keys it holds, or why it holds none.
+    fn group_keys_now<'a>(&'a self, workspace: &'a str, readers: &'a str) -> KeysNowFuture<'a> {
         if self
             .passes
             .fetch_update(
@@ -525,9 +515,7 @@ impl GroupKeys for TestGroupKeys {
             )
             .is_ok()
         {
-            self.pass_answered
-                .store(1, std::sync::atomic::Ordering::Release);
-            return Box::pin(std::future::ready(None));
+            return Box::pin(std::future::ready(KeysNow::Busy));
         }
         let _ = readers;
         let group = self.group_of(workspace, readers);
@@ -535,16 +523,10 @@ impl GroupKeys for TestGroupKeys {
             let keys = self.held.lock().expect("the fixture's keys");
             keys.get(&group).cloned()
         };
-        Box::pin(std::future::ready(Some(held.map_or_else(
-            || Err("this channel has no keys yet".to_owned()),
-            Ok,
-        ))))
-    }
-
-    fn in_a_pass(&self) -> bool {
-        self.pass_answered
-            .swap(0, std::sync::atomic::Ordering::AcqRel)
-            == 1
+        Box::pin(std::future::ready(match held {
+            Some(keys) => KeysNow::Keys(keys),
+            None => KeysNow::Absent("this channel has no keys yet".to_owned()),
+        }))
     }
 
     fn keys_changed<'a>(&'a self, _workspace: &'a str, after: u64) -> KeysChangedFuture<'a> {

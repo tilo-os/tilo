@@ -15,6 +15,7 @@ pub(crate) mod sealed;
 
 pub use device_keys::{
     DeviceKeys, GroupKeys, GroupKeysAnswer, GroupKeysAnswerFuture, KeysChangedFuture, KeysFuture,
+    KeysNowFuture,
 };
 pub use held::HeldDocuments;
 

@@ -15,7 +15,7 @@
 
 use std::{future::Future, pin::Pin, sync::Arc};
 
-use key_group::ContentKeys;
+use key_group::{ContentKeys, KeysNow};
 
 /// What a device answers about the keys of a group of one of its workspaces.
 pub type GroupKeysAnswer = Option<Result<ContentKeys, String>>;
@@ -27,6 +27,13 @@ pub type GroupKeysAnswerFuture<'a> = Pin<Box<dyn Future<Output = GroupKeysAnswer
 /// thread.
 #[cfg(target_family = "wasm")]
 pub type GroupKeysAnswerFuture<'a> = Pin<Box<dyn Future<Output = GroupKeysAnswer> + 'a>>;
+
+/// A device's answer to a lookup that never waits, asked for.
+#[cfg(not(target_family = "wasm"))]
+pub type KeysNowFuture<'a> = Pin<Box<dyn Future<Output = KeysNow> + Send + 'a>>;
+/// A page's key service answers through JavaScript, on its one thread.
+#[cfg(target_family = "wasm")]
+pub type KeysNowFuture<'a> = Pin<Box<dyn Future<Output = KeysNow> + 'a>>;
 
 /// Where a device's keys of a workspace stand, waited on: the value to wait from next, or `None`
 /// when the device never says its keys changed.
@@ -76,23 +83,19 @@ pub trait GroupKeys: collab_types::signer::MaybeSendSync + 'static {
     }
 
     /// [`Self::group_keys`] as a lookup that never waits for the device's key service: the keys
-    /// it holds now, and [`Err`] while that service is busy with a pass of its own. What reads a
-    /// record's keys under a workspace's lock asks, so that lock never waits on the service,
-    /// which reads the workspace's governance in return.
-    fn group_keys_now<'a>(
-        &'a self,
-        workspace: &'a str,
-        readers: &'a str,
-    ) -> GroupKeysAnswerFuture<'a> {
-        self.group_keys(workspace, readers, false)
-    }
-
-    /// Whether the device's key service is in a pass of its own right now: a lookup that never
-    /// waits answers that the keys are not here yet while it is, though the keys it holds are
-    /// here. What wanted them waits for them with its workspace's lock let go rather than
-    /// counting them absent.
-    fn in_a_pass(&self) -> bool {
-        false
+    /// it holds now, [`KeysNow::Busy`] while that service is in a pass of its own, and
+    /// [`KeysNow::Absent`] when it holds none yet. What reads a record's keys under a
+    /// workspace's lock asks, so that lock never waits on the service, which reads the
+    /// workspace's governance in return. The answer is taken in one look, so a pass is never
+    /// mistaken for the keys' absence.
+    fn group_keys_now<'a>(&'a self, workspace: &'a str, readers: &'a str) -> KeysNowFuture<'a> {
+        Box::pin(async move {
+            match self.group_keys(workspace, readers, false).await {
+                None => KeysNow::Uninvolved,
+                Some(Ok(keys)) => KeysNow::Keys(keys),
+                Some(Err(why)) => KeysNow::Absent(why),
+            }
+        })
     }
 
     /// Wait until the keys or access of `workspace`'s groups change after `after` (0 at first),

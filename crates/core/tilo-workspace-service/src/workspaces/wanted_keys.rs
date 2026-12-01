@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use key_group::ContentKeys;
+use key_group::{ContentKeys, KeysNow};
 
 use super::sealed_documents::DocumentKeys;
 use super::{DeviceKeys, HostedWorkspace};
@@ -70,18 +70,22 @@ impl WantedKeys {
 /// reads a document's keys with. [`Unkept::Keys`] when this device holds none of the group yet,
 /// and [`Unkept::Busy`] while its key service is in a pass of its own: either way the ask is
 /// made again where the write is, with the lock let go.
+///
+/// The lookup answers both in one look ([`KeysNow`]): a pass that ended between the lookup and
+/// a second check of the service must not be read as the keys' absence, or the write would wait
+/// for keys that were here, find them, and take the same keys as a group founded twice.
 pub(in crate::workspaces) async fn looked_up(
     device: &DeviceKeys,
     ask: DocumentKeyAsk,
 ) -> Result<DocumentKeys, Unkept> {
     match device.group_keys_now(&ask.group, ask.readers()).await {
-        Some(Ok(keys)) => Ok(ask.with_keys_now(device, keys).await),
-        Some(Err(_)) | None if device.in_a_pass() => Err(Unkept::Busy(WantedKeys::new(
+        KeysNow::Keys(keys) => Ok(ask.with_keys_now(device, keys).await),
+        KeysNow::Busy => Err(Unkept::Busy(WantedKeys::new(
             device,
             ask.group.clone(),
             ask.readers().to_owned(),
         ))),
-        Some(Err(_)) | None => Err(Unkept::Keys(WantedKeys::new(
+        KeysNow::Absent(_) | KeysNow::Uninvolved => Err(Unkept::Keys(WantedKeys::new(
             device,
             ask.group.clone(),
             ask.readers().to_owned(),
@@ -194,9 +198,9 @@ where
 mod tests {
     use std::sync::Mutex;
 
-    use key_group::{KeyGroup, MemberKey};
+    use key_group::{KeyGroup, KeysNow, MemberKey};
 
-    use super::super::{GroupKeys, GroupKeysAnswerFuture};
+    use super::super::{GroupKeys, GroupKeysAnswerFuture, KeysNowFuture};
     use super::*;
 
     /// A device's keys of one group as they answer in turn: the first answer is the keys of a
@@ -259,5 +263,56 @@ mod tests {
             .await
             .expect_err("the same keys answering again would loop");
         assert!(refused.contains("arrived and were gone again"), "{refused}");
+    }
+
+    /// A device whose key service is in a pass answers that it is busy, though it holds the
+    /// keys, and its waiting lookup answers them: a key service that just joined a device's
+    /// groups runs passes in quick succession while a write waits.
+    struct BusyThenKeys(ContentKeys);
+
+    impl GroupKeys for BusyThenKeys {
+        fn group_keys<'a>(
+            &'a self,
+            _workspace: &'a str,
+            _readers: &'a str,
+            _create: bool,
+        ) -> GroupKeysAnswerFuture<'a> {
+            Box::pin(std::future::ready(Some(Ok(self.0.clone()))))
+        }
+
+        fn group_keys_now<'a>(
+            &'a self,
+            _workspace: &'a str,
+            _readers: &'a str,
+        ) -> KeysNowFuture<'a> {
+            Box::pin(std::future::ready(KeysNow::Busy))
+        }
+    }
+
+    /// A pass that ends before the write looks again is no absence of the keys: the lookup
+    /// answers that it is busy in the same look that finds the service held. Read apart, a pass
+    /// that let go between two looks counted the keys absent, the write waited for keys that were
+    /// here and took the same keys answering again as a group founded twice, and a write that had
+    /// done nothing wrong was refused.
+    #[tokio::test]
+    async fn a_lookup_that_found_the_service_in_a_pass_waits_it_out_rather_than_counting_the_keys_absent()
+     {
+        let group = collab_types::WorkspaceId::new().to_string();
+        let device: DeviceKeys = Arc::new(BusyThenKeys(created(&group)));
+        let ask = DocumentKeyAsk::of(&device, &group, ("test.app", "record"), false, None)
+            .expect("a keys ask for the record");
+        let asked = looked_up(&device, ask).await;
+        let wanted = match asked {
+            Err(Unkept::Busy(wanted)) => wanted,
+            Err(other) => panic!("a pass is busy, not the keys' absence: {other:?}"),
+            Ok(_) => panic!("a pass says the keys were not looked for"),
+        };
+        // Waited out, and the write made again: the same keys answering here are the pass's own,
+        // never a genesis the write lost.
+        let mut waits = KeyWaits::default();
+        waits
+            .wait(Unkept::Busy(wanted))
+            .await
+            .expect("the pass is waited out, not counted as an arrival that went");
     }
 }
