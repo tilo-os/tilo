@@ -196,6 +196,13 @@ pub(crate) fn lock_device(place: &DaemonPlace) -> std::io::Result<advisory_lock:
         })
 }
 
+/// Watch this process for stalls of [`STALL`] and longer: the work it names that takes longer,
+/// a start's stage among them, is logged with every thread's stack while it lasts. Watched from
+/// the daemon's start, so a part whose start hangs says where.
+pub(crate) fn watch_stalls() {
+    tilo_rt::stall::watch(WEDGED.min(STALL));
+}
+
 /// This computer as the person's peer: `daemon`'s device served to every connection at its
 /// place until `stop` is told or this computer logs in with a ticket, while it has the device's
 /// lock ([`lock_device`]), and the person's workspaces' files shown below `home`
@@ -207,7 +214,7 @@ pub(crate) fn hold(daemon: &Arc<Daemon>, home: PathBuf, stop: &Stop) -> Result<s
     let runtime = bridge_runtime()?;
     // A holder that stops answering for seconds says what it was doing, with every thread's
     // stack, long before [`WEDGED`] ends it: a person's `ls` that waits has a reason in the log.
-    tilo_rt::stall::watch(WEDGED.min(STALL));
+    watch_stalls();
     tilo_rt::stall::heartbeat(runtime.handle());
     runtime.spawn(beating());
     let watching = watch_workers();

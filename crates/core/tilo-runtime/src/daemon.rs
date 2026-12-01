@@ -1066,6 +1066,9 @@ fn serve_device(
     // whichever server its person's parts enter through. It closes as the daemon ends.
     let mut endpoint = DeviceEndpoint(None);
     let _lock = device.device_lock();
+    // A start that hangs is named by its stage, with every thread's stack, from the first part
+    // on: the watch is not left to the part that already serves.
+    crate::device::serve::watch_stalls();
     loop {
         // A stop heard while this computer waited for its person ends the daemon without
         // starting their services.
