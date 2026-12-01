@@ -19,8 +19,8 @@
 //! approve brings the same call back carrying the yes, and the program runs for real in the same
 //! session, its earlier `let`s still there.
 //!
-//! Where a program runs is the host's ([`Programs`]): a desktop session's own task hosts, or the
-//! device daemon's processes.
+//! Where a program runs is the host's ([`Programs`]): the device daemon's processes, which a
+//! desktop session asks for its person's lines.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

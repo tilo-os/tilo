@@ -105,8 +105,12 @@ pub(crate) fn serving(
 /// caller's cancel stops ([`tilo_actions::remote::Admits::stop_call`]).
 #[derive(Default)]
 pub(crate) struct Running {
-    stops: std::sync::Mutex<HashMap<InvocationId, Arc<AtomicBool>>>,
+    stops: std::sync::Mutex<HashMap<InvocationId, Stopping>>,
 }
+
+/// What stops a call still under way: a flag its runner watches, or the cancel it sends where
+/// the call actually runs.
+pub(crate) type Stopping = Arc<dyn Fn() + Send + Sync>;
 
 impl Running {
     /// Follow `invocation`, stopped by `stop`, until `answer` comes: answered, it is no longer
@@ -117,9 +121,23 @@ impl Running {
         stop: &Arc<AtomicBool>,
         answer: Pending<T>,
     ) -> Pending<T> {
-        self.stops
-            .lock_recover()
-            .insert(invocation, Arc::clone(stop));
+        let stop = Arc::clone(stop);
+        self.following(
+            invocation,
+            Arc::new(move || stop.store(true, Ordering::Release)),
+            answer,
+        )
+    }
+
+    /// Follow `invocation`, telling `when_stopped` that its caller cancelled it, until `answer`
+    /// comes: answered, it is no longer there to stop.
+    pub(crate) fn following<T: Send + 'static>(
+        self: &Arc<Self>,
+        invocation: InvocationId,
+        when_stopped: Stopping,
+        answer: Pending<T>,
+    ) -> Pending<T> {
+        self.stops.lock_recover().insert(invocation, when_stopped);
         let running = Arc::downgrade(self);
         answer.map(move |answer| {
             if let Some(running) = running.upgrade() {
@@ -134,7 +152,7 @@ impl Running {
         let Some(stop) = self.stops.lock_recover().remove(invocation) else {
             return false;
         };
-        stop.store(true, Ordering::Release);
+        stop();
         true
     }
 }

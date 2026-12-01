@@ -6,8 +6,11 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use tilo_actions::remote::{ActionProvider, Caller, ExecutionLease, Outcome, Pending};
+use tilo_actions::remote::{
+    ActionCallError, ActionProvider, Caller, ExecutionLease, Outcome, Pending,
+};
 use tilo_lock::MutexRecover as _;
 use tilo_workspace_service::workspaces::task_programs::{
     ProgramCaller, ProgramRequest, Programs, TaskPrograms,
@@ -42,6 +45,9 @@ enum Key {
 struct Session {
     latest: Arc<Latest>,
     api: Arc<Api>,
+    /// The person's own API, when this is their session: each program of theirs is served
+    /// through it, stopped by that program's own stop.
+    person: Option<Provider>,
     asked_in: Option<ExecutionLease>,
 }
 
@@ -109,6 +115,12 @@ impl Sessions {
         if let Some(session) = sessions.get(&key) {
             if let Some(provider) = &request.provider {
                 session.latest.set(Arc::clone(provider));
+            } else if let Some(person) = &session.person {
+                // A person's program is served through their API, refused a further call once
+                // they stop it.
+                session
+                    .latest
+                    .set(stopped_when(person, request.stop.as_ref()));
             }
             let api = Arc::clone(&session.api);
             drop(sessions);
@@ -124,7 +136,7 @@ impl Sessions {
     /// A new session for `request`: an agent's through its session's API, the person's through
     /// the daemon's API for them.
     fn start(&self, request: &ProgramRequest<'_>) -> Result<Session, String> {
-        let (latest, api, person) = match request.caller {
+        let (latest, api, person, through) = match request.caller {
             ProgramCaller::Agent {
                 agent, of, person, ..
             } => {
@@ -139,17 +151,17 @@ impl Sessions {
                     (agent, of),
                     person,
                 );
-                (latest, api, person)
+                (latest, api, person, None)
             }
             ProgramCaller::Person { person, .. } => {
                 let (provider, caller) = (self.person_api)(request.workspace)?;
                 if caller.acting().person_id() != Some(person) {
                     return Err("a person's programs run here only as this device's person".into());
                 }
-                let latest = Arc::new(Latest::new(provider));
+                let latest = Arc::new(Latest::new(stopped_when(&provider, request.stop.as_ref())));
                 let api = Api::admitted(Arc::clone(&latest), caller)
                     .map_err(|error| error.to_string())?;
-                (latest, api, Some(person))
+                (latest, api, Some(person), Some(provider))
             }
         };
         let api = api.with_work_group(request.group.clone());
@@ -161,6 +173,7 @@ impl Sessions {
         Ok(Session {
             latest,
             api: Arc::new(api.with_task_hosts(hosts)),
+            person: through,
             asked_in: request.asked_in.clone(),
         })
     }
@@ -171,6 +184,100 @@ impl Sessions {
     fn run(&self, request: ProgramRequest<'_>) -> Result<Pending<Outcome>, String> {
         let api = self.session_of(&request)?;
         tilo_mcp::task_runs::run(api, request.program, request.go, request.this, request.stop)
+    }
+}
+
+/// `api`, a person's API while their program runs: a call it makes after they stopped the program
+/// is refused, so a stopped program makes no further change. A program that names no stop keeps
+/// the API as it is.
+fn stopped_when(api: &Provider, stop: Option<&Arc<AtomicBool>>) -> Provider {
+    match stop {
+        Some(stop) => Arc::new(Stopped {
+            api: Arc::clone(api),
+            stop: Arc::clone(stop),
+        }),
+        None => Arc::clone(api),
+    }
+}
+
+/// A person's API, while a program of theirs runs: once they stop it, a call it makes is refused.
+struct Stopped {
+    api: Provider,
+    stop: Arc<AtomicBool>,
+}
+
+impl Stopped {
+    fn refused(&self) -> Option<ActionCallError> {
+        self.stop
+            .load(Ordering::Acquire)
+            .then(|| ActionCallError::Refused {
+                reason: "the person stopped this line".to_owned(),
+            })
+    }
+}
+
+impl ActionProvider for Stopped {
+    fn wrapped(&self) -> Option<&dyn ActionProvider> {
+        Some(self.api.as_ref())
+    }
+
+    fn query(
+        &self,
+        caller: &Caller,
+        query: tilo_actions::remote::CatalogueQuery,
+    ) -> Pending<Result<tilo_actions::remote::CataloguePage, ActionCallError>> {
+        self.api.query(caller, query)
+    }
+
+    fn invoke(
+        &self,
+        caller: &Caller,
+        request: tilo_actions::remote::InvokeRequest,
+    ) -> Pending<Result<tilo_actions::remote::InvocationReceipt, ActionCallError>> {
+        if let Some(refused) = self.refused() {
+            return Pending::ready(Err(refused));
+        }
+        self.api.invoke(caller, request)
+    }
+
+    fn observe(
+        &self,
+        caller: &Caller,
+        id: &tilo_actions::InvocationId,
+    ) -> Option<tilo_actions::remote::InvocationState> {
+        self.api.observe(caller, id)
+    }
+
+    fn cancel(
+        &self,
+        caller: &Caller,
+        id: &tilo_actions::InvocationId,
+    ) -> Pending<Result<(), ActionCallError>> {
+        self.api.cancel(caller, id)
+    }
+
+    fn run(
+        &self,
+        caller: &Caller,
+        request: tilo_actions::remote::InvokeRequest,
+        admitted: tilo_actions::remote::Admitted,
+    ) -> Pending<Result<tilo_actions::remote::InvocationReceipt, ActionCallError>> {
+        if let Some(refused) = self.refused() {
+            return Pending::ready(Err(refused));
+        }
+        self.api.run(caller, request, admitted)
+    }
+
+    fn asks_first(
+        &self,
+        caller: &Caller,
+        request: &tilo_actions::remote::InvokeRequest,
+        admitted: &tilo_actions::remote::Admitted,
+    ) -> Option<Pending<Result<(), ActionCallError>>> {
+        if let Some(refused) = self.refused() {
+            return Some(Pending::ready(Err(refused)));
+        }
+        self.api.asks_first(caller, request, admitted)
     }
 }
 
@@ -355,6 +462,11 @@ mod tests {
                         let source = run["source"].as_str().unwrap_or_default().to_owned();
                         if let Some(runs) = &runs {
                             let _ = runs.send(source.clone());
+                        }
+                        // A program told to wait holds its connection open, answered never: the
+                        // person stopping it is what ends it.
+                        if source == "wait" {
+                            continue;
                         }
                         kept.push(source);
                         ran(&kept)
@@ -601,6 +713,62 @@ mod tests {
             .collect();
         gone.sort();
         assert_eq!(gone, ["client-1", "client-2"]);
+    }
+
+    /// A program the person stops while it runs ends as stopped: its caller hears it ended, and
+    /// nothing of it goes on.
+    #[test]
+    fn a_persons_program_the_person_stops_ends_stopped() {
+        let (ended, _host_ended) = std::sync::mpsc::channel();
+        let hosts = Arc::new(Hosts {
+            started: std::sync::Mutex::default(),
+            ended,
+            runs: std::sync::Mutex::default(),
+        });
+        let programs = programs(&hosts);
+        let line = person();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let request = tilo_actions::remote::InvokeRequest {
+            asks: false,
+            invocation: tilo_actions::InvocationId::new(),
+            target: RemoteActionTarget {
+                provider: wire::PROVIDER.to_owned(),
+                address: ActionAddress::new(wire::RESOURCE, wire::RUN),
+            },
+            argument: InvokeArgument::from_slot(Some(&format!(
+                "{}{}",
+                tilo_actions::ARGUMENTS_JSON_PREFIX,
+                serde_json::json!({ "program": "wait" })
+            ))),
+            context: None,
+            confirmation: None,
+            revision: None,
+            on_behalf_of: None,
+            wait_ms: None,
+            appearance: None,
+            signed: None,
+        };
+        let running = programs
+            .start(
+                &line,
+                &request,
+                &tilo_actions::remote::Admitted {
+                    stop: Arc::clone(&stop),
+                    ..tilo_actions::remote::Admitted::default()
+                },
+            )
+            .expect("the program starts");
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        let outcome = running
+            .wait_timeout(std::time::Duration::from_secs(20))
+            .ok()
+            .flatten()
+            .expect("the person's stop answers");
+        let Err(stopped) = outcome else {
+            panic!("a stopped program answers stopped: {outcome:?}");
+        };
+        assert_eq!(stopped.code, "stopped", "{stopped:?}");
+        assert!(stopped.message.contains("stopped"), "{stopped:?}");
     }
 
     /// An agent session Tilo's API forwards here runs its programs through its session's API,

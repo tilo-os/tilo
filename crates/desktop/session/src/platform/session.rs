@@ -661,7 +661,7 @@ impl Session {
         let wells = policy.wells();
         policy.set_window_mapped(Rc::new(move |pid| settling.window_mapped(pid)));
         if let Some(launch) = &options.launch {
-            launch.lend_links(Rc::clone(&window_links), device_processes.clone());
+            launch.lend_links(Rc::clone(&window_links), device_processes);
         }
 
         // The programs the person downloaded: the registry takes the
@@ -1056,22 +1056,12 @@ impl Session {
         // the app wire starts, which serves the programs.
         let session_services = std::sync::Arc::new(crate::session_services::SessionServices::new(
             options.wake.handle(),
-            &options.person,
         ));
         // What tells an ask of a workspace this session is founding from one it holds: the ask
         // waits for the founding and is delivered then.
         if let Some(view) = &view {
             session_services.keep_view(std::sync::Arc::clone(view));
         }
-        // A task's host is started by the device's daemon, as every tilolang process here is,
-        // whether or not this session launches apps itself.
-        if let Ok(processes) = &device_processes {
-            session_services.keep_processes(processes.clone());
-        }
-        let task_program_host =
-            std::sync::Arc::new(crate::task_programs_host::TaskProgramHost::new(
-                std::sync::Arc::clone(&session_services),
-            ));
         // The session's own actions, offered to a turn's agent as the broker's steps: the
         // layout, its undo, the windows and the notices, which the REPL already calls.
         // Each is answered on the loop's pass, where the layout is. The shell's styles, read
@@ -1081,12 +1071,7 @@ impl Session {
                 as std::sync::Arc<dyn crate::platform::steps::SessionSteps>;
         let session_actions = std::sync::Arc::new(crate::session_actions::SessionActions::new(
             std::sync::Arc::clone(&steps),
-            Some(std::sync::Arc::clone(&task_program_host)
-                as std::sync::Arc<
-                    dyn tilo_workspace_service::workspaces::task_programs::Programs,
-                >),
         ));
-        session_services.keep_actions(std::sync::Arc::clone(&session_actions));
         if view.is_some() {
             session_services.keep_records(document_reads.clone(), changes.clone());
         }
@@ -1340,12 +1325,12 @@ impl Session {
             &notifications,
         )?;
         // The person's own line calls through the device's one dispatch, as their own click does,
-        // so what it reads and changes is decided where it lands.
+        // so what it reads and changes is decided where it lands, and the daemon hosts it.
         if let Some(dispatch) = app_wire
             .as_ref()
             .and_then(|app_wire| app_wire.dispatch.clone())
         {
-            task_program_host.keep_state(dispatch);
+            session_actions.keep_dispatch(dispatch);
         }
         // What the session's services publish is read through the app wire's link, by the
         // session's own connections as by the daemon.

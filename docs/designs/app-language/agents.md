@@ -38,11 +38,11 @@ declare it like any effect (`uses model`, like `uses web`), and their answers ar
    it on the task's first `tilo` call; it lives as long as the task, holds the session's `let`s,
    opens no windows and owns no resources.
 3. **What it names:** every installed app's published types and actions, from the one schema
-   (action-system.md step 4), as far as the task may use them. The session hands the task's host
-   that catalogue when it starts it: the signed surfaces of the apps installed on this device and
-   the packages the session runs itself for this workspace, read by the same loader `tilolang
-   check` reads an app's directory with, so what a program compiles against is what it runs
-   against.
+   (action-system.md step 4), as far as the task may use them. The device's daemon hands the
+   task's host that catalogue when it starts it: the packages of the tilolang apps installed on
+   this device, the signed surface of every other app the workspace lists, and the workspace's
+   own actions, read by the same loader `tilolang check` reads an app's directory with, so what a
+   program compiles against is what it runs against.
 4. **How it reads:** as any reader outside an app: `find` and `grep` through the system index,
    fields through the platform's read path (a native app's through its own `read`, below),
    results as catalogue references. Sources from different apps combine (`docs + notes`).

@@ -16,9 +16,10 @@
 //! on the pass, as the API's own calls are.
 //!
 //! One step is not on the loop: the person's own tilolang line (`session:programs#run-line`,
-//! [`wire::RUN_LINE`]). It runs in the session's program host as the person
-//! ([`Programs`]), so it makes no frame wait, and the
-//! person may stop it while it runs.
+//! [`wire::RUN_LINE`]). It runs as a step of the device's programs, which the daemon hosts as the
+//! person
+//! ([`Programs`](tilo_workspace_service::workspaces::task_programs::Programs)), so it makes no
+//! frame wait, and the person may stop it while it runs.
 #![cfg_attr(
     target_arch = "wasm32",
     allow(
@@ -31,22 +32,24 @@ use std::sync::Arc;
 
 use tilo_action_services::session_actions as wire;
 use tilo_actions::remote::{
-    ActionProvider, Admitted, Caller, InvokeRequest, Outcome, Pending, pending,
+    ActionProvider, Admitted, Caller, InvokeRequest, Outcome, Pending, ReceiptStatus, pending,
 };
 use tilo_actions::{ActionDescriptor, ActionFailure};
 use tilo_broker_core::BrokerActor;
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 
 use crate::platform::steps::{Running, SessionSteps, Step};
-use tilo_workspace_service::workspaces::task_programs::{ProgramCaller, ProgramRequest, Programs};
+use crate::session_services::Dispatch;
 
 /// The session's own actions, as the broker's catalogue names them.
 pub(crate) struct SessionActions {
     steps: Arc<dyn SessionSteps>,
     /// The steps handed to the session that have not answered: what a caller's cancel stops.
     running: Arc<Running>,
-    /// The session's program host: where the person's own line runs, off the loop.
-    programs: Option<Arc<dyn Programs>>,
+    /// The device's one dispatch: where the person's own line is run, by the daemon that hosts
+    /// every task's programs. `None` until the session's wire serves it, and on a session that
+    /// serves none.
+    dispatch: std::sync::OnceLock<Arc<Dispatch>>,
     /// The rows the session's own API offered on its last pass: what the catalogue lists.
     /// Read on the loop and written here, so a catalogue built on the broker's own thread
     /// never waits on the session, and never reads the layout from off its thread.
@@ -61,18 +64,23 @@ pub(crate) struct SessionActions {
 }
 
 impl SessionActions {
-    /// The session's actions, whose rows the session hands over on each pass through `steps`,
-    /// and whose person's line runs through `programs`.
-    pub(crate) fn new(steps: Arc<dyn SessionSteps>, programs: Option<Arc<dyn Programs>>) -> Self {
+    /// The session's actions, whose rows the session hands over on each pass through `steps`.
+    pub(crate) fn new(steps: Arc<dyn SessionSteps>) -> Self {
         Self {
             steps,
             running: Arc::default(),
-            programs,
+            dispatch: std::sync::OnceLock::new(),
             rows: std::sync::RwLock::default(),
             read_at: std::sync::Mutex::default(),
             generation: std::sync::atomic::AtomicU64::new(0),
             moved: tokio::sync::Notify::new(),
         }
+    }
+
+    /// The device's one dispatch, once the session's wire serves it: where a line typed in the
+    /// session is run, by the daemon that hosts every task's programs.
+    pub(crate) fn keep_dispatch(&self, dispatch: Arc<Dispatch>) {
+        let _ = self.dispatch.set(dispatch);
     }
 
     /// Whether the API moved since its rows were last read: equal revisions offer the same rows,
@@ -318,55 +326,81 @@ impl tilo_actions::remote::Admits for SessionActions {
 }
 
 impl SessionActions {
-    /// Run the person's own line: off the loop, in the session's program host, and as them.
+    /// Run the person's own line: as a step of the device's programs, which the daemon hosts for
+    /// them, off the loop, and answered when the program ends. The session hands the daemon the
+    /// run's group with it, and stops the step there when the person stops the line.
     fn start_line(
         &self,
         caller: &Caller,
         request: &InvokeRequest,
-        admitted: &Admitted,
+        _admitted: &Admitted,
     ) -> Result<Pending<Outcome>, String> {
         let actor = BrokerActor::for_caller(caller);
         if actor.is_agent() {
             return Err("a line runs as the person at this device, never as an agent".into());
         }
-        let Some(person) = actor.actor().person_id() else {
+        if actor.actor().person_id().is_none() {
             return Err("a line runs as the person at this device".into());
-        };
+        }
         let argument = request.argument.to_slot();
         let program = line_of(argument.as_deref())?;
-        let Some(programs) = &self.programs else {
+        let Some(dispatch) = self.dispatch.get().map(Arc::clone) else {
             return Err("this desktop runs no tilolang programs".into());
         };
-        let workspace = caller
-            .workspace()
-            .ok_or("a line runs in no workspace of this device")?;
-        programs.run(ProgramRequest {
-            workspace,
-            provider: None,
-            caller: ProgramCaller::Person {
-                person,
+        if caller.workspace().is_none() {
+            return Err("a line runs in no workspace of this device".into());
+        }
+        let group = request
+            .context
+            .as_ref()
+            .and_then(|context| context.group.clone())
+            .unwrap_or_else(|| tilo_actions::WorkGroup {
+                id: wire::PROGRAMS_RESOURCE.to_owned(),
+                label: None,
+                // The person's own REPL, as their API's program sessions are: what the line
+                // does is grouped there, and nothing an agent did is.
+                kind: "api".into(),
+                declared_id: None,
                 session: None,
+            });
+        let mut step = InvokeRequest::plain(
+            tilo_action_services::task_programs::target(),
+            serde_json::Map::from_iter([("program".to_owned(), serde_json::json!(program))]),
+        );
+        step.context = Some(tilo_actions::ActionContext {
+            group: Some(group),
+            ..tilo_actions::ActionContext::default()
+        });
+        let (stopped_at, stop_where_it_runs) = (request.invocation, step.invocation);
+        let (stopping, stopped) = (Arc::clone(&dispatch), caller.clone());
+        let running = dispatch.invoke(caller, step).map(|receipt| match receipt {
+            Ok(receipt) => match receipt.status {
+                ReceiptStatus::Completed { output } => Ok(output),
+                ReceiptStatus::Failed { error } => Err(Box::new(error)),
+                // The daemon hosts every program to its end: a receipt that is not one is the
+                // step it could not take.
+                other => Err(Box::new(ActionFailure {
+                    code: "task_program_unavailable".to_owned(),
+                    message: format!("the program's step answered {other:?}"),
+                    details: None,
+                    retryable: true,
+                })),
             },
-            group: request
-                .context
-                .as_ref()
-                .and_then(|context| context.group.clone())
-                .unwrap_or_else(|| tilo_actions::WorkGroup {
-                    id: wire::PROGRAMS_RESOURCE.to_owned(),
-                    label: None,
-                    // The person's own REPL, as their API's program sessions are: what the line
-                    // does is grouped there, and nothing an agent did is.
-                    kind: "api".into(),
-                    declared_id: None,
-                    session: None,
-                }),
-            program,
-            // The person's own line has its go-ahead: it is theirs.
-            go: tilo_action_services::task_programs::Go::Run,
-            this: None,
-            stop: Some(Arc::clone(&admitted.stop)),
-            asked_in: None,
-        })
+            Err(error) => Err(Box::new(ActionFailure {
+                code: error.code().to_owned(),
+                message: error.to_string(),
+                details: None,
+                retryable: true,
+            })),
+        });
+        Ok(self.running.following(
+            stopped_at,
+            Arc::new(move || {
+                // The daemon stops what it hosts: the cancel is sent now, and answered there.
+                drop(stopping.cancel(&stopped, &stop_where_it_runs));
+            }),
+            running,
+        ))
     }
 }
 

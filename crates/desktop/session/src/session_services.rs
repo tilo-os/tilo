@@ -1,16 +1,14 @@
 //! The session's own services, as a connection reaches them: the one search, the records of the
-//! packages the session runs itself, the person's own steps on the session's actions, the
-//! readings its services publish, and what a task's host loads ([`SessionServices`]); and the
-//! device's one dispatch with those beside it ([`Host`]), which the control socket, the activity's
-//! undo and the task programs' host call through. An agent program of this login reaches none of
-//! this here: the session hands its connection to the device's daemon ([`crate::agent_socket`]).
+//! packages the session runs itself, the person's own steps on the session's actions, and the
+//! readings its services publish ([`SessionServices`]); and the device's one dispatch with those
+//! beside it ([`Host`]), which the control socket and the activity's undo call through. An agent
+//! program of this login reaches none of this here: the session hands its connection to the
+//! device's daemon ([`crate::agent_socket`]).
 
 pub(crate) mod service_steps;
-mod task_hosts;
 
 pub(crate) use service_steps::{ServiceStep, invoke_service_step};
 use service_steps::{arguments_of, with_turn_beside};
-use task_hosts::SessionCatalogue;
 
 use std::collections::HashMap;
 
@@ -46,10 +44,6 @@ enum ApiAsk {
         query: Box<tilo_actions::remote::CatalogueQuery>,
         done: tilo_actions::remote::Completer<tilo_actions::remote::CataloguePage>,
     },
-    /// The packages the session runs itself, which a task's host loads to run programs against:
-    /// each one's compiled module, its description embedded, the packages it uses first
-    /// ([`task_hosts`] adds every installed app).
-    Apps(tilo_actions::remote::Completer<Vec<runtime_portal::process_link::App>>),
 }
 
 /// A step an agent's turn runs as the person, asked of the session's loop: `slot` is its
@@ -67,11 +61,6 @@ struct StepAsked {
 pub(crate) struct SessionServices {
     asks: std::sync::Mutex<Vec<ApiAsk>>,
     wake: Wake,
-    /// Who sits here: the person a program typed in a conversation runs as.
-    person: String,
-    /// The session's own actions, which it hands to a connection's services as they are read on
-    /// its pass: `None` on a session that serves no broker and lists them itself.
-    actions: std::sync::OnceLock<Arc<crate::session_actions::SessionActions>>,
     /// The workspace each of the shell's windows stands in, by its tab, as of the loop's last
     /// pass: an agent works in one workspace, and the shell's windows of another are not its.
     tabs: std::sync::Mutex<HashMap<u64, String>>,
@@ -87,9 +76,6 @@ pub(crate) struct SessionServices {
     /// The catalogues held for a workspace this session is founding, until the loop delivers
     /// them: a catalogue is asked as a workspace, and one this device is making answers none yet.
     held_catalogues: std::sync::Mutex<Vec<HeldCatalogue>>,
-    /// The device's tilolang processes, which start a task's host as they start every app's
-    /// process: unset until the session reaches them, and on a session that reaches none.
-    processes: std::sync::OnceLock<runtime_portal::device_processes::Device>,
     /// How the person's workspaces stand, to tell a workspace this device holds from one it is
     /// founding even between passes (a founding is under way while the loop waits for it).
     view: std::sync::OnceLock<Arc<crate::workspace_view::WorkspaceView>>,
@@ -162,6 +148,7 @@ const AWAITED_EVERY: Duration = Duration::from_secs(1);
 /// How long a connection's thread waits on the session's pass for an answer (its record, a change,
 /// the modules): the loop answers each pass, so this is only a bound on a frozen session rather
 /// than a wait that should ever reach it.
+#[cfg(test)]
 const WAIT: Duration = Duration::from_secs(30);
 
 impl crate::platform::steps::SessionSteps for SessionServices {
@@ -186,12 +173,6 @@ impl crate::platform::steps::SessionSteps for SessionServices {
 }
 
 impl SessionServices {
-    /// Who sits here: the person a program typed in a conversation, or one an agent writes in its
-    /// task, runs as.
-    pub(crate) fn person(&self) -> &str {
-        &self.person
-    }
-
     /// Whether the session's services keep `app`'s records (a package it runs itself): those are
     /// read and changed on the loop's pass, every other app's are the workspace's.
     pub(crate) fn keeps(&self, app: &str) -> bool {
@@ -225,14 +206,12 @@ impl SessionServices {
         }
     }
 
-    /// The services `wake` wakes the loop for, shared by every connection that asks the session's own
-    /// services, for the person sitting here.
-    pub(crate) fn new(wake: Wake, person: &str) -> Self {
+    /// The services `wake` wakes the loop for, shared by every connection that asks the session's
+    /// own services.
+    pub(crate) fn new(wake: Wake) -> Self {
         Self {
             asks: std::sync::Mutex::new(Vec::new()),
             wake,
-            person: person.to_owned(),
-            actions: std::sync::OnceLock::new(),
             tabs: std::sync::Mutex::new(HashMap::new()),
             workspaces: std::sync::Mutex::new(Vec::new()),
             kept: std::sync::Mutex::default(),
@@ -244,7 +223,6 @@ impl SessionServices {
             founding: std::sync::Mutex::default(),
             held: std::sync::Mutex::default(),
             held_catalogues: std::sync::Mutex::default(),
-            processes: std::sync::OnceLock::new(),
             view: std::sync::OnceLock::new(),
             readings_woken: std::sync::Mutex::default(),
             readings_at: std::sync::Mutex::default(),
@@ -274,27 +252,6 @@ impl SessionServices {
         for wake in woken {
             wake.wake();
         }
-    }
-
-    /// Start a task's host through `processes` from now on: the device's, which start every
-    /// tilolang process of this computer.
-    pub(crate) fn keep_processes(&self, processes: runtime_portal::device_processes::Device) {
-        let _ = self.processes.set(processes);
-    }
-
-    /// Where the programs of a task run as `person` here are done: each task's host, which the
-    /// device's processes start over this session's catalogue. `None` on a session that reaches
-    /// no tilolang process.
-    pub(crate) fn task_hosts(
-        self: &Arc<Self>,
-        person: Option<&str>,
-    ) -> Option<Arc<tilo_runtime::device::tasks::TaskHosts>> {
-        let processes = self.processes.get()?;
-        Some(Arc::new(tilo_runtime::device::tasks::TaskHosts::new(
-            Arc::new(processes.clone()),
-            person,
-            Arc::new(SessionCatalogue::new(Arc::clone(self))),
-        )))
     }
 
     /// Follow the changes of the workspaces' records in the device's workspace service `reads`,
@@ -575,16 +532,6 @@ impl SessionServices {
         self.published.get()
     }
 
-    /// The session's own actions these services hand a connection, once the session has them.
-    pub(crate) fn keep_actions(&self, actions: Arc<crate::session_actions::SessionActions>) {
-        let _ = self.actions.set(actions);
-    }
-
-    /// The session's own actions, once they are made.
-    pub(crate) fn actions(&self) -> Option<Arc<crate::session_actions::SessionActions>> {
-        self.actions.get().cloned()
-    }
-
     fn ask(&self, ask: ApiAsk) {
         self.asks.lock_recover().push(ask);
         (self.wake)();
@@ -688,9 +635,6 @@ impl SessionServices {
                         &mut services.borrow_mut(),
                         &query,
                     ));
-                }
-                ApiAsk::Apps(done) => {
-                    done.complete(session_packages(services));
                 }
             }
         }
@@ -825,7 +769,7 @@ impl Host {
         }
         // The session's own steps run on the loop, where the layout and the windows are. A step
         // its own API publishes nothing of is a host step's — the person's own tilolang line,
-        // which runs in the session's program host — and goes to the broker, which starts it,
+        // which the daemon hosts — and goes to the broker, which starts it,
         // stops it when the person cancels, and answers when it ends.
         if person && ((own && self.placed(&request).is_some()) || self.state.is_none()) {
             return self.invoke_person_step(caller, request);
@@ -1137,28 +1081,6 @@ impl Host {
             session: Arc::clone(&self.session),
         }
     }
-}
-
-/// The packages the session runs itself (the shell), each its compiled module: what a task's
-/// programs read those records by, answered on the loop's pass, where the services are.
-fn session_packages(
-    services: &std::rc::Rc<std::cell::RefCell<tilo_service::Services>>,
-) -> Vec<runtime_portal::process_link::App> {
-    use runtime_portal::process_link::{App, Module};
-    let services = services.borrow();
-    services
-        .apps()
-        .iter()
-        .filter_map(|app| services.module(app))
-        .map(|wasm| {
-            App::Module(Module {
-                wasm: wasm.to_vec(),
-                ids: String::new(),
-                imports: Vec::new(),
-                ..Module::default()
-            })
-        })
-        .collect()
 }
 
 /// The provider the session's own actions are published under.

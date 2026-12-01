@@ -30,7 +30,7 @@ fn a_turns_open_and_place_stand_beside_its_conversation() {
 /// longer knows, are not its; the windows of its own are, and so is anything not a window.
 #[test]
 fn a_window_of_another_workspace_is_not_an_agents() {
-    let services = SessionServices::new(Arc::new(|| {}), "person");
+    let services = SessionServices::new(Arc::new(|| {}));
     services
         .tabs
         .lock_recover()
@@ -61,7 +61,7 @@ fn a_workspace_apps_record_is_read_without_the_sessions_pass() {
     // A session that never answers, and no broker: a read asking the session waits it out.
     let records = ServiceRecords {
         state: None,
-        session: Arc::new(SessionServices::new(Arc::new(|| {}), "person")),
+        session: Arc::new(SessionServices::new(Arc::new(|| {}))),
     };
     let started = std::time::Instant::now();
     let read = tilo_rt::block_on(records.read(
@@ -234,7 +234,7 @@ fn what_the_session_does_not_publish_is_no_reading_of_its() {
 #[test]
 fn a_pass_that_moves_the_readings_wakes_the_follows() {
     use tilo_actions::remote::ResourceWake;
-    let services = SessionServices::new(Arc::new(|| {}), "person");
+    let services = SessionServices::new(Arc::new(|| {}));
     let (wake, woken) = ResourceWake::new();
     services.watch_reading(&wake);
     services.readings_moved(1);
@@ -319,7 +319,7 @@ fn a_live_reading_that_changes_reaches_its_follower() {
 
     let offered = Arc::new(std::sync::Mutex::new(serde_json::json!({"offered": []})));
     let moved = Arc::new(AtomicBool::new(false));
-    let session = Arc::new(SessionServices::new(Arc::new(|| {}), "person"));
+    let session = Arc::new(SessionServices::new(Arc::new(|| {})));
     let link = crate::app_wire::Link::new(Arc::new(|| {}));
     session.keep_published(Arc::clone(&link) as _);
     let mut services = tilo_service::Services::default();
@@ -410,7 +410,7 @@ fn a_reading_is_the_callers_only_where_the_read_is_theirs() {
             asked.fetch_add(1, Ordering::SeqCst);
         })
     });
-    let session = Arc::new(SessionServices::new(Arc::new(|| {}), "person"));
+    let session = Arc::new(SessionServices::new(Arc::new(|| {})));
     session.keep_published(Arc::clone(&link) as _);
     let records = super::records::ServiceRecords {
         state: None,
@@ -469,7 +469,7 @@ fn a_reading_is_the_callers_only_where_the_read_is_theirs() {
 /// founded, and a refusal there leaves them with no actions at all.
 #[test]
 fn a_catalogue_asked_as_a_workspace_being_founded_waits_for_it() {
-    let session = Arc::new(SessionServices::new(Arc::new(|| {}), "person"));
+    let session = Arc::new(SessionServices::new(Arc::new(|| {})));
     let host = Host::new(None, Arc::clone(&session));
     let workspace = "6e86cad3-c941-404a-9a19-8ac0ffbe908d";
     session.keep_founding(std::collections::BTreeSet::from([workspace.to_owned()]));
