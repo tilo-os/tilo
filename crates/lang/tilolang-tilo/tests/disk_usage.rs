@@ -51,6 +51,11 @@ mod cases {
             self.asked
                 .borrow_mut()
                 .push((op.to_owned(), input.to_owned()));
+            // The picked folder's walk is the app's own action, run here in batches.
+            if handlers.step.is_some() {
+                self.handlers.borrow_mut().push(handlers.clone());
+                return Ok("files-1".to_owned());
+            }
             if op == "scan" {
                 self.handlers.borrow_mut().push(handlers.clone());
                 Ok("scan-1".to_owned())
@@ -153,6 +158,44 @@ mod cases {
         }
     }
 
+    /// How many folders the wide picked tree holds.
+    const WIDE_FOLDERS: i64 = 300;
+
+    /// A picked tree of a few hundred folders, each with one file, so a walk read one folder at
+    /// a time still ends in seconds.
+    struct Wide;
+
+    impl FilesHost for Wide {
+        fn list(&self, path: &str) -> Result<Vec<Entry>, String> {
+            if path == "/wide" {
+                return Ok((0..WIDE_FOLDERS)
+                    .map(|at| Disk::picked("/wide", &format!("folder-{at}"), true, 0))
+                    .collect());
+            }
+            if let Some(folder) = path.strip_prefix("/wide/") {
+                return Ok(vec![Disk::picked(
+                    path,
+                    &format!("{folder}.bin"),
+                    false,
+                    1_000,
+                )]);
+            }
+            Err(format!("{path}: it is not granted"))
+        }
+
+        fn stat(&self, _path: &str) -> Result<Option<Entry>, String> {
+            Ok(None)
+        }
+
+        fn read(&self, _path: &str) -> Result<Vec<u8>, String> {
+            Err("no file".to_owned())
+        }
+
+        fn watch(&self, _path: &str, _run: &str) -> Result<String, String> {
+            Ok("watch-1".to_owned())
+        }
+    }
+
     /// The app on a device: its window, its engine, and the folders it may read.
     struct Usage {
         rt: Runtime,
@@ -164,10 +207,14 @@ mod cases {
 
     impl Usage {
         fn new() -> Self {
+            Self::with_files(Disk)
+        }
+
+        fn with_files(files: impl FilesHost + 'static) -> Self {
             let engine = Engine::default();
             let rt = Runtime::new(device_store(), TestAuthority::new()).unwrap();
             rt.set_engine(engine.clone());
-            rt.set_device_files(Disk);
+            rt.set_device_files(files);
             let raised = Raised::default();
             rt.set_notices(raised.clone());
             // The session's own package, which Open Disks calls; nothing of it is read here.
@@ -473,14 +520,14 @@ mod cases {
                 vec![Value::resource(&t.root), Value::text("/chosen")],
             );
             assert_eq!(t.text("folder"), "/chosen", "the folder the chooser answered");
-            assert_eq!(t.text("job"), "files", "the walk runs while it reads");
+            assert_eq!(t.text("job"), "files-1", "the walk runs as a job while it reads");
             assert_eq!(t.int("seen_bytes"), 10, "what stands at the top is counted at once");
-            // The walk goes on a few folders at a time, as its trigger runs.
-            for _ in 0..8 {
-                if t.text("job") == "" {
-                    break;
-                }
-                t.act("walked_step", vec![Value::resource(&t.root)]);
+            // The walk's batches read the folders one at a time, and the next runs as soon as
+            // the one before it answers.
+            let mut batches = 0_usize;
+            while t.rt.pump_step_job() {
+                batches = batches.saturating_add(1);
+                assert!(batches < 100, "the walk ends");
             }
             assert_eq!(t.text("job"), "", "the walk ended");
             assert_eq!(
@@ -520,6 +567,41 @@ mod cases {
             assert!(
                 !by_name.iter().any(|(name, ..)| name == ".secret"),
                 "a hidden folder is left out"
+            );
+        }
+
+        phase a_tree_of_a_few_hundred_folders_is_walked_in_seconds;
+        {
+            let t = Usage::with_files(Wide);
+            let began = std::time::Instant::now();
+            t.act(
+                "measure_choice",
+                vec![Value::resource(&t.root), Value::text("/wide")],
+            );
+            assert_eq!(t.text("job"), "files-1", "the walk runs as a job");
+            // Each batch reads a folder and moves the counters at once, so a tree of hundreds
+            // shows its progress while it is read, not only when the whole tree is done.
+            assert!(t.rt.pump_step_job(), "a first batch runs");
+            let seen = t.int("seen_files");
+            assert!(
+                seen > 0 && seen < WIDE_FOLDERS,
+                "the first batch's files are counted at once: {seen}"
+            );
+            assert_ne!(t.text("job"), "", "the walk goes on after that batch");
+            let mut batches = 1_usize;
+            while t.rt.pump_step_job() {
+                batches = batches.saturating_add(1);
+                assert!(batches < 10_000, "the walk ends");
+            }
+            assert_eq!(t.text("job"), "", "the walk ended");
+            assert_eq!(t.int("files"), WIDE_FOLDERS, "every folder's file is counted");
+            assert_eq!(t.int("total"), 1_000 * WIDE_FOLDERS, "and what they take");
+            assert_eq!(t.int("seen_bytes"), t.int("total"), "the progress ended at the total");
+            let took = began.elapsed();
+            assert!(
+                took < std::time::Duration::from_secs(5),
+                "a few hundred folders walk as fast as the files service answers, not one a \
+                 second: {took:?}"
             );
         }
 

@@ -138,8 +138,9 @@ action analyze(a: Analyzer, path: Text, label: Text) uses files, time {
 
 /// Measures the folder the person chose, reading it through the device's files service: a folder
 /// the person picks is one the app's own process has no path to, and every folder under it is
-/// read as the chooser opened the one above. The walk goes on after the press, one folder each
-/// second, so a big folder fills in as it is read.
+/// read as the chooser opened the one above. The folders are walked as batches of a job the press
+/// starts, so what is read fills in as it is read and the batches run as fast as the files
+/// service answers.
 action measure_choice(a: Analyzer, path: Text) uses files, time {
     require path != "" "a folder is named by the path the person chose"
     if a.job != "" { engine.cancel(a.job) }
@@ -171,46 +172,69 @@ action measure_choice(a: Analyzer, path: Text) uses files, time {
             a.seen_bytes = a.total
             a.seen_files = a.files
             a.walking = true
-            a.job = "files"
-            for e in entries {
-                if e.folder and not e.hidden {
-                    a.entries.insert(Measure(name: e.name, path: e.path, bytes: 0, files: 0))
-                    a.todo = a.todo + [e.path]
+            // The folders the walk reads, once each; each folder's entry is made as its tree
+            // is summed, so the page never reads back a folder it has not walked yet.
+            a.todo = entries.filter(e -> e.folder and not e.hidden).map(e -> e.path)
+            match engine.start(j -> walked_step(a, j), "") {
+                .ok(job) => {
+                    a.job = job
+                }
+                .err(why) => {
+                    a.walking = false
+                    a.trouble = why
                 }
             }
         }
     }
 }
 
-/// The folders of a picked folder measured one at a time, so what is read shows as it is read.
-trigger walk_choice(a: Analyzer) every 1s: walked_step(a)
-
-/// Reads the next folder of a picked folder's walk, and sums its tree through the files service:
-/// the folder it stands under says what its tree takes, and the walk ends when none is left.
-action walked_step(a: Analyzer) uses files, time {
-    if not a.walking {
-        return
+/// One batch of a picked folder's walk: reads the next folders and sums their trees through the
+/// files service, so each folder says what its tree takes, and the walk ends when none is left.
+/// The framework calls it again as fast as the batch before it answers.
+action walked_step(a: Analyzer, j: host.Job) -> Text uses files, time {
+    let end = if a.walking {
+        (a.todo_at + batch_folders()).min(a.todo.len())
+    } else {
+        a.todo_at
     }
-    if a.todo_at >= a.todo.len() {
+    let bytes = a.total
+    let files = a.files
+    let unreadable = a.unreadable
+    for at in a.todo_at..end {
+        if let path = a.todo.at(at) {
+            let summed = tree_totals(path)
+            bytes += summed.bytes
+            files += summed.files
+            unreadable += summed.unreadable
+            a.entries.insert(
+                Measure(
+                    name: name_of(path),
+                    path: path,
+                    bytes: summed.bytes,
+                    files: summed.files,
+                ),
+            )
+        }
+    }
+    a.total = bytes
+    a.files = files
+    a.unreadable = unreadable
+    a.todo_at = end
+    a.seen_bytes = bytes
+    a.seen_files = files
+    let finished = (not a.walking) or a.todo_at >= a.todo.len()
+    if finished {
         a.walking = false
         a.job = ""
-        return
     }
-    let next = a.todo.at(a.todo_at) ?? ""
-    a.todo_at = the_next(a.todo_at)
-    let summed = tree_totals(next)
-    if let m = measuring(a, next) {
-        m.bytes = summed.bytes
-        m.files = summed.files
-    }
-    counted(a, summed)
-    a.seen_bytes = a.total
-    a.seen_files = a.files
+    json.encode(Walked(done: a.todo_at, total: a.todo.len(), finished: finished))
 }
 
-/// The walk's place moved on by one.
-fn the_next(at: Int) -> Int {
-    at + 1
+/// How many folders of a picked folder one batch of the walk reads: enough that a run of tens
+/// of thousands of them ends in as many files-service answers as it takes, and few enough that
+/// what the page counts moves as they are read.
+fn batch_folders() -> Int {
+    128
 }
 
 /// What `next` and every folder under it hold, read through the files service: each folder the
@@ -242,27 +266,9 @@ action tree_totals(path: Text) -> Totals uses files {
     Totals(bytes: bytes, files: files, unreadable: unreadable)
 }
 
-/// The walk has read `summed`: what it holds is added to the folder being measured, and to what
-/// the picked folder holds together.
-action counted(
-    a: Analyzer,
-    summed: Totals,
-    total: Int = a.total + summed.bytes,
-    files: Int = a.files + summed.files,
-    unreadable: Int = a.unreadable + summed.unreadable,
-) {
-    a.total = total
-    a.files = files
-    a.unreadable = unreadable
-}
-
-/// The folder of the picked one whose tree holds `path`: the first folder the walk made, deepest
-/// first.
-fn measuring(a: Analyzer, path: Text) -> Option<Measure> {
-    a.entries
-        .filter(m -> path == m.path or path.starts_with(m.path + "/"))
-        .sort_by(m -> m.path.len(), desc)
-        .first()
+/// What the folder at `path` is called: its last part.
+fn name_of(path: Text) -> Text {
+    if let name = path.split("/").filter(p -> p != "").last() { name } else { path }
 }
 
 /// Measures a folder inside the one measured, keeping the way back.
@@ -627,6 +633,13 @@ view measure_row(a: Analyzer, m: Measure) {
 
 type ScanAsk {
     path: Text
+}
+
+/// How far a picked folder's walk has got: what each batch answers, and what the walk's job holds.
+type Walked {
+    done: Int
+    total: Int
+    finished: Bool
 }
 
 /// What the engine says of a measuring as it runs and when it ends.
