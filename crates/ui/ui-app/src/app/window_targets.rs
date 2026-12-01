@@ -292,32 +292,55 @@ impl App {
             .into_iter()
             .filter(|(_, described)| shows(described) && pressable(described).is_some())
             .collect();
-        let chosen = if identity.is_some() {
-            // A field and the button that saves it share the identity of the action they serve:
-            // the button runs it, and pressing what a control does is the button's, where the
-            // field answers only where no other control does.
-            let editing = |described: &tilo_ui_base::accesskit::Node| {
-                matches!(
-                    described.role(),
-                    tilo_ui_base::accesskit::Role::TextInput
-                        | tilo_ui_base::accesskit::Role::MultilineTextInput
-                )
-            };
-            nodes
-                .iter()
-                .find(|(_, described)| !editing(described))
-                .or_else(|| nodes.first())
-                .map(|(node, _)| *node)
-        } else {
-            nodes.first().map(|(node, _)| *node)
+        // A field and the button that saves it share the identity of the action they serve: the
+        // button runs it, and pressing what a control does is the button's, where the field
+        // answers only where no other control does.
+        let editing = |described: &tilo_ui_base::accesskit::Node| {
+            matches!(
+                described.role(),
+                tilo_ui_base::accesskit::Role::TextInput
+                    | tilo_ui_base::accesskit::Role::MultilineTextInput
+            )
         };
-        let Some(chosen) = chosen else {
+        let mut ordered: Vec<(tilo_ui_base::accesskit::NodeId, tilo_ui_base::accesskit::Node)> =
+            Vec::with_capacity(nodes.len());
+        if identity.is_some() {
+            ordered.extend(
+                nodes
+                    .iter()
+                    .filter(|(_, described)| !editing(described))
+                    .cloned(),
+            );
+            ordered.extend(
+                nodes
+                    .iter()
+                    .filter(|(_, described)| editing(described))
+                    .cloned(),
+            );
+        } else {
+            ordered.extend(nodes.iter().cloned());
+        }
+        if ordered.is_empty() {
+            return false;
+        }
+        // One name can stand on more than one node in reading order: the list's row and the row
+        // a view draws inside it. The first node that handles the action is the one pressed; a
+        // node that leaves it to the pointer is clicked where it stands only when no node
+        // handles it, so a press is never only a select beside the control it meant.
+        let mut pointer = None;
+        for (node, _) in ordered {
+            match self.dispatch_a11y_action_checked(node, &verb) {
+                Ok(None) => return true,
+                Ok(Some((x, y))) => {
+                    pointer.get_or_insert((x, y));
+                }
+                Err(_) => {}
+            }
+        }
+        let Some((x, y)) = pointer else {
             return false;
         };
-        let outcome = self.dispatch_a11y_action(chosen, &verb);
-        if let Some((x, y)) = outcome {
-            self.dispatch_semantic_click(x, y);
-        }
+        self.dispatch_semantic_click(x, y);
         true
     }
 
