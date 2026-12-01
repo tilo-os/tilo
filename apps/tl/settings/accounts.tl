@@ -429,12 +429,11 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                             outgoingPort: .some(587),
                         )
                         if why == "" {
-                            set(problem, "").then(set(cloud_kind, ""))
+                            set(problem, "")
+                                .then(set(cloud_kind, ""))
                                 .then(set(address, ""))
                                 .then(set(password, ""))
-                        } else {
-                            set(problem, why)
-                        }
+                        } else { set(problem, why) }
                     }
                 }
             }
@@ -602,19 +601,20 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                                 sign_in: sign_in_item,
                             )
                             if why == "" {
-                                set(problem, "").then(set(form, false))
+                                set(problem, "")
+                                    .then(set(form, false))
                                     .then(set(editing, ""))
                                     .then(set(sign_in_item, ""))
-                                    .then(set(sign_in_choices, []))
+                                    .then(
+                                        set(sign_in_choices, []),
+                                    )
                                     .then(set(address, ""))
                                     .then(set(username, ""))
                                     .then(set(incoming, ""))
                                     .then(set(outgoing, ""))
                                     .then(set(password, ""))
                                     .then(set(identities, ""))
-                            } else {
-                                set(problem, why)
-                            }
+                            } else { set(problem, why) }
                         }
                     }
                 } else {
@@ -633,7 +633,8 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                                 identities: identities.split(",").filter(i -> i != ""),
                             )
                             if why == "" {
-                                set(problem, "").then(set(form, false))
+                                set(problem, "")
+                                    .then(set(form, false))
                                     .then(set(editing, ""))
                                     .then(set(name, ""))
                                     .then(set(address, ""))
@@ -642,9 +643,7 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                                     .then(set(outgoing, ""))
                                     .then(set(password, ""))
                                     .then(set(identities, ""))
-                            } else {
-                                set(problem, why)
-                            }
+                            } else { set(problem, why) }
                         }
                     }
                 }
@@ -1237,9 +1236,7 @@ action add_mail_account(
         identities: identities,
         services: if calendars {
             .some(accounts.AccountServices(mail: true, calendar: true, files: false))
-        } else {
-            .none
-        },
+        } else { .none },
     ) {
         .ok => "",
         .err(why) => why,
