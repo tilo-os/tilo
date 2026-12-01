@@ -361,7 +361,7 @@ impl crate::Session {
                     // the chrome, which a locked session draws nothing of.
                     self.shared.surfaces.clear_panel();
                     self.shared.surfaces.clear_shell();
-                    self.forget_attempts();
+                    self.forget_attempts(lock);
                     lock.lifted();
                 }
                 SessionTransition::Unlocked => {
@@ -370,7 +370,7 @@ impl crate::Session {
                     self.shared
                         .owner_session
                         .changed_by_person(tilo_clock::unix_now_ms());
-                    self.forget_attempts();
+                    self.forget_attempts(lock);
                     lock.lifted();
                     self.lock_layer.borrow_mut().hide();
                 }
@@ -389,9 +389,11 @@ impl crate::Session {
         }
     }
 
-    /// Forget the passwords waiting to be checked and the check in flight: a new lock, or the end
-    /// of one, owes nothing to an attempt given to the one before.
-    fn forget_attempts(&mut self) {
+    /// Forget the passwords waiting to be checked, those the lock took in and the session has not
+    /// taken yet among them, and the check in flight: a new lock, or the end of one, owes nothing
+    /// to an attempt given to the one before.
+    fn forget_attempts(&mut self, lock: &lock_service::Lock) {
+        drop(lock.take_attempts());
         self.unlocking.waiting.clear();
         self.unlocking.checking = None;
     }
@@ -508,6 +510,12 @@ impl crate::Session {
     /// Check the oldest password waiting, off the loop, when no check runs: an attempt given while
     /// another is checked waits for its verdict, so checks never run side by side.
     fn check_next_attempt(&mut self, lock: &lock_service::Lock) {
+        // An unlocked session has no lock for a password to lift: what was given to it is
+        // dropped unchecked, and an accepted one never asks to lift a lock that is not there.
+        if !self.compositor.session_locked() {
+            self.unlocking.waiting.clear();
+            return;
+        }
         if self.unlocking.checking.is_some() || lock.shown().unlocking {
             return;
         }

@@ -684,6 +684,82 @@ fn three_wrong_words_in_a_row_are_checked_one_after_another() {
     assert!(session.compositor().locked(), "no wrong word unlocked it");
 }
 
+/// A check still running when its lock ends another way says nothing of the next lock: lifted
+/// and locked again meanwhile, the session stays locked whatever the old word earned, and the new
+/// lock shows neither a check nor a refusal of a word nobody typed into it.
+#[test]
+fn a_check_of_a_lock_that_ended_says_nothing_of_the_next() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    for word in ["sesame", "omega"] {
+        let heard = std::sync::Arc::new(Heard::default());
+        let (_home, mut session) = locked_hearing(&heard);
+        heard.hold();
+        type_and_enter(&mut session, word);
+        pump(&mut session, &mut [], |session, _| {
+            session.read(LOCK).expect("the session publishes the lock")["checking"] == true
+        });
+        session
+            .compositor()
+            .unlock()
+            .expect("the lock lifts another way");
+        pump(&mut session, &mut [], |session, _| {
+            !session.compositor().locked()
+        });
+        invoke(&mut session, tilo_session::SESSION_RESOURCE, "lock");
+        pump(&mut session, &mut [], |session, _| {
+            session.compositor().locked()
+        });
+        heard.release();
+        left_alone(&mut session, Duration::from_millis(500));
+        assert!(
+            session.compositor().locked(),
+            "{word}, checked for the lock before, lifts none after it"
+        );
+        let lock = session.read(LOCK).expect("the session publishes the lock");
+        assert_eq!(
+            lock["checking"], false,
+            "the new lock checks nothing: {lock}"
+        );
+        assert!(
+            lock["error"].is_null(),
+            "the new lock refuses nothing typed into it: {lock}"
+        );
+    }
+}
+
+/// A password given to a session that is not locked is never checked: there is no lock for it to
+/// lift, and the session goes on as it was.
+#[test]
+fn a_password_given_while_unlocked_is_not_checked() {
+    const DISPLAY: &str = "HEADLESS-1";
+    let heard = std::sync::Arc::new(Heard::default());
+    let home = private_home();
+    let mut session = lockable_session(
+        &home.path().join("collab.sock"),
+        &[OutputConfig::new(DISPLAY, WIDTH, HEIGHT)],
+        std::sync::Arc::clone(&heard) as std::sync::Arc<dyn tilo_session::unlock::PasswordVerifier>,
+    );
+    let _client = mapped(&mut session, "org.example.Terminal");
+    let typed = serde_json::json!({ "password": "sesame" });
+    let empty = serde_json::Map::new();
+    session
+        .invoke(LOCK, "type-password", typed.as_object().unwrap_or(&empty))
+        .expect("a tool types a password");
+    session
+        .invoke(LOCK, "unlock", &empty)
+        .expect("and asks to unlock");
+    left_alone(&mut session, Duration::from_millis(500));
+    assert!(
+        heard.given().is_empty(),
+        "nothing was checked: {:?}",
+        heard.given()
+    );
+    assert!(
+        !session.compositor().locked(),
+        "the session goes on unlocked"
+    );
+}
+
 /// Every word the lock screen publishes to assistive technology, in every window the session
 /// exports: each node's name, description and value. The words the lock says are its own.
 fn lock_words(session: &Session) -> Vec<String> {
