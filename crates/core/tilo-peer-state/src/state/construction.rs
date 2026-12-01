@@ -106,7 +106,7 @@ impl StatePeer {
             },
             surfaces: process_default().0,
             app_surfaces: process_default().1,
-            missed: held::Missed::default(),
+            certificates_asked: held::CertificatesAsked::default(),
             gathering: super::compaction_set::Gathering::default(),
             workspace_host: false,
             own_device: None,

@@ -379,7 +379,7 @@ impl StatePeer {
             },
             surfaces: self.surfaces.clone(),
             app_surfaces: self.app_surfaces.clone(),
-            missed: super::held::Missed::default(),
+            certificates_asked: super::held::CertificatesAsked::default(),
             gathering: super::compaction_set::Gathering::default(),
             workspace_host: self.workspace_host,
             own_device: self.own_device,

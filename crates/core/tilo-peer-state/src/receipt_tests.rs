@@ -1111,11 +1111,10 @@ fn a_write_citing_governance_from_before_its_writers_removal_is_refused() {
 
 /// A replay reaching a peer ahead of the role change its writes were made
 /// under (a server's session that just started, caught up by its server)
-/// holds a writer's first writes and lets the rest go: none of them is
-/// refused, and once the role arrives the held ones apply and the server is
-/// asked to replay the ones let go, which apply then too.
+/// holds every one of the writer's writes, however many: none of them is
+/// refused or let go, and once the role arrives all of them apply.
 #[test]
-fn writes_ahead_of_their_role_change_are_asked_for_again_once_it_arrives() {
+fn writes_ahead_of_their_role_change_all_apply_once_it_arrives() {
     let (mut peer, guest_key, guest) = workspace_with(Role::Viewer);
     let (owner_key, owner) = owner();
     let mut owner_copy = peer.clone();
@@ -1129,7 +1128,7 @@ fn writes_ahead_of_their_role_change_are_asked_for_again_once_it_arrives() {
         .iter()
         .map(collab_types::governance_head)
         .collect();
-    let count = u64::try_from(crate::MAX_HELD_FOR_GOVERNANCE_PER_WRITER).unwrap() + 4;
+    let count = 40;
     // One after the other, as a page writes them: the host, which has the
     // role, takes each in, and the next is written on top of it.
     let writes: Vec<NeighbourMsg> = (1..=count)
@@ -1153,44 +1152,26 @@ fn writes_ahead_of_their_role_change_are_asked_for_again_once_it_arrives() {
         })
         .collect();
     let origin = TransportOrigin::ServerDelta(guest.device_public_key);
-    let mut let_go = Vec::new();
     for write in &writes {
         let report = peer
             .receive_from(origin, write.clone(), at())
             .expect("a write ahead of its role change is not refused");
-        for dropped in &report.dropped {
-            assert!(
-                !matches!(dropped.reason, crate::DropReason::Refused(_)),
-                "let go to be asked for again, never refused: {dropped}"
-            );
-        }
-        let_go.extend(report.dropped);
-    }
-    assert!(
-        !let_go.is_empty(),
-        "past its share of the queue a write is let go"
-    );
-
-    let arrived = peer
-        .receive_from(
-            TransportOrigin::ServerDelta(owner.device_public_key),
-            owner_copy.workspace_message(),
-            at(),
-        )
-        .unwrap();
-    assert!(
-        arrived.replay_wanted,
-        "the role arrived: what was let go waiting for it is asked for again"
-    );
-    for dropped in &let_go {
-        let replayed = &writes[usize::try_from(dropped.sequence).unwrap() - 1];
-        let report = peer.receive_from(origin, replayed.clone(), at()).unwrap();
+        assert!(report.deferred, "it waits for the role change");
         assert!(
-            !report.deferred && report.dropped.is_empty(),
-            "write {} applies once replayed",
-            dropped.sequence
+            report.dropped.is_empty(),
+            "nothing held is let go: {:?}",
+            report.dropped
         );
     }
+    assert_eq!(peer.pending_count(), writes.len());
+
+    peer.receive_from(
+        TransportOrigin::ServerDelta(owner.device_public_key),
+        owner_copy.workspace_message(),
+        at(),
+    )
+    .unwrap();
+    assert_eq!(peer.pending_count(), 0, "every held write is decided");
     assert_eq!(
         value(&peer),
         format!("\"edit {count}\""),
@@ -1719,46 +1700,31 @@ fn an_apps_own_write_waits_for_the_install_a_copy_has_not_read() {
 }
 
 /// An op names no heads of the apps it was written under, so a copy cannot tell an install it
-/// has not read from an app id the workspace never installed: a writer naming one fills no more
-/// than its share of what waits, the rest is let go, never refused, and asked for again once the
-/// copy reads other apps.
+/// has not read from an app id the workspace never installed: every write naming one waits,
+/// however many, none refused or let go, and all are taken in once the copy reads the install.
 #[test]
-fn an_app_the_copy_never_read_installed_fills_no_more_than_its_writers_share() {
+fn every_write_of_an_app_the_copy_never_read_installed_waits_for_it() {
     let (mut peer, key, guest) = workspace_with(Role::Editor);
-    let count = u64::try_from(crate::MAX_HELD_FOR_GOVERNANCE_PER_WRITER).unwrap() + 4;
+    let count = 40;
     let writes: Vec<_> = (1..=count)
         .map(|seq| app_write(&peer, &key, "x", seq))
         .collect();
     let origin = TransportOrigin::ServerDelta(guest.device_public_key);
-    let mut let_go = Vec::new();
     for write in &writes {
         let report = peer
             .receive_from(origin, write.clone(), at())
             .expect("never refused");
+        assert!(report.deferred, "it waits for the install");
         assert!(
-            report
-                .dropped
-                .iter()
-                .all(|dropped| !matches!(dropped.reason, crate::DropReason::Refused(_))),
-            "let go to be asked for again, never refused"
+            report.dropped.is_empty(),
+            "nothing held is let go: {:?}",
+            report.dropped
         );
-        let_go.extend(report.dropped.clone());
     }
-    assert!(!let_go.is_empty(), "past its share a write is let go");
-    let (_, read) = install(&mut peer);
-    assert!(
-        read.replay_wanted,
-        "reading other apps asks for what was let go"
-    );
+    assert_eq!(peer.pending_count(), writes.len());
+    let _read = install(&mut peer);
     assert_eq!(value(&peer), "\"x\"", "what waited is taken in");
-    for dropped in &let_go {
-        let replayed = &writes[usize::try_from(dropped.sequence).unwrap() - 1];
-        let report = peer.receive_from(origin, replayed.clone(), at()).unwrap();
-        assert!(
-            !report.deferred && report.dropped.is_empty(),
-            "applies once replayed"
-        );
-    }
+    assert_eq!(peer.pending_count(), 0, "every held write is decided");
 }
 
 /// Only the app's own writes wait for its install: a member writing the app's records without

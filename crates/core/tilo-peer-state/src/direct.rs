@@ -2021,11 +2021,10 @@ impl DirectSync {
     }
 
     /// Read the other device's retained history again, from where this
-    /// device's replica stands, on the link this device dialled: what a write
-    /// let go here unapplied waited for has landed
-    /// ([`crate::ReceiveOutcome::replay_wanted`]), and the other device
-    /// still keeps the write. Asked while the link reads the history
-    /// already, it reads it once more after.
+    /// device's replica stands, on the link this device dialled: something
+    /// held here waits for what that history carries
+    /// ([`crate::ReceiveOutcome::replay_wanted`]). Asked while the link reads
+    /// the history already, it reads it once more after.
     pub fn ask_replay(&self) {
         self.0.replay.notify_one();
     }
@@ -3318,7 +3317,7 @@ impl DirectSync {
             #[cfg(not(target_arch = "wasm32"))]
             if !dialing {
                 // The other device asks for the history as the link starts,
-                // and again whenever it wants what it let go.
+                // and again whenever it wants more of it.
                 self.answer_store(
                     &mut control,
                     remote,
@@ -3340,10 +3339,9 @@ impl DirectSync {
                 .await?;
             history_in_hand.send_replace(true);
             // The history is in hand: the frames from here on are the live
-            // ones the link brings. A write this device let go unapplied
-            // waits in the other device's history; once what it waited for
-            // lands here, the history is read again from where the replica
-            // stands. A reader of this link that fell behind it asks the same
+            // ones the link brings. When something held here waits for what
+            // the other device's history carries, the history is read again
+            // from where the replica stands. A reader of this link that fell behind it asks the same
             // history for the frames it missed.
             // Installed before the link says it caught up: a caller that
             // waits for that may open a record at once.
@@ -3611,7 +3609,7 @@ impl DirectSync {
 
     /// Answer the dialling device's cursors from this device's store, for as
     /// long as it asks: the history is in its hands once the first answer
-    /// with no more left is sent, and it asks again for what it let go.
+    /// with no more left is sent, and it asks again whenever it wants more.
     ///
     /// Each ask's first round opens with this device's state, its catch-up
     /// ([`Self::catch_up`]): history, which the other device judges as such
@@ -3708,7 +3706,7 @@ impl DirectSync {
         let mut opens_an_ask = true;
         // Whether this ask was answered the state: a tell answers the link's
         // first ask, and every ask after it is answered the state again, so a
-        // change the device let go finds what it waited for.
+        // change held there finds what it waits for.
         let mut state_sent = *opening.answered.borrow();
         // The state an ask opens with that earlier answers had not allocated.
         let mut state = std::collections::VecDeque::new();

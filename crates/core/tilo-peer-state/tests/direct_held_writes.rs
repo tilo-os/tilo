@@ -1,8 +1,7 @@
 //! A write that reaches a member before the change it builds on waits, and is
 //! taken in once that change comes, with nothing else asked of anyone: the
-//! member's apps read it with the change that released it. A write the member
-//! let go is read again from the history its host keeps once the member asks
-//! for it on the link.
+//! member's apps read it with the change that released it. A frame the host's
+//! history gained later is read again once the member asks for it on the link.
 
 use crate::common::{
     addr, localhost_endpoint, members_keys, opened, opened_heads, sealed_write, write_sealed,
@@ -246,8 +245,7 @@ async fn a_write_before_the_change_it_builds_on_merges_once_that_change_comes() 
     );
 
     // A frame the host's history gained after the member caught up reaches
-    // the member once it asks for the history again: what a member does once
-    // a write it let go can be taken in. A line is continuous, so the frame is
+    // the member once it asks for the history again. A line is continuous, so the frame is
     // the one after the member's place on it: a store answers a hole in a line
     // with the record's whole state, not with the frames past the hole.
     let next = b

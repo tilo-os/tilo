@@ -243,7 +243,7 @@ fn a_commit_naming_more_records_than_can_wait_is_refused_by_name() {
     let (child, child_head) = change(&writer, &b, RECORDS[0], "child, named");
     let mut commit = action(&b, &[child_head, child_head]);
     commit.parts.truncate(1);
-    for n in 0..MAX_HELD_INPUTS {
+    for n in 0..super::action_parts::MAX_ACTION_RECORDS {
         commit.parts.push(CommitPart {
             app: APP.into(),
             document: format!("task:{n}"),

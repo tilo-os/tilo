@@ -102,23 +102,14 @@ impl StatePeer {
             return Ok(report);
         }
         let (source, retained_replay) = Self::resolve_origin(origin, &message, now)?;
-        let written = written_route(&message);
         let mut candidate = self.clone();
         // A document frame this lookup already answered for is decided by the real admission
         // once: the strict report would ask the exact index the same question again, after
         // authorizing and verifying the write a second time.
         let strict = exact && !document;
-        let received =
-            candidate.receive_with_context(source, message, now, retained_replay, strict);
-        let mut report = received.inspect_err(|error| {
-            // A device that could not decide the frame has not refused it:
-            // what waited for the writer stays waiting for it.
-            if !error.is_device_failure() {
-                self.forget_refused(source, written.as_ref());
-            }
-        })?;
-        let landed = report.summary.changed || report.summary.metadata_changed;
-        report.summary.replay_wanted |= candidate.missed_landed(landed);
+        let report =
+            candidate.receive_with_context(source, message, now, retained_replay, strict)?;
+        candidate.forget_certified();
         *self = candidate;
         Ok(report)
     }
@@ -555,7 +546,6 @@ impl StatePeer {
                     Held {
                         retained_replay,
                         prerequisite: MissingPrerequisite::Rules,
-                        now,
                     },
                 )
             }
@@ -577,7 +567,6 @@ impl StatePeer {
                         Held {
                             retained_replay,
                             prerequisite: MissingPrerequisite::Rules,
-                            now,
                         },
                     );
                 }
@@ -608,7 +597,6 @@ impl StatePeer {
                         Held {
                             retained_replay,
                             prerequisite: MissingPrerequisite::Certificate,
-                            now,
                         },
                     );
                 }
@@ -635,7 +623,6 @@ impl StatePeer {
                                 Held {
                                     retained_replay,
                                     prerequisite: MissingPrerequisite::Rules,
-                                    now,
                                 },
                             )
                         ),
@@ -997,8 +984,7 @@ impl StatePeer {
                 self.admit_document(source, message, now, false, retained_replay, strict_report)
             }
             Err(error) => Err(error),
-        }
-        .inspect_err(|_| self.forget_refused(source, written.as_ref()))?;
+        }?;
         if let (
             Some((route, sequence)),
             InputDisposition::Accepted(_) | InputDisposition::MetadataOnly,

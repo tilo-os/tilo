@@ -2616,9 +2616,8 @@ pub(crate) fn surface_gate(
 /// `own_refused` is set when any check of the change refuses the app itself, so a change that
 /// also has a part its member had no right to waits too, and is refused once the apps show the
 /// app installed. An op names no heads of the apps it was written under, so a copy cannot tell
-/// an install it has not read from an app that was never installed: what waits is bounded by
-/// its writer's share of the queue ([`crate::MAX_HELD_FOR_GOVERNANCE_PER_WRITER`]), past which
-/// a write is let go and asked for again once this copy reads other apps.
+/// an install it has not read from an app that was never installed: the write waits until this
+/// copy reads other apps ([`StatePeer::redecide_set_aside`]).
 pub(crate) fn sets_aside_refused(
     own_refused: bool,
     installed: bool,

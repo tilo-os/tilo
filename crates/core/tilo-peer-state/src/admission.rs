@@ -255,9 +255,8 @@ impl std::fmt::Display for MissingPrerequisite {
     }
 }
 
-/// An app message the prerequisite queue let go unapplied: what it was and
-/// what it waited for. Never applied, so nothing of it entered the workspace; the
-/// workspace's host still retains it.
+/// An app message this device let go unapplied: what it was and what it
+/// waited for. Never applied, so nothing of it entered the workspace.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DroppedInput {
     pub author: [u8; 32],
@@ -273,12 +272,7 @@ pub struct DroppedInput {
 /// Why a held app message was let go.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DropReason {
-    /// Newer messages needed its place in the bounded queue, and what it
-    /// waited for had not arrived while they came.
-    Superseded,
-    /// It is larger than the queue holds at all.
-    TooLarge,
-    /// Decided again when its place was needed, the workspace refuses it now.
+    /// The workspace refuses it now, as any delivery of it would be.
     Refused(String),
     /// It writes a record outside the part of the workspace this device's own person holds, so
     /// the device keeps none of it.
@@ -295,17 +289,10 @@ impl std::fmt::Display for DroppedInput {
             self.app,
             self.record
         )?;
-        match (&self.reason, &self.waiting_for) {
-            (DropReason::TooLarge, _) => f.write_str("is too large to hold for its prerequisite"),
-            (DropReason::Refused(why), _) => write!(f, "is refused now: {why}"),
-            (DropReason::OutsidePart, _) => {
+        match &self.reason {
+            DropReason::Refused(why) => write!(f, "is refused now: {why}"),
+            DropReason::OutsidePart => {
                 f.write_str("writes a record this device's own person does not read")
-            }
-            (DropReason::Superseded, Some(waiting)) => {
-                write!(f, "waited for {waiting}, which did not arrive")
-            }
-            (DropReason::Superseded, None) => {
-                f.write_str("waited for a prerequisite that no longer applies")
             }
         }
     }

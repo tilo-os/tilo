@@ -3,14 +3,12 @@ use super::{NeighbourMsg, VecDeque};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::state) enum PendingError {
-    Count,
     Bytes,
     Encoding(postcard::Error),
 }
 impl std::fmt::Display for PendingError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Count => formatter.write_str("durable pending queue exceeds entry limit"),
             Self::Bytes => formatter.write_str("durable pending queue byte accounting mismatch"),
             Self::Encoding(error) => error.fmt(formatter),
         }
@@ -21,9 +19,6 @@ pub(in crate::state) fn validate(
     pending: &VecDeque<([u8; 32], NeighbourMsg, bool)>,
     declared: usize,
 ) -> Result<(), PendingError> {
-    if pending.len() > crate::state::MAX_HELD_INPUTS {
-        return Err(PendingError::Count);
-    }
     // The closed NeighbourMsg Serialize graph borrows its fixed scalars and
     // owned fields. Counting writes neither allocates nor copies payloads.
     let mut measured = 0usize;
@@ -32,7 +27,7 @@ pub(in crate::state) fn validate(
             .map_err(PendingError::Encoding)?;
         measured = measured.checked_add(size).ok_or(PendingError::Bytes)?;
     }
-    if measured != declared || declared > crate::state::MAX_HELD_BYTES {
+    if measured != declared {
         return Err(PendingError::Bytes);
     }
     Ok(())

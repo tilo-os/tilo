@@ -299,10 +299,6 @@ fn install(workspace: BusyWorkspace) -> (tempfile::TempDir, DeviceWorkspaces, Bu
 fn joining_a_busy_public_workspace_never_fails_because_of_how_many_messages_it_has() {
     let workspace = busy_workspace(50);
     assert!(
-        workspace.complete_bootstrap.governance_messages.len() > 30 * crate::MAX_HELD_INPUTS,
-        "the replay holds far more than the prerequisite queue ever does"
-    );
-    assert!(
         workspace.complete_bootstrap.governance_messages.len() > 2000,
         "the bootstrap carries every message"
     );
@@ -334,9 +330,8 @@ const BATCH: usize = 256;
 
 #[test]
 fn a_busy_workspaces_messages_are_authorized_and_visible_once_its_app_syncs() {
-    // Still many times what the prerequisite queue holds.
     let (_directory, owner, workspace) = install(busy_workspace(20));
-    assert!(workspace.sync.len() > 12 * crate::MAX_HELD_INPUTS);
+    assert!(workspace.sync.len() > 750, "a busy workspace's sync");
     let id = WorkspaceId::parse(WORKSPACE).unwrap();
     let inputs = workspace.sync.len();
     let started = std::time::Instant::now();

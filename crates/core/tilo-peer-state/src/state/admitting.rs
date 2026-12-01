@@ -92,7 +92,6 @@ impl StatePeer {
         // the only one ever applied under it.
         if report.summary.deferred {
             self.forget_held(source, &message);
-            self.forget_refused(source, super::written_route(&message).as_ref());
         }
         Ok(report)
     }
@@ -202,35 +201,6 @@ impl StatePeer {
                 },
             ));
         }
-        let route = Route {
-            app: app_id.clone(),
-            record: document_id.clone(),
-        };
-        if !local_app
-            && self
-                .overtakes_let_go(&route, source, envelope.seq)
-                .is_some()
-        {
-            // Let go too: the workspace's host retains it and replays it after
-            // the earlier write, in the order its author wrote them.
-            let waiting = MissingPrerequisite::EarlierWrite;
-            let input = DroppedInput {
-                author: source,
-                app: app_id,
-                record: document_id,
-                sequence: envelope.seq,
-                waiting_for: Some(waiting.clone()),
-                reason: crate::admission::DropReason::Superseded,
-            };
-            self.remember_missed(&input, envelope.encryption.is_none());
-            return Ok(AdmissionReport::new(
-                InputDisposition::RetryLater(waiting),
-                ReceiveOutcome {
-                    dropped: vec![input],
-                    ..Default::default()
-                },
-            ));
-        }
         // A retained frame is history by nature: its author signed it when it
         // was fresh, and a store or relay hands it over later. It is decided as
         // of its own timestamp, never re-signed.
@@ -299,7 +269,6 @@ impl StatePeer {
                     Held {
                         retained_replay,
                         prerequisite,
-                        now,
                     },
                 )?;
                 if let Some(waiting) = waiting {
@@ -484,7 +453,6 @@ impl StatePeer {
                     Held {
                         retained_replay,
                         prerequisite: MissingPrerequisite::CausalDependencies,
-                        now,
                     },
                 );
             }
@@ -538,7 +506,6 @@ impl StatePeer {
                         Held {
                             retained_replay,
                             prerequisite: MissingPrerequisite::DocumentCheckpoint,
-                            now,
                         },
                     );
                 }
@@ -586,7 +553,6 @@ impl StatePeer {
                         Held {
                             retained_replay,
                             prerequisite: MissingPrerequisite::CausalDependencies,
-                            now,
                         },
                     );
                 }
@@ -632,7 +598,6 @@ impl StatePeer {
                 Held {
                     retained_replay,
                     prerequisite: MissingPrerequisite::DocumentCheckpoint,
-                    now,
                 },
             );
         }
@@ -677,7 +642,6 @@ impl StatePeer {
                     Held {
                         retained_replay,
                         prerequisite: MissingPrerequisite::CheckpointCoverage,
-                        now,
                     },
                 );
             };
@@ -695,7 +659,6 @@ impl StatePeer {
                     Held {
                         retained_replay,
                         prerequisite: MissingPrerequisite::CheckpointCoverage,
-                        now,
                     },
                 );
             }
@@ -773,7 +736,6 @@ impl StatePeer {
                 Held {
                     retained_replay,
                     prerequisite: MissingPrerequisite::DocumentCheckpoint,
-                    now,
                 },
             );
         }
@@ -803,7 +765,6 @@ impl StatePeer {
                     Held {
                         retained_replay,
                         prerequisite: MissingPrerequisite::CausalDependencies,
-                        now,
                     },
                 );
             }

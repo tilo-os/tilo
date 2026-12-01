@@ -2306,31 +2306,30 @@ tilo_test_env::scenario! {
         }
     }
 
-    phase a_checkpoint_founds_its_record_behind_sealed_changes_let_go;
-    // Sealed changes that came before the record's checkpoint, more than the
-    // held queue keeps: the ones let go are no base the checkpoint waits
-    // behind. It founds the record, and the host is asked for what was let go.
+    phase a_checkpoint_founds_its_record_and_takes_in_every_sealed_change_held_before_it;
+    // Sealed changes that came before the record's checkpoint, more than any
+    // bound the held queue once had: every one is held, none let go, and the
+    // checkpoint founds the record and takes all of them in.
     {
         let mut f = fixture();
         let now = f.now;
         let keys = f.keys();
         let mut author = Author::new(&f.replica);
         let mut changes = Vec::new();
-        for n in 0..=held::MAX_HELD_INPUTS {
+        for n in 0..=100 {
             let change = put(&mut f.replica, &f.other, &keys, &author.edit("value", &n.to_string()), now);
             changes.push(change);
         }
         let saved = checkpoint(&f.replica, &keys, &f.owner, now);
 
         let mut fresh = f.fresh();
-        let mut let_go = 0;
         for change in changes {
             let report = fresh
                 .receive_from_report(origin(&f.other), change, now)
                 .unwrap();
-            let_go += report.summary().dropped.len();
+            assert!(report.summary().dropped.is_empty(), "nothing held is let go");
         }
-        assert!(let_go > 0, "the held queue let a change go");
+        assert_eq!(fresh.pending_count(), 101);
         let report = fresh
             .receive_from_report(origin(&f.owner), saved.clone(), now)
             .unwrap();
@@ -2339,7 +2338,8 @@ tilo_test_env::scenario! {
             "the checkpoint founds the record: {:?}",
             report.primary()
         );
-        assert!(report.replay_wanted, "what was let go is asked for again");
+        assert!(report.summary().dropped.is_empty(), "nothing held is let go");
+        assert_eq!(fresh.pending_count(), 0, "every held change is decided");
         assert_eq!(held(&fresh).first(), Some(&envelope_of(&saved)));
     }
 }

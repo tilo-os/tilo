@@ -40,7 +40,7 @@ fn deferred() -> (StatePeer, NeighbourMsg, SystemTime) {
 }
 
 tilo_test_env::scenario! {
-    fn bounded_pending_counts_and_bounds_what_waits;
+    fn the_held_queue_counts_what_waits;
 
     phase bounded_pending_counts_actual_signed_deferred_message;
     {
@@ -70,7 +70,7 @@ tilo_test_env::scenario! {
         assert!(doc.get(ROOT, "pending-descendant").unwrap().is_some());
     }
 
-    phase bounded_pending_preserves_exact_count_and_declared_byte_denials;
+    phase a_restored_queue_is_refused_only_when_its_byte_accounting_is_wrong;
     {
         let (peer, _, now) = deferred();
         let bytes = peer.durable().unwrap();
@@ -79,51 +79,25 @@ tilo_test_env::scenario! {
             validate(&durable.pending, durable.pending_bytes + 1),
             Err(PendingError::Bytes)
         );
+        // However many wait, a queue whose bytes are counted right is restored whole.
         let item = durable.pending.front().unwrap().clone();
-        durable.pending = std::iter::repeat_n(item, 65).collect();
-        assert_eq!(
-            validate(&durable.pending, usize::MAX),
-            Err(PendingError::Count)
-        );
+        let size = durable.pending_bytes;
+        durable.pending = std::iter::repeat_n(item, 200).collect();
+        durable.pending_bytes = size * 200;
+        assert_eq!(validate(&durable.pending, durable.pending_bytes), Ok(()));
         let bytes = postcard::to_allocvec(&durable).unwrap();
-        assert_eq!(
-            StatePeer::restore(
-                &bytes,
-                peer.workspace_id(),
-                peer.owner_certificates()[0].clone(),
-                peer.certificates(),
-                RevocationList::new(),
-                now
-            )
-            .err()
-            .unwrap(),
-            "durable pending queue exceeds entry limit"
-        );
+        let restored = StatePeer::restore(
+            &bytes,
+            peer.workspace_id(),
+            peer.owner_certificates()[0].clone(),
+            peer.certificates(),
+            RevocationList::new(),
+            now,
+        )
+        .unwrap();
+        assert_eq!(restored.pending_count(), 200);
         let empty = VecDeque::new();
         assert_eq!(validate(&empty, 0), Ok(()));
-        assert_eq!(
-            validate(&empty, 4 * 1024 * 1024 + 1),
-            Err(PendingError::Bytes)
-        );
-    }
-
-    phase bounded_pending_enforces_four_mib_at_literal_serialized_boundary;
-    {
-        let limit = 4 * 1024 * 1024;
-        let mut message = NeighbourMsg::SyncResp {
-            workspace: String::new(),
-            changes: vec![vec![0; limit]],
-        };
-        let overhead = postcard::to_allocvec(&message).unwrap().len() - limit;
-        if let NeighbourMsg::SyncResp { changes, .. } = &mut message {
-            changes[0].truncate(limit - overhead);
-        }
-        assert_eq!(postcard::to_allocvec(&message).unwrap().len(), limit);
-        let mut queue = VecDeque::from([([0; 32], message, false)]);
-        validate(&queue, limit).unwrap();
-        if let NeighbourMsg::SyncResp { changes, .. } = &mut queue[0].1 {
-            changes[0].push(0);
-        }
-        assert_eq!(validate(&queue, limit + 1), Err(PendingError::Bytes));
+        assert_eq!(validate(&empty, 1), Err(PendingError::Bytes));
     }
 }

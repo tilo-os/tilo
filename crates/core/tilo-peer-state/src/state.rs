@@ -108,7 +108,6 @@ pub(crate) mod seed;
 mod workspace_name;
 mod workspace_settings;
 use held::Held;
-pub use held::{MAX_HELD_BYTES, MAX_HELD_FOR_GOVERNANCE_PER_WRITER, MAX_HELD_INPUTS};
 #[cfg(test)]
 pub use seed::seed_workspace_at;
 pub use seed::{seed_workspace, workspace_seed};
@@ -230,14 +229,14 @@ pub struct ReceiveOutcome {
     pub rejected: usize,
     pub metadata_changed: bool,
     pub incomplete: Option<String>,
-    /// App messages let go unapplied, each with why
-    /// ([`StatePeer`]'s prerequisite queue, and a change to a record outside the
-    /// part of the workspace this device's own person holds): never a refusal
-    /// of the write's author.
+    /// App messages let go unapplied, each with why: a change to a record
+    /// outside the part of the workspace this device's own person holds, or a
+    /// held write the workspace refuses now. Never a refusal of the write's
+    /// author, and never a held message let go to make room: those wait for
+    /// as long as what they wait for takes.
     pub dropped: Vec<DroppedInput>,
-    /// Something a message let go earlier waited for has landed: ask the
-    /// workspace's host to replay what it retains, so that message is decided
-    /// again.
+    /// Ask the workspace's host to replay what it retains: a held write waits
+    /// for its author's certificate, which that state carries.
     pub replay_wanted: bool,
     /// The input left a workspace change or record write waiting for history
     /// this peer lacks: its sender is asked for its state (`SyncReq`).
@@ -413,8 +412,8 @@ pub struct StatePeer {
     /// The app surface each app's changes this peer signs are decided
     /// against, by app id: what the host launched the app with.
     app_surfaces: AppSurfaces,
-    /// What app messages let go unapplied waited for. Never persisted.
-    missed: held::Missed,
+    /// The authors whose certificate the host was asked for. Never persisted.
+    certificates_asked: held::CertificatesAsked,
     /// The pieces of segmented compactions not yet whole. Never persisted.
     gathering: compaction_set::Gathering,
     /// Whether this is a workspace host's copy of the workspace

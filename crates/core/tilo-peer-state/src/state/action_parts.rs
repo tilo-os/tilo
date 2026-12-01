@@ -8,11 +8,9 @@
 //! ones in with it, in one admission, so the records change together and one report says so.
 //! A write with no commit, or with a commit naming its own record alone, is taken in as before.
 //!
-//! What waits is bounded as everything in the queue is ([`super::held::MAX_HELD_INPUTS`],
-//! [`super::held::MAX_HELD_BYTES`]), and a commit naming more records than the queue can keep is
-//! refused. An action whose writes are let go to make room is let go whole, and so is an action
-//! whose author wrote one of its records again after it: that later write is taken in, and the
-//! action's write to the record never can be. Either way the report's `dropped` names the action.
+//! A commit naming more records than [`MAX_ACTION_RECORDS`] is refused. An action whose author
+//! wrote one of its records again after it is let go whole: that later write is taken in, and the
+//! action's write to the record never can be. The report's `dropped` names the action.
 //!
 //! A sealed write carries its commit inside what only the record's readers open, so it is taken
 //! in as it comes, and its readers decide it as they open it: until every other record the
@@ -27,6 +25,9 @@ use super::{
     NeighbourMsg, Route, StatePeer, SystemTime,
 };
 use crate::admission::DropReason;
+
+/// Most records one action's writes wait for each other across.
+pub(crate) const MAX_ACTION_RECORDS: usize = 64;
 
 /// The commit `message`, a record write in the clear, carries, when it names more than the
 /// record it was written to. `None` for any other message, and for a sealed write.
@@ -130,7 +131,6 @@ impl StatePeer {
                 Held {
                     retained_replay,
                     prerequisite: wait,
-                    now,
                 },
             );
         }
@@ -155,7 +155,6 @@ impl StatePeer {
                         Held {
                             retained_replay,
                             prerequisite: wait,
-                            now,
                         },
                     );
                 }
@@ -210,11 +209,11 @@ impl StatePeer {
                 "it names no write to {app_id}/{document_id}, where it arrived"
             )));
         };
-        if commit.parts.len() > super::held::MAX_HELD_INPUTS {
+        if commit.parts.len() > MAX_ACTION_RECORDS {
             return Err(refuse(format!(
                 "it names {} records; at most {} wait for each other",
                 commit.parts.len(),
-                super::held::MAX_HELD_INPUTS
+                MAX_ACTION_RECORDS
             )));
         }
         // The commit names the changes the action made in each record: the write to this one
@@ -345,9 +344,6 @@ impl StatePeer {
                 )
             })
             .collect();
-        for input in &let_go {
-            self.remember_missed(input, true);
-        }
         let_go
     }
 

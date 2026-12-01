@@ -1,9 +1,8 @@
 //! The prerequisite queue holds an app message while what it waits for is
-//! still in flight. It is bounded, and it never refuses the input being
-//! admitted: a held message whose prerequisite does not come is let go with
-//! why, and the workspace goes on.
+//! still in flight. It never refuses the input being admitted and never lets
+//! a held message go to make room: however many wait, each is taken in once
+//! what it waits for lands.
 use super::*;
-use crate::DropReason;
 use crate::admission_tests::seeded;
 use collab_types::CommitNamed as _;
 use ed25519_dalek::SigningKey;
@@ -52,78 +51,58 @@ fn value(peer: &StatePeer, name: &str) -> Option<String> {
 }
 
 tilo_test_env::scenario! {
-    fn a_held_message_is_let_go_applied_or_asked_for_again;
+    fn every_held_message_is_kept_until_it_applies;
 
-    phase a_held_message_whose_prerequisite_never_comes_is_let_go_with_why_and_the_workspace_goes_on;
+    phase a_write_storm_waiting_for_the_change_it_builds_on_is_taken_in_whole_once_it_lands;
     {
         let (mut receiver, key, _, _, now) = seeded();
         receiver.select_exact_admissions().unwrap();
         let mut author = receiver.clone();
-        let write = incremental(&mut author, &key, now, "kept");
-        let stranger = SigningKey::from_bytes(&[77; 32]);
-        let origin = crate::fixture::origin(&stranger);
-        let first = receiver
-            .receive_from_report(origin, as_author(&write, &stranger, 1), now)
-            .unwrap();
-        assert_eq!(
-            first.primary(),
-            &InputDisposition::RetryLater(MissingPrerequisite::Certificate)
-        );
-        // Fill the queue behind it: every one is held, none refused.
-        for seq in 2..=u64::try_from(MAX_HELD_INPUTS).unwrap() {
-            let report = receiver
-                .receive_from_report(origin, as_author(&write, &stranger, seq), now)
-                .unwrap();
-            assert!(report.summary().dropped.is_empty());
-        }
-        assert_eq!(receiver.pending_count(), MAX_HELD_INPUTS);
-        let next = u64::try_from(MAX_HELD_INPUTS).unwrap() + 1;
-        let report = receiver
-            .receive_from_report(origin, as_author(&write, &stranger, next), now)
-            .expect("a full prerequisite queue must never refuse the input being admitted");
-        assert_eq!(
-            report.primary(),
-            &InputDisposition::RetryLater(MissingPrerequisite::Certificate)
-        );
-        let [dropped] = report.summary().dropped.as_slice() else {
-            panic!(
-                "the oldest held message is let go: {:?}",
+        let member = crate::fixture::origin(&key);
+        let first = incremental(&mut author, &key, now, "first");
+        // One writer's storm, every write on the one before it, all reaching this device
+        // ahead of the change the first builds on: far more than one writer or the whole
+        // queue was ever held for.
+        let storm: Vec<NeighbourMsg> = (1..=150)
+            .map(|n| incremental(&mut author, &key, now, &format!("storm {n}")))
+            .collect();
+        for write in &storm {
+            let report = receiver.receive_from_report(member, write.clone(), now).unwrap();
+            assert_eq!(
+                report.primary(),
+                &InputDisposition::RetryLater(MissingPrerequisite::CausalDependencies)
+            );
+            assert!(
+                report.summary().dropped.is_empty(),
+                "a held write is never let go: {:?}",
                 report.summary().dropped
             );
-        };
-        assert_eq!(dropped.author, stranger.verifying_key().to_bytes());
-        assert_eq!(dropped.sequence, 1, "the message held longest goes first");
-        assert_eq!(dropped.waiting_for, Some(MissingPrerequisite::Certificate));
-        assert_eq!(dropped.reason, DropReason::Superseded);
-        assert!(
-            dropped.to_string().contains("its author's certificate"),
-            "the reason names what it waited for: {dropped}"
-        );
-        assert_eq!(receiver.pending_count(), MAX_HELD_INPUTS);
-        // The queue survives a restart within its bounds.
-        let restored = StatePeer::restore(
+        }
+        assert_eq!(receiver.pending_count(), storm.len());
+        // A restart keeps every one of them.
+        let mut receiver = StatePeer::restore(
             &receiver.durable().unwrap(),
             receiver.workspace_id(),
             receiver.owner_certificates()[0].clone(),
-            vec![],
+            receiver.certificates(),
             RevocationList::new(),
             now,
         )
         .unwrap();
-        assert_eq!(restored.pending_count(), MAX_HELD_INPUTS);
-        // A member's write is still admitted, and nothing let go was applied.
-        let admitted = receiver
-            .receive_from_report(
-                crate::fixture::origin(&key),
-                write,
-                now,
-            )
-            .unwrap();
-        assert!(matches!(admitted.primary(), InputDisposition::Accepted(_)));
-        assert_eq!(value(&receiver, "kept").as_deref(), Some("kept"));
+        assert_eq!(receiver.pending_count(), storm.len());
+        // What they build on lands: every write of the storm is taken in.
+        let landed = receiver.receive_from_report(member, first, now).unwrap();
+        assert!(matches!(landed.primary(), InputDisposition::Accepted(_)));
+        assert!(landed.summary().dropped.is_empty());
+        assert_eq!(receiver.pending_count(), 0, "nothing still waits");
+        assert_eq!(value(&receiver, "first").as_deref(), Some("first"));
+        for n in 1..=storm.len() {
+            let name = format!("storm {n}");
+            assert_eq!(value(&receiver, &name).as_deref(), Some(name.as_str()), "{name}");
+        }
     }
 
-    phase one_writer_filling_the_queue_pushes_out_only_its_own_writes;
+    phase a_device_the_workspace_never_named_has_every_write_held_and_none_pushes_out_another;
     {
         let (mut receiver, owner_key, member_key, member, now) = seeded();
         receiver.select_exact_admissions().unwrap();
@@ -143,26 +122,17 @@ tilo_test_env::scenario! {
             held.primary(),
             &InputDisposition::RetryLater(MissingPrerequisite::Certificate)
         );
-        // A stranger fills the rest of the queue, then writes past it: only its own writes go.
+        // A stranger writes many times: every write is held, and none pushes out another's.
         let stranger = SigningKey::from_bytes(&[78; 32]);
         let origin = crate::fixture::origin(&stranger);
-        let mut let_go = Vec::new();
-        for seq in 1..=u64::try_from(MAX_HELD_INPUTS).unwrap() + 4 {
+        for seq in 1..=100 {
             let report = receiver
                 .receive_from_report(origin, as_author(&filler, &stranger, seq), now)
                 .unwrap();
-            let_go.extend(report.summary().dropped.iter().cloned());
+            assert!(report.summary().dropped.is_empty());
         }
-        assert_eq!(let_go.len(), 5, "the stranger's writes past the queue are let go");
-        assert!(
-            let_go
-                .iter()
-                .all(|input| input.author == stranger.verifying_key().to_bytes()),
-            "another writer's held write is never pushed out: {let_go:?}"
-        );
-        assert_eq!(receiver.pending_count(), MAX_HELD_INPUTS);
-        // Its certificate arrives: the member's write held all along is taken in, with nothing
-        // else admitted beside it.
+        assert_eq!(receiver.pending_count(), 101);
+        // The member's certificate arrives: its write held all along is taken in.
         receiver
             .receive_from(
                 TransportOrigin::UntrustedPresence(member.device_public_key),
@@ -175,11 +145,11 @@ tilo_test_env::scenario! {
             )
             .unwrap();
         assert_eq!(value(&receiver, "late").as_deref(), Some("late"));
+        assert_eq!(receiver.pending_count(), 100, "the stranger's writes still wait");
         let admitted = receiver
             .receive_from_report(crate::fixture::origin(&owner_key), filler, now)
             .unwrap();
         assert!(matches!(admitted.primary(), InputDisposition::Accepted(_)));
-        assert_eq!(value(&receiver, "late").as_deref(), Some("late"));
     }
 
     phase a_write_waiting_for_its_authors_certificate_asks_for_the_state_that_names_it;
@@ -216,81 +186,5 @@ tilo_test_env::scenario! {
             )
             .unwrap();
         assert!(!again.summary().replay_wanted);
-    }
-
-    phase a_message_let_go_is_asked_for_again_once_what_it_waited_for_lands_and_then_applies;
-    {
-        let (mut receiver, key, _, _, now) = seeded();
-        receiver.select_exact_admissions().unwrap();
-        let mut author = receiver.clone();
-        let first = incremental(&mut author, &key, now, "first");
-        let second = incremental(&mut author, &key, now, "second");
-        let member = crate::fixture::origin(&key);
-        let held = receiver
-            .receive_from_report(member, second.clone(), now)
-            .unwrap();
-        assert_eq!(
-            held.primary(),
-            &InputDisposition::RetryLater(MissingPrerequisite::CausalDependencies)
-        );
-        // The member's own later writes fill the queue behind it, and the change they build on
-        // has not come.
-        let stranger = SigningKey::from_bytes(&[79; 32]);
-        let origin = crate::fixture::origin(&stranger);
-        let mut let_go = Vec::new();
-        for seq in 1..=u64::try_from(MAX_HELD_INPUTS).unwrap() {
-            let later = incremental(&mut author, &key, now, &format!("later {seq}"));
-            let report = receiver.receive_from_report(member, later, now).unwrap();
-            assert!(
-                !report.summary().replay_wanted,
-                "nothing it waited for landed yet"
-            );
-            let_go.extend(report.summary().dropped.iter().cloned());
-        }
-        assert!(
-            let_go
-                .iter()
-                .any(|input| input.author == key.verifying_key().to_bytes()
-                    && input.waiting_for == Some(MissingPrerequisite::CausalDependencies)),
-            "the member's change was let go: {let_go:?}"
-        );
-        assert_eq!(value(&receiver, "second"), None);
-        // What it built on arrives: the workspace's host is asked to replay.
-        let landed = receiver.receive_from_report(member, first, now).unwrap();
-        assert!(matches!(landed.primary(), InputDisposition::Accepted(_)));
-        assert!(
-            landed.summary().replay_wanted,
-            "a message let go must not be gone for good: its prerequisite landed, so it is asked for again"
-        );
-        // The host's replay delivers it again, and now it applies.
-        let replayed = receiver.receive_from_report(member, second, now).unwrap();
-        assert!(matches!(replayed.primary(), InputDisposition::Accepted(_)));
-        assert_eq!(value(&receiver, "second").as_deref(), Some("second"));
-        // What landed is forgotten: a member's next write is no reason to ask.
-        let writer = receiver
-            .receive_from_report(member, incremental(&mut author, &key, now, "after"), now)
-            .unwrap();
-        assert!(!writer.summary().replay_wanted);
-        // A device this replica names nowhere is asked about once, for the state that names it,
-        // and not for each of its writes after.
-        let again = receiver
-            .receive_from_report(
-                origin,
-                as_author(&incremental(&mut author, &key, now, "x"), &stranger, 900),
-                now,
-            )
-            .unwrap();
-        assert!(
-            again.summary().replay_wanted,
-            "an unknown device's first write asks for the state that names it"
-        );
-        let twice = receiver
-            .receive_from_report(
-                origin,
-                as_author(&incremental(&mut author, &key, now, "y"), &stranger, 901),
-                now,
-            )
-            .unwrap();
-        assert!(!twice.summary().replay_wanted);
     }
 }

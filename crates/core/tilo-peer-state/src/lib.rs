@@ -79,16 +79,15 @@ pub use state::{CHANNELS as REGISTRY_CHANNELS, PackageRegistry, RevokedPublisher
 pub use state::{
     CLOCK_SKEW_NS, COPY_POLICY_KEY, CopyPolicy, CopyRole, CopyStatus, DONE_KEY, DelegateInactive,
     DelegatedAgent, Done, HELD_COPIES_KEY, HeldCopy, HeldDocument, HolderCopy, InstalledApp,
-    KeptDocument, LEASES_KEY, Lease, LeaseClaim, MAX_HELD_BYTES,
-    MAX_HELD_FOR_GOVERNANCE_PER_WRITER, MAX_HELD_INPUTS, MemberListAccess, MembershipError,
-    Missing, NotAdmitted, OpenSealedError, OpenedDocument, OpenedHistory, OpenedWrite,
-    PeerDocumentCapture, PeerDocumentReadError, PeerGovernance, PeerGovernanceMut, PeerOutboxMut,
-    PeerPublication, PeerPublicationMut, PeerWorkspace, PeerWorkspaceMut, PlacedDevice,
-    ReceiveOutcome, SCHEDULES_KEY, SeedDocument, SeedState, Shortfall, StatePeer, TransportOrigin,
-    UnmergedReason, WORKSPACE_KEEPING_DEVICES_KEY, committed_document_revision,
-    decide_with_surfaces, default_surfaces, entry_digest, holder_role, peer_handle, seed_workspace,
-    trigger_mark, unranked, workspace_device_actor_at, workspace_host_actor,
-    workspace_host_actor_at, workspace_seed,
+    KeptDocument, LEASES_KEY, Lease, LeaseClaim, MemberListAccess, MembershipError, Missing,
+    NotAdmitted, OpenSealedError, OpenedDocument, OpenedHistory, OpenedWrite, PeerDocumentCapture,
+    PeerDocumentReadError, PeerGovernance, PeerGovernanceMut, PeerOutboxMut, PeerPublication,
+    PeerPublicationMut, PeerWorkspace, PeerWorkspaceMut, PlacedDevice, ReceiveOutcome,
+    SCHEDULES_KEY, SeedDocument, SeedState, Shortfall, StatePeer, TransportOrigin, UnmergedReason,
+    WORKSPACE_KEEPING_DEVICES_KEY, committed_document_revision, decide_with_surfaces,
+    default_surfaces, entry_digest, holder_role, peer_handle, seed_workspace, trigger_mark,
+    unranked, workspace_device_actor_at, workspace_host_actor, workspace_host_actor_at,
+    workspace_seed,
 };
 pub use state::{Captured, changes_since, saved_whole};
 /// The durable layout a replica's state is written in ([`StatePeer::durable`]).
@@ -134,7 +133,7 @@ pub use admission::{
     AdmissionError, AdmissionReport, InputDisposition, MAX_EXACT_ADMISSION_BYTES,
     MAX_EXACT_ADMISSIONS, MissingPrerequisite, Released,
 };
-pub(crate) use admission::{CopiedDevice, DocumentAdmission, DropReason};
+pub(crate) use admission::{CopiedDevice, DocumentAdmission};
 pub(crate) use state::{CHECKPOINT_CHECKS_KEY, SealCheckpoint, keeping_devices_of};
 #[cfg(test)]
 pub(crate) use state::{ImportedHistory, Reseal, UnmergedWrite, seed_workspace_at};
