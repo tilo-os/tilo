@@ -96,13 +96,17 @@ fn live_window<A: ResourceApp>(
     directory: &std::path::Path,
 ) -> Result<(ui_app::application::AppComponent, ComponentRunnerInputs), LaunchError> {
     let definition = definition::<A>();
-    let mut prepared = prepare_on(
+    let prepared = prepare_on(
         &mut host,
         definition,
         INSTANCE,
         None,
         ComponentRunnerInputs::from_native_process(),
     )?;
+    // The window's settings and files are the private profile's too, never the person's: a
+    // window that keeps where the person was, or a file it wrote, writes it in this profile,
+    // so a window another test opens reads none of it.
+    let mut prepared = super::profile::in_profile(prepared, directory, definition.app_id());
     prepared
         .context
         .provide_content(super::profile::window_content(directory));
