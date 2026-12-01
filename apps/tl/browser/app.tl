@@ -673,7 +673,7 @@ default view address_page for Address
 
 /// Opens a page in a window of its own. Every window of the app is one page; what it shows, its
 /// address and its own back and forward are the system's.
-primary action new_page(b: Browser) -> Page (icon: .plus, label: "New page", key: "t") {
+primary action new_page(b: Browser) -> Page (icon: .plus, label: "New page", key: "Ctrl+T") {
     b.pages.insert(Page(url: b.homepage, title: ""))
 }
 

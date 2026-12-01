@@ -469,7 +469,7 @@
     {
       "action": "new_page",
       "label": "New page",
-      "key": "t"
+      "key": "Ctrl+t"
     },
     {
       "action": "new_private_page",

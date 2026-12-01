@@ -201,6 +201,18 @@ mod cases {
             Self::built(true)
         }
 
+        /// The chord the app declares for the action `name`.
+        #[allow(
+            dead_code,
+            reason = "read by the test that a window's commands are chords"
+        )]
+        fn chord(&self, name: &str) -> Option<String> {
+            self.app
+                .meta()
+                .action_named(name)
+                .and_then(|action| action.key.clone())
+        }
+
         /// A Browser nobody vouched for: a call it makes into another app's action asks the
         /// person first, as one from an app the workspace has not trusted does.
         fn untrusted() -> Self {
@@ -613,6 +625,27 @@ mod cases {
             ],
         );
         b
+    }
+
+    /// A window's commands are command chords: a browser's new page answers Ctrl+T, the key a
+    /// person presses, never the plain letter a page's own typing takes.
+    #[test]
+    fn the_new_page_action_answers_ctrl_t() {
+        let b = Browser::new();
+        let new_page = b
+            .chord("new_page")
+            .expect("the browser declares its new page");
+        assert!(
+            new_page.eq_ignore_ascii_case("ctrl+t"),
+            "the new page's own key is the command chord, not the plain letter a page's typing              takes: {new_page}"
+        );
+        let private = b
+            .chord("new_private_page")
+            .expect("the browser declares its private window");
+        assert!(
+            private.eq_ignore_ascii_case("ctrl+shift+p"),
+            "the commands beside it keep their chords: {private}"
+        );
     }
 
     tilo_test_env::scenario! {
