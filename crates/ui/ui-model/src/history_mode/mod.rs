@@ -19,7 +19,6 @@ pub(crate) fn note_news() {
 }
 
 pub mod capability;
-pub mod coverage;
 pub(crate) mod feed;
 pub mod folder;
 mod listing;
@@ -35,9 +34,9 @@ pub(crate) mod frozen_root;
 pub use frozen_root::{FrozenRootPreview, outline_preview};
 pub mod host;
 pub mod pending_controls;
-pub use coverage::{HistoricalGap, HistoricalSupport};
 pub use preview::*;
 pub use registration::*;
+pub use tilo_resource::history::{HistoricalGap, HistoricalSupport};
 
 use std::collections::HashMap;
 use std::fmt;
