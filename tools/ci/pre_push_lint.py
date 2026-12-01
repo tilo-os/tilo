@@ -326,6 +326,44 @@ def _root_manifest_profile_only(root: Path, push: "Push") -> bool:
     return True
 
 
+def _base_manifest_packages(root: Path, base: str, metadata: dict, changed_manifests: list[str]) -> list[dict] | None:
+    """Copy `metadata['packages']` with each changed package manifest's dependencies replaced from
+    `base`, so pre-existing findings on `main` are distinguished from findings introduced here."""
+    by_rel = {
+        os.path.relpath(pkg["manifest_path"], root).replace(os.sep, "/"): idx
+        for idx, pkg in enumerate(metadata["packages"])
+    }
+    packages = [dict(pkg) for pkg in metadata["packages"]]
+    for rel in changed_manifests:
+        if rel not in by_rel:
+            continue
+        raw = git(root, "show", f"{base}:{rel}")
+        if raw.returncode != 0:
+            return None
+        try:
+            doc = tomllib.loads(raw.stdout)
+        except ValueError:
+            return None
+        pkg = dict(packages[by_rel[rel]])
+        deps = []
+        for kind, table_key in ((None, "dependencies"), ("build", "build-dependencies")):
+            for dep_key, spec in (doc.get(table_key) or {}).items():
+                if isinstance(spec, dict):
+                    name = spec.get("package", dep_key)
+                    deps.append({
+                        "name": name,
+                        "kind": kind,
+                        "req": spec.get("version", "*"),
+                        "path": str((root / Path(rel).parent / spec["path"]).resolve()) if "path" in spec else None,
+                        "optional": bool(spec.get("optional", False)),
+                    })
+                else:
+                    deps.append({"name": dep_key, "kind": kind, "req": str(spec), "path": None, "optional": False})
+        pkg["dependencies"] = deps
+        packages[by_rel[rel]] = pkg
+    return packages
+
+
 def builder_licenses_range(root: Path, push: "Push") -> int:
     """Refuse a push whose manifests put a crate LICENSING.md does not allow under a builder
     crate; a push that changes no manifest reachable from a builder crate and not the policy
@@ -359,8 +397,22 @@ def builder_licenses_range(root: Path, push: "Push") -> int:
         )
         if not affects_builder:
             return 0
-        findings = (module.manifest_findings(reached, frozenset(policy["allowed_expressions"]))
-                    + module.publishable_findings(reached))
+        allowed = frozenset(policy["allowed_expressions"])
+        findings = module.manifest_findings(reached, allowed) + module.publishable_findings(reached)
+        if findings and push.comparisons and LICENSE_POLICY not in changed_manifests:
+            base = push.comparisons[0][0]
+            base_pkgs = _base_manifest_packages(root, base, metadata, changed_manifests)
+            if base_pkgs is not None:
+                base_reached = module.manifest_closure(base_pkgs, policy["builder_roots"])
+                base_findings = set(
+                    module.manifest_findings(base_reached, allowed)
+                    + module.publishable_findings(base_reached)
+                )
+                new_findings = [f for f in findings if f not in base_findings]
+                if not new_findings:
+                    say(f"pre-push: builder-licenses: pushing past {len(findings)} pre-existing finding(s) on main")
+                    return 0
+                findings = new_findings
     except (OSError, RuntimeError, ValueError, KeyError) as error:
         say(f"pre-push: cannot read the builder crates' licenses: {error}")
         return 1
