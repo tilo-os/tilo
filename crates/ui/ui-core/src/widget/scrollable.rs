@@ -2021,7 +2021,12 @@ impl Widget for Scrollable {
                     self.walked_h = f32_of_f64((max_y - origin.y).max(0.0));
                     self.walked_w = f32_of_f64((max_x - origin.x).max(0.0));
                 }
-                if self.walked_h > self.content_h {
+                // A box placed on the pixel grid can end a pixel past content that fits: the
+                // layout's own `FIT_EPS` slack, rounded. That pixel is no overflow, or the bar
+                // would stand over rows the view kept no gutter for.
+                let rounded_past_fit = self.content_h <= self.effective_viewport_h() + FIT_EPS
+                    && self.walked_h <= self.effective_viewport_h() + 1.0;
+                if self.walked_h > self.content_h && !rounded_past_fit {
                     self.content_h = self.walked_h;
                 }
                 // A sideways view's content is as wide as the furthest box it holds, even where

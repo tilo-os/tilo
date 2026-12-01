@@ -1627,3 +1627,91 @@ fn a_measure_copy_answers_each_proposal_it_is_given() {
         "measured at its natural size again, the body answers the card: {natural} then {again}"
     );
 }
+
+/// A row whose box ends a pixel past where the layout put it: an edge rounded onto the pixel grid
+/// past the content's own end, as the boxes of a long list placed at a fractional offset are.
+struct HangingRow {
+    leaf: TestLeaf,
+    hang: f64,
+}
+
+impl Widget for HangingRow {
+    tilo_ui_controls::delegate_widget_methods!(leaf: build_layout, apply_layout, draw, handle_event);
+
+    fn get_rect(&self) -> Rect {
+        let rect = self.leaf.get_rect();
+        Rect::new(rect.x0, rect.y0, rect.x1, rect.y1 + self.hang)
+    }
+
+    fn name(&self) -> &'static str {
+        "HangingRow"
+    }
+}
+
+/// A scroll view that hugs what it holds, as a panel's list does, is as tall as its rows: they
+/// fit, it keeps no gutter, and it shows no bar, even when a row's box is rounded a pixel past
+/// the end. A bar there would stand over the rows' trailing controls (a group's chevron, a
+/// notice's dot), since the view kept no gutter for it.
+#[test]
+fn a_hugging_scroll_that_fits_shows_no_bar_over_its_rows() {
+    let theme = Theme::dark();
+    let mut taffy = TaffyTree::<()>::new();
+    let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
+    let mut text = TextRenderer::new();
+    let rows = Column::new()
+        .with_no_padding()
+        .with_intrinsic_height()
+        .push(Box::new(TestLeaf::sized(300.0, 40.0)))
+        .push(Box::new(TestLeaf::sized(300.0, 40.0)))
+        .push(Box::new(HangingRow {
+            leaf: TestLeaf::sized(300.0, 40.0),
+            hang: 1.0,
+        }));
+    let mut scroll = Scrollable::new_vertical()
+        .fit_content_height()
+        .with_child(Box::new(rows));
+    let node = scroll.build_layout(&mut taffy, &theme, &mut node_map);
+    let room = taffy.parent_node(
+        Style {
+            display: taffy::Display::Flex,
+            flex_direction: taffy::FlexDirection::Column,
+            size: Size::from_lengths(360.0, 600.0),
+            ..Default::default()
+        },
+        &[node],
+    );
+    tilo_ui_base::widget::layout::solve_built(
+        &mut scroll,
+        &mut taffy,
+        (room, node),
+        &node_map,
+        Size {
+            width: taffy::AvailableSpace::Definite(360.0),
+            height: taffy::AvailableSpace::Definite(600.0),
+        },
+        &mut text,
+    )
+    .unwrap();
+    scroll.apply_layout(&taffy, node, Point::ZERO);
+    let rows = scroll.children()[0].get_rect();
+    assert!(
+        (scroll.rect.height() - rows.height()).abs() < 0.5 && scroll.rect.height() < 600.0,
+        "the view hugs its rows: {rows:?} in {:?}",
+        scroll.rect
+    );
+    assert!(
+        !scroll.reserve_vertical,
+        "rows that fit keep the full width"
+    );
+    assert!(
+        (rows.x1 - scroll.rect.x1).abs() < 0.5,
+        "the rows reach the view's trailing edge: {rows:?} in {:?}",
+        scroll.rect
+    );
+    assert_eq!(
+        scroll.vertical_track(),
+        None,
+        "no bar stands over rows that fit"
+    );
+    assert!(!scroll.vertical_overflows(), "rows that fit do not scroll");
+}
