@@ -15,14 +15,193 @@ mod durable_local_matrix {
         authority: Arc<CurrentHost>,
         origin: crate::policy_clock::PolicyOrigin,
         control: crate::policy_clock::PolicyClockTestControl,
-        /// The device the workspace is served from, and the service here that takes part in
-        /// it: what records the effects this fixture's calls leave. A fixture whose host
-        /// opened none has neither, and signs nothing.
-        _serving: Option<tilo_workspace_service::workspaces::fixtures::TestHost>,
-        _member: Option<tilo_workspace_service::workspaces::fixtures::TestHost>,
         /// Whether this host opened its workspaces: a host that opened none signs nothing.
         served: bool,
     }
+
+    /// The person the fixture's workspaces are founded for: every environment's device is a
+    /// device of theirs, as the service's shared participant is.
+    const MEMBER_SEED: u8 = 0x5a;
+
+    /// The device serving the fixture's workspaces and the service taking part in them, opened
+    /// once for the whole test binary: opening a host costs seconds, a workspace in one costs
+    /// little.
+    struct SharedHosts {
+        serving: tilo_workspace_service::workspaces::Workspaces,
+        serving_cert: tilo_user_identity::DeviceCert,
+        member: tilo_workspace_service::workspaces::Workspaces,
+        member_cert: tilo_user_identity::DeviceCert,
+        /// Workspaces made and joined before the fixtures ask for them: a fixture then waits
+        /// only for one already made.
+        ahead: tokio::sync::Mutex<tokio::sync::mpsc::Receiver<String>>,
+        /// The state both hosts keep, for as long as this process runs.
+        _root: tempfile::TempDir,
+    }
+
+    /// How many workspaces are made ahead of the fixtures asking for them.
+    const AHEAD: usize = 32;
+    /// How many workspaces a test binary can have made ahead before a fixture makes its own.
+    const AHEAD_AT_MOST: usize = 240;
+
+    impl SharedHosts {
+        /// A workspace of the serving device that the member service already joined, made here
+        /// when the fixtures ran ahead of the queue.
+        async fn workspace(&self) -> String {
+            let mut ahead = self.ahead.lock().await;
+            if let Some(workspace) = ahead.recv().await {
+                return workspace;
+            }
+            drop(ahead);
+            make_workspace(
+                &self.serving,
+                &self.serving_cert,
+                &self.member,
+                &self.member_cert,
+            )
+            .await
+        }
+    }
+
+    /// [`SharedHosts`], opened on their own runtime the first time a fixture asks: the hosts'
+    /// work must outlive the test that opened them, and a test's runtime ends with the test.
+    fn shared_hosts() -> &'static SharedHosts {
+        use std::sync::OnceLock;
+        static HOSTS: OnceLock<SharedHosts> = OnceLock::new();
+        HOSTS.get_or_init(|| {
+            let (ready, open) = std::sync::mpsc::channel();
+            std::thread::Builder::new()
+                .name("durable-fixture-hosts".into())
+                .spawn(move || {
+                    use tilo_workspace_service::workspaces::fixtures;
+                    let runtime = tokio::runtime::Builder::new_multi_thread()
+                        .worker_threads(4)
+                        .enable_all()
+                        .build()
+                        .expect("the fixture hosts' runtime opens");
+                    let root = tempfile::tempdir().expect("the fixture hosts' state");
+                    let (serving_key, serving_cert) = fixtures::hosting_device();
+                    let (serving, member, member_cert) = runtime.block_on(async {
+                        let serving = fixtures::test_host_holding(
+                            &root.path().join("serving"),
+                            &serving_key,
+                            &serving_cert,
+                            fixtures::group_keys(),
+                        )
+                        .await;
+                        let (_, member_cert) = fixtures::laptop(MEMBER_SEED);
+                        let member = fixtures::member_service(
+                            &root.path().join("member"),
+                            fixtures::laptop(MEMBER_SEED),
+                        )
+                        .await;
+                        (serving, member, member_cert)
+                    });
+                    let (workspaces, ahead) = tokio::sync::mpsc::channel(AHEAD);
+                    let hosts = SharedHosts {
+                        serving: serving.workspaces().clone(),
+                        serving_cert,
+                        member: member.workspaces().clone(),
+                        member_cert,
+                        ahead: tokio::sync::Mutex::new(ahead),
+                        _root: root,
+                    };
+                    runtime.spawn(make_ahead(
+                        hosts.serving.clone(),
+                        hosts.serving_cert.clone(),
+                        hosts.member.clone(),
+                        hosts.member_cert.clone(),
+                        workspaces,
+                    ));
+                    let _ = ready.send(hosts);
+                    // The runtime and the hosts on it stay for the process's life.
+                    runtime.block_on(async move {
+                        let _kept = (serving, member);
+                        std::future::pending::<()>().await;
+                    });
+                })
+                .expect("the fixture hosts' thread starts");
+            open.recv().expect("the fixture hosts open")
+        })
+    }
+
+    /// Make workspaces ahead of the fixtures asking for them, as many as a binary can need.
+    async fn make_ahead(
+        serving: tilo_workspace_service::workspaces::Workspaces,
+        serving_cert: tilo_user_identity::DeviceCert,
+        member: tilo_workspace_service::workspaces::Workspaces,
+        member_cert: tilo_user_identity::DeviceCert,
+        ready: tokio::sync::mpsc::Sender<String>,
+    ) {
+        use futures::StreamExt as _;
+        let mut made = 0;
+        while made < AHEAD_AT_MOST {
+            let batch = AHEAD.min(AHEAD_AT_MOST - made);
+            let mut workspaces = futures::stream::iter(0..batch)
+                .map(|_| make_workspace(&serving, &serving_cert, &member, &member_cert))
+                .buffer_unordered(16);
+            while let Some(workspace) = workspaces.next().await {
+                if ready.send(workspace).await.is_err() {
+                    return;
+                }
+            }
+            made += batch;
+        }
+    }
+
+    /// A new workspace of `serving` that `member` joins, and its id.
+    async fn make_workspace(
+        serving: &tilo_workspace_service::workspaces::Workspaces,
+        serving_cert: &tilo_user_identity::DeviceCert,
+        member: &tilo_workspace_service::workspaces::Workspaces,
+        member_cert: &tilo_user_identity::DeviceCert,
+    ) -> String {
+        let created = serving
+            .create("Durable actual RPC")
+            .await
+            .expect("the serving device makes the workspace");
+        let invitation = invitation_into(serving, serving_cert, &created.workspace, member_cert).await;
+        member
+            .join_member(&invitation)
+            .await
+            .expect("this device joins the workspace it serves");
+        created.workspace
+    }
+
+    /// The invitation `member_cert`'s device redeems into a new `workspace` of the serving
+    /// device, as [`fixtures::invitation`] issues one for a host opened here.
+    async fn invitation_into(
+        serving: &tilo_workspace_service::workspaces::Workspaces,
+        serving_cert: &tilo_user_identity::DeviceCert,
+        workspace: &str,
+        recipient: &tilo_user_identity::DeviceCert,
+    ) -> String {
+        use ed25519_dalek::Signer as _;
+        use tilo_workspace_service::workspaces::PreAdmitRequest;
+        static SEEDS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+        let seed = SEEDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 254 + 1;
+        let mut grant = tilo_workspace_service::workspaces::fixtures::signed_pre_admission_as(
+            workspace,
+            &[seed; 8],
+            tilo_server_protocol::workspaces::Role::Editor,
+        );
+        let owner = SigningKey::from_bytes(&[1; 32]);
+        grant.owner_user_public_key = owner.verifying_key().to_bytes();
+        grant.signature = owner.sign(&grant.digest().unwrap()).to_bytes();
+        let issued = serving
+            .pre_admit(
+                serving_cert,
+                PreAdmitRequest {
+                    request_id: [seed; 32],
+                    grant,
+                    recipient_user_public_key: Some(recipient.user_public_key),
+                    inviter_name: None,
+                },
+            )
+            .await
+            .expect("the serving device issues an invitation");
+        tilo_workspace_service::workspaces::fixtures::invitation_text(&issued.signed_invitation)
+    }
+
     impl Environment {
         /// The person's agent `id`: an agent their certified device runs.
         fn agent(&self, id: &str) -> tilo_actions::MemberId {
@@ -57,40 +236,19 @@ mod durable_local_matrix {
         async fn new(served: bool) -> Self {
             use tilo_workspace_service::workspaces::fixtures;
             let home = crate::test_support::ProvisionedHome::new();
-            let seed: u8 = rand::random::<u8>().max(1);
-            let (serving, member, workspace_id) = if served {
-                let service_device = fixtures::laptop(seed);
-                let (serving_state, member_state) =
-                    (home.root().join("serving-state"), home.root().join("member-state"));
-                // The device serving the workspace and the service here that takes part in it
-                // open side by side: the join needs both, and neither waits on the other.
-                let (serving, member) = tokio::join!(
-                    fixtures::shared_with(
-                        &serving_state,
-                        "Durable actual RPC",
-                        seed,
-                        service_device.clone(),
-                    ),
-                    fixtures::member_service(&member_state, service_device),
-                );
-                let (serving, _device, created, invitation) = serving;
-                member
-                    .workspaces()
-                    .join_member(&invitation)
-                    .await
-                    .expect("this device joins the workspace it serves");
-                (Some(serving), Some(member), created.workspace)
-            } else {
-                // A host that opened no workspaces names no signer, and the service would open
-                // this one: such a fixture keeps no service at all.
-                (None, None, uuid::Uuid::new_v4().to_string())
-            };
-            let person = SigningKey::from_bytes(&[seed; 32]);
+            let person = SigningKey::from_bytes(&[MEMBER_SEED; 32]);
             let (key, cert) = fixtures::device_cert(
                 &person,
                 "Governing device",
                 tilo_user_identity::DeviceCapabilities::primary(),
             );
+            let workspace_id = if served {
+                shared_hosts().workspace().await
+            } else {
+                // A host that opened no workspaces names no signer, and the service would open
+                // this one: such a fixture keeps no service at all.
+                uuid::Uuid::new_v4().to_string()
+            };
             // The evidence of a call this host admits is signed as its device, as a host that
             // opened its workspaces names it; a fixture whose host opened none names no signer.
             if served {
@@ -128,10 +286,10 @@ mod durable_local_matrix {
             tree.workspaces.push(workspace);
             tree.persist_path = Some(home.root().join("workspace.json"));
             let membership = tree.shared();
-            let publisher = if let Some(member) = &member {
-                PeerPublisher::with_commits(Arc::new(
-                    crate::test_support::ServiceReceipts::of(member.workspaces().clone()),
-                ))
+            let publisher = if served {
+                PeerPublisher::with_commits(Arc::new(crate::test_support::ServiceReceipts::of(
+                    shared_hosts().member.clone(),
+                )))
             } else {
                 PeerPublisher::with_commits(Arc::new(super::HealthyOwner))
             };
@@ -147,8 +305,6 @@ mod durable_local_matrix {
                 authority,
                 origin,
                 control,
-                _serving: serving,
-                _member: member,
                 served,
             }
         }
