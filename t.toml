@@ -7855,7 +7855,7 @@ on = ["schedule:15 */6 * * *", "idle", "stable"]
 # keeps an image break on main's board on a busy day, when t never has room for idle work.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh image payload {arch} /target/os/{arch}/payload"
-needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}"]
+needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}", "os-assets-runtime-bun-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
@@ -7868,7 +7868,7 @@ arch = ["x86_64", "aarch64"]
 name = "os-payload-release-{arch}"
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh image payload {arch} /target/os/{arch}/release-payload"
-needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}"]
+needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}", "os-assets-runtime-bun-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 env = { TILO_OS_FLAVOUR = "release" }
 requires = ["arch={arch}", "disk-100g"]
