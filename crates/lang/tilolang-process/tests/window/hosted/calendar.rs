@@ -120,3 +120,64 @@ fn the_page_a_new_event_opens_stands_still_from_its_first_frame() {
         "the page a new event opens stands still from its first frame: {frames:?}"
     );
 }
+
+/// The view a window of Calendar laid out at `size` draws for its week: the app's own tree, as
+/// the window runs it.
+fn a_weeks_tree(size: (u32, u32)) -> tilolang_runtime::UiNode {
+    let mut session = Session::in_window(CALENDAR, "ada", size);
+    let resource = format!("tl:{CALENDAR}:{}", root_id(&mut session, CALENDAR));
+    session
+        .invoke(None, None, &resource, "show-week", &serde_json::Map::new())
+        .expect("the window goes to its week");
+    session.settle();
+    session
+        .instance()
+        .instance()
+        .root_tree()
+        .expect("the window draws its root")
+}
+
+/// The word a control of `kind` says in `prop`, for each of the tree's.
+fn words_of(tree: &tilolang_runtime::UiNode, kind: &str, prop: &str) -> Vec<String> {
+    tree.of_kind(kind)
+        .into_iter()
+        .filter_map(|node| node.props.get(prop))
+        .filter_map(tilolang_runtime::Value::as_text)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A phone's week is the days it holds, one after another: a list reads where seven columns
+/// leave a chip nothing of its title, and the period's controls stand on the one line the window
+/// keeps for them.
+#[test]
+fn a_phones_week_reads_as_the_days_it_holds() {
+    let tree = a_weeks_tree((390, 844));
+    assert!(
+        tree.of_kind("ui.Timeline").is_empty(),
+        "a phone's week is no grid of seven columns"
+    );
+    let said = words_of(&tree, "ui.EmptyState", "title");
+    assert!(
+        said.iter().any(|words| words == "Nothing scheduled this week"),
+        "the week reads as its days, and says a day holds nothing: {said:?}"
+    );
+    assert!(
+        !words_of(&tree, "ui.MenuButton", "label").iter().any(|words| words == "Jump"),
+        "the period's two commands are the arrows already, so the phone's line holds"
+    );
+}
+
+/// A desktop's week keeps the grid of its hours and its seven columns.
+#[test]
+fn a_windows_week_keeps_the_hours_of_its_days() {
+    let tree = a_weeks_tree((1280, 800));
+    assert!(
+        !tree.of_kind("ui.Timeline").is_empty(),
+        "a window's week is the timeline of its hours"
+    );
+    assert!(
+        words_of(&tree, "ui.MenuButton", "label").iter().any(|words| words == "Jump"),
+        "the window keeps its ways through the weeks"
+    );
+}

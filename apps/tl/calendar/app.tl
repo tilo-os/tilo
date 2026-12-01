@@ -2829,6 +2829,14 @@ view window(c: Calendars) {
                         settings.accounts_pane(kind: .some(.calendar))
                     }
                 }
+            } else if place == "week" and space.compact {
+                // A phone's week is the days it holds, one after another: the timeline's seven
+                // columns leave a chip nothing of its title, and a list of them reads. The
+                // period's own line stands over it, so the week is still a week to move through.
+                stack(gap: .related, fill: true) {
+                    period_bar(c, place, picked)
+                    agenda(c, chosen, searched, hidden, place)
+                }
             } else if place == "agenda" {
                 agenda(c, chosen, searched, hidden, place)
             } else {
@@ -3015,6 +3023,103 @@ fn fetched_clock(a: Account) -> Text {
     a.fetched.clock()
 }
 
+/// What moves the window through its days and weeks: the arrows and Today of the place it
+/// stands on, the weeks by key, and the day a person picks. A phone's line is one line, so the
+/// arrows stand for the two week commands there.
+template view period_bar(c: Calendars, place: State<Text>, picked: State<Option<Date>>) {
+    row(gap: .tight, wrap: true) {
+        if place == "day" {
+            ui.Button(
+                "",
+                icon: .chevron_left,
+                icon_only: true,
+                accessible_name: std.say("Previous day"),
+                keys: ["ArrowLeft", "["],
+            ) {
+                on press: previous_day(c)
+            }
+            ui.Button(std.say("Today"), icon: .calendar) {
+                on press: show_today(c)
+            }
+            ui.Button(
+                "",
+                icon: .chevron_right,
+                icon_only: true,
+                accessible_name: std.say("Next day"),
+                keys: ["ArrowRight", "]"],
+            ) {
+                on press: next_day(c)
+            }
+        } else if place == "month" {
+            ui.Button(
+                "",
+                icon: .chevron_left,
+                icon_only: true,
+                accessible_name: std.say("Previous month"),
+                keys: ["ArrowLeft", "["],
+            ) {
+                on press: previous_month(c)
+            }
+            ui.Button(std.say("Today"), icon: .calendar) {
+                on press: show_today(c)
+            }
+            ui.Button(
+                "",
+                icon: .chevron_right,
+                icon_only: true,
+                accessible_name: std.say("Next month"),
+                keys: ["ArrowRight", "]"],
+            ) {
+                on press: next_month(c)
+            }
+        } else {
+            ui.Button(
+                "",
+                icon: .chevron_left,
+                icon_only: true,
+                accessible_name: std.say("Previous week"),
+                keys: ["ArrowLeft", "["],
+            ) {
+                on press: previous_week(c)
+            }
+            ui.Button(std.say("Today"), icon: .calendar) {
+                on press: show_today(c)
+            }
+            ui.Button(
+                "",
+                icon: .chevron_right,
+                icon_only: true,
+                accessible_name: std.say("Next week"),
+                keys: ["ArrowRight", "]"],
+            ) {
+                on press: next_week(c)
+            }
+        }
+        // Weeks by the keyboard, from whichever view the window shows: Up and Down answer
+        // while the menu is shut, as a control's offered commands do. A phone's line holds
+        // one line of them: the arrows stand for the two commands.
+        if not space.compact {
+            ui.MenuButton(std.say("Jump"), icon: .arrow_up_down) {
+                ui.MenuItem(std.say("Previous week"), key: "ArrowUp") {
+                    on choose: previous_week(c)
+                }
+                ui.MenuItem(std.say("Next week"), key: "ArrowDown") {
+                    on choose: next_week(c)
+                }
+            }
+        }
+        ui.PopoverButton(std.say("Pick a day"), icon: .calendar_days, side: .below) {
+            ui.DatePicker(
+                bind: picked,
+                label: std.say("Pick a day"),
+                marked: c.events.filter(e -> not e.cancelled).map(e -> e.day.iso()),
+            ) {
+                on change(at): go_to_day(c, at)
+            }
+        }
+    }
+}
+
 /// The timeline: the week's seven days or one day, its events at their hours and what is all
 /// day over them, moved and resized where they stand, and a press on a free hour making one.
 ///
@@ -3047,94 +3152,7 @@ view timeline(
     let shown = between(c, chosen, first, last, hidden).filter(e -> named(e, searched))
     let repeats = repeating_in(c, chosen, hidden).filter(e -> named(e, searched))
     stack(gap: .group, fill: true) {
-        row(gap: .tight, wrap: true) {
-            if place == "day" {
-                ui.Button(
-                    "",
-                    icon: .chevron_left,
-                    icon_only: true,
-                    accessible_name: std.say("Previous day"),
-                    keys: ["ArrowLeft", "["],
-                ) {
-                    on press: previous_day(c)
-                }
-                ui.Button(std.say("Today"), icon: .calendar) {
-                    on press: show_today(c)
-                }
-                ui.Button(
-                    "",
-                    icon: .chevron_right,
-                    icon_only: true,
-                    accessible_name: std.say("Next day"),
-                    keys: ["ArrowRight", "]"],
-                ) {
-                    on press: next_day(c)
-                }
-            } else if place == "month" {
-                ui.Button(
-                    "",
-                    icon: .chevron_left,
-                    icon_only: true,
-                    accessible_name: std.say("Previous month"),
-                    keys: ["ArrowLeft", "["],
-                ) {
-                    on press: previous_month(c)
-                }
-                ui.Button(std.say("Today"), icon: .calendar) {
-                    on press: show_today(c)
-                }
-                ui.Button(
-                    "",
-                    icon: .chevron_right,
-                    icon_only: true,
-                    accessible_name: std.say("Next month"),
-                    keys: ["ArrowRight", "]"],
-                ) {
-                    on press: next_month(c)
-                }
-            } else {
-                ui.Button(
-                    "",
-                    icon: .chevron_left,
-                    icon_only: true,
-                    accessible_name: std.say("Previous week"),
-                    keys: ["ArrowLeft", "["],
-                ) {
-                    on press: previous_week(c)
-                }
-                ui.Button(std.say("Today"), icon: .calendar) {
-                    on press: show_today(c)
-                }
-                ui.Button(
-                    "",
-                    icon: .chevron_right,
-                    icon_only: true,
-                    accessible_name: std.say("Next week"),
-                    keys: ["ArrowRight", "]"],
-                ) {
-                    on press: next_week(c)
-                }
-            }
-            // Weeks by the keyboard, from whichever view the window shows: Up and Down answer
-            // while the menu is shut, as a control's offered commands do.
-            ui.MenuButton(std.say("Jump"), icon: .arrow_up_down) {
-                ui.MenuItem(std.say("Previous week"), key: "ArrowUp") {
-                    on choose: previous_week(c)
-                }
-                ui.MenuItem(std.say("Next week"), key: "ArrowDown") {
-                    on choose: next_week(c)
-                }
-            }
-            ui.PopoverButton(std.say("Pick a day"), icon: .calendar_days, side: .below) {
-                ui.DatePicker(
-                    bind: picked,
-                    label: std.say("Pick a day"),
-                    marked: c.events.filter(e -> not e.cancelled).map(e -> e.day.iso()),
-                ) {
-                    on change(at): go_to_day(c, at)
-                }
-            }
-        }
+        period_bar(c, place, picked)
         // A line typed here becomes an event where the window stands: "Lunch with Sam Friday
         // 1pm" names the day and the hour, and the words nothing else takes are its title. It
         // stands on the page's gutter, the edge the grid's days begin at.
@@ -3324,9 +3342,14 @@ view agenda(
     hidden: Text,
     place: State<Text>,
 ) {
-    // The next three weeks, from the day the window stands on.
-    let from = c.anchor_at.day()
-    let to = from + 20d
+    // The next three weeks, from the day the window stands on; the week a phone shows is the
+    // seven days it holds.
+    let from = if place == "week" {
+        c.anchor_at.day().start_of_week()
+    } else {
+        c.anchor_at.day()
+    }
+    let to = if place == "week" { from + 6d } else { from + 20d }
     let coming = if let k = chosen {
         c.events.matching(Event.coming, Event.calendar(k)).filter(e -> kept(e, hidden))
     } else {
@@ -3356,7 +3379,14 @@ view agenda(
                 }
             }
             if rows.is_empty() {
-                ui.EmptyState(std.say("Nothing scheduled in the next three weeks"), icon: .calendar)
+                ui.EmptyState(
+                    if place == "week" {
+                        std.say("Nothing scheduled this week")
+                    } else {
+                        std.say("Nothing scheduled in the next three weeks")
+                    },
+                    icon: .calendar,
+                )
             } else {
                 stack(fill: 1.0, padding: .section) {
                     ui.VirtualList(

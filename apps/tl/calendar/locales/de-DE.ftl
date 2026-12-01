@@ -1176,6 +1176,7 @@ d-nd2mftjh = Window
     .w-syncing-2 = Synchronisiere { $who } …
     .w-is-no-longer-kept = { $name } wird nicht mehr geführt
     .w-its-account-is-not-configured-any = Ihr Konto ist nicht mehr eingerichtet. Richte es in den Einstellungen wieder ein, sonst bleiben die Termine, wie sie sind.
+    .w-nothing-scheduled-this-week = Diese Woche ist nichts geplant
     .w-nothing-scheduled-in-the-next-three = In den nächsten drei Wochen ist nichts geplant
     .w-what-is-coming = Was kommt
     .w-previous-day = Vorheriger Tag
