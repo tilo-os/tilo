@@ -147,12 +147,10 @@ async fn only_admitted_execution_and_validated_terminal_emit_activity() {
         .poll_ready();
     assert!(events.try_recv().is_err(), "resource discovery is not work");
     let request = request();
-    assert!(matches!(
-        state
-            .action_invoke(&caller, None, None, &request)
-            .poll_ready(),
-        PendingPoll::Ready(Ok(_))
-    ));
+    assert!(
+        crate::collab_app_broker::answered(state.action_invoke(&caller, None, None, &request))
+            .is_ok()
+    );
     let delivered = app.try_recv().unwrap();
     let accepted = events.try_recv().unwrap();
     assert_eq!(accepted.execution, caller.execution_id().unwrap());
@@ -165,12 +163,10 @@ async fn only_admitted_execution_and_validated_terminal_emit_activity() {
     assert_eq!(accepted.route.document_id, "record-a");
     assert_eq!(accepted.address, request.target.address);
     assert_eq!(accepted.status, ExecutionStatus::Accepted);
-    assert!(matches!(
-        state
-            .action_invoke(&caller, None, None, &request)
-            .poll_ready(),
-        PendingPoll::Ready(Ok(_))
-    ));
+    assert!(
+        crate::collab_app_broker::answered(state.action_invoke(&caller, None, None, &request))
+            .is_ok()
+    );
     assert!(
         events.try_recv().is_err(),
         "a receipt retry is not a new operation"
@@ -217,12 +213,10 @@ async fn an_untrusted_contract_marks_every_observation_of_its_invocation() {
         };
         let (state, caller, mut app) = fixture_tagged(tags);
         let request = request();
-        assert!(matches!(
-            state
-                .action_invoke(&caller, None, None, &request)
-                .poll_ready(),
-            PendingPoll::Ready(Ok(_))
-        ));
+        assert!(
+            crate::collab_app_broker::answered(state.action_invoke(&caller, None, None, &request))
+                .is_ok()
+        );
         let delivered = app.try_recv().unwrap();
         let running = state.action_observe(&caller, &request.invocation).unwrap();
         assert!(!running.is_terminal());
@@ -462,10 +456,9 @@ async fn an_agents_ask_shows_its_person_what_would_run() {
     let mut arguments = serde_json::Map::new();
     arguments.insert("text".into(), "Buy milk".into());
     invoke.argument = InvokeArgument::Json(arguments.clone());
-    let waits = state
-        .action_invoke(&agent, None, None, &invoke)
-        .poll_ready();
-    let PendingPoll::Ready(Err(ActionCallError::ConfirmationRequired(facts))) = &waits else {
+    let waits =
+        crate::collab_app_broker::answered(state.action_invoke(&agent, None, None, &invoke));
+    let Err(ActionCallError::ConfirmationRequired(facts)) = waits else {
         panic!("it waits for the person: {waits:?}");
     };
     assert_eq!(facts.verb, "Update", "{facts:?}");
@@ -496,12 +489,15 @@ async fn an_agents_ask_shows_its_person_what_would_run() {
         app.try_recv().is_err(),
         "nothing runs while the person decides"
     );
-    assert!(matches!(
-        state
-            .action_invoke(&agent, None, None, &asked_again(&invoke))
-            .poll_ready(),
-        PendingPoll::Ready(Ok(_))
-    ));
+    assert!(
+        crate::collab_app_broker::answered(state.action_invoke(
+            &agent,
+            None,
+            None,
+            &asked_again(&invoke)
+        ))
+        .is_ok()
+    );
     let ran = app.try_recv().expect("it runs on the person's approve");
     assert_eq!(
         delivered_arguments(&ran),
@@ -657,9 +653,8 @@ async fn an_immediate_action_says_it_is_asked_and_reports_no_progress() {
     let contract = &mut surfaces[0].actions[0].contract;
     (contract.execution, contract.result) = Default::default();
     state.replace_published_surfaces_for_test(surfaces);
-    let _ = state
-        .action_invoke(&caller, None, None, &request())
-        .poll_ready();
+    let _ =
+        crate::collab_app_broker::answered(state.action_invoke(&caller, None, None, &request()));
     let delivered = app.try_recv().unwrap();
     let asked = tilo_actions::remote::asked::RecordRef {
         workspace: "ws".into(),
@@ -680,9 +675,7 @@ async fn wrong_peer_stale_progress_and_post_terminal_updates_emit_nothing() {
     let (state, caller, mut app) = fixture();
     let mut events = state.subscribe_execution_activity();
     let request = request();
-    let _ = state
-        .action_invoke(&caller, None, None, &request)
-        .poll_ready();
+    let _ = crate::collab_app_broker::answered(state.action_invoke(&caller, None, None, &request));
     let delivered = app.try_recv().unwrap();
     events.try_recv().unwrap();
     let progress = tilo_actions::InvocationUpdate::Progress {
@@ -761,10 +754,10 @@ async fn eighty_synthetic_runs_keep_exact_record_and_invocation_identity() {
         let mut request = request();
         let peer = if index % 2 == 0 { 7 } else { 8 };
         request.target.provider = peer.to_string();
-        assert!(matches!(
-            state.action_invoke(&run, None, None, &request).poll_ready(),
-            PendingPoll::Ready(Ok(_))
-        ));
+        assert!(
+            crate::collab_app_broker::answered(state.action_invoke(&run, None, None, &request))
+                .is_ok()
+        );
         let delivered = if peer == 7 {
             first_app.try_recv().unwrap()
         } else {
@@ -882,9 +875,7 @@ async fn cancellation_is_a_request_until_the_application_confirms_it() {
     let (state, caller, mut app) = fixture();
     let mut events = state.subscribe_execution_activity();
     let request = request();
-    let _ = state
-        .action_invoke(&caller, None, None, &request)
-        .poll_ready();
+    let _ = crate::collab_app_broker::answered(state.action_invoke(&caller, None, None, &request));
     let delivered = app.try_recv().unwrap();
     events.try_recv().unwrap();
     assert!(
@@ -945,9 +936,8 @@ async fn cancellation_is_a_request_until_the_application_confirms_it() {
 async fn failed_terminal_journal_barrier_cannot_publish_success() {
     let (state, caller, mut app) = fixture();
     let mut events = state.subscribe_execution_activity();
-    let _ = state
-        .action_invoke(&caller, None, None, &request())
-        .poll_ready();
+    let _ =
+        crate::collab_app_broker::answered(state.action_invoke(&caller, None, None, &request()));
     let delivered = app.try_recv().unwrap();
     assert_eq!(events.try_recv().unwrap().status, ExecutionStatus::Accepted);
     let root = tempfile::tempdir().unwrap();
@@ -1090,12 +1080,15 @@ async fn an_effects_edit_is_admitted_for_its_invoker_with_their_grants() {
         ..request()
     };
 
-    assert!(matches!(
-        state
-            .action_invoke(&agent, None, None, &invoke("update"))
-            .poll_ready(),
-        PendingPoll::Ready(Ok(_))
-    ));
+    assert!(
+        crate::collab_app_broker::answered(state.action_invoke(
+            &agent,
+            None,
+            None,
+            &invoke("update")
+        ))
+        .is_ok()
+    );
     let running = app.try_recv().unwrap();
     assert_eq!(
         running.actor,
@@ -1111,36 +1104,45 @@ async fn an_effects_edit_is_admitted_for_its_invoker_with_their_grants() {
 
     // What the role allows is admitted for the agent; what a grant denies
     // them is refused.
-    assert!(matches!(
-        state
-            .action_invoke(&continued, Some(7), None, &invoke("edit"))
-            .poll_ready(),
-        PendingPoll::Ready(Ok(_))
-    ));
+    assert!(
+        crate::collab_app_broker::answered(state.action_invoke(
+            &continued,
+            Some(7),
+            None,
+            &invoke("edit")
+        ))
+        .is_ok()
+    );
     assert_eq!(
         app.try_recv().unwrap().actor,
         tilo_actions::Actor::Member(tilo_actions::MemberId::agent("scribe", "ada"))
     );
-    let refused = state
-        .action_invoke(&continued, Some(7), None, &invoke("erase"))
-        .poll_ready();
+    let refused = crate::collab_app_broker::answered(state.action_invoke(
+        &continued,
+        Some(7),
+        None,
+        &invoke("erase"),
+    ));
     // An action a grant denies is absent to the caller, as in the catalogue.
     assert!(
         matches!(
             refused,
-            PendingPoll::Ready(Err(tilo_actions::remote::ActionCallError::UnknownAction))
+            Err(tilo_actions::remote::ActionCallError::UnknownAction)
         ),
         "the denied edit was refused"
     );
     assert!(app.try_recv().is_err(), "the denied edit reaches no app");
     let owner = Caller::local_person("a1".repeat(32))
         .in_workspace(continued.workspace().unwrap().to_owned());
-    assert!(matches!(
-        state
-            .action_invoke(&owner, Some(7), None, &invoke("erase"))
-            .poll_ready(),
-        PendingPoll::Ready(Ok(_))
-    ));
+    assert!(
+        crate::collab_app_broker::answered(state.action_invoke(
+            &owner,
+            Some(7),
+            None,
+            &invoke("erase")
+        ))
+        .is_ok()
+    );
     assert!(app.try_recv().is_ok(), "the action itself is offered");
 
     // Once the effect ended it continues nothing.
@@ -1528,15 +1530,12 @@ async fn retiring_a_run_clears_only_its_presence_without_cancelling_work() {
     let (state, caller, mut app) = fixture();
     let other = caller.clone().in_new_execution();
     let mut events = state.subscribe_execution_activity();
-    let _ = state
-        .action_invoke(&caller, None, None, &request())
-        .poll_ready();
+    let _ =
+        crate::collab_app_broker::answered(state.action_invoke(&caller, None, None, &request()));
     let first = app.try_recv().unwrap();
     let buffered = events.try_recv().unwrap();
     assert!(buffered.execution_is_live());
-    let _ = state
-        .action_invoke(&other, None, None, &request())
-        .poll_ready();
+    let _ = crate::collab_app_broker::answered(state.action_invoke(&other, None, None, &request()));
     let second = app.try_recv().unwrap();
     events.try_recv().unwrap();
     state.retire_execution(&caller);
@@ -1564,9 +1563,8 @@ async fn retiring_a_run_clears_only_its_presence_without_cancelling_work() {
     }
     state.retire_execution(&caller);
     assert!(events.try_recv().is_err());
-    let _ = state
-        .action_invoke(&caller, None, None, &request())
-        .poll_ready();
+    let _ =
+        crate::collab_app_broker::answered(state.action_invoke(&caller, None, None, &request()));
     assert!(
         events.try_recv().is_err(),
         "a retained caller cannot revive presence"
@@ -1826,18 +1824,19 @@ async fn an_agents_turn_does_only_what_both_it_and_its_asker_may() {
             .in_new_execution()
             .on_roster(1, asker)
     };
-    let answered =
-        |caller: &Caller, asked| state.action_invoke(caller, None, None, &asked).poll_ready();
+    let answered = |caller: &Caller, asked| {
+        crate::collab_app_broker::answered(state.action_invoke(caller, None, None, &asked))
+    };
 
     let refused = answered(&turn_for(bo), signed("test:block-a"));
     assert!(
-        matches!(refused, PendingPoll::Ready(Err(_))),
+        refused.is_err(),
         "the turn for Bo changes no block, which Bo may not: {refused:?}"
     );
     assert!(app.try_recv().is_err(), "the app never hears of it");
     let allowed = answered(&turn_for(bo), signed("test:note-a"));
     assert!(
-        matches!(allowed, PendingPoll::Ready(Ok(_))),
+        allowed.is_ok(),
         "the turn for Bo changes a note, which both the agent and Bo may: {allowed:?}"
     );
     assert_eq!(
@@ -1847,7 +1846,7 @@ async fn an_agents_turn_does_only_what_both_it_and_its_asker_may() {
     );
     let own = answered(&turn_for(ada), signed("test:block-a"));
     assert!(
-        matches!(own, PendingPoll::Ready(Ok(_))),
+        own.is_ok(),
         "Ada's own turn of the agent changes the block: the agent may, so Bo's grants refused it: {own:?}"
     );
 }
@@ -1947,12 +1946,10 @@ tilo_test_env::scenario! {
 async fn an_at_most_once_actions_failure_reaches_its_caller_as_a_failure() {
     let (state, caller, mut app) = fixture();
     let request = request();
-    assert!(matches!(
-        state
-            .action_invoke(&caller, None, None, &request)
-            .poll_ready(),
-        PendingPoll::Ready(Ok(_))
-    ));
+    assert!(
+        crate::collab_app_broker::answered(state.action_invoke(&caller, None, None, &request))
+            .is_ok()
+    );
     let delivered = app.try_recv().unwrap();
     let reason =
         "the app did not take this action, so nothing ran: the action's document cannot be read";

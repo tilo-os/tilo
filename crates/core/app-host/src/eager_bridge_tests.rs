@@ -98,8 +98,8 @@ mod eager_bridge_tests {
                 assert!(fixture.take_invocation_identity().is_none());
 
                 let request = self::request(&fixture);
-                let mut legacy = fixture.state.action_invoke(&caller, None, None, &request);
-                assert!(matches!(legacy.poll_ready(), PendingPoll::Ready(Ok(_))));
+                let legacy = fixture.state.action_invoke(&caller, None, None, &request);
+                assert!(fixture.drive(legacy).await.is_ok());
                 assert_eq!(
                     fixture.take_invocation_identity().unwrap().1,
                     request.invocation
