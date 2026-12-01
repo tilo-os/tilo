@@ -235,7 +235,7 @@ fn the_open_field_holds_the_keyboard() {
     });
     assert_eq!(
         focused(&harness).as_deref(),
-        Some("Search this window"),
+        Some("Search"),
         "a find opened to find holds the query"
     );
     let (harness, _) = controls(1100, |props| {
@@ -255,7 +255,7 @@ fn the_open_field_holds_the_keyboard() {
     });
     assert_eq!(
         focused(&harness).as_deref(),
-        Some("Search this window"),
+        Some("Search"),
         "opened to replace with nothing found yet, the query holds it so the person says what to find"
     );
 }

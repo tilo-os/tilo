@@ -381,16 +381,12 @@ impl FindControls {
             widen: None,
             close: 0,
         };
-        // The field is named by what it asks the person to type, as a caption would name it: a
-        // placeholder is only a found name, which a wrapping part's words may leave blank, and a
-        // reader must still hear what the field is for.
-        let asks = props
-            .placeholder
-            .clone()
-            .unwrap_or_else(|| tr("window-search-this-window"));
+        // A search field is the window's search wherever it stands, and a reader hears it by
+        // that name: the app's placeholder is the hint a person reads in it, never what the
+        // field is called, so what one bar's search answers to is every bar's.
         let mut field = TextInput::from_state(&props.query.state)
             .with_id(&format!("{key}.query"))
-            .with_accessible_name(asks);
+            .with_accessible_name(tr("window-search-placeholder"));
         if let Some(placeholder) = &props.placeholder {
             field = field.with_placeholder(placeholder.clone());
         }
