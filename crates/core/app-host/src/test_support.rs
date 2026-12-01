@@ -8,7 +8,7 @@ pub use tilo_desktop_model::{Workspace, WorkspaceId};
 use tilo_peer_state::fixture::member_cert_with;
 
 /// The workspace the native-authority fixtures open on the workspace service.
-pub const HOSTED_WORKSPACE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+pub const FIXTURE_WORKSPACE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
 /// The broker's effect receipts, committed by the workspace service itself: what a device keeps
 /// in the workspaces another device serves it.

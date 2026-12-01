@@ -674,9 +674,10 @@ class SiblingBinaryTests(unittest.TestCase):
             fake.write_text(f"#!/bin/sh\n{built}\n")
             fake.chmod(0o755)
             env = {**SEED, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "CARGO": str(fake)}
+            told = "TILO_SIBLING_BIN_" + "tilo-runtime".replace("-", "_")
             result = subprocess.run(
                 ["bash", "-c", 'eval "$(bash "$0" tilo-daemon:tilo-runtime)" && '
-                 'printf %s "$TILO_SIBLING_BIN_tilo_runtime"',
+                 f'printf %s "${{{told}}}"',
                  str(ROOT / "tools/build-sibling-binaries.sh")],
                 env=env, capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)

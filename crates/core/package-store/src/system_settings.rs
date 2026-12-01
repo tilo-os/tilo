@@ -341,7 +341,7 @@ mod tests {
     /// development state lists it beside the file's keys, and it holds the capability; a build
     /// another key signed holds nothing either way.
     #[test]
-    fn only_a_development_state_lists_its_own_device() {
+    fn only_a_development_state_lists_the_device() {
         let device = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
         let other = ed25519_dalek::SigningKey::from_bytes(&[4; 32]);
         let image = [0x11; 32];

@@ -3229,7 +3229,7 @@ impl Workspaces {
         let intake = self.content_intake(&name);
         let asks = self.content_asks(workspace, link);
         self.keep_pushing(workspace, link);
-        let governance = self.follow_member_governance(workspace, link);
+        let governance = self.follow_member_group_frames(workspace, link);
         let mut reader = link.reader();
         let writes = async move {
             while let Some(frame) = reader.recv().await {
@@ -3314,7 +3314,7 @@ impl Workspaces {
         .abort_handle()
     }
 
-    /// Hand the group governance `link` brings the member copy `workspace` to this device's key
+    /// Hand the group frames `link` brings the member copy `workspace` to this device's key
     /// service as it comes, apart from the copy's writes. A group is settled between the
     /// workspace's key holders, never in its state: a group frame is no workspace write, keeps no
     /// admission report, and is taken in every time it comes, so a member copy hears the group it
@@ -3322,7 +3322,7 @@ impl Workspaces {
     /// lets this device in waited for whatever held the copy meanwhile, and what held it may
     /// itself have been waiting for those keys: the device asked for keys that sat in its own
     /// queue.
-    fn follow_member_governance(
+    fn follow_member_group_frames(
         &self,
         workspace: &str,
         link: &DirectSync,
@@ -3336,7 +3336,7 @@ impl Workspaces {
                     Ok(frame) => frame,
                     // The key service asks again for what it still lacks.
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
-                        tracing::warn!(%name, missed, "a member copy's group governance fell behind its link");
+                        tracing::warn!(%name, missed, "a copy's group frames fell behind its link");
                         continue;
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
@@ -3347,15 +3347,15 @@ impl Workspaces {
                 let Some(workspaces) = workspaces.upgrade() else {
                     return;
                 };
-                workspaces.take_member_governance(&name, &frame.message);
+                workspaces.take_member_group_frame(&name, &frame.message);
             }
         }
     }
 
-    /// Take `message`, group governance the device serving the member copy `workspace` sent, into
+    /// Take `message`, a group frame the device serving the member copy `workspace` sent, into
     /// this device's key service, and tell whoever reads how the workspace stands that it moved.
-    /// Never waits for the copy's lock ([`Self::follow_member_governance`]).
-    fn take_member_governance(&self, workspace: &str, message: &NeighbourMsg) {
+    /// Never waits for the copy's lock ([`Self::follow_member_group_frames`]).
+    fn take_member_group_frame(&self, workspace: &str, message: &NeighbourMsg) {
         if let Some(sink) = self
             .inner
             .host
@@ -3365,12 +3365,12 @@ impl Workspaces {
         {
             sink.take(vec![message.clone()]);
         }
-        // The copy's governance moved, as a host's does when its own settles: whoever reads
+        // The copy's member list moved, as a host's does when its own settles: whoever reads
         // how the workspace stands here — its member list, whose each device is, what its
         // calls allow — reads it again, and reads the device the workspace admitted. A
         // member copy has no settle of its own to tell them, so it tells them here.
         if let Some((_, peer)) = self.read_now(workspace, StatePeer::clone) {
-            self.governance_moved_as(workspace, peer);
+            self.member_list_moved_as(workspace, peer);
         }
     }
 
@@ -3391,7 +3391,7 @@ impl Workspaces {
         landed: bool,
     ) -> Result<(), String> {
         if message.governance_workspace().is_some() {
-            self.take_member_governance(workspace, message);
+            self.take_member_group_frame(workspace, message);
             return Ok(());
         }
         let NeighbourMsg::AppDocument {

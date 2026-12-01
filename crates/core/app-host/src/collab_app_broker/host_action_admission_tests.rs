@@ -22,7 +22,7 @@ fn state(root: &std::path::Path) -> Arc<AppBrokerState> {
         None,
     );
     tilo_invocation_journal::serve_as(certificate, Arc::new(device));
-    tilo_invocation_journal::opened(crate::test_support::HOSTED_WORKSPACE);
+    tilo_invocation_journal::opened(crate::test_support::FIXTURE_WORKSPACE);
     let (state, _bridge) =
         AppBrokerState::test_state(None, crate::services::ProcessServices::default());
     *state.journal.lock().unwrap() = Ok(Some(

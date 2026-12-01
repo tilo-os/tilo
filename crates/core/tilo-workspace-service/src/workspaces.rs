@@ -4305,18 +4305,18 @@ impl Workspaces {
         Ok(())
     }
 
-    /// Note `workspace`'s governance as it now stands, then tell whoever
+    /// Note `workspace`'s member list as it now stands, then tell whoever
     /// follows the workspace that it moved: the device's channel service
     /// decides under which group a record seals from the governance it reads,
     /// so this host's own actions in `workspace` find it there as soon as the
     /// workspace has settled, and watchers (a persistent workspace's operator)
     /// are told after, nobody listening being fine.
     fn governance_moved(&self, workspace: &HostedWorkspace) {
-        self.governance_moved_as(workspace.workspace(), workspace.peer().clone());
+        self.member_list_moved_as(workspace.workspace(), workspace.peer().clone());
     }
 
-    /// [`Self::governance_moved`] for `workspace`, whose governance stands as `peer` holds it.
-    fn governance_moved_as(&self, workspace: &str, peer: StatePeer) {
+    /// [`Self::governance_moved`] for `workspace`, whose member list stands as `peer` holds it.
+    fn member_list_moved_as(&self, workspace: &str, peer: StatePeer) {
         if let Some(sink) = self
             .inner
             .host

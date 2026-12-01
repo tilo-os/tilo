@@ -91,6 +91,12 @@ mod tests {
     use super::*;
     use crate::scenario;
 
+    /// The environment name the run's setup hands a binary it built, as
+    /// [`built_by_the_run`](super::built_by_the_run) reads it.
+    fn handed(bin: &str) -> String {
+        format!("TILO_SIBLING_BIN_{}", bin.replace('-', "_"))
+    }
+
     scenario! {
         fn a_run_is_read_from_its_test_binary;
 
@@ -109,7 +115,7 @@ mod tests {
             let mut environment = crate::ScopedEnv::new();
             environment
                 .remove("NEXTEST_BIN_EXE_left-by-another-tree")
-                .remove("TILO_SIBLING_BIN_left_by_another_tree");
+                .remove(&handed("left-by-another-tree"));
             let started = std::panic::catch_unwind(|| {
                 sibling_binary("another-package", "left-by-another-tree")
             });
@@ -128,7 +134,7 @@ mod tests {
         phase a_handed_binary_is_the_one_started;
         {
             let mut environment = crate::ScopedEnv::new();
-            environment.set("TILO_SIBLING_BIN_handed_binary", "/built/handed-binary");
+            environment.set(&handed("handed-binary"), "/built/handed-binary");
             assert_eq!(
                 sibling_binary("another-package", "handed-binary"),
                 PathBuf::from("/built/handed-binary")

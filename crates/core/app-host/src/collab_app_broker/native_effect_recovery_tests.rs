@@ -22,7 +22,7 @@ impl WorkspaceCommits for NativeEffects {
 
     fn health(&self) -> Result<(), String> {
         let workspace =
-            tilo_desktop_model::WorkspaceId::parse(crate::test_support::HOSTED_WORKSPACE).unwrap();
+            tilo_desktop_model::WorkspaceId::parse(crate::test_support::FIXTURE_WORKSPACE).unwrap();
         self.owner.with_current(workspace, |_| Ok(()))
     }
 
@@ -86,7 +86,7 @@ fn fixture() -> Fixture {
     let key = SigningKey::from_bytes(&[92; 32]);
     let certificate = primary_cert(&SigningKey::from_bytes(&[91; 32]), &key, "Host");
     tilo_peer_state::owner::testing::add_interactive_device(&owner, &key, &certificate).unwrap();
-    let workspace_id = crate::test_support::HOSTED_WORKSPACE;
+    let workspace_id = crate::test_support::FIXTURE_WORKSPACE;
     let mut workspace = crate::test_support::Workspace::new(
         uuid::Uuid::parse_str(workspace_id).unwrap().into(),
         "Native recovery",

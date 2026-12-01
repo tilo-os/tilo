@@ -1,5 +1,5 @@
 //! Member copies: entering a workspace another device serves, what the
-//! workspace's governance does to the copy, and how it is kept across a
+//! workspace's member list does to the copy, and how it is kept across a
 //! restart.
 #![allow(
     clippy::large_futures,
@@ -179,7 +179,7 @@ async fn a_member_copy_reads_the_governance_the_serving_device_publishes() {
 /// the copy: the commit that lets this device into the group never waits behind whatever holds
 /// it, which may itself be waiting for the keys the commit brings.
 #[tokio::test]
-async fn a_member_copy_takes_group_governance_while_it_is_held() {
+async fn a_copy_takes_its_group_frames_while_it_is_held() {
     let serving_state = tempfile::tempdir().unwrap();
     let member_state = tempfile::tempdir().unwrap();
     let (serving, device, created, invitation) = shared(serving_state.path(), "Held", 41).await;
