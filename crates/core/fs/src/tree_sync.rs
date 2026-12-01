@@ -1628,6 +1628,15 @@ impl Sync {
             self.dirty_since.get_or_insert_with(Instant::now);
             return;
         }
+        // A batch still gathering goes out once it is due, and its records are not read before
+        // then: a pass the holders' word woke would read every record's heads for nothing.
+        if self
+            .dirty_since
+            .is_some_and(|since| since.elapsed() < BATCH)
+            && !self.whole.load(Ordering::Relaxed)
+        {
+            return;
+        }
         let (heads, listed) = {
             let Some(mut namespace) = self.namespace_now() else {
                 return;
@@ -1870,12 +1879,16 @@ impl Sync {
     /// count the pass as one whose push ended: what a change waits for
     /// ([`TreeSync::wait_sent`]). A namespace the mount holds right now is not read: nothing
     /// counts as sent, since a change made meanwhile may not have gone, and the next pass comes
-    /// at once to look again.
+    /// at once to look again. A batch still gathering is not sent, which needs no record read.
     fn say_sent(&self) {
-        let records = self
-            .namespace_now()
-            .map(|mut namespace| namespace.document_heads());
-        if records.is_none() {
+        let gathering = self.dirty_since.is_some();
+        let records = if gathering {
+            None
+        } else {
+            self.namespace_now()
+                .map(|mut namespace| namespace.document_heads())
+        };
+        if records.is_none() && !gathering {
             self.wake.notify_one();
         }
         let sent = records.is_some_and(|records| {
@@ -1899,12 +1912,6 @@ impl Sync {
 
     #[tracing::instrument(level = "trace", name = "tree.stands", skip_all)]
     async fn say_where_it_stands(&mut self) {
-        let heads = {
-            let Some(mut namespace) = self.namespace_now() else {
-                return;
-            };
-            namespace.heads()
-        };
         let counted = match self.take_counted() {
             Some(counted) => Some(counted),
             None => self.count_local_again().await,
@@ -1912,8 +1919,12 @@ impl Sync {
         // Counting the files walks every node of the tree, and the bytes this computer holds are
         // asked of the content store a file at a time: counted off the passes, so a write made
         // while the count goes does not wait for it to end before it is said to have gone out.
-        if self.counted_heads.as_ref() != Some(&heads)
-            && self.counting.due(Instant::now())
+        // The heads say whether anything changed since the last count, and are read only when a
+        // count is due: reading them reads every record of the tree.
+        if self.counting.due(Instant::now())
+            && !self.counting_now.load(Ordering::Acquire)
+            && let Some(heads) = self.namespace_now().map(|mut namespace| namespace.heads())
+            && self.counted_heads.as_ref() != Some(&heads)
             && !self.counting_now.swap(true, Ordering::AcqRel)
         {
             self.count_files(heads);
