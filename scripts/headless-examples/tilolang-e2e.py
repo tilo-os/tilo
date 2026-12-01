@@ -54,9 +54,9 @@ app gets on a real system:
              instances included: every thread of them sleeps
   routes     the broker's route access, as the attested launch of an app: the
              collaboration probe (tools/collab-probe) is installed as Today
-             (which declares that it reads Notes' kinds) and as Tasks (which
+             (which declares that it reads Notes' kinds) and as Chat (which
              declares no read), in a second start of the same throwaway session.
-             Tasks cannot join Notes' route at all; Today joins it to read, and
+             Chat cannot join Notes' route at all; Today joins it to read, and
              its write is refused.
 
 Usage:
@@ -115,10 +115,10 @@ SESSION_LOG = ("warn,tilo::launch_latency=info,tilo::app_output=info,"
                "tilo_session::apps::spares=info")
 PROBE_RUNTIME = "0.1.0+probe"
 # The routes the probe tries as each app: Today declares that it reads Notes'
-# kinds; Tasks declares no read.
+# kinds; Chat declares no read of them.
 PROBE_ROUTES = {
     "today": ["so.tilo.notes", "so.tilo.lang.today"],
-    "tasks": ["so.tilo.notes"],
+    "chat": ["so.tilo.notes"],
 }
 
 
@@ -1276,7 +1276,7 @@ def check_hosted_here(session: Session, windows: dict, out: Path) -> dict:
 
 def probe_packages(state: Path, out: Path) -> list[Path]:
     """The probe as Today (whose surface declares that it reads Notes' kinds)
-    and as Tasks (which declares no read): each package is the app's own, with
+    and as Chat (which declares no read): each package is the app's own, with
     the probe as its entrypoint and the routes to try in its payload. Bakes the
     probe's runtime bundle into the session, signed by its runtime publisher."""
     probe = Path(os.environ.get("TILO_COLLAB_PROBE") or TARGET / "debug/tilo-collab-probe")
@@ -1329,11 +1329,11 @@ def check_routes(session: Session) -> dict:
     joined, and the device writes what an app says into the session's log as it comes, so the
     lines are read wherever they stand. Both probes try Notes' route, and only the app that
     declares reading its kinds can join it: the joined answer is Today's and the refused one is
-    Tasks'."""
+    Chat's."""
     open_probes(session)
     answer = re.compile(r"probe: ROUTE (\S+) (.*)")
     launched = re.compile(r'probe: launched as "(.*?)"')
-    notes, tasks, today = app_id("notes"), app_id("tasks"), app_id("today")
+    notes, chat, today = app_id("notes"), app_id("chat"), app_id("today")
     def answered():
         log = session.log()
         by_route: dict[str, list[str]] = {}
@@ -1344,7 +1344,7 @@ def check_routes(session: Session) -> dict:
                         if said.startswith("JOIN-REFUSED")), None)
         own = (by_route.get(today) or [None])[0]
         started = set(launched.findall(log))
-        if joined and refused and own is not None and {today, tasks} <= started:
+        if joined and refused and own is not None and {today, chat} <= started:
             return joined, refused, own
         return None
     try:
@@ -1357,9 +1357,10 @@ def check_routes(session: Session) -> dict:
                                                      "application launch requested",
                                                      "the app host", "launch failed"))][-8:]
         raise Failed(f"the probes' route answers: {said} launches {launched}") from None
-    if not ("WRITE-REFUSED" in joined and "changes nothing" in joined):
+    if not ("WRITE-REFUSED" in joined
+            and ("may not change" in joined or "not allowed to change" in joined)):
         raise Failed(f"Today's declared read of Notes was not a read-only join: {joined!r}")
-    return {f"{today} -> {notes}": joined, f"{tasks} -> {notes}": refused,
+    return {f"{today} -> {notes}": joined, f"{chat} -> {notes}": refused,
             f"{today} -> {today}": own}
 
 
