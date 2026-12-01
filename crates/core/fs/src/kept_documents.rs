@@ -20,7 +20,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use fs_protocol::TreeChunk;
@@ -52,6 +52,23 @@ pub struct KeptDocuments {
     /// Whether a frame was added since the last [`Self::sync`]: a sync with nothing new to sync
     /// touches no file, so a mount's window costs nothing while nothing is written.
     unsynced: AtomicBool,
+    /// The journals asked for and written, so changes made while one is written go out together
+    /// in the next ([`Self::journal`]).
+    group: Mutex<Group>,
+    /// Told when a journal of the group ends.
+    grouped: Condvar,
+}
+
+/// How far the journals asked for got: each [`KeptDocuments::journal`] takes a turn after its
+/// change, and returns once a journal that read the namespace after that turn is written.
+#[derive(Debug, Default)]
+struct Group {
+    /// Turns taken.
+    asked: u64,
+    /// Every turn up to this one is written.
+    written: u64,
+    /// Whether a journal is being written now.
+    writing: bool,
 }
 
 /// One document's changes as they go to its journal, with the heads they leave it at.
@@ -89,6 +106,8 @@ impl KeptDocuments {
             heads: Mutex::default(),
             keep: Mutex::default(),
             unsynced: AtomicBool::new(true),
+            group: Mutex::default(),
+            grouped: Condvar::new(),
         };
         let documents = kept.documents()?;
         Ok((kept, documents))
@@ -268,11 +287,45 @@ impl KeptDocuments {
     ///
     /// # Errors
     /// A journal could not be added to; the documents journaled before it are kept.
+    ///
+    /// Journals are written in groups: a change made while another change's frames are being
+    /// written waits for them, and the next journal then carries every change made meanwhile,
+    /// one frame per document for all of them, so a burst of closes shares its writes.
+    pub fn journal(&self, namespace: &Mutex<Namespace>) -> io::Result<()> {
+        let mut group = self.group.lock_recover();
+        group.asked = group.asked.saturating_add(1);
+        let turn = group.asked;
+        while group.writing && group.written < turn {
+            group = self
+                .grouped
+                .wait(group)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        if group.written >= turn {
+            return Ok(());
+        }
+        // Every turn taken so far was taken after its change was made, so the namespace read
+        // below holds all of them.
+        group.writing = true;
+        let covers = group.asked;
+        drop(group);
+        let written = self.journal_now(namespace);
+        let mut group = self.group.lock_recover();
+        group.writing = false;
+        if written.is_ok() {
+            group.written = group.written.max(covers);
+        }
+        drop(group);
+        self.grouped.notify_all();
+        written
+    }
+
+    /// One journal of [`Self::journal`]'s group.
     #[allow(
         clippy::significant_drop_tightening,
         reason = "the heads stay held across each frame's write, so a save's set-aside never races one"
     )]
-    pub fn journal(&self, namespace: &Mutex<Namespace>) -> io::Result<()> {
+    fn journal_now(&self, namespace: &Mutex<Namespace>) -> io::Result<()> {
         let mut kept;
         let frames = {
             let mut namespace = namespace.lock_recover();
@@ -791,6 +844,67 @@ mod tests {
                 .unwrap()
                 .expect("a sync beside the saves failed");
         });
+    }
+
+    /// Files closed from many threads at once journal in groups: each close answers only once
+    /// its change is in the journal, and a close that comes while another's frames are written
+    /// shares the next write with the closes beside it.
+    #[test]
+    fn closes_at_once_share_their_journal_writes_and_each_is_kept() {
+        const THREADS: usize = 8;
+        const EACH: usize = 150;
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, namespace) = open(dir.path());
+        let namespace = Mutex::new(namespace);
+        // The frames every journal holds.
+        let frames = || {
+            journals(dir.path())
+                .unwrap()
+                .into_iter()
+                .map(|(_, path)| {
+                    let bytes = read_or_none(&path).unwrap();
+                    let (mut count, mut rest) = (0_usize, bytes.as_slice());
+                    while let Some((length, after)) = rest.split_first_chunk::<4>() {
+                        rest = after.get(u32::from_le_bytes(*length) as usize..).unwrap();
+                        count += 1;
+                    }
+                    count
+                })
+                .sum::<usize>()
+        };
+        let before = frames();
+        std::thread::scope(|scope| {
+            for thread in 0..THREADS {
+                let (kept, namespace, dir) = (&kept, &namespace, dir.path());
+                scope.spawn(move || {
+                    for n in 0..EACH {
+                        let name = format!("file-{thread}-{n}.txt");
+                        namespace
+                            .lock_recover()
+                            .create_file(ROOT_INO, &name, None, 1, 1)
+                            .unwrap();
+                        kept.journal(namespace).unwrap();
+                        // Answered: the journals on disk hold it, whatever the other threads do.
+                        if n % 50 == 49 {
+                            let (_, documents) = KeptDocuments::open(dir).unwrap();
+                            let (mut again, _) =
+                                Namespace::from_documents_read("laptop", documents).unwrap();
+                            assert!(holds(&mut again, &name), "{name} was not journaled");
+                        }
+                    }
+                });
+            }
+        });
+        let written = frames().saturating_sub(before);
+        assert!(
+            written < THREADS * EACH,
+            "{written} frames for {} closes: none shared a write",
+            THREADS * EACH
+        );
+        let heads = namespace.lock_recover().document_heads();
+        drop((kept, namespace));
+        let (_, mut again) = open(dir.path());
+        assert_eq!(again.document_heads(), heads);
     }
 
     /// Thousands of files written, the process killed without a save since the first: every
