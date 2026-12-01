@@ -550,12 +550,17 @@ pub struct Instance {
     /// The resources a view of a shell opened since the last turn: the places the session
     /// arranges on the canvas.
     opens_to_place: Vec<(ResourceRef, Option<String>, bool)>,
-    /// What a person's press of a primary action made, to open as they asked for it.
+    /// What a person's press of a primary action made, to open as they asked for it. Every
+    /// thing a press made is queued here, by the press; the queue shows one of each press
+    /// ([`one_per_press`]).
     pressed_opens: Vec<(u64, String)>,
     /// What another action a person chose made, to show where the window shows what it made: a
     /// note an action made opens in the notebook's tree beside it. A kind the window has no place
     /// for is left where it was, never opened as a page of its own.
     pressed_shows: Vec<(u64, String)>,
+    /// What the window's own view answered for showing this turn (`on show`): an `open` that
+    /// answer asks of the same item is the page it names, never another round of showing it.
+    answered_shows: Vec<ResourceRef>,
     /// The paragraph a search hit asked the window to show, until an editor of the text that
     /// holds it is told to.
     revealing: Option<Revealing>,
@@ -776,6 +781,7 @@ impl Instance {
             opens_to_place: Vec::new(),
             pressed_opens: Vec::new(),
             pressed_shows: Vec::new(),
+            answered_shows: Vec::new(),
             revealing: None,
             selecting: None,
             reveals: 0,
@@ -2420,24 +2426,26 @@ impl Instance {
     fn take_open_requests(&mut self) -> bool {
         // What a press made comes to the front as the person's input does, and takes the
         // keyboard; a search hit or an agent's `open` moved no hand, and lands at once.
-        let anchors: Vec<(crate::effects::OpenEffect, ui::Front, u64)> =
-            std::mem::take(&mut self.pressed_opens)
-                .into_iter()
-                .filter(|(press, _)| self.opens_over(*press))
-                .map(|(press, anchor)| {
-                    (
-                        crate::effects::OpenEffect::Open { anchor },
-                        ui::Front::Input,
-                        press,
-                    )
-                })
-                .chain(
-                    std::mem::take(&mut *self.open_requests.borrow_mut())
-                        .into_iter()
-                        .map(|open| (open, ui::Front::Action, 0)),
+        let (opens, mut shows) = one_per_press(
+            std::mem::take(&mut self.pressed_opens),
+            std::mem::take(&mut self.pressed_shows),
+        );
+        let anchors: Vec<(crate::effects::OpenEffect, ui::Front, u64)> = opens
+            .into_iter()
+            .filter(|(press, _)| self.opens_over(*press))
+            .map(|(press, anchor)| {
+                (
+                    crate::effects::OpenEffect::Open { anchor },
+                    ui::Front::Input,
+                    press,
                 )
-                .collect();
-        let mut shows = std::mem::take(&mut self.pressed_shows);
+            })
+            .chain(
+                std::mem::take(&mut *self.open_requests.borrow_mut())
+                    .into_iter()
+                    .map(|open| (open, ui::Front::Action, 0)),
+            )
+            .collect();
         shows.retain(|(press, _)| self.opens_over(*press));
         if anchors.is_empty() && shows.is_empty() {
             return false;
@@ -4036,7 +4044,7 @@ impl Instance {
             }
             (Some("primary"), _) => {
                 // What a primary action made opens beside the list, as the person asked for it.
-                if let Some(made) = made_resource(&result) {
+                for made in made_resources(&result) {
                     self.pressed_opens.push((press, made.id_string()));
                 }
             }
@@ -4046,10 +4054,10 @@ impl Instance {
         // what it made, as a search hit of it does: a page imported into the notebook stands
         // beside its tree. The app's own view decides; one with no place for it leaves the
         // window as it was.
-        if role != Some("primary")
-            && let Some(made) = made_resource(&result)
-        {
-            self.pressed_shows.push((press, made.id_string()));
+        if role != Some("primary") {
+            for made in made_resources(&result) {
+                self.pressed_shows.push((press, made.id_string()));
+            }
         }
     }
 
@@ -4715,15 +4723,15 @@ fn search_node(tree: &UiNode) -> Option<String> {
     tree.children.iter().find_map(search_node)
 }
 
-/// The resource an action returned, as itself or inside an optional: an action that may make
-/// nothing (`-> Option<Book>`) still opens what it made when it made one. An action that made
-/// several (`-> List<Book>`) shows the first: a window shows one page, never a pile of them.
-fn made_resource(value: &Value) -> Option<&ResourceRef> {
+/// The resources an action returned, in order: itself, inside an optional (an action that may
+/// make nothing, `-> Option<Book>`, still shows what it made when it made one), or each of a list
+/// (`-> List<Book>`). Which of them shows is the queue's ([`one_per_press`]).
+fn made_resources(value: &Value) -> Vec<&ResourceRef> {
     match value {
-        Value::Ref(made) => Some(&made.target),
-        Value::Opt(Some(held)) => made_resource(held),
-        Value::List(made) => made.first().and_then(made_resource),
-        _ => None,
+        Value::Ref(made) => vec![&made.target],
+        Value::Opt(Some(held)) => made_resources(held),
+        Value::List(made) => made.iter().flat_map(made_resources).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -4738,4 +4746,25 @@ fn moves_on(message: &ToApp) -> bool {
             | ToApp::SpliceRich { .. }
             | ToApp::Toggle { .. }
     )
+}
+
+/// What presses queued for a window to show: each press's id with the address of what it made.
+type Queued = Vec<(u64, String)>;
+
+/// What a window shows of the presses queued since it last showed one: the first thing each
+/// press made, and nothing more of it. A window shows one page, so a press that made several (a
+/// bulk import, a pair) shows the first, never a pile of pages — whichever way the press reached
+/// the window: a control of the window, the palette, or the system's surfaces. A press's opens
+/// come before its shows.
+fn one_per_press(opens: Queued, shows: Queued) -> (Queued, Queued) {
+    let mut answered = std::collections::HashSet::new();
+    let opens = opens
+        .into_iter()
+        .filter(|(press, _)| answered.insert(*press))
+        .collect();
+    let shows = shows
+        .into_iter()
+        .filter(|(press, _)| answered.insert(*press))
+        .collect();
+    (opens, shows)
 }

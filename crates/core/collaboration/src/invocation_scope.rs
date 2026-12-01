@@ -50,12 +50,13 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// One scope's invoker, the broker invocation it was delivered under, and the person's
-/// approve that invocation was sent again with.
+/// One scope's invoker, the broker invocation it was delivered under, and the context the host
+/// that admitted it attested: whether a person's own press made it, and the approve it was sent
+/// again with.
 struct Invoked {
     invoker: tilo_actions::ActionInvoker,
     invocation: Option<tilo_actions::InvocationId>,
-    approval: Option<tilo_actions::remote::asked::Approval>,
+    context: Option<tilo_actions::ActionContext>,
     admitted: tilo_actions::ActionKind,
 }
 
@@ -75,7 +76,7 @@ impl InvokerScope {
             invokers.push(Invoked {
                 invoker,
                 invocation: None,
-                approval: None,
+                context: None,
                 admitted: tilo_actions::ActionKind::Read,
             });
         });
@@ -84,33 +85,28 @@ impl InvokerScope {
 
     /// Enter the invoker of `invocation`, which the broker delivered: a
     /// request the app makes for it meanwhile names it
-    /// ([`delivered_invocation`]). `approval` is the person's approve it was sent
-    /// again with, as the host that admitted it set it ([`delivered_approval`]).
+    /// ([`delivered_invocation`]). `context` is the one the host that admitted it
+    /// attested ([`delivered_context`]).
     pub fn delivered(
         invoker: tilo_actions::ActionInvoker,
         invocation: tilo_actions::InvocationId,
-        approval: Option<tilo_actions::remote::asked::Approval>,
+        context: Option<tilo_actions::ActionContext>,
     ) -> Self {
-        Self::delivered_with_kind(
-            invoker,
-            invocation,
-            approval,
-            tilo_actions::ActionKind::Read,
-        )
+        Self::delivered_with_kind(invoker, invocation, context, tilo_actions::ActionKind::Read)
     }
 
     /// Carry the broker's ceiling alongside this one delivered invocation.
     pub fn delivered_with_kind(
         invoker: tilo_actions::ActionInvoker,
         invocation: tilo_actions::InvocationId,
-        approval: Option<tilo_actions::remote::asked::Approval>,
+        context: Option<tilo_actions::ActionContext>,
         admitted: tilo_actions::ActionKind,
     ) -> Self {
         CURRENT_INVOKERS.with_borrow_mut(|invokers| {
             invokers.push(Invoked {
                 invoker,
                 invocation: Some(invocation),
-                approval,
+                context,
                 admitted,
             });
         });
@@ -154,8 +150,17 @@ pub fn delivered_invocation() -> Option<tilo_actions::InvocationId> {
 /// that admitted it says. What a handler that refused the call for want of their yes reads to
 /// run it now.
 pub fn delivered_approval() -> Option<tilo_actions::remote::asked::Approval> {
+    delivered_context().and_then(|context| context.approval)
+}
+
+/// The context the host that admitted the delivered invocation being dispatched on this thread
+/// attested for it: whether a person's own press on the system's surfaces made it
+/// (`pressed`), the approve it was sent again with, and what it was signed as. `None` outside a
+/// delivered invocation. What an app that runs the call in this process hands its run, so the
+/// call keeps what was attested of it.
+pub fn delivered_context() -> Option<tilo_actions::ActionContext> {
     CURRENT_INVOKERS
-        .with_borrow(|invokers| invokers.last().and_then(|invoked| invoked.approval.clone()))
+        .with_borrow(|invokers| invokers.last().and_then(|invoked| invoked.context.clone()))
 }
 
 /// The presence whose view the current resolution builds, if any.

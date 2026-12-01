@@ -465,6 +465,7 @@ impl Instance {
         };
         if shown && let Some(root) = self.root.as_mut() {
             root.in_place = Some(target.clone());
+            self.answered_shows.push(target.clone());
         }
         shown
     }
@@ -1032,7 +1033,7 @@ impl Instance {
         const OPEN_WAVES: usize = 4;
         for wave in 0..OPEN_WAVES {
             if events.is_empty() {
-                return;
+                break;
             }
             let mut next = Vec::new();
             for (level, event, press) in std::mem::take(&mut events) {
@@ -1053,7 +1054,11 @@ impl Instance {
                         // A selection the keyboard moves shows the item beside the list without
                         // bringing it to the front of a narrow window; an activation does.
                         let front = front.then_some(ui::Front::Input);
-                        if wave == 0 && level == Level::Root && view.is_none() {
+                        // An item the view already answered for showing opens as the page its
+                        // answer asked for: asking the view to show it again would run its
+                        // answer twice.
+                        let answered = self.answered_shows.contains(&target);
+                        if wave == 0 && level == Level::Root && view.is_none() && !answered {
                             // The window shows it where its own view says (`on show`), as a
                             // resource's own row does; a type the view answers nothing for
                             // opens its page, as it always has.
@@ -1136,6 +1141,7 @@ impl Instance {
         if !events.is_empty() {
             tracing::debug!("a view kept answering what it showed; the pages it asked stand");
         }
+        self.answered_shows.clear();
     }
 
     /// Put the link of `target`, a resource of `app`, on the person's clipboard, minted as other

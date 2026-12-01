@@ -3060,14 +3060,57 @@ impl Hosted {
         }
     }
 
-    /// Show what a call delivered from outside made or opened where a person sees it: the first
-    /// resource its answer names. A window shows one page, so an action answering several (a bulk
-    /// import) opens no pile of them, and one answering none opens nothing.
+    /// Show what a run of the action at `address` answered, by the one rule every way a call
+    /// reaches this instance keeps — a press at the window, a press on the system's surfaces
+    /// delivered by the broker or to the window, an agent's or a script's call: only a person's
+    /// own press (`pressed`, as the host that admitted it attested) moves the window someone is
+    /// looking at.
     ///
-    /// Whether it shows at all is [`Self::shows_answer`]'s.
-    fn show_what_it_opened(&mut self, output: &tilo_actions::ActionOutput) {
-        if let Some(anchor) = output.resources.first() {
-            self.reveal(anchor.clone());
+    /// At a window, what a primary action made is the person's own new item, and opens beside
+    /// the list; what another action made shows where the window's view says its kind goes (the
+    /// conversation a Join joined), and a kind it has no place for leaves the window as it was.
+    /// The window shows one page of a press, the first of several it made (its queue keeps that
+    /// rule for every press). A call nobody pressed answers its caller and moves nothing.
+    ///
+    /// An app with no window has no view to move: its answer asks the system to open a window on
+    /// the first place it names, for a person's press, and for another action's answer whoever
+    /// called it, since that place is what the call was for — setup's hand-off and a search
+    /// hit's page run `open_pane` on a closed Settings. An unpressed primary action's new item
+    /// (an agent's new task in a closed Tasks) opens no window.
+    fn show_answer(
+        &mut self,
+        address: &ActionAddress,
+        output: &tilo_actions::ActionOutput,
+        pressed: bool,
+        press: Option<u64>,
+    ) {
+        // A page an action returns needs a window of its own, whoever asked for it.
+        if self.returns_page(address) {
+            if let Some(first) = output.resources.first() {
+                self.reveal(first.clone());
+            }
+            return;
+        }
+        let primary = self.is_primary(address);
+        if self.spec.shows == Shows::Nothing {
+            if let Some(first) = output.resources.first()
+                && (pressed || !primary)
+            {
+                self.ask_to_show(first);
+            }
+            return;
+        }
+        if !pressed {
+            return;
+        }
+        // A press on the system's surfaces, delivered here, is no press of the window's (zero).
+        let press = press.unwrap_or(0);
+        for anchor in &output.resources {
+            if primary {
+                self.instance.opens_what_it_made(press, anchor.clone());
+            } else {
+                self.instance.shows_what_it_made(press, anchor.clone());
+            }
         }
     }
 
@@ -3172,13 +3215,8 @@ impl Hosted {
         // outside them on its next frame, as it does what a person's own action queues.
         self.instance.commit_planned();
         match outcome {
-            // What a person's press made shows in the window; a call delivered from outside
-            // answers the caller what it made and leaves the window as it was, as a search hit
-            // or an agent's call does ([`Self::shows_answer`]).
             Ok(Ran::Done(output)) => {
-                if self.shows_answer(address, pressed) {
-                    self.show_what_it_opened(&output);
-                }
+                self.show_answer(address, &output, pressed, None);
                 Ok(output)
             }
             // The run waits on a call it made: its answer comes to the broker that served it,
@@ -4832,21 +4870,6 @@ impl Hosted {
         })
     }
 
-    /// A press that waited for approval gets the same result as a press that ran at once.
-    /// A page always needs its own window. For ordinary resources a script's primary
-    /// action (such as creating a task) leaves the person's current view in place.
-    fn show_delivered(
-        &mut self,
-        address: &ActionAddress,
-        asked: Option<&presses::AskedPress>,
-        pressed: bool,
-        output: &tilo_actions::ActionOutput,
-    ) {
-        if !self.shows_asked(asked, output) && self.shows_answer(address, pressed) {
-            self.show_what_it_opened(output);
-        }
-    }
-
     /// A member's own document is theirs alone, in both the app process and
     /// the in-process window. Check this before reading any of the document.
     fn invocation_person<'a>(
@@ -4969,7 +4992,13 @@ impl Hosted {
             // work: it stays open until the check ends, and is answered then.
             Ok(Ran::Done(output)) if self.checks.continues(id, invocation, &output) => None,
             Ok(Ran::Done(output)) => {
-                self.show_delivered(&address, asked.as_ref(), pressed, &output);
+                // The person's own act opens what it made: their press, or the call they allowed
+                // when the window asked — the action they chose through an assistive activation
+                // is theirs once they said yes, as a press of it is. Any other call shows its
+                // answer by the one rule every delivery keeps ([`Self::show_answer`]).
+                if !self.shows_asked(asked.as_ref(), &output) {
+                    self.show_answer(&address, &output, pressed, None);
+                }
                 Some(InvocationUpdate::Succeeded { invocation, output })
             }
             // What it calls answers later: the invocation ends with the run, not now.
@@ -6703,7 +6732,6 @@ impl Hosted {
             }
             return true;
         }
-        let opens_what_it_made = self.is_primary(&address);
         // The press is a call of its own: it runs here now, as that call, and the dispatch hears
         // of it first, so the changes it writes are read as the call's they are, by the person
         // who pressed.
@@ -6756,25 +6784,13 @@ impl Hosted {
         match ran {
             // A press that ran as a call waits as that call, kept with the rest of it.
             Ok(Ran::Waits { .. }) if call.is_some() => {}
-            Ok(Ran::Done(output)) => {
-                // What a press made shows, as the person asked for it: a primary action's opens
-                // beside the list as a page of its own where the window has no place for its
-                // kind, and any other action's where the window shows what it made — a note made
-                // under the open one, or a page imported, opens in the notebook's tree. A window
-                // shows one page, so a press that made several shows the first.
-                if let Some(anchor) = output.resources.into_iter().next() {
-                    if opens_what_it_made {
-                        self.instance.opens_what_it_made(press, anchor);
-                    } else {
-                        self.instance.shows_what_it_made(press, anchor);
-                    }
-                }
-            }
+            // The person pressed it at the window.
+            Ok(Ran::Done(output)) => self.show_answer(&address, &output, true, Some(press)),
             // It calls another app and waits on the answer: the run goes on when it comes. A
             // press answers nobody, so nothing is answered for it.
             Ok(Ran::Waits { on, run, .. }) => {
                 if let Some(run) = &run {
-                    self.keep_press(run, Some((press, opens_what_it_made)));
+                    self.keep_press(run, Some((press, self.is_primary(&address))));
                 }
                 self.waiting(on, run, None, (None, None, None, None));
             }
@@ -6942,26 +6958,9 @@ impl Hosted {
             .then_some(call)
     }
 
-    /// Whether the answer of a call delivered to this instance at `address` moves a window, for
-    /// every way a call is delivered: only a person's own press (`pressed`) shows what it made.
-    /// A call delivered from outside never moves the window someone is looking at; an agent's or
-    /// a script's call answers its caller and leaves the window as it was. An app with no window
-    /// shows the place another action opened in the window the system opens on it (setup's
-    /// hand-off and a search hit's page run `open_pane` on a closed app), and the press that ran
-    /// another action shows its answer in the window: the conversation a Join joined. A primary
-    /// action's made item is the person's own new item, and opens beside the list for their
-    /// press at the window itself. A page an action returns needs a window of its own, and
-    /// always shows.
-    fn shows_answer(&self, address: &ActionAddress, pressed: bool) -> bool {
-        let windowless = self.spec.shows == Shows::Nothing;
-        let primary = self.is_primary(address);
-        self.returns_page(address)
-            || (pressed && (windowless || !primary))
-            || (windowless && !primary)
-    }
-
-    /// Whether the app declares the action `address` names `primary`: what it made opens as a
-    /// page of its own when a person runs it, whether from a press or from the palette.
+    /// Whether the app declares the action `address` names `primary`: what it made is the
+    /// person's own new item, which opens as a page of its own when they press it, at the window
+    /// or on the system's surfaces ([`Self::show_answer`]).
     fn is_primary(&self, address: &ActionAddress) -> bool {
         self.instance
             .host()

@@ -721,7 +721,7 @@ impl App {
         let invoker_scope = crate::invocation_scope::InvokerScope::delivered_with_kind(
             invoker,
             invocation,
-            ambient_context.and_then(|context| context.approval.clone()),
+            ambient_context.cloned(),
             ambient_context
                 .and_then(|context| context.kind)
                 .map_or(tilo_actions::ActionKind::Read, |kind| admitted.min(kind)),

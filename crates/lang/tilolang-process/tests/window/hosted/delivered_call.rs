@@ -386,11 +386,13 @@ fn an_agents_new_pair_leaves_the_window_where_it_was() {
     );
 }
 
-// USER REQUIREMENT: a call delivered to the window itself (its app running in the window's own
-// process) keeps the same rule as one its workspace's host delivers: an agent's call leaves the
-// window as it was.
-#[test]
-fn an_agents_new_pair_delivered_to_the_window_leaves_it_where_it_was() {
+/// The window's title before and after "New pair" is delivered to the window itself (its app
+/// running in the window's own process) as `actor` with `context`, as the host that admitted
+/// the call attests it, and what the call answered.
+fn pair_delivered_to_the_window(
+    actor: tilo_actions::Actor,
+    context: Option<tilo_actions::ActionContext>,
+) -> (Option<String>, Option<String>, tilo_actions::ActionOutput) {
     use tilolang_process::window::hosted::HostedWindow;
     let route = collaboration::RouteSpec::app(HANDMADE, uuid::Uuid::new_v4());
     let spec =
@@ -432,8 +434,7 @@ fn an_agents_new_pair_delivered_to_the_window_leaves_it_where_it_was() {
             .map(str::to_owned)
     };
     let before = title(&driver);
-    let agent = tilo_actions::Actor::Member(tilo_actions::MemberId::agent("helper", "ada"));
-    let invocation = driver.deliver_call(&root, &pair, &serde_json::json!({}), agent, None);
+    let invocation = driver.deliver_call(&root, &pair, &serde_json::json!({}), actor, context);
     assert!(
         driver.wait_until(std::time::Duration::from_secs(10), |driver| {
             driver
@@ -448,16 +449,98 @@ fn an_agents_new_pair_delivered_to_the_window_leaves_it_where_it_was() {
     let [InvocationUpdate::Succeeded { output, .. }] = updates.as_slice() else {
         panic!("the app succeeded: {updates:?}");
     };
+    let output = output.clone();
     assert_eq!(
         output.resources.len(),
         2,
-        "the agent hears both books: {output:?}"
+        "the caller hears both books: {output:?}"
     );
     driver.settle();
-    assert_eq!(title(&driver), before, "the window stays as it was");
+    (before, title(&driver), output)
+}
+
+// USER REQUIREMENT: a call delivered to the window itself (its app running in the window's own
+// process) keeps the same rule as one its workspace's host delivers: an agent's call leaves the
+// window as it was.
+#[test]
+fn an_agents_new_pair_delivered_to_the_window_leaves_it_where_it_was() {
+    let agent = tilo_actions::Actor::Member(tilo_actions::MemberId::agent("helper", "ada"));
+    let (before, after, _) = pair_delivered_to_the_window(agent, None);
+    assert_eq!(after, before, "the window stays as it was");
     assert_ne!(
-        title(&driver).as_deref(),
+        after.as_deref(),
         Some("One"),
         "no book of the agent's opened"
     );
+}
+
+// USER REQUIREMENT: the person's own press on the system's surfaces, delivered to the window
+// itself, shows what it made as a press at the window does: the first book alone.
+#[test]
+fn a_pressed_new_pair_delivered_to_the_window_shows_the_first_book() {
+    let person = tilo_actions::Actor::Member(tilo_actions::MemberId::person("ada"));
+    let pressed = tilo_actions::ActionContext {
+        pressed: true,
+        ..tilo_actions::ActionContext::default()
+    };
+    let (before, after, _) = pair_delivered_to_the_window(person, Some(pressed));
+    assert_eq!(
+        before.as_deref(),
+        Some("Shelf"),
+        "the window opened on the shelf"
+    );
+    assert_eq!(
+        after.as_deref(),
+        Some("One"),
+        "the window shows the first book"
+    );
+}
+
+// USER REQUIREMENT: the person's press of the app's own new control on the system's surfaces (the
+// palette's "New book") opens the new item, as their press at the window does.
+#[test]
+fn a_pressed_new_book_delivered_from_the_system_opens_it() {
+    let mut session = Session::new(HANDMADE, "ada");
+    let root = format!("tl:{HANDMADE}:{}", root_id(&session, HANDMADE));
+    let new_book = crate::change_marks::action_id(&mut session, &root, "New book");
+    let pressed = ui::tilo_actions::ActionContext {
+        pressed: true,
+        ..ui::tilo_actions::ActionContext::default()
+    };
+    let made = session
+        .invoke(
+            None,
+            Some(&pressed),
+            &root,
+            &new_book,
+            &serde_json::Map::new(),
+        )
+        .expect("the book is made");
+    let [book] = made.resources.as_slice() else {
+        panic!("the answer names the book: {made:?}");
+    };
+    let (title, places) = shown(&mut session);
+    assert_eq!(
+        title.as_deref(),
+        Some("Untitled"),
+        "the window shows the new book"
+    );
+    assert!(
+        places.contains(book),
+        "its page is the new book: {places:?}"
+    );
+}
+
+// USER REQUIREMENT: an agent's new item never moves the window someone is looking at.
+#[test]
+fn an_agents_new_book_leaves_the_window_where_it_was() {
+    let mut session = Session::new(HANDMADE, "ada");
+    let root = format!("tl:{HANDMADE}:{}", root_id(&session, HANDMADE));
+    let new_book = crate::change_marks::action_id(&mut session, &root, "New book");
+    let before = shown(&mut session);
+    let agent = ui::tilo_actions::ActionInvoker::agent("helper", "ada").acting_for("ada");
+    session
+        .invoke(Some(agent), None, &root, &new_book, &serde_json::Map::new())
+        .expect("the agent's book is made");
+    assert_eq!(shown(&mut session), before, "the window stays as it was");
 }

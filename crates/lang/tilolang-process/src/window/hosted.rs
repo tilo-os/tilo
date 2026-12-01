@@ -1924,11 +1924,14 @@ impl HostedWindow {
             .ok_or_else(|| "the app's instance is not running".to_owned())?;
         let (invoker, kind) = collaboration::invocation_scope::delivered_for(op.invocation())
             .ok_or_else(|| "This call no longer belongs to the running action".to_owned())?;
+        // What the host that admitted the call attested — a person's own press among it, and the
+        // approve it came back with — goes with the run, as it does on a session's broker: a
+        // palette press shows what it made, and an agent's call does not.
         let context = tilo_actions::ActionContext {
             kind: Some(kind),
             source_invocation: Some(op.invocation()),
             invoker: Some(invoker.clone()),
-            ..tilo_actions::ActionContext::default()
+            ..collaboration::invocation_scope::delivered_context().unwrap_or_default()
         };
         let argument = chosen.argument();
         let address = tilo_actions::ActionAddress::new(chosen.resource, chosen.action);

@@ -2362,6 +2362,19 @@ fn deliver_as(
     });
 }
 
+/// The window the instance asked the system to open on a place: the place's `open`.
+fn asked_to_open(sent: &Sent) -> Option<tilo_actions::remote::InvokeRequest> {
+    sent.borrow().iter().find_map(|request| match request {
+        CollabRequest::RemoteAction {
+            message: tilo_actions::remote::RemoteActionMessage::Invoke(invoke),
+            ..
+        } if invoke.target.address.action == collab_types::app_actions::OPEN => {
+            Some(invoke.clone())
+        }
+        _ => None,
+    })
+}
+
 /// The `label` action the instance running in `host` publishes.
 fn published_as(host: &TilolangProcess, label: &str) -> tilo_actions::ActionAddress {
     sole_hosted(&host)
@@ -2406,6 +2419,37 @@ tilo_test_env::scenario! {
             assert!(stamp.invoker.contains("scribe"), "the change is the agent's step: {stamp:?}");
             assert_eq!(stamp.invocation, invocation.0.to_string(), "{stamp:?}");
         }
+        // The agent's new task is nobody's press: no window opens on the closed app.
+        assert!(asked_to_open(&sent).is_none(), "no window was asked for: {:?}", sent.borrow());
+    }
+
+    phase the_persons_press_of_a_closed_apps_new_control_opens_a_window_on_it;
+    {
+        // The person's own press of New task: the closed app asks the system for a window on it.
+        let (app, bundle) = shipped(&shipped_dir().join("tasks"));
+        let (mut host, sent, inbox, _) = running_with_no_view("ada", &app, bundle);
+        settle_with_no_view(&mut host);
+        let new_task = published_as(&host, "New task");
+        let pressed = tilo_actions::ActionContext {
+            pressed: true,
+            ..tilo_actions::ActionContext::default()
+        };
+        deliver_as(
+            &inbox,
+            1,
+            tilo_actions::InvocationId::new(),
+            &new_task,
+            tilo_actions::MemberId::person("ada").into(),
+            Some(Box::new(pressed)),
+        );
+        settle_with_no_view(&mut host);
+        let answer = answered(&sent, 1).expect("the broker hears how the press ended");
+        let tilo_actions::InvocationUpdate::Succeeded { output, .. } = &answer else {
+            panic!("the task is made: {answer:?}");
+        };
+        let task = output.resources.first().expect("the answer names the task");
+        let asked = asked_to_open(&sent).expect("the press asks for a window on what it made");
+        assert_eq!(&asked.target.address.resource, task, "the window opens on the new task");
     }
 
     phase what_a_step_makes_is_offered_to_the_next_caller;

@@ -3,7 +3,8 @@
 #[cfg(feature = "broker-transport")]
 pub use ::collaboration::invocation_scope::ExternalModerationReply;
 pub use ::collaboration::invocation_scope::{
-    InvokerScope, current_invoker, current_presence, delivered_approval, delivered_invocation,
+    InvokerScope, current_invoker, current_presence, delivered_approval, delivered_context,
+    delivered_invocation,
 };
 
 thread_local! {
