@@ -140,6 +140,7 @@ mod notebook_order;
 mod notes;
 mod notes_checklist;
 mod notes_export;
+mod notes_window;
 mod notice;
 mod notices;
 mod open_refused;

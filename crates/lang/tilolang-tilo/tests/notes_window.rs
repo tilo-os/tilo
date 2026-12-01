@@ -1,0 +1,225 @@
+//! Notes' window at the width the shell gives it beside another app: the controls of the
+//! notebook's head stand in the sidebar's header row, where a person reaches them. A row too
+//! narrow for a control names it in the row's overflow rather than leaving it nowhere.
+
+#![cfg(target_os = "linux")]
+
+use std::rc::Rc;
+
+use tilo_app_window::AppWindow;
+use tilo_render_protocol::patch::local::pair;
+use tilolang_tilo::background::Waker;
+use tilolang_tilo::host::{Host, RootView};
+use tilolang_tilo::instance::{Config, Instance, Mode, Platform};
+use tilolang_tilo::names::Installed;
+use ui::headless::Driver;
+
+const NOTES: &str = "so.tilo.notes";
+const SOURCE: &str = include_str!("../../../../apps/tl/notes/app.tl");
+const IDS: &str = include_str!("../../../../apps/tl/notes/app.ids");
+/// The Discussion package Notes draws a note's thread from.
+const DISCUSSION: (&str, &str) = (
+    include_str!("../../../../apps/tl/discussion/app.tl"),
+    include_str!("../../../../apps/tl/discussion/app.ids"),
+);
+/// The room the shell gives Notes when it opens beside another window: the surface the walk's
+/// Notes window has on a 1280-wide desktop.
+const SIZE: (u32, u32) = (629, 636);
+/// A phone's width, where the sidebar is a screen of its own: the size a window may be laid out at
+/// before the shell gives it the room it stands in.
+const NARROW: (u32, u32) = (320, 640);
+/// How many times the window and its instance may answer each other before the frames are taken
+/// as they are.
+const EXCHANGES: usize = 24;
+
+struct Notes;
+
+impl Platform for Notes {
+    fn load(&self, host: &Host) -> u64 {
+        host.load_builtin(DISCUSSION.0, DISCUSSION.1)
+            .expect("the Discussion package");
+        host.load_builtin(SOURCE, IDS).expect("the Notes package");
+        0
+    }
+
+    fn phrase(&self, id: &str, _: &[(String, String)]) -> String {
+        id.to_owned()
+    }
+
+    fn now(&self) -> String {
+        "2026-12-01T09:00:00Z".to_owned()
+    }
+
+    fn waker(&self) -> Waker {
+        std::sync::Arc::new(|| {})
+    }
+}
+
+fn opened() -> (Instance, Driver) {
+    let (app_end, window_end) = pair();
+    let mut instance = Instance::new(
+        Config {
+            app: NOTES.to_owned(),
+            me: "ada".into(),
+            mode: Mode::Live,
+            device: None,
+            store: tilolang_tilo::resources::ResourceStore::in_memory(),
+            root: RootView::default(),
+            sink: None,
+            link_home: None,
+        },
+        Rc::new(Notes),
+        Rc::new(Installed),
+        Box::new(app_end),
+    );
+    instance.sync();
+    let window = AppWindow::new(Box::new(window_end), Vec::new());
+    let mut theme = tilo_ui_base::Theme::light();
+    theme.reduce_motion = true;
+    let mut harness = Driver::new_with_theme(ui::State::new(), Box::new(window), NARROW, theme);
+    harness.send(&ui::winit::event::WindowEvent::Focused(true));
+    let mut off = (instance, harness);
+    exchange(&mut off.0, &mut off.1);
+    // The shell gives the window the room it stands in beside another: the whole window lays out
+    // again at the width the walk's Notes window has.
+    off.1
+        .relayout_at(SIZE)
+        .expect("the window lays out at its room");
+    exchange(&mut off.0, &mut off.1);
+    off
+}
+
+fn exchange(instance: &mut Instance, harness: &mut Driver) {
+    for _ in 0..EXCHANGES {
+        instance.settle_pending();
+        let (moved, received, owing) = {
+            let Some(window) = harness
+                .root_widget_mut()
+                .as_any_mut()
+                .and_then(|widget| widget.downcast_mut::<AppWindow>())
+            else {
+                break;
+            };
+            window.flush();
+            let received = window.receive();
+            let moved = instance.update();
+            (moved, received, window.owes() || instance.pending())
+        };
+        harness.relayout();
+        if !moved && !received && !owing {
+            break;
+        }
+    }
+    harness.relayout();
+}
+
+/// Where the window draws what reads `name`, as assistive technology and the pointer find it.
+fn drawn(harness: &Driver, name: &str) -> Option<(f64, f64, f64, f64)> {
+    let id = harness.a11y_node_named(name)?;
+    harness
+        .a11y_nodes()
+        .into_iter()
+        .find(|(node, _)| *node == id)
+        .and_then(|(_, node)| node.bounds())
+        .map(|b| (b.x0, b.y0, b.x1, b.y1))
+}
+
+fn shown(harness: &Driver, name: &str) -> bool {
+    drawn(harness, name).is_some_and(|(x0, y0, x1, y1)| x1 - x0 > 0.5 && y1 - y0 > 0.5)
+}
+
+/// The words the window draws, and the room each stands in.
+fn labels(harness: &Driver) -> Vec<String> {
+    harness
+        .a11y_nodes()
+        .into_iter()
+        .filter_map(|(_, node)| {
+            let label = node.label()?;
+            let bounds = node.bounds().map_or_else(
+                || "nowhere".to_owned(),
+                |b| format!("{}x{} at {},{}", b.x1 - b.x0, b.y1 - b.y0, b.x0, b.y0),
+            );
+            Some(format!("{label:?} {bounds}"))
+        })
+        .collect()
+}
+
+/// The shape of the app's own view tree, as the host received it: every node's kind, key and the
+/// name or label it carries.
+fn shape(node: &tilolang_runtime::UiNode, depth: usize, out: &mut Vec<String>) {
+    let named = ["name", "label", "title"]
+        .into_iter()
+        .filter_map(|prop| {
+            node.props
+                .get(prop)
+                .map(|value| format!("{prop}={value:?}"))
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    out.push(format!(
+        "{}{} {} {named}",
+        "  ".repeat(depth),
+        node.kind,
+        node.key
+    ));
+    for child in &node.children {
+        shape(child, depth.saturating_add(1), out);
+    }
+}
+
+/// Press `name` where the window draws it, as the pointer does.
+fn press(instance: &mut Instance, harness: &mut Driver, name: &str) -> bool {
+    let Some((x0, y0, x1, y1)) = drawn(harness, name) else {
+        return false;
+    };
+    if x1 - x0 <= 0.5 || y1 - y0 <= 0.5 {
+        return false;
+    }
+    harness.click_at(x0.midpoint(x1), y0.midpoint(y1));
+    exchange(instance, harness);
+    true
+}
+
+/// The notebook's File menu stands in the sidebar's header row, where the walk's press finds it,
+/// and opens the commands it holds.
+#[test]
+fn the_notebooks_file_menu_opens_from_its_sidebar_header() {
+    let (mut instance, mut harness) = opened();
+    // The row may fold the menu into its overflow, which names it and runs it.
+    if !shown(&harness, "File") {
+        let more = harness.a11y_nodes().into_iter().find_map(|(_, node)| {
+            let label = node.label()?;
+            (label == "More actions" || label.starts_with("More actions for "))
+                .then(|| label.to_owned())
+        });
+        if let Some(more) = more {
+            press(&mut instance, &mut harness, &more);
+        }
+    }
+    assert!(
+        shown(&harness, "File"),
+        "the notebook's File menu stands in its sidebar header, or in the row's overflow: the window reads {:?}\nthe app's view is:\n{}",
+        labels(&harness),
+        view_shape(&instance)
+    );
+    assert!(
+        press(&mut instance, &mut harness, "File"),
+        "the File menu opens where the window draws it"
+    );
+    assert!(
+        shown(&harness, "Import Markdown…"),
+        "the File menu lists Import Markdown… where a person presses it: the window reads {:?}\nthe app's view is:\n{}",
+        labels(&harness),
+        view_shape(&instance)
+    );
+}
+
+/// The shape of the app's own view tree as the host received it.
+fn view_shape(instance: &Instance) -> String {
+    let Some(tree) = instance.root_tree() else {
+        return "the app has drawn no view".to_owned();
+    };
+    let mut out = Vec::new();
+    shape(&tree, 0, &mut out);
+    out.join("\n")
+}

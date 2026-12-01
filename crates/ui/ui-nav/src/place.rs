@@ -216,6 +216,13 @@ fn place_header(
             // bound narrower than its button would cut the button the row stands, and a press
             // would land on the column behind it.
             let w = if control { w.max(m.chip) } else { w };
+            // An action the row stands never takes less than the row's own square, whichever form
+            // it is measured in: one measured before its face is known (a font not read yet, a
+            // theme not arrived) answers nothing, and a control standing at nothing is one no
+            // person presses and no reader names. What the row cannot hold folds into its
+            // overflow, as every action it cannot stand does; it is never dropped.
+            let w = w.max(m.chip);
+            let h = h.max(m.chip);
             items.push((index, w, h));
             strips.push(strip);
         }

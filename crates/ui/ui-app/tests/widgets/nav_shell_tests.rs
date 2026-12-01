@@ -70,6 +70,8 @@ mod sidebar_button;
 mod sidebar_scroll;
 #[path = "nav_shell_tests/touch.rs"]
 mod touch;
+#[path = "nav_shell_tests/unmeasured_action.rs"]
+mod unmeasured_action;
 
 use tilo_ui_app::testing::TestLeaf;
 

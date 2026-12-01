@@ -2562,7 +2562,9 @@ impl Widget for Button {
         text: &mut TextRenderer,
     ) -> Size<f32> {
         let intrinsic = self.intrinsic_width(text);
-        if !self.fill_width {
+        // A face laid out before its label's metrics are known measures nothing: the width is
+        // asked for again on the next pass, rather than kept as none at all.
+        if !self.fill_width && intrinsic > 0.0 {
             // Pinned onto the node after the pass, so a stretching parent
             // cannot widen an intrinsic button.
             self.measured_width = Some(intrinsic);
@@ -2589,7 +2591,12 @@ impl Widget for Button {
             return;
         }
         if self.measured_width.is_none() {
-            self.measured_width = Some(self.intrinsic_width(text));
+            let intrinsic = self.intrinsic_width(text);
+            // A label whose metrics are not read yet measures nothing: the width is asked for
+            // again next pass, not kept as none.
+            if intrinsic > 0.0 {
+                self.measured_width = Some(intrinsic);
+            }
         }
         self.pin_measured_width(taffy, node);
     }
@@ -2609,7 +2616,10 @@ impl Widget for Button {
             return tall;
         }
         if self.measured_width.is_none() {
-            self.measured_width = Some(self.intrinsic_width(text));
+            let intrinsic = self.intrinsic_width(text);
+            if intrinsic > 0.0 {
+                self.measured_width = Some(intrinsic);
+            }
         }
         self.pin_measured_width(taffy, node) | tall
     }
