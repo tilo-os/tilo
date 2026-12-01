@@ -654,9 +654,11 @@ fn an_attempt_given_during_a_check_waits_for_it_and_gets_its_own_verdict() {
 }
 
 /// Wrong words typed one straight after another are checked one after another: however fast they
-/// come, each waits for the verifier's answer to the one before, and none is checked beside it.
+/// come, a check waits for the verifier's answer to the one before, and none is checked beside
+/// it. Of the words typed during a check only the newest is checked next, as the person typing
+/// again means the later word: however many come, no more than two are checked for them.
 #[test]
-fn three_wrong_words_in_a_row_are_checked_one_after_another() {
+fn wrong_words_in_a_row_check_the_first_then_the_newest() {
     const EACH: Duration = Duration::from_millis(400);
     let _settled = tilo_ui_base::motion::testing::settled();
     let heard = std::sync::Arc::new(Heard::slow(EACH));
@@ -666,15 +668,20 @@ fn three_wrong_words_in_a_row_are_checked_one_after_another() {
         type_and_enter(&mut session, word);
     }
     pump(&mut session, &mut [], |session, _| {
-        heard.given().len() == 3
+        heard.given().len() == 2
             && session.read(LOCK).expect("the session publishes the lock")["checking"] == false
     });
+    left_alone(&mut session, EACH);
     let took = started.elapsed();
-    assert_eq!(heard.given(), ["omega", "wagon", "manor"]);
+    assert_eq!(
+        heard.given(),
+        ["omega", "manor"],
+        "the first, then the newest"
+    );
     assert_eq!(heard.most_at_once(), 1, "no two checks ran side by side");
     assert!(
-        took >= EACH * 3,
-        "three checks of {EACH:?} each took {took:?}: they ran one after another"
+        took >= EACH * 2,
+        "two checks of {EACH:?} each took {took:?}: they ran one after another"
     );
     assert_eq!(
         session.read(LOCK).expect("the session publishes the lock")["error"].as_str(),
@@ -725,6 +732,32 @@ fn a_check_of_a_lock_that_ended_says_nothing_of_the_next() {
             "the new lock refuses nothing typed into it: {lock}"
         );
     }
+}
+
+/// An empty try given while a password is checked (a tool asking to unlock with nothing typed)
+/// does not hide the check: the screen still says it checks, and the verdict is what it says
+/// next.
+#[test]
+fn an_empty_try_during_a_check_leaves_it_showing() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let heard = std::sync::Arc::new(Heard::default());
+    let (_home, mut session) = locked_hearing(&heard);
+    heard.hold();
+    type_and_enter(&mut session, "omega");
+    pump(&mut session, &mut [], |session, _| {
+        session.read(LOCK).expect("the session publishes the lock")["checking"] == true
+    });
+    session
+        .invoke(LOCK, "unlock", &serde_json::Map::new())
+        .expect("a tool asks to unlock with nothing typed");
+    left_alone(&mut session, Duration::from_millis(200));
+    let lock = session.read(LOCK).expect("the session publishes the lock");
+    assert_eq!(lock["checking"], true, "the check still shows: {lock}");
+    heard.release();
+    pump(&mut session, &mut [], |session, _| {
+        session.read(LOCK).expect("the session publishes the lock")["error"].as_str()
+            == Some(WRONG_PASSWORD)
+    });
 }
 
 /// A password given to a session that is not locked is never checked: there is no lock for it to

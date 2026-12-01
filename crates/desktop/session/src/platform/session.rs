@@ -77,10 +77,11 @@ pub(crate) struct Unlocking {
         std::sync::mpsc::Sender<Judged>,
         std::sync::mpsc::Receiver<Judged>,
     ),
-    /// The passwords given to unlock that wait for the check before them, oldest first. One check
-    /// runs at a time: each verdict is the one its attempt earned, and no order of attempts is
-    /// checked faster than the verifier answers them one after another.
-    pub(crate) waiting: std::collections::VecDeque<zeroize::Zeroizing<String>>,
+    /// The password given to unlock that waits for the check before it. One check runs at a
+    /// time, so each verdict is the one its attempt earned; and only the newest password given
+    /// meanwhile waits, since a person typing again means the later word, so however many are
+    /// given, no more than two are checked for them.
+    pub(crate) waiting: Option<zeroize::Zeroizing<String>>,
     /// The number of the attempt being checked, while one is.
     pub(crate) checking: Option<u64>,
     /// The number the last attempt checked was given.
@@ -2475,7 +2476,7 @@ impl Session {
                 user: options.user,
                 verifier: options.verifier,
                 verdicts: std::sync::mpsc::channel(),
-                waiting: std::collections::VecDeque::new(),
+                waiting: None,
                 checking: None,
                 attempts: 0,
                 wake: loop_wake,

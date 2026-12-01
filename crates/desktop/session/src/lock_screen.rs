@@ -394,7 +394,7 @@ impl crate::Session {
     /// to an attempt given to the one before.
     fn forget_attempts(&mut self, lock: &lock_service::Lock) {
         drop(lock.take_attempts());
-        self.unlocking.waiting.clear();
+        self.unlocking.waiting = None;
         self.unlocking.checking = None;
     }
 
@@ -469,7 +469,9 @@ impl crate::Session {
         }
         // The machine may sleep once the lock screen's frame is in.
         self.admit_sleep_if_locked();
-        self.unlocking.waiting.extend(lock.take_attempts());
+        if let Some(newest) = lock.take_attempts().pop() {
+            self.unlocking.waiting = Some(newest);
+        }
         while let Ok((attempt, verdict)) = self.unlocking.verdicts.1.try_recv() {
             // A verdict is the attempt's it judged: one for a check the lock no longer waits on,
             // as the session locked or unlocked meanwhile, says nothing of what waits now.
@@ -479,7 +481,7 @@ impl crate::Session {
             self.unlocking.checking = None;
             match verdict {
                 unlock::Verdict::Unlocks => {
-                    self.unlocking.waiting.clear();
+                    self.unlocking.waiting = None;
                     lock.unlocked();
                 }
                 unlock::Verdict::Wrong => lock.refuse(lock_service::wrong_password()),
@@ -507,19 +509,27 @@ impl crate::Session {
         Ok(())
     }
 
-    /// Check the oldest password waiting, off the loop, when no check runs: an attempt given while
+    /// Check the password waiting, off the loop, when no check runs: an attempt given while
     /// another is checked waits for its verdict, so checks never run side by side.
     fn check_next_attempt(&mut self, lock: &lock_service::Lock) {
         // An unlocked session has no lock for a password to lift: what was given to it is
         // dropped unchecked, and an accepted one never asks to lift a lock that is not there.
         if !self.compositor.session_locked() {
-            self.unlocking.waiting.clear();
+            self.unlocking.waiting = None;
             return;
         }
-        if self.unlocking.checking.is_some() || lock.shown().unlocking {
+        if self.unlocking.checking.is_some() {
+            // The check runs on whatever was said meanwhile: a refusal of an empty try a tool
+            // gave does not hide it, and its verdict is what the screen says next.
+            if !lock.shown().checking {
+                lock.checking();
+            }
             return;
         }
-        let Some(password) = self.unlocking.waiting.pop_front() else {
+        if lock.shown().unlocking {
+            return;
+        }
+        let Some(password) = self.unlocking.waiting.take() else {
             return;
         };
         self.unlocking.attempts = self.unlocking.attempts.wrapping_add(1);
