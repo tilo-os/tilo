@@ -186,6 +186,28 @@ impl Window {
         }
     }
 
+    /// Keep a list's answered rows: those the window holds stay, the answered ones take their
+    /// place, and an answer from the list's head orders them as the list holds its keys.
+    fn take_rows(&mut self, list: String, start: u32, keys: Vec<String>, rows: Vec<patch::Node>) {
+        let stored = self.rows.entry(list).or_default();
+        let mut held: BTreeMap<String, patch::Node> =
+            stored.drain(..).map(|row| (row.key.clone(), row)).collect();
+        for row in rows {
+            held.insert(row.key.clone(), row);
+        }
+        let mut ordered: Vec<patch::Node> = Vec::with_capacity(held.len());
+        if start == 0 {
+            // The answered keys are the list's head, in the order it holds them.
+            for key in keys {
+                if let Some(row) = held.remove(&key) {
+                    ordered.push(row);
+                }
+            }
+        }
+        ordered.extend(held.into_values());
+        *stored = ordered;
+    }
+
     /// Take in what the instance sent: the root's tree, kept up to date with its patches.
     fn take(&mut self) {
         while let Some(batch) = self.transport.recv().unwrap() {
@@ -250,25 +272,7 @@ impl Window {
                         keys,
                         rows,
                         ..
-                    } => {
-                        let stored = self.rows.entry(list).or_default();
-                        let mut held: BTreeMap<String, patch::Node> =
-                            stored.drain(..).map(|row| (row.key.clone(), row)).collect();
-                        for row in rows {
-                            held.insert(row.key.clone(), row);
-                        }
-                        let mut ordered: Vec<patch::Node> = Vec::with_capacity(held.len());
-                        if start == 0 {
-                            // The answered keys are the list's head, in the order it holds them.
-                            for key in keys {
-                                if let Some(row) = held.remove(&key) {
-                                    ordered.push(row);
-                                }
-                            }
-                        }
-                        ordered.extend(held.into_values());
-                        *stored = ordered;
-                    }
+                    } => self.take_rows(list, start, keys, rows),
                     // The rows of a list that changed after they were sent: a rendered row
                     // showing something else, or the list read anew.
                     ToUi::RowsChanged { list, changes, .. } => {
@@ -1718,7 +1722,7 @@ fn key_edit(
             shown: shown
                 .get(..at as usize)
                 .into_iter()
-                .chain(shown.get(at as usize + key.len_utf8()..))
+                .chain(shown.get((at as usize).saturating_add(key.len_utf8())..))
                 .collect(),
         }
     }
@@ -2121,19 +2125,17 @@ fn typing_lands_where_it_was_typed_while_another_members_words_arrive() {
     let kind = tilolang_tilo::resources::kinds::kind_of_type(&resource.ty);
     let id = resource.id_string();
     let workspace = bus.workspace();
-    let held = match workspace
-        .command(
-            collab_types::store::wire::Command::Get {
-                kind: kind.clone(),
-                id: id.clone(),
-            },
-            "grace",
-        )
-        .unwrap()
-    {
-        collab_types::store::wire::Reply::Resource(Some(held)) => held,
-        other => panic!("the note is held: {other:?}"),
+    let held_note = || {
+        let get = collab_types::store::wire::Command::Get {
+            kind: kind.clone(),
+            id: id.clone(),
+        };
+        match workspace.command(get, "grace").unwrap() {
+            collab_types::store::wire::Reply::Resource(Some(held)) => held,
+            other => panic!("the note is held: {other:?}"),
+        }
     };
+    let held = held_note();
     let mut fields = held.fields.clone();
     assert_eq!(
         fields.get("title"),
@@ -2180,19 +2182,7 @@ fn typing_lands_where_it_was_typed_while_another_members_words_arrive() {
     assert_eq!(title_of(&host, &note), "Oat Buy milk and bread");
     window.send(&[splice(2, 18, " today", "Buy milk and bread")]);
     settle(&mut host, &mut window);
-    let stored = match workspace
-        .command(
-            collab_types::store::wire::Command::Get {
-                kind: kind.clone(),
-                id: id.clone(),
-            },
-            "grace",
-        )
-        .unwrap()
-    {
-        collab_types::store::wire::Reply::Resource(Some(held)) => held.fields.get("title").cloned(),
-        other => panic!("the note is held: {other:?}"),
-    };
+    let stored = held_note().fields.get("title").cloned();
     assert_eq!(
         stored,
         Some(collab_types::store::Cell::One(
