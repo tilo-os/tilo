@@ -178,9 +178,10 @@ type ChangedField<'a> = (
     Option<(String, String)>,
 );
 
-/// One fact a change states, as history reads it: what it names, what it was and is as its type
-/// shows them, the words it reads with, and those words in the reader's language.
-type Fact = (String, Value, Value, crate::did::Said, String);
+/// One fact a change states, as history reads it: what it names (by its name in the source, and
+/// in words), what it was and is as its type shows them, the words it reads with, and those words
+/// in the reader's language.
+type Fact = ((String, String), Value, Value, crate::did::Said, String);
 
 /// The label an action is shown with: as the compiler derived it, else its name in sentence
 /// case.
@@ -1335,7 +1336,13 @@ impl Core {
                 None => self
                     .one_change(info, field, before, after, changed.as_ref(), viewer)?
                     .map(|(before, after, said, voices)| {
-                        (field_label(field), before, after, said, voices)
+                        (
+                            (field.name.clone(), field_label(field)),
+                            before,
+                            after,
+                            said,
+                            voices,
+                        )
                     }),
             };
             if let Some(fact) = one {
@@ -1363,7 +1370,7 @@ impl Core {
     /// version, who made it standing once in the version's own row and "and" going on with what
     /// a later change of it did. One version may write the same thing twice (two fields that
     /// moved to the same day): to a person that is one change, and it stands once.
-    fn state(&self, out: &mut Vec<Value>, (named, before, after, said, voices): Fact) {
+    fn state(&self, out: &mut Vec<Value>, ((name, label), before, after, said, voices): Fact) {
         let and = format!("{} {voices}", self.word("tilolang-did-and", "and"));
         let stated = |change: &Value| {
             matches!(change, Value::Tuple(parts)
@@ -1374,8 +1381,8 @@ impl Core {
         }
         let words = if out.is_empty() { voices } else { and };
         out.push(Value::Tuple(vec![
-            Value::Text(named.clone()),
-            Value::Text(sentence(&named)),
+            Value::Text(name),
+            Value::Text(label),
             before,
             after,
             Value::Text(words),
@@ -1460,7 +1467,13 @@ impl Core {
             return Ok(None);
         }
         let voices = self.voiced(&said, &[]);
-        Ok(Some((named, before, after, said, voices)))
+        Ok(Some((
+            (group.name.clone(), named),
+            before,
+            after,
+            said,
+            voices,
+        )))
     }
 
     /// One field a version wrote, as history reads it: what it held either side, the words the
@@ -1616,7 +1629,7 @@ impl Core {
         let voices = self.voiced(&said, &args);
         let nothing = Value::Tuple(vec![Value::text("none"), Value::Unit, Value::none()]);
         Ok(Some((
-            field_label(field),
+            (field.name.clone(), field_label(field)),
             nothing.clone(),
             nothing,
             said,
