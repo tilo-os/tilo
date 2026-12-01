@@ -23742,6 +23742,7 @@ dependencies = [
  "tilolang-music",
  "tilolang-process",
  "tilolang-runtime",
+ "tilolang-rust",
  "tilolang-service",
  "tilolang-tilo",
  "tilolang-window",

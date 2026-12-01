@@ -54,6 +54,8 @@ mod motion;
 mod narrow;
 #[path = "open_by.rs"]
 mod open_by;
+#[path = "rust_app.rs"]
+mod rust_app;
 mod settle;
 mod support;
 #[path = "video_decode.rs"]

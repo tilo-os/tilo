@@ -47,6 +47,11 @@ const TL_RUST_LIB: &str = include_str!("../templates/tl/rust/rust/src/lib.rs");
 /// What the template's crate declares, as `tilolang build` writes it from the crate's module: a
 /// package made from the template checks before its first build.
 const TL_RUST_SURFACE: &str = include_str!("../templates/tl/rust/rust.tl");
+/// The program of a package whose Rust crate also runs it on this machine
+/// (`tilolang new --rust-app`).
+const TL_RUST_PROGRAM: &str = include_str!("../templates/tl/rust/program.rs");
+/// The crate the `--rust` template's program names its library by.
+const TL_RUST_LIB_NAME: &str = "tally_rust";
 /// The tilolang package that carries a native part of its own (`tilolang new --native`).
 const TL_NATIVE_APP: &str = include_str!("../templates/tl/native/app.tl");
 const TL_NATIVE_APP_ID: &str = "so.tilo.template.native";
@@ -144,6 +149,32 @@ pub fn templates_json() -> serde_json::Value {
         .collect()
 }
 
+/// The crate a tilolang package carries beside its sources (`tilolang new --rust`, `--rust-app`,
+/// `--native`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Carries {
+    /// None: the package is tilolang alone.
+    #[default]
+    Nothing,
+    /// Its own Rust crate in `rust/` (`rust: "rust"`): the top rung of the ladder, on the same app
+    /// interface as every tilolang package.
+    Rust,
+    /// [`Self::Rust`], whose crate is also a program that runs the package on this machine
+    /// (`cargo run`), its Rust linked in rather than carried as wasm: a standalone Rust app.
+    RustProgram,
+    /// A native part of its own in `native/` (`native: "native"`): a program for this machine
+    /// that draws its own GPU surface and runs the package's actions.
+    Native,
+}
+
+impl Carries {
+    /// Whether the package carries a crate, which builds against an SDK.
+    #[must_use]
+    pub fn has_crate(self) -> bool {
+        self != Self::Nothing
+    }
+}
+
 #[derive(Debug)]
 pub struct NewAppRequest {
     pub name: Option<String>,
@@ -152,12 +183,8 @@ pub struct NewAppRequest {
     /// `None` prompts in an interactive terminal and defaults to `Starter` for deterministic
     /// non-interactive use.
     pub template: Option<Template>,
-    /// Create a tilolang package that carries its own Rust crate (`rust: "rust"`): the top rung
-    /// of the ladder, on the same app interface as every tilolang package.
-    pub carries_rust: bool,
-    /// Create a tilolang package that carries a native part of its own (`native: "native"`): a
-    /// program for this machine that draws its own GPU surface and runs the package's actions.
-    pub carries_native: bool,
+    /// The crate the package carries beside its sources, if any: its own Rust, or a native part.
+    pub carries: Carries,
     pub directory: Option<PathBuf>,
     /// `None` discovers `TILO_UI_PATH`, a surrounding checkout, the running executable's checkout, then
     /// the public toolkit.
@@ -5362,10 +5389,7 @@ pub(crate) struct AppSpec {
     /// What a package's Rust crate builds against; a package without one needs no SDK.
     pub(crate) sdk: Option<AppSdk>,
     pub(crate) template: Template,
-    /// A tilolang package carrying its own Rust crate in `rust/`.
-    pub(crate) carries_rust: bool,
-    /// A tilolang package carrying its native part's crate in `native/`.
-    pub(crate) carries_native: bool,
+    pub(crate) carries: Carries,
 }
 
 #[derive(Debug)]
@@ -5432,7 +5456,7 @@ fn create_app_interactive_from(
             validate_app_id,
         )?);
     }
-    if request.carries_rust || request.carries_native {
+    if request.carries.has_crate() {
         request.template.get_or_insert(Template::Starter);
     } else if request.template.is_none() {
         request.template = Some(if interactive {
@@ -5498,7 +5522,7 @@ fn create_app_from(current_dir: &Path, request: NewAppRequest) -> Result<CreateO
         .unwrap_or_else(|| default_app_id(package_name, in_repo.is_some()));
     validate_app_id(&app_id)?;
 
-    let sdk = if request.carries_rust || request.carries_native {
+    let sdk = if request.carries.has_crate() {
         let sdk_request = match request.sdk_request() {
             SdkRequest::Discover if discover_ui_dir(current_dir, repo.as_deref()).is_none() => {
                 sdk_without_checkout()
@@ -5531,8 +5555,7 @@ fn create_app_from(current_dir: &Path, request: NewAppRequest) -> Result<CreateO
         app_id: app_id.clone(),
         sdk,
         template: request.template.unwrap_or(Template::Starter),
-        carries_rust: request.carries_rust,
-        carries_native: request.carries_native,
+        carries: request.carries,
     };
     let rendered = render(&spec)?;
     let files = rendered.iter().map(|(path, _)| path.clone()).collect();
@@ -6086,12 +6109,10 @@ fn relative_path(from_dir: &Path, target: &Path) -> PathBuf {
 }
 
 fn render(spec: &AppSpec) -> Result<Vec<(PathBuf, String)>> {
-    if spec.carries_native {
-        render_carrying_native(spec)
-    } else if spec.carries_rust {
-        render_carrying_rust(spec)
-    } else {
-        render_tl(spec)
+    match spec.carries {
+        Carries::Native => render_carrying_native(spec),
+        Carries::Rust | Carries::RustProgram => render_carrying_rust(spec),
+        Carries::Nothing => render_tl(spec),
     }
 }
 
@@ -6132,10 +6153,17 @@ fn render_carrying_rust(spec: &AppSpec) -> Result<Vec<(PathBuf, String)>> {
         (PathBuf::from("rust/src/lib.rs"), TL_RUST_LIB.to_owned()),
     ];
     let crate_name = format!("{}-rust", spec.package_name);
+    let program = (spec.carries == Carries::RustProgram).then_some(spec.package_name.as_str());
+    if program.is_some() {
+        files.push((
+            PathBuf::from("rust/src/main.rs"),
+            TL_RUST_PROGRAM.replace(TL_RUST_LIB_NAME, &crate_name.replace('-', "_")),
+        ));
+    }
     let dir = Path::new("rust");
     files.extend(
         standalone
-            .package_rust_files(&crate_name, dir)?
+            .package_rust_files(&crate_name, program, dir)?
             .into_iter()
             .map(|(path, text)| (dir.join(path), text)),
     );

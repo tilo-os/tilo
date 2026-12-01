@@ -76,6 +76,13 @@ what it declares beside the sources as tilolang (`rust.tl`). The runtime runs
 it in the package's sandbox with nothing to import, so it holds no more
 authority than the package's tilolang.
 
+`tilolang new NAME --rust-app` writes the same package, and makes its crate a
+program as well: `cargo run` in `rust/` opens the package's window with the
+crate's Rust linked in rather than built for wasm (`--data-dir DIR` keeps what
+it holds between runs, `--shots DIR` pictures its scenarios). Its window,
+actions, history and undo are the package's own, from the same runtime every
+device runs, and `tilolang build` publishes the same package for every device.
+
 `tilolang dev` builds the app, opens it and rebuilds on every save; the open
 document, screen and caret carry over, and a failed build leaves the last good
 version running. The other everyday commands:

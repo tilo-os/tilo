@@ -25,6 +25,7 @@ pub mod app;
 pub mod hosted;
 pub mod i18n;
 pub mod resource;
+pub mod rust_app;
 pub mod shown_on_page;
 #[cfg(target_os = "linux")]
 pub mod spare;
@@ -94,6 +95,15 @@ pub fn install_from_env() -> Result<(), InstallError> {
             });
         }
     }
+    install_launched(bundle)
+}
+
+/// [`install`] `bundle` as the package a launch runs: the window's line installed when the device
+/// handed one, and the platform's published resources read from the session's services.
+///
+/// # Errors
+/// A package is already installed.
+pub fn install_launched(bundle: Bundle) -> Result<(), InstallError> {
     if let Some(handed) = tilo_action_line::handed::connection() {
         tilo_ui_model::install_window_line(handed.line, handed.workspace);
     }

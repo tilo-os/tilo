@@ -36,7 +36,9 @@ pub fn build(crate_dir: &Path) -> Result<Vec<u8>, String> {
         .current_dir(crate_dir)
         // Run in the crate's directory, which its toolchain file and Cargo's config are read
         // from: the manifest is named from there, so a package named by a relative path builds.
-        .args(["build", "--release", "--target", TARGET, "--manifest-path"])
+        // The library alone is the module: a crate that also runs the package on this machine
+        // (`tilolang new --rust-app`) has a program beside it, which is not built for wasm.
+        .args(["build", "--lib", "--release", "--target", TARGET, "--manifest-path"])
         .arg("Cargo.toml")
         .arg("--message-format=json-render-diagnostics")
         .stdout(Stdio::piped())
@@ -229,9 +231,18 @@ struct Asked {
 /// The section is not a surface this compiler reads, or an action names a resource type the crate
 /// does not declare.
 pub fn declarations(module: &[u8], crate_dir: &str) -> Result<Option<String>, String> {
-    let Some(section) = crate::meta::custom_section(module, SURFACE_SECTION) else {
-        return Ok(None);
-    };
+    crate::meta::custom_section(module, SURFACE_SECTION)
+        .map(|section| declared(section, crate_dir))
+        .transpose()
+}
+
+/// [`declarations`] of the surface itself, as `#[tilolang_rust::package]` writes it (its
+/// `SURFACE`): what a crate built for this machine, which carries no wasm section, declares.
+///
+/// # Errors
+///
+/// As [`declarations`].
+pub fn declared(section: &[u8], crate_dir: &str) -> Result<String, String> {
     let surface: Surface = serde_json::from_slice(section)
         .map_err(|why| format!("the Rust crate's surface does not read: {why}"))?;
     if surface.version != SURFACE_VERSION {
@@ -278,7 +289,7 @@ pub fn declarations(module: &[u8], crate_dir: &str) -> Result<Option<String>, St
         out.push('\n');
         declare_view(&mut out, &surface.types, view)?;
     }
-    Ok(Some(out))
+    Ok(out)
 }
 
 fn doc(out: &mut String, indent: &str, lines: &[String]) {

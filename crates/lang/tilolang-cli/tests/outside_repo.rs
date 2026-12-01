@@ -131,6 +131,129 @@ fn a_package_carrying_rust_builds_releases_publishes_and_installs() {
     );
 }
 
+/// A standalone Rust app, outside any checkout: `tilolang new --rust-app` writes the package
+/// `--rust` writes, whose crate is also the program that runs it on this machine. The program
+/// built with Cargo opens the package's window with the crate's Rust linked in: its board's
+/// presses run the crate's actions, the tally is kept in its data directory from one run to the
+/// next, an agent's call runs an action the package publishes, and undo takes the last step
+/// back. `tilolang build` publishes the same package, with the crate built for wasm.
+#[test]
+#[ignore = "builds the tilolang runtime into a program outside the workspace; the sdk-linux check runs it"]
+fn a_rust_app_runs_as_a_program_keeps_its_tally_and_undoes() {
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .expect("checkout root")
+        .canonicalize()
+        .expect("canonical checkout");
+    let parent = OutsideDir::create(&checkout, "-rust-app");
+    let parent_path = parent.path.canonicalize().expect("canonical temp dir");
+    let app = parent_path.join("tally");
+    let mut new = tilo_app(&parent_path);
+    new.args([
+        "new",
+        "tally",
+        "--id",
+        RUST_APP_ID,
+        "--title",
+        "Tally",
+        "--rust-app",
+    ])
+    .arg("--directory")
+    .arg(&app);
+    if std::env::var("TILO_SDK_SOURCE").as_deref() == Ok("git") {
+        new.arg("--sdk-git")
+            .arg(format!("file://{}", checkout.display()));
+    } else {
+        new.arg("--ui-path").arg(checkout.join("crates/ui/ui-core"));
+    }
+    run(&mut new, "tilolang new --rust-app");
+    assert!(app.join("rust/src/main.rs").is_file(), "the crate has its program");
+
+    // The program, built for this machine as any Cargo program is.
+    let mut build = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    build
+        .current_dir(app.join("rust"))
+        .env_remove("CARGO_TARGET_DIR")
+        .args(["build", "--bin", "tally"]);
+    run(&mut build, "cargo build --bin tally");
+    let program = app.join("rust/target/debug/tally");
+    let data = app.join("target/data");
+    let drive = |actions: serde_json::Value, inspect: &Path| {
+        let spec = serde_json::json!({
+            "actions": actions,
+            "inspect": inspect,
+            "resources": inspect.with_extension("resources.json"),
+        });
+        let mut command = Command::new(&program);
+        command
+            .current_dir(&app)
+            .arg("--data-dir")
+            .arg(&data)
+            .arg("--headless-drive")
+            .arg(spec.to_string());
+        run(&mut command, "the program's drive");
+        std::fs::read_to_string(inspect).expect("the drive's inspection")
+    };
+    let says = |inspection: &str, text: &str| inspection.contains(&format!("{text:?}"));
+
+    // The board the crate draws: its presses run the crate's actions.
+    let first = drive(
+        serde_json::json!([
+            {"press": "Add one"}, {"press": "Add one"}, {"press": "Add one"},
+            {"press": "Spell it"},
+        ]),
+        &app.join("target/first.json"),
+    );
+    assert!(says(&first, "three"), "the crate spelled the count: {first}");
+    let published: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(app.join("target/first.resources.json"))
+            .expect("the resources the window published"),
+    )
+    .expect("the resources read");
+    let tally = published_with(published.as_array().expect("a list"), "add")
+        .unwrap_or_else(|| panic!("the tally publishes `add`: {published}"));
+
+    // The next run opens the tally the first kept; an agent's call adds to it, and undo takes
+    // the person's last step back.
+    let second = drive(
+        serde_json::json!([
+            {"invoke": {"resource": tally, "action": "add", "args": {"amount": 39}}},
+            {"press": "Spell it"},
+            {"modifiers": ["command"]}, {"key": "z"}, {"modifiers": []},
+        ]),
+        &app.join("target/second.json"),
+    );
+    assert!(says(&second, "42"), "the agent's addition is shown: {second}");
+    assert!(
+        says(&second, "three") && !says(&second, "forty-two"),
+        "undo took the spelling back: {second}"
+    );
+
+    // The same package publishes with the crate built for wasm: the library alone.
+    run(tilo_app(&app).arg("build").arg(&app), "tilolang build");
+    let bundle = installed(&app, &app.join("target/tally.tapp"));
+    assert!(
+        tilolang_tilo::tilolang::meta::rust_from_wasm(&bundle.wasm).is_some(),
+        "the package's module carries its Rust"
+    );
+}
+
+/// The resource among `resources` (and the ones under them) that publishes `action`: what an
+/// agent calls it on.
+#[cfg(test)]
+fn published_with(resources: &[serde_json::Value], action: &str) -> Option<String> {
+    resources.iter().find_map(|resource| {
+        let publishes = resource["actions"]
+            .as_array()
+            .is_some_and(|actions| actions.iter().any(|a| a["action"] == action));
+        if publishes {
+            return resource["resource"].as_str().map(str::to_owned);
+        }
+        published_with(resource["children"].as_array()?, action)
+    })
+}
+
 /// The installed package `bundle` in a window: the crate's board runs the package's actions,
 /// each step is in the tally's history, and undo takes the steps back.
 #[cfg(test)]

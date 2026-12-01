@@ -83,6 +83,10 @@ impl PackageCrate {
         }
     }
 }
+/// The tilolang runtime a package's program links to run it on this machine, and where it stands
+/// in a checkout.
+const RUNTIME: &str = "tilolang-process";
+const RUNTIME_DIR: &str = "crates/lang/tilolang-process";
 /// hakari's feature union spans the whole monorepo; an app gets the empty
 /// crate written beside it instead.
 const STUBBED: [&str; 1] = ["workspace-hack"];
@@ -301,13 +305,15 @@ impl Standalone {
     /// built and tested with.
     ///
     /// The crate stands in `dir`, a directory of the app's: a checkout the app names by a relative
-    /// path is that much further from it.
+    /// path is that much further from it. A crate that is also the `program` that runs the package
+    /// on this machine (`tilolang new --rust-app`) links the tilolang runtime there, and only there.
     pub fn package_rust_files(
         &self,
         crate_name: &str,
+        program: Option<&str>,
         dir: &Path,
     ) -> Result<Vec<(PathBuf, String)>> {
-        self.package_crate_files(crate_name, dir, PackageCrate::Wasm)
+        self.package_crate_files(crate_name, dir, PackageCrate::Wasm, program)
     }
 
     /// [`Self::package_rust_files`] for a package's native part: a program on the
@@ -317,7 +323,7 @@ impl Standalone {
         crate_name: &str,
         dir: &Path,
     ) -> Result<Vec<(PathBuf, String)>> {
-        self.package_crate_files(crate_name, dir, PackageCrate::Native)
+        self.package_crate_files(crate_name, dir, PackageCrate::Native, None)
     }
 
     fn package_crate_files(
@@ -325,6 +331,7 @@ impl Standalone {
         crate_name: &str,
         dir: &Path,
         kind: PackageCrate,
+        program: Option<&str>,
     ) -> Result<Vec<(PathBuf, String)>> {
         if let SdkSource::Checkout(root) = &self.source
             && root.is_relative()
@@ -335,14 +342,34 @@ impl Standalone {
                 source: SdkSource::Checkout(up.join(root)),
                 baseline: self.baseline.clone(),
             };
-            return nested.package_crate_files(crate_name, Path::new(""), kind);
+            return nested.package_crate_files(crate_name, Path::new(""), kind, program);
         }
         let packages = self.baseline.locked_packages();
         let sdk = kind.sdk();
-        let closure = Baseline::sdk_closure(&packages, &[sdk]);
+        let mut roots = vec![sdk];
+        let mut runs = String::new();
+        if let Some(program) = program {
+            if self.source.is_registry() {
+                anyhow::bail!(
+                    "a package that runs as a program links the tilolang runtime, which is not \
+                     published: make it against a Tilo checkout or `--sdk-git`"
+                );
+            }
+            roots.push(RUNTIME);
+            runs = format!(
+                "# The program that runs the package on this machine (`cargo run`): its window is\n\
+                 # the tilolang runtime's, and its Rust this crate, linked in. A build for wasm\n\
+                 # builds the library alone.\n\
+                 [[bin]]\nname = {program:?}\npath = \"src/main.rs\"\n\n\
+                 [target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]\n\
+                 {RUNTIME} = {{ {}, features = [\"app-launch\"] }}\n\n",
+                self.source.locate(RUNTIME_DIR),
+            );
+        }
+        let closure = Baseline::sdk_closure(&packages, &roots);
         let mut manifest = format!(
             "[package]\nname = {crate_name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
-             {}[dependencies]\n{sdk} = {{ {} }}\n\n\
+             {}[dependencies]\n{sdk} = {{ {} }}\n\n{runs}\
              # A workspace of its own, beside the package's sources.\n[workspace]\n\n{}",
             kind.build(),
             self.source.locate(kind.sdk_dir()),

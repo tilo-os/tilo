@@ -720,6 +720,12 @@ struct NewArgs {
     #[arg(long, conflicts_with_all = ["from_example", "template"])]
     rust: bool,
 
+    /// `--rust`, and the crate is also a program that runs the package on this machine: `cargo
+    /// run` in `rust/` opens its window with the crate's Rust linked in. `tilolang build`
+    /// publishes the same package, with the crate built for wasm.
+    #[arg(long, conflicts_with_all = ["from_example", "template", "native"])]
+    rust_app: bool,
+
     /// Create a tilolang package that carries a native part of its own in `native/`: a program
     /// for this machine that draws its own surface on the GPU, follows the package's record and
     /// changes it only through the package's actions. A device runs it once the person allowed
@@ -734,7 +740,7 @@ struct NewArgs {
 
     /// List the templates `--template` accepts, then exit.
     #[arg(long, conflicts_with_all = [
-        "name", "id", "title", "template", "from_example", "rust", "native", "directory",
+        "name", "id", "title", "template", "from_example", "rust", "rust_app", "native", "directory",
         "ui_path", "sdk_git",
         "sdk_rev", "dry_run", "dev",
     ])]
@@ -2039,7 +2045,7 @@ fn run_new(args: NewArgs, interactive: bool) -> Result<Value> {
     if let Some(example) = args.from_example.as_deref() {
         return new_from_example(example, &args);
     }
-    if !(args.rust || args.native)
+    if !(args.rust || args.rust_app || args.native)
         && (args.ui_path.is_some()
             || args.sdk_git.is_some()
             || args.sdk_rev.is_some()
@@ -2055,8 +2061,15 @@ fn run_new(args: NewArgs, interactive: bool) -> Result<Value> {
         app_id: args.id,
         title: args.title,
         template: args.template.map(TemplateArg::template).transpose()?,
-        carries_rust: args.rust,
-        carries_native: args.native,
+        carries: if args.native {
+            tilo_app_builder::Carries::Native
+        } else if args.rust_app {
+            tilo_app_builder::Carries::RustProgram
+        } else if args.rust {
+            tilo_app_builder::Carries::Rust
+        } else {
+            tilo_app_builder::Carries::Nothing
+        },
         directory: args.directory,
         ui_path: args.ui_path,
         sdk_git: args.sdk_git,
@@ -2464,6 +2477,7 @@ mod tests {
                     title: None,
                     template: Some(template),
                     rust: false,
+                    rust_app: false,
                     native: false,
                     from_example: None,
                     list_templates: false,
@@ -2509,6 +2523,7 @@ mod tests {
                 title: None,
                 template: None,
                 rust: true,
+                rust_app: false,
                 native: false,
                 from_example: None,
                 list_templates: false,
@@ -2535,6 +2550,53 @@ mod tests {
         }
     }
 
+    /// `--rust-app` writes the package `--rust` writes, whose crate is also the program that runs
+    /// it on this machine: its library builds for wasm alone, and its program links the runtime.
+    #[test]
+    fn new_rust_app_writes_a_crate_that_runs_the_package() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join("tally");
+        run_new(
+            NewArgs {
+                name: Some("tally".into()),
+                id: Some("com.example.tally".into()),
+                title: None,
+                template: None,
+                rust: false,
+                rust_app: true,
+                native: false,
+                from_example: None,
+                list_templates: false,
+                directory: Some(directory.clone()),
+                ui_path: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/ui-core")),
+                sdk_git: None,
+                sdk_rev: None,
+                sdk_version: None,
+                dry_run: false,
+                dev: false,
+            },
+            false,
+        )
+        .unwrap_or_else(|error| panic!("{error:#}"));
+        let program = std::fs::read_to_string(directory.join("rust/src/main.rs")).unwrap();
+        assert!(program.contains("tally_rust::tally::Answers"), "{program}");
+        let manifest: toml::Table =
+            toml::from_str(&std::fs::read_to_string(directory.join("rust/Cargo.toml")).unwrap())
+                .unwrap();
+        assert_eq!(manifest["bin"][0]["name"].as_str(), Some("tally"));
+        let runtime = &manifest["target"]["cfg(not(target_arch = \"wasm32\"))"]["dependencies"]
+            ["tilolang-process"];
+        assert_eq!(runtime["features"][0].as_str(), Some("app-launch"), "{runtime}");
+        assert!(
+            !manifest["dependencies"]
+                .as_table()
+                .unwrap()
+                .contains_key("tilolang-process"),
+            "the library built for wasm links no runtime"
+        );
+        assert!(directory.join("app.tl").is_file() && directory.join("rust.tl").is_file());
+    }
+
     /// `--native` writes a tilolang package that carries a native part, built against the SDK of
     /// the checkout it was made in, naming the app it is the part of.
     #[test]
@@ -2548,6 +2610,7 @@ mod tests {
                 title: Some("Shapes".into()),
                 template: None,
                 rust: false,
+                rust_app: false,
                 native: true,
                 from_example: None,
                 list_templates: false,

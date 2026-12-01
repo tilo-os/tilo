@@ -31,6 +31,9 @@ app-launch = [
     "dep:tilo-app-window",
     "dep:media",
     "dep:tilo-app-module",
+    # A package written in Rust run as a program of its own (`window::rust_app`): its crate's
+    # Rust answered in this process.
+    "dep:tilolang-rust",
     "dep:tilolang-music",
     "dep:tilolang-youtube",
     "tilolang-mail/engine",
@@ -121,6 +124,7 @@ tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
 # The person's zone and local time, read as their window reads them.
 tilo-local-time = { version = "0.1.0", path = "../../platform/local-time" }
 tilolang-engine = { version = "0.1.0", path = "../tilolang-engine" }
+tilolang-rust = { version = "0.1.0", path = "../tilolang-rust", optional = true }
 # One rule for which language a locale names, shared with the packs.
 tilo-paths = { version = "0.1.0", path = "../../platform/tilo-paths" }
 serde = { workspace = true, features = ["derive"] }

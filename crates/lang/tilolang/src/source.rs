@@ -698,28 +698,43 @@ pub fn build_rust(
         };
         let refused = |why: String| BuildError::Read(format!("{}: {why}", dir.display()));
         let module = crate::carried_rust::build(&dir.join(&rust)).map_err(refused)?;
-        let file = dir.join(crate::carried_rust::surface_file(&rust));
-        match crate::carried_rust::declarations(&module, &rust).map_err(refused)? {
-            Some(declared) => {
-                if std::fs::read_to_string(&file).ok().as_deref() != Some(declared.as_str()) {
-                    std::fs::write(&file, declared)
-                        .map_err(|why| refused(format!("{}: {why}", file.display())))?;
-                }
-            }
-            None => {
-                // A crate that declares nothing in Rust any more leaves no declarations behind;
-                // a file the build did not write is the author's own.
-                if std::fs::read_to_string(&file)
-                    .is_ok_and(|text| text.starts_with(crate::carried_rust::SURFACE_HEADER))
-                {
-                    std::fs::remove_file(&file)
-                        .map_err(|why| refused(format!("{}: {why}", file.display())))?;
-                }
-            }
-        }
+        let declared = crate::carried_rust::declarations(&module, &rust).map_err(refused)?;
+        write_rust_declarations(&dir, &rust, declared)?;
         modules.push((dir, module));
     }
     Ok(modules)
+}
+
+/// Write what the package in `dir`'s crate `rust` declares beside its sources
+/// ([`crate::carried_rust::surface_file`]), when it changed: `declared`, or no file for a crate
+/// that declares nothing in Rust any more. A file the build did not write is the author's own,
+/// and stays.
+///
+/// # Errors
+///
+/// The file could not be written or removed.
+pub fn write_rust_declarations(
+    dir: &Path,
+    rust: &str,
+    declared: Option<String>,
+) -> Result<(), BuildError> {
+    let file = dir.join(crate::carried_rust::surface_file(rust));
+    let refused = |why: std::io::Error| BuildError::Read(format!("{}: {why}", file.display()));
+    match declared {
+        Some(declared) => {
+            if std::fs::read_to_string(&file).ok().as_deref() != Some(declared.as_str()) {
+                std::fs::write(&file, declared).map_err(refused)?;
+            }
+        }
+        None => {
+            if std::fs::read_to_string(&file)
+                .is_ok_and(|text| text.starts_with(crate::carried_rust::SURFACE_HEADER))
+            {
+                std::fs::remove_file(&file).map_err(refused)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Carry each module [`build_rust`] built in the module of the package it was built for.
