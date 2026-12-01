@@ -3480,22 +3480,6 @@ impl Workspaces {
 #[path = "member_entry.rs"]
 mod entry;
 
-#[cfg(test)]
-#[path = "member_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "member_ended_tests.rs"]
-mod ended_tests;
-
-#[cfg(test)]
-#[path = "agent_turn_tests.rs"]
-mod agent_turn_tests;
-
-#[cfg(test)]
-#[path = "person_devices_tests.rs"]
-mod person_devices_tests;
-
 /// The dials that keep a member copy's link to the device serving it: one at a time, again as
 /// each link ends, until the copy goes ([`Workspaces::serve_member`]).
 struct MemberDial {
@@ -3745,6 +3729,22 @@ impl HostedWorkspace {
         unopened.remove(&(frame.lineage, frame.seq));
     }
 }
+
+#[cfg(test)]
+#[path = "member_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "member_ended_tests.rs"]
+mod ended_tests;
+
+#[cfg(test)]
+#[path = "agent_turn_tests.rs"]
+mod agent_turn_tests;
+
+#[cfg(test)]
+#[path = "person_devices_tests.rs"]
+mod person_devices_tests;
 
 /// How many frames each recall of a member copy read, and each pass as its keys changed tried,
 /// for a test to say neither reads the whole history again.
