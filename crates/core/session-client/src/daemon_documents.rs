@@ -367,7 +367,7 @@ impl DaemonShell {
         if self.inner.driver.get() == Some(&std::thread::current().id()) {
             tracing::error!(
                 asking = %asking,
-                from = %std::backtrace::Backtrace::force_capture(),
+                from = ?std::backtrace::Backtrace::force_capture(),
                 "a blocking ask of the device's daemon was made on the thread that carries its link"
             );
             return Err(ASKED_ON_THE_LINK.to_owned());
@@ -404,7 +404,7 @@ impl DaemonShell {
                         waited_ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
                         thread = std::thread::current().name().unwrap_or("unnamed"),
                         asking = %asking,
-                        from = %std::backtrace::Backtrace::force_capture(),
+                        from = ?std::backtrace::Backtrace::force_capture(),
                         "a blocking ask of the device's daemon is still waiting"
                     );
                     said = true;

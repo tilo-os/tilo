@@ -1475,7 +1475,7 @@ where
         let at = std::panic::Location::caller();
         tracing::error!(
             %at,
-            from = %std::backtrace::Backtrace::force_capture(),
+            from = ?std::backtrace::Backtrace::force_capture(),
             "a synchronous call into the workspaces waits on the app runtime's own thread"
         );
         debug_assert!(

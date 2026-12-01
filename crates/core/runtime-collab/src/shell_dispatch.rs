@@ -642,7 +642,7 @@ impl ActionProvider for ShellDispatch {
         if self.on_the_link() {
             tracing::error!(
                 invocation = %id,
-                from = %std::backtrace::Backtrace::force_capture(),
+                from = ?std::backtrace::Backtrace::force_capture(),
                 "a look at a call was made on the thread that carries the daemon's link, with \
                  nothing told of it yet"
             );

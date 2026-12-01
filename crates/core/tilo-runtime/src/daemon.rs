@@ -1828,7 +1828,7 @@ fn watch_shell_stalls() {
                 name = %thread.name,
                 state = %thread.state,
                 wait = %thread.wait,
-                backtrace = %thread.backtrace,
+                backtrace = %thread.backtrace_on_one_line(),
                 "a daemon thread while the call is stuck"
             );
         }

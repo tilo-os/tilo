@@ -112,6 +112,22 @@ pub struct ThreadReport {
     pub backtrace: String,
 }
 
+impl ThreadReport {
+    /// Its backtrace as one line, frames innermost first and parted by ` | `: what a log
+    /// that keeps a line per event holds of the whole stack. Logged as the frames' own lines,
+    /// every frame past the first lands on a line of its own that a reader filtering the log
+    /// by level never sees.
+    #[must_use]
+    pub fn backtrace_on_one_line(&self) -> String {
+        self.backtrace
+            .lines()
+            .map(str::trim)
+            .filter(|frame| !frame.is_empty())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+}
+
 /// An answer line.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1449,6 +1465,28 @@ mod tests {
                 .iter()
                 .any(|thread| thread.backtrace.contains("dump_threads")),
             "no thread's backtrace shows the dump: {threads:#?} (running {me:?})"
+        );
+    }
+
+    #[test]
+    fn a_dumped_stack_reads_whole_on_one_line() {
+        install_capture_handler();
+        let threads = dump_threads();
+        let mine = threads
+            .iter()
+            .find(|thread| thread.backtrace.contains("dump_threads"))
+            .unwrap_or_else(|| panic!("no thread's backtrace shows the dump: {threads:#?}"));
+        let line = mine.backtrace_on_one_line();
+        assert!(!line.contains('\n'), "{line}");
+        assert!(
+            line.contains("dump_threads")
+                && line.contains("a_dumped_stack_reads_whole_on_one_line"),
+            "the line lost the frames under the innermost: {line}"
+        );
+        assert_eq!(
+            line.split(" | ").count(),
+            mine.backtrace.lines().filter(|frame| !frame.trim().is_empty()).count(),
+            "{line}"
         );
     }
 
