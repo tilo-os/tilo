@@ -651,6 +651,12 @@ file = "apps/tl/settings/0002-a-person-s-devices.scenario.tl"
 title = "a person's devices"
 
 [[scenario]]
+name = "settings/the-themes-of-a-person"
+app = "settings"
+file = "apps/tl/settings/0003-the-themes-of-a-person.scenario.tl"
+title = "the themes of a person"
+
+[[scenario]]
 name = "shell/the-default-shell"
 app = "shell"
 file = "apps/tl/shell/0001-the-default-shell.scenario.tl"
