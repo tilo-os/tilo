@@ -1,16 +1,17 @@
 //! The hardware keys' readout over the session's lock: the level a volume or brightness key just
-//! set, shown on the display the key was pressed at, as it shows over the desktop.
+//! set, shown on the displays it is about and on the one the person works on, as it shows over
+//! the desktop.
 //!
 //! The shell draws the readout while the desktop shows (`apps/tl/shell`'s `osd_readout` view of
 //! `device.osd`). A locked session shows nothing of the shell, so the session stands that same
-//! view up itself, over the lock, while a readout answers: the pill is the shell's own, drawn
-//! from the reading the session publishes, so it says and looks the same on both screens without
-//! a second drawing of it.
+//! view up itself, over the lock, on each display a readout answers on: the pill is the shell's
+//! own, drawn from the reading the session publishes, so it says and looks the same on both
+//! screens without a second drawing of it.
 //!
 //! It takes neither the pointer nor the keys, and it offers its words to assistive technology
-//! only while it stands. Nothing else of the desktop is drawn or read while the session is
-//! locked: this surface draws the readout alone, and goes when it stops answering or the lock
-//! lifts.
+//! only while it stands, once however many displays show it. Nothing else of the desktop is drawn
+//! or read while the session is locked: this surface draws the readout alone, and goes when it
+//! stops answering or the lock lifts.
 
 use std::task::Waker;
 use std::time::Instant;
@@ -32,30 +33,45 @@ const PART: &str = "readout";
 /// The view of the shell's package that draws the readout (`apps/tl/shell/osd.tl`).
 const VIEW: &str = "osd_readout";
 
-/// The readout over the lock, on the display the key was pressed at: the shell's own view, run by
-/// the session while it is locked.
+/// The readout over the lock, on each display it answers on: the shell's own view, run by the
+/// session while it is locked.
 pub(crate) struct ReadoutLayer {
-    part: PartView,
     /// The view, or why it could not be prepared.
     spec: Result<Spec, String>,
     person: String,
-    /// What wakes the session's loop when the view has something to draw.
+    scale: f64,
+    theme: tilo_ui_base::Theme,
+    /// What wakes the session's loop when a view has something to draw.
     waker: tilolang_tilo::background::Waker,
-    /// Whether a readout stands over the lock now: the view draws, offers its words and takes
-    /// nothing before that.
+    /// The view on each display, prepared when the lock comes up, in the order the displays are
+    /// placed.
+    stands: Vec<Stand>,
+}
+
+/// The readout's view on one display.
+struct Stand {
+    part: PartView,
+    /// The display, by connector.
+    connector: String,
+    /// Whether the readout stands on this display now: the view draws, and offers its words, only
+    /// then.
     standing: bool,
     /// The reading the view last took, as the session published it.
     reading: String,
-    /// The display it stands on, by connector.
-    display: Option<String>,
-    /// The band it stands in, `(x, y, w, h)` in the desktop's coordinates.
-    band: Option<(i32, i32, u32, u32)>,
+    /// Where on the display it stands, and the band it stands in.
+    placed: Option<(Spot, Band)>,
 }
+
+/// Where the readout stands on a display, `(x, y, w, h)` in the desktop's coordinates.
+type Spot = (i32, i32, i32, i32);
+
+/// The band the readout stands in on a display, `(x, y, w, h)` in the desktop's coordinates.
+type Band = (i32, i32, u32, u32);
 
 impl ReadoutLayer {
     /// The readout over `person`'s lock, drawing at `scale` in `theme` and waking `waker` when its
     /// view has something to draw. Its package is prepared now, so the lock finds it ready to
-    /// open, and the instance's start is paid on the lock's own frames rather than the key's.
+    /// open, and each instance's start is paid on the lock's own frames rather than the key's.
     pub(crate) fn new(scale: f64, waker: Waker, person: &str, theme: tilo_ui_base::Theme) -> Self {
         let spec = tilolang_tilo::shell::compile().and_then(|compiled| {
             let last = compiled
@@ -82,60 +98,99 @@ impl ReadoutLayer {
         if let Err(why) = &spec {
             tracing::error!(%why, "the readout cannot be prepared");
         }
-        let mut part = PartView::new(PART, scale, std::rc::Rc::new(|| false));
-        part.set_theme(theme);
         let waker = std::sync::Arc::new(move || waker.wake_by_ref());
         Self {
-            part,
             spec,
             person: person.to_owned(),
+            scale,
+            theme,
             waker,
-            standing: false,
-            reading: String::new(),
-            display: None,
-            band: None,
+            stands: Vec::new(),
         }
-    }
-
-    /// Whether the view is prepared to draw: it is opened when the lock comes up, so the first
-    /// key's answer is a frame away rather than an instance start.
-    fn prepared(&self) -> bool {
-        self.part.is_open()
     }
 
     /// Draw in `theme` : the pill's ground is the theme's floating surface, so a light style is
     /// light, and its words follow the person's settings.
     pub(crate) fn set_theme(&mut self, theme: tilo_ui_base::Theme) {
-        self.part.set_theme(theme);
+        for stand in &mut self.stands {
+            stand.part.set_theme(theme.clone());
+        }
+        self.theme = theme;
     }
 
-    /// Show `readout` over the lock while the session is `locked` and it answers, on the first
-    /// display it names (else the first `placed` shows), at the edge the session placed it, clear
-    /// of the line the person types on; take it down once it stops answering or the lock lifts.
+    /// Show `readout` over the lock while the session is `locked` and it answers, on each display
+    /// it names (on every `placed` display where it names none), at the edge the session placed
+    /// it on that display, clear of the line the person types on; take it down once it stops
+    /// answering or the lock lifts.
     pub(crate) fn follow(&mut self, locked: bool, readout: &Readout, placed: &[Placed]) {
         if !locked {
-            if self.prepared() {
-                self.part.close();
+            for mut stand in self.stands.drain(..) {
+                stand.part.close();
             }
-            self.standing = false;
-            self.reading.clear();
-            self.display = None;
             return;
         }
-        // The view is prepared when the lock comes up, and stands while an answer lasts: the
-        // instance's start is paid on the lock's own frames, never on the key's.
-        self.standing = readout.visible;
-        let Some(display) = readout
-            .displays
-            .iter()
-            .find_map(|connector| placed.iter().find(|shown| &shown.connector == connector))
-            .or_else(|| placed.first())
-        else {
-            return;
-        };
-        // The band is the edge the session placed the pill at, the same the shell's view aligns
-        // it to, so one reading stands at one height over the desktop and over the lock.
-        let placement = if readout.placement == osd::Placement::Top.name() {
+        // A view is prepared on each display when the lock comes up, and stands while an answer
+        // lasts there: each instance's start is paid on the lock's own frames, never on the key's.
+        // The stands follow the displays in the order they are placed; a display gone takes its
+        // view with it.
+        let mut before = std::mem::take(&mut self.stands);
+        let reading = tilo_service::reading(readout).to_string();
+        for display in placed {
+            let mut stand = if let Some(at) = before
+                .iter()
+                .position(|stand| stand.connector == display.connector)
+            {
+                before.swap_remove(at)
+            } else {
+                let mut part = PartView::new(PART, self.scale, std::rc::Rc::new(|| false));
+                part.set_theme(self.theme.clone());
+                Stand {
+                    part,
+                    connector: display.connector.clone(),
+                    standing: false,
+                    reading: String::new(),
+                    placed: None,
+                }
+            };
+            let here = readout.displays.is_empty() || readout.displays.contains(&display.connector);
+            stand.standing = readout.visible && here;
+            stand.follow(display, readout, &reading);
+            if !stand.part.is_open()
+                && let Ok(spec) = &self.spec
+            {
+                match stand
+                    .part
+                    .open(spec, &self.person, self.waker.clone(), &reading)
+                {
+                    Ok(()) => stand.reading.clone_from(&reading),
+                    Err(why) => tracing::error!(%why, "the readout's view did not run"),
+                }
+            }
+            self.stands.push(stand);
+        }
+        for mut gone in before {
+            gone.part.close();
+        }
+    }
+
+    /// The stands that show the readout now, in the order the displays are placed.
+    fn standing(&self) -> impl Iterator<Item = &Stand> {
+        self.stands.iter().filter(|stand| stand.standing)
+    }
+
+    /// The stand whose words assistive technology hears: one, so the line is said once however
+    /// many displays show it.
+    fn heard(&mut self) -> Option<&mut Stand> {
+        self.stands.iter_mut().find(|stand| stand.standing)
+    }
+}
+
+impl Stand {
+    /// Stand on `display` at the edge the session placed `readout` there, the same edge the
+    /// shell's view aligns it to, so one reading stands at one height over the desktop and over
+    /// the lock; take up `reading`.
+    fn follow(&mut self, display: &Placed, readout: &Readout, reading: &str) {
+        let placement = if readout.at_top.contains(&display.connector) {
             osd::Placement::Top
         } else {
             osd::Placement::Bottom
@@ -158,29 +213,16 @@ impl ReadoutLayer {
         );
         // The view draws at the scale of the display it answers for, in the band the pill's
         // words are drawn in: the surface is that band alone, so what it paints is the pill.
-        if self.display.as_deref() != Some(display.connector.as_str()) || self.band != Some(band) {
-            self.display = Some(display.connector.clone());
-            self.band = Some(band);
+        if self.placed != Some((display.rect, band)) {
+            self.placed = Some((display.rect, band));
             self.part.outputs_changed(&[SurfaceOutput {
                 rect: display.rect,
                 scale: display.scale,
             }]);
             self.part.dock(Some(band));
         }
-        let reading = tilo_service::reading(readout).to_string();
-        if !self.prepared() {
-            let Ok(spec) = &self.spec else {
-                return;
-            };
-            match self
-                .part
-                .open(spec, &self.person, self.waker.clone(), &reading)
-            {
-                Ok(()) => self.reading.clone_from(&reading),
-                Err(why) => tracing::error!(%why, "the readout's view did not run"),
-            }
-        } else if reading != self.reading && self.part.publish(&reading) {
-            self.reading = reading;
+        if self.part.is_open() && reading != self.reading && self.part.publish(reading) {
+            reading.clone_into(&mut self.reading);
         }
         // The readout publishes nothing: what its view asks is refused where it was made.
         self.part
@@ -204,34 +246,39 @@ impl Published for ReadoutLayer {
     }
 
     fn revision(&self) -> Option<u64> {
-        Published::revision(&self.part)
+        self.stands
+            .iter()
+            .filter_map(|stand| Published::revision(&stand.part))
+            .reduce(u64::wrapping_add)
     }
 
     fn accessible_labels(&mut self) -> Vec<String> {
-        self.part.labels()
+        self.heard()
+            .map(|stand| stand.part.labels())
+            .unwrap_or_default()
     }
 
     fn controls(&mut self) -> Vec<ui::window_targets::WindowControl> {
-        Published::controls(&mut self.part)
+        self.heard()
+            .map(|stand| Published::controls(&mut stand.part))
+            .unwrap_or_default()
     }
 
     fn press(&mut self, name: &str) -> Result<(), String> {
-        Published::press(&mut self.part, name)
+        let stand = self
+            .heard()
+            .ok_or_else(|| format!("no readout stands to press {name} on"))?;
+        Published::press(&mut stand.part, name)
     }
 
     fn a11y_tree(&mut self) -> Option<ui::accesskit::TreeUpdate> {
-        if !self.standing {
-            return None;
-        }
-        Published::a11y_tree(&mut self.part)
+        Published::a11y_tree(&mut self.heard()?.part)
     }
 
     fn a11y_name(&self) -> Option<String> {
-        if self.standing {
-            Some(crate::i18n::t("session-osd"))
-        } else {
-            None
-        }
+        self.standing()
+            .next()
+            .map(|_| crate::i18n::t("session-osd"))
     }
 
     fn a11y_action(
@@ -239,36 +286,35 @@ impl Published for ReadoutLayer {
         target: ui::accesskit::NodeId,
         action: &tilo_ui_base::a11y::Action,
     ) -> bool {
-        self.standing && Published::a11y_action(&mut self.part, target, action)
+        self.heard()
+            .is_some_and(|stand| Published::a11y_action(&mut stand.part, target, action))
     }
 
     /// It offers nothing, and reads as nothing, while it does not stand.
     fn offered(&self) -> bool {
-        self.standing
+        self.standing().next().is_some()
     }
 
     /// A key pressed on the lock screen still answers there: the readout is the session's own
     /// word about what changed, not an app's.
     fn serves_while_locked(&self) -> bool {
-        self.standing
+        self.standing().next().is_some()
     }
 }
 
 impl ShellSurface for ReadoutLayer {
-    /// The layers it draws while it stands; none while it is only prepared, so a locked session
-    /// that shows no readout has nothing of it on screen.
+    /// The layers it draws on each display it stands on; none while it is only prepared, so a
+    /// locked session that shows no readout has nothing of it on screen.
     fn layers(&self) -> Vec<SurfaceLayer> {
-        if self.standing {
-            self.part.layers()
-        } else {
-            Vec::new()
-        }
+        self.standing()
+            .flat_map(|stand| stand.part.layers())
+            .collect()
     }
 
     /// It shows over the lock while it stands, and over nothing else: the session draws it only
     /// while the session is locked.
     fn above_lock(&self) -> bool {
-        self.standing
+        self.standing().next().is_some()
     }
 
     fn accepts_pointer(&self, _x: f64, _y: f64) -> bool {
@@ -280,27 +326,45 @@ impl ShellSurface for ReadoutLayer {
     fn pointer_button(&mut self, _button: u32, _pressed: bool) {}
 
     fn prepare_frame(&mut self) -> bool {
-        self.part.prepare_frame()
+        self.stands
+            .iter_mut()
+            .fold(false, |drew, stand| stand.part.prepare_frame() | drew)
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        self.part.next_deadline()
+        self.stands
+            .iter()
+            .filter_map(|stand| stand.part.next_deadline())
+            .min()
     }
 
     fn set_frame_interval(&mut self, interval: std::time::Duration) {
-        self.part.set_frame_interval(interval);
+        for stand in &mut self.stands {
+            stand.part.set_frame_interval(interval);
+        }
     }
 
+    /// What each display's view draws its material over, one display after another.
     fn backdrops(&self) -> Vec<BackdropRequest> {
-        self.part.backdrops()
+        self.stands
+            .iter()
+            .flat_map(|stand| stand.part.backdrops())
+            .collect()
     }
 
+    /// The images [`Self::backdrops`] asked for, in its order: each view takes its own.
     fn set_backdrops(&mut self, images: Vec<Option<BackdropImage>>) {
-        self.part.set_backdrops(images);
+        let mut images = images.into_iter();
+        for stand in &mut self.stands {
+            let asked = stand.part.backdrops().len();
+            stand
+                .part
+                .set_backdrops(images.by_ref().take(asked).collect());
+        }
     }
 
     fn outputs_changed(&mut self, _outputs: &[SurfaceOutput]) {
-        // The band it stands in follows the display it answers for, read with every pass.
+        // The band each view stands in follows the display it answers for, read with every pass.
     }
 }
 
