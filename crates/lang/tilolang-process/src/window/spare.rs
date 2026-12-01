@@ -23,6 +23,16 @@ use std::os::unix::fs::FileExt as _;
 
 use runtime_portal::process_link::{Binding, Descriptor, Packet as _, ToProcess};
 
+/// Install the person's chooser the session opened for the app as what a control the toolkit
+/// draws asks for a file through, as a launched window inherits it.
+fn install_chooser(chooser: Option<Descriptor>) {
+    if let Some(chooser) = crate::chooser_of(chooser) {
+        tilo_process_services::process::install_default(
+            tilo_process_services::process::current().with_files(chooser),
+        );
+    }
+}
+
 /// Run the spare the session started, on the link the launcher handed it: wait for its display,
 /// prepare, wait for the app it is bound to, and run that app's windows.
 pub fn run() -> std::process::ExitCode {
@@ -71,6 +81,7 @@ pub fn run() -> std::process::ExitCode {
         module,
         shell_ui,
         surface,
+        chooser,
     } = match bound(&link) {
         Ok(Some(bound)) => bound,
         Ok(None) => return std::process::ExitCode::SUCCESS,
@@ -111,6 +122,7 @@ pub fn run() -> std::process::ExitCode {
         return std::process::ExitCode::from(2);
     }
     let bind_took = bind_at.elapsed();
+    install_chooser(chooser);
     // A window bound with no shell beside it is one the daemon opened on a desktop that is not
     // Tilo's: no compositor of ours says when its first frame was shown, so it says so itself.
     if shell_ui.is_none() {
@@ -176,6 +188,7 @@ struct Bind {
     module: Descriptor,
     shell_ui: Option<Descriptor>,
     surface: Option<Descriptor>,
+    chooser: Option<Descriptor>,
 }
 
 /// What the session bound the spare to, with its first window's connections: the patch
@@ -197,12 +210,14 @@ fn bound(link: &Descriptor) -> Result<Option<Bind>, String> {
                 module,
                 shell_ui,
                 surface,
+                chooser,
             }) => {
                 return Ok(Some(Bind {
                     binding,
                     module,
                     shell_ui,
                     surface,
+                    chooser,
                 }));
             }
             Some(other) => return Err(format!("it was sent {other:?} before it was bound")),

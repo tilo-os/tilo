@@ -206,6 +206,11 @@ pub enum ToProcess {
         /// The app's `surface.toml`, read-only, which [`Binding::surface_hash`] names.
         #[serde(with = "crate::packet::optional_fd")]
         surface: Option<Descriptor>,
+        /// The person's chooser, opened for the app in its workspace: what a control the toolkit
+        /// draws in its windows asks for a file through (the emoji picker's add tile). A spare
+        /// starts for no app, so the launcher could hand it none.
+        #[serde(default, with = "crate::packet::optional_fd")]
+        chooser: Option<Descriptor>,
     },
     /// The workspace's members moved: someone joined, left or was renamed, an agent's grant was
     /// made or one was installed. The processes running windows of `workspace` read them again

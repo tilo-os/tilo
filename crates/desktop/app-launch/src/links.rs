@@ -583,6 +583,7 @@ impl Reservation {
                             Some(spare.launcher_pid),
                         ),
                         surface,
+                        chooser: chooser_for(app, workspace),
                     }
                     .send(&link.ours)?;
                     Ok(hosted)
@@ -706,6 +707,16 @@ fn start_alone(queued: Vec<Queued>) {
     for queued in queued {
         (queued.alone)();
     }
+}
+
+/// The person's chooser, opened for `app` in `workspace` as the launcher opens a launched app's:
+/// what a spare bound to it asks for files through. None where the session serves none.
+fn chooser_for(app: &str, workspace: &str) -> Option<std::os::fd::OwnedFd> {
+    launcher::services::resolve_chooser_bind(app, Some(workspace), false)
+        .inspect_err(|error| tracing::warn!(app, %error, "the chooser service is unusable"))
+        .ok()
+        .flatten()
+        .map(|bind| bind.host)
 }
 
 /// The window `instance` of the hosted app `app` in `workspace`, whose
@@ -1352,6 +1363,55 @@ mod tests {
             let mut read = [0_u8; 5];
             window.read_exact(&mut read).unwrap();
             assert_eq!(&read, b"patch");
+        }
+
+        phase a_spare_bound_to_an_app_is_handed_the_persons_chooser_for_it;
+        // A spare starts for no app, so its launch could hand it no chooser: binding it hands it
+        // the session's chooser, named for the app and the workspace, which a control its window
+        // draws asks for a file through.
+        {
+            use std::io::Read as _;
+            const APP: &str = "so.tilo.window-link-chooser";
+            const WORKSPACE: &str = "7a110d00-0000-4000-8000-00000000000a";
+            let _home = tilo_test_env::TestHome::new().unwrap();
+            launcher::services::ensure_services_root().unwrap();
+            let chooser = std::os::unix::net::UnixListener::bind(launcher::services::socket_for(
+                launcher::services::CHOOSER_SERVICE,
+            ))
+            .unwrap();
+            let (links, _) = links();
+            links.hand_instances_to(Box::new(|_| {}));
+            let reservation = links.reserve(APP, WORKSPACE).expect("reserved");
+            let (session_end, launcher_end) = runtime_portal::process_link::pair().unwrap();
+            let _held = reservation
+                .bind_spare(
+                    Spare {
+                        link: session_end,
+                        launcher_pid: 4_100_010,
+                    },
+                    7,
+                    &Opens::default(),
+                    std::fs::File::open("/dev/null").unwrap().into(),
+                    None,
+                )
+                .unwrap();
+            let Some(ToProcess::Patch { .. }) = ToProcess::receive(&launcher_end).unwrap() else {
+                panic!("the window's patch connection comes first");
+            };
+            let Some(ToProcess::Bind { chooser: handed, .. }) =
+                ToProcess::receive(&launcher_end).unwrap()
+            else {
+                panic!("the spare is bound");
+            };
+            assert!(handed.is_some(), "the bound spare is handed a chooser");
+            let (mut asked, _) = chooser.accept().unwrap();
+            let mut named = [0_u8; 512];
+            let read = asked.read(&mut named).unwrap();
+            let named = String::from_utf8_lossy(&named[..read]);
+            assert!(
+                named.contains(APP) && named.contains(WORKSPACE),
+                "the chooser is opened for the app in its workspace: {named}"
+            );
         }
     }
 }

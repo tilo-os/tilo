@@ -273,6 +273,8 @@ pub(super) fn window(
             // No shell runs beside it.
             shell_ui: None,
             surface,
+            // Nor a session's chooser: what a control asks for is answered as nobody there.
+            chooser: None,
         },
     ]
     .into_iter()

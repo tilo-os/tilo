@@ -342,7 +342,7 @@ fn instance_content(kept: &Kept, workspace: &str) -> tilo_content::ContentStore 
 
 /// The person's chooser over the connection the session opened for this instance, over the
 /// chooser the launch brought for what nobody is at the computer to answer.
-fn chooser_of(fd: Option<Descriptor>) -> Option<Arc<dyn tilo_dialogs::FilePicker>> {
+pub(crate) fn chooser_of(fd: Option<Descriptor>) -> Option<Arc<dyn tilo_dialogs::FilePicker>> {
     let stream = usable(fd, "chooser")?;
     let elsewhere = std::env::var_os(tilo_dialogs::portal::SAVE_DIRECTORY_ENV)
         .filter(|directory| !directory.is_empty())

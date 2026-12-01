@@ -910,6 +910,7 @@ tilo_test_env::scenario! {
             module,
             shell_ui,
             surface: Some(sent_surface),
+            chooser: None,
         })) = ToProcess::receive(&link)
         else {
             panic!("the window is bound to the app");
