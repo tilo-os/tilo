@@ -954,25 +954,25 @@ mod tests {
             .build()
             .unwrap();
         let asked = std::sync::Mutex::new(Asked::default());
-        let began = std::time::Instant::now();
+        // The device answers only once the test lets it: a pass that waited for it would never
+        // come back.
+        let (answer, answering) = tokio::sync::oneshot::channel::<()>();
         let first = answered_within(runtime.handle(), &asked, "key".to_owned(), async {
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let _ = answering.await;
             Ok(b"kept".to_vec())
         });
         assert!(
             first.is_err(),
             "an answer not yet come is not waited for: {first:?}"
         );
-        assert!(
-            began.elapsed() < std::time::Duration::from_millis(100),
-            "the pass went on after {:?}",
-            began.elapsed()
-        );
-        // The answer lands, and the pass that asks again reads it without asking the device.
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        // The answer lands, and the step that asks again, waiting for it, reads it without
+        // asking the device.
+        answer.send(()).unwrap();
+        let waits = WaitsForAnswers::now();
         let second = answered_within(runtime.handle(), &asked, "key".to_owned(), async {
             panic!("the device is not asked again for an answer that came")
         });
+        drop(waits);
         assert_eq!(second.unwrap(), b"kept", "the answer kept for this pass");
         assert!(
             asked.lock().unwrap().pending.is_empty(),
