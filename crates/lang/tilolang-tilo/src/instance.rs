@@ -574,6 +574,10 @@ pub struct Instance {
     /// Each rich-text field's value as the window's last gesture of it left it: what a gesture
     /// sent as the words it spliced goes on from.
     rich_chains: rich_chain::Chains,
+    /// How many of the window's gestures the act being carried out stands for: a run of typing
+    /// the window sent while the instance was busy is taken as one change, and counted as the
+    /// gestures it was, so the window knows the values the app sends after it took them all.
+    taking: u64,
     /// The number of the last press of a view's own control the instance made: its frame runs
     /// it, where an invocation is run by the host after the presses it came with.
     last_fire: u64,
@@ -725,6 +729,7 @@ impl Instance {
             held: ui::Held::default(),
             fired: 0,
             rich_chains: rich_chain::Chains::default(),
+            taking: 1,
             last_fire: 0,
             taken_press: 0,
             ran: 0,
@@ -2338,6 +2343,9 @@ impl Instance {
             changed = true;
             self.event(message);
         }
+        // Everything the window sent by now, taken together: the typing it sent while the
+        // instance was busy is taken as the changes it makes, not replayed key by key.
+        let mut arrived: Vec<ToApp> = Vec::new();
         loop {
             let batch = match self.transport.borrow_mut().recv() {
                 Ok(Some(batch)) => batch,
@@ -2348,17 +2356,16 @@ impl Instance {
                     break;
                 }
             };
-            let messages: Vec<ToApp> = match ui::decode_batch(&batch) {
-                Ok(messages) => messages,
-                Err(error) => {
-                    tracing::warn!(%error, "the window sent what is no batch");
-                    continue;
-                }
-            };
-            for message in messages {
-                changed = true;
-                self.event(message);
+            match ui::decode_batch::<ToApp>(&batch) {
+                Ok(messages) => arrived.extend(messages),
+                Err(error) => tracing::warn!(%error, "the window sent what is no batch"),
             }
+        }
+        for (message, gestures) in self.rich_chains.coalesced(arrived) {
+            changed = true;
+            self.taking = gestures;
+            self.event(message);
+            self.taking = 1;
         }
         changed
     }
@@ -3380,11 +3387,12 @@ impl Instance {
             // The app has taken one more edit of the control. A rich text's value is counted as
             // a splice is, so the window can tell a value sent after it took the person's words
             // from one sent before, and never places their next words against the older one.
+            let taking = self.taking;
             if matches!(edited, Edited::Rich(_))
                 && let Some(held) = self.level_mut(level)
             {
                 let acked = held.acked.entry(key.to_owned()).or_default();
-                *acked = acked.saturating_add(1);
+                *acked = acked.saturating_add(taking);
             }
             self.shown_by_window(level, key);
         }

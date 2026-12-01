@@ -1,5 +1,5 @@
-//! A person's typing into a bound field: every letter is written to the workspace the moment it
-//! is typed, and one undo takes the burst back.
+//! A person's typing into a bound field: every letter is written to the workspace as the app takes
+//! it, and one undo takes the burst back.
 
 use super::*;
 use tilolang_tilo::runtime::Value;
@@ -96,9 +96,9 @@ fn click_title(session: &mut Session) {
     session.settle();
 }
 
-/// Twenty keystrokes into a note's body are twenty writes of the workspace — every letter is kept
-/// as it is typed, so nothing typed is only in memory — and one step of the person's: one entry
-/// in History, and one undo takes the whole burst back.
+/// Twenty keystrokes into a note's body are written as the app takes them — the letters that
+/// arrived together are one write of what they changed, so nothing typed waits in memory for more
+/// — and one step of the person's: one entry in History, and one undo takes the whole burst back.
 fn typing_a_body_is_one_step_of_however_many_letters(mut session: Session) {
     new_note_with_title(&mut session, "Groceries");
     let before = versions(&session).len();
@@ -106,10 +106,10 @@ fn typing_a_body_is_one_step_of_however_many_letters(mut session: Session) {
     let steps_before = steps(&session).len();
     session.window.type_text("twenty characters in");
     session.settle();
-    assert_eq!(
-        versions(&session).len(),
-        before + "twenty characters in".len(),
-        "every letter is a write of the workspace as it is typed"
+    let written = versions(&session).len().saturating_sub(before);
+    assert!(
+        (1..="twenty characters in".len()).contains(&written),
+        "the letters are written as the app takes them, at most one write each: {written}"
     );
     assert_eq!(
         body_text(&mut session).trim_end(),
@@ -124,8 +124,8 @@ fn typing_a_body_is_one_step_of_however_many_letters(mut session: Session) {
     );
     assert_eq!(
         steps_typed.last().copied(),
-        Some("twenty characters in".len()),
-        "the one step holds every letter of the burst: {steps_typed:?}"
+        Some(written),
+        "the one step holds every write of the burst: {steps_typed:?}"
     );
     assert_eq!(
         history_acts(&mut session),
@@ -173,12 +173,13 @@ fn a_pause_ends_the_burst_the_person_is_typing(mut session: Session) {
         .instance_host()
         .store()
         .set_edit_pause(std::time::Duration::from_millis(200));
+    let steps_before = steps(&session).len();
     session.window.type_text("milk");
     session.settle();
     let steps_typed = steps(&session);
     assert_eq!(
-        steps_typed.last().copied(),
-        Some(4),
+        steps_typed.len(),
+        steps_before + 1,
         "the burst is one step: {steps_typed:?}"
     );
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -186,11 +187,10 @@ fn a_pause_ends_the_burst_the_person_is_typing(mut session: Session) {
     session.settle();
     let steps_typed = steps(&session);
     assert_eq!(
-        steps_typed.last().copied(),
-        Some(9),
+        steps_typed.len(),
+        steps_before + 2,
         "what is typed after the pause is a step of its own: {steps_typed:?}"
     );
-    assert_eq!(steps_typed[steps_typed.len() - 2], 4, "{steps_typed:?}");
     session.window.chord(&["ctrl"], "z");
     session.settle();
     assert_eq!(
@@ -222,11 +222,12 @@ fn title_then_body_is_two_steps(mut session: Session) {
         Some(9),
         "the title is one step: {steps_typed:?}"
     );
+    let steps_before = steps_typed.len();
     session.window.type_text("milk");
     session.settle();
     assert_eq!(
-        steps(&session).last().copied(),
-        Some(4),
+        steps(&session).len(),
+        steps_before + 1,
         "the body's burst is a step of its own"
     );
     click_title(&mut session);
@@ -426,7 +427,10 @@ fn fast_typing_around_an_edit_from_elsewhere_keeps_both() {
         &serde_json::json!({ "text": "Written from elsewhere." }),
     );
     assert!(
-        matches!(answered, ui::tilo_actions::InvocationUpdate::Succeeded { .. }),
+        matches!(
+            answered,
+            ui::tilo_actions::InvocationUpdate::Succeeded { .. }
+        ),
         "the call wrote into the note: {answered:?}"
     );
     let second = " then more words typed straight after it.".repeat(10);
@@ -446,10 +450,7 @@ fn fast_typing_around_an_edit_from_elsewhere_keeps_both() {
 
 /// The page of the field box app, as the app's store reads it.
 fn fieldbox_page(session: &Session) -> ResourceRef {
-    session
-        .instance_host()
-        .root_of(FIELDBOX)
-        .expect("the page")
+    session.instance_host().root_of(FIELDBOX).expect("the page")
 }
 
 /// Ten thousand characters typed key by key into a field are whole in the app's document: every
@@ -544,9 +545,9 @@ fn what_waited_for_room_goes_once_the_app_read_though_it_answers_nothing() {
             "the app was handed {served} of the {sent} calls sent, and nothing wakes the window \
              to send the rest"
         );
-        if window.park_until(
-            tilo_process_services::time::now() + std::time::Duration::from_millis(20),
-        ) {
+        if window
+            .park_until(tilo_process_services::time::now() + std::time::Duration::from_millis(20))
+        {
             window.relayout();
         }
     }
@@ -556,5 +557,72 @@ fn what_waited_for_room_goes_once_the_app_read_though_it_answers_nothing() {
             .expect("the window is connected")
             .waits_for_room(),
         "nothing waits any more"
+    );
+}
+
+/// Ten thousand keys typed one by one into a note's rich body cost as much at its end as at its
+/// start: each key goes to the app as the change it made, never as the paragraph it changed, so a
+/// long note types as quickly as a short one, and an app catching up on what it was sent takes the
+/// keys as the one change they make. Every character reaches the app's document, in order.
+#[test]
+fn ten_thousand_keys_typed_into_a_rich_note_cost_as_much_at_its_end_as_at_its_start() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::notes();
+    new_note_with_title(&mut session, "Long");
+    let note = last_note(&session);
+    // A note as a person writes one: paragraphs of a few sentences each.
+    let typed: String = prose(10_000)
+        .split_inclusive("And so on. ")
+        .enumerate()
+        .map(|(sentence, words)| {
+            if sentence % 3 == 2 {
+                format!("{}\n", words.trim_end())
+            } else {
+                words.to_owned()
+            }
+        })
+        .collect::<String>()
+        .chars()
+        .take(10_000)
+        .collect();
+    let keys: Vec<char> = typed.chars().collect();
+    // Each thousand keys: what the window took to take them, and what the app then took to catch
+    // up on them.
+    let mut costs = Vec::new();
+    for burst in keys.chunks(1_000) {
+        let began = std::time::Instant::now();
+        for key in burst {
+            if *key == '\n' {
+                session
+                    .window
+                    .press_key(ui::winit::keyboard::NamedKey::Enter);
+            } else {
+                session.window.type_text(&key.to_string());
+            }
+            session.window.frame();
+        }
+        let typed_in = began.elapsed();
+        session.settle();
+        costs.push((typed_in, began.elapsed().saturating_sub(typed_in)));
+    }
+    let total = |(window, app): (std::time::Duration, std::time::Duration)| window + app;
+    let (first, last) = (total(costs[0]), total(costs[costs.len() - 1]));
+    assert!(
+        last < first * 3,
+        "the last thousand keys took {last:?} and the first {first:?}: a key costs more the longer \
+         the note is (the window's part and the app's of each thousand: {costs:?})"
+    );
+    // The app takes the thousand keys it was sent as the changes they make: catching up costs
+    // what they changed, not a write of the note for every one of them.
+    for (thousand, (_, app)) in costs.iter().enumerate() {
+        assert!(
+            *app < std::time::Duration::from_secs(15),
+            "the app took {app:?} to catch up on thousand {thousand} ({costs:?})"
+        );
+    }
+    assert_eq!(
+        stored_text(&session, &note, "body").trim_end(),
+        typed,
+        "every key typed reached the app's document, in order"
     );
 }
