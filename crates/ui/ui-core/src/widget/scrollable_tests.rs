@@ -1795,41 +1795,89 @@ fn a_control_strip_respects_touch_keyboard_and_the_end_of_the_run() {
     assert!(lane.offset_x().abs() < 0.1);
 }
 
-/// Focus reaching something the view already shows whole moves nothing: a control near the
-/// view's foot, or a list exactly as tall as the view, leaves the content where the person is
-/// reading. One that stands partly out moves the least it takes to show it.
+/// Focus reaching something the view already shows with the room around it that fits moves
+/// nothing: a control in the middle of the view, or a list exactly as tall as the view (no room
+/// fits around it), leaves the content where the person is reading. One standing partly out moves
+/// to show it.
 #[test]
-fn a_reveal_of_what_already_shows_whole_moves_nothing() {
+fn a_reveal_of_what_already_shows_with_its_room_moves_nothing() {
     for (shown, label) in [
-        (Rect::new(12.0, 250.0, 188.0, 290.0), "a control near the foot"),
-        (Rect::new(0.0, 0.0, 200.0, 300.0), "a list as tall as the view"),
+        (
+            Rect::new(12.0, 120.0, 188.0, 160.0),
+            "a control in the middle of the view",
+        ),
+        (
+            Rect::new(0.0, 0.0, 200.0, 300.0),
+            "a list as tall as the view",
+        ),
     ] {
-        let mut spy = TestLeaf::sized(200.0, 500.0);
-        spy.rect = shown;
-        let mut scroll = vertical(900.0).with_child(Box::new(spy));
-        let target = {
-            let child = scroll.child.as_deref_mut().expect("child");
-            std::ptr::from_ref::<dyn Widget>(child)
-        };
-        assert!(scroll.reveal_descendant(target, shown));
+        let mut scroll = revealing(shown);
+        assert!(scroll.reveal(shown));
         assert!(
             scroll.offset_y().abs() < f32::EPSILON,
-            "{label} already shows whole, yet the view moved to {}",
+            "{label} already shows, yet the view moved to {}",
             scroll.offset_y()
         );
     }
     let partly = Rect::new(12.0, 280.0, 188.0, 320.0);
-    let mut spy = TestLeaf::sized(200.0, 500.0);
-    spy.rect = partly;
-    let mut scroll = vertical(900.0).with_child(Box::new(spy));
-    let target = {
-        let child = scroll.child.as_deref_mut().expect("child");
-        std::ptr::from_ref::<dyn Widget>(child)
-    };
-    assert!(scroll.reveal_descendant(target, partly));
+    let mut scroll = revealing(partly);
+    assert!(scroll.reveal(partly));
     assert!(
         scroll.offset_y() >= 20.0 && 320.0 - scroll.offset_y() <= 300.0,
         "a control standing partly past the foot is brought in: offset {}",
         scroll.offset_y()
     );
+}
+
+/// A field that shows whole but stands flush against an edge of the view brings what names it
+/// along: Shift-Tab onto a field at the view's top shows its label above it, and Tab onto one at
+/// the foot shows the help under it.
+#[test]
+fn a_field_flush_against_an_edge_brings_its_label_or_help_into_view() {
+    // The label at content 0..20, the field at 24..64, the view scrolled to the field's top.
+    let mut scroll = revealing(Rect::new(12.0, 0.0, 188.0, 40.0));
+    scroll.set_offset_y(24.0);
+    assert!(scroll.reveal(Rect::new(12.0, 0.0, 188.0, 40.0)));
+    assert!(
+        scroll.offset_y() <= 0.0 + f32::EPSILON,
+        "the label above a field flush at the top shows: offset {}",
+        scroll.offset_y()
+    );
+    // The field at content 260..300, flush on the foot, its help at 304..324 under it.
+    let foot = Rect::new(12.0, 260.0, 188.0, 300.0);
+    let mut scroll = revealing(foot);
+    assert!(scroll.reveal(foot));
+    assert!(
+        scroll.offset_y() + 300.0 >= 324.0,
+        "the help under a field flush at the foot shows: offset {}",
+        scroll.offset_y()
+    );
+}
+
+/// A scroll view 300 high over 900 of content, holding one leaf at `rect`, revealed through its
+/// own [`Widget::reveal_descendant`].
+fn revealing(rect: Rect) -> Revealing {
+    let mut spy = TestLeaf::sized(200.0, 500.0);
+    spy.rect = rect;
+    Revealing(vertical(900.0).with_child(Box::new(spy)))
+}
+
+struct Revealing(Scrollable);
+
+impl Revealing {
+    fn reveal(&mut self, rect: Rect) -> bool {
+        let target = {
+            let child = self.0.child.as_deref_mut().expect("child");
+            std::ptr::from_ref::<dyn Widget>(child)
+        };
+        self.0.reveal_descendant(target, rect)
+    }
+
+    fn offset_y(&self) -> f32 {
+        self.0.offset_y()
+    }
+
+    fn set_offset_y(&mut self, y: f32) {
+        self.0.set_offset_y(y);
+    }
 }

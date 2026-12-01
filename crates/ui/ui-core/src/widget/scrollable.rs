@@ -2893,21 +2893,6 @@ impl Widget for Scrollable {
             tilo_ui_base::num::f32_of_f64(rect.width()),
             tilo_ui_base::num::f32_of_f64(rect.height()),
         );
-        // What already stands whole in the view moves nothing: Tab onto a control the person
-        // sees, or onto a list the view shows all of, leaves the page where they are reading.
-        let (ox, oy) = self
-            .scroll_to
-            .target()
-            .map_or((self.offset_x, self.offset_y), |target| {
-                (f32_of_f64(target.x), f32_of_f64(target.y))
-            });
-        if x >= ox
-            && y >= oy
-            && x + w <= ox + self.viewport_w
-            && y + h <= oy + self.effective_viewport_h()
-        {
-            return true;
-        }
         // Keep enough surrounding context to identify a form control after
         // keyboard traversal. Merely placing a focused field flush against
         // the viewport edge can hide its label and the adjacent action,
@@ -2915,6 +2900,26 @@ impl Widget for Scrollable {
         // The margin is capped so very small viewports still prioritise the
         // control itself.
         let context = (self.effective_viewport_h() * 0.12).clamp(16.0, 56.0);
+        // What already stands in the view with the context that fits around it moves nothing:
+        // Tab onto a control the person sees with its label, or onto a list the view shows all
+        // of (no context fits around it), leaves the page where they are reading.
+        let (ox, oy) = self
+            .scroll_to
+            .target()
+            .map_or((self.offset_x, self.offset_y), |target| {
+                (f32_of_f64(target.x), f32_of_f64(target.y))
+            });
+        let (view_w, view_h) = (self.viewport_w, self.effective_viewport_h());
+        let fits = |room: f32, size: f32| context.min(((room - size) / 2.0).max(0.0));
+        let (cx, cy) = (fits(view_w, w), fits(view_h, h));
+        let (content_w, content_h) = (self.content_w.max(x + w), self.content_h.max(y + h));
+        if (x - cx).max(0.0) >= ox
+            && (y - cy).max(0.0) >= oy
+            && (x + w + cx).min(content_w) <= ox + view_w
+            && (y + h + cy).min(content_h) <= oy + view_h
+        {
+            return true;
+        }
         self.scroll_into_view_at_once(
             (x - context).max(0.0),
             (y - context).max(0.0),
