@@ -33,13 +33,17 @@ import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from real_apps import address, catalogue, invocation, receipt  # noqa: E402
+from real_apps import DeviceDaemon, address, catalogue, invocation, receipt  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 # The one place that picks a session's private runtime directory.
 SESSION = REPO / "dist" / "dev" / "nested-session.sh"
 # tools/ci/session-proofs.sh points this at the session build the run made.
 SHELL = pathlib.Path(os.environ.get("TILO_SHELL_BINARY", REPO / "target" / "debug" / "tilo-session"))
+# The build's programs, beside the session: its device daemon among them.
+PROGRAMS = SHELL.parent
+# The workspace a session shows when this computer has no person's workspace to show.
+NO_WORKSPACE = "00000000-0000-0000-0000-000000000000"
 PASSWORD = "correct horse battery staple"
 WRONG = "not the person's password"
 
@@ -111,10 +115,15 @@ class Shell:
         }
         self.env.pop("DISPLAY", None)
         self.env.pop("WAYLAND_DISPLAY", None)
+        # This computer's daemon: a session is one of a computer's, and it makes the account's
+        # identity through that daemon and starts the session as its shell.
+        self.daemon = DeviceDaemon(self.env, self.dir / "device-daemon.log", PROGRAMS)
         self.session = None
 
     def start(self) -> None:
         """Start the session and wait until it answers on its socket."""
+        if self.daemon.pid is None:
+            self.daemon.start()
         self.socket.unlink(missing_ok=True)
         self.session = subprocess.Popen(
             [str(SHELL), "--backend", "headless"],
@@ -128,9 +137,10 @@ class Shell:
             if self.socket.exists():
                 return
             if self.session.poll() is not None:
-                raise SystemExit(f"the session exited at startup: {self.session.stderr.read()}")
+                raise SystemExit(f"the session exited at startup: {self.session.stderr.read()}\n"
+                                 f"{self.daemon.said()}")
             time.sleep(0.2)
-        raise SystemExit("the session never answered on its socket")
+        raise SystemExit(f"the session never answered on its socket\n{self.daemon.said()}")
 
     def stop(self) -> None:
         if self.session is None:
@@ -142,6 +152,11 @@ class Shell:
             self.session.kill()
             self.session.wait()
         self.session = None
+
+    def close(self) -> None:
+        """Stop the session and the daemon whose shell it was."""
+        self.stop()
+        self.daemon.stop()
 
     def call(self, request: dict, timeout: float = 120.0) -> dict:
         """One request, one answer: the socket speaks a line of JSON each way."""
@@ -159,6 +174,11 @@ class Shell:
 
     def chrome(self) -> dict:
         return (self.call({"op": "state_dump"}).get("state") or {}).get("chrome") or {}
+
+    def workspaces(self) -> list:
+        """The workspaces the shell shows, as its state names them."""
+        state = self.call({"op": "state_dump"}).get("state") or {}
+        return (state.get("workspace_tree") or {}).get("workspaces") or []
 
     def locked(self) -> bool:
         return self.chrome().get("session_locked") is True
@@ -179,13 +199,15 @@ class Shell:
                      if address(row) == ("session:screen", "lock")), None)
 
 
-def until(check, timeout: float = 30.0) -> bool:
+def until(check, timeout: float = 30.0):
+    """The first value `check()` answers that is not falsy, within `timeout`; else None."""
     end = time.time() + timeout
     while time.time() < end:
-        if check():
-            return True
+        value = check()
+        if value:
+            return value
         time.sleep(0.2)
-    return False
+    return None
 
 
 def main() -> int:
@@ -195,21 +217,19 @@ def main() -> int:
 
     shell = Shell()
     try:
-        # A development shell opens on first-use setup; the throwaway identity a
-        # development session opens its shell with instead is minted here, so
-        # this one starts on the shell whose lock the proof locks.
+        # A development shell opens on the workspace this computer's daemon made for its person,
+        # with the throwaway identity a development session runs under.
         print("\n[0] a shell of its own")
         shell.start()
-        minted = shell.call({"op": "provision_test_identity"})
-        check("a development shell mints its throwaway identity",
-              bool((minted.get("answer") or {}).get("created")), json.dumps(minted)[:120])
-        shell.stop()
-        shell.start()
+        check("a development shell opens on its workspace",
+              until(lambda: any(w.get("id") not in (None, "", NO_WORKSPACE)
+                                for w in shell.workspaces()), 60),
+              json.dumps(shell.workspaces())[:120])
         check("the shell answers, with no lock on it", not shell.locked())
         check("and no lock screen covers it", not shell.screen_drawn())
 
         print("\n[1] the shell locks itself, and its lock screen stands over it")
-        lock = shell.lock_action()
+        lock = until(shell.lock_action)
         check("the shell publishes its own lock action", lock is not None)
         if lock is not None:
             receipt(shell.call(invocation(lock["provider"], *address(lock))))
@@ -241,7 +261,7 @@ def main() -> int:
         check("the shell behind it is readable again", bool(workspaces),
               ", ".join(str(workspace.get("name", "")) for workspace in workspaces))
     finally:
-        shell.stop()
+        shell.close()
         shutil.rmtree(shell.runtime, ignore_errors=True)
         shutil.rmtree(shell.dir, ignore_errors=True)
 

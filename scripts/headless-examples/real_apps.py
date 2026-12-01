@@ -148,6 +148,58 @@ def run(argv, **kwargs) -> str:
     return result.stdout
 
 
+class DeviceDaemon:
+    """This computer's device daemon for a session a proof starts on a scratch state of its own:
+    started as the person's own service starts one (`dist/dev/device-daemon.sh`), it founds the
+    development person, keeps their workspaces, and starts the session beside it as their shell.
+    A session is one of a computer's, and its identity is made through its daemon only, so a
+    proof that runs a session with none has no person and no workspace."""
+
+    def __init__(self, env: dict, log: Path, programs: Path | None = None) -> None:
+        self.env = env
+        self.log = Path(log)
+        self.programs = Path(programs) if programs is not None else BUILD / "bin"
+        self.pid: int | None = None
+
+    def start(self) -> None:
+        """Start the daemon in `env`, wait for it to answer, and found the person through it."""
+        started = subprocess.run(
+            ["bash", "-c",
+             '. "$1" && start_device_daemon "$2" "$3" && printf "%s\\n" "$device_daemon_pid"',
+             "_", str(REPO / "dist" / "dev" / "device-daemon.sh"),
+             str(self.programs), str(self.log)],
+            env=self.env, capture_output=True, text=True,
+        )
+        if started.returncode != 0:
+            said = self.log.read_text(errors="replace")[-2000:] if self.log.exists() else ""
+            raise Failed(f"the device daemon did not start: {started.stderr.strip()}\n{said}")
+        self.pid = int(started.stdout.strip().splitlines()[-1])
+
+    def said(self, tail: int = 80) -> str:
+        """The end of what the daemon and the shell it started wrote."""
+        if not self.log.exists():
+            return "the device daemon wrote nothing"
+        return "\n".join(self.log.read_text(errors="replace").splitlines()[-tail:])
+
+    def stop(self) -> None:
+        """Stop the daemon and the session shell it started: they lead one process group."""
+        if self.pid is None:
+            return
+        try:
+            os.killpg(self.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        # A dir this proof is about to remove is not pulled from under a daemon still unmounting.
+        end = time.time() + 5
+        while time.time() < end:
+            try:
+                os.kill(self.pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        self.pid = None
+
+
 def until(what: str, check, deadline: float = 60.0, step: float = 0.25):
     end = time.monotonic() + deadline
     while time.monotonic() < end:
@@ -430,6 +482,33 @@ def invocation(provider: str, resource: str, action: str, args: dict | None = No
     if confirmed:
         request["confirmation"] = "Confirmed"
     return frame({"Invoke": request})
+
+
+def live_read(ask, provider: str, resource: str, action: str, args: dict | None = None,
+              wait_ms: int = 10_000) -> dict:
+    """The value `resource`'s `action` of `provider` reads now, for an action whose result stays
+    current: its invocation starts the read, and the state it stands at carries the read's whole
+    answer as its item — a followed read never settles, so an invocation that waited for one
+    would be refused as having no result to end."""
+    answer = ask(invocation(provider, resource, action, args))
+    receipt = answer["message"]["Receipt"]
+    status = receipt["status"]
+    if isinstance(status, dict) and "Rejected" in status:
+        raise Refused("invoke", refusal(status["Rejected"]["error"]))
+    if isinstance(status, dict) and "Completed" in status:
+        return status["Completed"]["output"]["value"]
+    observed = ask(frame({"Observe": {
+        "correlation": 1,
+        "invocation": receipt["invocation"],
+        "wait_ms": wait_ms,
+    }}))
+    state = observed["message"]["Update"]["state"]
+    if state is None:
+        raise Failed(f"{resource}'s {action} read stood nowhere: {json.dumps(observed)[:500]}")
+    item = state["update"]
+    if item.get("state") != "item":
+        raise Failed(f"{resource}'s {action} read answered no value: {item}")
+    return item["value"]
 
 
 # The code each refusal of the action model goes by, as `ActionCallError::code` names it.

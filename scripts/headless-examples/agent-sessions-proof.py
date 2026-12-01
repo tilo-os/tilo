@@ -33,7 +33,6 @@ Usage:
 import json
 import os
 import pathlib
-import select
 import shutil
 import socket
 import subprocess
@@ -42,13 +41,19 @@ import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from real_apps import Agent, address, catalogue  # noqa: E402
+from real_apps import Agent, DeviceDaemon, address, catalogue  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 # The one place that picks a session's private runtime directory.
 SESSION_LAUNCHER = REPO / "dist" / "dev" / "nested-session.sh"
 # tools/ci/session-proofs.sh points this at the session build the run made.
 SHELL = pathlib.Path(os.environ.get("TILO_SHELL_BINARY", REPO / "target" / "debug" / "tilo-session"))
+# The build's programs, beside the session: its device daemon among them.
+PROGRAMS = SHELL.parent
+# The workspace a session shows when this computer has no person's workspace to show.
+NO_WORKSPACE = "00000000-0000-0000-0000-000000000000"
+# The display the session draws, as a session started without a size names it.
+DISPLAY = (1280, 800)
 # What each client calls itself. The workspace names the agent it is admitted as after the
 # client, so the shell calls the session by that name too.
 CLIENTS = ["Claude Code", "Codex"]
@@ -64,13 +69,14 @@ def check(label: str, ok: bool, detail: str = "") -> bool:
 
 
 def until(check, timeout: float = 40.0):
-    """True once `check()` answers so, within `timeout`; else False."""
+    """The first value `check()` answers that is not falsy, within `timeout`; else None."""
     end = time.time() + timeout
     while time.time() < end:
-        if check():
-            return True
+        value = check()
+        if value:
+            return value
         time.sleep(0.2)
-    return False
+    return None
 
 
 def open_card(shell: "Shell", name: str) -> None:
@@ -139,9 +145,19 @@ class Shell:
         }
         self.env.pop("DISPLAY", None)
         self.env.pop("WAYLAND_DISPLAY", None)
+        # What the session says about the programs that ask it: its log is where a refused or
+        # answered connection is read, and only RUST_LOG asks it for that at info.
+        self.env["RUST_LOG"] = "warn,tilo_session=info"
+        # This computer's daemon: a session is one of a computer's, and it makes the account's
+        # identity through that daemon and starts the session as its shell. It writes what it
+        # and the shell it starts say to its own log, which is where the session's MCP server
+        # is read.
+        self.daemon = DeviceDaemon(self.env, self.dir / "device-daemon.log", PROGRAMS)
         self.session = None
 
     def start(self) -> None:
+        if self.daemon.pid is None:
+            self.daemon.start()
         self.control.unlink(missing_ok=True)
         self.session = subprocess.Popen(
             [
@@ -155,29 +171,28 @@ class Shell:
                 str(self.state),
             ],
             env=self.env,
-            stdout=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             text=True,
         )
         if not until(lambda: self.control.exists(), 60):
             if self.session.poll() is not None:
-                raise SystemExit(f"the session exited at startup: {self.session.stderr.read()}")
-            raise SystemExit("the session never answered on its socket")
+                raise SystemExit(f"the session exited at startup: {self.session.stderr.read()}\n"
+                                 f"{self.daemon.said()}")
+            raise SystemExit(f"the session never answered on its socket\n{self.daemon.said()}")
         self.mcp = self.printed("TILO_MCP_SERVER")
 
     def printed(self, name: str, timeout: float = 60.0) -> pathlib.Path | None:
-        """The path the session printed as `name=...` once it bound it, as a launcher reads it."""
-        stdout = self.session.stdout.fileno()
-        seen = b""
+        """The path the session printed as `name=...` once it bound it, as a launcher reads it:
+        the daemon starts the shell, so what the shell prints is in the daemon's log."""
+        wanted = f"{name}="
         end = time.time() + timeout
-        while (left := end - time.time()) > 0 and select.select([stdout], [], [], left)[0]:
-            chunk = os.read(stdout, 4096)
-            if not chunk:
-                break
-            seen += chunk
-            for line in seen.decode(errors="replace").split("\n")[:-1]:
-                if line.startswith(f"{name}="):
-                    return pathlib.Path(line.split("=", 1)[1])
+        while time.time() < end:
+            if self.daemon.log.exists():
+                for line in self.daemon.log.read_text(errors="replace").splitlines():
+                    if line.startswith(wanted):
+                        return pathlib.Path(line.split("=", 1)[1])
+            time.sleep(0.1)
         return None
 
     def stop(self) -> None:
@@ -190,6 +205,11 @@ class Shell:
             self.session.kill()
             self.session.wait()
         self.session = None
+
+    def close(self) -> None:
+        """Stop the session and the daemon whose shell it was."""
+        self.stop()
+        self.daemon.stop()
 
     def call(self, request: dict, timeout: float = 120.0) -> dict:
         with socket.socket(socket.AF_UNIX) as client:
@@ -219,19 +239,60 @@ class Shell:
         return (self.call({"op": "state_dump"}).get("state") or {}).get("agents") or []
 
     def targets(self) -> dict[str, list[float]]:
-        """The shell's named controls, each with where it stands."""
+        """The shell's named controls, each with where it stands, one per name."""
         return {target["name"]: target["rect"]
                 for target in self.call({"op": "list_targets"}).get("targets") or []}
 
-    def answer(self, choice: int = 1) -> bool:
-        """Answer the sheet up as the person's own keyboard does.
+    def controls(self) -> list[dict]:
+        """Every named control the shell shows, where it stands: two question cards offer the
+        same presets, so a name stands once per card."""
+        return self.call({"op": "list_targets"}).get("targets") or []
 
-        `choice` counts down from the first row: the server's sheet offers
-        "Allow once", "Allow for this session" and "Always allow".
-        """
-        for _ in range(choice):
-            self.call({"op": "key", "key": "ArrowDown"})
-        self.call({"op": "key", "key": "Enter"})
+    def chrome(self) -> dict:
+        return (self.call({"op": "state_dump"}).get("state") or {}).get("chrome") or {}
+
+    def centre_open(self) -> bool:
+        """Whether the notification centre, where a waiting question stands, is open."""
+        return bool((self.chrome().get("overlays") or {}).get("centre"))
+
+    @staticmethod
+    def drawn(rect) -> bool:
+        """Whether `rect` stands wholly on the session's display."""
+        x, y, width, height = rect
+        return (x >= 0 and y >= 0
+                and x + width <= DISPLAY[0] and y + height <= DISPLAY[1])
+
+    def answer(self, choice: int = 1) -> bool:
+        """Answer the front question as the person's own press does: the newest card stands over
+        the shell, the rest wait in the notification centre, so the preset is pressed where a
+        card draws it on the display — or the centre is opened and wheeled to it. `choice` counts
+        the presets down from the first, as the card lists them: Observer, Contributor,
+        Operator."""
+        wanted = ("Observer: ", "Contributor: ", "Operator: ")[choice]
+
+        def face():
+            return next((control["rect"] for control in self.controls()
+                         if control["name"].startswith(wanted) and self.drawn(control["rect"])),
+                        None)
+
+        rect = until(face, 15)
+        if rect is None:
+            bell = next((control["rect"] for control in self.controls()
+                         if control["name"].startswith("Notifications")), None)
+            if bell is not None and not self.centre_open():
+                x, y, width, height = bell
+                self.call({"op": "click_at", "x": x + width / 2, "y": y + height / 2})
+                until(self.centre_open, 10)
+            for _ in range(60):
+                rect = face()
+                if rect is not None:
+                    break
+                self.call({"op": "scroll", "x": 1100, "y": 400, "dy": -160.0})
+                time.sleep(0.05)
+        if rect is None:
+            return False
+        x, y, width, height = rect
+        self.call({"op": "click_at", "x": x + width / 2, "y": y + height / 2})
         return True
 
     def stop_row(self) -> dict | None:
@@ -249,17 +310,12 @@ def main() -> int:
     shell = Shell()
     agents: list[Agent] = []
     try:
-        # A development shell opens on first-use setup; the throwaway identity a
-        # development session opens its shell with is minted here, so the agents
-        # are admitted into a workspace rather than into Setup.
+        # A development shell opens on the workspace this computer's daemon made for its
+        # person, with the throwaway identity a development session runs under.
         print("\n[0] a shell of its own")
         shell.start()
-        minted = shell.call({"op": "provision_test_identity"})
-        shell.stop()
-        check("a development shell mints its throwaway identity",
-              bool((minted.get("answer") or {}).get("created")), json.dumps(minted)[:120])
-        shell.start()
-        check("the shell opens with a workspace in front", bool(shell.workspace()),
+        workspace = until(lambda: shell.workspace().get("id") not in (None, "", NO_WORKSPACE), 60)
+        check("the shell opens with a workspace in front", workspace,
               json.dumps(shell.workspace())[:80])
         check("and its MCP server answers", shell.mcp is not None and shell.mcp.exists(),
               str(shell.mcp))
@@ -278,14 +334,14 @@ def main() -> int:
         # gains no grant of its own for it.
         print("\n[2] the person admits each agent, each as an agent of its own")
         grants_before = shell.grants()
-        shell.answer(choice=1)
+        check("the person answers the first card", shell.answer(choice=1))
         check("the first answer serves one client", until(
             lambda: any(agent.hears() for agent in agents), 30)
             and sum(agent.hears() for agent in agents) == 1,
               "the other is still waiting on its own sheet")
-        shell.answer(choice=1)
+        check("the person answers the second card", shell.answer(choice=1))
         if not until(lambda: all(agent.hears() for agent in agents), 15):
-            # The sheet for the second client came up after the keys went by.
+            # The card for the second client came up after the press went by.
             shell.answer(choice=1)
         check("each client is served its initialize", until(lambda: all(
             agent.hears() for agent in agents), 15) and all(agent.answered() for agent in agents),
@@ -427,7 +483,18 @@ def main() -> int:
     finally:
         for agent in agents:
             agent.close()
-        shell.stop()
+        if failures:
+            try:
+                targets = shell.targets()
+                print(f"\n--- the shell showed: {sorted(targets)}", file=sys.stderr)
+                cards = {name: rect for name, rect in targets.items()
+                         if name.startswith(("Observer", "Contributor", "Operator", "Don't",
+                                             "Work in"))}
+                print(f"--- the questions' controls stand at: {cards}", file=sys.stderr)
+            except Exception as error:  # noqa: BLE001 - a failing read must not hide the log
+                print(f"\n--- the shell could not be read: {error}", file=sys.stderr)
+            print(f"\n--- what the session said:\n{shell.daemon.said(400)}", file=sys.stderr)
+        shell.close()
         # The runtime directory the launcher named for this shell's state is
         # this run's, like the scratch home it belongs to.
         shutil.rmtree(shell.runtime, ignore_errors=True)

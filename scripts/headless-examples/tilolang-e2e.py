@@ -88,17 +88,27 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # The session this checks and the tools that act in it: one harness for every
 # check of a desktop with the tree's apps (scripts/headless-examples/real_apps.py).
-from real_apps import BUILD, TARGET, Failed, Session, address, prepare, run, until  # noqa: E402
+from real_apps import (BUILD, TARGET, Failed, Session, address, live_read, prepare, run,  # noqa: E402
+                      until)
 
 
 def app_id(name: str) -> str:
-    """The application id of the tilolang package `name` (its directory under apps/tl)."""
-    return {"notes": "so.tilo.notes"}.get(name, f"so.tilo.lang.{name}")
+    """The application id of the tilolang package `name` (its directory under apps/tl), as its
+    `app.tl` declares it: a package that took another id than `so.tilo.lang.<name>` (Chat and
+    Tasks did) is found by the name this check knows it by."""
+    declared = re.search(r"^app\s+(\S+)",
+                         (REPO / "apps" / "tl" / name / "app.tl").read_text(), re.M)
+    if declared is None:
+        raise Failed(f"apps/tl/{name}/app.tl declares no app")
+    return declared.group(1)
 
 
 BIN = BUILD / "bin"
 SHELL_RESOURCE = "desktop:shell"
 APPS = ["notes", "chat", "tasks", "today"]
+# What the check reads from the session's log: which window process the session bound to an app is
+# information the session logs at info, and only RUST_LOG asks for it.
+SESSION_LOG = "warn,tilo_session::apps::spares=info"
 PROBE_RUNTIME = "0.1.0+probe"
 # The routes the probe tries as each app: Today declares that it reads Notes'
 # kinds; Tasks declares no read.
@@ -317,9 +327,16 @@ def switches(pid: int) -> dict[str, int]:
 
 def host_pids(session_pid: int) -> list[int]:
     """The tilolang hosts of the session: the runtime's binary started with a process link,
-    where a window of it is started with its package."""
-    return [p for p in descendants(session_pid) if exe(p).endswith("/bin/tilolang-process")
-            and "TILO_SVC_PROCESS_FD" in environ(p)]
+    where a window of it runs as a spare bound to its app (`TILO_TILOLANG_SPARE`) and is no
+    host."""
+    hosts = []
+    for pid in descendants(session_pid):
+        if not exe(pid).endswith("/bin/tilolang-process"):
+            continue
+        env = environ(pid)
+        if "TILO_SVC_PROCESS_FD" in env and "TILO_TILOLANG_SPARE" not in env:
+            hosts.append(pid)
+    return hosts
 
 
 # --- checks ---------------------------------------------------------------------
@@ -365,10 +382,12 @@ def check_processes(session: Session, session_pid: int) -> dict:
     out["render_service"] = [{"pid": p, "vulkan": vulkan_drivers(p)} for p in render]
     bound = bound_windows(session)
     for name in APPS:
-        procs = [p for p in bound.get(app_id(name), []) if p in tree
-                 and exe(p).endswith("/bin/tilolang-process")]
+        procs = [p for p in window_processes(bound, app_id(name)) if p in tree]
         if len(procs) != 1:
-            raise Failed(f"{app_id(name)} runs in {len(procs)} tilolang window processes")
+            raise Failed(
+                f"{app_id(name)} runs in {len(procs)} tilolang window processes: the session "
+                f"bound {bound.get(app_id(name), [])} to it, which run "
+                f"{window_processes(bound, app_id(name))}")
         pid = procs[0]
         env = environ(pid)
         ns = namespaces(pid)
@@ -390,11 +409,14 @@ def check_processes(session: Session, session_pid: int) -> dict:
 
 
 def check_hosts(session: Session, processes: dict, session_pid: int) -> dict:
-    """Every app's window is its window alone, and one host of the workspace and the apps'
-    publisher runs every window's instance."""
-    hosts = until("the workspace's tilolang host", lambda: host_pids(session_pid) or None, 30)
-    if len(hosts) != 1:
-        raise Failed(f"the apps of one publisher in one workspace run in {len(hosts)} hosts")
+    """Every app's window is its window alone, a spare that runs none of the app's code: the
+    device runs each app's instances in a host of its own, and every window's instance is handed
+    to that host."""
+    hosts = until("the apps' tilolang hosts", lambda: host_pids(session_pid) or None, 30)
+    windows = {info["pid"] for info in processes["apps"].values()}
+    if windows & set(hosts):
+        raise Failed(f"a window runs an app's own code: {sorted(windows & set(hosts))} of "
+                     f"{sorted(hosts)}")
     for app, seen in processes["apps"].items():
         env = environ(seen["pid"])
         if env.get("TILO_TILOLANG_SPARE") != "1" or "TILO_APP_MODULE" in env:
@@ -403,8 +425,8 @@ def check_hosts(session: Session, processes: dict, session_pid: int) -> dict:
         lines = log_lines(session, "tilolang instance handed over")
         apps = {line.get("package_id") for line in lines}
         return lines if all(app in apps for app in processes["apps"]) else None
-    lines = until("every window's instance handed to the host", handed, 30)
-    return {"host": hosts[0], "handed": len(lines)}
+    lines = until("every window's instance handed to its host", handed, 30)
+    return {"hosts": hosts, "handed": len(lines)}
 
 
 def png_rgb(path: Path) -> tuple[int, int, int, bytes]:
@@ -504,7 +526,7 @@ def check_windows(session: Session, processes: dict, session_pid: int, out: Path
     windows = until(f"a second window of {tasks}", lambda: (lambda shown: shown if len(shown) == 2
                     else None)([w for w in session.windows() if w.get("app_id") == tasks]), 30)
     until("the second window's instance handed to the host", lambda: handed() > before_handed, 30)
-    procs = [p for p in bound_windows(session).get(tasks, []) if p in descendants(session_pid)]
+    procs = window_processes(bound_windows(session), tasks)
     if procs != [processes["apps"][tasks]["pid"]]:
         raise Failed(f"{tasks}'s second window started another process: {procs}")
     if host_pids(session_pid) != hosts:
@@ -931,7 +953,7 @@ def check_history(session: Session) -> dict:
     tasks = app_id("tasks")
 
     def tasks_rows():
-        feed = value_of(session.invoke("tilo.activity", "workspace.activity", "feed", {}))
+        feed = live_read(session.control, "tilo.activity", "workspace.activity", "feed")
         rows = [entry for entry in feed.get("entries", [])
                 if entry.get("change")
                 and ((entry.get("step") or {}).get("app") or {}).get("id") == tasks]
@@ -1078,12 +1100,24 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def bound_windows(session: Session) -> dict[str, list[int]]:
-    """The window processes the session bound to each app, by the app: a spare window process
+    """The processes the session bound to each app's window, by the app: a spare window process
     names no app of its own, so the session's word is what says whose windows it shows."""
     out: dict[str, list[int]] = {}
-    for line in log_lines(session, "a spare window was bound to the app"):
+    for line in log_lines(session, "a window was bound to the app"):
         if "app" in line and "pid" in line:
             out.setdefault(line["app"].strip('"'), []).append(int(line["pid"]))
+    return out
+
+
+def window_processes(bound: dict[str, list[int]], app: str) -> list[int]:
+    """The tilolang window processes behind the processes the session bound to `app`: the session
+    starts each window as the launcher in the app's own sandbox, and the launcher starts the
+    app's process below it."""
+    out: list[int] = []
+    for started in bound.get(app, []):
+        for pid in [started, *descendants(started)]:
+            if pid not in out and exe(pid).endswith("/bin/tilolang-process"):
+                out.append(pid)
     return out
 
 
@@ -1198,7 +1232,7 @@ def apps_phases(summary: dict, session: Session, out: Path) -> bool:
     """The apps in a session of their own, then the route checks in a second start of it."""
     state = session.state
     apps = [out / "build" / f"{n}.tapp" for n in APPS]
-    session.start(out=out, tag="apps", tapps=apps, apps="")
+    session.start(out=out, tag="apps", tapps=apps, apps="", env={"RUST_LOG": SESSION_LOG})
     pid = session.proc.pid
     # Today's window before Tasks holds a task, which its card is held to after.
     today_before: list[bytes] = []
@@ -1234,7 +1268,8 @@ def apps_phases(summary: dict, session: Session, out: Path) -> bool:
         return False
     if "kept" not in summary["failed"]:
         # The same session started again, with what Tasks held when it stopped, and Today opened.
-        session.start(out=out, tag="reopened", tapps=apps, apps="")
+        session.start(out=out, tag="reopened", tapps=apps, apps="",
+                      env={"RUST_LOG": SESSION_LOG})
         run_checks(summary, [("reopened", lambda: check_reopened(session, out))])
         session.stop()
         shutil.copy(state / "logs/session.log", out / "shell-reopened.log")
@@ -1242,7 +1277,8 @@ def apps_phases(summary: dict, session: Session, out: Path) -> bool:
     # a package names the probe's runtime, the collection after each install reclaims it.
     tapps = [*probe_packages(state, out), out / "build/notes.tapp"]
     # Only the packages this check is about: the probe as Today and Tasks, and Notes.
-    session.start(out=out, tag="routes", tapps=tapps, apps="")
+    session.start(out=out, tag="routes", tapps=tapps, apps="",
+                  env={"RUST_LOG": SESSION_LOG})
     run_checks(summary, [("routes", lambda: check_routes(session))])
     session.stop()
     shutil.copy(state / "logs/session.log", out / "shell-routes.log")
