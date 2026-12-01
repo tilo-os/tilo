@@ -619,5 +619,20 @@ fn a_window_on_the_persons_layout_is_found_by_its_name() {
             window.arguments.contains_key("window"),
             "it names the window it activates: {window:?}"
         );
+
+        // The agent finds the same window, as the action that brings it forward, and runs it at
+        // the path its find names.
+        let args = serde_json::Value::Object(window.arguments.clone());
+        let opens = format!("#activate  {}  with {args}", window.label.trim());
+        let (said, failed) =
+            host::said(&agent.tool("tilo_find", &json!({"query": "sheets"})).await);
+        let path = said
+            .lines()
+            .filter(|_| !failed)
+            .find_map(|line| line.split_once(&opens).map(|(layout, _)| layout))
+            .unwrap_or_else(|| panic!("the agent finds the window as `…{opens}`: {said}"));
+        let (activated, failed) =
+            crate::language::agent_fixture::act(&agent, &format!("{path}#activate"), args).await;
+        assert!(!failed, "the agent brings the window forward: {activated}");
     });
 }
