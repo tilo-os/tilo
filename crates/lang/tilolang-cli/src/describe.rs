@@ -582,6 +582,7 @@ pub fn check_fleet(root: &Path, search: &[PathBuf]) -> Result<(), String> {
 
 /// The committed catalogue entry of every app under `root`, by the file it is written to.
 fn fleet_files(root: &Path, search: &[PathBuf]) -> Result<Vec<(PathBuf, String)>, String> {
+    type FleetOutcome = Result<Option<(PathBuf, String)>, String>;
     let apps = root.join("apps");
     if !apps.is_dir() {
         return Err(format!(
@@ -590,9 +591,47 @@ fn fleet_files(root: &Path, search: &[PathBuf]) -> Result<Vec<(PathBuf, String)>
         ));
     }
     let platforms = runtime_platforms(root)?;
+    let dirs: Vec<PathBuf> = dirs_of(&apps)
+        .into_iter()
+        .chain(dirs_of(&apps.join("tl")))
+        .collect();
+    if dirs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(4, std::num::NonZeroUsize::get)
+        .min(dirs.len())
+        .max(1);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: Vec<std::sync::Mutex<Option<FleetOutcome>>> = (0..dirs.len())
+        .map(|_| std::sync::Mutex::new(None))
+        .collect();
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(dir) = dirs.get(idx) else {
+                        break;
+                    };
+                    let outcome = fleet_file_with(dir, search, &platforms);
+                    if let Some(slot) = results.get(idx)
+                        && let Ok(mut guard) = slot.lock()
+                    {
+                        *guard = Some(outcome);
+                    }
+                }
+            });
+        }
+    });
     let mut files = Vec::new();
-    for dir in dirs_of(&apps).into_iter().chain(dirs_of(&apps.join("tl"))) {
-        if let Some(file) = fleet_file_with(&dir, search, &platforms)? {
+    for slot in results {
+        let Ok(mut guard) = slot.lock() else {
+            return Err("fleet description worker panicked".to_owned());
+        };
+        if let Some(outcome) = guard.take()
+            && let Some(file) = outcome?
+        {
             files.push(file);
         }
     }
