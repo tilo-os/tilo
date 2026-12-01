@@ -28,10 +28,6 @@
 // is that worker, as the session's own is.
 tilo_automerge_isolate::test_worker!();
 
-#[allow(
-    dead_code,
-    reason = "shared test harness across split integration test binaries"
-)]
 #[path = "common/mod.rs"]
 mod common;
 
