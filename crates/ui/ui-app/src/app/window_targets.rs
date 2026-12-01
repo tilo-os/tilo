@@ -243,30 +243,33 @@ impl App {
     /// nodes, and the name it goes by is what the person and the session see.
     /// A caller that names it by `identity` names what it does instead, which
     /// the window's composition does not move and no language renames.
+    /// The nodes a press by `name`, `role` or `identity` reaches, in the order a press takes
+    /// them: what the window's content offers now. An open dialog is the window a person works
+    /// in: what it holds by `name` answers before a control of the chrome behind it that goes
+    /// by the same words, whatever identity the press carried.
     #[cfg(feature = "native")]
-    fn press_window_target(
+    fn pressable_matching(
         &mut self,
         name: &str,
         role: &str,
         identity: Option<&str>,
         action: TargetAction,
-    ) -> bool {
-        let verb = match action {
-            TargetAction::Activate => tilo_ui_base::a11y::Action::Activate,
-            TargetAction::ShowContextMenu => tilo_ui_base::a11y::Action::ShowContextMenu,
-        };
-        // The name a caller reads is the one described, trimmed as it was
-        // listed, so a description padded around its text still presses. What
-        // it does names it on its own: the role is the caller's reading of it,
-        // and a control that does one thing is the one control.
+    ) -> Vec<(
+        tilo_ui_base::accesskit::NodeId,
+        tilo_ui_base::accesskit::Node,
+    )> {
+        // The name a caller reads is the one described, trimmed as it was listed, so a
+        // description padded around its text still presses. What it does names it on its own:
+        // the role is the caller's reading of it, and a control that does one thing is the one
+        // control.
         let shows = |described: &tilo_ui_base::accesskit::Node| {
             let known = if let Some(identity) = identity {
                 described.author_id() == Some(identity)
             } else {
                 let matches_role = format!("{:?}", described.role()) == role;
-                // A field is also reached by the words it shows a person: the hint while it is
-                // empty, or the text it holds. Those words stand in the field, so a press on
-                // them is a press on the field itself.
+                // A field is also reached by the words it shows a person: the hint while it
+                // is empty, or the text it holds. Those words stand in the field, so a press
+                // on them is a press on the field itself.
                 let shows_words = matches!(
                     described.role(),
                     tilo_ui_base::accesskit::Role::TextInput
@@ -279,19 +282,65 @@ impl App {
             };
             known && described.supports_action(action.accesskit())
         };
+        // The same words, named without an identity: the control a person sees by that name,
+        // wherever a press by an identity the chrome gave is aimed.
+        let shows_by_name = |described: &tilo_ui_base::accesskit::Node| {
+            let matches_role = format!("{:?}", described.role()) == role;
+            let shows_words = matches!(
+                described.role(),
+                tilo_ui_base::accesskit::Role::TextInput
+                    | tilo_ui_base::accesskit::Role::MultilineTextInput
+            ) && [described.description(), described.value()]
+                .into_iter()
+                .flatten()
+                .any(|shown| shown.trim() == name);
+            matches_role
+                && (described.label().map(str::trim) == Some(name) || shows_words)
+                && described.supports_action(action.accesskit())
+        };
         // A press reaches what the window lists: the same nodes the listing names, in the same
         // order, so a name two controls go by presses the one the listing names first — a list
-        // item and the row inside it are told apart by their role, and only a control drawn where
-        // a person can point at it takes a press.
-        let nodes: Vec<(
-            tilo_ui_base::accesskit::NodeId,
-            tilo_ui_base::accesskit::Node,
-        )> = self
-            .build_a11y_tree_update(1.0)
-            .nodes
+        // item and the row inside it are told apart by their role, and only a control drawn
+        // where a person can point at it takes a press.
+        let tree = self.build_a11y_tree_update(1.0);
+        let in_dialog = under_open_dialogs(&tree.nodes);
+        if !in_dialog.is_empty() {
+            let in_dialog_by_name: Vec<(
+                tilo_ui_base::accesskit::NodeId,
+                tilo_ui_base::accesskit::Node,
+            )> = tree
+                .nodes
+                .iter()
+                .filter(|(id, described)| {
+                    in_dialog.contains(id)
+                        && shows_by_name(described)
+                        && pressable(described).is_some()
+                })
+                .cloned()
+                .collect();
+            if !in_dialog_by_name.is_empty() {
+                return in_dialog_by_name;
+            }
+        }
+        tree.nodes
             .into_iter()
             .filter(|(_, described)| shows(described) && pressable(described).is_some())
-            .collect();
+            .collect()
+    }
+
+    #[cfg(feature = "native")]
+    fn press_window_target(
+        &mut self,
+        name: &str,
+        role: &str,
+        identity: Option<&str>,
+        action: TargetAction,
+    ) -> bool {
+        let verb = match action {
+            TargetAction::Activate => tilo_ui_base::a11y::Action::Activate,
+            TargetAction::ShowContextMenu => tilo_ui_base::a11y::Action::ShowContextMenu,
+        };
+        let nodes = self.pressable_matching(name, role, identity, action);
         // A field and the button that saves it share the identity of the action they serve: the
         // button runs it, and pressing what a control does is the button's, where the field
         // answers only where no other control does.
@@ -302,8 +351,10 @@ impl App {
                     | tilo_ui_base::accesskit::Role::MultilineTextInput
             )
         };
-        let mut ordered: Vec<(tilo_ui_base::accesskit::NodeId, tilo_ui_base::accesskit::Node)> =
-            Vec::with_capacity(nodes.len());
+        let mut ordered: Vec<(
+            tilo_ui_base::accesskit::NodeId,
+            tilo_ui_base::accesskit::Node,
+        )> = Vec::with_capacity(nodes.len());
         if identity.is_some() {
             ordered.extend(
                 nodes
@@ -544,6 +595,34 @@ impl App {
             crate::surface_peer::publish_targets(targets);
         }
     }
+}
+
+/// The nodes inside the window's open dialogs, by id: a press by name reaches what a dialog
+/// holds before the chrome behind it, where the two go by the same words.
+#[cfg(feature = "native")]
+fn under_open_dialogs(
+    nodes: &[(
+        tilo_ui_base::accesskit::NodeId,
+        tilo_ui_base::accesskit::Node,
+    )],
+) -> std::collections::HashSet<tilo_ui_base::accesskit::NodeId> {
+    use std::collections::{HashMap, HashSet};
+    let by_id: HashMap<_, _> = nodes.iter().map(|(id, node)| (*id, node)).collect();
+    let mut inside: HashSet<_> = HashSet::new();
+    let mut open: Vec<_> = nodes
+        .iter()
+        .filter(|(_, node)| node.role() == tilo_ui_base::accesskit::Role::Dialog && node.is_modal())
+        .map(|(id, _)| *id)
+        .collect();
+    while let Some(id) = open.pop() {
+        if !inside.insert(id) {
+            continue;
+        }
+        if let Some(node) = by_id.get(&id) {
+            open.extend(node.children());
+        }
+    }
+    inside
 }
 
 /// Where `described` stands when a person can press it: its bounds clipped to the window, `None`

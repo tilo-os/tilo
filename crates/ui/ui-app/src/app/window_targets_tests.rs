@@ -1213,3 +1213,43 @@ fn a_key_after_a_pressed_control_waits_for_the_frame_the_press_changed() {
         "the frame that drew it hands the key to the window"
     );
 }
+
+/// A window's own Close and an open dialog's answer go by the same words: the dialog is the
+/// window the person works in, so a press by name reaches its Close, never the chrome behind it.
+#[test]
+fn a_press_by_name_reaches_the_open_dialogs_close_before_the_windows_own() {
+    let chrome = Rc::new(Cell::new(0));
+    let answer = Rc::new(Cell::new(0));
+    let closed_window = Rc::clone(&chrome);
+    let closed_dialog = Rc::clone(&answer);
+    let dialog =
+        crate::widget::ModalDialog::new("Keyboard shortcuts", crate::widget::Text::new("The keys"))
+            .open(true)
+            .secondary_action("Close", move || {
+                closed_dialog.set(closed_dialog.get() + 1);
+            });
+    let column = crate::widget::Column::new()
+        .push(Box::new(
+            crate::widget::Button::new("window-close", "Close").on_click(move || {
+                closed_window.set(closed_window.get() + 1);
+            }),
+        ))
+        .push(Box::new(dialog));
+    let mut app = app_with_root(crate::State::new(), Box::new(column));
+    layout(&mut app);
+    drawn(&mut app);
+    app.test_deliver_host_message(FloatingSurfaceHostMessage::PressTarget {
+        name: "Close".to_owned(),
+        role: "Button".to_owned(),
+        identity: None,
+        action: TargetAction::Activate,
+        after_input: None,
+    });
+    drawn(&mut app);
+    assert_eq!(
+        answer.get(),
+        1,
+        "the open dialog's Close is the one pressed"
+    );
+    assert_eq!(chrome.get(), 0, "the window's own Close behind it is not");
+}
