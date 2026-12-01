@@ -1208,7 +1208,7 @@ impl KeptContent {
                 ));
                 continue;
             }
-            if let Some(bytes) = Self::gather(&mut state, &key, from, &piece, now) {
+            if let Some(bytes) = Self::gather(&mut state, &key, from, piece, now) {
                 sorted.whole.push(bytes);
             }
         }
@@ -1218,12 +1218,13 @@ impl KeptContent {
 
     /// Fold `piece` into the push of `key` from `from`; the push, whole, once
     /// its last piece is in. A piece that does not fit the push spoils it, and
-    /// its writer pushes it again.
+    /// its writer pushes it again. A content that is one piece is whole as it
+    /// came, its bytes taken as they are.
     fn gather(
         state: &mut State,
         key: &(String, String),
         from: [u8; 32],
-        piece: &Piece,
+        piece: Piece,
         now: u64,
     ) -> Option<Arrival> {
         if piece.total > MAX_CONTENT_BYTES
@@ -1233,6 +1234,14 @@ impl KeptContent {
             return None;
         }
         if !state.gathering.contains_key(key) {
+            if piece.offset == 0 && piece.bytes.len() as u64 == piece.total {
+                return Some(Arrival {
+                    app: piece.app_id,
+                    hash: key.1.clone(),
+                    from,
+                    bytes: piece.bytes,
+                });
+            }
             if state.gathering_bytes.saturating_add(piece.total) > GATHERING_BYTES {
                 return None;
             }
