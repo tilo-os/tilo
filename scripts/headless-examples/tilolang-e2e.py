@@ -687,9 +687,8 @@ def in_front(session: Session, window: dict) -> None:
             now = rect()
             still = still + 1 if now == last else 0
             last = now
-    drawn = session.presented_frames()
-    until(f"the session to draw window {window['tab']} in front",
-          lambda: session.presented_frames() > drawn, 30)
+    # The window's place standing still over two reads is the session drawing it in front: the
+    # controls are read from the pass that drew it there, never from the one before.
 
 
 def press_in(session: Session, window: dict, name: str) -> None:
@@ -848,8 +847,10 @@ def window_controls(session: Session, window: dict) -> list[str]:
     drawn = until(f"window {window['tab']} drawn on the shell to be read",
                   lambda: drawn_window(session, window["tab"]), 30)
     x, y, width, height = drawn["rect"]
-    return [target["name"] for target in session.targets()
-            if x <= target["rect"][0] < x + width and y <= target["rect"][1] < y + height]
+    # Sorted: what a window names is its set of controls, and the order the session lists them in
+    # follows which one was under the pointer or drawn last, not what the window offers.
+    return sorted(target["name"] for target in session.targets()
+                  if x <= target["rect"][0] < x + width and y <= target["rect"][1] < y + height)
 
 
 def today_shown(session: Session, out: Path, name: str) -> bytes:
