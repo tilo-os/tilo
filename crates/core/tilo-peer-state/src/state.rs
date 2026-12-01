@@ -41,8 +41,8 @@ mod facades;
 mod governance;
 mod governance_writes;
 pub use facades::{
-    PeerGovernance, PeerGovernanceMut, PeerOutboxMut, PeerPublication, PeerPublicationMut,
-    PeerWorkspace, PeerWorkspaceMut,
+    PeerGovernance, PeerGovernanceMut, PeerPublication, PeerPublicationMut, PeerWorkspace,
+    PeerWorkspaceMut,
 };
 pub use governance_writes::ActionStamp;
 pub(crate) use governance_writes::{commit_governance, wall_secs};
@@ -79,7 +79,6 @@ pub use delegates::{ActingAs, DelegateInactive, DelegateRow, DelegatedAgent};
 mod local_admission;
 pub(crate) use local_admission::DraftRefusal;
 pub use local_admission::NotAdmitted;
-mod local_outbox;
 mod membership_error;
 mod owner_membership;
 pub use authority::PlacedDevice;
@@ -90,15 +89,13 @@ mod workspace_effects;
 mod workspace_membership;
 mod workspace_refusals;
 pub use workspace_refusals::ChangeRefused;
-mod workspace_shortcuts;
-#[cfg(test)]
-pub use local_outbox::Reseal;
 mod checkpoint_coverage;
 mod held;
 pub(crate) mod imported_history;
 mod joined;
 mod publication;
 pub(crate) mod workspace_grants;
+mod workspace_shortcuts;
 pub use imported_history::{IMPORTED_HISTORY_PREFIX, Imported, ImportedHistory};
 mod keeping_devices;
 pub use keeping_devices::{WORKSPACE_KEEPING_DEVICES_KEY, holder_role, keeping_devices_of};

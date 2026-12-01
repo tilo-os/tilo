@@ -22,19 +22,6 @@ pub struct PeerWorkspaceMut<'peer> {
     pub(crate) peer: &'peer mut StatePeer,
 }
 
-/// A peer's own outbox, read side: whether what it published is retired, and
-/// the signed frames it still owes the workspace.
-#[derive(Clone, Copy)]
-pub struct PeerOutbox<'peer> {
-    pub(crate) peer: &'peer StatePeer,
-}
-
-/// A peer's own outbox, write side: renewing a sealed write that expired
-/// before the workspace retired it.
-pub struct PeerOutboxMut<'peer> {
-    pub(crate) peer: &'peer mut StatePeer,
-}
-
 /// The workspace's membership and its governance, read side: who is a member,
 /// agent and with what access, and the checks that verify a member's
 /// or owner's refresh against the admitted roster.
@@ -87,18 +74,6 @@ impl StatePeer {
     #[must_use]
     pub fn workspace_mut(&mut self) -> PeerWorkspaceMut<'_> {
         PeerWorkspaceMut { peer: self }
-    }
-
-    /// Read this peer's outbox and recovery state.
-    #[must_use]
-    pub fn outbox(&self) -> PeerOutbox<'_> {
-        PeerOutbox { peer: self }
-    }
-
-    /// Reconcile, renew or recover what this peer published.
-    #[must_use]
-    pub fn outbox_mut(&mut self) -> PeerOutboxMut<'_> {
-        PeerOutboxMut { peer: self }
     }
 
     /// Read the sealed history this peer holds as its channel's key holder.

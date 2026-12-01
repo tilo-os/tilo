@@ -2981,30 +2981,6 @@ tilo_test_env::scenario! {
         );
     }
 
-    phase a_keyless_owner_keeps_ownership_of_its_own_sealed_write_without_renewing_it;
-    {
-        let (mut member, _, b, now) = sealed_host();
-        let author = b.verifying_key().to_bytes();
-        let write = sealed_write(&member, &b, 1, b"sealed by this member's app");
-        member
-            .admit_new_local_document(APP, RECORD, envelope_of(&write), now)
-            .unwrap();
-        assert!(
-            member
-                .outbox()
-                .lookup_retained_local_document(&write, author)
-                .unwrap()
-                .is_some()
-        );
-        assert!(
-            !member
-                .outbox()
-                .retained_local_document_retired(&write, author)
-                .unwrap(),
-            "only a durable receipt naming it retires it"
-        );
-    }
-
     phase the_durable_parts_are_the_whole_encoding_and_restore_the_same;
     {
         let (mut host, _, b, now) = sealed_host();

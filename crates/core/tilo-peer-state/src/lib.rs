@@ -81,9 +81,9 @@ pub use state::{
     DelegatedAgent, Done, HELD_COPIES_KEY, HeldCopy, HeldDocument, HolderCopy, InstalledApp,
     KeptDocument, LEASES_KEY, Lease, LeaseClaim, MemberListAccess, MembershipError, Missing,
     NotAdmitted, OpenSealedError, OpenedDocument, OpenedHistory, OpenedWrite, PeerDocumentCapture,
-    PeerDocumentReadError, PeerGovernance, PeerGovernanceMut, PeerOutboxMut, PeerPublication,
-    PeerPublicationMut, PeerWorkspace, PeerWorkspaceMut, PlacedDevice, ReceiveOutcome,
-    SCHEDULES_KEY, SeedDocument, SeedState, Shortfall, StatePeer, TransportOrigin, UnmergedReason,
+    PeerDocumentReadError, PeerGovernance, PeerGovernanceMut, PeerPublication, PeerPublicationMut,
+    PeerWorkspace, PeerWorkspaceMut, PlacedDevice, ReceiveOutcome, SCHEDULES_KEY, SeedDocument,
+    SeedState, Shortfall, StatePeer, TransportOrigin, UnmergedReason,
     WORKSPACE_KEEPING_DEVICES_KEY, decide_with_surfaces, default_surfaces, entry_digest,
     holder_role, peer_handle, seed_workspace, trigger_mark, unranked, workspace_device_actor_at,
     workspace_host_actor, workspace_host_actor_at, workspace_seed,
@@ -108,7 +108,6 @@ mod draft;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod enroll;
 mod enrollment;
-pub mod outbox;
 pub mod owner;
 mod vouched;
 pub mod workspace_documents;
@@ -135,4 +134,4 @@ pub use admission::{
 pub(crate) use admission::{CopiedDevice, DocumentAdmission};
 pub(crate) use state::{CHECKPOINT_CHECKS_KEY, SealCheckpoint, keeping_devices_of};
 #[cfg(test)]
-pub(crate) use state::{ImportedHistory, Reseal, UnmergedWrite, seed_workspace_at};
+pub(crate) use state::{ImportedHistory, UnmergedWrite, seed_workspace_at};
