@@ -3540,9 +3540,9 @@ fn a_volume_key_shows_the_readout_over_the_shell() {
         "the readout is the level the key set, above the 40% it started at: {osd}"
     );
     assert_eq!(
-        osd["placement"],
-        serde_json::json!("bottom"),
-        "it rests at the foot of the screen: {osd}"
+        osd["at_top"],
+        serde_json::json!([]),
+        "it rests at the foot of every screen: {osd}"
     );
     until_settled(&mut session, |session| says(session, "Volume"));
     keep(&mut session, "shell-osd-volume");

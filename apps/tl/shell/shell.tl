@@ -151,11 +151,12 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
             people(fill)
         }
         // The hardware keys' answer stands over all of it, windows included, at the foot of the
-        // screen (the top while the person types along the foot), for the moment after the last
-        // key, on the displays it is about. The call carries the anchor: a view call is a layer of
-        // its own, so where it stands is the caller's to say, not the view's root.
+        // screen (the top while the person types along the foot of this one), for the moment
+        // after the last key, on the displays it is about. The call carries the anchor: a view
+        // call is a layer of its own, so where it stands is the caller's to say, not the view's
+        // root.
         if osd_here() {
-            osd_readout(at: if device.osd.placement == "top" { .top } else { .bottom })
+            osd_readout(at: if osd_at_top() { .top } else { .bottom })
         }
         // A tablet pad's map, while the person holds the button that shows it: over everything
         // and in the way of nothing, so the pen goes on drawing where it was.

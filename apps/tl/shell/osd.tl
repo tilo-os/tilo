@@ -15,8 +15,9 @@
 view osd_readout() screen "Readout" {
     let o = device.osd
     // The pill stands its own inset clear of the edge it rests at (`ui.Readout` keeps it), so the
-    // row lays it against that edge: the foot, or the top while the person types along the foot.
-    row(fill, align: if o.placement == "top" { .start } else { .end }, distribute: .center) {
+    // row lays it against that edge: the foot, or the top while the person types along the foot
+    // of this display.
+    row(fill, align: if osd_at_top() { .start } else { .end }, distribute: .center) {
         if o.kind != "" {
             ui.Readout(
                 o.label,
@@ -42,4 +43,10 @@ view osd_readout() screen "Readout" {
 fn osd_here() -> Bool {
     let o = device.osd
     o.displays.is_empty() or o.displays.contains(device.screen.connector)
+}
+
+/// Whether the pill stands at the top of this screen: the person types along its foot, where the
+/// pill would cover the line. Another display's caret leaves it at the foot here.
+fn osd_at_top() -> Bool {
+    device.osd.at_top.contains(device.screen.connector)
 }

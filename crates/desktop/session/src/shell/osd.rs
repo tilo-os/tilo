@@ -48,7 +48,6 @@ pub(crate) fn readout_of(osd: &Osd, displays: Vec<String>) -> Readout {
     let mut readout = Readout {
         visible: true,
         kind,
-        placement: Placement::Bottom.name().to_owned(),
         displays,
         ..Readout::default()
     };
@@ -128,8 +127,8 @@ impl Shown {
     }
 
     /// Follow where the person works: a readout that names no display shows on `working`, the
-    /// display the person works on, and the pill moves to the top while `caret` stands at the foot
-    /// of a display it shows on.
+    /// display the person works on, and the pill moves to the top of the display it shows on
+    /// where `caret` stands at the foot, and of that display alone.
     pub(crate) fn follow_caret(
         &mut self,
         caret: Option<Rect>,
@@ -150,12 +149,13 @@ impl Shown {
                 .filter_map(|(name, rect)| rect.map(|rect| (name.as_str(), rect)))
                 .find(|(_, rect)| under(caret, *rect))
         });
-        let placement = typed_on
+        readout.at_top = typed_on
             .filter(|(name, _)| {
                 readout.displays.is_empty() || readout.displays.iter().any(|shown| shown == name)
             })
-            .map_or(Placement::Bottom, |(_, rect)| clear_of_caret(caret, rect));
-        placement.name().clone_into(&mut readout.placement);
+            .filter(|(_, rect)| clear_of_caret(caret, *rect) == Placement::Top)
+            .map(|(name, _)| vec![name.to_owned()])
+            .unwrap_or_default();
     }
 }
 

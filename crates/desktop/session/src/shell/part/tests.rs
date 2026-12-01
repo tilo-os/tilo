@@ -2886,3 +2886,57 @@ fn a_question_asked_in_a_window_stands_over_the_windows() {
         "answered, the windows stand over the screen again"
     );
 }
+
+/// The readout a key raises stands over the windows where the shell lays its pill out: the part
+/// draws under every window, so a window filling the screen would hide a pill drawn into it, and
+/// the pill is a part of its own the compositor stands above them.
+#[test]
+fn the_readout_stands_over_the_windows_where_the_shell_lays_it_out() {
+    use tilo_session_core::desktop::osd::{Device, DeviceGlyph, Level, Osd, OsdKind};
+    use tilo_session_core::surface::ShellSurface as _;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut part, link) = part();
+    let readout = crate::shell::osd::readout_of(
+        &Osd::from(Level {
+            kind: OsdKind::Volume,
+            level: 0.45,
+            on: true,
+            device: Some(Device::new("Speakers", DeviceGlyph::Speaker)),
+        }),
+        Vec::new(),
+    );
+    let (_, ty) = tilolang_tilo::platform::platform_roots()
+        .into_iter()
+        .find(|(resource, _)| resource == crate::shell::osd::RESOURCE)
+        .expect("the shell reads the readout");
+    link.publish_reading(
+        crate::shell::osd::RESOURCE,
+        &ty,
+        tilo_service::reading(&readout),
+    );
+    for _ in 0..8 {
+        part.prepare_frame();
+    }
+    let said = part
+        .accessible_labels()
+        .into_iter()
+        .find(|label| label.starts_with("Speakers"))
+        .unwrap_or_else(|| panic!("the readout is said: {:?}", part.accessible_labels()));
+    let (x, y, w, h) = part.control_bounds(&said).expect("the pill is laid out");
+    let over: Vec<_> = part
+        .layers()
+        .into_iter()
+        .filter(|layer| layer.over_windows)
+        .map(|layer| (layer.location, layer.size))
+        .collect();
+    let holds = |&((lx, ly), (lw, lh)): &((i32, i32), (i32, i32))| {
+        f64::from(lx) <= x
+            && f64::from(ly) <= y
+            && x + w <= f64::from(lx + lw)
+            && y + h <= f64::from(ly + lh)
+    };
+    assert!(
+        over.iter().any(holds),
+        "a layer over the windows holds the pill at ({x}, {y}) {w}x{h}: {over:?}"
+    );
+}

@@ -35,7 +35,11 @@ fn the_readout_stands_clear_of_the_caret_the_person_types_at() {
     let mut shown = Shown::default();
     shown.show(readout_of(&volume(0.65, true), vec!["eDP-1".to_owned()]));
     shown.follow_caret(None, &outputs(), Some("eDP-1"));
-    assert_eq!(shown.now().placement, "bottom", "no caret, the foot");
+    assert_eq!(
+        shown.now().at_top,
+        Vec::<String>::new(),
+        "no caret, the foot"
+    );
     // Typing along the bottom edge, in the band the pill would cover.
     shown.follow_caret(
         Some(Rect::new(620.0, 700.0, 628.0, 720.0)),
@@ -43,8 +47,8 @@ fn the_readout_stands_clear_of_the_caret_the_person_types_at() {
         Some("eDP-1"),
     );
     assert_eq!(
-        shown.now().placement,
-        "top",
+        shown.now().at_top,
+        ["eDP-1".to_owned()],
         "the pill moves out of its way"
     );
     // A caret high on the screen is no concern: the pill stays where a glance finds it.
@@ -53,14 +57,31 @@ fn the_readout_stands_clear_of_the_caret_the_person_types_at() {
         &outputs(),
         Some("eDP-1"),
     );
-    assert_eq!(shown.now().placement, "bottom");
+    assert_eq!(shown.now().at_top, Vec::<String>::new());
     // Another display's caret does not move a readout answering on this one.
     shown.follow_caret(
         Some(Rect::new(1900.0, 1000.0, 1908.0, 1020.0)),
         &outputs(),
         Some("eDP-1"),
     );
-    assert_eq!(shown.now().placement, "bottom");
+    assert_eq!(shown.now().at_top, Vec::<String>::new());
+    // A reading on both displays moves up on the one the person types at the foot of, and
+    // stays at the foot of the other.
+    let mut both = Shown::default();
+    both.show(readout_of(
+        &volume(0.4, true),
+        vec!["eDP-1".to_owned(), "HDMI-1".to_owned()],
+    ));
+    both.follow_caret(
+        Some(Rect::new(2236.0, 990.0, 2244.0, 1010.0)),
+        &outputs(),
+        Some("HDMI-1"),
+    );
+    assert_eq!(
+        both.now().at_top,
+        ["HDMI-1".to_owned()],
+        "only the display typed at moves the pill"
+    );
 }
 
 #[test]
@@ -93,7 +114,7 @@ fn a_readout_naming_no_display_shows_where_the_person_works() {
         &outputs(),
         Some("HDMI-1"),
     );
-    assert_eq!(elsewhere.now().placement, "bottom");
+    assert_eq!(elsewhere.now().at_top, Vec::<String>::new());
 }
 
 #[test]
@@ -123,7 +144,7 @@ fn a_mode_readout_carries_the_chord_that_asked_for_it() {
         Some(&["Ctrl".to_owned(), "Alt".to_owned(), "N".to_owned()][..])
     );
     assert_eq!(readout.level, None, "a mode is not a level");
-    assert_eq!(readout.placement, "bottom");
+    assert_eq!(readout.at_top, Vec::<String>::new());
 }
 
 #[test]

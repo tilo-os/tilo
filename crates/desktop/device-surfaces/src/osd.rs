@@ -36,9 +36,10 @@ pub struct Readout {
     /// The chord that asked for it, where a shortcut did, as the keys a person presses: modifiers
     /// first, then the key (`["Ctrl", "Alt", "N"]`).
     pub chord: Option<Vec<String>>,
-    /// Where the readout stands on its display: `bottom`, where a glance finds it, or `top` when
-    /// the person is typing along the bottom edge and the pill would cover the line.
-    pub placement: String,
+    /// The displays the pill stands at the top of, by connector: the person types along the
+    /// foot of that display, where the pill would cover the line. On every other display it
+    /// stands at the foot, where a glance finds it.
+    pub at_top: Vec<String>,
     /// The displays it shows on, by connector: those whose state it reports (every display a
     /// Shift-brightness key moved) and the one the person works on. Empty where the session knows
     /// no display, and then it shows on every one.
