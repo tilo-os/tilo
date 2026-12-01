@@ -329,6 +329,10 @@ impl Session {
         steps.step("switcher");
         self.follow_shell()?;
         steps.step("shell");
+        // What the person typed in the same breath as the search chord reaches its field on the
+        // pass that drew it.
+        self.follow_search_keys()?;
+        steps.step("search keys");
         // What the shell held for a launch as it served the person's press starts now, on this
         // pass: the desktop's pass applies the place it held, and the window begins in this
         // turn's frame instead of after another pass of the loop.
@@ -364,6 +368,26 @@ impl Session {
         steps.step("publish");
         self.compositor.mark_pump_step(steps);
         self.compositor.mark_pump(pass.elapsed());
+        Ok(())
+    }
+
+    /// The keys typed before the search opened reach its field once the shell draws it: the keys
+    /// kept them a turn or two, and that is the gap between a person's chord and the word they
+    /// type with it. A search that never came gives them up rather than typing them into
+    /// whatever takes the keyboard later.
+    fn follow_search_keys(&mut self) -> Result<(), Error> {
+        let open = self.shared.handle.search_open();
+        let typing = open && self.shell_takes_typing();
+        self.shared.shell_typing.set(typing);
+        if !typing && (open || self.shared.handle.search_coming()) {
+            // Still coming up: no field stands to take them yet.
+            return Ok(());
+        }
+        let waiting: Vec<(u32, bool)> = std::mem::take(&mut *self.shared.waiting_keys.borrow_mut());
+        for (keycode, pressed) in waiting {
+            self.compositor
+                .input(tilo_compositor::InputEvent::Key { keycode, pressed })?;
+        }
         Ok(())
     }
 

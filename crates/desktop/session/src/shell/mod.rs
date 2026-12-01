@@ -674,6 +674,14 @@ impl Shell {
         self.record_state == RecordState::Kept
     }
 
+    /// Whether a field of the shell's views takes the keys now: the search's field, once the
+    /// launcher is drawn.
+    pub(crate) fn takes_typing(&self) -> bool {
+        self.parts
+            .iter()
+            .any(|(_, part)| part.borrow().takes_typing())
+    }
+
     /// The store of `app` answered a command a pass went on without: the parts' views that drew
     /// their waiting state for it run again, and draw what the store answered. The shell's own
     /// record is read then, and its roots made, so the desktop draws what the person arranged.
@@ -1659,7 +1667,10 @@ impl Shell {
         match tilolang_tilo::shell::root_setting(&compiled.meta.app, &host, field) {
             Ok(value) => Ok(value),
             Err(error) if tilolang_tilo::runtime::store::not_answered(&error) => Err(OnItsWay),
-            Err(_) => Ok(None),
+            Err(error) => {
+                tracing::warn!(%error, field, "the shell's record did not read a field");
+                Ok(None)
+            }
         }
     }
 
@@ -3036,6 +3047,13 @@ impl crate::Session {
     #[must_use]
     pub fn shell_record_kept(&self) -> bool {
         self.shell.as_ref().is_some_and(Shell::record_kept)
+    }
+
+    /// Whether the shell's views hold a field the person types in now: the search's field, from
+    /// the frame the launcher is drawn, takes the keys typed before it stood.
+    #[must_use]
+    pub fn shell_takes_typing(&self) -> bool {
+        self.shell.as_ref().is_some_and(Shell::takes_typing)
     }
 
     /// Whether the shell's record answered — its roots made and what the person's workspace holds

@@ -143,6 +143,12 @@ pub(crate) struct Shared {
     /// Chords pressed that run a saved shortcut, waiting for the automation
     /// host.
     pub(crate) triggered: crate::keys::PressedChords,
+    /// The keys typed in the same breath as the search chord, waiting for the search's field to
+    /// stand and take them.
+    pub(crate) waiting_keys: crate::keys::WaitingKeys,
+    /// Whether the search's field stands and takes the keyboard, as the last pass read it: the
+    /// keys hold what is typed until then.
+    pub(crate) shell_typing: Rc<Cell<bool>>,
     /// Super alone, as the compositor reads it: the search a tap opens and
     /// the keys a hold shows, which the pass answers.
     pub(crate) super_tap: Rc<RefCell<tilo_session_core::super_tap::SuperTap>>,

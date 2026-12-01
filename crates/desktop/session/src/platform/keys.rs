@@ -392,10 +392,14 @@ impl Shared {
         };
         for ask in asks {
             match ask {
-                Ask::Search => self
-                    .invocations
-                    .borrow_mut()
-                    .push(Invocation::shortcut(ShortcutAction::Search)),
+                Ask::Search => {
+                    // A tap of Super opens search as its chord does: the word typed straight
+                    // after it is the search's field's.
+                    self.handle.expect_search();
+                    self.invocations
+                        .borrow_mut()
+                        .push(Invocation::shortcut(ShortcutAction::Search));
+                }
                 Ask::Hints => {
                     // The guide the person put up themselves (F1) already says every key.
                     if self.shortcut_guide.up() {

@@ -1239,6 +1239,11 @@ impl Session {
             overlays.clone(),
         );
         let guide_keys = Rc::clone(&guide_state);
+        // The keys a person types in the same breath as the search chord wait for its field,
+        // which the shell draws a turn later: the keys keep them, and the pass gives them to the
+        // field once it stands.
+        let waiting_keys = crate::keys::WaitingKeys::default();
+        let shell_typing: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let (commands, controls_reading, invocations, triggered) = mount_controls(
             &mut compositor,
             Rc::clone(&shortcuts),
@@ -1252,6 +1257,11 @@ impl Session {
                 },
                 overlays: overlays.clone(),
                 surfaces: Some(surfaces),
+                search: crate::keys::SearchKeys {
+                    waiting: Rc::clone(&waiting_keys),
+                    typing: Rc::clone(&shell_typing),
+                    desktop: Some(handle.clone()),
+                },
             },
         );
 
@@ -2089,6 +2099,8 @@ impl Session {
             served_services,
             invocations,
             triggered,
+            waiting_keys,
+            shell_typing,
             super_tap,
             super_peek,
             commands,

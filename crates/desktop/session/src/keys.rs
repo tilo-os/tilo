@@ -155,6 +155,23 @@ pub(crate) struct ControllerKeys {
     pub(crate) own: Rc<Cell<bool>>,
 }
 
+/// The keys a person typed in the same breath as the search chord, by evdev keycode and whether
+/// pressed: they wait for the search's field to take the keyboard, then reach it in order.
+pub(crate) type WaitingKeys = Rc<RefCell<Vec<(u32, bool)>>>;
+
+/// The search the person's chord opens: what its field takes, and the keys typed before it
+/// stands.
+#[derive(Clone, Default)]
+pub(crate) struct SearchKeys {
+    /// What the field has not taken yet, kept by the keys and replayed once it does.
+    pub(crate) waiting: WaitingKeys,
+    /// Whether the search's field stands and takes the keyboard: the session reads it each pass,
+    /// after the shell drew its launcher.
+    pub(crate) typing: Rc<Cell<bool>>,
+    /// The desktop whose search is coming up.
+    pub(crate) desktop: Option<tilo_session_core::desktop::state::DesktopHandle>,
+}
+
 /// What stands over the shell and what the keys owe it: Escape closes the topmost surface of the
 /// stack that answers Escape. The stack hears no keys itself, so it says here what its keys are
 /// worth.
@@ -354,6 +371,13 @@ pub(crate) struct SessionKeys {
     /// Whether the keys being routed are a controller's own, for its presses rather than
     /// the person's fingers on a keyboard.
     controller_keys: Rc<Cell<bool>>,
+    /// The search a chord opens: the keys typed before its field stands wait here.
+    search: SearchKeys,
+    /// Whether a press the keys held for the search is being answered now: the surface's `key`
+    /// takes it no further.
+    waiting_took: Cell<bool>,
+    /// The keycodes whose presses the search is waiting for: their releases go with them.
+    waiting_held: RefCell<std::collections::BTreeSet<u32>>,
 }
 
 impl SessionKeys {
@@ -362,6 +386,13 @@ impl SessionKeys {
     #[must_use]
     pub(crate) fn with_surfaces(mut self, surfaces: Option<crate::device_lists::Surfaces>) -> Self {
         self.surfaces = surfaces;
+        self
+    }
+
+    /// The search the person's chord opens, whose field takes the keys typed before it stands.
+    #[must_use]
+    pub(crate) fn with_search(mut self, search: SearchKeys) -> Self {
+        self.search = search;
         self
     }
 
@@ -393,7 +424,48 @@ impl SessionKeys {
             held: RefCell::new(BTreeMap::new()),
             controller,
             controller_keys,
+            search: SearchKeys::default(),
+            waiting_took: Cell::new(false),
+            waiting_held: RefCell::new(std::collections::BTreeSet::new()),
         }
+    }
+
+    /// Whether the search is coming up and its field does not take the keyboard yet: what the
+    /// person types meanwhile waits for it rather than reaching the window under the palette.
+    fn waits_for_search(&self) -> bool {
+        if self.search.typing.get() {
+            return false;
+        }
+        let Some(desktop) = &self.search.desktop else {
+            return false;
+        };
+        desktop.search_coming() || desktop.search_open()
+    }
+
+    /// Hold `press` for the search's field, when it is a key the field is owed: a press, or the
+    /// release of one held here. False for the release of a key pressed before the search came,
+    /// which goes on to whoever had it.
+    fn hold_for_search(&self, press: &Press) -> bool {
+        let mut held = self.waiting_held.borrow_mut();
+        if press.pressed {
+            held.insert(press.code);
+            self.search.waiting.borrow_mut().push((press.code, true));
+            return true;
+        }
+        if !held.remove(&press.code) {
+            return false;
+        }
+        self.search.waiting.borrow_mut().push((press.code, false));
+        true
+    }
+
+    /// The release of a key the search waits for, which goes with its press.
+    fn release_for_search(&self, code: u32) -> bool {
+        if !self.waiting_held.borrow_mut().remove(&code) {
+            return false;
+        }
+        self.search.waiting.borrow_mut().push((code, false));
+        true
     }
 
     /// Ask the session for what a key of the walk's is worth: whether it was the walk's.
@@ -616,6 +688,20 @@ impl SessionKeys {
         *invocation == Invocation::shortcut(ShortcutAction::ShortcutHelp)
     }
 
+    /// Whether `invocation` is the chord that opens the search.
+    fn asks_the_search(invocation: &Invocation) -> bool {
+        let search = Invocation::shortcut(ShortcutAction::Search);
+        invocation.address == search.address
+            && invocation
+                .arguments
+                .get("action")
+                .and_then(|value| value.as_str())
+                == search
+                    .arguments
+                    .get("action")
+                    .and_then(|value| value.as_str())
+    }
+
     /// A press the guide is up over: it answers only what is its own, and while it waits for a new
     /// chord, that press is the chord.
     fn guide_key(&self, press: &Press) {
@@ -705,6 +791,12 @@ impl SessionKeys {
         if let Some(claim) = self.switcher.claim(press, locked, inhibited) {
             return claim;
         }
+        // A key typed in the same breath as the search chord is the search's: until its field
+        // takes the keyboard, it waits here rather than reaching the window under the palette.
+        if !locked && !inhibited && self.waits_for_search() && self.hold_for_search(press) {
+            self.waiting_took.set(true);
+            return KeyClaim::Take;
+        }
         if self.closes_the_top_surface(press).is_some() || self.closes_the_shell_surface(press) {
             return KeyClaim::Take;
         }
@@ -720,6 +812,9 @@ impl SessionKeys {
 
     /// Answer a press the session claimed, or the release of one.
     pub(crate) fn answer(&self, press: &Press) {
+        if self.waiting_took.replace(false) {
+            return;
+        }
         if let Some(invocation) = self.display_sheet_key(press) {
             self.invocations.borrow_mut().push(invocation);
             return;
@@ -728,6 +823,10 @@ impl SessionKeys {
             return;
         }
         if !press.pressed {
+            // The release of a key the search waits for goes with its press.
+            if self.waits_for_search() && self.release_for_search(press.code) {
+                return;
+            }
             // The app hears its shortcut released wherever the modifiers are by then: the chord is
             // remembered by the key that held it.
             if let Some(resource) = self.held.borrow_mut().remove(&press.code) {
@@ -776,6 +875,13 @@ impl SessionKeys {
             return;
         }
         if let Some((invocation, _)) = self.resolve(press, false, false) {
+            // The search the chord asks for is not up for a turn: what the person types next is
+            // its field's, not the window's.
+            if Self::asks_the_search(&invocation)
+                && let Some(desktop) = &self.search.desktop
+            {
+                desktop.expect_search();
+            }
             self.invocations.borrow_mut().push(invocation);
         }
     }

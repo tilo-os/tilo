@@ -52,6 +52,8 @@ pub(crate) struct KeyContext {
     pub(crate) overlays: Overlays,
     /// The surfaces the shell draws over its windows, which Escape puts away from the top.
     pub(crate) surfaces: Option<crate::device_lists::Surfaces>,
+    /// The search a chord opens: the keys typed before its field stands wait for it.
+    pub(crate) search: crate::keys::SearchKeys,
 }
 
 /// The session's own resources and the keys it answers wherever the keyboard is: above every
@@ -80,6 +82,7 @@ pub(crate) fn mount_controls(
         sheets,
         overlays,
         surfaces,
+        search,
     }: KeyContext,
 ) -> Controls {
     let commands = Rc::new(RefCell::new(Vec::new()));
@@ -109,7 +112,8 @@ pub(crate) fn mount_controls(
                 own: controller_keys,
             },
         )
-        .with_surfaces(surfaces),
+        .with_surfaces(surfaces)
+        .with_search(search),
         portal,
         Rc::clone(&commands),
     ))));

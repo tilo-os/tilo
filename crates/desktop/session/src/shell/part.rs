@@ -960,6 +960,13 @@ pub struct ShellIdentity<'a> {
 }
 
 impl ShellPart {
+    /// Whether a field of the part's views takes the keys now: the search's field, from the frame
+    /// the launcher is drawn, takes the keys typed before it stood.
+    #[must_use]
+    pub fn takes_typing(&self) -> bool {
+        <Self as ShellSurface>::text_input(self).is_some()
+    }
+
     /// The root view of `identity.app` (the last of its packages, which come in load order) for
     /// its person, across the part's output at `scale`, kept in step with the session through
     /// its link; `waker` wakes the session's loop when work the instance waits for is ready.

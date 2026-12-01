@@ -109,6 +109,21 @@ impl DesktopHandle {
             )
     }
 
+    /// The person's chord asked for search, which the next pass carries out: what they type from
+    /// the chord's own key on is the search's, though its field is not on the screen yet.
+    pub fn expect_search(&self) {
+        self.shared.borrow_mut().typed_ahead.coming = true;
+    }
+
+    /// Whether a search is coming up: the person asked for it and it is not open yet, or its
+    /// field has not stood since ([`Self::expect_search`]). A host that routes the keys holds
+    /// what is typed meanwhile for the field rather than letting it reach the window behind the
+    /// palette.
+    #[must_use]
+    pub fn search_coming(&self) -> bool {
+        self.search_opening() || self.shared.borrow().typed_ahead.coming
+    }
+
     /// Take `event` for the search the person asked for while it is not up yet
     /// ([`Self::search_opening`]): what they type goes into its field once it opens, Backspace takes
     /// back what they typed, Enter chooses the top row of what that finds, and Escape leaves the
@@ -415,6 +430,10 @@ pub enum SearchRequest {
 pub struct TypedAhead {
     pub text: String,
     pub enter: bool,
+    /// The person's chord asked for search and its field has not stood since
+    /// ([`DesktopHandle::expect_search`]): the keys they type before it opens are the search's.
+    /// The pass that opens the search, or the first after one that never came, ends it.
+    pub coming: bool,
 }
 
 /// What a host adds to the desktop's search over everything, collected as it opens

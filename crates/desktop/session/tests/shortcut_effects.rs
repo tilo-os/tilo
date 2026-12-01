@@ -690,6 +690,52 @@ fn the_search_shows_the_chord_beside_the_action() {
     crate::common::shot(&mut session, "search");
 }
 
+/// A person presses Super+Space and types the word in one motion: the letters arrive before the
+/// launcher is drawn a turn later, wait for its field, and the field holds the whole word — none
+/// of it reaches the window the palette stands over.
+#[test]
+fn keys_typed_with_the_search_chord_reach_its_field() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = session_with(layout_tree());
+    until(&mut session, "the shell laid out", |session| {
+        session.shell_control("This window").is_some()
+    });
+    let chord = ShortcutConfig::default()
+        .bindings
+        .get(&ShortcutAction::Search)
+        .expect("search is bound")
+        .clone();
+    // One breath: the chord and the word, with no turn between them.
+    let held = modifier_keys(&chord);
+    for keycode in &held {
+        inject(&mut session, *keycode, true);
+    }
+    let pressed = keycode(&chord.key);
+    inject(&mut session, pressed, true);
+    inject(&mut session, pressed, false);
+    for keycode in held.iter().rev() {
+        inject(&mut session, *keycode, false);
+    }
+    for letter in "notes".chars() {
+        assert!(
+            session.compositor().type_char(letter).expect("input"),
+            "the state's layout types {letter:?}"
+        );
+    }
+    until(&mut session, "the search holds the whole word", |session| {
+        search_open(session) && session.handle().search_rows().0 == "notes"
+    });
+}
+
+/// A key through the keyboard the compositor gives the session, without a turn after it: what a
+/// person types in the same breath as the key before.
+fn inject(session: &mut Session, keycode: u32, pressed: bool) {
+    session
+        .compositor()
+        .input(InputEvent::Key { keycode, pressed })
+        .expect("the key");
+}
+
 /// The chords of the shell's side reach the shell of a real session: the tab in front moves, a tab
 /// leaves its window for one of its own, and an app opens where the person is.
 #[test]
