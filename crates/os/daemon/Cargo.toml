@@ -40,10 +40,19 @@ agents = ["tilo-runtime/agents"]
 # A test's daemon starts the test build of the session as its person's shell.
 test-support = ["tilo-runtime/test-support"]
 
-# The integration tests: one binary, its files included as modules by `tests/it.rs`.
+# The integration tests, split into three balanced binaries (`it`, `it_agents`, `it_workspace`) so
+# Cargo compiles and links them in parallel while keeping `it`'s pinned modules in place.
 [[test]]
 name = "it"
 path = "tests/it.rs"
+
+[[test]]
+name = "it_agents"
+path = "tests/it_agents.rs"
+
+[[test]]
+name = "it_workspace"
+path = "tests/it_workspace.rs"
 
 # A test of its own: it installs the process's app surface set, as the daemon's program does,
 # and a binary of its own keeps that from deciding the other tests' writes.

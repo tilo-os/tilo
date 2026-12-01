@@ -24,7 +24,7 @@ use tilo_actions::remote::answered;
 use tilo_actions::remote::{CataloguePage, ReadAnswer, ResourceReadRequest};
 use tilo_actions::{Availability, ConfirmationPolicy, OperationKind, PROMPTED_PARAM, ParamType};
 
-use super::{
+use super::host::{
     Host, app_action, listed, output, record, run_with_packages, running_record, start_app,
 };
 

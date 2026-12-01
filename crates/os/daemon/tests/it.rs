@@ -29,6 +29,10 @@
 tilo_automerge_isolate::test_worker!();
 
 /// The daemon a test reaches, with what the program mounts on it.
+#[allow(
+    dead_code,
+    reason = "shared daemon test host used across split test binaries"
+)]
 mod host;
 /// The daemon with the language runtime the program mounts: its records, agents and triggers,
 /// driven through its API, its dispatch and the device link.

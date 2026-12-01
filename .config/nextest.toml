@@ -131,7 +131,7 @@ command = ["bash", "tools/build-sibling-binaries.sh", "package-actions:app"]
 
 [[profile.default.scripts]]
 platform = { host = 'cfg(target_os = "linux")' }
-filter = "package(tilo-daemon)"
+filter = "package(tilo-daemon) and kind(test)"
 setup = "install-siblings"
 
 # The session's workspace-service test starts the server through the Lounge image's

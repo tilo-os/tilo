@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Agent, listed, run_with_packages, start_app};
+use super::host::{Agent, listed, run_with_packages, start_app};
 
 const MESSAGES: &str = "so.tilo.messages";
 /// The conversation two SMS from one number land in: the number's digits.

@@ -53,10 +53,12 @@
 
 pub use test_server::apps;
 
-mod app_actions;
-mod messages_for_agents;
 mod second;
 
+#[allow(
+    unused_imports,
+    reason = "re-exported for split test binaries that use Second"
+)]
 pub use second::Second;
 
 use std::future::Future;
