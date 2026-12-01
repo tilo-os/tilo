@@ -37,7 +37,13 @@
 #                                          [default: /usr/share/tilo-apps]
 #   STAGE          scratch for payload trees + .tapp files  [default: mktemp]
 #   TILO_IMAGE_BUILD=1 pins the scratch path and registry install time to
-#                  SOURCE_DATE_EPOCH for independently reproduced OS images
+#                  SOURCE_DATE_EPOCH for independently reproduced OS images,
+#                  and requires RELEASE_BIN_DIR
+#   RELEASE_BIN_DIR
+#                  the directory holding the release `tilo-runtime` and
+#                  `tilo-session` binaries this image ships; with
+#                  TILO_IMAGE_BUILD=1 both must report in `--version` that they
+#                  honour no developer environment overrides
 #   IDENTITY_JSON  signing key; generated if absent    [default: $STAGE/id.json]
 #   PUBKEY_OUT     write the signing pubkey here (optional)
 #   RUNTIME_ID     the runtime build the apps in BIN_DIR were linked against,
@@ -210,6 +216,35 @@ done
 
 mkdir -p "$STAGE" "$STORE"
 initial_rows="$(grep -c '^\[\[entry\]\]' "$STORE/registry.toml" 2>/dev/null || true)"
+
+# --- the release binaries carry no developer overrides ----------------------
+# An image may ship a daemon and session built without developer environment
+# overrides (package_store::dev_env::DEV_ENV_OVERRIDES: on in a debug build or
+# one with the `dev-overrides` feature, which the dev image sets). A development
+# daemon lists its own device key beside the system's app publishers, and the
+# system's Settings' grant in that state rests on a release daemon never doing
+# so. The release daemon and session report in `--version` the state they were
+# built with, and here, where an image is built, both are proved closed: the
+# same step that holds system-app-publishers to the image signing key.
+release_bin_reports_no_dev_overrides() {
+    local bin="$1" report
+    [ -x "$bin" ] || die "$bin not found or not executable"
+    report=$("$bin" --version 2>&1) || die "$bin --version failed: $report"
+    case " $report " in
+        *" dev-overrides=true "*)
+            die "$bin honours developer environment overrides, which no image may ship: $report"
+            ;;
+        *" dev-overrides=false "*) ;;
+        *) die "$bin does not report its developer environment override state: $report" ;;
+    esac
+}
+if [ "${TILO_IMAGE_BUILD:-0}" = 1 ]; then
+    [ -n "${RELEASE_BIN_DIR:-}" ] \
+        || die "TILO_IMAGE_BUILD=1 requires RELEASE_BIN_DIR, the directory holding the release tilo-runtime and tilo-session"
+    release_bin_reports_no_dev_overrides "$RELEASE_BIN_DIR/tilo-runtime"
+    release_bin_reports_no_dev_overrides "$RELEASE_BIN_DIR/tilo-session"
+    msg "the release tilo-runtime and tilo-session report no developer environment overrides"
+fi
 
 # --- source-package signing identity ---------------------------------------
 # The caller's IDENTITY_JSON when it names one, else minted here and discarded

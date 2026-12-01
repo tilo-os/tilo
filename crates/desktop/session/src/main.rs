@@ -46,6 +46,17 @@ static DEV_IMAGE_SESSION_BUILD_MARKER: [u8; 27] = *b"tilo-dev-image-session-v1--
 fn main() -> std::process::ExitCode {
     use std::process::ExitCode;
 
+    // Which build this is, before anything reads a store or starts a thread: an image's packing
+    // reads back from the release session it ships whether it honours developer environment
+    // overrides (`os/scripts/pack-apps.sh`).
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--version") {
+        println!(
+            "{}",
+            package_store::dev_env::version_line("tilo-session", env!("CARGO_PKG_VERSION"))
+        );
+        return ExitCode::SUCCESS;
+    }
+
     // The build markers stay in the executable only while something refers to them.
     #[cfg(all(feature = "dev-session", debug_assertions))]
     let _ = std::hint::black_box(&DEV_SESSION_BUILD_MARKER);

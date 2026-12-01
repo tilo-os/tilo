@@ -61,8 +61,12 @@ dev-session = []
 # desktop through. A production image never builds it (tools/policy/
 # check_dev_overrides_contract.py). Its `provision_test_identity` op mints the
 # throwaway identity, so the feature carries the identity crate's minting too: a
-# session built on its own (a component swap) mints as a dev image's does.
-dev-overrides = ["tilo-identity/throwaway-test-identity"]
+# session built on its own (a component swap) mints as a dev image's does. It
+# carries the packaging stack's check for developer overrides
+# (`package_store::dev_env::DEV_ENV_OVERRIDES`), which this binary reports in
+# `--version`: an image's packing reads back that a release session honours none
+# (os/scripts/pack-apps.sh).
+dev-overrides = ["tilo-identity/throwaway-test-identity", "package-store/dev-overrides"]
 # Starts a test's session in the test's own process as the daemon's shell
 # (`shell_session::start_in_process`), on a link the daemon made for it. A
 # production session never builds it: the daemon starts its shell itself.

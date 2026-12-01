@@ -8,6 +8,24 @@ use tilo_lock::MutexRecover as _;
 /// Whether this build honours developer environment overrides.
 pub const DEV_ENV_OVERRIDES: bool = cfg!(any(debug_assertions, feature = "dev-overrides"));
 
+/// How a program reports this build's [`DEV_ENV_OVERRIDES`] in its `--version` output: the token
+/// an image's packing reads back from the release daemon and session it ships
+/// (`os/scripts/pack-apps.sh`). An image may ship only `dev-overrides=false`: a development
+/// daemon lists its own device key beside the system's app publishers, which is the state the
+/// system's Settings' grant rests on.
+pub const VERSION_TAG: &str = if DEV_ENV_OVERRIDES {
+    "dev-overrides=true"
+} else {
+    "dev-overrides=false"
+};
+
+/// The line a program prints for `--version`, as the image's packing reads it: the program, its
+/// version, and [`VERSION_TAG`].
+#[must_use]
+pub fn version_line(program: &str, version: &str) -> String {
+    format!("{program} {version} {VERSION_TAG}")
+}
+
 /// Read the developer override `name`, honouring it only when this build's
 /// check is open.
 pub fn dev_override(name: &'static str) -> Option<OsString> {
@@ -66,6 +84,24 @@ fn warn_ignored_once(name: &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_line_names_the_program_and_reports_whether_overrides_are_open() {
+        let line = version_line("tilo-runtime", "0.1.0");
+        let mut fields = line.split(' ');
+        assert_eq!(fields.next(), Some("tilo-runtime"));
+        assert_eq!(fields.next(), Some("0.1.0"));
+        // What the image's packing reads: `name=value`, one token after the version.
+        assert_eq!(
+            fields.next(),
+            Some(if DEV_ENV_OVERRIDES {
+                "dev-overrides=true"
+            } else {
+                "dev-overrides=false"
+            })
+        );
+        assert_eq!(fields.next(), None);
+    }
 
     #[test]
     fn dev_overrides_pass_only_through_an_open_check_and_warn_once() {

@@ -437,6 +437,30 @@ else
       (it may leave the Browser out only when TILO_WITH_BROWSER=0 omits its engine)"
 fi
 
+# --- an image build proves its daemon and session are release builds ---------
+# A development daemon lists its own device key beside the system's app
+# publishers, which is the state the system Settings' grant rests on. pack-apps.sh
+# refuses a daemon or session whose `--version` reports developer environment
+# overrides open, but only an image build that names the release binaries can be
+# refused: TILO_IMAGE_BUILD=1 requires RELEASE_BIN_DIR, and the compile puts both
+# binaries in /out. A recipe that forgets it fails at the packing; this says so
+# before the image build.
+no_release_bins=0
+for recipe in "$REPO/os/Containerfile" "$REPO/os/Containerfile.hosted-guest" \
+              "$REPO/os/image/helpers/apps-payload.Containerfile"; do
+  [ -f "$recipe" ] || continue
+  grep -q 'os/scripts/pack-apps.sh' "$recipe" || continue
+  grep -q 'TILO_IMAGE_BUILD=1' "$recipe" || continue
+  if ! grep -q 'RELEASE_BIN_DIR=/out' "$recipe"; then
+    bad "$(realpath --relative-to="$REPO" "$recipe") packs an image without RELEASE_BIN_DIR=/out,
+      so nothing proves the daemon and session it ships honour no developer
+      environment overrides (os/scripts/pack-apps.sh)"
+    no_release_bins=1
+  fi
+done
+[ "$no_release_bins" = 1 ] \
+  || ok "every image recipe packing apps names the release binaries its packing proves"
+
 # --- nobody may re-enable ashpd's default backend ----------------------------
 # ashpd refuses to compile with both of its runtime backends on:
 #   compile_error!("You can't enable both async-std & tokio features at once")

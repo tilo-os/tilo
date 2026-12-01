@@ -24,6 +24,10 @@ fn configure_profile(profile: &Path) -> io::Result<()> {
 /// run loop the daemon does not have.
 pub const CHOOSER_HELPER_ARG: &str = "--file-chooser";
 
+/// Prints which build this is, and whether it honours developer environment overrides, and exits:
+/// an image's packing reads it back from the release daemon it ships (`os/scripts/pack-apps.sh`).
+pub const VERSION_ARG: &str = "--version";
+
 /// Prints this computer's device as JSON (its key, label and the people whose certificate names
 /// it), as its running daemon answers it, and exits.
 pub const DEVICE_INFO_ARG: &str = "--device-info";
@@ -62,8 +66,16 @@ pub fn decide_against_installed_surfaces() {
 }
 
 fn run() -> io::Result<()> {
-    decide_against_installed_surfaces();
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // Which build this is, before anything reads a store or starts a thread.
+    if first_argument_is(&arguments, VERSION_ARG) {
+        println!(
+            "{}",
+            package_store::dev_env::version_line("tilo-runtime", env!("CARGO_PKG_VERSION"))
+        );
+        return Ok(());
+    }
+    decide_against_installed_surfaces();
     // The tools a hosted workspace offers an agent, without a workspace or a session:
     // `tools/docs/reference/mcp_tools.py` writes their reference from this answer, so the page
     // is the server's own list.
