@@ -115,8 +115,20 @@ impl Lan {
     /// The person's devices heard on this device's local network now, its own aside, each still
     /// certified by their record.
     fn heard(&self) -> BTreeSet<[u8; 32]> {
-        let certified: BTreeSet<[u8; 32]> = self
-            .record
+        let certified = self.certified();
+        self.nearby
+            .heard()
+            .into_iter()
+            .map(|device| *device.as_bytes())
+            .filter(|device| certified.contains(device))
+            .filter(|device| *device != self.cert.device_public_key)
+            .collect()
+    }
+
+    /// The person's devices their record holds now ([`Devices::certified_at`]): the ones heard
+    /// and admitted.
+    fn certified(&self) -> BTreeSet<[u8; 32]> {
+        self.record
             .lock_recover()
             .as_ref()
             .map(|record| {
@@ -126,14 +138,7 @@ impl Lan {
                     .map(|cert| cert.device_public_key)
                     .collect()
             })
-            .unwrap_or_default();
-        self.nearby
-            .heard()
-            .into_iter()
-            .map(|device| *device.as_bytes())
-            .filter(|device| certified.contains(device))
-            .filter(|device| *device != self.cert.device_public_key)
-            .collect()
+            .unwrap_or_default()
     }
 
     /// The reading the person's shell follows over the shell link.
@@ -165,12 +170,7 @@ impl Fleet for Lan {
     fn admits(&self, cert: &DeviceCert) -> bool {
         cert.user_public_key == self.cert.user_public_key
             && tilo_user_identity::verify_device_cert(cert).is_ok()
-            && self.record.lock_recover().as_ref().is_some_and(|record| {
-                record
-                    .certified_at(&self.cert.user_public_key, tilo_clock::unix_now_ns())
-                    .iter()
-                    .any(|kept| kept.device_public_key == cert.device_public_key)
-            })
+            && self.certified().contains(&cert.device_public_key)
     }
 }
 
@@ -260,6 +260,52 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
         false
+    }
+
+    /// A device of the person's their root took back is no longer admitted, nor kept among the
+    /// devices heard.
+    #[test]
+    fn a_device_its_root_took_back_is_neither_admitted_nor_heard() {
+        use tilo_user_identity::{RevocationEntry, RevocationReason, sign_revocation_entry};
+        let root = SigningKey::from_bytes(&[0x71; 32]);
+        let [mine, other] = [0x72, 0x73].map(|byte| {
+            SigningKey::from_bytes(&[byte; 32])
+                .verifying_key()
+                .to_bytes()
+        });
+        let my_cert = certified(&root, mine, "Laptop");
+        let other_cert = certified(&root, other, "Phone");
+        let mut kept = tilo_resource::Replica::<Devices>::new().in_app("so.tilo.model", "Model");
+        for cert in [&my_cert, &other_cert] {
+            kept.apply(Devices::keeping(cert).unwrap()).unwrap();
+        }
+        let lan = Lan::on(my_cert, [Ipv4Addr::LOCALHOST]);
+        lan.keeping(Some(kept.state().unwrap()));
+        assert!(lan.admits(&other_cert));
+        assert!(lan.certified().contains(&other));
+
+        let mut entry = RevocationEntry {
+            user_public_key: root.verifying_key().to_bytes(),
+            revoked_device_public_key: other,
+            revoked_at_ns: tilo_clock::unix_now_ns(),
+            reason: RevocationReason::Compromised,
+            signature: [0; 64],
+        };
+        sign_revocation_entry(&mut entry, &root).unwrap();
+        kept.apply(Devices::REVOKE_DEVICE.with((
+            hex::encode(other),
+            hex::encode(postcard::to_allocvec(&entry).unwrap()),
+        )))
+        .unwrap();
+        lan.keeping(Some(kept.state().unwrap()));
+        assert!(
+            !lan.admits(&other_cert),
+            "the phone taken back is not admitted"
+        );
+        assert!(
+            !lan.certified().contains(&other),
+            "nor kept among the devices heard"
+        );
     }
 
     /// Two devices of one person, each with its own endpoint and its own discovery, find each

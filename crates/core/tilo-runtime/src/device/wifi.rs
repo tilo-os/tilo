@@ -90,22 +90,13 @@ impl Wifi {
     fn share(&self, ssid: &str, security: Security, password: &str) -> Result<(), String> {
         permitted()?;
         let own = self.key.verifying_key().to_bytes();
-        // Sealed to every device of the person's their workspace holds, this one included: a
-        // device certified later opens it once a device that knows the passphrase shares it again.
-        // A device confined to one workspace (a workspace's VM) is no machine of theirs that
-        // joins their networks, and opens none.
         let person = self.workspaces.device_cert().user_public_key;
-        let recipients = self
-            .devices
-            .state::<Devices>()
-            .map(|kept| kept.certified_at(&person, tilo_clock::unix_now_ns()))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|cert| {
-                KeyKind::of(cert) == KeyKind::Device && cert.capabilities.workspace.is_none()
-            })
-            .map(|cert| cert.device_public_key)
-            .chain(std::iter::once(own));
+        let recipients = recipients(
+            &self.devices.state::<Devices>().unwrap_or_default(),
+            &person,
+            own,
+            tilo_clock::unix_now_ns(),
+        );
         let credential = Credential::seal(
             ssid,
             security,
@@ -126,6 +117,22 @@ impl Wifi {
         });
         Ok(())
     }
+}
+
+/// Who a passphrase `own`'s device shares is sealed to: every device of `person`'s their record
+/// holds at `now_ns` ([`Devices::certified_at`]), this one included. A device certified later
+/// opens it once a device that knows the passphrase shares it again. A device confined to one
+/// workspace (a workspace's VM) is no machine of theirs that joins their networks, and opens none.
+fn recipients(devices: &Devices, person: &[u8; 32], own: [u8; 32], now_ns: u64) -> Vec<[u8; 32]> {
+    devices
+        .certified_at(person, now_ns)
+        .into_iter()
+        .filter(|cert| {
+            KeyKind::of(cert) == KeyKind::Device && cert.capabilities.workspace.is_none()
+        })
+        .map(|cert| cert.device_public_key)
+        .chain(std::iter::once(own))
+        .collect()
 }
 
 /// Whether `caller` is the person themselves on this device, as their own session asks: never an
@@ -348,6 +355,77 @@ mod tests {
             lookup(&devices, &laptop, "Home", Security::Wpa2),
             None,
             "a passphrase is the network's of the security it was shared for"
+        );
+    }
+
+    /// A passphrase shared after the person's root took a device back is sealed to their other
+    /// devices, and the one taken back opens nothing.
+    #[test]
+    fn a_passphrase_shared_after_a_device_was_revoked_does_not_open_on_it() {
+        use tilo_user_identity::{
+            DeviceCapabilities, DeviceCert, RevocationEntry, RevocationReason, sign_device_cert,
+            sign_revocation_entry,
+        };
+        let root = SigningKey::from_bytes(&[0x61; 32]);
+        let person = root.verifying_key().to_bytes();
+        let [desktop, laptop, phone] =
+            [0x62, 0x63, 0x64].map(|byte| SigningKey::from_bytes(&[byte; 32]));
+        let mut record = tilo_resource::Replica::<Devices>::new().in_app("so.tilo.model", "Model");
+        for (key, label) in [
+            (&desktop, "Desktop"),
+            (&laptop, "Laptop"),
+            (&phone, "Phone"),
+        ] {
+            let mut cert = DeviceCert {
+                user_public_key: person,
+                device_public_key: key.verifying_key().to_bytes(),
+                device_label: label.into(),
+                capabilities: DeviceCapabilities::member(),
+                issued_at_ns: tilo_clock::unix_now_ns(),
+                expires_at_ns: None,
+                signature: [0; 64],
+                issuer: None,
+            };
+            sign_device_cert(&mut cert, &root).unwrap();
+            record.apply(Devices::keeping(&cert).unwrap()).unwrap();
+        }
+        let now = tilo_clock::unix_now_ns();
+        let mut entry = RevocationEntry {
+            user_public_key: person,
+            revoked_device_public_key: phone.verifying_key().to_bytes(),
+            revoked_at_ns: now,
+            reason: RevocationReason::Compromised,
+            signature: [0; 64],
+        };
+        sign_revocation_entry(&mut entry, &root).unwrap();
+        record
+            .apply(Devices::REVOKE_DEVICE.with((
+                hex::encode(phone.verifying_key().to_bytes()),
+                hex::encode(postcard::to_allocvec(&entry).unwrap()),
+            )))
+            .unwrap();
+        let own = desktop.verifying_key().to_bytes();
+        let shared = Credential::seal(
+            "Home",
+            Security::Wpa3,
+            "correct horse",
+            own,
+            recipients(&record.state().unwrap(), &person, own, now),
+            5,
+        )
+        .unwrap();
+        let devices = kept(&[&shared]);
+        assert_eq!(
+            lookup(&devices, &laptop, "Home", Security::Wpa3)
+                .as_deref()
+                .map(String::as_str),
+            Some("correct horse"),
+            "the person's laptop joins"
+        );
+        assert_eq!(
+            lookup(&devices, &phone, "Home", Security::Wpa3),
+            None,
+            "the phone their root took back opens nothing shared after"
         );
     }
 

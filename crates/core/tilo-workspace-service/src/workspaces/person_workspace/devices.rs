@@ -938,13 +938,7 @@ impl Devices {
         records: &tilo_user_identity::PlacedRecords,
         now_ns: u64,
     ) -> Option<DeviceCert> {
-        let mut revocations = tilo_user_identity::RevocationList::new();
-        for entry in self.revocations(person) {
-            tilo_failure::ignored!(
-                "each revocation the record lists verified against its root as it was read",
-                revocations.insert(entry).ok()
-            );
-        }
+        let revocations = self.revocation_list(person);
         self.placing_grants(person)
             .into_iter()
             .map(|listed| listed.cert)
@@ -961,15 +955,49 @@ impl Devices {
             .max_by_key(|grant| grant.issued_at_ns)
     }
 
-    /// The certificates of `person`'s keys the record keeps that hold at `now_ns`: what one of
-    /// their devices seals to, offers a file to or dials as theirs. One another root signed, that
-    /// ran out, or that their root took back ([`Device::revoked`]) is left out, so nothing of
-    /// theirs reaches a device they revoked.
+    /// [`Self::revocations`] as the one list a certificate is checked against.
+    fn revocation_list(&self, person: &[u8; 32]) -> tilo_user_identity::RevocationList {
+        let mut revocations = tilo_user_identity::RevocationList::new();
+        for entry in self.revocations(person) {
+            tilo_failure::ignored!(
+                "each revocation the record lists verified against its root as it was read",
+                revocations.insert(entry).ok()
+            );
+        }
+        revocations
+    }
+
+    /// The entries of `person`'s keys the record keeps whose certificates hold at `now_ns`: the
+    /// devices one of theirs seals to, offers a file to, admits or dials as theirs. One another
+    /// root signed, that ran out, or that a revocation the record holds refuses (the device's own,
+    /// or that of the stand-in that certified it) is left out, so nothing of theirs reaches a
+    /// device they revoked. Every list of the person's devices that something is sent to or let
+    /// in from is read from here.
+    #[must_use]
+    pub fn listed_certified_at(&self, person: &[u8; 32], now_ns: u64) -> Vec<Listed> {
+        let revocations = self.revocation_list(person);
+        self.devices
+            .iter()
+            .filter_map(|(id, device)| {
+                let cert = device.cert()?;
+                (cert.user_public_key == *person
+                    && tilo_user_identity::verify_device_cert_at(&cert, now_ns).is_ok()
+                    && !revocations.refuses(&cert))
+                .then(|| Listed {
+                    key: id.as_str().to_owned(),
+                    cert,
+                    device: device.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// The certificates of [`Self::listed_certified_at`].
     #[must_use]
     pub fn certified_at(&self, person: &[u8; 32], now_ns: u64) -> Vec<DeviceCert> {
-        self.certified_at_with_endpoints(person, now_ns)
+        self.listed_certified_at(person, now_ns)
             .into_iter()
-            .map(|(cert, _)| cert)
+            .map(|listed| listed.cert)
             .collect()
     }
 
@@ -982,15 +1010,12 @@ impl Devices {
         person: &[u8; 32],
         now_ns: u64,
     ) -> Vec<(DeviceCert, Vec<std::net::SocketAddr>)> {
-        self.devices
-            .iter()
-            .filter_map(|(_, device)| Some((device.cert()?, device)))
-            .filter(|(cert, device)| {
-                cert.user_public_key == *person
-                    && tilo_user_identity::verify_device_cert_at(cert, now_ns).is_ok()
-                    && !device.revoked(cert)
+        self.listed_certified_at(person, now_ns)
+            .into_iter()
+            .map(|listed| {
+                let endpoints = listed.device.endpoint_addrs();
+                (listed.cert, endpoints)
             })
-            .map(|(cert, device)| (cert, device.endpoint_addrs()))
             .collect()
     }
 
@@ -3710,6 +3735,64 @@ mod tests {
                 .iter()
                 .any(|listed| listed.cert.device_public_key == phone.device_public_key),
             "it stays listed, marked, for the person to see"
+        );
+    }
+
+    /// What a device the root took back issued counts no more either: its workspace service is
+    /// none of the person's devices once the device is revoked, though its own row holds no
+    /// revocation and it was issued before the revocation: a service never outlives its device.
+    #[test]
+    fn what_a_revoked_device_issued_is_none_of_the_persons_devices() {
+        use ed25519_dalek::SigningKey;
+        use tilo_user_identity::{RevocationReason, sign_device_cert, sign_revocation_entry};
+
+        let root = SigningKey::from_bytes(&[0x55; 32]);
+        let person = root.verifying_key().to_bytes();
+        let laptop_key = SigningKey::from_bytes(&[0x56; 32]);
+        let laptop = crate::workspaces::fixtures::member_cert(&root, &laptop_key, "Laptop");
+        let now = tilo_clock::unix_now_ns();
+        let mut service = tilo_user_identity::prepare_service_cert(
+            &laptop,
+            SigningKey::from_bytes(&[0x57; 32])
+                .verifying_key()
+                .to_bytes(),
+            "Laptop's workspaces",
+            now,
+        );
+        sign_device_cert(&mut service, &laptop_key).unwrap();
+        let mut devices = tilo_resource::Replica::<Devices>::new().in_app("so.tilo.model", "Model");
+        for cert in [&laptop, &service] {
+            devices.apply(Devices::keeping(cert).unwrap()).unwrap();
+        }
+        let certified = |devices: &tilo_resource::Replica<Devices, AppNamed>| {
+            devices
+                .state()
+                .unwrap()
+                .certified_at(&person, now)
+                .iter()
+                .map(|cert| cert.device_public_key)
+                .collect::<Vec<_>>()
+        };
+        assert!(certified(&devices).contains(&service.device_public_key));
+
+        let mut entry = RevocationEntry {
+            user_public_key: person,
+            revoked_device_public_key: laptop.device_public_key,
+            revoked_at_ns: now + 1,
+            reason: RevocationReason::Compromised,
+            signature: [0; 64],
+        };
+        sign_revocation_entry(&mut entry, &root).unwrap();
+        devices
+            .apply(Devices::REVOKE_DEVICE.with((
+                hex::encode(laptop.device_public_key),
+                hex::encode(postcard::to_allocvec(&entry).unwrap()),
+            )))
+            .unwrap();
+        assert_eq!(
+            certified(&devices),
+            Vec::<[u8; 32]>::new(),
+            "the laptop and the service it issued are both let go"
         );
     }
 

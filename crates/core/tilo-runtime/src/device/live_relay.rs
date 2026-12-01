@@ -383,16 +383,15 @@ fn members(
 }
 
 /// The person's devices, from `record`, the record of them: each whose certificate their root
-/// `root` signed, less the ones they took back and the ones whose certificate ran out at `now_ns`.
-/// One identity system says who the person's devices are; this is that answer.
+/// `root` signed whose certificate holds at `now_ns` ([`Devices::certified_at`]). One identity
+/// system says who the person's devices are; this is that answer.
 fn own_devices(record: &Devices, root: &[u8; 32], now_ns: u64) -> Vec<Device> {
     record
-        .listed(root)
+        .certified_at(root, now_ns)
         .into_iter()
-        .filter(|listed| !listed.device.revoked(&listed.cert) && !listed.cert.is_expired_at(now_ns))
-        .map(|listed| Device {
-            device: listed.cert.device_public_key,
-            cert: listed.cert,
+        .map(|cert| Device {
+            device: cert.device_public_key,
+            cert,
         })
         .collect()
 }

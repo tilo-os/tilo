@@ -155,9 +155,11 @@ pub(crate) fn fabric() -> Option<Arc<dyn DeviceFabric>> {
     mounted()?.fabric.clone()
 }
 
-/// The person's devices as their record lists them, for a mounted device VPN to admit: certified
-/// by their root, not taken back, and not expired. The record is read as this device last saved
-/// it, as every decision that cannot wait reads it, so a dial never waits on the app runtime.
+/// The person's devices as their record lists them, for a mounted device VPN to admit: the ones
+/// whose certificates hold
+/// ([`tilo_workspace_service::workspaces::person_workspace::devices::Devices::certified_at`]).
+/// The record is read as this device last saved it, as every decision that cannot wait reads it,
+/// so a dial never waits on the app runtime.
 pub(crate) fn person_devices(
     devices: tilo_workspace_service::workspaces::FollowedRecord,
     person: [u8; 32],
@@ -168,12 +170,9 @@ pub(crate) fn person_devices(
             .state::<tilo_workspace_service::workspaces::person_workspace::devices::Devices>()
             .map(|record| {
                 record
-                    .listed(&person)
+                    .certified_at(&person, now)
                     .into_iter()
-                    .filter(|listed| {
-                        !listed.device.revoked(&listed.cert) && !listed.cert.is_expired_at(now)
-                    })
-                    .map(|listed| listed.cert.device_public_key)
+                    .map(|cert| cert.device_public_key)
                     .collect()
             })
             .unwrap_or_default()

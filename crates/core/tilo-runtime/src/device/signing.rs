@@ -377,7 +377,11 @@ fn certify_boot_key(
     let secret_sync = secret_sync
         .public_key()
         .map_err(|error| io::Error::other(error.to_string()))?;
-    let siblings = unlock_contacts(&devices.listed(&person), enrollee, now, answering);
+    let siblings = unlock_contacts(
+        &devices.listed_certified_at(&person, now),
+        enrollee,
+        answering,
+    );
     let approval_signature = match args
         .get("approval_digest")
         .and_then(Value::as_str)
@@ -403,21 +407,17 @@ fn certify_boot_key(
 }
 
 /// The person's devices that carry the sibling half, named as the record names them, with where
-/// each answers for a boot that asks: every personal device whose certificate still holds, except
+/// each answers for a boot that asks: of `listed`, the devices whose certificates hold
+/// ([`person_workspace::devices::Devices::listed_certified_at`]), every personal device except
 /// the one being enrolled.
 fn unlock_contacts(
     listed: &[person_workspace::devices::Listed],
     enrollee: Option<[u8; 32]>,
-    now: u64,
     answering: &Answering,
 ) -> Vec<Value> {
     listed
         .iter()
-        .filter(|listed| {
-            listed.cert.capabilities.is_personal_device()
-                && tilo_user_identity::verify_device_cert_at(&listed.cert, now).is_ok()
-                && !listed.device.revoked(&listed.cert)
-        })
+        .filter(|listed| listed.cert.capabilities.is_personal_device())
         .filter(|listed| Some(listed.cert.device_public_key) != enrollee)
         .map(|listed| {
             json!({
