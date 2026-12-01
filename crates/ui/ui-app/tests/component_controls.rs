@@ -205,6 +205,43 @@ tilo_test_env::scenario! {
         assert!(tabs.is_enabled(), "tabs nothing disabled are choosable");
     }
 
+    phase the_tab_showing_is_the_one_its_view_says;
+    {
+        let queue = tilo_ui_base::Intents::default();
+        let tab = |key: &str, label: &str| Node::new("Segment", key, &queue).prop("label", text(label));
+        let tabs = |selected: i64| {
+            Node::new("ViewTabs", "views", &queue)
+                .prop("selected", Value::Int(selected))
+                .holding("tabs", tab("general", "General"))
+                .holding("tabs", tab("people", "People"))
+                .holding("tabs", tab("emoji", "Emoji"))
+                .on("change")
+        };
+        let props = ViewTabsProps::from_source(&mut tabs(0)).unwrap();
+        let mut host = harness(ViewTabs::from_props("views", props));
+        let people = host.root::<ViewTabs>().tab_rect(1).expect("the People tab");
+        host.click_at(people.center().x, people.center().y);
+        assert_eq!(
+            queue.take(),
+            [fired("views", "change", Some(Value::Int(1)))],
+            "a press asks for the tab"
+        );
+        assert_eq!(
+            host.root::<ViewTabs>().selected(),
+            0,
+            "the tab its view still shows stays chosen: a press alone never lights another"
+        );
+        // The view takes the tab: its `selected` coming back is what shows it.
+        let props = ViewTabsProps::from_source(&mut tabs(1)).unwrap();
+        assert!(host.root_mut::<ViewTabs>().set_props(props), "taken in place");
+        assert_eq!(host.root::<ViewTabs>().selected(), 1);
+        // And a view that puts another tab up moves the strip there, with no press at all.
+        let props = ViewTabsProps::from_source(&mut tabs(2)).unwrap();
+        assert!(host.root_mut::<ViewTabs>().set_props(props));
+        assert_eq!(host.root::<ViewTabs>().selected(), 2);
+        assert!(queue.take().is_empty(), "the view's own change reports nothing back");
+    }
+
     phase a_stepper_shows_where_it_is_and_reports_a_station_gone_back_to;
     {
         let queue = tilo_ui_base::Intents::default();

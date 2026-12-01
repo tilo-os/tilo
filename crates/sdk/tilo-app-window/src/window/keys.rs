@@ -124,6 +124,9 @@ fn declared_action(node: &UiNode, pressed: &tilo_ui_base::platform::Shortcut) ->
     if let Some(event) = offered_event(node, pressed) {
         return Some((node.key.clone(), event, None));
     }
+    if let Some(chosen) = tab_keyed(node, pressed) {
+        return Some(chosen);
+    }
     if !declares(node, pressed) {
         return None;
     }
@@ -144,6 +147,24 @@ fn declared_action(node: &UiNode, pressed: &tilo_ui_base::platform::Shortcut) ->
         .into_iter()
         .find(|event| node.events.contains_key(*event))
         .map(|event| (node.key.clone(), event.to_owned(), None))
+}
+
+/// The tab of tabs `node` whose key is `pressed`, chosen as a press on it chooses it: the tabs'
+/// `change`, carrying its index. A tab has no press of its own; the tabs report the one picked.
+fn tab_keyed(node: &UiNode, pressed: &tilo_ui_base::platform::Shortcut) -> Option<Answer> {
+    if node.kind != crate::adapter::kind("ViewTabs") || !node.events.contains_key("change") {
+        return None;
+    }
+    let index = node
+        .children
+        .iter()
+        .filter(|tab| tab.kind == crate::adapter::kind("Segment"))
+        .position(|tab| declares(tab, pressed))?;
+    Some((
+        node.key.clone(),
+        "change".to_owned(),
+        Some(Value::Int(i64::try_from(index).ok()?)),
+    ))
 }
 
 /// The key `node` declares that `pressed` is, as the app spelled it.
@@ -320,6 +341,26 @@ mod tests {
             "an enabled control answers it"
         );
     }
+    /// A tab's key chooses that tab as a press on it does: the tabs report its index.
+    #[test]
+    fn a_tabs_key_chooses_it_through_the_tabs() {
+        let mut tabs = UiNode::empty("ui.ViewTabs", "modes");
+        tabs.events.insert(
+            "change".to_owned(),
+            tilo_render_protocol::patch::Event::default(),
+        );
+        for (at, key) in ["Ctrl+1", "Ctrl+2"].into_iter().enumerate() {
+            let mut tab = UiNode::empty("ui.Segment", &format!("modes.{at}"));
+            tab.props.insert("key".to_owned(), Value::text(key));
+            tabs.children.push(tab);
+        }
+        let answer = declared_within(&tabs, &tilo_ui_base::platform::Shortcut::from("Ctrl+2"));
+        assert_eq!(
+            answer,
+            Some(("modes".to_owned(), "change".to_owned(), Some(Value::Int(1)))),
+        );
+    }
+
     /// A command that hears which of its keys was pressed (a digit of a slide's number) is told
     /// the key as the app declared it; one that does not is pressed by any of them.
     #[test]

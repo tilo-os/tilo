@@ -76,10 +76,12 @@ pub struct SegmentProps {
     /// does not hold): spoken as its description beside the name, and shown on hover.
     pub description: Option<String>,
     /// Whether it is the choice the strip shows as made: what a setting holds, where the strip's
-    /// choices run their own actions and hold no index of their own.
+    /// choices run their own actions and hold no index of their own. A [`ToggleGroup`]'s only:
+    /// tabs say which shows with their `selected`.
     pub chosen: bool,
     /// It was pressed: what a choice runs when each choice is a setting's own action at its case.
-    /// A strip whose choices say this one shows what they say and never chooses for them.
+    /// A strip whose choices say this one shows what they say and never chooses for them. A
+    /// [`ToggleGroup`]'s only: tabs report the one chosen with their `change`.
     #[component(event(press))]
     pub press: Event,
 }
@@ -146,7 +148,8 @@ pub struct ViewTabsProps {
     /// The tabs, in order.
     #[component(part(default))]
     pub tabs: Vec<SegmentProps>,
-    /// Which tab shows, counted from 0.
+    /// Which tab shows, counted from 0: the owner's, which a press asks to change through
+    /// `change` and never changes itself. The first unless said.
     pub selected: Option<i64>,
     /// Its spoken name for assistive technology.
     pub label: Option<String>,
@@ -156,7 +159,8 @@ pub struct ViewTabsProps {
     pub fill: bool,
     /// Whether it can be chosen from now.
     pub enabled: bool,
-    /// Another tab was chosen: carries its index, counted from 0.
+    /// A person chose another tab: carries its index, counted from 0. The tabs' one report; a
+    /// tab has no press of its own.
     #[component(event(value = i64))]
     pub change: Event,
 }
@@ -270,7 +274,10 @@ impl Described for ViewTabs {
         } = props;
         let segments: Vec<Segment> = tabs.into_iter().map(Segment::from).collect();
         let chosen = selected.map_or(0, |index| place(index, segments.len()));
-        let mut tabs = Self::new(segments, chosen);
+        // The tab showing is the owner's: a press asks for another through `change`, and the
+        // owner's `selected` coming back is what shows it, so the strip never shows a tab
+        // whose page is not the one below it.
+        let mut tabs = Self::new(segments, chosen).held();
         if let Some(label) = label {
             tabs = tabs.with_accessible_name(label);
         }

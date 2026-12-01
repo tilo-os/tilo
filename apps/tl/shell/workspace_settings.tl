@@ -33,12 +33,13 @@ view workspace_settings_sheet() {
                     device.end_review(s)
                 } else { ws_close(name) }
                 stack(gap: .section) {
-                    ui.ViewTabs(label: s.title) {
+                    // The tab showing is the session's: a press asks for another, and the
+                    // strip shows it once the session does, with its page.
+                    ui.ViewTabs(label: s.title, selected: s.tabs.map(t -> t.tab).index_of(s.tab) ?? 0) {
                         for t in s.tabs {
-                            ui.Segment(t.label, chosen: t.tab == s.tab) {
-                                on press: ws_show_tab(t.key, name)
-                            }
+                            ui.Segment(t.label)
                         }
+                        on change(i): ws_show_tab(i, name)
                     }
                     if let notice = s.notice {
                         ui.Banner(notice.title, message: notice.detail, kind: .error) {
@@ -127,10 +128,11 @@ fn ws_kept_name(s: device.WorkspaceSettings, typed: Text) -> Text {
     return s.name
 }
 
-/// Show the tab `tab`, the name as typed handed over first.
-action ws_show_tab(tab: Text, name: Text) (label: "Show a tab of workspace settings") {
+/// Show the tab at `index` in the strip, counted from 0, the name as typed handed over first.
+action ws_show_tab(index: Int, name: Text) (label: "Show a tab of workspace settings") {
     ws_rename(name)
-    device.show_tab(device.workspace_settings, tab: tab)
+    let s = device.workspace_settings
+    device.show_tab(s, tab: s.tabs.map(t -> t.key).at(index) ?? "general")
 }
 
 /// Close the sheet, the name as typed handed over first.

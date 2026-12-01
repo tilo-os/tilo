@@ -189,9 +189,26 @@ tilo_test_env::scenario! {
 
     phase picking_a_tab_asks_for_it;
     {
+        // The strip reports the tab picked by where it stands, and shows the one the session
+        // shows: a tab has no press of its own, so it never lights ahead of its page.
         let (_host, called, sheet) = settings("workspace settings");
-        let people = node(sheet.tree(), "ui.Segment", "label", "People").key.clone();
-        sheet.press(&people).unwrap();
+        let tabs = sheet.tree().of_kind("ui.ViewTabs");
+        let [tabs] = tabs.as_slice() else {
+            panic!("one strip of tabs: {tabs:?}");
+        };
+        assert!(
+            tabs.of_kind("ui.Segment")
+                .iter()
+                .all(|tab| !tab.events.contains_key("press") && !tab.props.contains_key("chosen")),
+            "a tab says nothing of its own"
+        );
+        let shown = tabs.props.get("selected").cloned();
+        assert!(
+            matches!(&shown, Some(Value::Int(0))) || shown == Some(Value::some(Value::Int(0))),
+            "the strip shows General, the tab the session shows: {shown:?}"
+        );
+        let key = tabs.key.clone();
+        sheet.fire_with(&key, "change", Some(&Value::Int(1))).unwrap();
         assert_eq!(asked_names(&called), ["show_tab"]);
         assert_eq!(argument(&called, "tab"), Value::text("people"));
     }

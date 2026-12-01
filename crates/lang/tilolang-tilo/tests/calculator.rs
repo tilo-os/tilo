@@ -109,16 +109,9 @@ mod cases {
         /// The app's mode, as a person picks it from the window's modes: the tab that chooses it,
         /// which its key answers too.
         fn choose_mode(&self, mode: i64) {
-            let label = ["Calculator", "Convert", "2D graph", "3D graph"]
-                [usize::try_from(mode).unwrap_or(0)];
             let mut view = self.window();
-            let segment = of_kind(view.tree(), "ui.Segment")
-                .into_iter()
-                .find(|s| s.props.get("label").and_then(Value::as_text) == Some(label))
-                .unwrap_or_else(|| panic!("no `{label}` tab:\n{}", dump(view.tree())))
-                .key
-                .clone();
-            view.fire(&segment, "press").unwrap();
+            let modes = modes_key(&view);
+            view.fire_with(&modes, "change", Some(&Value::Int(mode))).unwrap();
             view.poll_patches().unwrap();
         }
 
@@ -167,6 +160,20 @@ mod cases {
     }
 
     /// Every button of the window, by the words it shows.
+    /// The window's modes: the tabs that choose what it shows.
+    fn modes_node(view: &ViewInstance) -> UiNode {
+        of_kind(view.tree(), "ui.ViewTabs")
+            .into_iter()
+            .find(|tabs| tabs.props.get("label").and_then(Value::as_text) == Some("Mode"))
+            .unwrap_or_else(|| panic!("no modes:\n{}", dump(view.tree())))
+            .clone()
+    }
+
+    /// The node key of the window's modes.
+    fn modes_key(view: &ViewInstance) -> String {
+        modes_node(view).key
+    }
+
     fn buttons(tree: &UiNode) -> Vec<String> {
         of_kind(tree, "ui.Button")
             .iter()
@@ -382,16 +389,30 @@ mod cases {
                     "the {label} tab answers {key}"
                 );
             }
-            // Pressing the 2D tab, as its key does, draws the graph; the calculator's tab is back.
+            // Choosing the 2D tab, as its key does, draws the graph; the calculator's tab is back.
+            // The modes report the tab chosen; a tab has no press of its own.
             let mut view = c.window();
-            let (two_d, _) = keyed(&view, "ui.Segment", "2D graph");
-            view.fire(&two_d, "press").unwrap();
+            assert!(
+                !of_kind(view.tree(), "ui.Segment")
+                    .iter()
+                    .any(|tab| tab.events.contains_key("press")),
+                "a tab has no press of its own:\n{}",
+                dump(view.tree())
+            );
+            let modes = modes_key(&view);
+            view.fire_with(&modes, "change", Some(&Value::Int(2))).unwrap();
             view.poll_patches().unwrap();
             let graph = c.window();
             assert_eq!(drawn(graph.tree()).len(), 1, "the 2D tab opens the graph");
+            let selected = modes_node(&graph).props.get("selected").cloned();
+            assert!(
+                matches!(&selected, Some(Value::Int(2)))
+                    || selected == Some(Value::some(Value::Int(2))),
+                "the modes show the 2D tab as the one chosen: {selected:?}"
+            );
             let mut back = c.window();
-            let (calculator, _) = keyed(&back, "ui.Segment", "Calculator");
-            back.fire(&calculator, "press").unwrap();
+            let modes = modes_key(&back);
+            back.fire_with(&modes, "change", Some(&Value::Int(0))).unwrap();
             back.poll_patches().unwrap();
             let calc = c.window();
             assert!(

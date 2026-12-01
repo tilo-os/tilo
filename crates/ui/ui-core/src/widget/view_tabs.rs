@@ -42,6 +42,13 @@ impl ViewTabs {
         self.map(|strip| strip.on_choose(id, f))
     }
 
+    /// The tab showing is the owner's to say: a press reports the tab and shows it only once the
+    /// owner sets it ([`Self::set_selected`]).
+    #[must_use]
+    pub fn held(self) -> Self {
+        self.map(ToggleGroup::held)
+    }
+
     #[must_use]
     pub fn on_action(self, binding: crate::tilo_actions::ActionBinding<usize>) -> Self {
         self.map(|strip| strip.on_action(binding))

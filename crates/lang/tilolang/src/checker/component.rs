@@ -275,13 +275,22 @@ impl Checker<'_> {
         if d.name == "TextInput" && self.labelled == 0 {
             self.field_is_named(d, args, span);
         }
+        if d.name == "Segment" && self.tab_bars > 0 {
+            self.tab_reports_nothing(c, &given, span);
+        }
         if let Some(block) = &c.block {
             if d.name == "Labelled" {
                 self.labelled = self.labelled.saturating_add(1);
             }
+            if d.name == "ViewTabs" {
+                self.tab_bars = self.tab_bars.saturating_add(1);
+            }
             self.component_block(n, d, block, span);
             if d.name == "Labelled" {
                 self.labelled = self.labelled.saturating_sub(1);
+            }
+            if d.name == "ViewTabs" {
+                self.tab_bars = self.tab_bars.saturating_sub(1);
             }
         }
         // The key this control declares is no conflict when its press runs the very action that
@@ -290,6 +299,29 @@ impl Checker<'_> {
             self.key_presses(&key, at, answered);
         }
         n
+    }
+
+    /// A tab has one way to be chosen (E155): the tabs' `on change(i)` reports the one a person
+    /// picks, and their `selected:` says which shows. A tab's own `on press` or `chosen:` would be
+    /// a second way, and one the tabs never run: the tab would light without its page.
+    fn tab_reports_nothing(
+        &mut self,
+        c: &UiCall,
+        given: &HashSet<String>,
+        span: Span,
+    ) {
+        let pressed = c
+            .block
+            .iter()
+            .flatten()
+            .any(|s| matches!(&s.kind, UiKind::On { event, .. } if event.name == "press"));
+        if pressed || given.contains("chosen") {
+            self.err(
+                "E155",
+                span,
+                "a tab of `ui.ViewTabs` takes no `on press` or `chosen:`: the tabs' `on change(i)` reports the tab picked, and their `selected:` says which shows".to_owned(),
+            );
+        }
     }
 
     /// A text field nobody can name is a field a screen reader and an agent cannot reach (E152):

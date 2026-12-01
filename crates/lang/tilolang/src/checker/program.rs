@@ -65,6 +65,7 @@ pub fn check_program(
         control_keys: Vec::new(),
         last_shortcut: None,
         labelled: 0,
+        tab_bars: 0,
     };
     c.begin(Ctx::Program, params, Ty::Unit, export);
     c.st.written = Written::Program;

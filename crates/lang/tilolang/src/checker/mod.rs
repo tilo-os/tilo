@@ -432,6 +432,9 @@ pub(crate) struct Checker<'a> {
     /// How many `ui.Labelled` captions the control being checked stands in: the caption names a
     /// field that has no name of its own (E152).
     labelled: u32,
+    /// How many `ui.ViewTabs` the control being checked stands in: a tab reports nothing of its
+    /// own, the tabs' `change` does (E155).
+    tab_bars: u32,
 }
 
 /// The functions of `module` whose body is one expression, by name: what a predicate reads in
@@ -539,6 +542,7 @@ fn lower(
         control_keys: Vec::new(),
         last_shortcut: None,
         labelled: 0,
+        tab_bars: 0,
     };
     for item in &module.items {
         if let Item::Op(op) = item {
@@ -835,6 +839,7 @@ pub fn check_block_expr(env: &Env, e: &ast::Expr, diags: &mut Vec<Diagnostic>) -
         control_keys: Vec::new(),
         last_shortcut: None,
         labelled: 0,
+        tab_bars: 0,
     };
     c.begin(Ctx::Block, &[], Ty::Unit, "b_main");
     c.st.proposes = true;
@@ -902,6 +907,7 @@ pub fn check_block_ui(env: &Env, body: &[ast::UiStmt], diags: &mut Vec<Diagnosti
         control_keys: Vec::new(),
         last_shortcut: None,
         labelled: 0,
+        tab_bars: 0,
     };
     c.begin(Ctx::Block, &[], Ty::View, "block");
     c.view_body(body);

@@ -374,6 +374,9 @@ pub struct ToggleGroup {
     cursor: usize,
     /// What a person's selection, by pointer, key or screen reader, runs.
     viewed: Option<ChangeCallback>,
+    /// Whether what is chosen is its owner's to say: a person's choice is reported and shown
+    /// only once the owner gives it back ([`Self::held`]).
+    held: bool,
     action: Option<ActionEmitter<usize>>,
     chosen_action: Option<ActionEmitter<Vec<usize>>>,
     chosen_state: Option<Chosen>,
@@ -456,6 +459,7 @@ impl ToggleGroup {
             presses: Vec::new(),
             cursor: 0,
             viewed: None,
+            held: false,
             action: None,
             chosen_action: None,
             chosen_state: None,
@@ -747,6 +751,15 @@ impl ToggleGroup {
         self
     }
 
+    /// What is chosen is the owner's: a person's choice is reported to [`Self::on_choose`] and
+    /// shown only once the owner says it ([`Self::set_selected`]), so the strip never shows a
+    /// choice the owner did not make.
+    #[must_use]
+    pub fn held(mut self) -> Self {
+        self.held = true;
+        self
+    }
+
     /// The person pressed choice `index` of a strip whose action they may not run here: nothing is
     /// chosen, and the press is sent, to be refused with why
     /// ([`tilo_ui_base::widget::ActionEmitter::press`]).
@@ -786,6 +799,12 @@ impl ToggleGroup {
             return;
         }
         if self.selected == index {
+            return;
+        }
+        if self.held {
+            if let Some(callback) = self.viewed.as_mut() {
+                callback(index);
+            }
             return;
         }
         if let Some(action) = &mut self.action {

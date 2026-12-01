@@ -1245,3 +1245,70 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+tilo_test_env::scenario! {
+    /// Tabs have one way to be chosen (E155): the tabs' `on change(i)` reports the tab a person
+    /// picks and their `selected:` says which shows. A tab's own press or `chosen:` would light a
+    /// tab whose page never comes, so either is refused, while a `ui.ToggleGroup`'s segments keep
+    /// both.
+    fn a_tab_has_one_way_to_be_chosen;
+
+    phase a_tabs_own_press_is_refused;
+    {
+        let (code, message) = one_error(&with_note(
+            r#"view tabs() {
+    state shown: Int = 0
+    ui.ViewTabs(selected: shown, label: "Mode") {
+        ui.Segment("One") {
+            on press: set(shown, 0)
+        }
+        ui.Segment("Two")
+    }
+}"#,
+        ));
+        assert_eq!(code, "E155", "{message}");
+        assert!(message.contains("on change(i)"), "it says what to write: {message}");
+    }
+
+    phase a_tab_saying_it_is_chosen_is_refused;
+    {
+        let (code, message) = one_error(&with_note(
+            r#"view tabs() {
+    state shown: Int = 0
+    ui.ViewTabs(selected: shown, label: "Mode") {
+        ui.Segment("One", chosen: shown == 0)
+        ui.Segment("Two")
+        on change(i): set(shown, i)
+    }
+}"#,
+        ));
+        assert_eq!(code, "E155", "{message}");
+    }
+
+    phase the_tabs_change_and_a_toggle_groups_presses_stand;
+    {
+        for fine in [
+            r#"view tabs() {
+    state shown: Int = 0
+    ui.ViewTabs(selected: shown, label: "Mode") {
+        ui.Segment("One")
+        ui.Segment("Two")
+        on change(i): set(shown, i)
+    }
+}"#,
+            r#"view sizes() {
+    state size: Int = 0
+    ui.ToggleGroup(caption: "Size") {
+        ui.Segment("Small", chosen: size == 0) {
+            on press: set(size, 0)
+        }
+        ui.Segment("Large", chosen: size == 1) {
+            on press: set(size, 1)
+        }
+    }
+}"#,
+        ] {
+            assert!(errors(&with_note(fine)).is_empty(), "{fine}");
+        }
+    }
+}

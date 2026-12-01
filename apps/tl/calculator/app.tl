@@ -286,18 +286,11 @@ view window(
         // its menu names it.
         header: {
             ui.ViewTabs(selected: mode, label: "Mode") {
-                ui.Segment("Calculator", key: "Ctrl+1") {
-                    on press: set(mode, 0)
-                }
-                ui.Segment("Convert", key: "Ctrl+2") {
-                    on press: set(mode, 1)
-                }
-                ui.Segment("2D graph", key: "Ctrl+3") {
-                    on press: set(mode, 2)
-                }
-                ui.Segment("3D graph", key: "Ctrl+4") {
-                    on press: set(mode, 3)
-                }
+                ui.Segment("Calculator", key: "Ctrl+1")
+                ui.Segment("Convert", key: "Ctrl+2")
+                ui.Segment("2D graph", key: "Ctrl+3")
+                ui.Segment("3D graph", key: "Ctrl+4")
+                on change(i): set(mode, i)
             }
             unit(deg)
         }
