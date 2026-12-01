@@ -1,0 +1,26 @@
+[package]
+name = "tilolang-rust-macros"
+version = "0.1.0"
+edition = "2024"
+publish = true
+license = "MIT"
+readme = "../tilolang-rust/README.md"
+description = "Declaring a tilolang package's resource types, actions, ops and views in Rust: the `package` attribute of tilolang-rust."
+repository.workspace = true
+homepage.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }
+serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The workspace-hack's native feature set does not build for wasm32.
+workspace-hack = { version = "0.1" }
+
+[lints]
+workspace = true

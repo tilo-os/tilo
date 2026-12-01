@@ -5,14 +5,15 @@ edition = "2024"
 publish = true
 license = "MIT"
 readme = "README.md"
-description = "The Rust a tilolang package carries: the ops its engine answers and the views it draws from Tilo's components, compiled to wasm and run in the package's own sandbox."
+description = "The Rust a tilolang package carries: the resource types and actions it declares, the ops it answers and the views it draws from Tilo's components, compiled to wasm and run in the package's own sandbox."
 repository.workspace = true
 homepage.workspace = true
 
-# Only JSON: a package's crate builds for wasm32-unknown-unknown, where it
+# Only JSON and the macro: a package's crate builds for wasm32-unknown-unknown, where it
 # runs with nothing to import.
 [dependencies]
 serde_json.workspace = true
+tilolang-rust-macros = { version = "0.1.0", path = "../tilolang-rust-macros" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The workspace-hack's native feature set does not build for wasm32.

@@ -670,20 +670,78 @@ fn compile_in_order_as(
     Ok(out)
 }
 
-/// Build the Rust crate each of `built` names (`rust: "rust"`) and carry it in the package's
-/// module: what a build that runs or ships the packages does after compiling them. A check of the
-/// sources, which runs nothing, leaves it out.
+/// The modules of the Rust crates `root` and the packages it imports carry (`rust: "rust"`), each
+/// built for wasm, by package directory: what a build that runs or ships the packages does before
+/// compiling them. Each crate's surface, the types and actions it declares in Rust, is written
+/// beside the package's sources as tilolang ([`crate::carried_rust::surface_file`]), so the
+/// compile that follows declares them as the package's own; a check, which builds no Rust, reads
+/// the same file.
 ///
 /// # Errors
 ///
-/// A crate did not build ([`crate::carried_rust::build`]).
-pub fn carry_rust(built: &mut [BuiltPackage]) -> Result<(), BuildError> {
-    for package in built {
-        if let Some(rust) = package.source.rust_crate() {
-            let carried = crate::carried_rust::build(&package.dir.join(&rust))
-                .map_err(|why| BuildError::Read(format!("{}: {why}", package.dir.display())))?;
-            package.compiled.wasm = crate::meta::with_rust(&package.compiled.wasm, &carried);
+/// A package cannot be read, a crate did not build ([`crate::carried_rust::build`]), its surface
+/// does not read, or the file could not be written.
+pub fn build_rust(
+    root: &Path,
+    search: &[PathBuf],
+    published: &[PackageMeta],
+) -> Result<Vec<(PathBuf, Vec<u8>)>, BuildError> {
+    let dirs =
+        dependency_order_with(root, search, &apps_of(published)).map_err(BuildError::Read)?;
+    let mut modules = Vec::new();
+    for dir in dirs {
+        let Some(rust) = PackageSource::read_dir(&dir)
+            .map_err(BuildError::Read)?
+            .rust_crate()
+        else {
+            continue;
+        };
+        let refused = |why: String| BuildError::Read(format!("{}: {why}", dir.display()));
+        let module = crate::carried_rust::build(&dir.join(&rust)).map_err(refused)?;
+        let file = dir.join(crate::carried_rust::surface_file(&rust));
+        match crate::carried_rust::declarations(&module, &rust).map_err(refused)? {
+            Some(declared) => {
+                if std::fs::read_to_string(&file).ok().as_deref() != Some(declared.as_str()) {
+                    std::fs::write(&file, declared)
+                        .map_err(|why| refused(format!("{}: {why}", file.display())))?;
+                }
+            }
+            None => {
+                // A crate that declares nothing in Rust any more leaves no declarations behind;
+                // a file the build did not write is the author's own.
+                if std::fs::read_to_string(&file)
+                    .is_ok_and(|text| text.starts_with(crate::carried_rust::SURFACE_HEADER))
+                {
+                    std::fs::remove_file(&file)
+                        .map_err(|why| refused(format!("{}: {why}", file.display())))?;
+                }
+            }
         }
+        modules.push((dir, module));
+    }
+    Ok(modules)
+}
+
+/// Carry each module [`build_rust`] built in the module of the package it was built for.
+///
+/// # Errors
+///
+/// A package names a crate that was not built with it.
+pub fn carry_rust(
+    built: &mut [BuiltPackage],
+    modules: &[(PathBuf, Vec<u8>)],
+) -> Result<(), BuildError> {
+    for package in built {
+        if package.source.rust_crate().is_none() {
+            continue;
+        }
+        let Some((_, carried)) = modules.iter().find(|(dir, _)| *dir == package.dir) else {
+            return Err(BuildError::Read(format!(
+                "{}: the package carries a Rust crate, which was not built with it",
+                package.dir.display()
+            )));
+        };
+        package.compiled.wasm = crate::meta::with_rust(&package.compiled.wasm, carried);
     }
     Ok(())
 }

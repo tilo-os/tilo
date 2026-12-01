@@ -2,11 +2,13 @@
 
 A tilolang package that carries its own Rust crate.
 
-- `app.tl`: the `Tally` type, its actions and its window. Every change is one of these actions,
-  so history, undo, permissions, sync and agents work on it as on any Tilo app.
-- `rust/`: the package's Rust, built against the `tilolang-rust` SDK. It answers the op `spell`
-  (`engine.call` in the `spell` action) and draws the `board` view (`engine.view` in the window)
-  from Tilo's own components; the board's buttons run the actions `app.tl` hands it.
+- `rust/`: the package's Rust, built against the `tilolang-rust` SDK. Its `#[tilolang_rust::package]`
+  module declares the `Tally` type and its actions (`increment`, `add`, `reset`, `spell`), and
+  draws the `board` view from Tilo's own components; the board's buttons run those actions.
+- `rust.tl`: what the Rust declares, as tilolang. `tilolang build` writes it; change the Rust.
+  Every change is one of the package's actions, so history, undo, permissions, sync and agents
+  work on it as on any Tilo app.
+- `app.tl`: the window, which shows the board and the words the count was spelled in.
 
 `tilolang build` compiles `rust/` to `wasm32-unknown-unknown` and carries the module in the
 package, so the one package runs on Linux, macOS, Android and the web. The runtime runs it in the

@@ -114,3 +114,319 @@ pub fn build(crate_dir: &Path) -> Result<Vec<u8>, String> {
         crate_dir.display()
     ))
 }
+
+/// The section of the crate's module its `#[tilolang_rust::package]` writes the package's surface
+/// in: the resource types, actions, ops and views it declares in Rust.
+pub const SURFACE_SECTION: &str = "tilolang.rust.surface";
+
+/// The version of the surface's shape this compiler reads.
+pub const SURFACE_VERSION: u64 = 1;
+
+/// The first line of the file the surface is declared in, which says where it comes from.
+pub const SURFACE_HEADER: &str = "// Written by `tilolang build` from the package's Rust";
+
+/// The file, beside the package's sources, that declares what its crate in `crate_dir` declares
+/// in Rust: `rust.tl` for the crate in `rust/`. `tilolang build` writes it, and the package's
+/// sources are compiled with it, so a check that builds no Rust reads the same declarations.
+#[must_use]
+pub fn surface_file(crate_dir: &str) -> String {
+    let name = Path::new(crate_dir)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("rust");
+    format!("{name}.{}", crate::source::EXTENSION)
+}
+
+#[derive(serde::Deserialize)]
+struct Surface {
+    version: u64,
+    #[serde(default)]
+    types: Vec<Type>,
+    #[serde(default)]
+    actions: Vec<Action>,
+    #[serde(default)]
+    ops: Vec<Asked>,
+}
+
+#[derive(serde::Deserialize)]
+struct Type {
+    name: String,
+    #[serde(default)]
+    doc: Vec<String>,
+    #[serde(default)]
+    root: bool,
+    fields: Vec<Field>,
+}
+
+#[derive(serde::Deserialize)]
+struct Field {
+    name: String,
+    ty: String,
+    #[serde(default)]
+    doc: Vec<String>,
+    #[serde(default)]
+    merge: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct Action {
+    name: String,
+    #[serde(default)]
+    doc: Vec<String>,
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    opts: Vec<(String, String)>,
+    params: Vec<Param>,
+}
+
+#[derive(serde::Deserialize)]
+struct Param {
+    name: String,
+    ty: String,
+    #[serde(default)]
+    resource: bool,
+    #[serde(default)]
+    writes: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct Asked {
+    name: String,
+    #[serde(default)]
+    doc: Vec<String>,
+}
+
+/// The tilolang declarations of the surface the crate's `module` carries, as the file
+/// [`surface_file`] holds them; `None` for a crate that declares nothing in Rust.
+///
+/// Each type is a `type` of the package and each op an `op`. Each action is an action of the
+/// package with the parameters, role and options the Rust gave it, so it has a tilolang action's
+/// contract exactly: what it changes, undo, grants, presses and agents. Its body hands the
+/// crate the fields of its resources and its arguments as JSON, and writes back each field the
+/// crate answered as changed, as tilolang writes it (a text spliced, a counter added to), so
+/// every change is the store's own recorded change. An action the crate refused is refused with
+/// its words, and writes nothing.
+///
+/// # Errors
+///
+/// The section is not a surface this compiler reads, or an action names a resource type the crate
+/// does not declare.
+pub fn declarations(module: &[u8], crate_dir: &str) -> Result<Option<String>, String> {
+    let Some(section) = crate::meta::custom_section(module, SURFACE_SECTION) else {
+        return Ok(None);
+    };
+    let surface: Surface = serde_json::from_slice(section)
+        .map_err(|why| format!("the Rust crate's surface does not read: {why}"))?;
+    if surface.version != SURFACE_VERSION {
+        return Err(format!(
+            "the Rust crate's surface is version {}, and this tilolang reads version \
+             {SURFACE_VERSION}: build it against the tilolang-rust of this tilolang",
+            surface.version
+        ));
+    }
+    let mut out = format!(
+        "{SURFACE_HEADER}, in `{crate_dir}/`: change the Rust, not this file.\n"
+    );
+    for ty in &surface.types {
+        out.push('\n');
+        doc(&mut out, "", &ty.doc);
+        out.push_str(&format!("type {} {{\n", ty.name));
+        for field in &ty.fields {
+            doc(&mut out, "    ", &field.doc);
+            out.push_str(&format!("    {}: {}", field.name, field.ty));
+            if let Some(merge) = &field.merge {
+                out.push_str(&format!(" merge {merge}"));
+            }
+            out.push('\n');
+        }
+        out.push_str("}\n");
+        if ty.root {
+            out.push_str(&format!("\nroot {}\n", ty.name));
+        }
+    }
+    for op in &surface.ops {
+        out.push('\n');
+        doc(&mut out, "", &op.doc);
+        out.push_str(&format!("op \"{}\"\n", op.name));
+    }
+    for action in &surface.actions {
+        out.push('\n');
+        declare_action(&mut out, &surface.types, action)?;
+    }
+    Ok(Some(out))
+}
+
+fn doc(out: &mut String, indent: &str, lines: &[String]) {
+    for line in lines {
+        if line.is_empty() {
+            out.push_str(&format!("{indent}///\n"));
+        } else {
+            out.push_str(&format!("{indent}/// {line}\n"));
+        }
+    }
+}
+
+/// The action, its op and its body: the crate asked with what it reads, and what it changed
+/// written back.
+fn declare_action(out: &mut String, types: &[Type], action: &Action) -> Result<(), String> {
+    let fields_of = |param: &Param| {
+        types
+            .iter()
+            .find(|ty| ty.name == param.ty)
+            .map(|ty| &ty.fields)
+            .ok_or_else(|| {
+                format!(
+                    "the Rust action `{}` takes `{}: {}`, which is no resource type the crate \
+                     declares",
+                    action.name, param.name, param.ty
+                )
+            })
+    };
+    out.push_str(&format!("op \"{}\"\n\n", action.name));
+    doc(out, "", &action.doc);
+    if let Some(role) = &action.role {
+        out.push_str(role);
+        out.push(' ');
+    }
+    let params: Vec<String> = action
+        .params
+        .iter()
+        .map(|param| format!("{}: {}", param.name, param.ty))
+        .collect();
+    out.push_str(&format!("action {}({})", action.name, params.join(", ")));
+    if !action.opts.is_empty() {
+        let opts: Vec<String> = action
+            .opts
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}"))
+            .collect();
+        out.push_str(&format!(" ({})", opts.join(", ")));
+    }
+    out.push_str(" {\n");
+    // What the crate reads: each resource as the array of its fields, each argument itself.
+    let mut input = Vec::new();
+    for param in &action.params {
+        if param.resource {
+            let fields: Vec<String> = fields_of(param)?
+                .iter()
+                .map(|field| format!("{{json.encode({}.{})}}", param.name, field.name))
+                .collect();
+            input.push(format!("[{}]", fields.join(",")));
+        } else {
+            input.push(format!("{{json.encode({})}}", param.name));
+        }
+    }
+    let writes: Vec<&Param> = action.params.iter().filter(|p| p.writes).collect();
+    let answer = if writes.is_empty() { "_" } else { "answer" };
+    out.push_str(&format!(
+        "    match engine.call(\"{}\", \"[{}]\") {{\n        .ok({answer}) => {{\n",
+        action.name,
+        input.join(",")
+    ));
+    if !writes.is_empty() {
+        out.push_str(
+            "            match json.decode<Map<Text>>(answer) {\n                .ok(changed) => {\n",
+        );
+        for param in writes {
+            for field in fields_of(param)? {
+                write_back(out, param, field);
+            }
+        }
+        out.push_str(
+            "                }\n                .err(why) => {\n                    std.refuse(why)\n                }\n            }\n",
+        );
+    }
+    out.push_str(
+        "        }\n        .err(why) => {\n            std.refuse(why)\n        }\n    }\n}\n",
+    );
+    Ok(())
+}
+
+/// Write `param.field` back where the crate answered it changed: a counter by what it added, so
+/// two people's additions at once both count, and every other field as tilolang sets it.
+fn write_back(out: &mut String, param: &Param, field: &Field) {
+    let place = format!("{}.{}", param.name, field.name);
+    let set = if field.merge.as_deref() == Some("counter") {
+        format!("{place} += value - {place}")
+    } else {
+        format!("{place} = value")
+    };
+    let pad = "                    ";
+    out.push_str(&format!(
+        "{pad}match changed.get(\"{place}\") {{\n\
+         {pad}    .some(text) => match json.decode<{ty}>(text) {{\n\
+         {pad}        .ok(value) => {{\n\
+         {pad}            {set}\n\
+         {pad}        }}\n\
+         {pad}        .err(why) => {{\n\
+         {pad}            std.refuse(why)\n\
+         {pad}        }}\n\
+         {pad}    }}\n\
+         {pad}    .none => {{}}\n\
+         {pad}}}\n",
+        ty = field.ty
+    ));
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "in a test these are the assertion")]
+mod tests {
+    use super::*;
+
+    fn module(surface: &str) -> Vec<u8> {
+        let mut wasm = b"\0asm\x01\0\0\0".to_vec();
+        let mut payload = Vec::new();
+        payload.push(u8::try_from(SURFACE_SECTION.len()).unwrap());
+        payload.extend_from_slice(SURFACE_SECTION.as_bytes());
+        payload.extend_from_slice(surface.as_bytes());
+        wasm.push(0);
+        let mut len = payload.len();
+        loop {
+            let byte = u8::try_from(len & 0x7f).unwrap();
+            len >>= 7;
+            if len == 0 {
+                wasm.push(byte);
+                break;
+            }
+            wasm.push(byte | 0x80);
+        }
+        wasm.extend_from_slice(&payload);
+        wasm
+    }
+
+    /// A Rust action is declared as the package's own action, asking the crate with the fields of
+    /// what it reads and writing back what it answered changed.
+    #[test]
+    fn a_rust_action_is_a_tilolang_action_that_asks_the_crate() {
+        let surface = r#"{"version":1,
+            "types":[{"name":"Tally","doc":["A count."],"root":true,"fields":[
+                {"name":"count","ty":"Int","merge":"counter"},{"name":"words","ty":"Text"}]}],
+            "actions":[{"name":"name_it","doc":["Name it."],"role":"primary",
+                "opts":[["icon",".plus"],["did","\"named it\""]],
+                "params":[{"name":"t","ty":"Tally","resource":true,"writes":true},
+                          {"name":"words","ty":"Text"}]}],
+            "ops":[{"name":"spell"}]}"#;
+        let declared = declarations(&module(surface), "rust").unwrap().unwrap();
+        assert!(declared.starts_with(SURFACE_HEADER), "{declared}");
+        for line in [
+            "/// A count.\ntype Tally {\n    count: Int merge counter\n    words: Text\n}",
+            "root Tally",
+            "op \"spell\"",
+            "op \"name_it\"",
+            "/// Name it.\nprimary action name_it(t: Tally, words: Text) (icon: .plus, did: \"named it\") {",
+            "engine.call(\"name_it\", \"[[{json.encode(t.count)},{json.encode(t.words)}],{json.encode(words)}]\")",
+            "t.count += value - t.count",
+            "t.words = value",
+            "std.refuse(why)",
+        ] {
+            assert!(declared.contains(line), "{line}\n in\n{declared}");
+        }
+        assert_eq!(declarations(b"\0asm\x01\0\0\0", "rust"), Ok(None));
+        assert!(
+            declarations(&module(r#"{"version":9}"#), "rust")
+                .unwrap_err()
+                .contains("version 9")
+        );
+    }
+}

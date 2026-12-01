@@ -2526,6 +2526,7 @@ mod tests {
         let files = report["files"].to_string();
         for file in [
             "app.tl",
+            "rust.tl",
             "rust/Cargo.toml",
             "rust/src/lib.rs",
             "rust/rust-toolchain.toml",

@@ -116,6 +116,11 @@ impl Checker<'_> {
                     if name.name == "quote" {
                         return self.builtin_quote(args, span);
                     }
+                    // `std.refuse(why)`: the action stops here and is refused with the reason,
+                    // as a `require` heading its body refuses it, and nothing it wrote is kept.
+                    if name.name == "refuse" {
+                        return self.builtin_refuse(args, span);
+                    }
                 }
                 if matches!(&base.kind, ExprKind::Ident(ns) if ns == RANDOM)
                     && self.lookup(RANDOM).is_none()
@@ -3112,6 +3117,34 @@ impl Checker<'_> {
         }
         let text = self.expr_as(&args[0].value, &Ty::Text);
         Ex::host(imp, vec![text], Ty::Text)
+    }
+
+    /// `std.refuse(why)`: refuses the running action with `why`, as a `require` that does not
+    /// hold does, wherever in its body the action finds it cannot go on: after asking its
+    /// package's Rust, say, which answered why. Only an action or a program refuses.
+    fn builtin_refuse(&mut self, args: &[ast::Arg], span: Span) -> Ex {
+        if !matches!(self.st.ctx, Ctx::Action | Ctx::Program) {
+            let who = self.st.ctx.word();
+            self.err(
+                "E044",
+                span,
+                format!("`std.refuse(why)` refuses the action running it, and {who} is none"),
+            );
+        }
+        if args.len() != 1 || args.first().is_some_and(|a| a.name.is_some()) {
+            self.err(
+                "E022",
+                span,
+                "`std.refuse` takes why, in words: `std.refuse(\"the list is full\")`",
+            );
+            for a in args {
+                let _ = self.expr(&a.value, None);
+            }
+            return Ex::error();
+        }
+        self.mark_shown(&args[0].value);
+        let why = self.expr_as(&args[0].value, &Ty::Text);
+        Ex::host(Imp::Abort, vec![why], Ty::Unit)
     }
 
     /// `std.ago(seconds)`: how long ago a count of seconds was, in the words a person reads

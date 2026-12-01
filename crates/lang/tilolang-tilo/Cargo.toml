@@ -72,6 +72,9 @@ wire-frame = { package = "tilo-wire-frame", version = "0.1.0", path = "../../pla
 tilo-workspace-emoji = { version = "0.1.0", path = "../../core/tilo-workspace-emoji" }
 
 [dev-dependencies]
+# The `--rust` template's crate, built for this machine in its tests: what a package's Rust
+# declares with `#[tilolang_rust::package]`.
+tilolang-rust = { version = "0.1.0", path = "../tilolang-rust" }
 # The self dev-dependency turns on `test-support` for this package's tests: the package sources
 # they compile (`fixtures`) are built only then.
 tilolang-tilo = { path = ".", features = ["test-support"] }

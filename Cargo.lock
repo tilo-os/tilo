@@ -23812,6 +23812,18 @@ name = "tilolang-rust"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tilolang-rust-macros",
+ "workspace-hack",
+]
+
+[[package]]
+name = "tilolang-rust-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_json",
+ "syn 2.0.117",
  "workspace-hack",
 ]
 
@@ -23904,6 +23916,7 @@ dependencies = [
  "tilolang-grayjay",
  "tilolang-mail",
  "tilolang-runtime",
+ "tilolang-rust",
  "tilolang-tilo",
  "tilolang-youtube",
  "toml 1.0.6+spec-1.1.0",

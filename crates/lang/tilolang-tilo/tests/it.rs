@@ -169,6 +169,7 @@ mod removed;
 mod resource_store;
 mod retired_fields;
 mod rich_text;
+mod rust_actions;
 mod roots_wait;
 mod save_status;
 mod scenarios;

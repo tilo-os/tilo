@@ -61,12 +61,16 @@ tilolang new my-list --from-example shared-checklist
 
 Templates are tilolang packages. For an app that needs Rust, `tilolang new NAME
 --rust` writes a tilolang package that carries its own Rust crate in `rust/`
-(`app ... (rust: "rust")`): an op its actions ask with `engine.call`, and a view
-it draws from Tilo's components with `engine.view`, whose controls run the
-package's actions. The crate builds against the `tilolang-rust` SDK; `tilolang
-build` compiles it to `wasm32-unknown-unknown` and carries it in the package,
-and the runtime runs it in the package's sandbox with nothing to import, so it
-holds no more authority than the package's tilolang.
+(`app ... (rust: "rust")`). Its `#[tilolang_rust::package]` module declares
+resource types and typed actions in Rust, which are the package's own actions
+with a tilolang action's contract: history, undo, grants, presses and agents'
+calls. It also answers ops its tilolang asks with `engine.call`, and draws views
+from Tilo's components with `engine.view`, whose controls run the package's
+actions. The crate builds against the `tilolang-rust` SDK; `tilolang build`
+compiles it to `wasm32-unknown-unknown`, carries it in the package, and writes
+what it declares beside the sources as tilolang (`rust.tl`). The runtime runs
+it in the package's sandbox with nothing to import, so it holds no more
+authority than the package's tilolang.
 
 `tilolang dev` builds the app, opens it and rebuilds on every save; the open
 document, screen and caret carry over, and a failed build leaves the last good

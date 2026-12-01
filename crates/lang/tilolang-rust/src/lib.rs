@@ -7,42 +7,86 @@
 //! it has no clock, files, network or store, and computes only from what the package's tilolang
 //! hands it.
 //!
-//! It answers two things, both asked from the package's tilolang:
+//! A package declares in Rust what it has, in one module marked [`package`]:
 //!
-//! - **ops**, `engine.call("count", input)` in an action: text in, text out (JSON by convention),
-//!   recorded with the action's run so it replays the same;
-//! - **views**, `engine.view("board", input, actions: [increment(c)])` in a view: a tree of
-//!   Tilo's own components ([`ui`]), drawn by the app window like every view. A control runs one
-//!   of the actions the view handed it, by the action's name ([`ui::Node::on`]), so every change
-//!   is the package's typed action, with history, undo and permissions.
+//! - **resource types**, `#[resource]` on a struct (`#[resource(root)]` for the app's root): a
+//!   `type` of the package, stored, synced and versioned by the system as every type is;
+//! - **actions**, `#[action(...)]` on a function of its resources (`&T` read, `&mut T` written)
+//!   and its arguments: an action of the package, with a tilolang action's contract exactly. Its
+//!   role and options are tilolang's (`#[action(primary, icon = plus, did = "added one")]`), and
+//!   so are its history, undo, grants, presses and agents' calls. A function answering
+//!   `Result<(), String>` refuses with the error, and nothing it changed is written;
+//! - **ops**, `#[op]` on `fn(&str) -> Result<String, String>`: `engine.call(op, input)` in the
+//!   package's tilolang, answered with text, recorded with the action's run so it replays the same;
+//! - **views**, `#[view]` on `fn(&str) -> Result<ui::Node, String>`: `engine.view(name, input,
+//!   actions: [...])` in a tilolang view, a tree of Tilo's own components ([`ui`]) drawn by the app
+//!   window like every view. A control runs one of the actions the view handed it, by name.
+//!
+//! `tilolang build` reads what the module declares from the module itself and writes it beside the
+//! package's sources as tilolang (`rust.tl` for the crate in `rust/`), so the package's tilolang
+//! and its agents see the Rust's types and actions as the package's own. An action's run asks the
+//! crate with its resources' fields and arguments; the crate answers the fields it changed, and the
+//! package's tilolang writes them as it writes every change: a text spliced, a counter added to.
 //!
 //! ```
-//! use tilolang_rust::{Package, ui};
+//! #[tilolang_rust::package]
+//! mod tally {
+//!     use tilolang_rust::ui;
 //!
-//! struct Hello;
-//!
-//! impl Package for Hello {
-//!     fn call(&self, op: &str, input: &str) -> Result<String, String> {
-//!         match op {
-//!             "shout" => Ok(input.to_uppercase()),
-//!             _ => Err(format!("`{op}` is no op of this package")),
-//!         }
+//!     /// A count several people bump at once.
+//!     #[resource(root)]
+//!     pub struct Tally {
+//!         /// The current count.
+//!         #[field(merge = counter)]
+//!         pub count: i64,
 //!     }
 //!
-//!     fn view(&self, name: &str, input: &str) -> Result<ui::Node, String> {
-//!         match name {
-//!             "board" => Ok(ui::stack()
-//!                 .child(ui::text(input).prop("role", "title"))
-//!                 .child(ui::button("Add one").on("press", "increment"))),
-//!             _ => Err(format!("`{name}` is no view of this package")),
+//!     /// Add one to the count.
+//!     #[action(primary, icon = plus, did = "added one")]
+//!     pub fn increment(t: &mut Tally) {
+//!         t.count += 1;
+//!     }
+//!
+//!     /// Set the count back, when there is one.
+//!     #[action(destructive, icon = rotate_ccw)]
+//!     pub fn reset(t: &mut Tally) -> Result<(), String> {
+//!         if t.count == 0 {
+//!             return Err("there is nothing to reset".to_owned());
 //!         }
+//!         t.count = 0;
+//!         Ok(())
+//!     }
+//!
+//!     /// The count, shouted.
+//!     #[op]
+//!     pub fn shout(input: &str) -> Result<String, String> {
+//!         Ok(input.to_uppercase())
+//!     }
+//!
+//!     /// The count, large, and a button that adds one.
+//!     #[view]
+//!     pub fn board(input: &str) -> Result<ui::Node, String> {
+//!         Ok(ui::stack()
+//!             .child(ui::text(input).prop("role", "display"))
+//!             .child(ui::button("Add one").on("press", "increment")))
 //!     }
 //! }
 //!
-//! tilolang_rust::export!(Hello);
+//! use tilolang_rust::Package as _;
+//! let changed = tally::Answers.call("increment", "[[41]]").unwrap();
+//! assert_eq!(changed, r#"{"t.count":"42"}"#);
+//! assert!(tally::Answers.call("reset", "[[0]]").is_err());
 //! ```
 
 pub mod ui;
+
+#[doc(hidden)]
+pub mod binding;
+
+pub use tilolang_rust_macros::package;
+
+#[doc(hidden)]
+pub use serde_json;
 
 #[doc(hidden)]
 pub mod guest;

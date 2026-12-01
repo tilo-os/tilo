@@ -84,6 +84,7 @@ fn a_package_carrying_rust_builds_releases_publishes_and_installs() {
     run(&mut new, "tilolang new --rust");
     for file in [
         "app.tl",
+        "rust.tl",
         "rust/Cargo.toml",
         "rust/src/lib.rs",
         "rust/rust-toolchain.toml",
@@ -93,8 +94,16 @@ fn a_package_carrying_rust_builds_releases_publishes_and_installs() {
             "tilolang new --rust writes {file}"
         );
     }
+    // The package checks before its first build: `rust.tl` declares what its crate does.
+    run(tilo_app(&app).arg("check").arg(&app), "tilolang check");
+    let declared = std::fs::read_to_string(app.join("rust.tl")).expect("rust.tl");
 
     run(tilo_app(&app).arg("build").arg(&app), "tilolang build");
+    assert_eq!(
+        std::fs::read_to_string(app.join("rust.tl")).expect("rust.tl"),
+        declared,
+        "the build declares what the template ships"
+    );
     let bundle = installed(&app, &app.join("target/tally.tapp"));
     assert!(
         tilolang_tilo::tilolang::meta::rust_from_wasm(&bundle.wasm).is_some(),

@@ -44,6 +44,9 @@ const TL_RUST_APP_ID: &str = "so.tilo.template.rust";
 pub const PACKAGE_RUST_TARGET: &str = "wasm32-unknown-unknown";
 const TL_RUST_README: &str = include_str!("../templates/tl/rust/README.md");
 const TL_RUST_LIB: &str = include_str!("../templates/tl/rust/rust/src/lib.rs");
+/// What the template's crate declares, as `tilolang build` writes it from the crate's module: a
+/// package made from the template checks before its first build.
+const TL_RUST_SURFACE: &str = include_str!("../templates/tl/rust/rust.tl");
 /// The tilolang package that carries a native part of its own (`tilolang new --native`).
 const TL_NATIVE_APP: &str = include_str!("../templates/tl/native/app.tl");
 const TL_NATIVE_APP_ID: &str = "so.tilo.template.native";
@@ -6125,6 +6128,7 @@ fn render_carrying_rust(spec: &AppSpec) -> Result<Vec<(PathBuf, String)>> {
             PathBuf::from("README.md"),
             retitle_readme(TL_RUST_README, &spec.title),
         ),
+        (PathBuf::from("rust.tl"), TL_RUST_SURFACE.to_owned()),
         (PathBuf::from("rust/src/lib.rs"), TL_RUST_LIB.to_owned()),
     ];
     let crate_name = format!("{}-rust", spec.package_name);
