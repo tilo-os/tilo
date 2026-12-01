@@ -1335,6 +1335,49 @@ impl Workspaces {
         pressed: Option<&tilo_actions::remote::SignedCall>,
     ) -> Result<(), tilo_peer_state::owner::WriteRefusal> {
         use tilo_peer_state::owner::WriteRefusal;
+        // Everything the write reads of its caller is taken here, and the decoding, sealing and
+        // keeping are carried on the service's writes thread: an app's write may bring a whole
+        // document, and the shell's writes come to the daemon's broker loop, which answers every
+        // app's call meanwhile.
+        let copies = self.clone();
+        let workspace = workspace.to_owned();
+        let (app, kind, record) = (app.to_owned(), kind.map(str::to_owned), record.to_owned());
+        let changes = changes.to_vec();
+        let pressed = pressed.cloned();
+        let kept = Box::pin(async move {
+            copies
+                .own_record_write_here(
+                    &workspace,
+                    (&app, kind.as_deref(), &record),
+                    &changes,
+                    pressed.as_ref(),
+                )
+                .await
+        });
+        match self.record_writes_runtime() {
+            Some(runtime) => match runtime.spawn(kept).await {
+                Ok(kept) => kept,
+                Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+                Err(_) => Err(WriteRefusal::Waiting(
+                    tilo_peer_state::MissingPrerequisite::Workspace,
+                )),
+            },
+            None => kept.await,
+        }
+    }
+
+    /// [`Self::own_record_write`] where the write runs: on the service's writes thread, never on
+    /// the thread that asked.
+    async fn own_record_write_here(
+        &self,
+        workspace: &str,
+        (app, kind, record): (&str, Option<&str>, &str),
+        changes: &[u8],
+        pressed: Option<&tilo_actions::remote::SignedCall>,
+    ) -> Result<(), tilo_peer_state::owner::WriteRefusal> {
+        use tilo_peer_state::owner::WriteRefusal;
+        #[cfg(test)]
+        kept_on::parsed();
         if self.workspace(workspace).await.is_err() {
             return Err(WriteRefusal::Waiting(
                 tilo_peer_state::MissingPrerequisite::Workspace,
@@ -1489,6 +1532,7 @@ pub(crate) mod kept_on {
     use std::thread::ThreadId;
 
     static THREADS: Mutex<Vec<ThreadId>> = Mutex::new(Vec::new());
+    static PARSED: Mutex<Vec<ThreadId>> = Mutex::new(Vec::new());
 
     pub(super) fn note() {
         THREADS
@@ -1497,9 +1541,25 @@ pub(crate) mod kept_on {
             .push(std::thread::current().id());
     }
 
+    /// The changes of a write are being decoded and sealed here.
+    pub(super) fn parsed() {
+        PARSED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(std::thread::current().id());
+    }
+
     /// Every thread a change was kept on so far, in this test process.
     pub(crate) fn threads() -> Vec<ThreadId> {
         THREADS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Every thread a change was decoded and sealed on so far, in this test process.
+    pub(crate) fn parsed_threads() -> Vec<ThreadId> {
+        PARSED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
@@ -1761,19 +1821,28 @@ mod tests {
         let written_in = workspace.clone();
         let asking_thread = std::thread::spawn(move || {
             let _asking = asking.enter();
+            let asked_on = std::thread::current().id();
             let written = futures::executor::block_on(async move {
                 workspaces
                     .own_record_write(&written_in, (NOTES, None, "plan"), &changes, None)
                     .await
             });
-            let _ = answered.send(written);
+            let _ = answered.send((asked_on, written));
         });
-        let written = tokio::time::timeout(std::time::Duration::from_secs(10), heard)
+        let (asked_on, written) = tokio::time::timeout(std::time::Duration::from_secs(10), heard)
             .await
             .expect("the write is kept though the runtime that asked drives nothing")
             .expect("the thread that asked answers");
         written.expect("the write is taken");
         asking_thread.join().unwrap();
+        // The changes are decoded there too: the broker's loop, which the shell's writes reach,
+        // answers every app meanwhile, and a whole document's changes take long to read.
+        let parsed_on = super::kept_on::parsed_threads();
+        assert!(!parsed_on.is_empty(), "the write's changes were decoded");
+        assert!(
+            !parsed_on.contains(&asked_on),
+            "the record's changes are not decoded on the thread that asked"
+        );
         assert_eq!(
             title_in(host.workspaces(), &workspace, "plan")
                 .await
