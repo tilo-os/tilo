@@ -249,3 +249,71 @@ d-j7nmhek2 = Messseite
     .w-it-holds-no-files-and-no = Er enthält keine Dateien und keine Ordner.
 
 d-egkyccty = Messzeile
+
+d-y6lemk62 = Summen
+    .doc = Was ein Ordner und jeder Ordner darunter enthält, wie ein Lauf durch den Dateidienst es zusammenzählt.
+    .noun = { $count ->
+        [one] Summe
+       *[other] Summen
+    }
+
+d-vyej3sfv = Bytes
+
+d-syq2h6ap = Dateien
+
+d-jk2demhk = Nicht lesbar
+
+d-y6lemk62-filter-bytes = Bytes
+
+d-y6lemk62-filter-files = Dateien
+
+d-y6lemk62-filter-unreadable = Nicht lesbar
+
+d-ljcbgrru = Offen
+    .doc = Die Ordner eines gewählten Ordners, die der Dateidienst noch lesen muss, und wie weit der Lauf durch sie gekommen ist: Der eigene Prozess der App hat keinen Weg zu einem Ordner, den sie nicht angelegt hat.
+
+d-42b2fm66 = Offen bei
+
+d-5yno3r44 = Lauf
+    .doc = Wie ein gewählter Ordner gemessen wird: indem er durchlaufen wird, statt durch den Scan des Geräts.
+
+d-5hwszxkf-filter-todo_at = Offen bei
+
+d-5hwszxkf-filter-walking = Lauf
+
+d-3b3h5bnw = Durchlaufen
+    .doc = Wie weit der Lauf durch einen gewählten Ordner gekommen ist: was jeder Schub antwortet und was der Auftrag des Laufs enthält.
+    .noun = { $count ->
+        [one] Durchlauf
+       *[other] Durchläufe
+    }
+
+d-euqu4mj5 = Erledigt
+
+d-433zilpx = Gesamt
+
+d-d5u3due6 = Fertig
+
+d-3b3h5bnw-filter-done = Erledigt
+
+d-3b3h5bnw-filter-total = Gesamt
+
+d-3b3h5bnw-filter-finished = Fertig
+
+d-jfulsfds = Gewählten Ordner messen
+    .doc = Misst den Ordner, den die Person gewählt hat, und liest ihn über den Dateidienst des Geräts: Zu einem gewählten Ordner hat der eigene Prozess der App keinen Weg, und jeder Ordner darunter wird so gelesen, wie die Auswahl den darüber geöffnet hat.
+    .w-a-folder-is-named-by-the = ein Ordner wird durch den Pfad benannt, den die Person gewählt hat
+
+d-jfulsfds-path = Pfad
+
+d-jzjvopww = Laufschritt
+    .doc = Ein Schub des Laufs durch einen gewählten Ordner: Er liest die nächsten Ordner und zählt ihre Bäume über den Dateidienst zusammen, sodass jeder Ordner sagt, was sein Baum belegt; der Lauf endet, wenn keiner mehr übrig ist.
+
+d-jzjvopww-j = J
+
+d-oezxmwbf = Baumsummen
+    .doc = Was `next` und jeder Ordner darunter enthalten, gelesen über den Dateidienst: Jeder Ordner, den die Auswahl geöffnet hat, wird einmal aufgeführt, und einer, der nicht lesbar ist, wird gezählt, statt den Lauf anzuhalten.
+
+d-oezxmwbf-path = Pfad
+
+d-27xf46al = Gewählten Ordner messen

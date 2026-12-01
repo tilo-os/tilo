@@ -904,7 +904,6 @@ readers = [
   "crates/lang/tilolang-cli/src/describe.rs",
   "crates/lang/tilolang-cli/src/examples.rs",
   "crates/lang/tilolang-cli/src/action_routes.rs",
-  "crates/lang/tilolang-cli/src/package.rs",
 ]
 
 
@@ -986,6 +985,7 @@ inputs = [
   "apps/tl/",
   "apps/tl/gallery/",
   "examples/apps/",
+  "examples/rust-tally/",
   "crates/lang/tilolang-tilo/tests/native-chat/",
   # The Rust-app template whose crate and package the rust-actions test compiles as one.
   "crates/lang/tilo-app-builder/templates/tl/rust/",
@@ -1020,6 +1020,10 @@ inputs = [
 ]
 readers = [
   "crates/lang/tilolang-tilo/examples/write_rate.rs",
+  "crates/lang/tilolang-tilo/tests/backups_sheet.rs",
+  "crates/lang/tilolang-tilo/tests/example_rust_tally.rs",
+  "crates/lang/tilolang-tilo/tests/notes_window.rs",
+  "crates/lang/tilolang-tilo/tests/video.rs",
   "crates/lang/tilolang-tilo/src/captures.rs",
   "crates/lang/tilolang-tilo/src/fixtures.rs",
   "crates/lang/tilolang-tilo/src/import_cost.rs",
@@ -1210,9 +1214,14 @@ inputs = [
   "crates/ui/ui-base/locales/",
   "scripts/headless-examples/agent-tilolang/release.json",
   "crates/core/workspace-records/accounts-package.json",
+  # The Rust-app tests run the rust-tally example from its sources.
+  "examples/rust-tally/",
 ]
 readers = [
   "crates/lang/tilolang-process/examples/process_cost.rs",
+  "crates/lang/tilolang-process/src/window/rust_app.rs",
+  "crates/lang/tilolang-process/tests/window/hosted/packages.rs",
+  "crates/lang/tilolang-process/tests/window/rust_app.rs",
   "crates/lang/tilolang-process/src/main.rs",
   "crates/lang/tilolang-process/src/task.rs",
   "crates/lang/tilolang-process/src/phrases.rs",
@@ -1578,7 +1587,10 @@ readers = [
   "crates/lang/tilo-app-builder/src/capability_usage.rs",
   # Android packaging copies the standalone font catalog out of the SDK.
   "crates/lang/tilo-app-builder/src/android.rs",
-  "crates/lang/tilo-app-builder/src/resource_kinds.rs",
+  # Settings' manifest test reads the package as it ships; the Rust-app template runs its package
+  # from beside its crate.
+  "crates/lang/tilo-app-builder/src/tilolang_package.rs",
+  "crates/lang/tilo-app-builder/templates/tl/rust/program.rs",
 ]
 
 [[cargo]]
@@ -2510,3 +2522,15 @@ check = "web-node-tests"
 suite = "os/containers/tilo-lounge/test-user-stories.sh"
 reason = "walks people through the product — a fresh tilo.sh stack in browser profiles, or headless Tilo shells — and judges each recording with a model at Anthropic's API; its checks run on the schedule and by dispatch, not on a change"
 check = "user-stories-shell/{story}"
+
+[[cargo]]
+package = "tilo-rt"
+# The panic boundary's test trims its own binary's symbols as the image build does.
+inputs = ["os/scripts/trim-symbols.sh"]
+readers = ["crates/platform/tilo-rt/src/panic_boundary.rs"]
+
+[[cargo]]
+package = "tilo-layout-check"
+# The restage test captures the lock screen's package from its scenarios.
+inputs = ["apps/tl/lock/"]
+readers = ["tools/layout-check/tests/layout_check.rs"]
