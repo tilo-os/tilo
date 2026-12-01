@@ -437,6 +437,10 @@ enum Services {
     Failed(String),
 }
 
+/// The sign-ins' secrets for links made once the person's services serve them, each with the
+/// account and the person it was answered for.
+type Arriving = HashMap<[u8; 32], (u32, [u8; 32])>;
+
 /// The daemon's seats: its admission, and the device it answers for.
 #[derive(Clone)]
 pub(crate) struct Seats {
@@ -462,6 +466,10 @@ pub(crate) struct Seats {
     /// The one-use secrets a founding sign-in answers, each for the account that may redeem it,
     /// until a process redeems it as its link.
     founding: Arc<Mutex<HashMap<[u8; 32], u32>>>,
+    /// The one-use secrets a sign-in answers while the person's services are not serving them
+    /// yet, each for the account and the person it signed in as: redeemed for the person's link
+    /// once their services serve them.
+    arriving: Arc<Mutex<Arriving>>,
     /// The seats whose links were admitted, by account and process ([`seat_key`]), for as long
     /// as this daemon runs.
     links: Arc<Mutex<HashMap<SeatKey, SeatLink>>>,
@@ -480,6 +488,7 @@ impl Seats {
             started: Arc::default(),
             keys: Arc::default(),
             founding: Arc::default(),
+            arriving: Arc::default(),
             links: Arc::default(),
         }
     }
@@ -611,6 +620,54 @@ impl Seats {
     /// founding link and no other.
     fn redeem_founding(&self, token: &[u8; 32]) -> Option<u32> {
         self.founding.lock_recover().remove(token)
+    }
+
+    /// A one-use secret the sign-in of the account `uid` as `person` answers while the person's
+    /// services do not serve them yet: the session redeems it as soon as it starts, and is linked
+    /// once they serve the person, however long their start takes.
+    fn arriving_token(&self, uid: u32, person: [u8; 32]) -> [u8; 32] {
+        let token: [u8; 32] = rand::random();
+        self.arriving.lock_recover().insert(token, (uid, person));
+        token
+    }
+
+    /// The account and person `token`, a secret of a sign-in that came before the person's
+    /// services served them, was made for, without taking it.
+    fn arriving_holder(&self, token: &[u8; 32]) -> Option<(u32, [u8; 32])> {
+        self.arriving.lock_recover().get(token).copied()
+    }
+
+    /// The person's services for the session of `uid` redeeming a sign-in's secret `holder`'s
+    /// sign-in as `person` was answered before they served them: the link is theirs to make once
+    /// they do. Only that account's session redeems it, never an app.
+    async fn arriving_shells(
+        &self,
+        uid: u32,
+        is_app: bool,
+        holder: u32,
+        person: [u8; 32],
+    ) -> Result<Arc<dyn Shells>, String> {
+        if is_app || holder != uid {
+            return Err("this shell link was made for another account's sign-in".to_owned());
+        }
+        self.shells_serving(person).await
+    }
+
+    /// The person's services once they serve `person`: a start that failed answers why.
+    async fn shells_serving(&self, person: [u8; 32]) -> Result<Arc<dyn Shells>, String> {
+        let mut served = self.shells.subscribe();
+        loop {
+            let state = served.borrow_and_update().clone();
+            match state {
+                Services::Running(shells) if shells.serves(person) => return Ok(shells),
+                Services::Failed(why) => return Err(why),
+                Services::Running(_) | Services::Starting => {}
+            }
+            served
+                .changed()
+                .await
+                .map_err(|_| "this daemon is stopping".to_owned())?;
+        }
     }
 
     /// Keep that the seat `(uid, pid)` redeems a founding link: the process this daemon admits
@@ -1036,7 +1093,13 @@ impl Seats {
             // kept by the person's services, so a token waits for them before it is read; a
             // process with no record is no seat at all, and is refused at once, never after a
             // wait.
-            let (person, shells) = if let Some(token) = token {
+            let arriving = token.and_then(|token| seats.arriving_holder(&token));
+            let (person, shells) = if let Some((holder, person)) = arriving {
+                match seats.arriving_shells(uid, is_app, holder, person).await {
+                    Ok(shells) => (person, shells),
+                    Err(why) => return refusal(why),
+                }
+            } else if let Some(token) = token {
                 let shells = match seats.shells().await {
                     Ok(shells) => shells,
                     Err(why) => return refusal(why),
@@ -1075,6 +1138,10 @@ impl Seats {
                 return refusal("this seat's shell is linked already".to_owned());
             }
             let made = match token {
+                Some(token) if arriving.is_some() => {
+                    seats.arriving.lock_recover().remove(&token);
+                    shells.link_for(person, seat_id)
+                }
                 Some(token) => shells.redeem(token, seat_id),
                 None => shells.link_for(person, seat_id),
             };
@@ -1443,9 +1510,7 @@ impl Seats {
         self.admission.signed_in(seat.uid, uid, held.person)?;
         self.keys.lock_recover().remove(&uid);
         let importing = request.get("importing").and_then(Value::as_bool) == Some(true);
-        // The secret the session root starts redeems for its link: none while the person's
-        // services have not started, and the session asks for its link itself, which is answered
-        // once they run.
+        // The secret the session root starts redeems for its link.
         let state = self.shells.borrow().clone();
         let served = match state {
             Services::Running(shells) => Some(shells),
@@ -1455,16 +1520,19 @@ impl Seats {
         // secret made for another person's services is one this account's link is refused. So
         // none is handed until they serve this account's person, which the sign-in is answered
         // again for.
-        let token = served
-            .filter(|shells| shells.serves(held.person))
-            .and_then(|shells| {
-                shells
-                    .token(importing)
-                    .inspect_err(|error| {
-                        tracing::warn!(%error, "the person who signed in has no token for their shell");
-                    })
-                    .ok()
-            });
+        let token = match served.filter(|shells| shells.serves(held.person)) {
+            Some(shells) => shells
+                .token(importing)
+                .inspect_err(|error| {
+                    tracing::warn!(%error, "the person who signed in has no token for their shell");
+                })
+                .ok(),
+            // Their services do not serve them yet (they start, or serve another person's part
+            // until theirs does): the session is answered a secret of the daemon's own, which it
+            // redeems for their link once they do. Without it a session started now would have
+            // no link at all, and read and write none of their workspaces.
+            None => Some(self.arriving_token(uid, held.person)),
+        };
         let shell = token.is_some();
         Ok(json!({
             "person": hex::encode(held.person),

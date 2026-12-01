@@ -1350,6 +1350,12 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     assert!(!failed, "{why}");
     let (failed, why) = act(ROOT, "seats#joined", json!({"uid": BOB}));
     assert!(failed && why.contains("already"), "{why}");
+    // Her account on that computer holds no proof of her, so the sign-in pam_tilo says names
+    // only the account, and it comes before her services serve her (a box's session starts as
+    // her services do): the daemon answers it as her, with the secret her session redeems for
+    // her link once they serve her.
+    let (failed, early) = act(ROOT, "seats#signed-in", json!({"uid": ADA, "importing": false}));
+    assert!(!failed && early.contains(&hex::encode(person)), "{early}");
     // Only root says who signed in: neither Ada herself nor the daemon's own account may.
     for by in [ADA, DAEMON] {
         let (failed, why) = act(by, "seats#signed-in", signing_in.clone());
@@ -1393,6 +1399,10 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
         let answer: Value = serde_json::from_str(text).unwrap();
         answer["token"].as_str().expect("a token").to_owned()
     };
+    // The session that signed in before her services served her is linked as her now, and the
+    // daemon names her to it.
+    shells.reaches(redeem(token_of(&early)));
+    assert_eq!(who(ADA)["person"], hex::encode(person), "{}", who(ADA));
     let mut importing = signing_in.clone();
     importing["importing"] = json!(true);
     let (signed_in, _) = act_handed(ROOT, "seats#signed-in", importing);
