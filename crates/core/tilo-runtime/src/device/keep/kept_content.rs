@@ -105,6 +105,45 @@ const HOUR_MS: u64 = 3_600_000;
 /// What a chunk of a file is held by: the file's manifest, by its address.
 const MANIFEST_HOLDER: &str = "manifest:";
 
+/// A content's address: the 32 bytes its lowercase hex names. The host keeps what it holds of
+/// every file a workspace keeps, so each is held by its bytes, never by its hex.
+type Address = [u8; 32];
+
+/// The address `hash` names in hex, `None` for one that names none: content no check of its
+/// bytes could keep.
+fn address(hash: &str) -> Option<Address> {
+    let mut address = [0_u8; 32];
+    hex::decode_to_slice(hash, &mut address).ok()?;
+    Some(address)
+}
+
+/// Who holds content the host keeps: a member, by the person a device belongs to (or the device
+/// itself for one that belongs to nobody), or the file whose manifest lists it as a chunk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Holder {
+    Member([u8; 32]),
+    File(Address),
+}
+
+impl Holder {
+    /// The holder the ledger names `name`: a member in hex, or a manifest after
+    /// [`MANIFEST_HOLDER`].
+    fn named(name: &str) -> Option<Self> {
+        match name.strip_prefix(MANIFEST_HOLDER) {
+            Some(manifest) => address(manifest).map(Self::File),
+            None => address(name).map(Self::Member),
+        }
+    }
+
+    /// How the ledger names it.
+    fn name(&self) -> String {
+        match self {
+            Self::Member(member) => hex::encode(member),
+            Self::File(manifest) => format!("{MANIFEST_HOLDER}{}", hex::encode(manifest)),
+        }
+    }
+}
+
 /// The limits the host keeps content within: each workspace's own policy, as
 /// its governance last said it, and what its person lets it keep for one
 /// workspace. Both are read when the host opens a workspace and again as the
@@ -192,11 +231,48 @@ struct Arrival {
     bytes: Vec<u8>,
 }
 
-/// Content the host keeps: its app, and who holds it.
+/// Content the host keeps: its app, and who holds it, in order. Most content has one holder: a
+/// list of them takes the room they need, where a set takes a node of many.
 #[derive(Clone, Debug, Default)]
 struct Holding {
-    app: String,
-    holders: BTreeSet<String>,
+    app: Arc<str>,
+    holders: Vec<Holder>,
+}
+
+impl Holding {
+    /// Add `holder`: whether it was not among them.
+    fn insert(&mut self, holder: Holder) -> bool {
+        match self.holders.binary_search(&holder) {
+            Ok(_) => false,
+            Err(at) => {
+                self.holders.insert(at, holder);
+                true
+            }
+        }
+    }
+
+    /// Take `holder` away: whether it was among them.
+    fn remove(&mut self, holder: &Holder) -> bool {
+        match self.holders.binary_search(holder) {
+            Ok(at) => {
+                self.holders.remove(at);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Whether a file's manifest holds it.
+    fn by_file(&self) -> bool {
+        self.holders
+            .iter()
+            .any(|holder| matches!(holder, Holder::File(_)))
+    }
+
+    /// How the ledger names its holders.
+    fn names(&self) -> Vec<String> {
+        self.holders.iter().map(Holder::name).collect()
+    }
 }
 
 /// What the host holds of the content its workspaces' members pushed.
@@ -212,14 +288,14 @@ struct State {
     /// The addresses of the content in [`Self::arrivals`] or being written,
     /// with whoever else pushed it meanwhile: answered once it is kept.
     storing: BTreeMap<(String, String), Pushers>,
-    /// The content each workspace keeps, by hash: its app and who holds it.
-    holds: BTreeMap<String, BTreeMap<String, Holding>>,
+    /// The content each workspace keeps, by address: its app and who holds it.
+    holds: BTreeMap<String, BTreeMap<Address, Holding>>,
     /// The content refused past a limit, by workspace and hash: the record
     /// the workspace keeps of it, as the host last read or wrote it.
     refused: BTreeMap<String, BTreeMap<String, ContentRefusalRecord>>,
-    /// The content the host keeps by workspace and hash: the member whose
+    /// The content the host keeps by workspace and address: the member whose
     /// push it kept it from, and how many bytes it is.
-    kept: BTreeMap<(String, String), ([u8; 32], u64)>,
+    kept: BTreeMap<String, BTreeMap<Address, ([u8; 32], u64)>>,
     /// What the host took in of each member's files, by workspace and member
     /// ([`KeptContent::member_of`]): the person a device belongs to, or the
     /// device for one that belongs to nobody the workspace knows.
@@ -232,6 +308,20 @@ struct State {
     /// Who each workspace's devices belong to, as it last said: who a push
     /// is taken from, the poster a refusal names, and the people who read it.
     people: BTreeMap<String, People>,
+    /// The apps content is held for, each once: every holding of an app's names the same one.
+    apps: BTreeSet<Arc<str>>,
+}
+
+impl State {
+    /// `app`, as every holding of it names it.
+    fn app(&mut self, app: &str) -> Arc<str> {
+        if let Some(named) = self.apps.get(app) {
+            return Arc::clone(named);
+        }
+        let named: Arc<str> = Arc::from(app);
+        self.apps.insert(Arc::clone(&named));
+        named
+    }
 }
 
 /// The content a hosted workspace's members push to the host that serves
@@ -475,10 +565,11 @@ impl KeptContent {
         known: &BTreeSet<[u8; 32]>,
         members: &BTreeSet<[u8; 32]>,
     ) {
-        let known: BTreeSet<String> = known.iter().map(hex::encode).collect();
-        let members: BTreeSet<String> = members.iter().map(hex::encode).collect();
-        let departed = |holder: &String| known.contains(holder) && !members.contains(holder);
-        let changed: Vec<String> = {
+        let departed = |holder: &Holder| match holder {
+            Holder::Member(member) => known.contains(member) && !members.contains(member),
+            Holder::File(_) => false,
+        };
+        let changed: Vec<Address> = {
             let mut state = self.state.lock_recover();
             let Some(holds) = state.holds.get_mut(workspace) else {
                 return;
@@ -488,7 +579,7 @@ impl KeptContent {
                 .filter_map(|(hash, holding)| {
                     let before = holding.holders.len();
                     holding.holders.retain(|holder| !departed(holder));
-                    (holding.holders.len() != before).then(|| hash.clone())
+                    (holding.holders.len() != before).then_some(*hash)
                 })
                 .collect();
             drop(state);
@@ -496,7 +587,7 @@ impl KeptContent {
         };
         let mut entries = Vec::new();
         for hash in changed {
-            self.held_changed(workspace, &hash, &mut entries);
+            self.held_changed(workspace, hash, &mut entries);
         }
         self.ledger.note_all(workspace, &entries);
     }
@@ -686,11 +777,14 @@ impl KeptContent {
         bytes: u64,
         at: u64,
     ) -> bool {
-        let key = (workspace.to_owned(), hash.to_owned());
-        if state.kept.contains_key(&key) {
+        let Some(hash) = address(hash) else {
+            return false;
+        };
+        let kept = state.kept.entry(workspace.to_owned()).or_default();
+        if kept.contains_key(&hash) {
             return false;
         }
-        state.kept.insert(key, (member, bytes));
+        kept.insert(hash, (member, bytes));
         let taken = state
             .taken
             .entry(workspace.to_owned())
@@ -717,27 +811,38 @@ impl KeptContent {
         let entries = self.ledger.read(workspace, |hash| store.has(hash));
         let now = now_ms();
         let mut state = self.state.lock_recover();
-        let ledgered: std::collections::BTreeSet<String> =
-            entries.iter().map(|entry| entry.hash.clone()).collect();
+        let ledgered: std::collections::BTreeSet<Address> = entries
+            .iter()
+            .filter_map(|entry| address(&entry.hash))
+            .collect();
         let arrived: Vec<(String, ([u8; 32], u64))> = state
             .kept
-            .iter()
-            .filter(|((held, hash), _)| held == workspace && !ledgered.contains(hash))
-            .map(|((_, hash), counted)| (hash.clone(), *counted))
+            .remove(workspace)
+            .into_iter()
+            .flatten()
+            .filter(|(hash, _)| !ledgered.contains(hash))
+            .map(|(hash, counted)| (hex::encode(hash), counted))
             .collect();
-        state.kept.retain(|(held, _), _| held != workspace);
         state.taken.remove(workspace);
         state.kept_bytes.remove(workspace);
         state.holds.remove(workspace);
         for entry in entries {
-            if !entry.held.is_empty() {
-                state.holds.entry(workspace.to_owned()).or_default().insert(
-                    entry.hash.clone(),
-                    Holding {
-                        app: entry.app.clone(),
-                        holders: entry.held.iter().cloned().collect(),
-                    },
-                );
+            if !entry.held.is_empty()
+                && let Some(hash) = address(&entry.hash)
+            {
+                let mut holders: Vec<Holder> = entry
+                    .held
+                    .iter()
+                    .filter_map(|name| Holder::named(name))
+                    .collect();
+                holders.sort_unstable();
+                holders.dedup();
+                let app = state.app(&entry.app);
+                state
+                    .holds
+                    .entry(workspace.to_owned())
+                    .or_default()
+                    .insert(hash, Holding { app, holders });
             }
             let Some(member) = hex::decode(&entry.member)
                 .ok()
@@ -1382,23 +1487,23 @@ impl KeptContent {
         from: [u8; 32],
         entries: &mut Vec<ledger::Entry>,
     ) {
+        let Some(hash) = address(hash) else {
+            return;
+        };
         let added = {
             let mut state = self.state.lock_recover();
-            let member = hex::encode(Self::member_of(&state, workspace, &from));
+            let member = Holder::Member(Self::member_of(&state, workspace, &from));
+            let app = state.app(app);
             let holding = state
                 .holds
                 .entry(workspace.to_owned())
                 .or_default()
-                .entry(hash.to_owned())
+                .entry(hash)
                 .or_insert_with(|| Holding {
-                    app: app.to_owned(),
-                    holders: BTreeSet::new(),
+                    app,
+                    holders: Vec::new(),
                 });
-            let by_file = holding
-                .holders
-                .iter()
-                .any(|holder| holder.starts_with(MANIFEST_HOLDER));
-            let added = !by_file && holding.holders.insert(member);
+            let added = !holding.by_file() && holding.insert(member);
             drop(state);
             added
         };
@@ -1415,77 +1520,85 @@ impl KeptContent {
         workspace: &str,
         manifest: &str,
         app: &str,
-        chunks: Vec<String>,
+        chunks: Vec<Address>,
         entries: &mut Vec<ledger::Entry>,
     ) {
-        let holder = format!("{MANIFEST_HOLDER}{manifest}");
+        let Some(holder) = address(manifest).map(Holder::File) else {
+            return;
+        };
         {
             let mut state = self.state.lock_recover();
+            let app = state.app(app);
             let holds = state.holds.entry(workspace.to_owned()).or_default();
             for chunk in &chunks {
-                let holding = holds.entry(chunk.clone()).or_insert_with(|| Holding {
-                    app: app.to_owned(),
-                    holders: BTreeSet::new(),
+                let holding = holds.entry(*chunk).or_insert_with(|| Holding {
+                    app: Arc::clone(&app),
+                    holders: Vec::new(),
                 });
                 holding
                     .holders
-                    .retain(|held| held.starts_with(MANIFEST_HOLDER));
-                holding.holders.insert(holder.clone());
+                    .retain(|held| matches!(held, Holder::File(_)));
+                holding.insert(holder);
             }
             drop(state);
         }
         for chunk in chunks {
-            self.held_changed(workspace, &chunk, entries);
+            self.held_changed(workspace, chunk, entries);
         }
     }
 
     /// The member of the device `from` let go of its hold on `hash` in
     /// `workspace`: the content goes when no one holds it any more.
     fn release(&self, workspace: &str, from: [u8; 32], hash: &str) {
-        let hash = hash.to_ascii_lowercase();
+        let Some(hash) = address(hash) else {
+            return;
+        };
         let released = {
             let mut state = self.state.lock_recover();
-            let member = hex::encode(Self::member_of(&state, workspace, &from));
+            let member = Holder::Member(Self::member_of(&state, workspace, &from));
             state
                 .holds
                 .get_mut(workspace)
                 .and_then(|holds| holds.get_mut(&hash))
-                .is_some_and(|holding| holding.holders.remove(&member))
+                .is_some_and(|holding| holding.remove(&member))
         };
         let mut entries = Vec::new();
         if released {
-            self.held_changed(workspace, &hash, &mut entries);
+            self.held_changed(workspace, hash, &mut entries);
         }
         self.ledger.note_all(workspace, &entries);
     }
 
     /// Who holds `hash` in `workspace` changed: noted in `entries` for the batch's ledger write,
     /// and the content let go when no one holds it, with the chunks only its file held.
-    fn held_changed(&self, workspace: &str, hash: &str, entries: &mut Vec<ledger::Entry>) {
-        let holding = self
-            .state
-            .lock_recover()
-            .holds
-            .get(workspace)
-            .and_then(|holds| holds.get(hash))
-            .cloned()
-            .unwrap_or_default();
-        let (member, bytes, at) = self
-            .state
-            .lock_recover()
-            .kept
-            .get(&(workspace.to_owned(), hash.to_owned()))
-            .map_or_else(
-                || (String::new(), 0, now_ms()),
-                |(member, bytes)| (hex::encode(member), *bytes, now_ms()),
-            );
+    fn held_changed(&self, workspace: &str, hash: Address, entries: &mut Vec<ledger::Entry>) {
+        let (holding, kept) = {
+            let state = self.state.lock_recover();
+            (
+                state
+                    .holds
+                    .get(workspace)
+                    .and_then(|holds| holds.get(&hash))
+                    .cloned()
+                    .unwrap_or_default(),
+                state
+                    .kept
+                    .get(workspace)
+                    .and_then(|kept| kept.get(&hash))
+                    .copied(),
+            )
+        };
+        let (member, bytes, at) = kept.map_or_else(
+            || (String::new(), 0, now_ms()),
+            |(member, bytes)| (hex::encode(member), bytes, now_ms()),
+        );
         entries.push(ledger::Entry {
-            hash: hash.to_owned(),
+            hash: hex::encode(hash),
             member,
             bytes,
             at,
-            app: holding.app.clone(),
-            held: holding.holders.iter().cloned().collect(),
+            app: holding.app.to_string(),
+            held: holding.names(),
         });
         if !holding.holders.is_empty() {
             return;
@@ -1496,10 +1609,12 @@ impl KeptContent {
     /// Let go of `hash` in `workspace`, which no one holds: from the store,
     /// from what the workspace's totals count, and, for a file's manifest,
     /// the hold it had on its chunks.
-    fn collect(&self, workspace: &str, hash: &str, entries: &mut Vec<ledger::Entry>) {
+    fn collect(&self, workspace: &str, address: Address, entries: &mut Vec<ledger::Entry>) {
         let Ok(store) = self.store.get(workspace) else {
             return;
         };
+        let hash = hex::encode(address);
+        let hash = hash.as_str();
         let chunks = store.read(hash).as_deref().and_then(chunks_of);
         if let Err(error) = store.release(hash) {
             tracing::warn!(%workspace, %hash, %error, "content no one holds was not let go");
@@ -1510,13 +1625,15 @@ impl KeptContent {
             let app = state
                 .holds
                 .get_mut(workspace)
-                .and_then(|holds| holds.remove(hash))
+                .and_then(|holds| holds.remove(&address))
                 .map(|holding| holding.app);
             if let Some(app) = app {
                 self.workspaces.content_let_go(workspace, &app, hash);
             }
-            if let Some((member, bytes)) =
-                state.kept.remove(&(workspace.to_owned(), hash.to_owned()))
+            if let Some((member, bytes)) = state
+                .kept
+                .get_mut(workspace)
+                .and_then(|kept| kept.remove(&address))
             {
                 if let Some(taken) = state
                     .taken
@@ -1530,7 +1647,7 @@ impl KeptContent {
                 }
             }
         }
-        let holder = format!("{MANIFEST_HOLDER}{hash}");
+        let holder = Holder::File(address);
         for chunk in chunks.unwrap_or_default() {
             let released = self
                 .state
@@ -1538,9 +1655,9 @@ impl KeptContent {
                 .holds
                 .get_mut(workspace)
                 .and_then(|holds| holds.get_mut(&chunk))
-                .is_some_and(|holding| holding.holders.remove(&holder));
+                .is_some_and(|holding| holding.remove(&holder));
             if released {
-                self.held_changed(workspace, &chunk, entries);
+                self.held_changed(workspace, chunk, entries);
             }
         }
     }
@@ -1670,13 +1787,13 @@ impl ContentKeeper for KeptContent {
             .get(workspace)
             .into_iter()
             .flatten()
-            .map(|(hash, holding)| (holding.app.clone(), hash.clone()))
+            .map(|(hash, holding)| (holding.app.to_string(), hex::encode(hash)))
             .collect()
     }
 }
 
 /// The chunks `bytes` lists, when it is a file's manifest.
-fn chunks_of(bytes: &[u8]) -> Option<Vec<String>> {
+fn chunks_of(bytes: &[u8]) -> Option<Vec<Address>> {
     if !bytes
         .get(..MANIFEST_PREFIX_LEN)
         .is_some_and(begins_manifest)
@@ -1687,13 +1804,7 @@ fn chunks_of(bytes: &[u8]) -> Option<Vec<String>> {
         tracing::debug!("a kept manifest does not read as one");
         return None;
     };
-    Some(
-        manifest
-            .chunks()
-            .iter()
-            .map(|chunk| hex::encode(chunk.hash))
-            .collect(),
-    )
+    Some(manifest.chunks().iter().map(|chunk| chunk.hash).collect())
 }
 
 /// A timer that keeps no backlog: a pass that came late is not made twice.
@@ -1744,7 +1855,7 @@ mod tests {
         ] {
             assert_eq!(
                 chunks_of(&manifest.encode()),
-                Some(vec!["3c".repeat(32), "7e".repeat(32)]),
+                Some(vec![[0x3c; 32], [0x7e; 32]]),
                 "sealed: {}",
                 manifest.sealed().is_some()
             );
