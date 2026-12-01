@@ -20,6 +20,10 @@ optional = ["app-files", "files.paths", "processes", "threads"]
 identity = "ed25519:0000000000000000000000000000000000000000000000000000000000000000"
 signature = ""
 
+# The phone's own window shows the person's devices: reading them is a kind it declares.
+[resources]
+kinds = ["session.devices"]
+
 [sandbox]
 namespaces = ["user", "pid", "uts", "ipc", "mount"]
 seccomp = "tilo-default"

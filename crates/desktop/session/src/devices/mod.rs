@@ -76,6 +76,9 @@ pub fn resource() -> ResourceSpec {
     offer::<DevicesAction>(
         tilo_resource::LiveRow::typed::<Devices>(RESOURCE, t("session-devices")).into_resource(),
     )
+    // The person's devices — their labels, which are here now, and what each can take — are
+    // theirs: an app reads them only by declaring the `session.devices` kind, as its grant.
+    .with_personal_reading()
 }
 
 /// The person's devices as the fabric reads them, what plays here that they can take, the remote
@@ -1178,6 +1181,32 @@ mod surface_tests {
                 .collect::<Vec<_>>(),
             ["device", "name"],
             "a rename names the key and what it should read by"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The person's devices are a personal reading, and it reads as an action: an app reads them
+    /// only by declaring the `session.devices` kind, and the action is held to the same gate.
+    #[test]
+    fn the_persons_devices_are_a_personal_reading_that_reads_as_an_action() {
+        let resource = resource();
+        assert!(
+            resource.personal,
+            "the person's devices are a personal reading"
+        );
+        let read = resource
+            .actions
+            .iter()
+            .find(|action| action.id == "read")
+            .expect("the devices read as an action");
+        assert_eq!(
+            read.contract.kind,
+            tilo_actions::ActionKind::Read,
+            "a read changes nothing"
         );
     }
 }

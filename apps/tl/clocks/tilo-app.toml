@@ -1,0 +1,3 @@
+# The clock shows the time on the person's other devices: reading the person's devices is a kind this app declares.
+[resources]
+kinds = ["session.devices"]

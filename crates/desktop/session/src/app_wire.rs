@@ -194,7 +194,7 @@ impl Link {
     /// program this session runs itself, and its signed manifest does not declare the reading's
     /// kind: a package's app reads what it declares (the device's list of installed apps, for
     /// one that offers them), never the person's clipboard or their notifications unasked.
-    fn reading_granted(&self, caller: &Caller, resource: &str) -> Result<(), String> {
+    pub(crate) fn reading_granted(&self, caller: &Caller, resource: &str) -> Result<(), String> {
         let Some(kind) = self.personal.lock_recover().readings.get(resource).cloned() else {
             return Ok(());
         };
@@ -468,6 +468,38 @@ impl Link {
 
 /// The session's services, as the broker's connections read them: a resource
 /// is named by its id, and what an app reaches is what the services publish.
+impl crate::session_services::ReadingGate for Link {
+    fn may_read(
+        &self,
+        caller: &tilo_actions::remote::Caller,
+        resource: &str,
+    ) -> Result<(), String> {
+        // The read's gate names the app by what it reads as: its id and the workspace it works in.
+        let app = caller
+            .acting()
+            .app()
+            .map(|app| app.as_str().to_owned())
+            .unwrap_or_default();
+        let refused = self.reading_granted(
+            &Caller {
+                app_id: app.clone(),
+                workspace: caller.workspace().unwrap_or_default().to_owned(),
+                opened_for: None,
+            },
+            resource,
+        );
+        // An agent acts through an app that declares the reading, or reads none of it: the words
+        // name the agent, never an app it does not act through.
+        match (&refused, caller.acting().agent_id(), app.is_empty()) {
+            (Err(_), Some(agent), true) => Err(format!(
+                "the agent {agent} reads none of {resource}: an agent reads the person's \
+                 readings through an app that declares them, and it acts through none"
+            )),
+            _ => refused,
+        }
+    }
+}
+
 impl PublishedResources for Link {
     fn snapshot(
         &self,

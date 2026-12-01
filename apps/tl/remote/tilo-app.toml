@@ -1,0 +1,3 @@
+# The person's devices are the Remote page's hosts: reading them is a kind this app declares.
+[resources]
+kinds = ["session.devices"]

@@ -22,6 +22,7 @@ kinds = [
     "so.tilo.session.night-light",
     "so.tilo.session.magnifier",
     "so.tilo.session.clipboard",
+    "session.devices",
 ]
 
 # Settings is the app that changes the system's settings: every section of the person's and this

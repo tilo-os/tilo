@@ -1,0 +1,3 @@
+# Mail names the device a message came from: reading the person's devices is a kind this app declares.
+[resources]
+kinds = ["session.devices"]

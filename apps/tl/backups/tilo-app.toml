@@ -2,4 +2,4 @@
 # things about them, so an app reads it only by declaring it here, as its grant.
 # Backups offers the apps installed here to choose which of them to back up.
 [resources]
-kinds = ["so.tilo.device.apps"]
+kinds = ["so.tilo.device.apps", "session.devices"]

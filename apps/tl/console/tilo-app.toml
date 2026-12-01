@@ -1,0 +1,3 @@
+# Console lists and takes back the person's devices: reading the person's devices is a kind this app declares.
+[resources]
+kinds = ["session.devices"]

@@ -1,0 +1,3 @@
+# Shortcuts names the person's devices a shortcut runs on: reading them is a kind it declares.
+[resources]
+kinds = ["session.devices"]

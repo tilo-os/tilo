@@ -57,6 +57,14 @@ struct StepAsked {
     >,
 }
 
+/// Whether a caller may read a personal reading of the session's: the app wire's own decision,
+/// the one a read of it is held to, so an action that answers the reading is admitted the same
+/// way and no app reads through one what the other refuses it.
+pub(crate) trait ReadingGate: Send + Sync {
+    /// Why `caller` may not read `resource`, or `Ok` when it may.
+    fn may_read(&self, caller: &Caller, resource: &str) -> Result<(), String>;
+}
+
 /// The boundary between the server's connections and the session's own services.
 pub(crate) struct SessionServices {
     asks: std::sync::Mutex<Vec<ApiAsk>>,
@@ -90,6 +98,9 @@ pub(crate) struct SessionServices {
     served: std::sync::Mutex<Vec<String>>,
     /// The app wire's link, which reads what the session's services publish ([`Self::keep_published`]).
     published: std::sync::OnceLock<Arc<dyn tilo_app_host::services::PublishedResources>>,
+    /// The app wire's decision on who reads a personal reading ([`Self::keep_readings`]): what a
+    /// read is held to, and the action that answers the reading with it.
+    readings: std::sync::OnceLock<Arc<dyn ReadingGate>>,
     /// Why the apps of each shell workspace this device holds but is not admitted to yet run
     /// nothing, by the workspace's id, as of the loop's last pass ([`Self::keep_awaiting`]).
     awaiting: std::sync::Mutex<HashMap<String, String>>,
@@ -217,6 +228,7 @@ impl SessionServices {
             kept: std::sync::Mutex::default(),
             served: std::sync::Mutex::default(),
             published: std::sync::OnceLock::new(),
+            readings: std::sync::OnceLock::new(),
             awaiting: std::sync::Mutex::default(),
             awaited_at: std::sync::Mutex::default(),
             changes: Arc::default(),
@@ -525,6 +537,12 @@ impl SessionServices {
         let _ = self.published.set(published);
     }
 
+    /// Hold actions on personal readings to `readings`, the app wire's decision on who reads
+    /// them, from now on: the same gate a read of each is held to.
+    pub(crate) fn keep_readings(&self, readings: Arc<dyn ReadingGate>) {
+        let _ = self.readings.set(readings);
+    }
+
     /// The app wire's link, once the session serves one.
     pub(crate) fn published(
         &self,
@@ -708,6 +726,16 @@ impl Host {
         // the action stands (the refusal below).
         let named_own = request.target.provider == wire_provider();
         self.session.address_kept(&mut request);
+        // A personal reading of the session's is read by a caller that declares its kind, as
+        // their grant: the action that answers that reading is held to the same gate, with the
+        // words a read is refused with, so no app reads through one what the other refuses it.
+        // The person at this device reads their own.
+        if !caller.acting().is_person()
+            && let Some(readings) = self.session.readings.get()
+            && let Err(reason) = readings.may_read(caller, request.target.address.resource.as_str())
+        {
+            return Pending::ready(Err(ActionCallError::Refused { reason }));
+        }
         // An app of a workspace this device is not admitted to yet takes part in nothing there:
         // asked of it, an action would wait for an app that never answers. It is refused now, with
         // the reason, for the person and an agent alike.

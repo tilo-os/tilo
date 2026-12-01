@@ -517,3 +517,260 @@ fn a_catalogue_asked_as_a_workspace_being_founded_waits_for_it() {
         }
     }
 }
+
+/// The person's devices — their labels, which are here now, and what each can take — are a
+/// personal reading: an app reads them only by declaring the `session.devices` kind, and the
+/// action that answers the reading is held to the same gate, refused with the same words.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the read, the action, the shells and agents, one gate, read top to bottom"
+)]
+fn an_app_reads_the_persons_devices_only_by_declaring_them() {
+    use tilo_actions::remote::{
+        ActionCallError, InvokeArgument, InvokeRequest, RemoteActionTarget,
+    };
+    use tilo_app_host::services::PublishedResources as _;
+
+    const SETTINGS: &str = "so.tilo.settings";
+    const MAIL: &str = "so.tilo.mail";
+    const DEVICES: &str = "session:devices";
+    const KIND: &str = "session.devices";
+
+    /// The person's devices, as the session serves them: a personal reading with a `read`.
+    struct PersonalDevices;
+
+    impl tilo_service::Service for PersonalDevices {
+        fn resources(&self) -> Vec<tilo_actions::ResourceSpec> {
+            vec![tilo_actions::ResourceSpec::new(DEVICES, KIND, "Devices").with_personal_reading()]
+        }
+
+        fn read(&self, resource: &str) -> Option<serde_json::Value> {
+            (resource == DEVICES).then(|| serde_json::json!({"devices": []}))
+        }
+
+        fn invoke(
+            &mut self,
+            resource: &str,
+            action: &str,
+            _: &serde_json::Map<String, serde_json::Value>,
+        ) -> Result<tilo_service::Started, tilo_actions::ApiError> {
+            Err(tilo_actions::ApiError::Unknown(
+                tilo_actions::ActionAddress::new(resource, action),
+            ))
+        }
+
+        fn poll(&mut self) -> bool {
+            false
+        }
+    }
+
+    /// An app's own resource, no reading of the person's: `session:apps` and its `open-app`.
+    struct Apps;
+
+    impl tilo_service::Service for Apps {
+        fn resources(&self) -> Vec<tilo_actions::ResourceSpec> {
+            vec![
+                tilo_actions::ResourceSpec::new("session:apps", "session.apps", "Apps")
+                    .with_action(tilo_actions::ActionSpec::typed_operation(
+                        "open-app",
+                        "",
+                        "",
+                        tilo_actions::OperationKind::Effect,
+                        "session.apps.open",
+                        Vec::new(),
+                        |_| {
+                            tilo_actions::EncodedAction::encode_operation("session.apps.open", &())
+                                .unwrap_or_else(|error| tilo_actions::EncodedAction {
+                                    type_id: tilo_actions::resource::INVALID_ARGUMENTS_TYPE
+                                        .to_owned(),
+                                    payload: error.to_string().into_bytes(),
+                                })
+                        },
+                    )),
+            ]
+        }
+
+        fn read(&self, resource: &str) -> Option<serde_json::Value> {
+            (resource == "session:apps").then(|| serde_json::json!({"apps": []}))
+        }
+
+        fn invoke(
+            &mut self,
+            resource: &str,
+            action: &str,
+            _: &serde_json::Map<String, serde_json::Value>,
+        ) -> Result<tilo_service::Started, tilo_actions::ApiError> {
+            if resource == "session:apps" && action == "open-app" {
+                return Ok(tilo_service::Started::Done(
+                    tilo_actions::ActionOutput::default(),
+                ));
+            }
+            Err(tilo_actions::ApiError::Unknown(
+                tilo_actions::ActionAddress::new(resource, action),
+            ))
+        }
+
+        fn poll(&mut self) -> bool {
+            false
+        }
+    }
+
+    let link = crate::app_wire::Link::new(Arc::new(|| {}));
+    let launches = Arc::new(crate::launches::Launches::default());
+    launches.watching(crate::lists::Lists::fixed(crate::lists::AppLists {
+        resource_kinds: [
+            (SETTINGS.to_owned(), vec![KIND.to_owned()]),
+            (MAIL.to_owned(), vec!["tilo.mail.message".to_owned()]),
+        ]
+        .into(),
+        ..crate::lists::AppLists::default()
+    }));
+    link.admitting(Arc::clone(&launches));
+    let mut services = tilo_service::Services::default();
+    services.add(Box::new(PersonalDevices));
+    services.add(Box::new(Apps));
+    link.serve(&mut services);
+    // The shell the session runs itself: its own program, recorded as the session started it.
+    launches.started(std::process::id(), "so.tilo.shell", "", false);
+    let session = Arc::new(SessionServices::new(Arc::new(|| {})));
+    session.keep_published(Arc::clone(&link) as _);
+    session.keep_readings(Arc::clone(&link) as _);
+    let host = Host::new(None, Arc::clone(&session));
+
+    // The read: an app that declares the kind reads it; one that does not is told why.
+    let app = |app: &str| tilo_app_host::services::Caller {
+        app_id: app.to_owned(),
+        workspace: String::new(),
+        opened_for: None,
+    };
+    let refused_read = answered(
+        || link.serve(&mut services),
+        link.snapshot(&app(MAIL), DEVICES),
+    )
+    .expect("the reading is answered")
+    .expect_err("Mail declares no read of the devices");
+    assert!(
+        refused_read.contains(KIND),
+        "the refusal names what it does not declare: {refused_read}"
+    );
+    answered(
+        || link.serve(&mut services),
+        link.snapshot(&app(SETTINGS), DEVICES),
+    )
+    .expect("the reading is answered")
+    .expect("Settings declares the devices reading");
+
+    // The action: refused with the same words, admitted by the same gate.
+    let action = |provider: &str, resource: &str, action: &str| InvokeRequest {
+        asks: false,
+        on_behalf_of: None,
+        invocation: tilo_actions::InvocationId::new(),
+        target: RemoteActionTarget {
+            provider: provider.to_owned(),
+            address: tilo_actions::ActionAddress::new(resource, action),
+        },
+        argument: InvokeArgument::None,
+        context: None,
+        confirmation: None,
+        revision: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    let mail = Caller::local_app(MAIL);
+    let refused = answered(
+        || {},
+        host.invoke_within(&mail, action(super::wire_provider(), DEVICES, "read")),
+    )
+    .expect("the action is answered")
+    .expect_err("Mail reads no devices by the action either");
+    let ActionCallError::Refused { reason } = refused else {
+        panic!("the action is refused in words: {refused:?}");
+    };
+    assert_eq!(reason, refused_read, "the read's words are the action's");
+    // The app that declares the kind passes the gate: it is not refused for the kind it declares.
+    let settings = Caller::local_app(SETTINGS);
+    let answered_settings = answered(
+        || {},
+        host.invoke_within(&settings, action(super::wire_provider(), DEVICES, "read")),
+    );
+    let refused_for_the_kind = matches!(
+        &answered_settings,
+        Some(Err(ActionCallError::Refused { reason })) if reason == &refused_read
+    );
+    assert!(
+        !refused_for_the_kind,
+        "Settings declares the kind and is not refused for it: {answered_settings:?}"
+    );
+    // A resource that is not a personal reading is untouched by the gate: Mail's own app action
+    // is not refused for a reading it never asks.
+    assert_eq!(
+        link.reading_granted(&app(MAIL), "session:apps"),
+        Ok(()),
+        "an app resource is no personal reading"
+    );
+    let answered_app = answered(
+        || {},
+        host.invoke_within(
+            &mail,
+            action(super::wire_provider(), "session:apps", "open-app"),
+        ),
+    );
+    let refused_for_a_reading = matches!(
+        &answered_app,
+        Some(Err(ActionCallError::Refused { reason })) if reason.contains(KIND)
+    );
+    assert!(
+        !refused_for_a_reading,
+        "Mail's own app action is not refused for the devices reading: {answered_app:?}"
+    );
+    // The shell the session runs itself reads the person's devices as its own program, through
+    // the same action path: no manifest declares the kind for it.
+    let shell = Caller::local_app("so.tilo.shell");
+    let answered_shell = answered(
+        || {},
+        host.invoke_within(&shell, action(super::wire_provider(), DEVICES, "read")),
+    );
+    let refused_shell = matches!(
+        &answered_shell,
+        Some(Err(ActionCallError::Refused { reason })) if reason == &refused_read
+    );
+    assert!(
+        !refused_shell,
+        "the shell reads the devices as the session's own program: {answered_shell:?}"
+    );
+    // An agent with no app is refused in words that name it; one acting through an app that
+    // declares the kind passes the gate.
+    let person = tilo_member_types::PersonId::from_root([7; 32]);
+    let agent = Caller::local_agent("claude", person.clone());
+    let refused_agent = answered(
+        || {},
+        host.invoke_within(&agent, action(super::wire_provider(), DEVICES, "read")),
+    )
+    .expect("the action is answered")
+    .expect_err("an agent with no app reads no devices");
+    let ActionCallError::Refused { reason } = refused_agent else {
+        panic!("the agent is refused in words: {refused_agent:?}");
+    };
+    assert!(
+        reason.contains("claude"),
+        "the refusal names the agent: {reason}"
+    );
+    let through_settings = Caller::local_agent("claude", person).through_app(SETTINGS);
+    let answered_agent = answered(
+        || {},
+        host.invoke_within(
+            &through_settings,
+            action(super::wire_provider(), DEVICES, "read"),
+        ),
+    );
+    let refused_agent_for_kind = matches!(
+        &answered_agent,
+        Some(Err(ActionCallError::Refused { reason })) if reason == &refused_read
+    );
+    assert!(
+        !refused_agent_for_kind,
+        "an agent through an app that declares the kind passes the gate: {answered_agent:?}"
+    );
+}

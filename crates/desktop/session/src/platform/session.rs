@@ -1346,6 +1346,9 @@ impl Session {
         // session's own connections as by the daemon.
         if let Some(app_wire) = &app_wire {
             session_services.keep_published(std::sync::Arc::clone(&app_wire.link) as _);
+            // The action that answers a personal reading is held to the gate its read is.
+            session_services.keep_readings(std::sync::Arc::clone(&app_wire.link)
+                as std::sync::Arc<dyn crate::session_services::ReadingGate>);
         }
         // An action an app publishes, named by a search row, a link or a
         // person's card, is delivered through the device's dispatch: the app
