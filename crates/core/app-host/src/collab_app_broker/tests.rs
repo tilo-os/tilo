@@ -456,6 +456,8 @@ include!("../workspace_document_ownership_tests.rs");
 #[cfg(test)]
 include!("store_cost_tests.rs");
 #[cfg(test)]
+include!("window_members_tests.rs");
+#[cfg(test)]
 include!("../durable_local_invocation_matrix_tests.rs");
 #[cfg(test)]
 include!("../document_content_tests.rs");
