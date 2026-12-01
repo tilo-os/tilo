@@ -674,6 +674,11 @@ struct HostPlatform {
     /// The session's tools service, over the connection the session made for this instance: what
     /// `File.open` asks which app opens a file and starts it.
     tools: Option<std::sync::Arc<runtime_interface::tools::Service>>,
+    /// The device's engine work, when the session handed this instance a host for it instead of
+    /// the process's own: what `engine.call`, `engine.start`, `engine.stream`, `engine.job` and
+    /// `engine.cancel` reach first. A test that hands the real engine runs the app's asks against
+    /// it; a session hands none and the process's linked or loaded engines answer.
+    engine: Option<std::sync::Arc<dyn tilolang_runtime::host_work::EngineHost>>,
     /// What a person asking for a file is told when the session opened no chooser.
     no_chooser: String,
     /// The member the instance acts for: whose changes a watched folder's action makes.
@@ -1110,6 +1115,11 @@ impl Platform for HostPlatform {
     /// to the registry ([`crate::engines::register_all`]), the content engines among them.
     #[cfg(feature = "app-launch")]
     fn engine_call(&self, app: &str, op: &str, input: &str) -> Result<String, String> {
+        // The host the session handed this instance answers first, when it handed one: a test's
+        // real engine stands for the device's own.
+        if let Some(engine) = &self.engine {
+            return engine.call(app, op, input);
+        }
         // The app whose engine answers, which for a device's development build is the app it is a
         // build of: its engine is the app's own, and the id it runs under is the build's.
         let engine_app = tilo_app_id::build_of(app);
@@ -1145,6 +1155,9 @@ impl Platform for HostPlatform {
         input: &str,
         handlers: &tilolang_tilo::runtime::host_work::JobHandlers,
     ) -> Result<String, String> {
+        if let Some(engine) = &self.engine {
+            return engine.start(app, op, input, handlers);
+        }
         let step = handlers.step.is_some();
         let loaded = crate::loaded_engines::answers(app);
         if !loaded {
@@ -1232,6 +1245,9 @@ impl Platform for HostPlatform {
         input: &str,
         push: Arc<dyn tilolang_engine::Push>,
     ) -> Result<String, String> {
+        if let Some(engine) = &self.engine {
+            return engine.stream(app, op, input, push);
+        }
         let frames = Arc::new(StreamFrames {
             push,
             wake: self.waker(),
@@ -1288,6 +1304,9 @@ impl Platform for HostPlatform {
 
     #[cfg(not(feature = "app-launch"))]
     fn engine_job(&self, job: &str) -> Result<Option<serde_json::Value>, String> {
+        if let Some(engine) = &self.engine {
+            return engine.job(job);
+        }
         Ok(self.checks.status(job).map_or_else(
             || crate::engines::job(job),
             |said| tilolang_engine::record_of(job, &said),
@@ -1296,6 +1315,9 @@ impl Platform for HostPlatform {
 
     #[cfg(not(feature = "app-launch"))]
     fn engine_cancel(&self, job: &str) -> bool {
+        if let Some(engine) = &self.engine {
+            return engine.cancel(job);
+        }
         self.checks.cancel(job) || crate::engines::cancel(job)
     }
 
@@ -1303,6 +1325,9 @@ impl Platform for HostPlatform {
     /// project's host says it stands.
     #[cfg(feature = "app-launch")]
     fn engine_job(&self, job: &str) -> Result<Option<serde_json::Value>, String> {
+        if let Some(engine) = &self.engine {
+            return engine.job(job);
+        }
         if let Some(said) = self.checks.status(job) {
             return Ok(tilolang_engine::record_of(job, &said));
         }
@@ -1318,6 +1343,9 @@ impl Platform for HostPlatform {
 
     #[cfg(feature = "app-launch")]
     fn engine_cancel(&self, job: &str) -> bool {
+        if let Some(engine) = &self.engine {
+            return engine.cancel(job);
+        }
         if self.checks.cancel(job) {
             return true;
         }
@@ -1759,6 +1787,10 @@ pub struct Kept {
     /// The session's tools service, over the connection it made for this instance: what
     /// `File.open` asks which app opens a file and starts it.
     pub tools: Option<std::sync::Arc<runtime_interface::tools::Service>>,
+    /// The device's engine work for this instance, when its host hands one instead of the
+    /// process's own linked and loaded engines: what every `engine.*` call reaches first. A test
+    /// hands the real engine here; a session hands none.
+    pub engine: Option<std::sync::Arc<dyn tilolang_runtime::host_work::EngineHost>>,
     /// The lane the instance says its person's presence on and hears the workspace's, when its
     /// embedder hands one instead of the process's daemon line: a test that plays the device's
     /// live presence for the windows it runs.
@@ -2449,6 +2481,7 @@ fn open_instance(
         clipboard: kept.clipboard.clone(),
         thumbnails: kept.thumbnails.clone(),
         tools: kept.tools.clone(),
+        engine: kept.engine.clone(),
         no_chooser: crate::files::NO_CHOOSER.to_owned(),
         person: spec.person.clone(),
         workspace: spec.workspace.clone(),

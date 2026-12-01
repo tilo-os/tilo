@@ -3301,6 +3301,7 @@ fn a_window_opened_with_a_markdown_file_imports_it_into_notes() {
         clipboard: None,
         thumbnails: None,
         tools: None,
+        engine: None,
         presence: None,
     };
     let connection = Connection::new(manager).expect("the connection joined its route");
@@ -3540,6 +3541,7 @@ fn opening_with(stub: &ToolsStub, bytes: &[u8], name: &str) -> (TilolangProcess,
         clipboard: None,
         thumbnails: None,
         tools: Some(std::sync::Arc::new(tools)),
+        engine: None,
         presence: None,
     };
     let connection = Connection::new(manager).expect("the connection joined its route");

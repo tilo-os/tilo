@@ -1185,6 +1185,9 @@ impl TilolangProcess {
             clipboard: opening.clipboard.take(),
             thumbnails: Some(Arc::clone(&self.thumbnails)),
             tools: opening.tools.take(),
+            // A launched app asks the process's own engines: the linked ones and those its
+            // runtime bundle loads.
+            engine: None,
             presence: None,
         };
         let _scope = self.scope.enter();
