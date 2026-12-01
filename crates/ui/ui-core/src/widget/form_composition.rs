@@ -421,6 +421,11 @@ pub struct Field {
     /// than a large control, and a beside label still sits on their line.
     least_target: f32,
     comfortable_control: f32,
+    /// The label stands for one control: pressing it puts the keyboard in that control, as a
+    /// label written for a control does.
+    label_presses_control: bool,
+    /// The pointer is over the label.
+    label_hovered: bool,
 }
 impl Field {
     pub fn new<C: FormControl + 'static>(label: impl Into<String>, control: C) -> Self {
@@ -434,22 +439,29 @@ impl Field {
             ),
             Box::new(control.with_form_accessible_name(&label)),
         )
+        .pressing_into_its_control()
     }
     /// A label for any element: a read-only value (a `Text`), a `Row` of
     /// controls or buttons. It lines up with the other fields of its form
     /// and follows the same placement rules; the label is announced as a
     /// label, since the element cannot carry it as its name.
+    ///
+    /// Content that is one control (a text box, a chooser) is named by the label, as
+    /// [`Self::new`]'s control is: the label is read as its name, not a second time beside it,
+    /// and pressing the label puts the keyboard in it.
     pub fn custom(label: impl Into<String>, content: Element) -> Self {
         let label = label.into();
-        let mut field = Self::with_parts(
-            FieldKind::Custom,
-            Box::new(
-                Text::new(&label)
-                    .with_role(TextRole::Label)
-                    .announced_as_label(),
-            ),
-            content,
-        );
+        let one_control = one_control(content.as_ref());
+        let text = Text::new(&label).with_role(TextRole::Label);
+        let text = if one_control {
+            text.naming_its_control()
+        } else {
+            text.announced_as_label()
+        };
+        let mut field = Self::with_parts(FieldKind::Custom, Box::new(text), content);
+        if one_control {
+            field = field.pressing_into_its_control();
+        }
         if let Some(body) = field
             .parts
             .children
@@ -465,8 +477,14 @@ impl Field {
     /// a readable phrase width, bounded by the theme's chooser measure.
     /// When that pair cannot fit, the section stacks labels above values.
     pub fn value(label: impl Into<String>, value: impl Into<String>) -> Self {
-        let mut field = Self::custom(
-            label,
+        let label = label.into();
+        let mut field = Self::with_parts(
+            FieldKind::Custom,
+            Box::new(
+                Text::new(&label)
+                    .with_role(TextRole::Label)
+                    .announced_as_label(),
+            ),
             Box::new(
                 Text::new(&value.into())
                     .numeric()
@@ -528,7 +546,14 @@ impl Field {
             first_line: 0.0,
             least_target: 0.0,
             comfortable_control: 0.0,
+            label_presses_control: false,
+            label_hovered: false,
         }
+    }
+
+    fn pressing_into_its_control(mut self) -> Self {
+        self.label_presses_control = true;
+        self
     }
     #[must_use]
     pub fn with_help(mut self, text: impl Into<String>) -> Self {
@@ -657,6 +682,18 @@ impl Field {
 
 /// Whether `required` fits in `width`: a definite width as it is, the widest a node may be
 /// (max-content) always, the narrowest (min-content) never.
+/// Whether `widget` is one control, alone or through wrappers of one child each: what a label
+/// beside it names.
+fn one_control(widget: &dyn Widget) -> bool {
+    if widget.is_focusable() {
+        return true;
+    }
+    match widget.children().as_slice() {
+        [only] => one_control(*only),
+        _ => false,
+    }
+}
+
 fn fits(width: AvailableSpace, required: f32) -> bool {
     match width {
         AvailableSpace::Definite(width) => width >= required,
@@ -1054,7 +1091,41 @@ impl Widget for Field {
     fn layout_info(&self) -> Option<LayoutInfo> {
         self.effective_layout().map(LayoutInfo::Field)
     }
-    tilo_ui_base::retained_parts!("Field", custom_apply_layout);
+    tilo_ui_base::retained_parts!("Field", custom_apply_layout, custom_events);
+    fn handle_event(
+        &mut self,
+        event: &tilo_ui_base::winit::event::WindowEvent,
+        ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
+    ) {
+        use tilo_ui_base::winit::event::{ElementState, MouseButton, WindowEvent};
+        if let WindowEvent::CursorMoved { position, .. } = event {
+            let at = ctx.logical(position);
+            self.label_hovered = self.label_presses_control
+                && self
+                    .parts
+                    .children
+                    .first()
+                    .is_some_and(|label| label.get_rect().contains(at));
+        }
+        tilo_ui_base::widget::composition_parts::deliver_to_parts(&mut self.parts, event, ctx);
+        // A press on the label goes to the control it names: the host puts the keyboard in the
+        // first control the field's body holds.
+        if !*ctx.handled
+            && self.label_hovered
+            && matches!(
+                event,
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    button: MouseButton::Left,
+                    ..
+                }
+            )
+            && let Some(&body) = self.parts.nodes.get(1)
+        {
+            *ctx.focus_target = Some(body);
+            *ctx.handled = true;
+        }
+    }
     fn set_interaction_environment(
         &mut self,
         environment: tilo_ui_base::interaction::InteractionEnvironment,

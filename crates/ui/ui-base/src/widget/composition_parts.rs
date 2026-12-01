@@ -67,6 +67,21 @@ impl Parts {
     }
 }
 
+/// Deliver `event` to each of `parts` in turn, until one handles it.
+pub fn deliver_to_parts(
+    parts: &mut Parts,
+    event: &winit::event::WindowEvent,
+    ctx: &mut crate::widget::EventCtx<'_>,
+) {
+    for (child, &node) in parts.children.iter_mut().zip(&parts.nodes) {
+        let path = ctx.path;
+        child.handle_event(event, &mut ctx.reborrow(path, node));
+        if *ctx.handled {
+            break;
+        }
+    }
+}
+
 #[doc(hidden)]
 #[macro_export]
 macro_rules! retained_parts {
@@ -82,6 +97,14 @@ macro_rules! retained_parts {
             $name
         }
     };
+    // A composition that lays itself out and answers some input itself, delivering the rest to
+    // its parts with [`deliver_to_parts`](crate::widget::composition_parts::deliver_to_parts).
+    ($name:literal, custom_apply_layout, custom_events) => {
+        $crate::retained_parts!(children_without_events: parts);
+        fn name(&self) -> &'static str {
+            $name
+        }
+    };
     (lifecycle: $($path:ident).+) => {
         fn apply_layout(&mut self, taffy: &$crate::taffy::TaffyTree<()>, node: $crate::taffy::NodeId, origin: $crate::kurbo::Point) {
             self.$($path).+.apply_layout(taffy, node, origin);
@@ -89,6 +112,16 @@ macro_rules! retained_parts {
         $crate::retained_parts!(children: $($path).+);
     };
     (children: $($path:ident).+) => {
+        fn handle_event(
+            &mut self,
+            event: &$crate::winit::event::WindowEvent,
+            ctx: &mut $crate::widget::EventCtx<'_>,
+        ) {
+            $crate::widget::composition_parts::deliver_to_parts(&mut self.$($path).+, event, ctx);
+        }
+        $crate::retained_parts!(children_without_events: $($path).+);
+    };
+    (children_without_events: $($path:ident).+) => {
         fn update(
             &mut self,
             state: &$crate::widget::AppModel,
@@ -103,20 +136,6 @@ macro_rules! retained_parts {
         fn sync(&mut self, state: &$crate::widget::AppModel, path: &$crate::widget::ModelPath) {
             for child in &mut self.$($path).+.children {
                 child.sync(state, path);
-            }
-        }
-        fn handle_event(
-            &mut self,
-            event: &$crate::winit::event::WindowEvent,
-            ctx: &mut $crate::widget::EventCtx<'_>,
-        ) {
-            let parts = &mut self.$($path).+;
-            for (child, &node) in parts.children.iter_mut().zip(&parts.nodes) {
-                let path = ctx.path;
-                child.handle_event(event, &mut ctx.reborrow(path, node));
-                if *ctx.handled {
-                    break;
-                }
             }
         }
         fn children(&self) -> Vec<&dyn $crate::widget::Widget> {

@@ -992,6 +992,9 @@ impl App {
     /// or finger (a drag across a field selects in the text the finger came down on); any
     /// other input brings the control into view as [`Self::set_focused_node`] does.
     pub(super) fn focus_for_input(&mut self, id: NodeId, event: &WindowEvent) {
+        // A press that names a part holding a control rather than the control (a field's label,
+        // pressed for the field it labels) puts the keyboard in the first control under it.
+        let id = self.first_focusable_within(id);
         // The control the person's input answers stands where its node lays: a call it makes
         // carries that rect, so their question stands beside it, never over it. A window's own
         // input names its press by the serial its host issued; the session's own surfaces name
@@ -1017,6 +1020,32 @@ impl App {
         } else {
             self.set_focused_node(Some(id));
         }
+    }
+
+    /// `id` when its widget takes the keyboard, else the first control in the focus order laid
+    /// out under it, else `id`.
+    fn first_focusable_within(&self, id: NodeId) -> NodeId {
+        if self
+            .inspect_node(id, |widget| widget.is_focusable())
+            .unwrap_or(true)
+        {
+            return id;
+        }
+        let under = |node: NodeId| {
+            let mut at = Some(node);
+            while let Some(here) = at {
+                if here == id {
+                    return true;
+                }
+                at = self.layout.taffy.parent(here);
+            }
+            false
+        };
+        self.focusable_order
+            .iter()
+            .copied()
+            .find(|&node| under(node))
+            .unwrap_or(id)
     }
 
     /// Move the keyboard to `new_id`, leaving where the view stands alone. Whether it moved.

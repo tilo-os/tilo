@@ -223,3 +223,45 @@ fn labeled_controls_share_one_key_for_visible_and_spoken_labels() {
     a_named_control_keeps_its_name_under_a_label();
     a_label_names_a_waiting_block();
 }
+
+/// A field whose label stands beside a control it holds itself (a view's own text box, as a
+/// tilolang `field` holds one) names that control once, and pressing the label puts the keyboard
+/// in it: what the person types next lands there.
+#[test]
+fn pressing_a_custom_fields_label_types_into_its_control() {
+    let form = Form::new().section(
+        FormSection::untitled()
+            .field(Field::custom(
+                "Name",
+                Box::new(TextInput::local().with_id("name")),
+            ))
+            .field(Field::custom(
+                "Group",
+                Box::new(TextInput::local().with_id("group")),
+            )),
+    );
+    let mut app = Driver::new(tilo_ui_app::State::new(), Box::new(form), (600, 300));
+    let named = app.a11y_nodes_named("Name");
+    assert_eq!(named.len(), 1, "the label names its field once: {named:?}");
+    assert_eq!(
+        app.a11y_node(named[0]).expect("the exported node").role(),
+        accesskit::Role::TextInput
+    );
+    let targets = app.targets();
+    for (field, typed) in [(1, "W"), (0, "S")] {
+        let label = targets
+            .get(&format!("Form[0]/FormSection[0]/Field[{field}]/FieldLabel"))
+            .copied()
+            .expect("the label is drawn");
+        app.click_at(label.center().x, label.center().y);
+        app.type_text(typed);
+        let focused = app
+            .focused_access_node()
+            .expect("pressing the label put the keyboard in a control");
+        assert_eq!(
+            focused.value.as_deref(),
+            Some(typed),
+            "what is typed lands in the box the pressed label names"
+        );
+    }
+}
