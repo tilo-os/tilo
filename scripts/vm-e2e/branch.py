@@ -503,6 +503,31 @@ def keep_actions(run: Run, name: str, tag: str) -> None:
         run.write(f"{tag}-{name}-actions.txt", f"could not list: {exc}")
 
 
+# What the device's daemon answers the account asking `account#who` at its native endpoint: the
+# person it serves the account as, which everything after the sign-in stands on.
+DAEMON_WHO = r"""python3 -I -c '
+import json, socket
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(30)
+s.connect("/run/tilo-runtime/native.sock")
+s.sendall(json.dumps({"native": "account#who"}).encode() + b"\n")
+print(s.makefile().readline().strip())
+'"""
+
+
+def daemon_names_the_person(run: Run) -> None:
+    """The daemon serves the signed-in account as its person; said in words when it does not."""
+    who = run.vm(SOURCE).exec(DAEMON_WHO, check=False).strip()
+    run.write("S02-box-who.json", who)
+    try:
+        person = json.loads(who).get("person")
+    except ValueError:
+        person = None
+    if not person:
+        raise Failed(f"the device's daemon names no person for {ACCOUNT}'s account after it signed "
+                     f"in: account#who answered {who[-400:]!r}")
+
+
 def sign_in(facts: dict, run: Run) -> None:
     box = run.vm(SOURCE)
     try:
@@ -510,7 +535,9 @@ def sign_in(facts: dict, run: Run) -> None:
                       "--identity", "device", timeout=900, account=False)
     except VmError:
         keep_session(run, SOURCE, "S02")
+        daemon_names_the_person(run)
         raise
+    daemon_names_the_person(run)
     run.write("S02-account-create.json", out)
     wait_session(box)
     p = person_facts(run, SOURCE, "S02-box")
