@@ -864,17 +864,29 @@ pub fn two_devices_of_one_person() -> (Site, Person, Device, Device) {
 /// [`two_devices_of_one_person`] for two devices that carry the development session's tilolang
 /// apps, as `tilolang run` leaves them; [`seed_the_apps`] runs them.
 pub fn two_devices_of_one_person_with_apps() -> (Site, Person, Device, Device) {
-    two_devices_of_one_person_running(&crate::common::dev_apps::APPS)
+    // `dev_apps::APPS` names directories under `apps/tl`, not package ids: `install` builds them
+    // by directory.
+    two_devices_of_one_person_installing(|device| {
+        crate::common::dev_apps::install(&device.store(), &device.store().join("scratch"));
+    })
 }
 
 /// [`two_devices_of_one_person_with_apps`] carrying the apps `apps` names alone, by package id: a
 /// test that runs some of them has its workspace carry those apps' records, surfaces and channels,
 /// not every app the development session serves.
 pub fn two_devices_of_one_person_running(apps: &[&str]) -> (Site, Person, Device, Device) {
-    hold_packages(&[]);
-    let (site, ada, laptop, phone) = two_devices_of_one_person_carrying(|device| {
+    two_devices_of_one_person_installing(|device| {
         crate::common::dev_apps::install_named(&device.store(), apps);
-    });
+    })
+}
+
+/// The person's laptop and phone, each with what `install` puts in its store, once each keeps the
+/// apps it seeded in the workspace.
+fn two_devices_of_one_person_installing(
+    install: impl Fn(&mut Device),
+) -> (Site, Person, Device, Device) {
+    hold_packages(&[]);
+    let (site, ada, laptop, phone) = two_devices_of_one_person_carrying(install);
     // Seeded apps start in each session's own store and move into the workspace once the device
     // holds its keys: what a step does to them before then stays behind.
     if SEED_APPS.get().is_some() {
