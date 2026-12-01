@@ -2177,3 +2177,32 @@ fn a_frame_of_the_mark_in_a_sessions_window_costs_what_a_still_frame_costs() {
     session.settle();
     crate::motion::a_mark_costs_a_still_frame(&mut session);
 }
+
+/// A window's open asks the record's log once for what its Undo and Redo would do, not once
+/// each: both come from one read.
+#[test]
+fn a_window_open_asks_the_log_once_for_undo_and_redo() {
+    let _motion = ui::motion::testing::settled();
+    let bus = seeded_tasks(3);
+    let route = RouteSpec::app(TASKS, uuid::Uuid::new_v4());
+    let mut session = launched_in(&bus, &route);
+    session.settle();
+    let sent = session.sent.borrow();
+    let mut steps: u32 = 0;
+    for request in sent.iter() {
+        let CollabRequest::ResourceCommand { command, .. } = request else {
+            continue;
+        };
+        let Ok(command) = serde_json::from_slice::<collab_types::store::wire::Command>(command)
+        else {
+            continue;
+        };
+        if matches!(command, collab_types::store::wire::Command::Steps { .. }) {
+            steps = steps.saturating_add(1);
+        }
+    }
+    assert_eq!(
+        steps, 1,
+        "a window's open asks the log once for undo and redo"
+    );
+}

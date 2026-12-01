@@ -103,14 +103,21 @@ impl Instance {
     /// before the view of it is drawn, so the window's first frame and a caller reading it hold
     /// the state the opening made, never what stood before it.
     pub(super) fn open_root(&mut self, host: &Host) {
+        // The root is resolved once: the opening below runs it, and the view is shown around the
+        // same root rather than asking the store for it again.
+        let resolved = host.root_of_layer(&self.app, &self.root_view);
         if !self.windowless
             && self.mode == Mode::Live
-            && let Ok(target) = host.root_of_layer(&self.app, &self.root_view)
+            && let Ok(target) = &resolved
         {
-            self.run_opened(&target, 0);
+            self.run_opened(target, 0);
             self.commit_planned();
         }
-        match host.open_layer_beside(&self.app, &self.root_view, &self.root_beside) {
+        let opened = resolved.and_then(|root| {
+            host.open_view_beside(&self.app, &self.root_view, &self.root_beside, &root)
+                .map(|view| (root, view))
+        });
+        match opened {
             Ok((target, view)) => {
                 self.root = Some(Shown::new(target, self.spaced(Level::Root, view)));
                 self.leave_history();

@@ -2514,10 +2514,29 @@ impl Host {
         chosen: &RootView,
         beside: &[ResourceRef],
     ) -> Result<(ResourceRef, ViewInstance), HostError> {
+        let root = self.root_of_layer(app, chosen)?;
+        let view = self.open_view_beside(app, chosen, beside, &root)?;
+        Ok((root, view))
+    }
+
+    /// [`Self::open_layer_beside`] around `root`, the root `chosen` names, as the caller already
+    /// resolved it: a window that ran the root's opening before it showed the view keeps the root
+    /// it resolved, and asks the store for it once rather than once for the opening and once for
+    /// the view.
+    ///
+    /// # Errors
+    ///
+    /// The package is not loaded, or it declares no view for `chosen`.
+    pub fn open_view_beside(
+        &self,
+        app: &str,
+        chosen: &RootView,
+        beside: &[ResourceRef],
+        root: &ResourceRef,
+    ) -> Result<ViewInstance, HostError> {
         let package = self
             .package(app)
             .ok_or_else(|| HostError::NotFound(format!("package {app}")))?;
-        let root = self.root_of_layer(app, chosen)?;
         let view = match (&chosen.view, &chosen.root) {
             (Some(name), _) => package.view_id(name),
             (None, Some(_)) => package.meta.default_view(&root.ty).map(str::to_owned),
@@ -2538,7 +2557,7 @@ impl Host {
         let args = if declared == 0 {
             Vec::new()
         } else {
-            let mut args = vec![Value::resource(&root)];
+            let mut args = vec![Value::resource(root)];
             args.extend(
                 beside
                     .iter()
@@ -2547,11 +2566,10 @@ impl Host {
             );
             args
         };
-        let opened = self
+        Ok(self
             .inner
             .runtime
-            .open_view(&self.inner.viewer, &view, args)?;
-        Ok((root, opened))
+            .open_view(&self.inner.viewer, &view, args)?)
     }
 
     /// Open the window of `resource`, as `open(r)` in a view asks: through `view`, or the default

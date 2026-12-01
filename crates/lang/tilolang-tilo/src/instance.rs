@@ -1837,11 +1837,13 @@ impl Instance {
                 .as_ref()
                 .map(|view| (view.target.clone(), view.with.clone())),
         };
-        let (Ok(target), Ok(view)) = (
-            host.root_of_layer(&self.app, &self.root_view),
-            host.open_layer_beside(&self.app, &self.root_view, &self.root_beside)
-                .map(|(_, view)| view),
-        ) else {
+        let Ok(target) = host.root_of_layer(&self.app, &self.root_view) else {
+            tracing::warn!(app = self.app, "the new build has no root to open");
+            return;
+        };
+        let Ok(view) =
+            host.open_view_beside(&self.app, &self.root_view, &self.root_beside, &target)
+        else {
             tracing::warn!(app = self.app, "the new build has no root to open");
             return;
         };
