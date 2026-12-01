@@ -7,7 +7,9 @@ app so.tilo.api-tester "API Tester" (
 
 op "keep_credential"
 op "forget_credential"
-op "send" leaves
+// A request reaches the server it names under the app's grant: the person's own Send asks
+// nothing, and a caller other than the person is asked first.
+op "send" reaches outside
 
 /// The methods a request is sent with, in the order the chooser lists them.
 enum HttpMethod {

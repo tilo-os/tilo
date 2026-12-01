@@ -248,7 +248,7 @@
       "description": "Sends what the builder holds to the address it names, in the environment in use, and answers",
       "kind": "outside",
       "operation": "effect",
-      "confirm": true,
+      "confirm": false,
       "asks": [],
       "keywords": [],
       "icon": "send"
@@ -261,7 +261,7 @@
       "description": "Starts what `send` sends as a job the person at the window can stop, and leaves its answer to",
       "kind": "outside",
       "operation": "effect",
-      "confirm": true,
+      "confirm": false,
       "asks": [],
       "keywords": [],
       "icon": "send"
@@ -312,7 +312,7 @@
       "description": "Sends the request again: a send whose job ended without the window hearing it is let go",
       "kind": "outside",
       "operation": "effect",
-      "confirm": true,
+      "confirm": false,
       "asks": [],
       "keywords": [],
       "icon": ""
