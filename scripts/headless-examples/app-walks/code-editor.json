@@ -42,6 +42,7 @@
       "ops": [
         { "press": { "tl": "Panel" } },
         { "press": { "tl": "Terminal" } },
+        { "wait_for": "Run" },
         { "press": { "tl": "Run" } },
         { "wait_for": "Stop" }
       ]
