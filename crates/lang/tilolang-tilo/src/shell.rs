@@ -308,6 +308,43 @@ pub fn make_roots(app: &str, host: &crate::host::Host) -> Result<usize, String> 
     Ok(roots.len())
 }
 
+/// The value `app`'s root that declares a field named `field` holds in `host`'s store: what the
+/// person's own record says of a setting (`Viewing.style`, the style they show), read as the
+/// shell's views read it. `Ok(None)` where no root of the app declares the field, or the value
+/// is none JSON says. The store's own error where it does not read, which
+/// [`crate::runtime::store::not_answered`] tells apart from one it has yet to answer.
+///
+/// # Errors
+/// The store did not read the root.
+pub fn root_setting(
+    app: &str,
+    host: &crate::host::Host,
+    field: &str,
+) -> Result<Option<serde_json::Value>, String> {
+    let Some(package) = host.package(app) else {
+        return Ok(None);
+    };
+    let meta = &package.meta;
+    let Some((root, held)) = meta.named_roots.iter().find_map(|root| {
+        let held = meta
+            .types
+            .iter()
+            .find(|ty| ty.id == root.ty)?
+            .fields
+            .iter()
+            .find(|held| held.name == field)?;
+        Some((root, held))
+    }) else {
+        return Ok(None);
+    };
+    let at = ResourceRef::root(format!("root-{}", root.ty), root.ty.clone());
+    let value = host
+        .runtime()
+        .read(&at, &held.id)
+        .map_err(|error| error.to_string())?;
+    Ok(crate::runtime::value::to_json(&value).ok())
+}
+
 /// What the origin last wrote of an item kept by key (a workspace, a task).
 struct Kept {
     /// Where the insert made it; `None` until the write that inserts it is applied.

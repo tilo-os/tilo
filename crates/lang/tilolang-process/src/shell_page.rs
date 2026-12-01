@@ -67,6 +67,9 @@ const SESSION_APP: &str = tilolang_tilo::platform::SESSION_APP;
 /// The app the device publishes the styles at, and the platform root the shell reads them by.
 const STYLES_APP: &str = tilolang_tilo::platform::STYLES_APP;
 
+/// The field of the person's own record that names the style they show (`Viewing.style`).
+const STYLE_FIELD: &str = "style";
+
 /// The device's app, whose `show-surface` the page carries out on its own overlays.
 const DEVICE_APP: &str = tilolang_tilo::platform::DEVICE_APP;
 
@@ -266,6 +269,12 @@ pub struct ShellPage {
     /// The styles as last read, and the revision they were read at: the next read waits past it.
     styles: Option<Value>,
     styles_after: Option<String>,
+    /// The style the person's own record names (`Viewing.style`), as the shell last read it from
+    /// its store: what the styles reading names as the one shown. The device's listing names
+    /// none, since the person's choice is their record's, not the device's.
+    chosen: String,
+    /// Whether the last read of [`Self::chosen`] failed: said once, not every turn.
+    chosen_unread: bool,
     /// The layout as the device last handed it, and the apps as last listed.
     layout: Option<Value>,
     apps: Option<Vec<Listed>>,
@@ -303,6 +312,8 @@ impl ShellPage {
             styles_workspace: tilo_action_policy::roles::workspace_of_person(person),
             styles: None,
             styles_after: None,
+            chosen: String::new(),
+            chosen_unread: false,
             layout: None,
             apps: None,
             seeded: false,
@@ -401,7 +412,7 @@ impl ShellPage {
                 }
             }
             Err(error) => {
-                tracing::debug!(?error, "the apps a page's shell lists were not read");
+                tracing::warn!(?error, "the apps a page's shell lists were not read");
             }
         }
     }
@@ -501,6 +512,7 @@ impl ShellPage {
             self.carry_out(instance, invocation);
         }
         self.turn_carried(instance);
+        self.read_chosen(instance);
         let now = tilo_process_services::time::now();
         if self.listing.is_none() && self.apps_read.due(now) {
             self.apps_read.ask(now);
@@ -698,9 +710,44 @@ impl ShellPage {
         )?;
         fill(instance, "session:apps", &apps_reading(apps))?;
         if let Some(styles) = &self.styles {
-            fill(instance, STYLES_APP, styles)?;
+            let mut styles = styles.clone();
+            if let Some(listing) = styles.as_object_mut() {
+                listing.insert("current".to_owned(), Value::String(self.chosen.clone()));
+            }
+            fill(instance, STYLES_APP, &styles)?;
         }
         fill(instance, "session:windows", &windows)
+    }
+
+    /// Read the style the person's own record names, as the shell's store holds it now: a pick
+    /// (theirs on the page, an agent's, another device's) is drawn once the record has it. A
+    /// record the store has yet to answer is read again on the next turn; one that does not read
+    /// shows the built-in strips, and says why.
+    fn read_chosen(&mut self, instance: &Instance) {
+        let Some(host) = instance.host() else {
+            return;
+        };
+        let chosen = match tilolang_tilo::shell::root_setting(instance.app(), &host, STYLE_FIELD) {
+            Ok(value) => {
+                self.chosen_unread = false;
+                match value {
+                    Some(Value::String(style)) => style,
+                    _ => String::new(),
+                }
+            }
+            Err(error) if tilolang_tilo::runtime::store::not_answered(&error) => return,
+            Err(error) => {
+                if !self.chosen_unread {
+                    tracing::warn!(%error, "the style a page's person picked was not read");
+                }
+                self.chosen_unread = true;
+                String::new()
+            }
+        };
+        if chosen != self.chosen {
+            self.chosen = chosen;
+            self.untold = true;
+        }
     }
 
     /// Take in the styles a read answered: the reading and the revision it is at. A read that was
@@ -713,7 +760,7 @@ impl ShellPage {
         {
             Ok(readings) => readings,
             Err(error) => {
-                tracing::debug!(%error, "the styles a page's shell lists were not read");
+                tracing::warn!(%error, "the styles a page's shell lists were not read");
                 return;
             }
         };

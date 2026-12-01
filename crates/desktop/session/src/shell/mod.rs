@@ -1638,20 +1638,6 @@ impl Shell {
         let Some(compiled) = self.packages.last() else {
             return Ok(None);
         };
-        let meta = &compiled.meta;
-        // The root that declares the field, as the shell's named roots name them.
-        let Some((root, held)) = meta.named_roots.iter().find_map(|root| {
-            let field = meta
-                .types
-                .iter()
-                .find(|ty| ty.id == root.ty)?
-                .fields
-                .iter()
-                .find(|held| held.name == field)?;
-            Some((root, field))
-        }) else {
-            return Ok(None);
-        };
         let Ok(host) = tilolang_tilo::host::Host::open(
             self.record.clone(),
             tilolang_tilo::runtime::Actor::Member(tilolang_tilo::runtime::ids::MemberId::person(
@@ -1663,23 +1649,16 @@ impl Shell {
             return Ok(None);
         };
         if host
-            .load_module(&compiled.wasm, meta.clone(), String::new())
+            .load_module(&compiled.wasm, compiled.meta.clone(), String::new())
             .is_err()
         {
             return Ok(None);
         }
-        let at = tilolang_tilo::runtime::value::ResourceRef::root(
-            format!("root-{}", root.ty),
-            root.ty.clone(),
-        );
-        let value = match host.runtime().read(&at, &held.id) {
-            Ok(value) => value,
-            Err(error) if tilolang_tilo::runtime::store::not_answered(&error.to_string()) => {
-                return Err(OnItsWay);
-            }
-            Err(_) => return Ok(None),
-        };
-        Ok(tilolang_tilo::runtime::value::to_json(&value).ok())
+        match tilolang_tilo::shell::root_setting(&compiled.meta.app, &host, field) {
+            Ok(value) => Ok(value),
+            Err(error) if tilolang_tilo::runtime::store::not_answered(&error) => Err(OnItsWay),
+            Err(_) => Ok(None),
+        }
     }
 
     /// The shell's package as the session runs it, its compiled module and description: what its
