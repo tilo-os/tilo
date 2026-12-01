@@ -196,6 +196,8 @@ ZERO_OID = {"0"}
 # (shared by its worktrees), and how many of the newest are: one line each.
 PASSES = "tilo-pre-push-passes"
 PASSES_KEPT = 256
+# What each remembered pass's key was made of (`remember_parts`), beside PASSES.
+PASS_PARTS = "tilo-pre-push-pass-parts"
 # The branch everyone lands on. A push to main that is not a fast-forward is a race already lost:
 # nobody force-pushes main, so the remote refuses it after any lint. Another branch may be
 # force-pushed, so its push is compared with where it forked instead.
@@ -2053,11 +2055,12 @@ def patch_identity(root: Path, base: str, head: str) -> str | None:
 
 
 def own_key(root: Path, push: Push, selection: Selection,
-            runs: list[Lint]) -> tuple[str, str] | None:
-    """What a pass of this push's lint is remembered by, and the patches it names.
+            runs: list[Lint]) -> tuple[str, str, list[str]] | None:
+    """What a pass of this push's lint is remembered by, the patches it names, and its parts.
 
-    The push's own patches, the packages it lints with the files it writes in each of their
-    own directories, and the kinds of run its lint makes. A rebase that resolved nothing
+    The push's own patches, its own packages (those its files are of or read, never the
+    dependants main's manifests build on them) with the files it writes in each of their own
+    directories, and the kinds of run its lint makes. A rebase that resolved nothing
     changes none of them, however much main moved: the same change replayed onto newer commits
     has the same patch-ids, lints the same packages, writes the same files in their
     directories, and asks for the same kinds of run. A rebase that resolved a conflict into
@@ -2078,13 +2081,16 @@ def own_key(root: Path, push: Push, selection: Selection,
     # which is the push's to decide.
     parts = [f"run {run.label}" for run in runs]
     patches = []
+    # The dependants are main's: a crate main adds that builds on a package the push changes is
+    # among them after a rebase, and keyed by them, the same change linted again from scratch.
+    own_packages = [name for name in selection.linted if name not in set(selection.dependants)]
     for base, head in push.comparisons:
         identity = patch_identity(root, base, head)
         if identity is None:
             return None
         patches.append(identity)
         parts.append(f"patch {patches[-1]}")
-        for name in selection.linted:
+        for name in own_packages:
             directory = directories.get(name)
             if directory is None:
                 return None
@@ -2097,7 +2103,7 @@ def own_key(root: Path, push: Push, selection: Selection,
             if own.returncode != 0:
                 return None
             parts.append(f"{name} {directory} {hashlib.sha256(own.stdout).hexdigest()}")
-    return hashlib.sha256("\n".join(parts).encode()).hexdigest(), " ".join(patches)
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest(), " ".join(patches), parts
 
 
 def passes_path(root: Path) -> Path:
@@ -2117,6 +2123,43 @@ def passed_before(root: Path, key: str) -> tuple[str, str] | None:
             head = fields[1] if len(fields) > 1 else ""
             when = " ".join(fields[2:]) if len(fields) > 2 else ""
             return head, when
+    return None
+
+
+def parts_path(root: Path) -> Path:
+    return passes_path(root).with_name(PASS_PARTS)
+
+
+def remember_parts(root: Path, key: str, parts: list[str]) -> None:
+    """What `key` was made of, so a later push of the same patch whose key differs says why."""
+    path = parts_path(root)
+    try:
+        lines = path.read_text().splitlines()
+    except FileNotFoundError:
+        lines = []
+    lines = [line for line in lines if not line.startswith(f"{key} ")] + [f"{key} {json.dumps(parts)}"]
+    temporary = path.with_name(f"{PASS_PARTS}.{os.getpid()}")
+    temporary.write_text("".join(f"{line}\n" for line in lines[-PASSES_KEPT:]))
+    temporary.replace(path)
+
+
+def differing_pass(root: Path, parts: list[str]) -> tuple[list[str], list[str]] | None:
+    """Of the newest remembered pass of the same patches, the parts it had and this push lacks,
+    and those this push has and it lacked; None where no pass of these patches is remembered."""
+    patches = {part for part in parts if part.startswith("patch ")}
+    try:
+        lines = parts_path(root).read_text().splitlines()
+    except FileNotFoundError:
+        return None
+    for line in reversed(lines):
+        key, _, text = line.partition(" ")
+        try:
+            earlier = json.loads(text)
+        except ValueError:
+            continue
+        if passed_before(root, key) is not None and {part for part in earlier if part.startswith("patch ")} == patches:
+            return ([part for part in earlier if part not in parts],
+                    [part for part in parts if part not in earlier])
     return None
 
 
@@ -2245,9 +2288,16 @@ def earlier_pass(root: Path, push: Push, selection: Selection, runs: list[Lint],
     naming = own_key(root, push, selection, runs)
     if naming is None:
         return None, False
-    key, patches = naming
+    key, patches, parts = naming
     passed = passed_before(root, key)
     if passed is None:
+        differing = differing_pass(root, parts)
+        remember_parts(root, key, parts)
+        if differing is not None and differing != ([], []):
+            gone, new = differing
+            say(f"pre-push: patch {patches} passed before, but not as this lint: "
+                + "; ".join([*(f"then {part}" for part in gone), *(f"now {part}" for part in new)])
+                + ", so it is linted again")
         return key, False
     head, when = passed
     since = f" from {when}" if when else ""

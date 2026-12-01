@@ -1482,6 +1482,26 @@ class PrePushLintTests(unittest.TestCase):
         self.assertEqual(self.calls(), [], retry.stderr)
         self.assertIn("pre-push: reusing the clippy pass for patch ", retry.stderr)
 
+    def test_a_patch_that_passed_under_another_key_says_what_differs(self):
+        # A hook that keyed the pass by more than the push's own change remembered it under a
+        # key this one never computes: the retry lints again, and names what the keys differ in.
+        self.write("native/src/lib.rs", LIB.format(answer=64))
+        self.commit("feat: answer 64")
+        self.assertEqual(self.push().returncode, 0)
+        git = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+        passes, parts = git / "tilo-pre-push-passes", git / "tilo-pre-push-pass-parts"
+        [line] = parts.read_text().splitlines()
+        key, _, text = line.partition(" ")
+        older = "0" * len(key)
+        passes.write_text(passes.read_text().replace(key, older))
+        parts.write_text(f"{older} {json.dumps([*json.loads(text), 'newcomer newcomer 0'])}\n")
+        main = self.rebase({"docs/notes.md": "words\n"})
+        retry = self.push(remote_oid=main)
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(self.calls(), [NATIVE_CLIPPY])
+        self.assertRegex(retry.stderr, r"pre-push: patch \S+ passed before, but not as this lint: "
+                                       r"then newcomer newcomer 0, so it is linted again")
+
     def test_a_rebase_onto_main_unifying_more_features_reuses_the_pass(self):
         # workspace-unify is generated from main's manifests: a feature it starts giving the
         # pushed package changes the command the lint runs, not the push's own change.
