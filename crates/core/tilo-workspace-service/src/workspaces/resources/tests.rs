@@ -48,7 +48,7 @@ fn hard_stopped(dir: &std::path::Path) -> (std::path::PathBuf, tilo_server_proto
             drop(store);
         }
         let doc = format!("*/{kind}#0");
-        resources.kept(&doc, &before).unwrap();
+        resources.kept(&doc, &before, None).unwrap();
     }
     let log = resources.change_log();
     log.sync(log.appended()).unwrap();
@@ -139,7 +139,7 @@ fn a_batch_keeps_each_write_and_the_snapshot_once() {
                 .put(kind, &format!("t{index}"), resource, &Stamp::default())
                 .unwrap();
         }
-        resources.kept(&doc, &before).unwrap();
+        resources.kept(&doc, &before, None).unwrap();
     };
     let count = |resources: &super::Resources| resources.store().count(kind, &[], &|_| true);
 
@@ -202,7 +202,7 @@ fn a_write_in_the_change_log_is_there_after_a_start() {
             .store()
             .put(kind, &format!("t{index}"), resource, &Stamp::default())
             .unwrap();
-        resources.kept(&doc, &before).unwrap();
+        resources.kept(&doc, &before, None).unwrap();
     }
     let log = resources.change_log();
     log.sync(log.appended()).unwrap();
@@ -226,6 +226,94 @@ fn a_write_in_the_change_log_is_there_after_a_start() {
     };
     assert_eq!(count, 3, "every write is there");
     assert!(last, "the last write reads as it was made");
+}
+
+/// A member's writes are kept in the change log as they arrived and read back after a start,
+/// and one its holder refused is not among them.
+#[test]
+fn a_received_write_is_there_after_a_start_and_a_refused_one_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let kind = "task";
+    let doc = format!("*/{kind}#0");
+    let source = super::Resources::open(
+        &dir.path().join("source.workspace"),
+        tilo_server_protocol::WorkspaceId::new(),
+    );
+    let id = tilo_server_protocol::WorkspaceId::new();
+    let file = dir.path().join("workspace.workspace");
+    let mut resources = super::Resources::open(&file, id);
+    resources
+        .store()
+        .declare(tilo_resource_store::Schema {
+            types: vec![tilo_resource_store::Type {
+                name: kind.to_owned(),
+                fields: vec![tilo_resource_store::Field {
+                    name: "title".to_owned(),
+                    kind: tilo_resource_store::FieldKind::Scalar,
+                    value: tilo_resource_store::Expected::Text,
+                    optional: true,
+                    merges: false,
+                }],
+                nested: Vec::new(),
+                live: None,
+                founding: Vec::new(),
+                origin: None,
+                version: 1,
+            }],
+            ..tilo_resource_store::Schema::default()
+        })
+        .unwrap();
+    // The last write's author may not make it.
+    let refused = [3; 32];
+    let admit = |proposal: &tilo_resource_store::Proposal<'_>| *proposal.author != refused;
+    for index in 0..4u8 {
+        let before = source.heads(&doc);
+        let resource = Resource {
+            readers: "*".into(),
+            parent: None,
+            order: None,
+            fields: BTreeMap::from([(
+                "title".to_owned(),
+                Cell::One(Value::Text(format!("Task {index}"))),
+            )]),
+            read: None,
+        };
+        let changes = {
+            let mut store = source.store();
+            store
+                .put(kind, &format!("t{index}"), resource, &Stamp::default())
+                .unwrap();
+            store.document(&doc).unwrap().get_changes(&before)
+        };
+        let received = changes
+            .into_iter()
+            .map(|change| tilo_resource_store::Received {
+                change,
+                author: [index; 32],
+                claimed: None,
+            })
+            .collect();
+        let refusals = resources.receive(&doc, "*", received, &admit).unwrap();
+        assert_eq!(refusals.is_empty(), index != 3, "{refusals:?}");
+    }
+    let log = resources.change_log();
+    log.sync(log.appended()).unwrap();
+    std::mem::forget(resources);
+
+    let reopened = super::Resources::open(&file, id);
+    let (count, last, refused) = {
+        let store = reopened.store();
+        (
+            store.count(kind, &[], &|_| true),
+            store
+                .get(kind, "t2", &|_| true)
+                .is_some_and(|held| held.scalar("title") == Value::Text("Task 2".into())),
+            store.get(kind, "t3", &|_| true).is_some(),
+        )
+    };
+    assert_eq!(count, 3, "every admitted write is there");
+    assert!(last, "the last admitted write reads as it was made");
+    assert!(!refused, "the refused write is not there");
 }
 
 /// A process stopped at any step of keeping a write or of writing the store's documents into
@@ -260,7 +348,7 @@ fn a_stop_at_any_step_keeps_every_answered_write() {
             drop(store);
         }
         let log = resources.change_log();
-        resources.kept(&doc, &before).is_ok() && log.sync(log.appended()).is_ok()
+        resources.kept(&doc, &before, None).is_ok() && log.sync(log.appended()).is_ok()
     };
     let compact = |resources: &mut super::Resources| {
         let compaction = resources.compaction();
@@ -362,7 +450,7 @@ fn a_write_after_a_failed_flush_is_there_after_a_start() {
             .put(kind, &format!("t{index}"), resource, &Stamp::default())
             .unwrap();
         let log = resources.change_log();
-        let kept = resources.kept(&doc, &before);
+        let kept = resources.kept(&doc, &before, None);
         // The disk fails the flush of the write in the middle: its record was appended.
         if index == 1 {
             stops::after(1);
@@ -418,7 +506,7 @@ fn a_start_removes_what_a_stopped_compaction_left_beside_its_files() {
         .store()
         .put(kind, "t0", resource, &Stamp::default())
         .unwrap();
-    resources.kept(&doc, &before).unwrap();
+    resources.kept(&doc, &before, None).unwrap();
     let log = resources.change_log();
     log.sync(log.appended()).unwrap();
     let compaction = resources.compaction();
@@ -497,7 +585,7 @@ fn a_document_with_a_long_id_is_kept_across_a_start() {
         hex::encode(&doc).len() > 255,
         "the id is longer than a name"
     );
-    resources.kept(&doc, &[]).unwrap();
+    resources.kept(&doc, &[], None).unwrap();
     let log = resources.change_log();
     log.sync(log.appended()).unwrap();
     std::mem::forget(resources);

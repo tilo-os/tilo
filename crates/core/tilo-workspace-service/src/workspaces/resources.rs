@@ -696,6 +696,7 @@ impl Resources {
         admit: &dyn Admit,
     ) -> Result<Vec<(ChangeHash, Refusal)>, String> {
         let before = self.heads(doc);
+        let arrived = Arrived::of(self.store_mut().document(doc), &changes);
         let refused = self
             .store_mut()
             .receive(doc, readers, changes, admit)
@@ -703,7 +704,7 @@ impl Resources {
         if tilo_resource_store::apps::holds_records(doc) && self.heads(doc) != before {
             self.apps_moved = true;
         }
-        self.kept(doc, &before)?;
+        self.kept(doc, &before, Some(&arrived))?;
         Ok(refused)
     }
 
@@ -744,7 +745,12 @@ impl Resources {
     /// flushes before it answers: a start after a stop at any moment, a killed process's
     /// included, reads it there. Its file and snapshot hold it once the store's documents are
     /// next written ([`Self::compaction`]).
-    fn kept(&mut self, doc: &str, before: &[ChangeHash]) -> Result<(), String> {
+    fn kept(
+        &mut self,
+        doc: &str,
+        before: &[ChangeHash],
+        arrived: Option<&Arrived>,
+    ) -> Result<(), String> {
         // The document is saved while the store's lock is held: what is appended is what the
         // store has now, not what it had when the lock was taken.
         let lost = self.log.lost();
@@ -774,6 +780,10 @@ impl Resources {
                     deflate: false,
                     ..automerge::SaveOptions::default()
                 })
+            } else if since == before
+                && let Some(bytes) = arrived.and_then(|arrived| arrived.since(document))
+            {
+                bytes
             } else {
                 document.save_after(since)
             };
@@ -1424,6 +1434,46 @@ fn read_snapshots(root: &Path, docs: &[(String, PathBuf)]) -> Vec<Option<Snapsho
         snapshots
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// The changes a receive was handed that its document did not hold yet, as they arrived: what
+/// the change log keeps of the receive, without the document encoding them again, while the
+/// document's changes are exactly these and those it held before.
+struct Arrived {
+    held: usize,
+    changes: Vec<(ChangeHash, Vec<u8>)>,
+}
+
+impl Arrived {
+    fn of(document: Option<&Automerge>, received: &[Received]) -> Self {
+        let mut seen = std::collections::HashSet::with_capacity(received.len());
+        let changes = received
+            .iter()
+            .map(|received| &received.change)
+            .filter(|change| {
+                !document.is_some_and(|document| document.has_change(&change.hash()))
+                    && seen.insert(change.hash())
+            })
+            .map(|change| (change.hash(), change.raw_bytes().to_vec()))
+            .collect();
+        Self {
+            held: document.map_or(0, |document| document.change_hashes().len()),
+            changes,
+        }
+    }
+
+    /// The bytes of what `document` took of these, when that is all it took since: none was
+    /// refused or left waiting for what it builds on, and nothing else came in with them.
+    fn since(&self, document: &Automerge) -> Option<Vec<u8>> {
+        let applied = self
+            .changes
+            .iter()
+            .filter(|(hash, _)| document.has_change(hash));
+        if document.change_hashes().len().checked_sub(self.held) != Some(applied.clone().count()) {
+            return None;
+        }
+        Some(applied.flat_map(|(_, bytes)| bytes.iter().copied()).collect())
     }
 }
 
