@@ -115,6 +115,14 @@ pub struct Scrollable {
     /// How often the view has asked for the one it keeps: each new ask shows it again, though
     /// its name is the same and the person scrolled away from it.
     keep_asks: i64,
+    /// Whether the place kept is a link's: shown once, never again though the widget naming it
+    /// is built anew ([`Self::keep_in_view_once`]).
+    keep_once: bool,
+    /// Whether the place a link asked for was shown.
+    landed: bool,
+    /// Told once a link's place is shown ([`Self::when_shown`]), so the view that asked lets go of
+    /// it.
+    shown_event: tilo_ui_base::component::Event,
     /// Device pixels per logical pixel on the display the last input came
     /// from: glides and jumps step in whole ones.
     device_scale: f64,
@@ -357,6 +365,9 @@ impl Scrollable {
             keep: None,
             kept: None,
             keep_asks: 0,
+            keep_once: false,
+            landed: false,
+            shown_event: tilo_ui_base::component::Event::None,
             device_scale: 1.0,
             motion: tilo_ui_base::tokens::EffectiveMotion::default(),
             fade_drawn: Cell::new(1.0),
@@ -985,8 +996,29 @@ impl Scrollable {
             self.keep = Some(name);
             self.keep_asks = asks;
             self.kept = None;
+            self.keep_once = false;
+            self.landed = false;
             self.scroll_unplaced = true;
         }
+    }
+
+    /// Show the place a link names, once: the page opens on it, and from there it is the
+    /// person's. A row of it built again, or the page laid out again, leaves the content where
+    /// they scrolled it. The view lets go of the place when it is told it was shown
+    /// ([`Self::when_shown`]), and a page built without it keeps nothing.
+    pub fn keep_in_view_once(&mut self, name: impl Into<String>) {
+        let name = name.into();
+        if self.keep.as_deref() != Some(name.as_str()) || !self.keep_once {
+            self.keep_in_view_asked(name, 0);
+            self.keep_once = true;
+        }
+    }
+
+    /// What to tell once a link's place is shown ([`Self::keep_in_view_once`]): the view that
+    /// asked lets go of it there, so the place is not asked for again by a window that opens
+    /// later.
+    pub fn when_shown(&mut self, event: tilo_ui_base::component::Event) {
+        self.shown_event = event;
     }
 
     /// Draw at the offset `target` this view is a view of, or scroll itself again with `None`:
@@ -1258,16 +1290,42 @@ impl Scrollable {
             }
             widget.children().into_iter().find_map(focused_keep)
         }
-        fn kept(widget: &dyn Widget, name: &str) -> Option<(usize, Rect)> {
-            if let Some(found) = widget
+        // Open the collapsed section that hides the place named, wherever it stands.
+        fn open_to(widget: &mut dyn Widget, name: &str) -> bool {
+            if let Some(section) = widget
+                .as_any_mut()
+                .and_then(|any| any.downcast_mut::<crate::widget::Section>())
+                && section.open_to(name)
+            {
+                return true;
+            }
+            widget
+                .children_mut()
+                .into_iter()
+                .any(|child| open_to(child, name))
+        }
+        // The place named, with the heading of the section it stands in where both fit the view:
+        // a link to one agent of a page's list opens on the list's title too, never on a place
+        // whose heading the view's edge cut off.
+        fn kept(widget: &dyn Widget, name: &str, room: f64) -> Option<(usize, Rect)> {
+            if let Some((found, mut rect)) = widget
                 .children()
                 .into_iter()
-                .find_map(|child| kept(child, name))
+                .find_map(|child| kept(child, name, room))
             {
-                return Some(found);
+                let headed = widget
+                    .as_any()
+                    .and_then(|any| any.downcast_ref::<crate::widget::Section>())
+                    .is_some_and(crate::widget::Section::is_titled);
+                let top = widget.get_rect().y0;
+                if headed && top < rect.y0 && rect.y1 - top <= room {
+                    rect.y0 = top;
+                }
+                return Some((found, rect));
             }
             (widget.kept_in_view() == Some(name)).then(|| (identity(widget), widget.get_rect()))
         }
+        let room = f64::from(self.effective_viewport_h());
         let Some(name) = self.keep.clone().or_else(|| {
             self.child
                 .as_ref()
@@ -1275,10 +1333,22 @@ impl Scrollable {
         }) else {
             return;
         };
+        // A link's place, once shown, is the person's from there.
+        if self.keep_once && self.landed {
+            return;
+        }
+        // A place a collapsed section hides opens that section; the layout its opening asks for
+        // places it, and shows it.
+        if self.keep.is_some()
+            && let Some(child) = &mut self.child
+            && open_to(child.as_mut(), &name)
+        {
+            return;
+        }
         let Some((identity, rect)) = self
             .child
             .as_ref()
-            .and_then(|child| kept(child.as_ref(), &name))
+            .and_then(|child| kept(child.as_ref(), &name, room))
             .filter(|(_, rect)| rect.width() > 0.0 || rect.height() > 0.0)
         else {
             // The one it keeps has not been placed yet (a window just built has no box until a
@@ -1289,10 +1359,21 @@ impl Scrollable {
             return;
         }
         self.kept = Some(identity);
+        if self.keep_once && !self.landed {
+            self.landed = true;
+            self.shown_event.fire_view(None);
+        }
         let viewport = self.content_viewport_rect();
         let x = f32_of_f64(rect.x0 - viewport.x0) + self.offset_x;
         let y = f32_of_f64(rect.y0 - viewport.y0) + self.offset_y;
-        self.scroll_into_view(x, y, f32_of_f64(rect.width()), f32_of_f64(rect.height()));
+        // A link opens the page on its place, as an anchor does: the place heads the view, or
+        // stands as high as the content's end lets it. Kept focus moves the least it takes.
+        let height = if self.keep_once {
+            f32_of_f64(rect.height().max(room))
+        } else {
+            f32_of_f64(rect.height())
+        };
+        self.scroll_into_view(x, y, f32_of_f64(rect.width()), height);
         let clip = self.content_viewport_rect();
         let origin = self.content_origin();
         if let (Some(child), Some(node)) = (&mut self.child, self.child_node) {

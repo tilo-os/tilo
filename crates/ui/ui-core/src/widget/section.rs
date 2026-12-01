@@ -1180,6 +1180,11 @@ impl Section {
         }
     }
 
+    /// Whether a heading stands over what it holds: what a place inside it is shown with.
+    pub(crate) fn is_titled(&self) -> bool {
+        self.has_header
+    }
+
     /// Call the section `name`, which a scroll holding it is asked to show it by.
     pub fn set_named(&mut self, name: Option<String>) {
         self.named = name;
@@ -1334,6 +1339,43 @@ impl Section {
             disclosure.id = id.into();
         }
         self
+    }
+
+    /// Open the section where it is collapsed over the place `name` names
+    /// ([`Widget::kept_in_view`]), the way its header opens it: a link to a place inside it
+    /// shows the place, not the closed band. Whether it opened.
+    pub(crate) fn open_to(&mut self, name: &str) -> bool {
+        fn holds(widget: &dyn Widget, name: &str) -> bool {
+            widget.kept_in_view() == Some(name)
+                || widget
+                    .children()
+                    .into_iter()
+                    .any(|child| holds(child, name))
+        }
+        if self.is_expanded()
+            || !self
+                .parts
+                .children
+                .iter()
+                .skip(self.shown())
+                .any(|child| holds(child.as_ref(), name))
+        {
+            return false;
+        }
+        let header = self
+            .has_header
+            .then(|| self.parts.children.first_mut())
+            .flatten()
+            .and_then(|first| first.as_any_mut())
+            .and_then(|any| any.downcast_mut::<HeaderRow>())
+            .and_then(|row| row.disclosure.as_mut());
+        if let Some(disclosure) = header {
+            disclosure.set(true)
+        } else {
+            self.set_expanded(true);
+            self.structure = tilo_ui_base::widget::StructureChange::Rebuild;
+            true
+        }
     }
 
     pub fn is_expanded(&self) -> bool {
@@ -1671,6 +1713,10 @@ impl Widget for Section {
             .take(shown)
             .map(|child| child.as_mut() as &mut (dyn Widget + '_))
             .collect()
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {

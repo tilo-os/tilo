@@ -3,8 +3,8 @@ app so.tilo.settings "Settings" (
     category: .system,
     tagline: "This device, your workspace and the accounts they keep",
     keywords: ["settings", "preferences", "configuration", "einstellungen", "system", "options", "vpn", "wireguard", "openvpn", "tunnel", "proxy", "privacy", "secure connection", "ipsec", "exit node", "anonymous", "theme", "themes", "colors", "colours", "appearance", "wallpaper", "fonts", "accent", "icons", "styling", "skin", "look and feel", "customize", "personalise", "personalize", "system settings", "control panel", "config", "setup", "system preferences", "tweaks", "gnome settings", "design", "designs", "farben", "aussehen", "hintergrund", "hintergrundbild", "anpassen", "personalisieren", "schriftarten", "farbschema", "systemeinstellungen", "konfiguration", "optionen", "systemsteuerung", "präferenzen", "praeferenzen", "einrichtung", "einstellung"],
-    windows: .personal,
     splash_budget: 250,
+    windows: .personal,
 )
 
 use so.tilo.settings.sections as settings
@@ -69,6 +69,12 @@ default view settings_window for Settings
 
 /// The window: the panes down the side under what they are for, the chosen one beside them.
 view settings_window(s: Settings) {
+    // The place of the page in front this window was asked to show, as a section of it names
+    // itself: the window's own, never the workspace's, and let go of once the page shows it.
+    state place: Text = ""
+    // An agent, shown in Settings (`settings://workspace/agent/<id>`), is its entry under People
+    // and access, with what it may do.
+    on show(a: workspace.Agent): open_pane("workspace").then(set(place, "agent/{a.id}"))
     ui.NavShell(
         content_kind: .page,
         title: pane_title(s.pane),
@@ -220,7 +226,8 @@ view settings_window(s: Settings) {
                     apps_access_pane()
                 }
             } else {
-                ui.Page {
+                ui.Page(keep: place) {
+                    on shown: set(place, "")
                     let what = pane_title(s.pane)
                     if s.pane == "network" {
                         read_pane(of: device.network, what: what) {

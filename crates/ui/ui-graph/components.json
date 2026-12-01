@@ -1497,6 +1497,16 @@
     {
       "name": "Page",
       "doc": "A page of sections: what it holds stands on the readable column at the leading edge of the column it fills, a group apart, scrolling when it is taller than the room. The shell's header titles it, so the page carries no title of its own.",
+      "props": [
+        {
+          "name": "keep",
+          "doc": "The place of the page to show: a section, or an item of one, that names itself so (`Widget::kept_in_view`), as a link to it names it. The page opens a collapsed section that holds it and scrolls to it once; from there the content is the person's. None, or an empty name, lets go of the place.",
+          "type": {
+            "option": "text"
+          },
+          "data": true
+        }
+      ],
       "parts": [
         {
           "name": "content",
@@ -1504,6 +1514,12 @@
           "accepts": "view",
           "many": true,
           "default": true
+        }
+      ],
+      "events": [
+        {
+          "name": "shown",
+          "doc": "The place `keep` names was shown: the view lets go of it, so a window opened later starts where a page starts, and the same link followed again shows it again."
         }
       ],
       "semantics": {

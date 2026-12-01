@@ -16,6 +16,8 @@
 //! it stands (its field's setter) is that action, found through the desktop's published actions,
 //! and left out here ([`Settings::changing_in_place`]).
 
+use std::borrow::Cow;
+
 use fleet_catalogue::parameters::settings::{open_pane, show_setting};
 use tilo_search::{FieldWeight, ListIndex, MAX_PROVIDER_SCORE, MatchTier, provider_score};
 use tilo_workspace_records::search::{FOUND_SETTINGS, Found};
@@ -31,6 +33,9 @@ pub const SETTINGS_RESOURCE: &str = "tl:so.tilo.settings";
 const PAGE_ANCHOR: &str = "settings.section:";
 /// The anchor of one setting, by its id.
 const SETTING_ANCHOR: &str = "settings.setting:";
+/// A page's place that is one of the workspace's agents, by its id: `settings://workspace/agent/<id>`
+/// shows that agent's entry under People and access.
+const AGENT_PLACE: &str = "workspace/agent/";
 /// Settings' action that shows a page; [`open_pane`] is the parameter its declaration names the
 /// slug by.
 pub const OPEN_PANE_ACTION: &str = "open_pane";
@@ -309,11 +314,28 @@ impl Settings {
 
 /// The action of Settings that shows `anchor`: a page is a row of Settings' own
 /// (`settings.section:<slug>`), which its `open_pane` shows, told the slug, and a setting is
-/// shown by Settings' `show_setting`, told which setting it is. An anchor neither names opens
-/// Settings at it. Each argument is named by the parameter Settings' committed surface declares,
-/// not by a name written here.
+/// shown by Settings' `show_setting`, told which setting it is. One of the workspace's agents
+/// under its page (`settings.section:workspace/agent/<id>`) is the agent's record, which Settings
+/// is opened at as anything is opened in the app that shows it: its window shows the agent where
+/// it lists it. An anchor none of these names opens Settings at it. Each argument is named by the
+/// parameter Settings' committed surface declares, not by a name written here.
 #[must_use]
 pub fn opening(anchor: &str) -> Opening<'_> {
+    if let Some(agent) = anchor
+        .strip_prefix(PAGE_ANCHOR)
+        .and_then(|slug| slug.strip_prefix(AGENT_PLACE))
+        .filter(|agent| !agent.is_empty() && !agent.contains('/'))
+    {
+        return Opening {
+            resource: SETTINGS_RESOURCE,
+            action: None,
+            parameter: None,
+            anchor: Some(Cow::Owned(format!(
+                "workspace:{}/{agent}",
+                tilo_actions::remote::WORKSPACE_AGENTS_KIND
+            ))),
+        };
+    }
     if let Some(slug) = anchor.strip_prefix(PAGE_ANCHOR) {
         return Opening {
             resource: SETTINGS_RESOURCE,
@@ -334,7 +356,7 @@ pub fn opening(anchor: &str) -> Opening<'_> {
         resource: SETTINGS_RESOURCE,
         action: None,
         parameter: None,
-        anchor: Some(anchor),
+        anchor: Some(Cow::Borrowed(anchor)),
     }
 }
 
@@ -346,8 +368,8 @@ pub struct Opening<'a> {
     pub action: Option<&'static str>,
     /// The parameter naming it, and the value: an action that takes one.
     pub parameter: Option<(&'static tilo_actions::ActionParam, &'a str)>,
-    /// The anchor, when Settings opens at it.
-    pub anchor: Option<&'a str>,
+    /// The anchor, when Settings opens at it: what the link names, or the record it stands for.
+    pub anchor: Option<Cow<'a, str>>,
 }
 
 #[cfg(test)]
@@ -387,6 +409,24 @@ mod tests {
                 .get(show_setting::SETTING.name.as_ref())
                 .and_then(|value| value.as_str()),
             Some("keyboard.layout")
+        );
+    }
+
+    /// A link to one of the workspace's agents (`settings://workspace/agent/scout`) opens
+    /// Settings at the agent's record, as a search hit opens what it found: Settings' window shows
+    /// the agent where it lists it.
+    #[test]
+    fn a_link_to_an_agent_opens_settings_at_its_record() {
+        let opened = opening("settings.section:workspace/agent/scout");
+        assert_eq!(opened.action, None);
+        assert_eq!(
+            opened.anchor.as_deref(),
+            Some("workspace:tilo.workspace.agent/scout")
+        );
+        assert_eq!(
+            opening("settings.section:workspace").action,
+            Some(OPEN_PANE_ACTION),
+            "the page alone is still its pane"
         );
     }
 }

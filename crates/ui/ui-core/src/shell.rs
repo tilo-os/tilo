@@ -66,6 +66,10 @@ mod tests {
             Some("settings.section:models/u2net-subject")
         );
         assert_eq!(
+            settings_anchor("settings://workspace/agent/scout").as_deref(),
+            Some("settings.section:workspace/agent/scout")
+        );
+        assert_eq!(
             settings_anchor("settings.setting:keyboard.layout").as_deref(),
             Some("settings.setting:keyboard.layout"),
             "an anchor already made is taken as it is"

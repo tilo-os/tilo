@@ -6,6 +6,7 @@
 //! Settings, or Settings' `show-setting`, told which setting it is, as the action Settings
 //! publishes at the address it publishes it on, with the app launched first when it is closed.
 
+use std::borrow::Cow;
 use ui::search::system::ResourceKind;
 
 use crate::model::{Hit, InvokeTarget, Source, Target};
@@ -117,7 +118,9 @@ pub fn opening(workspace: &str, anchor: &str) -> InvokeTarget {
             SETTINGS_APP,
             workspace,
             opened.resource,
-            opened.anchor.unwrap_or(anchor),
+            opened
+                .anchor
+                .map_or_else(|| anchor.to_owned(), Cow::into_owned),
         ),
     }
 }

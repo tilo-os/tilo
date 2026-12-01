@@ -128,10 +128,15 @@ fn shown_by_a_root(meta: &tilolang_runtime::meta::Meta, ty: &str) -> bool {
     })
 }
 
-/// The id of the record type the field type `ty` (`List<WindowsApp>`) is a list of, when the
-/// package `meta` declares it.
+/// The id of the record type the field type `ty` lists, when the package `meta` declares it: a
+/// list (`List<WindowsApp>`) or a collection (`Collection<Agent>`, the workspace's agents), each
+/// record of which the reading names by its own id.
 fn listed_type(meta: &tilolang_runtime::meta::Meta, ty: &str) -> Option<String> {
-    let listed = ty.trim().strip_prefix("List<")?.strip_suffix('>')?;
+    let ty = ty.trim();
+    let listed = ty
+        .strip_prefix("List<")
+        .or_else(|| ty.strip_prefix("Collection<"))?
+        .strip_suffix('>')?;
     let name = listed.rsplit('.').next()?;
     meta.types
         .iter()

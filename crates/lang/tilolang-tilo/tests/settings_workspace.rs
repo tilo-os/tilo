@@ -23,7 +23,7 @@ fn me() -> Actor {
 
 /// The workspace's access as the session publishes it: the workspace in front with its people,
 /// its roles and which app opens what, one grant beyond their roles, and one agent at work.
-const ACCESS: &str = r#"{
+pub(crate) const ACCESS: &str = r#"{
   "known": true,
   "workspaces": [
     {
@@ -130,7 +130,7 @@ const ACCESS: &str = r#"{
 }"#;
 
 /// The workspace's agents, as its record keeps them: one at work, one retired.
-const AGENTS: &str = r#"{
+pub(crate) const AGENTS: &str = r#"{
   "agents": [
     {"id": "a1", "name": "Researcher", "acts_for": "ada", "state": "active",
      "created_at": 1700000000000, "spend_limit_micros": 0, "sub_at_once": 4},

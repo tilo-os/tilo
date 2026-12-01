@@ -1329,6 +1329,138 @@ fn a_page_scroll_shows_the_section_it_is_asked_for() {
     assert!(scroll.offset_y().abs() < f32::EPSILON);
 }
 
+/// A place a link names inside a titled section comes into view with the section's title: in a
+/// 1280×800 window scrolled past it, the link to one agent of the Agents list shows the list's
+/// heading above the agent, never the agent with the heading cut off by the view's top edge.
+#[test]
+fn a_named_place_shows_with_the_title_of_its_section() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let filler =
+        || Box::new(tilo_ui_controls::widget::Container::new().with_size(900.0, 2000.0)) as Element;
+    let mut agent =
+        crate::widget::Section::new(vec![Box::new(TestLeaf::sized(900.0, 240.0)) as Element]);
+    agent.set_named(Some("agent/scout".to_owned()));
+    let agents = crate::widget::Section::titled(
+        "Agents",
+        vec![
+            Box::new(TestLeaf::sized(900.0, 120.0)) as Element,
+            Box::new(agent) as Element,
+        ],
+    );
+    let page = Column::new()
+        .push(filler())
+        .push(Box::new(agents))
+        .push(filler());
+    let mut scroll = Scrollable::new_vertical()
+        .with_height(800.0)
+        .with_child(Box::new(page));
+    host_solve(&mut scroll, 1280.0, 800.0);
+    // The person is further down the page than the list when the link arrives.
+    scroll.set_offset_y(3500.0);
+    host_solve(&mut scroll, 1280.0, 800.0);
+    scroll.keep_in_view("agent/scout");
+    host_solve(&mut scroll, 1280.0, 800.0);
+    let shown = scroll.rect;
+    let agents = scroll.children()[0].children()[1].get_rect();
+    assert!(
+        agents.y0 >= shown.y0 - 0.5 && agents.y0 < shown.y1,
+        "the Agents section's top edge, its title, is in the visible area: {agents:?} in {shown:?}"
+    );
+}
+
+/// A page of filler, an Agents section holding the agent a link names, and more filler: the
+/// agent stands about 2,100 px down. `collapsed`, the Agents section starts closed.
+fn agents_page(collapsed: bool) -> Element {
+    let filler =
+        || Box::new(tilo_ui_controls::widget::Container::new().with_size(900.0, 2000.0)) as Element;
+    let mut agent =
+        crate::widget::Section::new(vec![Box::new(TestLeaf::sized(900.0, 240.0)) as Element]);
+    agent.set_named(Some("agent/scout".to_owned()));
+    let agents = crate::widget::Section::titled(
+        "Agents",
+        vec![
+            Box::new(TestLeaf::sized(900.0, 120.0)) as Element,
+            Box::new(agent) as Element,
+        ],
+    );
+    let agents = if collapsed {
+        agents.collapsed()
+    } else {
+        agents
+    };
+    Box::new(
+        Column::new()
+            .push(filler())
+            .push(Box::new(agents))
+            .push(filler()),
+    )
+}
+
+/// A link's place is shown once, and from there the page is the person's: the view building the
+/// place's row again (its data changed) leaves the page where they scrolled it. The view is told
+/// the place was shown, once.
+#[test]
+fn a_link_shows_its_place_once_and_then_lets_go() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let told = tilo_ui_base::Intents::default();
+    let mut scroll = Scrollable::new_vertical()
+        .with_height(800.0)
+        .with_child(agents_page(false));
+    scroll.when_shown(tilo_ui_base::component::Event::View(
+        tilo_ui_base::component::Intent::new(&told, "page", "shown"),
+    ));
+    scroll.keep_in_view_once("agent/scout");
+    host_solve(&mut scroll, 1280.0, 800.0);
+    let place = scroll.offset_y();
+    assert!(
+        (2000.0..2200.0).contains(&place),
+        "the page opens with the place, under its section's title, at the head of the view: {place}"
+    );
+    assert_eq!(told.take().len(), 1, "the view is told the place was shown");
+    // The person scrolls back up; the view builds the page again and still names the place.
+    scroll.set_offset_y(0.0);
+    scroll.child = Some(agents_page(false));
+    scroll.keep_in_view_once("agent/scout");
+    host_solve(&mut scroll, 1280.0, 800.0);
+    host_solve(&mut scroll, 1280.0, 800.0);
+    assert!(
+        scroll.offset_y().abs() < f32::EPSILON,
+        "a row built again leaves the page where the person put it: {}",
+        scroll.offset_y()
+    );
+    assert!(told.take().is_empty(), "the view is told once");
+}
+
+/// A place a link names inside a collapsed section opens that section, then comes into view,
+/// with the section's title.
+#[test]
+fn a_link_to_a_place_in_a_collapsed_section_opens_it() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut scroll = Scrollable::new_vertical()
+        .with_height(800.0)
+        .with_child(agents_page(true));
+    host_solve(&mut scroll, 1280.0, 800.0);
+    let agents = |scroll: &Scrollable| {
+        scroll.children()[0].children()[1]
+            .as_any()
+            .and_then(|any| any.downcast_ref::<crate::widget::Section>())
+            .map(|section| (section.is_expanded(), section.get_rect()))
+            .unwrap()
+    };
+    assert!(!agents(&scroll).0, "the Agents section starts closed");
+    scroll.keep_in_view_once("agent/scout");
+    host_solve(&mut scroll, 1280.0, 800.0);
+    host_solve(&mut scroll, 1280.0, 800.0);
+    let (open, rect) = agents(&scroll);
+    assert!(open, "the link opens the section that holds its place");
+    let agent = scroll.children()[0].children()[1].children()[2].get_rect();
+    let shown = scroll.rect;
+    assert!(
+        agent.y0 >= shown.y0 - 0.5 && agent.y1 <= shown.y1 + 0.5 && rect.y0 >= shown.y0 - 0.5,
+        "the place and the section's title are in view: {agent:?}, {rect:?} in {shown:?}"
+    );
+}
+
 /// A wheel goes to the scroller under the pointer, innermost first: one that does not scroll that
 /// way, or that the pointer stands outside of, leaves it to the one above, as a row of windows
 /// takes the sideways wheel a window's own column is no use for.

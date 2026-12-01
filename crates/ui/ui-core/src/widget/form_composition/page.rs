@@ -8,7 +8,7 @@ use super::{
     PageLayout, Parts, Point, Scrollable, TaffyTree, Text, TextRenderer, TextRole, Theme, Widget,
     column_style, fr, length, minmax, percent, spacing,
 };
-use tilo_ui_base::component::{Component, Described};
+use tilo_ui_base::component::{Component, Described, Event};
 use tilo_ui_base::tokens::Rhythm;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -616,18 +616,59 @@ pub struct PageProps {
     /// at the page's top and each one after it a group under the one over it.
     #[component(part(default))]
     pub content: Vec<Element>,
+    /// The place of the page to show: a section, or an item of one, that names itself so
+    /// (`Widget::kept_in_view`), as a link to it names it. The page opens a collapsed section
+    /// that holds it and scrolls to it once; from there the content is the person's. None, or
+    /// an empty name, lets go of the place.
+    #[component(data)]
+    pub keep: Option<String>,
+    /// The place `keep` names was shown: the view lets go of it, so a window opened later
+    /// starts where a page starts, and the same link followed again shows it again.
+    #[component(event)]
+    pub shown: Event,
 }
 
 impl Described for Page {
     type Props = PageProps;
 
     fn from_props(_key: &str, props: PageProps) -> Self {
-        props.content.into_iter().fold(Self::new(), Self::section)
+        let PageProps {
+            content,
+            keep,
+            shown,
+        } = props;
+        let mut page = content.into_iter().fold(Self::new(), Self::section);
+        page.keep_in_view(keep, shown);
+        page
     }
 
-    /// What it takes is set when it is built: its sections are its part, which the host changes by
-    /// building the page again.
-    fn set_props(&mut self, _props: PageProps) -> bool {
+    /// Its sections are set when it is built: they are its part, which the host changes by
+    /// building the page again. The place it shows changes where it stands.
+    fn set_props(&mut self, props: PageProps) -> bool {
+        self.keep_in_view(props.keep, props.shown);
         true
+    }
+}
+
+impl Page {
+    /// Show the place `keep` names ([`Widget::kept_in_view`]): a section, or an item of one, that
+    /// names itself so, as a link to it names it.
+    #[must_use]
+    pub fn keeping(mut self, keep: impl Into<String>) -> Self {
+        self.keep_in_view(Some(keep.into()), Event::None);
+        self
+    }
+
+    /// Show the place `keep` names once, and tell `shown` when it is. A page is built with its
+    /// place, so one built with none, or an empty name, keeps nothing: the view lets go of a place
+    /// by building the page without it.
+    fn keep_in_view(&mut self, keep: Option<String>, shown: Event) {
+        let Some(scroller) = self.frame.scroller() else {
+            return;
+        };
+        scroller.when_shown(shown);
+        if let Some(keep) = keep.filter(|keep| !keep.is_empty()) {
+            scroller.keep_in_view_once(keep);
+        }
     }
 }

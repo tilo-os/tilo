@@ -623,6 +623,64 @@ fn a_page_keeps_sections_on_the_leading_readable_column_with_pinned_actions() {
     );
 }
 
+/// A page asked for a place a link names (`settings://workspace/agent/scout`) opens on it: on a
+/// phone, the row that names itself so stands in the window though six sections stand over it.
+/// Without the ask the same row is below the fold.
+#[test]
+fn a_page_opens_on_the_row_a_link_names() {
+    use tilo_ui_app::widget::{ListRow, ListRowProps, Section};
+    const PHONE: (u32, u32) = (390, 844);
+    let page = |kept: bool| {
+        let lines = |n: usize| -> Vec<Element> {
+            (0..8)
+                .map(|i| Box::new(Text::new(&format!("Section {n}, line {i}"))) as Element)
+                .collect()
+        };
+        let row = ListRow::from_props(
+            "scout",
+            ListRowProps {
+                key: "scout".to_owned(),
+                title: "Scout".to_owned(),
+                ..ListRowProps::default()
+            },
+        );
+        // The agent and what it may do stand in a section of their own, named as a link names
+        // the place.
+        let mut agent = Section::new(vec![Box::new(row) as Element]);
+        agent.set_named(Some("agent/scout".to_owned()));
+        let page = (0..6)
+            .fold(Page::new(), |page, n| {
+                page.section(Box::new(Section::titled(format!("Section {n}"), lines(n))))
+            })
+            .section(Box::new(Section::titled("Agents", vec![Box::new(agent)])));
+        if kept {
+            page.keeping("agent/scout")
+        } else {
+            page
+        }
+    };
+    let top_of = |kept: bool| {
+        let mut harness = Driver::new_with_theme(
+            tilo_ui_app::State::new(),
+            Box::new(page(kept)),
+            PHONE,
+            Theme::light(),
+        );
+        harness.settle_for_capture(Duration::from_secs(2).into());
+        named(&harness.inspection().root, "scout").rect
+    };
+    let below = top_of(false);
+    assert!(
+        below[1] > f64::from(PHONE.1),
+        "the row starts below the fold: {below:?}"
+    );
+    let row = top_of(true);
+    assert!(
+        row[1] >= 0.0 && row[1] + row[3] <= f64::from(PHONE.1),
+        "the row a link names is in the window: {row:?}"
+    );
+}
+
 #[test]
 fn a_form_page_titles_in_large_title_or_not_at_all() {
     use tilo_ui_app::widget::Button;

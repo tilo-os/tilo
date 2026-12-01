@@ -296,38 +296,42 @@ view workspace_pane() {
                 ui.Text("No agent works in this workspace yet.", role: .caption, secondary: true)
             }
             for agent in roster.agents.sort_by(a -> a.created_at) {
-                ui.ListRow(agent.name, secondary: agent_words(agent), icon: .bot) {
-                    trailing: {
-                        row(gap: .tight, align: .center, wrap: true) {
-                            ui.Chip(
-                                agent_state_words(agent.state),
-                                tone: if agent.state == .active { .success } else { .neutral },
-                            )
-                            ui.MenuButton("Manage {agent.name}", icon: .ellipsis) {
-                                if agent.state == .paused {
-                                    ui.MenuItem("Let it work again") {
-                                        on choose: workspace.resume_agent(
+                // The agent is its place, which a link names
+                // (`settings://workspace/agent/<id>`): the page opens on it.
+                ui.Section(name: "agent/{agent.id}") {
+                    ui.ListRow(agent.name, secondary: agent_words(agent), icon: .bot) {
+                        trailing: {
+                            row(gap: .tight, align: .center, wrap: true) {
+                                ui.Chip(
+                                    agent_state_words(agent.state),
+                                    tone: if agent.state == .active { .success } else { .neutral },
+                                )
+                                ui.MenuButton("Manage {agent.name}", icon: .ellipsis) {
+                                    if agent.state == .paused {
+                                        ui.MenuItem("Let it work again") {
+                                            on choose: workspace.resume_agent(
+                                                workspace.agents,
+                                                agent: agent.id,
+                                            )
+                                        }
+                                    } else {
+                                        ui.MenuItem("Pause it") {
+                                            on choose: workspace.pause_agent(
+                                                workspace.agents,
+                                                agent: agent.id,
+                                            )
+                                        }
+                                    }
+                                    ui.MenuItem(
+                                        "Take it out of the workspace",
+                                        destructive: true,
+                                        icon: .trash,
+                                    ) {
+                                        on choose: workspace.retire_agent(
                                             workspace.agents,
                                             agent: agent.id,
                                         )
                                     }
-                                } else {
-                                    ui.MenuItem("Pause it") {
-                                        on choose: workspace.pause_agent(
-                                            workspace.agents,
-                                            agent: agent.id,
-                                        )
-                                    }
-                                }
-                                ui.MenuItem(
-                                    "Take it out of the workspace",
-                                    destructive: true,
-                                    icon: .trash,
-                                ) {
-                                    on choose: workspace.retire_agent(
-                                        workspace.agents,
-                                        agent: agent.id,
-                                    )
                                 }
                             }
                         }
