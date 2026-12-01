@@ -111,7 +111,7 @@ fn press_only_button(
     };
     tilo_ui_base::press::note(7);
     window.send(&[
-        ToApp::Pressed(7),
+        ToApp::Pressed(Some(7)),
         ToApp::Fire {
             level: Level::Root,
             key,
@@ -149,7 +149,7 @@ fn press_send(
     // The serial is the person's press, which the window sends before what it runs.
     tilo_ui_base::press::note(7);
     window.send(&[
-        ToApp::Pressed(7),
+        ToApp::Pressed(Some(7)),
         ToApp::Fire {
             level: Level::Root,
             key,
@@ -479,7 +479,7 @@ tilo_test_env::scenario! {
                 call: serde_json::to_vec(&call).expect("a call writes"),
                 invoker: Some(writer("ada")),
             },
-            ToApp::Pressed(7),
+            ToApp::Pressed(Some(7)),
             ToApp::Fire {
                 level: Level::Root,
                 key,

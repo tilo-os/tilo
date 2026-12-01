@@ -59,19 +59,28 @@ pub type EventSink = Rc<Reports>;
 /// What the person did, in the order they did it: what the window's own controls report here, and
 /// what the described components report through the view's adapter, which is taken in before each
 /// report of the controls' so that neither overtakes the other.
+///
+/// Each report keeps the press it came from: the serial of the input the window was handling when
+/// the control reported, and none for a report made outside one (a test's or an agent's act on the
+/// window, an accessibility action). A call the report makes names that press and no other, so a
+/// report made later never inherits a press the window handled before it.
 #[derive(Default)]
 pub struct Reports {
-    events: RefCell<Vec<UiEvent>>,
+    events: RefCell<Vec<(UiEvent, Option<u32>)>>,
     adapter: RefCell<Option<Adapter>>,
+    /// Whether the window is handling the person's input now, until the flush its turn ends with.
+    input: std::cell::Cell<bool>,
 }
 
 impl Reports {
     pub fn push(&self, event: UiEvent) {
         self.take_in();
-        self.events.borrow_mut().push(event);
+        let press = self.press();
+        self.events.borrow_mut().push((event, press));
     }
 
-    pub fn take(&self) -> Vec<UiEvent> {
+    /// What was reported, each with the press it came from, oldest first.
+    pub fn take(&self) -> Vec<(UiEvent, Option<u32>)> {
         self.take_in();
         std::mem::take(&mut *self.events.borrow_mut())
     }
@@ -81,9 +90,33 @@ impl Reports {
         self.events.borrow().is_empty()
     }
 
-    /// The components of the view `adapter` builds report here too.
-    fn follow(&self, adapter: &Adapter) {
-        *self.adapter.borrow_mut() = Some(adapter.clone());
+    /// The window handles the person's input from now on (`true`), or its turn ended (`false`).
+    pub(crate) fn handling_input(&self, input: bool) {
+        self.input.set(input);
+    }
+
+    /// The press a report made now comes from: the one the window is handling, during the turn
+    /// of its input, else the one the shell acts on in it for the person while it does
+    /// (`press_points::handling`: a press by name, a palette's row).
+    pub(crate) fn press(&self) -> Option<u32> {
+        if self.input.get() {
+            tilo_ui_base::press::current()
+        } else {
+            tilo_actions::remote::press_points::handled()
+        }
+    }
+
+    /// The components of the view `adapter` builds report to `reports` too, each as it reports,
+    /// with the press it came from then: a press the shell makes for the person ends before the
+    /// window takes its reports in.
+    fn follow(reports: &EventSink, adapter: &Adapter) {
+        *reports.adapter.borrow_mut() = Some(adapter.clone());
+        let heard = Rc::downgrade(reports);
+        adapter.on_fired(move || {
+            if let Some(reports) = heard.upgrade() {
+                reports.take_in_now();
+            }
+        });
     }
 
     fn take_in(&self) {
@@ -91,7 +124,27 @@ impl Reports {
             Some(adapter) => adapter.take_events(),
             None => return,
         };
-        self.events.borrow_mut().extend(reported);
+        self.stamp(reported);
+    }
+
+    /// [`Self::take_in`] as a component reports, unless the view is being built or the reports
+    /// are being read: those take it in once they are done.
+    fn take_in_now(&self) {
+        let reported = match self.adapter.try_borrow().as_deref() {
+            Ok(Some(adapter)) => adapter.try_take_events(),
+            _ => return,
+        };
+        self.stamp(reported);
+    }
+
+    fn stamp(&self, reported: Vec<UiEvent>) {
+        if reported.is_empty() {
+            return;
+        }
+        let press = self.press();
+        self.events
+            .borrow_mut()
+            .extend(reported.into_iter().map(|event| (event, press)));
     }
 }
 
@@ -929,7 +982,7 @@ impl Reconciler {
     #[must_use]
     pub fn new(sink: EventSink) -> Self {
         let adapter = Adapter::default();
-        sink.follow(&adapter);
+        Reports::follow(&sink, &adapter);
         Self {
             sink,
             texts: HashMap::new(),

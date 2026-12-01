@@ -857,7 +857,10 @@ impl<'a> Validator<'a> {
                 }
                 Ok(())
             }
-            ToApp::Invoke { address, argument } => self.invoke(address, argument.as_deref()),
+            // Any serial is well formed: only the compositor's record of it makes it a press.
+            ToApp::Invoke {
+                address, argument, ..
+            } => self.invoke(address, argument.as_deref()),
             ToApp::Serving { call, invoker } => self.serving(call, invoker.as_deref()),
             ToApp::PageAnswer { answer, .. } => {
                 if answer.len() > super::MAX_PAGE_BYTES {

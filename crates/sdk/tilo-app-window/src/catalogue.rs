@@ -331,13 +331,19 @@ impl ResourceOperations for AppWindow {
             .map_err(|error| format!("a chosen action did not read back: {error}"))?;
         let argument = chosen.argument();
         let address = ActionAddress::new(chosen.resource, chosen.action);
-        // Only the person's own pick from the palette is their press: a call an invocation
-        // delivered here (an agent's, another device's) is its caller's.
+        // A call the broker delivered to this window (an agent's, another device's) is its
+        // caller's, and runs where the window's app runs alongside it, as that caller: the window
+        // has no way to say who that is to an app it only shows. Only the person's own press is
+        // theirs: one of a control of the window's, while it handles that input, or one the shell
+        // makes for them, the press it is handling as it runs it.
         if collaboration::invocation_scope::delivered_invocation().is_some() {
-            self.invoke_delivered(address, argument);
-        } else {
-            self.invoke_action(address, argument);
+            return Err(format!(
+                "{} was delivered to a window whose app runs elsewhere",
+                address.action
+            ));
         }
+        let press = self.input_press();
+        self.invoke_action(address, argument, press);
         self.flush();
         Ok(Some(ResourceOperationStart::Completed(
             ActionOutput::default(),

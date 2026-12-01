@@ -165,6 +165,7 @@ fn press(host: &mut TilolangProcess, window: &mut Window, name: &str) {
     window.send(&[ToApp::Invoke {
         address,
         argument: None,
+        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
     }]);
     settle(host, window);
 }

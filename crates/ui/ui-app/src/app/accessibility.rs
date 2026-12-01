@@ -1560,14 +1560,20 @@ impl App {
             Some(serial) => tilo_ui_base::press::note(serial),
             None => tilo_ui_base::press::unhandled(),
         }
-        #[cfg(feature = "model")]
-        let capture = self.begin_local_input_capture();
-        let result = self.dispatch_local_a11y_action(target, action);
-        #[cfg(feature = "model")]
-        {
-            drop(capture);
-            self.drain_local_input_capture();
-        }
+        // The press is the one the window acts on while the action runs, as the shell's own
+        // surfaces name theirs: a control that reports what it did meanwhile reports that press,
+        // and nothing reported later inherits it.
+        let result = tilo_actions::remote::press_points::handling(press, || {
+            #[cfg(feature = "model")]
+            let capture = self.begin_local_input_capture();
+            let result = self.dispatch_local_a11y_action(target, action);
+            #[cfg(feature = "model")]
+            {
+                drop(capture);
+                self.drain_local_input_capture();
+            }
+            result
+        });
         // A widget the action focused — a field a session pressed by name — takes the keyboard
         // now, so the input that follows the press reaches it, never a layout pass later.
         self.apply_focus_request();

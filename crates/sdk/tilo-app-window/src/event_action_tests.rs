@@ -185,6 +185,101 @@ fn every_control_runs_the_action_bound_to_its_press() {
     }
 }
 
+/// Whose call each call of `action` is, as the window told the app.
+fn press_named(told: &[ToApp], action: &str) -> Vec<wire::InvokedBy> {
+    told.iter()
+        .filter_map(|message| match message {
+            ToApp::Invoke { address, by, .. } if address.action == action => Some(by.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A call is the person's press only when the window was handling that press as the control
+/// reported it: a click names the serial the compositor issued for it, and what is asked of the
+/// window after that click's turn (a program acting on the control, an assistive technology's
+/// press) names none, though the click is still the newest press the window handled.
+#[test]
+fn a_call_names_the_press_the_window_handled_and_no_later_one() {
+    let (mut app, mut harness) = shown(&page(vec![button("New note", "new")], &[("new", "New")]));
+    tilo_ui_base::press::note(9);
+    let told = press(&mut app, &mut harness, "New note");
+    assert_eq!(
+        press_named(&told, "new"),
+        [wire::InvokedBy::Pressed(9)],
+        "the click's call names its press: {told:?}"
+    );
+
+    let control =
+        tilo_ui_base::widget::controls::action_control_bindings(drawn_window(&mut harness))
+            .into_iter()
+            .find(|binding| {
+                matches!(&binding.kind, tilo_ui_base::widget::ControlBindingKind::Action(address)
+            if address.action == "new")
+            })
+            .expect("the button is listed")
+            .control_id;
+    drawn_window(&mut harness).act(UiEvent::Fire(control, "press".to_owned(), None, None));
+    drawn_window(&mut harness).flush();
+    let told = sent(&mut app);
+    assert!(
+        told.iter()
+            .any(|message| matches!(message, ToApp::Fire { .. } | ToApp::Invoke { .. })),
+        "the act reached the app: {told:?}"
+    );
+    assert!(
+        told.contains(&ToApp::Pressed(None)),
+        "an act on the window outside the person's input names no press of theirs: {told:?}"
+    );
+
+    let node = harness
+        .a11y_node_named("New note")
+        .expect("the window draws the button");
+    harness
+        .perform_a11y_action(node, &tilo_ui_base::a11y::Action::Activate)
+        .expect("the button takes a click");
+    drawn_window(&mut harness).flush();
+    let told = sent(&mut app);
+    assert_eq!(
+        press_named(&told, "new"),
+        [wire::InvokedBy::Unproven],
+        "an assistive technology's press names no press of the compositor's: {told:?}"
+    );
+
+    // The shell pressing the control for the person, with the serial the compositor issued
+    // that window for it, names that press.
+    harness
+        .app_mut()
+        .dispatch_a11y_action_pressed(node, &tilo_ui_base::a11y::Action::Activate, Some(11))
+        .expect("the button takes the shell's press");
+    drawn_window(&mut harness).flush();
+    let told = sent(&mut app);
+    assert_eq!(
+        press_named(&told, "new"),
+        [wire::InvokedBy::Pressed(11)],
+        "the shell's press for the person names the serial issued for it: {told:?}"
+    );
+    tilo_ui_base::press::forget();
+}
+
+/// A call the broker delivered to a window whose app runs elsewhere is refused there: the window
+/// cannot tell that app who the call's caller is, so it never sends the call as anyone's.
+#[test]
+fn a_call_delivered_to_a_window_whose_app_runs_elsewhere_is_not_sent() {
+    let (mut app, mut harness) = shown(&page(vec![button("New note", "new")], &[("new", "New")]));
+    let scope = collaboration::invocation_scope::InvokerScope::delivered(
+        tilo_actions::ActionInvoker::person("someone else"),
+        tilo_actions::InvocationId::new(),
+        None,
+    );
+    let told = press(&mut app, &mut harness, "New note");
+    drop(scope);
+    assert!(
+        press_named(&told, "new").is_empty(),
+        "the window sends the app no call for the delivered invocation: {told:?}"
+    );
+}
+
 fn checkbox(label: &str, action: &str) -> UiNode {
     let mut node = UiNode::empty(&kind("Checkbox"), &format!("page#{action}"));
     node.props.insert("label".to_owned(), Value::text(label));

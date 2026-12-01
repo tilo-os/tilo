@@ -276,7 +276,7 @@ fn a_menu_rows_a_view_binds_are_their_actions_places() {
     harness.click_at(bounds.center().x, bounds.center().y);
     exchange(&mut instance, &mut harness);
     assert_eq!(
-        instance.take_chosen().map(|(_, address, _)| address),
+        instance.take_chosen().map(|chosen| chosen.address),
         Some(unfile.address.clone()),
         "one press runs the action once, through the API"
     );

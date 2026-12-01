@@ -227,11 +227,10 @@ impl PressCalls for PressLine {
         self.tell(press, address, argument.clone());
     }
 
-    fn begin(&self, address: &ActionAddress) -> Option<InvocationId> {
+    fn begin(&self, address: &ActionAddress, serial: Option<u32>) -> Option<InvocationId> {
         if !self.recorded {
             return None;
         }
-        let serial = tilo_ui_base::press::current();
         let press = match self.store.serving() {
             // A press the window's own person signed (each of theirs at a window their session
             // shows, or on a page their browser signs) is the call they signed: it goes through

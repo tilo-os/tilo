@@ -47,7 +47,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use tilo_actions::ActionAddress;
-use tilo_render_protocol::patch::{self as ui, Level, ToApp, ToUi, Transport, Words};
+use tilo_render_protocol::patch::{self as ui, InvokedBy, Level, ToApp, ToUi, Transport, Words};
 
 use crate::bundle::Bundle;
 use crate::host::{Host, Package, RootView};
@@ -128,6 +128,19 @@ struct WindowCall {
     invoker: Option<String>,
 }
 
+/// An action the person chose at the window, which the host runs as their own step
+/// ([`Instance::take_chosen`]).
+#[derive(Debug)]
+pub struct Chosen {
+    /// The press it is, as the window counted it.
+    pub fired: u64,
+    pub address: ActionAddress,
+    /// The argument the palette collected.
+    pub argument: Option<String>,
+    /// Whose call it is, as the window said.
+    pub by: InvokedBy,
+}
+
 /// What the person asked for at the window that the host carries out in a later frame, and the
 /// calls they signed for it.
 #[derive(Default)]
@@ -135,7 +148,7 @@ struct Asked {
     /// The actions the person chose at the window (a press, the palette), with the press each
     /// is and the call they signed for it, in order, until the host runs them as the person's own
     /// steps.
-    chosen: VecDeque<(u64, ActionAddress, Option<String>, Option<WindowCall>)>,
+    chosen: VecDeque<(Chosen, Option<WindowCall>)>,
     /// The call the window serves now (`ToApp::Serving`), until it ends it.
     window: Option<WindowCall>,
     /// Whether the store serves a call a chosen action or an undo was asked under, rather than
@@ -1505,11 +1518,11 @@ impl Instance {
     /// invocation of an action it publishes, and tells the instance it ran
     /// ([`Instance::press_ran`]). One a frame: what a press made opens, and the window hears
     /// it ran, before the press after it.
-    pub fn take_chosen(&mut self) -> Option<(u64, ActionAddress, Option<String>)> {
-        let (press, address, argument, call) = self.asked.chosen.pop_front()?;
-        self.taken_press = press;
+    pub fn take_chosen(&mut self) -> Option<Chosen> {
+        let (chosen, call) = self.asked.chosen.pop_front()?;
+        self.taken_press = chosen.fired;
         self.lend(call);
-        Some((press, address, argument))
+        Some(chosen)
     }
 
     /// Send the window `message` with this frame's batch: what the host knows of the actions it
@@ -2455,7 +2468,7 @@ impl Instance {
             ToApp::Back if self.window_history.is_some() => self.close_history(),
             ToApp::Back => self.close_detail(),
             // The press the next event came with: a call it makes names it.
-            ToApp::Pressed(serial) => tilo_actions::remote::press_points::pressing(Some(serial)),
+            ToApp::Pressed(serial) => tilo_actions::remote::press_points::pressing(serial),
             ToApp::Desktop { layout } => {
                 // Counted as the window counts it: a press it waits on.
                 self.fired = self.fired.saturating_add(1);
@@ -2690,24 +2703,13 @@ impl Instance {
                 self.window_told(told);
                 Ok(())
             }
-            ToApp::Invoke { address, argument } => {
-                // The window's own bar, its palette and anyone else took an action of this
-                // window: a press, which the host runs as the person's own step, so it holds
-                // the address and the argument until its next frame. A command that still needs
-                // arguments opens its form first, the one way every action asks for what it was
-                // not given.
-                let fired = self.fired.saturating_add(1);
-                self.fired = fired;
-                self.last_fire = fired;
-                if argument.is_none() && self.open_chosen_form(&address) {
-                    Ok(())
-                } else {
-                    let call = self.asked.window.clone();
-                    self.asked
-                        .chosen
-                        .push_back((fired, address, argument, call));
-                    Ok(())
-                }
+            ToApp::Invoke {
+                address,
+                argument,
+                by,
+            } => {
+                self.choose(address, argument, by);
+                Ok(())
             }
         }
     }
@@ -2861,9 +2863,15 @@ impl Instance {
             .and_then(|aref| self.dispatched_check(aref))
         {
             let call = self.asked.window.clone();
-            self.asked
-                .chosen
-                .push_back((self.fired, address, Some(argument), call));
+            let chosen = Chosen {
+                fired: self.fired,
+                address,
+                argument: Some(argument),
+                // The press the window said this control's event came with.
+                by: tilo_actions::remote::press_points::current()
+                    .map_or(InvokedBy::Unproven, InvokedBy::Pressed),
+            };
+            self.asked.chosen.push_back((chosen, call));
             return Ok(());
         }
         if fired_action
@@ -3047,6 +3055,27 @@ impl Instance {
         true
     }
 
+    /// The window's own bar, its palette and anyone else took the action at `address` of this
+    /// window, with `argument`, as the call `by` says it is: the host runs it as that call, so it
+    /// holds the address and the argument until its next frame. A command that still needs
+    /// arguments opens its form first, the one way every action asks for what it was not given.
+    fn choose(&mut self, address: ActionAddress, argument: Option<String>, by: InvokedBy) {
+        let fired = self.fired.saturating_add(1);
+        self.fired = fired;
+        self.last_fire = fired;
+        if argument.is_none() && self.open_chosen_form(&address) {
+            return;
+        }
+        let call = self.asked.window.clone();
+        let chosen = Chosen {
+            fired,
+            address,
+            argument,
+            by,
+        };
+        self.asked.chosen.push_back((chosen, call));
+    }
+
     /// Show the form of the action `address` names, which the window's bar or the palette ran,
     /// when it still needs arguments a form asks for: the action as the document it is bound to
     /// gives it. Whether it opened one.
@@ -3149,9 +3178,15 @@ impl Instance {
             }
             self.out.push(ToUi::Form(None));
             let call = self.asked.window.clone();
-            self.asked
-                .chosen
-                .push_back((self.fired, address, Some(argument), call));
+            let chosen = Chosen {
+                fired: self.fired,
+                address,
+                argument: Some(argument),
+                // The press the window said this control's event came with.
+                by: tilo_actions::remote::press_points::current()
+                    .map_or(InvokedBy::Unproven, InvokedBy::Pressed),
+            };
+            self.asked.chosen.push_back((chosen, call));
             return Ok(());
         }
         if self.handed_elsewhere(&aref) {

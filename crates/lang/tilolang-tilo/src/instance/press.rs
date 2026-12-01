@@ -14,10 +14,11 @@ use crate::runtime::{ActionRef, InvokeOutcome, RuntimeError, Value};
 /// What makes each press of the person's a call: the host running the instance, which records it
 /// with the dispatch and runs it here.
 pub trait PressCalls {
-    /// The person pressed for the app's action published at `address`: the call it is, whose
+    /// The person pressed for the app's action published at `address`, with the press of the
+    /// input serial `press` (none where no press of theirs proves it): the call it is, whose
     /// writes and child calls are its own until [`Self::end`]. `None` when it runs as no call (a
     /// window with no dispatch to record it with).
-    fn begin(&self, address: &ActionAddress) -> Option<InvocationId>;
+    fn begin(&self, address: &ActionAddress, press: Option<u32>) -> Option<InvocationId>;
     /// Tell the dispatch the call [`Self::begin`] named, at the app's action `address` given
     /// `argument`, is the person's press: said before the action runs, so what it starts on the
     /// device names a call the device has.
@@ -239,7 +240,8 @@ pub(super) fn begin(
     let calls = calls?;
     let address = address(host, app, aref)?;
     calls
-        .begin(&address)
+        // The press the window said the control's event came with.
+        .begin(&address, tilo_actions::remote::press_points::current())
         .map(|invocation| (invocation, address, argument(host, app, aref)))
 }
 

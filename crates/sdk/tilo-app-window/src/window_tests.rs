@@ -677,38 +677,52 @@ fn a_rich_fields_typing_goes_as_the_words_each_key_spliced() {
 /// A press reaches the app after its compositor's serial, said once while it stays the same.
 #[test]
 fn a_press_tells_the_app_its_serial_before_it_once() {
-    let (mut app, mut window) = window();
-    send(&mut app, &titled_page());
-    window.receive();
+    let (mut app, mut harness) = drawn(&keyed_menu("Ctrl+Enter"));
+    sent(&mut app);
     tilo_ui_base::press::note(7);
-    window.act(UiEvent::Press("new".to_owned()));
-    window.act(UiEvent::Press("new".to_owned()));
-    window.flush();
+    press(&mut harness, &["command"], "Enter");
+    press(&mut harness, &["command"], "Enter");
     let told: Vec<_> = sent(&mut app)
         .into_iter()
         .filter(|told| matches!(told, ToApp::Pressed(_) | ToApp::Fire { .. }))
         .collect();
-    let [ToApp::Pressed(7), ToApp::Fire { .. }, ToApp::Fire { .. }] = &told[..] else {
+    let [
+        ToApp::Pressed(Some(7)),
+        ToApp::Fire { .. },
+        ToApp::Fire { .. },
+    ] = &told[..]
+    else {
         panic!("{told:?}");
     };
+    tilo_ui_base::press::forget();
 }
 
-/// A press that runs a published action (a page's button, a palette's row) tells the app its
-/// serial before the action, as a press that fires a control does.
+/// A press that runs a published action by its key tells the app its serial before the action,
+/// and the action's call names it: the person's own press, as the compositor issued it.
 #[test]
-fn an_action_a_press_runs_tells_the_app_its_serial_first() {
-    let (mut app, mut window) = window();
-    send(&mut app, &titled_page());
-    window.receive();
+fn an_action_a_press_runs_names_its_serial() {
+    let mut page = plain_page();
+    page.push(ToUi::Actions(catalogue_on(
+        "doc",
+        "Archive",
+        Some("Ctrl+e"),
+    )));
+    let (mut app, mut harness) = drawn(&page);
     sent(&mut app);
     tilo_ui_base::press::note(9);
-    window.invoke_action(tilo_actions::ActionAddress::new("notes:1", "save"), None);
-    window.flush();
+    press(&mut harness, &["command"], "E");
     let told: Vec<_> = sent(&mut app)
         .into_iter()
         .filter(|told| matches!(told, ToApp::Pressed(_) | ToApp::Invoke { .. }))
         .collect();
-    let [ToApp::Pressed(9), ToApp::Invoke { .. }] = &told[..] else {
+    let [
+        ToApp::Pressed(Some(9)),
+        ToApp::Invoke {
+            by: wire::InvokedBy::Pressed(9),
+            ..
+        },
+    ] = &told[..]
+    else {
         panic!("{told:?}");
     };
     tilo_ui_base::press::forget();
@@ -844,7 +858,11 @@ fn a_burst_typed_then_its_action_reaches_the_app_before_the_action_runs() {
         window.act(UiEvent::Edit("title".to_owned(), typed.to_owned()));
     }
     // And saves it before a frame carried any of that.
-    window.invoke_action(tilo_actions::ActionAddress::new("notes:1", "save"), None);
+    window.invoke_action(
+        tilo_actions::ActionAddress::new("notes:1", "save"),
+        None,
+        None,
+    );
     window.flush();
     let messages = sent(&mut app);
     let invoke = messages
@@ -2069,6 +2087,7 @@ fn a_published_key_runs_its_action_by_address() {
         [ToApp::Invoke {
             address: tilo_actions::ActionAddress::new("doc", "new"),
             argument: None,
+            by: wire::InvokedBy::Unproven,
         }],
         "the published chord ran the action, as the palette runs it"
     );
@@ -2138,7 +2157,7 @@ fn the_primary_action_puts_the_keyboard_in_the_entry_that_declares_its_key() {
             .collect()
     };
     let address = tilo_actions::ActionAddress::new("tasks:1", "new");
-    drawn_window(&mut harness).invoke_action(address, None);
+    drawn_window(&mut harness).invoke_action(address, None, None);
     let ran = made(&mut app);
     assert!(ran.is_empty(), "nothing is made until it is typed: {ran:?}");
     harness.relayout();
@@ -2209,8 +2228,11 @@ fn the_primary_actions_key_in_the_entry_commits_what_was_typed() {
     }
     page.push(ToUi::Actions(catalogue_of("New task", Some("Ctrl+n"))));
     let (mut app, mut harness) = drawn(&page);
-    drawn_window(&mut harness)
-        .invoke_action(tilo_actions::ActionAddress::new("tasks:1", "new"), None);
+    drawn_window(&mut harness).invoke_action(
+        tilo_actions::ActionAddress::new("tasks:1", "new"),
+        None,
+        None,
+    );
     harness.relayout();
     assert_eq!(
         drawn_window(&mut harness).focused_field().as_deref(),
@@ -7144,19 +7166,20 @@ fn a_page_that_cannot_settle_shows_the_error_state_and_settles() {
 }
 
 /// A command the person picked at the window is signed as the call it makes with what they
-/// picked; the same call an invocation delivered to the window goes out unsigned, as its caller's
-/// and never as a press of the person's.
+/// picked; the same call made while the window handled no press of theirs goes out unsigned,
+/// never as a press of the person's.
 #[test]
 fn only_a_command_the_person_picked_is_signed_as_their_press() {
     use tilo_actions::remote::press_arguments::{PressArguments, PressSlot};
     let address = tilo_actions::ActionAddress::new("tl:so.tilo.tasks:root", "move");
-    let invoke = || ToApp::Invoke {
+    let invoke = |by| ToApp::Invoke {
         address: address.clone(),
         argument: Some(format!(
             "{}{}",
             tilo_actions::ARGUMENTS_JSON_PREFIX,
             serde_json::json!({"to": "done"})
         )),
+        by,
     };
     let acts = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let held = std::rc::Rc::clone(&acts);
@@ -7165,7 +7188,9 @@ fn only_a_command_the_person_picked_is_signed_as_their_press() {
         Some((b"signed".to_vec(), "ada".to_owned()))
     });
     let picked = |message: &ToApp| match message {
-        ToApp::Invoke { address, argument } => Some((
+        ToApp::Invoke {
+            address, argument, ..
+        } => Some((
             serde_json::to_value(
                 PressArguments::given(
                     address.clone(),
@@ -7178,7 +7203,11 @@ fn only_a_command_the_person_picked_is_signed_as_their_press() {
         )),
         _ => None,
     };
-    let sent = super::signed_presses(vec![invoke()], &mut *sign, &picked, &mut Vec::new());
+    let sent = super::signed_presses(
+        vec![invoke(wire::InvokedBy::Pressed(9))],
+        &mut *sign,
+        &picked,
+    );
     assert_eq!(
         sent.len(),
         3,
@@ -7193,11 +7222,11 @@ fn only_a_command_the_person_picked_is_signed_as_their_press() {
         vec![("to".to_owned(), PressSlot::Fixed(serde_json::json!("done")))],
         "the call is what the person picked"
     );
-    let sent = super::signed_presses(vec![invoke()], &mut *sign, &picked, &mut vec![invoke()]);
+    let sent = super::signed_presses(vec![invoke(wire::InvokedBy::Unproven)], &mut *sign, &picked);
     assert_eq!(
         sent,
-        vec![invoke()],
-        "a delivered call goes out as it came, with no act of the person's"
+        vec![invoke(wire::InvokedBy::Unproven)],
+        "a call no press of the person's made goes out as it came, with no act of theirs"
     );
     assert_eq!(acts.borrow().len(), 1, "nothing was signed for it");
 }

@@ -25,7 +25,9 @@ use std::rc::Rc;
 
 use page::{chosen_item, content_nodes, node_of_key};
 use tilo_render_protocol::patch::validate::{PatchLimits, Validator};
-use tilo_render_protocol::patch::{self as wire, Answer, Level, ToApp, ToUi, Transport, Words};
+use tilo_render_protocol::patch::{
+    self as wire, Answer, InvokedBy, Level, ToApp, ToUi, Transport, Words,
+};
 use tilo_ui_base::{tokens::MotionSource, tokens::Rhythm};
 use tilo_ui_base::{widget::Element, widget::PictureInPictureAsk, widget::Widget};
 use tilo_ui_choosers::{PermissionPrompt, PromptChoice};
@@ -103,6 +105,8 @@ struct HeldAnswer {
     rect: ui::kurbo::Rect,
     /// The event the press made, delivered when the actions land.
     event: String,
+    /// The serial of the press, which the call it makes names when it is delivered.
+    press: Option<u32>,
 }
 
 /// One of the window's two views, as the app last sent it.
@@ -462,9 +466,6 @@ pub struct AppWindow {
     page_picker: Option<std::sync::Arc<dyn PagePicker>>,
     /// What signs each press of the person at the window as theirs ([`Self::sign_presses`]).
     signs_presses: Option<Box<PressSigner>>,
-    /// The actions a delivered invocation ran at the window ([`Self::invoke_delivered`]), until
-    /// they go out unsigned: someone else's call, never a press of the person's.
-    delivered_invokes: Vec<ToApp>,
     /// What opens the person's website accounts on profiles of their own: the host's, which
     /// keeps those profiles. A window the host gave none opens no account.
     page_accounts: Option<std::sync::Arc<dyn crate::page_runner::AccountProfiles>>,
@@ -633,8 +634,13 @@ pub fn press_of(message: &ToApp) -> Option<serde_json::Map<String, serde_json::V
         ToApp::Open { resource } => serde_json::json!({"open": resource.id}),
         ToApp::OpenReference { reference } => serde_json::json!({"reference": reference}),
         // An action the bar or the palette runs, and the window's undo and redo, are the
-        // person's as much as a press of a control.
-        ToApp::Invoke { address, .. } => serde_json::json!({"invoke": address}),
+        // person's as much as a press of a control. One run while the window handled no press of
+        // the person's is no press: nothing is signed for it.
+        ToApp::Invoke {
+            address,
+            by: InvokedBy::Pressed(_),
+            ..
+        } => serde_json::json!({"invoke": address}),
         ToApp::Undo => serde_json::json!({"step": "undo"}),
         ToApp::Redo => serde_json::json!({"step": "redo"}),
         _ => return None,
@@ -661,18 +667,10 @@ fn signed_presses(
     messages: Vec<ToApp>,
     sign: &mut PressSigner,
     pressed: &dyn Fn(&ToApp) -> Option<Pressed>,
-    delivered: &mut Vec<ToApp>,
 ) -> Vec<ToApp> {
     use tilo_actions::remote::signed_invocation::{PRESS_TEMPLATE, PRESS_TEXTS};
     let mut signed = Vec::with_capacity(messages.len());
     for message in messages {
-        // A call someone else's invocation delivered to the window runs here as theirs: no press
-        // of the person's, so nothing is signed for it.
-        if let Some(at) = delivered.iter().position(|call| *call == message) {
-            delivered.remove(at);
-            signed.push(message);
-            continue;
-        }
         let press = press_of(&message).map(|mut press| {
             if let Some((call, texts)) = pressed(&message) {
                 press.insert(PRESS_TEMPLATE.to_owned(), call);
@@ -729,7 +727,9 @@ fn pressed_call(
             ))
         }
         ToApp::FormSubmit { form: id } => form.filter(|form| form.id == *id)?.signed(reconciler),
-        ToApp::Invoke { address, argument } => {
+        ToApp::Invoke {
+            address, argument, ..
+        } => {
             let press = PressArguments::given(
                 address.clone(),
                 &InvokeArgument::from_slot(argument.as_deref()),
@@ -819,7 +819,6 @@ impl AppWindow {
             page_asks: BTreeMap::new(),
             page_picker: None,
             signs_presses: None,
-            delivered_invokes: Vec::new(),
             page_accounts: None,
             events,
             pan_asks: Vec::new(),
@@ -1092,12 +1091,6 @@ impl AppWindow {
             .map(|(resource, action)| tilo_actions::ActionAddress::new(resource, &action.id))
     }
 
-    /// The person chose `address` from the window's command palette with `argument`, or pressed a
-    /// control the app published the action for: the app runs it as their own step. `argument` is
-    /// the palette's collected text or canonical JSON arguments, as a prompt or typed form encodes
-    /// them. An action whose key a text field of the view declares (a list's entry) is pressed
-    /// where that field is: the press puts the keyboard in it, as the key does, instead of making
-    /// an empty item nobody typed.
     /// `messages` with each of the person's presses in them served under the act their device
     /// signed for it ([`signed_presses`]), where the window signs presses.
     fn signed(&mut self, messages: Vec<ToApp>) -> Vec<ToApp> {
@@ -1106,33 +1099,30 @@ impl AppWindow {
         };
         let reconciler = self.reconciler.borrow();
         let form = self.form.as_ref();
-        signed_presses(
-            messages,
-            sign,
-            &|message| pressed_call(message, &reconciler, form),
-            &mut self.delivered_invokes,
-        )
+        signed_presses(messages, sign, &|message| {
+            pressed_call(message, &reconciler, form)
+        })
     }
 
-    /// Run the action at `address` with `argument` for the invocation the broker delivered to the
-    /// window: the app runs it as it runs a press, but the call is its caller's, so the window
-    /// signs nothing of the person's for it.
-    pub(crate) fn invoke_delivered(
-        &mut self,
-        address: tilo_actions::ActionAddress,
-        argument: Option<String>,
-    ) {
-        self.delivered_invokes.push(ToApp::Invoke {
-            address: address.clone(),
-            argument: argument.clone(),
-        });
-        self.invoke_action(address, argument);
+    /// The serial of the person's press the window is handling now, during the turn of their
+    /// input: none outside it.
+    pub(crate) fn input_press(&self) -> Option<u32> {
+        self.events.press()
     }
 
+    /// The person chose `address` from the window's command palette with `argument`, or pressed a
+    /// control the app published the action for: the app runs it as their own step. `argument` is
+    /// the palette's collected text or canonical JSON arguments, as a prompt or typed form encodes
+    /// them. `press` is the serial of the input the window was handling when they asked for it:
+    /// `None` for a call no press of theirs proves, which the app runs only once they say yes to
+    /// it. An action whose key a text field of the view declares (a list's entry) is pressed
+    /// where that field is: the press puts the keyboard in it, as the key does, instead of making
+    /// an empty item nobody typed.
     pub fn invoke_action(
         &mut self,
         address: tilo_actions::ActionAddress,
         argument: Option<String>,
+        press: Option<u32>,
     ) {
         let key = self
             .offered
@@ -1156,17 +1146,21 @@ impl AppWindow {
         // A press like any other: what the person types while the app runs it goes where it leaves
         // the keyboard, and what it makes opens as their input.
         self.fired = self.fired.saturating_add(1);
-        self.tell_press();
-        self.tell(ToApp::Invoke { address, argument });
+        self.tell_press(press);
+        self.tell(ToApp::Invoke {
+            address,
+            argument,
+            by: press.map_or(InvokedBy::Unproven, InvokedBy::Pressed),
+        });
     }
 
-    /// Tell the app the compositor's serial of the press the window handles now, when it changed:
-    /// the call the press makes next names it, whether the press fired a control or ran an action.
-    fn tell_press(&mut self) {
-        let serial = tilo_ui_base::press::current();
-        if serial != self.press_sent {
-            self.press_sent = serial;
-            self.out.extend(serial.map(ToApp::Pressed));
+    /// Tell the app the compositor's serial `press` of the press the window handles now, when it
+    /// changed: the call the press makes next names it, whether the press fired a control or ran
+    /// an action.
+    fn tell_press(&mut self, press: Option<u32>) {
+        if press != self.press_sent {
+            self.press_sent = press;
+            self.out.push(ToApp::Pressed(press));
         }
     }
 
@@ -2777,6 +2771,7 @@ impl AppWindow {
                     words,
                     rect,
                     event,
+                    press: self.events.press(),
                 });
             } else {
                 tilo_ui_base::widget::controls::note_unanswered_press(
@@ -2819,7 +2814,10 @@ impl AppWindow {
             );
             return;
         }
-        self.event(UiEvent::Fire(held.control, held.event, None, None));
+        self.event(
+            UiEvent::Fire(held.control, held.event, None, None),
+            held.press,
+        );
         self.take_events();
     }
 
@@ -2827,6 +2825,14 @@ impl AppWindow {
     /// page answered. Whether there was any of it: a flush that found nothing changed nothing,
     /// so a host that flushes every turn owes no frame for it.
     pub fn flush(&mut self) -> bool {
+        let took = self.send_turn();
+        // The input the window handled ends with the flush its turn ends with: a control that
+        // reports after it (an agent's act, an accessibility action) follows no press.
+        self.events.handling_input(false);
+        took
+    }
+
+    fn send_turn(&mut self) -> bool {
         // What the person did in the window since the last flush: the keys it took, the events
         // its controls raised. What they lead to changes the window, as what goes out does.
         let input = std::mem::take(&mut self.keys.input);
@@ -2996,17 +3002,17 @@ impl AppWindow {
 
     fn take_events(&mut self) {
         // One queue, in the order the person did things.
-        for event in self.events.take() {
-            self.note_pressed_control(&event);
-            self.event(event);
+        for (event, press) in self.events.take() {
+            self.note_pressed_control(&event, press);
+            self.event(event, press);
         }
     }
 
     /// `event` is what the press this window is handling made a control do: the control's rect
     /// is where a question the call it makes raises stands. A call no press of this window made
     /// (a program's, an agent's, a timer's) notes nothing.
-    fn note_pressed_control(&self, event: &UiEvent) {
-        if tilo_ui_base::press::current().is_none() {
+    fn note_pressed_control(&self, event: &UiEvent, press: Option<u32>) {
+        if press.is_none() {
             return;
         }
         let (UiEvent::Press(key) | UiEvent::Fire(key, _, _, _)) = event else {
@@ -3096,7 +3102,8 @@ impl AppWindow {
         }
     }
 
-    fn event(&mut self, event: UiEvent) {
+    /// `event`, reported during the person's press of `press` (none for a report no press made).
+    fn event(&mut self, event: UiEvent, press: Option<u32>) {
         // A scroll bound to a host's offset is not the app's event: the host presents the offset
         // the person asked for.
         if let UiEvent::Pan(_, at) = &event {
@@ -3121,7 +3128,7 @@ impl AppWindow {
         // event: the window presses it as a control of its own, and the app runs it as the
         // person's own step, asking them where it must.
         if let Some(address) = self.hands_the_press_to_the_app(&event) {
-            self.invoke_action(address, None);
+            self.invoke_action(address, None, press);
             return;
         }
         if crate::form::in_form(&event) {
@@ -3159,7 +3166,7 @@ impl AppWindow {
                 self.held_sent = self.held;
                 self.out.push(ToApp::Held(self.held));
             }
-            self.tell_press();
+            self.tell_press(press);
         }
         let message = match event {
             UiEvent::Press(key) => {
@@ -4484,7 +4491,8 @@ impl AppWindow {
             .unwrap_or_default();
         let any = !asks.is_empty();
         if any {
-            self.tell_press();
+            let press = self.events.press();
+            self.tell_press(press);
         }
         self.out.extend(asks.into_iter().map(|ask| match ask {
             ui::sent_emoji::EmojiAsk::Add {
@@ -5789,6 +5797,9 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         // field before this event is judged with that field still holding the keyboard, not with
         // the one this event moves it to.
         self.take_events();
+        // What the controls report from here until the flush this turn ends with is this input's:
+        // a call it makes names the press the window is handling.
+        self.events.handling_input(true);
         // A press in the window is the person putting the keyboard where they chose: a keyboard
         // still on its way to the field a press opened stays where it was.
         if pointed_press {
@@ -5894,7 +5905,8 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
             // A key the window answers for an action no control of its tree declares: the action
             // runs from its address, as choosing it in the palette does.
             Press::RunAction(address) => {
-                self.invoke_action(address, None);
+                let press = self.events.press();
+                self.invoke_action(address, None, press);
                 self.take_events();
             }
         }

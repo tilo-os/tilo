@@ -834,6 +834,18 @@ pub struct Held {
     pub alt: bool,
 }
 
+/// Whose call an action the window asks its app to run is ([`ToApp::Invoke`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum InvokedBy {
+    /// The person's press, by the input serial the window was handling as they made it: the
+    /// host admits the call as theirs only where its compositor issued that serial to this
+    /// window.
+    Pressed(u32),
+    /// No press: a call made while the window handled no input of the person's (a program's act
+    /// on the window, an assistive technology's). It runs only once they say yes to it.
+    Unproven,
+}
+
 /// What the person did, as the window tells its app.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToApp {
@@ -979,6 +991,8 @@ pub enum ToApp {
     Invoke {
         address: ActionAddress,
         argument: Option<String>,
+        /// Whose call it is.
+        by: InvokedBy,
     },
     /// The person asked to save the changes the workspace has not taken yet again
     /// ([`ToUi::Save`]): the app runs once more the change the store refused.
@@ -1028,8 +1042,10 @@ pub enum ToApp {
     Resend,
     /// The input serial of the person's press, sent before the event it came with when it
     /// changed: a call the app makes for that event names it, and the host admits it as the
-    /// person's own only where its compositor issued that serial to this window, once.
-    Pressed(u32),
+    /// person's own only where its compositor issued that serial to this window, once. None
+    /// before an event no press of theirs made (a program's act on the window, an assistive
+    /// technology's): a call it makes names no press.
+    Pressed(Option<u32>),
     /// One word of the window's person in the app's workspace (where their caret stands in a
     /// field, what they select), as a window with no connection of its own says it: the app says
     /// it on its own connection, where the device checks it is the app's and whose it is. The

@@ -83,7 +83,8 @@ pub fn press(what: &str, window: &mut HostedWindow, action: &str) {
     window
         .view_mut()
         .expect("the window is connected")
-        .invoke_action(offered, None);
+        // As the person's press of it, which the window was handling.
+        .invoke_action(offered, None, Some(1));
     window.update(&(), &());
 }
 

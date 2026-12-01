@@ -15,7 +15,9 @@ fn press_from_the_shell(session: &mut Session, name: &str) {
         identity: None,
         action: ui::window_targets::TargetAction::Activate,
         after_input: None,
-        press: None,
+        // The serial the compositor issues the window for the person's press, as the session
+        // names it with every press it makes for them.
+        press: Some(1),
     };
     match &mut session.window {
         Window::Harness(window) => window.app_mut().test_deliver_host_message(message),

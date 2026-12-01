@@ -573,6 +573,7 @@ fn a_task_added_in_the_window_is_the_persons_and_marks_nothing_for_them() {
                         tilo_actions::ARGUMENTS_JSON_PREFIX,
                         json!({"title": "Milk"})
                     )),
+                    by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
                 });
             }
             return None;

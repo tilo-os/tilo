@@ -53,6 +53,7 @@ fn the_bars_new_channel_makes_one() {
     window.send(&[ToApp::Invoke {
         address,
         argument: None,
+        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
     }]);
     settle(&mut host, &mut window);
     assert!(
@@ -113,6 +114,7 @@ fn chatting_with_a_channel(
     window.send(&[ToApp::Invoke {
         address: new_channel,
         argument: None,
+        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
     }]);
     settle(&mut host, &mut window);
     let Value::Ref(channel) = channels_of(&runtime(&host))[0].clone() else {
@@ -239,6 +241,7 @@ fn a_role_changed_while_the_window_is_open_decides_the_next_rename() {
         window.send(&[ToApp::Invoke {
             address,
             argument: Some(argument),
+            by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
         }]);
     };
 
@@ -439,6 +442,7 @@ fn a_members_picture_reaches_another_members_view_of_an_earlier_message() {
     ada.send(&[ToApp::Invoke {
         address,
         argument: None,
+        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
     }]);
     settle_all(&mut host, &mut [&mut ada, &mut bo], |_| false);
     open_place(&mut ada, "new-channel");

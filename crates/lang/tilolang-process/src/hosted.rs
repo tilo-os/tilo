@@ -47,7 +47,7 @@ use tilo_actions::{
     ResourceSpec,
 };
 use tilo_render_protocol::WireError;
-use tilo_render_protocol::patch::{ToUi, Transport};
+use tilo_render_protocol::patch::{InvokedBy, ToUi, Transport};
 use tilo_resource::Effect as _;
 use tilo_ui_model::host_chrome::edit::{EDIT_RESOURCE, edit_resource};
 use tilo_ui_model::undo::{UndoRequest, UndoStatus};
@@ -5990,24 +5990,50 @@ impl Hosted {
     /// ran, before the press after it ([`tilolang_tilo::instance::Instance::show_ran`]).
     /// Whether there was one.
     fn chosen(&mut self) -> bool {
-        let Some((press, address, argument)) = self.instance.take_chosen() else {
+        let Some(tilolang_tilo::instance::Chosen {
+            fired: press,
+            address,
+            argument,
+            by,
+        }) = self.instance.take_chosen()
+        else {
             return false;
+        };
+        let serial = match by {
+            InvokedBy::Pressed(serial) => Some(serial),
+            InvokedBy::Unproven => None,
         };
         // A check the project's host approved runs for an invocation the workspace holds, which
         // its invoker can follow and stop: the press goes through the dispatch, and the check
         // runs when the broker delivers it back.
         if address.action == tilo_action_services::approved_checks::ACTION_ID {
-            self.dispatch_press(&address, argument.as_deref());
+            self.dispatch_press(&address, argument.as_deref(), serial);
             self.instance.asked_ran();
             self.instance.press_ran(press);
             return true;
         }
-        let invoker = ActionInvoker::person(self.spec.person.clone());
+        // A call no press of the person's proves (made while the window handled no input of
+        // theirs: a program's act on the window, an accessibility action) is not theirs to run
+        // here: it goes through the dispatch as the app's own call, which asks them first, and
+        // runs when the broker delivers it back once they said yes. A call the window serves
+        // (a page reader's) is that call's already. An instance with no broker (a disabled
+        // manager: the app's own document on this device alone) has nowhere to ask, and nothing
+        // outside the app is in reach of the call: the app's code writes that store itself.
+        if by == InvokedBy::Unproven
+            && !self.connection.is_local()
+            && self.store.serving().is_none()
+        {
+            self.ask_unpressed(&address, argument.as_deref());
+            self.instance.asked_ran();
+            self.instance.press_ran(press);
+            return true;
+        }
         let opens_what_it_made = self.is_primary(&address);
         // The press is a call of its own: it runs here now, as that call, and the dispatch hears
         // of it first, so the changes it writes are read as the call's they are, by the person
         // who pressed.
-        let call = self.press_line().begin(&address);
+        let invoker = ActionInvoker::person(self.spec.person.clone());
+        let call = self.press_line().begin(&address, serial);
         if let Some(invocation) = call {
             self.announce_press(
                 invocation,
@@ -6070,10 +6096,16 @@ impl Hosted {
         true
     }
 
-    /// Send the person's press of `address` with `argument` through the dispatch, as the app's
-    /// call of its own action: the broker admits it as theirs and delivers it back to run.
-    fn dispatch_press(&mut self, address: &ActionAddress, argument: Option<&str>) {
-        use tilo_actions::remote::{InvokeArgument, InvokeRequest, RemoteActionMessage};
+    /// Send the person's press of `serial` of `address` with `argument` through the dispatch, as
+    /// the app's call of its own action: the broker admits it as theirs and delivers it back to
+    /// run.
+    fn dispatch_press(
+        &mut self,
+        address: &ActionAddress,
+        argument: Option<&str>,
+        serial: Option<u32>,
+    ) {
+        use tilo_actions::remote::InvokeArgument;
         let given = argument.map_or("{}", |given| {
             given
                 .strip_prefix(tilo_actions::ARGUMENTS_JSON_PREFIX)
@@ -6093,8 +6125,35 @@ impl Hosted {
                 return;
             }
         };
+        if !self.dispatch_own(address, InvokeArgument::Json(arguments), false, serial) {
+            self.instance
+                .failed("The workspace could not be reached to run the check".to_owned());
+        }
+    }
+
+    /// Send the call of `address` with `argument` no press of the person's proves through the
+    /// dispatch, as the app's own call that asks them first: it runs when the broker delivers it
+    /// back, once they said yes.
+    fn ask_unpressed(&mut self, address: &ActionAddress, argument: Option<&str>) {
+        let argument = tilo_actions::remote::InvokeArgument::from_slot(argument);
+        if !self.dispatch_own(address, argument, true, None) {
+            self.instance
+                .failed("The workspace could not be reached to ask you first".to_owned());
+        }
+    }
+
+    /// Send the app's own call of its action `address` with `argument` through the dispatch,
+    /// asking the person first where `asks`, as the press of `serial`. Whether it went.
+    fn dispatch_own(
+        &self,
+        address: &ActionAddress,
+        argument: tilo_actions::remote::InvokeArgument,
+        asks: bool,
+        serial: Option<u32>,
+    ) -> bool {
+        use tilo_actions::remote::{InvokeRequest, RemoteActionMessage};
         let request = InvokeRequest {
-            asks: false,
+            asks,
             invocation: tilo_actions::InvocationId::new(),
             target: tilo_actions::remote::application_action_target(
                 &self.spec.workspace,
@@ -6102,7 +6161,7 @@ impl Hosted {
                 address.resource.clone(),
                 address.action.clone(),
             ),
-            argument: InvokeArgument::Json(arguments),
+            argument,
             context: None,
             confirmation: None,
             revision: None,
@@ -6111,14 +6170,10 @@ impl Hosted {
             appearance: None,
             signed: None,
         };
-        let message = RemoteActionMessage::Invoke(request);
-        if !self.connection.manager().send(CollabRequest::RemoteAction {
-            message,
-            press: tilo_ui_base::press::current(),
-        }) {
-            self.instance
-                .failed("The workspace could not be reached to run the check".to_owned());
-        }
+        self.connection.manager().send(CollabRequest::RemoteAction {
+            message: RemoteActionMessage::Invoke(request),
+            press: serial,
+        })
     }
 
     /// Whether the app declares the action `address` names `primary`: what it made opens as a

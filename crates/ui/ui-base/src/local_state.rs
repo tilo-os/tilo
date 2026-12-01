@@ -1162,24 +1162,39 @@ mod tests {
 
 /// The queue a view's controls write what they ask for to, and its app applies in one ordered place
 /// after the event: a click, a key and an accessibility action all become the same intent.
-pub struct Intents<T>(std::rc::Rc<std::cell::RefCell<Vec<T>>>);
+///
+/// Whoever reads the queue may ask to hear each intent as it is queued ([`Self::on_push`]): what
+/// the control asked for then belongs to the input the window was handling at that moment.
+pub struct Intents<T>(
+    std::rc::Rc<std::cell::RefCell<Vec<T>>>,
+    std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>>>,
+);
 
 impl<T> Clone for Intents<T> {
     fn clone(&self) -> Self {
-        Self(std::rc::Rc::clone(&self.0))
+        Self(std::rc::Rc::clone(&self.0), std::rc::Rc::clone(&self.1))
     }
 }
 
 impl<T> Default for Intents<T> {
     fn default() -> Self {
-        Self(std::rc::Rc::default())
+        Self(std::rc::Rc::default(), std::rc::Rc::default())
     }
 }
 
 impl<T> Intents<T> {
-    /// Queue `intent`.
+    /// Queue `intent`, and tell whoever listens ([`Self::on_push`]).
     pub fn push(&self, intent: T) {
         self.0.borrow_mut().push(intent);
+        let heard = self.1.borrow().clone();
+        if let Some(heard) = heard {
+            heard();
+        }
+    }
+
+    /// Run `heard` after each intent is queued, in place of whatever ran before.
+    pub fn on_push(&self, heard: impl Fn() + 'static) {
+        *self.1.borrow_mut() = Some(std::rc::Rc::new(heard));
     }
 
     /// Everything queued, oldest first, leaving the queue empty.

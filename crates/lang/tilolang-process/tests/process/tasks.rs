@@ -52,6 +52,7 @@ fn a_task_added_from_the_palette(host: &mut TilolangProcess, window: &mut Window
     window.send(&[ToApp::Invoke {
         address: new_task,
         argument: None,
+        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
     }]);
     settle(host, window);
     assert!(
@@ -101,6 +102,7 @@ fn a_reminder_asks_when(host: &mut TilolangProcess, window: &mut Window) {
     window.send(&[ToApp::Invoke {
         address: remind,
         argument: None,
+        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
     }]);
     settle(host, window);
     assert_eq!(

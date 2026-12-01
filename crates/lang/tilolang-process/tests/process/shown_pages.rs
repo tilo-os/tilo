@@ -177,6 +177,7 @@ fn a_shown_resources_row_is_still_a_call_the_workspace_may_refuse() {
     window.send(&[ToApp::Invoke {
         address: tilo_actions::ActionAddress::new(&resource, "secret"),
         argument: None,
+        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
     }]);
     settle(&mut host, &mut window);
     assert!(

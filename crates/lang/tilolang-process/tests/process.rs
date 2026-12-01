@@ -732,6 +732,7 @@ tilo_test_env::scenario! {
         window.send(&[ToApp::Invoke {
             address,
             argument: None,
+            by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
         }]);
         let patched = window.patched;
         host.turn();
@@ -843,6 +844,7 @@ fn press_increment(host: &mut TilolangProcess, window: &mut Window) {
     window.send(&[ToApp::Invoke {
         address,
         argument: None,
+        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
     }]);
     settle(host, window);
 }
@@ -3726,6 +3728,7 @@ fn a_note_an_action_made_opens_where_the_window_shows_it() {
     window.send(&[ToApp::Invoke {
         address,
         argument: None,
+        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
     }]);
     settle(&mut host, &mut window);
     let made = window
@@ -3786,6 +3789,7 @@ fn a_form_asking_for_a_required_text_takes_it_before_it_answers() {
     window.send(&[ToApp::Invoke {
         address,
         argument: None,
+        by: tilo_render_protocol::patch::InvokedBy::Pressed(1),
     }]);
     settle(&mut host, &mut window);
     let form = window.form.as_ref().expect("the action asks for a tag");

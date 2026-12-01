@@ -85,7 +85,7 @@ fn an_emoji_added_at_a_window_is_the_apps_call_for_the_person_under_their_press(
     let (mut host, mut ada, sent, _route) = adas_window(&bus);
 
     ada.send(&[
-        ToApp::Pressed(42),
+        ToApp::Pressed(Some(42)),
         ToApp::AddEmoji {
             name: "dot".into(),
             after_file: false,

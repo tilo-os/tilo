@@ -636,9 +636,26 @@ impl Adapter {
         });
     }
 
+    /// Run `heard` as each component's event is queued.
+    pub(crate) fn on_fired(&self, heard: impl Fn() + 'static) {
+        self.fired.on_push(heard);
+    }
+
+    /// [`Self::take_events`], or nothing while the view is being built (the events stay queued
+    /// for the next take).
+    pub(crate) fn try_take_events(&self) -> Vec<UiEvent> {
+        match self.built.try_borrow() {
+            Ok(built) => self.events_of(&built),
+            Err(_) => Vec::new(),
+        }
+    }
+
     #[must_use]
     pub fn take_events(&self) -> Vec<UiEvent> {
-        let built = self.built.borrow();
+        self.events_of(&self.built.borrow())
+    }
+
+    fn events_of(&self, built: &HashMap<String, Built>) -> Vec<UiEvent> {
         self.fired
             .take()
             .into_iter()

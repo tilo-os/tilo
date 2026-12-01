@@ -857,7 +857,7 @@ mod tests {
     fn ran_once(staged: &mut Staged, descriptor: &tilo_actions::ActionDescriptor) {
         let chosen = staged.window.instance.take_chosen();
         assert_eq!(
-            chosen.as_ref().map(|(_press, address, _argument)| address),
+            chosen.as_ref().map(|chosen| &chosen.address),
             Some(&descriptor.address),
             "one press runs the action once"
         );

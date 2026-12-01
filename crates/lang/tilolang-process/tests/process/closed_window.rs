@@ -73,7 +73,7 @@ fn press_send(host: &mut TilolangProcess, window: &mut Window) {
     );
     tilo_ui_base::press::note(7);
     window.send(&[
-        ToApp::Pressed(7),
+        ToApp::Pressed(Some(7)),
         ToApp::Fire {
             level: Level::Root,
             key,
