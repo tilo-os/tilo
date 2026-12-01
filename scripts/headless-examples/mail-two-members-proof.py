@@ -139,17 +139,32 @@ def click_row(session: Session, wanted, what: str, deadline: float = 180.0) -> N
 
 def deliver_action(session: Session) -> dict:
     """Mail's `deliver_message` action, as the session lists it for agents and scripts."""
+    seen: dict = {"apps": set(), "mail": []}
+
     def found():
-        for row in session.actions(""):
-            if row.get("app_id") == MAIL and (address(row) or ("",))[-1] == "deliver_message":
-                return row
-        return None
-    return until("Mail's deliver_message action to be listed", found, 180)
+        rows = session.actions("")
+        seen["apps"] = {row.get("app_id") for row in rows}
+        seen["mail"] = sorted({"#".join(address(row) or ("", "")) for row in rows
+                               if row.get("app_id") == MAIL})
+        offered = [row for row in rows if row.get("app_id") == MAIL
+                   and (address(row) or ("",))[-1] == "deliver_message"]
+        if len(offered) > 1:
+            print(f"deliver_message is listed {len(offered)} times: "
+                  f"{[(row.get('provider'), address(row)) for row in offered]}", flush=True)
+        return offered[0] if offered else None
+    try:
+        return until("Mail's deliver_message action to be listed", found, 180)
+    except Failed as failed:
+        # What was listed instead: Mail's other actions, or no Mail at all, tell a window that
+        # published without the action from one whose surface never reached the listing.
+        raise Failed(f"{failed}; Mail's rows listed: {seen['mail'][:40]}; apps listed: "
+                     f"{sorted(app for app in seen['apps'] if app)}") from None
 
 
 def deliver(session: Session) -> dict:
     """A message for the workspace's mailbox, brought in as an import brings each one."""
     action = deliver_action(session)
+    print(f"delivering through {action.get('provider')} at {address(action)}", flush=True)
     answer = session.invoke_row(action, {
         "from": SENDER,
         "to": "Office <office@company.example>",
@@ -164,10 +179,20 @@ def deliver(session: Session) -> dict:
     return answer
 
 
-def list_it(session: Session, out: Path) -> dict:
-    """`session`'s window lists the message, and says the page it stands on."""
-    until(f"{session.tag}'s Mail to list the message from {SENDER_NAME}",
-          lambda: any(SENDER_NAME in name for name in names_of(session)), 180, 0.5)
+def list_it(session: Session, out: Path, delivered: dict) -> dict:
+    """`session`'s window lists the message, and says the page it stands on. A message delivered
+    from outside the accounts is kept with the recovered mail, which the person opens from the
+    sidebar as they would: a workspace with no account opens Mail on its drafts. A window that
+    never lists it says what it showed instead, and where the message was delivered."""
+    click_row(session, lambda name: name == "Recovered mail", "Mail's recovered mail")
+    try:
+        until(f"{session.tag}'s Mail to list the message from {SENDER_NAME}",
+              lambda: any(SENDER_NAME in name for name in names_of(session)), 180, 0.5)
+    except Failed as failed:
+        shown(session, out, "unlisted")
+        raise Failed(f"{failed}; its window titled {title_of(session)!r} showed "
+                     f"{[name for name in names_of(session) if '~' not in name][:60]}; the delivery: "
+                     f"{json.dumps(delivered, default=str)[:1500]}") from None
     shown(session, out, "listed")
     return {"title": title_of(session), "rows": [name for name in names_of(session)
                                                  if SENDER_NAME in name]}
@@ -264,8 +289,8 @@ def main() -> int:
             summary["delivered"] = deliver(ada)
             summary["windows"] = one_window_each({"Ada": ada, "Bo": bo})
             # One mailbox for the workspace: the message reaches Bo's window too.
-            summary["ada"] = list_it(ada, out)
-            summary["bo"] = list_it(bo, out)
+            summary["ada"] = list_it(ada, out, summary["delivered"])
+            summary["bo"] = list_it(bo, out, summary["delivered"])
             summary["same_mailbox"] = (summary["ada"]["title"] == summary["bo"]["title"]
                                        and summary["ada"]["rows"] == summary["bo"]["rows"])
             if not summary["same_mailbox"]:

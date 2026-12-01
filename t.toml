@@ -8558,6 +8558,9 @@ env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = 
 requires = ["arch=x86_64"]
 isolation = "vm"
 outputs = ["/target/e2e/{proof}/**"]
+# A proof that failed keeps what it showed and the sessions' whole logs: the check's own log
+# carries only their ends.
+evidence = ["/target/e2e/{proof}/**"]
 timeout_secs = 2400
 on = ["dispatch", "idle", "stable"]
 [check.matrix]
