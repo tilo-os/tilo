@@ -349,6 +349,48 @@ tilo_test_env::scenario! {
 /// from the workspace's grants. An app whose manifest declares a network that nobody here allowed
 /// is refused in the person's words, rather than started to reach nothing; once the person's answer
 /// is the workspace's net-host grant, the connector is started with it.
+/// A connector whose declared network nobody here allowed is not started for a window: the app
+/// still opens without it, so a missing grant never stops an app from starting, and what the app
+/// asks the internet for is refused in words on use instead.
+#[cfg(unix)]
+#[test]
+fn a_connector_with_no_allowed_network_is_not_started_and_its_app_still_opens() {
+    let (_temp, root) = canonical_temp();
+    let mut store = Store::new(&root);
+    let declaring = manifest(VIEWER, "gui", "origins = [\"youtube\"]").replace(
+        "[sandbox.net]\nmode = \"off\"",
+        "[sandbox.net]\nmode = \"host\"",
+    );
+    store.install(VIEWER, &declaring, &[("probe", b"binary")]);
+
+    let ungranted = apps(&store, &root, Vec::new());
+    assert!(
+        !ungranted
+            .connector_reaches_network(VIEWER, WORKSPACE)
+            .expect("the fixture's manifest reads"),
+        "a connector nobody allowed the network for is not started"
+    );
+
+    let granted = installed(&store, &root, Vec::new());
+    granting(
+        &granted,
+        Arc::new(Granted::new(vec![
+            CapOverride::grant(
+                Grantee::person("person-7"),
+                Scope::NetHost("*".into()),
+                Access::Read,
+            )
+            .through(VIEWER),
+        ])),
+    );
+    assert!(
+        granted
+            .connector_reaches_network(VIEWER, WORKSPACE)
+            .expect("the fixture's manifest reads"),
+        "the workspace's grant starts the connector"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_connector_is_refused_until_the_workspace_grants_the_network_it_declares() {

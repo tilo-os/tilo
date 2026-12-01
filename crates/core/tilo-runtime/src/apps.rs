@@ -701,13 +701,7 @@ impl Apps {
         launcher::capabilities::CapabilityPlan,
         launcher::egress_proxy::EgressAccess,
     ) {
-        let declared =
-            launcher::capabilities::declared(manifest, self.app_grants(app, workspace).sandbox);
-        let plan = launcher::capabilities::CapabilityPlan::for_app(
-            app.app_id.as_str(),
-            &declared,
-            Some(tilo_clock::unix_now()),
-        );
+        let plan = launch_plan(app, self.app_grants(app, workspace).sandbox, manifest);
         let access = launcher::egress_proxy::egress_access(manifest, &plan, &app.payload_root);
         (plan, access)
     }
@@ -955,10 +949,37 @@ impl Apps {
         let Some(origin) = crate::device::package_runs::origin_of(app)? else {
             return Ok(None);
         };
+        // A connector nobody allowed the network its manifest declares is not started: the window
+        // still opens without it, and what the app asks the internet for is refused in words on
+        // use. A missing grant never stops an app from starting.
+        if !self.connector_reaches_network(app, workspace)? {
+            return Ok(None);
+        }
         let (instance, theirs) = runtime_portal::origin_connector::connection()
             .map_err(|error| format!("no connection to {app}'s {origin} connector: {error}"))?;
         self.attach_origin(app, &origin, workspace, &theirs)?;
         Ok(Some(instance))
+    }
+
+    /// Whether a connector of `app` for `origin` in `workspace` would have any network out: what
+    /// its manifest declares, narrowed by what the workspace granted. A connector with nothing to
+    /// reach is not started, which is no fault of the app: its window opens and its uses are
+    /// refused in words instead.
+    ///
+    /// # Errors
+    /// The app is not installed here, or its signed manifest does not read.
+    fn connector_reaches_network(&self, app: &str, workspace: &str) -> Result<bool, String> {
+        let Some(installed) = self.installed_one(app) else {
+            return Err(format!("{app} is not installed"));
+        };
+        let manifest = launcher::manifest::read_manifest(&installed.manifest_path)
+            .map_err(|error| format!("{}: {error}", installed.display_name))?;
+        let declared = manifest.sandbox.net.mode != "off" || manifest.sandbox.net.calls;
+        if !declared {
+            return Ok(true);
+        }
+        let (_, access) = self.launch_egress(&installed, workspace, &manifest);
+        Ok(access.decision.shares_host_network() || access.needs_proxy())
     }
 
     /// Attach `connection`, the connector's end of a reader's connection, to `app`'s connector of
@@ -3025,6 +3046,21 @@ fn data_home(home: &Path) -> PathBuf {
     {
         home.to_path_buf()
     }
+}
+
+/// The sandbox plan a launch of `app` gets from the `sandbox` grants it was given, through the
+/// launcher's own capability rules.
+pub(crate) fn launch_plan(
+    app: &InstalledApp,
+    sandbox: Vec<tilo_capabilities::CapOverride>,
+    manifest: &launcher::manifest::ManifestView,
+) -> launcher::capabilities::CapabilityPlan {
+    let declared = launcher::capabilities::declared(manifest, sandbox);
+    launcher::capabilities::CapabilityPlan::for_app(
+        app.app_id.as_str(),
+        &declared,
+        Some(tilo_clock::unix_now()),
+    )
 }
 
 /// Where `tilo-launcher` is looked for: the one lookup every launcher caller makes
