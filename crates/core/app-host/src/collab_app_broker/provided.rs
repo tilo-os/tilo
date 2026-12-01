@@ -41,6 +41,30 @@ struct RegisteredCall {
     decided: Decided,
 }
 
+/// `work`, which may wait for an admission's journal write, answered as a pending: run on a
+/// thread that may block when the caller is a runtime's (the broker's loop, or a link's), so the
+/// loop's turn never stands behind a disk. A thread that is no runtime's holds nothing else and
+/// runs it itself.
+pub(super) fn off_loop<T: Send + 'static>(
+    work: impl FnOnce() -> Pending<Result<T, ActionCallError>> + Send + 'static,
+) -> Pending<Result<T, ActionCallError>> {
+    let (done, answer) = tilo_actions::remote::pending();
+    let run = move || {
+        work().then(move |answered| {
+            // An answer that never came leaves this one abandoned, as the work's own was: the
+            // caller that took its question back is told nothing.
+            if let Some(answered) = answered {
+                done.complete(answered);
+            }
+        });
+    };
+    match tokio::runtime::Handle::try_current() {
+        Ok(_) => drop(tokio::task::spawn_blocking(run)),
+        Err(_) => run(),
+    }
+    answer
+}
+
 /// What a call of a registered provider is decided as: the caller, the workspace whose policy
 /// decides it, and the original admission it is decided against.
 #[derive(Clone)]
@@ -585,9 +609,7 @@ impl AppBrokerState {
             )
         });
         let Some(Some(asking)) = asking else {
-            return Pending::ready(
-                self.take_registered(caller, serving, registered, request, admitted),
-            );
+            return self.take_registered_off_loop(caller, serving, registered, request, admitted);
         };
         let (state, caller, registered, request) = (
             Arc::clone(self),
@@ -595,15 +617,25 @@ impl AppBrokerState {
             registered.clone(),
             request.clone(),
         );
-        asking.map(move |asked| match asked {
-            Ok(()) => state.take_registered(&caller, serving, &registered, &request, admitted),
-            Err(waits) => {
+        let (done, answer) = tilo_actions::remote::pending();
+        asking.then(move |asked| match asked {
+            Some(Ok(())) => state
+                .take_registered_off_loop(&caller, serving, &registered, &request, admitted)
+                .then(move |taken| {
+                    if let Some(taken) = taken {
+                        done.complete(taken);
+                    }
+                }),
+            Some(Err(waits)) => {
                 if let Ok(mut log) = state.remote_invocations.lock() {
                     log.abandon(&request.invocation);
                 }
-                Err(waits)
+                done.complete(Err(waits));
             }
-        })
+            // The ask was abandoned with the caller that made it: no answer is owed.
+            None => {}
+        });
+        answer
     }
 
     /// Admit `request` once `registered` describes the action it calls, asked for that one
@@ -807,6 +839,29 @@ impl AppBrokerState {
             Some(Ok(session)) => Ok(Some(session)),
             None => Ok(None),
         }
+    }
+
+    /// [`Self::take_registered`] on a thread that may block: admitting the call waits for the
+    /// journal's write, and the broker's loop waited with it — every answer of the daemon behind
+    /// one fsync that the disk took seconds over (a shell's call stuck, the loop's turn not
+    /// moved). Called from the loop or a link thread, it hands the call to the blocking pool.
+    fn take_registered_off_loop(
+        self: &Arc<Self>,
+        caller: &Caller,
+        serving: Option<Arc<dyn Serving>>,
+        registered: &Registered,
+        request: &InvokeRequest,
+        call: RegisteredCall,
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        let (state, caller, registered, request) = (
+            Arc::clone(self),
+            caller.clone(),
+            registered.clone(),
+            request.clone(),
+        );
+        off_loop(move || {
+            Pending::ready(state.take_registered(&caller, serving, &registered, &request, call))
+        })
     }
 
     /// Take one call [`Self::admit_registered`] admitted, and hand it to its provider.

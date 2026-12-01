@@ -2377,9 +2377,17 @@ impl AppBrokerState {
         if request.target.provider == tilo_action_services::own_device::PROVIDER {
             return Pending::ready(self.invoke_own_device(caller, origin, request));
         }
-        let answered = match origin {
-            Some(origin) => self.bridge_to_application(caller, (own_peer, launch, origin, request)),
-            None => self.invoke_eager(caller, own_peer, launch, None, request),
+        let answered = if let Some(origin) = origin {
+            self.bridge_to_application(caller, (own_peer, launch, origin, request))
+        } else {
+            // Started on a thread that may wait for the admission's journal write: the broker's
+            // loop answered its turn only after a disk that took seconds over one fsync, and
+            // every call of the daemon stood behind it.
+            let (state, caller, request) = (Arc::clone(self), caller.clone(), request.clone());
+            let launch = launch.cloned();
+            super::provided::off_loop(move || {
+                state.invoke_eager(&caller, own_peer, launch.as_ref(), None, &request)
+            })
         };
         self.or_the_apps_own(caller, origin, request, answered)
     }
