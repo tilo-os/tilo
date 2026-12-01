@@ -787,6 +787,15 @@ pub trait Widget {
         None
     }
 
+    /// The order the keyboard walks this widget's children in, as indices into the children it
+    /// lays out, when it differs from the order they are drawn in: a shell paints its sidebar
+    /// over the content and reads it before. `None` walks them as they are drawn. A person
+    /// meeting a window with Tab reaches its chrome, then its sidebar, then what the sidebar
+    /// chose, though the sidebar is painted last so a drawer covers what it stands over.
+    fn focus_child_order(&self) -> Option<Vec<usize>> {
+        None
+    }
+
     /// The name the scroll view around this widget keeps in view, when it is the one a view
     /// marked ([`Scrollable::keep_in_view`](crate::widget::Scrollable::keep_in_view)): the front
     /// strip of a row its person pans, so a change of the front brings it into view rather than

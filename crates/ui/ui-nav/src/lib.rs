@@ -3451,6 +3451,42 @@ impl Widget for NavShell {
         self.sync_filter();
     }
 
+    /// The keyboard reads the shell as a person does: the bar's controls, then the sidebar and
+    /// the columns beside it from the leading edge, each column's header above its body — though
+    /// the shell paints its columns back to front, the sidebar last so a drawer covers what it
+    /// stands over. The app's menu and the sync status stand after every part, as they are
+    /// listed.
+    fn focus_child_order(&self) -> Option<Vec<usize>> {
+        fn rank(part: Part) -> (u8, usize, u8) {
+            match part {
+                Part::Toggle
+                | Part::Back
+                | Part::InspectorToggle
+                | Part::History(_)
+                | Part::StatusAction => (0, 0, 0),
+                Part::Rail => (1, 0, 0),
+                Part::Title(own) => (2, own.index(), 0),
+                Part::Leading(own) => (2, own.index(), 1),
+                Part::Action(own, _) => (2, own.index(), 2),
+                Part::More(own) => (2, own.index(), 3),
+                Part::Body(own) => (2, own.index(), 5),
+                Part::Controls => (2, Column::Overview.index(), 4),
+                Part::Filter => (3, 0, 0),
+                Part::Band => (5, 0, 0),
+            }
+        }
+        // The parts `children` lists, in its order, and then the menu and the status it appends.
+        let parts: Vec<Part> = self
+            .exposed_parts()
+            .into_iter()
+            .filter(|part| self.exposed(*part).is_some())
+            .collect();
+        let total = self.children().len();
+        let mut order: Vec<usize> = (0..total).collect();
+        order.sort_by_key(|&index| parts.get(index).copied().map_or((6, 0, 0), rank));
+        Some(order)
+    }
+
     fn children(&self) -> Vec<&dyn Widget> {
         let mut children: Vec<&dyn Widget> = self
             .exposed_parts()

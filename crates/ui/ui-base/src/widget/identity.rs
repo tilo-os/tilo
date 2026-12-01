@@ -503,6 +503,7 @@ decorator_trait! {
         fn name() -> &str;
         fn readable_column() -> Option<::tilo_ui_base::widget::Length>;
         fn test_id() -> Option<&str>;
+        fn focus_child_order() -> Option<Vec<usize>>;
         fn kept_in_view() -> Option<&str>;
         fn test_rects() -> Vec<(String, vello::kurbo::Rect)>;
         fn get_rect() -> vello::kurbo::Rect;

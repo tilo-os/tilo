@@ -175,6 +175,17 @@ impl AppTree<'_> {
                 }
                 .ok()
             },
+            |node| {
+                // SAFETY: the host owns this stable tree; no target reference
+                // escapes.
+                unsafe {
+                    sweep
+                        .borrow_mut()
+                        .inspect(node, |widget| widget.focus_child_order())
+                }
+                .ok()
+                .flatten()
+            },
         )
     }
 

@@ -1032,7 +1032,9 @@ impl App {
     }
 
     /// `id` when its widget takes the keyboard, else the first control in the focus order laid
-    /// out under it, else `id`.
+    /// out under it, else the nearest control it stands in, else `id`. A press on a row of a
+    /// focusable list leaves the keyboard in that list: the row is no stop of its own, and the
+    /// list holds the keys that move between its rows.
     fn first_focusable_within(&self, id: NodeId) -> NodeId {
         if self
             .inspect_node(id, |widget| widget.is_focusable())
@@ -1050,11 +1052,17 @@ impl App {
             }
             false
         };
-        self.focusable_order
-            .iter()
-            .copied()
-            .find(|&node| under(node))
-            .unwrap_or(id)
+        if let Some(&node) = self.focusable_order.iter().find(|&&node| under(node)) {
+            return node;
+        }
+        let mut at = self.layout.taffy.parent(id);
+        while let Some(here) = at {
+            if self.focusable_order.contains(&here) {
+                return here;
+            }
+            at = self.layout.taffy.parent(here);
+        }
+        id
     }
 
     /// Move the keyboard to `new_id`, leaving where the view stands alone. Whether it moved.

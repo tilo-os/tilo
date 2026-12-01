@@ -85,7 +85,17 @@ fn laid_out_children<'w>(
         return vec![(*child, node_id)];
     }
     let child_nodes = taffy.children(node_id).unwrap_or_default();
-    children.into_iter().zip(child_nodes).collect()
+    let children: Vec<(&'w dyn Widget, NodeId)> = children.into_iter().zip(child_nodes).collect();
+    // A container painted in one order and read in another (a shell's sidebar drawn over the
+    // content it stands beside) names the order the keyboard walks its children in.
+    let Some(order) = widget.focus_child_order() else {
+        return children;
+    };
+    let mut slots: Vec<Option<(&'w dyn Widget, NodeId)>> = children.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .filter_map(|index| slots.get_mut(index).and_then(Option::take))
+        .collect()
 }
 
 fn collect_focusable(
@@ -142,23 +152,26 @@ pub fn order(
     (order, false)
 }
 
-/// The same deepest-trap policy through an admitted composition map.
+/// The same deepest-trap policy through an admitted composition map, `child_order` naming the
+/// order a node walks its children in where that differs from the layout's (`None` as drawn).
 pub fn mapped_order(
     root: NodeId,
     taffy: &TaffyTree<()>,
     inspect: impl Fn(NodeId) -> (bool, bool, bool),
+    child_order: impl Fn(NodeId) -> Option<Vec<usize>>,
 ) -> (Vec<NodeId>, bool) {
     fn trap(
         node: NodeId,
         taffy: &TaffyTree<()>,
         inspect: &mut impl FnMut(NodeId) -> (bool, bool, bool),
+        child_order: &impl Fn(NodeId) -> Option<Vec<usize>>,
     ) -> Option<NodeId> {
         let (_, traps, hidden) = inspect(node);
         if hidden {
             return None;
         }
-        for child in taffy.children(node).unwrap_or_default() {
-            if let Some(found) = trap(child, taffy, inspect) {
+        for child in walked_children(node, taffy, child_order) {
+            if let Some(found) = trap(child, taffy, inspect, child_order) {
                 return Some(found);
             }
         }
@@ -166,7 +179,7 @@ pub fn mapped_order(
     }
     let mut inspected = std::collections::HashMap::new();
     let mut inspect_once = |node| *inspected.entry(node).or_insert_with(|| inspect(node));
-    let trapped = trap(root, taffy, &mut inspect_once);
+    let trapped = trap(root, taffy, &mut inspect_once, &child_order);
     let mut pending = vec![trapped.unwrap_or(root)];
     let mut order = Vec::new();
     while let Some(node) = pending.pop() {
@@ -177,9 +190,27 @@ pub fn mapped_order(
         if focusable {
             order.push(node);
         }
-        pending.extend(taffy.children(node).unwrap_or_default().into_iter().rev());
+        pending.extend(walked_children(node, taffy, &child_order).into_iter().rev());
     }
     (order, trapped.is_some())
+}
+
+/// The children of `node` in the order a keyboard walks them: the order `child_order` names,
+/// else as they are laid out.
+fn walked_children(
+    node: NodeId,
+    taffy: &TaffyTree<()>,
+    child_order: &impl Fn(NodeId) -> Option<Vec<usize>>,
+) -> Vec<NodeId> {
+    let children = taffy.children(node).unwrap_or_default();
+    let Some(order) = child_order(node) else {
+        return children;
+    };
+    let mut slots: Vec<Option<NodeId>> = children.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .filter_map(|index| slots.get_mut(index).and_then(Option::take))
+        .collect()
 }
 #[allow(
     clippy::option_option,
@@ -289,17 +320,23 @@ pub fn layout_map_order(
     restrictions: &FocusRestrictions,
     history: Option<&dyn FocusSurface>,
     inspect: impl Fn(NodeId) -> Option<(bool, bool, bool)>,
+    child_order: impl Fn(NodeId) -> Option<Vec<usize>>,
 ) -> (Vec<NodeId>, bool) {
     use tilo_sort::CompactSort as _;
     let owned = history
         .map(|history| history.owned_nodes(taffy))
         .unwrap_or_default();
     let captures = history.is_some_and(|history| history.captures_input());
-    let (mut order, trapped) = mapped_order(root, taffy, |node| {
-        let allowed = restrictions.allows(node) && (!captures || owned.contains(&node));
-        let (focusable, traps, hidden) = inspect(node).unwrap_or_default();
-        (allowed && focusable, allowed && traps, hidden)
-    });
+    let (mut order, trapped) = mapped_order(
+        root,
+        taffy,
+        |node| {
+            let allowed = restrictions.allows(node) && (!captures || owned.contains(&node));
+            let (focusable, traps, hidden) = inspect(node).unwrap_or_default();
+            (allowed && focusable, allowed && traps, hidden)
+        },
+        child_order,
+    );
     if !captures {
         order.compact_sort_by_key(|id| owned.contains(id));
     }
@@ -385,14 +422,19 @@ mod trap_tests {
                 .new_with_children(taffy::Style::default(), &[hidden, outer, later_trap])
                 .unwrap();
             let visited = std::cell::RefCell::new(Vec::new());
-            let (order, trapped) = mapped_order(root, &tree, |node| {
-                visited.borrow_mut().push(node);
-                (
-                    node == first || node == second || node == later_trap,
-                    node == outer || node == inner || node == hidden_trap || node == later_trap,
-                    node == hidden,
-                )
-            });
+            let (order, trapped) = mapped_order(
+                root,
+                &tree,
+                |node| {
+                    visited.borrow_mut().push(node);
+                    (
+                        node == first || node == second || node == later_trap,
+                        node == outer || node == inner || node == hidden_trap || node == later_trap,
+                        node == hidden,
+                    )
+                },
+                |_| None,
+            );
             assert!(trapped);
             assert_eq!(order, [first, second]);
             assert!(
@@ -463,6 +505,31 @@ mod travel_tests {
             tab_index(&order, None, false, &tree),
             Some(0),
             "no keyboard starts the travel at its first stop"
+        );
+    }
+
+    /// A container drawn in one order and read in another names the order the keyboard walks
+    /// its children in: a shell paints its sidebar over the content it reads before.
+    #[test]
+    fn a_container_walks_its_children_in_the_order_it_names() {
+        let mut tree = TaffyTree::new();
+        let content = tree.new_leaf(taffy::Style::default()).unwrap();
+        let sidebar = tree.new_leaf(taffy::Style::default()).unwrap();
+        let root = tree
+            .new_with_children(taffy::Style::default(), &[content, sidebar])
+            .unwrap();
+        let inspect = |_| (true, false, false);
+        assert_eq!(
+            mapped_order(root, &tree, inspect, |_| None).0,
+            [root, content, sidebar],
+            "as drawn, the content stands first"
+        );
+        assert_eq!(
+            mapped_order(root, &tree, inspect, |node| (node == root)
+                .then(|| vec![1, 0]))
+            .0,
+            [root, sidebar, content],
+            "named, the sidebar is read before the content it is painted over"
         );
     }
 }
