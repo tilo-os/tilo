@@ -32,7 +32,7 @@ device-keys = ["dep:tilo-identity"]
 # for its workspaces' records, with or without apps on top.
 content = ["dep:tilo-broker-core", "dep:tilo-workspace-search"]
 # A workspace's file tree held in the device's own service, its bytes on the records' route.
-files = ["content", "dep:tilo-archive", "dep:tempfile", "dep:tilo-fs", "dep:fs-protocol", "dep:iroh-blobs", "dep:bytes", "dep:rustix", "dep:tilo-ui-model"]
+files = ["content", "dep:tilo-archive", "dep:tempfile", "dep:tilo-fs", "dep:fs-protocol", "dep:iroh-blobs", "dep:bytes", "dep:rustix"]
 
 # A device serves its apps: their wire, launch, actions, invocation journal and consent.
 apps = ["dep:launcher", "dep:browser-continuity-core", "tilo-actions/asks", "dep:rustix", "content", "dep:tilo-identity", "device-keys", "dep:collaboration", "postcard/alloc", "tilo-files/json"]
@@ -109,7 +109,6 @@ key-group = { package = "tilo-key-group", path = "../key-group" }
 neighbour-wire = { package = "tilo-neighbour-wire", path = "../neighbour-wire" }
 sha2.workspace = true
 tilo-agent-session = { path = "../agent-session", optional = true }
-tilo-ui-model = { path = "../../ui/ui-model", optional = true }
 # Shortcuts and the events they fire on: what a saved shortcut holds, as its triggers and steps.
 tilo-automation = { path = "../automation" }
 # Resource identity, permissions and invocation leases: the model below the toolkit.

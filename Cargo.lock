@@ -23387,7 +23387,6 @@ dependencies = [
  "tilo-test-env",
  "tilo-test-http",
  "tilo-test-relay",
- "tilo-ui-model",
  "tilo-user-identity",
  "tilo-workspace-agent",
  "tilo-workspace-backup",

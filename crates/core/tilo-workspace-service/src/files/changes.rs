@@ -14,13 +14,14 @@
 //! ([`tilo_fs::namespace`]), made in the caller's context and answered with its invocation, which
 //! `undo` takes back as History takes back any step.
 
+use collab_types::history::authors::{HistoryAuthor, ResolveAuthor, Unnamed};
+use collab_types::history::verbs::{EDIT_TYPE, HistoryEdit};
+use collab_types::history::words::HistoryWords;
 use fs_protocol::tree::{FILES_APP, UNDO, WRITE_FILE};
 use serde_json::{Map, Value, json};
 use tilo_actions::{ActionContext, InvocationId};
 use tilo_fs::namespace::{Changed, Namespace, Written};
 use tilo_server_protocol::WorkspaceId;
-use tilo_ui_model::history_source::DocumentHistoryEdit;
-use tilo_ui_model::history_source::verbs::HistoryEdit;
 
 use super::{OpenedFiles, Putting, put_scope};
 use tilo_broker_core::services::FilesPutCall;
@@ -134,13 +135,79 @@ fn carry_out(
     }
 }
 
+/// Toolkit-free history words for the workspace service's own file-tree undo.
+struct ServiceWords;
+
+impl ResolveAuthor for ServiceWords {
+    fn resolve(&self, actor_hex: &str) -> HistoryAuthor {
+        Unnamed.resolve(actor_hex)
+    }
+}
+
+impl HistoryWords for ServiceWords {
+    fn sentence(&self, entry: &ActionContext) -> String {
+        match &entry.what {
+            Some(tilo_actions::Did::Verb(verb)) => verb.action.action.clone(),
+            _ => entry.purpose.clone().unwrap_or_default(),
+        }
+    }
+}
+
+/// One history verb on a workspace file-tree document, decoding what the tree recorded with
+/// `fs_protocol::FilesTree`'s own actions without pulling in the UI toolkit.
+#[derive(Debug)]
+struct TreeHistoryEdit {
+    edit: HistoryEdit,
+}
+
+impl TreeHistoryEdit {
+    const fn new(edit: HistoryEdit) -> Self {
+        Self { edit }
+    }
+
+    #[expect(clippy::expect_used, reason = "a history edit is plain data")]
+    fn encoded(&self) -> tilo_actions::EncodedAction {
+        tilo_actions::EncodedAction {
+            type_id: EDIT_TYPE.to_owned(),
+            payload: serde_json::to_vec(&self.edit).expect("a history edit serializes"),
+        }
+    }
+}
+
+impl tilo_actions::Action for TreeHistoryEdit {
+    fn change_kind(&self) -> tilo_actions::ChangeKind {
+        self.edit.change_kind()
+    }
+
+    fn describe(&self, doc: &tilo_actions::Doc) -> Option<tilo_actions::Described> {
+        Some(self.edit.described(doc))
+    }
+
+    fn apply(&self, doc: &mut tilo_actions::Doc) -> Result<(), tilo_actions::ActionError> {
+        self.edit.apply_registered(
+            doc,
+            tilo_resource::group::register::<fs_protocol::FilesTree>,
+            &ServiceWords,
+        )
+    }
+
+    fn steps(&self, doc: &tilo_actions::Doc) -> Option<Vec<tilo_actions::ActionStep>> {
+        self.edit
+            .steps(doc)?
+            .into_iter()
+            .map(|edit| {
+                let payload = serde_json::to_vec(&edit).ok()?;
+                let action: Box<dyn tilo_actions::Action> = Box::new(Self::new(edit));
+                Some((action, payload))
+            })
+            .collect()
+    }
+}
+
 /// `edit` of the tree's documents as the executor runs it, decoding what the tree recorded with
 /// the tree's own actions.
-fn tree_edit(edit: HistoryEdit) -> DocumentHistoryEdit {
-    DocumentHistoryEdit::decoded_with(
-        edit,
-        tilo_resource::group::register::<fs_protocol::FilesTree>,
-    )
+const fn tree_edit(edit: HistoryEdit) -> TreeHistoryEdit {
+    TreeHistoryEdit::new(edit)
 }
 
 /// Refused when taking `changes` back would name content of a file they removed for good that
