@@ -2020,10 +2020,258 @@ view sidebar(all: Conversations) {
         .then(open(all, view: supervision))
     ui.NavShell(content_kind: .page, sidebar_title: "Channels") {
         sidebar: {
-            // A workspace with no channel and no one else to talk to says so where its places
-            // would be: the screen a narrow window shows its places on never shows nothing. With
-            // no places and nothing open the window says it once, in place of both columns, and
-            // the way to make the first is the window bar's own, which every width shows.
+            // The places: the workspace's conversations and, under them, its agent and what is
+            // done here. A workspace holding no conversation yet says so where one would stand,
+            // in the content: the places keep the agent, which a person reaches from the first
+            // day.
+            ui.NavList(selected: shown) {
+                for item in all.channels {
+                    match item {
+                        c: Category => {
+                            // A group is its channels: one with none shows no header over
+                            // nothing.
+                            if not c.channels.is_empty() {
+                                ui.NavSection(c.name, collapsible: true, item: c) {
+                                    // What is done to the group itself stays on the group:
+                                    // its heading's menu, not a place in it.
+                                    menu: {
+                                        if moderates(invoker) {
+                                            ui.MenuItem("Rename category", icon: .pencil) {
+                                                on choose: rename_category(c)
+                                            }
+                                            ui.MenuItem("Move up", icon: .arrow_up) {
+                                                on choose: move_category(
+                                                    all,
+                                                    c,
+                                                    at: (all.channels.index_of(c) ?? 0) - 1,
+                                                )
+                                            }
+                                            ui.MenuItem("Move down", icon: .arrow_down) {
+                                                on choose: move_category(
+                                                    all,
+                                                    c,
+                                                    at: (all.channels.index_of(c) ?? 0) + 1,
+                                                )
+                                            }
+                                            ui.MenuSeparator()
+                                            ui.MenuItem(
+                                                "Delete category",
+                                                icon: .trash,
+                                                destructive: true,
+                                            ) {
+                                                on choose: delete_category(all, c)
+                                            }
+                                        }
+                                    }
+                                    for x in c.channels {
+                                        match x {
+                                            ch: TextChannel => {
+                                                if not ch.archived {
+                                                    ui.NavItem(
+                                                        ch.id(),
+                                                        ch.name,
+                                                        icon: .hash,
+                                                        item: ch,
+                                                        secondary: draft_line(writing, ch),
+                                                        mentions: mentions(ch),
+                                                    ) {
+                                                        menu: {
+                                                            ui.MenuItem(
+                                                                "Rename channel",
+                                                                icon: .pencil,
+                                                            ) {
+                                                                on choose: rename_channel(ch)
+                                                            }
+                                                            ui.MenuItem(
+                                                                "Set the topic",
+                                                                icon: .file_text,
+                                                            ) {
+                                                                on choose: set_topic(ch)
+                                                            }
+                                                            ui.MenuItem(
+                                                                if ch.archived {
+                                                                    "Restore channel"
+                                                                } else { "Archive channel" },
+                                                                icon: .archive,
+                                                            ) {
+                                                                on choose: archive_channel(
+                                                                    ch,
+                                                                    archived: not ch.archived,
+                                                                )
+                                                            }
+                                                        }
+                                                        on select: set(shown, ch.id())
+                                                            .then(
+                                                                open(ch),
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                            v: VoiceChannel => {
+                                                // A voice channel, and under it who is in
+                                                // its call now.
+                                                let key = v.id()
+                                                ui.NavItem(key, v.name, icon: .volume_2, item: v) {
+                                                    on select: set(shown, key).then(open(v))
+                                                }
+                                                for m in call_members(v) {
+                                                    ui.NavItem(
+                                                        "{key}/{m.who.id()}",
+                                                        m.who.name(),
+                                                        person: m.who,
+                                                        speaking: m.speaking,
+                                                        secondary: call_state(m),
+                                                        parent: key,
+                                                    ) {
+                                                        on select: set(shown, key).then(open(v))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        ch: TextChannel => {
+                            if not ch.archived {
+                                ui.NavItem(
+                                    ch.id(),
+                                    ch.name,
+                                    icon: .hash,
+                                    item: ch,
+                                    secondary: draft_line(writing, ch),
+                                    mentions: mentions(ch),
+                                ) {
+                                    menu: {
+                                        ui.MenuItem("Rename channel", icon: .pencil) {
+                                            on choose: rename_channel(ch)
+                                        }
+                                        ui.MenuItem("Set the topic", icon: .file_text) {
+                                            on choose: set_topic(ch)
+                                        }
+                                        ui.MenuItem(
+                                            if ch.archived {
+                                                "Restore channel"
+                                            } else { "Archive channel" },
+                                            icon: .archive,
+                                        ) {
+                                            on choose: archive_channel(
+                                                ch,
+                                                archived: not ch.archived,
+                                            )
+                                        }
+                                    }
+                                    on select: set(shown, ch.id()).then(open(ch))
+                                }
+                            }
+                        }
+                        v: VoiceChannel => {
+                            let key = v.id()
+                            ui.NavItem(key, v.name, icon: .volume_2, item: v) {
+                                on select: set(shown, key).then(open(v))
+                            }
+                            for m in call_members(v) {
+                                ui.NavItem(
+                                    "{key}/{m.who.id()}",
+                                    m.who.name(),
+                                    person: m.who,
+                                    speaking: m.speaking,
+                                    secondary: call_state(m),
+                                    parent: key,
+                                ) {
+                                    on select: set(shown, key).then(open(v))
+                                }
+                            }
+                        }
+                        d: Direct => {
+                            // A direct conversation reads as the other person's row: their
+                            // avatar and presence. The conversation with yourself is your
+                            // notes, and says so. One you are not in is not yours to see.
+                            if d.people.contains(invoker) {
+                                if let other = other_in(d, invoker) {
+                                    ui.NavItem(
+                                        d.id(),
+                                        other.name(),
+                                        person: other,
+                                        item: d,
+                                        secondary: draft_line(writing, d),
+                                        mentions: mentions(d),
+                                    ) {
+                                        on select: set(shown, d.id()).then(open(d))
+                                    }
+                                } else {
+                                    ui.NavItem(
+                                        d.id(),
+                                        "Notes to self",
+                                        icon: .bookmark,
+                                        item: d,
+                                        secondary: draft_line(writing, d),
+                                        mentions: mentions(d),
+                                    ) {
+                                        on select: set(shown, d.id()).then(open(d))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // The workspace's assistant: the sub-agents it started and what it runs
+                // on. Its conversation is the one under Direct messages, where the
+                // workspace's agents stand as the members they are.
+                ui.NavSection("Assistant", collapsible: true) {
+                    ui.NavItem("/assistant/sub-agents", "Sub-agents", icon: .users) {
+                        on select: set(shown, "/assistant/sub-agents")
+                            .then(open(all, view: sub_agents))
+                    }
+                    ui.NavItem("/assistant/start", "Start a sub-agent", icon: .pencil) {
+                        on select: set(shown, "/assistant/start")
+                            .then(open(all, view: start_sub_agent))
+                    }
+                    ui.NavItem("/assistant/supervision", "Supervision", icon: .gauge) {
+                        on select: set(shown, "/assistant/supervision")
+                            .then(open(all, view: supervision))
+                    }
+                }
+                // Everyone in the workspace, on a page of their own: the sidebar lists the
+                // conversations a person has, never every member, so a workspace with a
+                // thousand of them keeps its channels in sight.
+                if not workspace.members.people.is_empty() {
+                    ui.NavSection("Direct messages") {
+                        ui.NavItem("/people", "Everyone", icon: .users) {
+                            on select: set(shown, "/people").then(open(all, view: people))
+                        }
+                    }
+                }
+                // How work is done here, which the workspace's agents read before they
+                // start: a window of its own.
+                ui.NavSection("Workspace") {
+                    ui.NavItem("/skills", "Workspace skills", icon: .sparkles) {
+                        on select: set(shown, "/skills").then(open(all, view: skills))
+                    }
+                    // What people reported, for those who decide it: every report of the
+                    // workspace on one page, the open ones to decide.
+                    if moderates(invoker) {
+                        ui.NavItem("/reports", "Reports", icon: .flag) {
+                            on select: set(shown, "/reports").then(open(all, view: reports))
+                        }
+                    }
+                }
+                // Who is looking, at the foot of the places: a person without a name reads
+                // as you, never as the key the workspace knows them by. Choosing it opens
+                // the conversation with yourself.
+                ui.NavItem(
+                    "/me",
+                    if invoker.name().trim() == "" { "You" } else { invoker.name() },
+                    person: invoker,
+                ) {
+                    on select: set(shown, "/me").then(message_person(all, invoker))
+                }
+            }
+        }
+        content: {
+            // What stands where a conversation would, while the places have one to choose. A
+            // workspace holding no channel and no one else to talk to says what is missing
+            // here, where the first one would stand.
             if all.channels.is_empty()
                 and workspace.members.people.filter(m -> m != invoker).is_empty() {
                 ui.EmptyState(
@@ -2032,262 +2280,8 @@ view sidebar(all: Conversations) {
                     message: "Channels are where your workspace talks, each one a topic.",
                 )
             } else {
-                ui.NavList(selected: shown) {
-                    for item in all.channels {
-                        match item {
-                            c: Category => {
-                                // A group is its channels: one with none shows no header over
-                                // nothing.
-                                if not c.channels.is_empty() {
-                                    ui.NavSection(c.name, collapsible: true, item: c) {
-                                        // What is done to the group itself stays on the group:
-                                        // its heading's menu, not a place in it.
-                                        menu: {
-                                            if moderates(invoker) {
-                                                ui.MenuItem("Rename category", icon: .pencil) {
-                                                    on choose: rename_category(c)
-                                                }
-                                                ui.MenuItem("Move up", icon: .arrow_up) {
-                                                    on choose: move_category(
-                                                        all,
-                                                        c,
-                                                        at: (all.channels.index_of(c) ?? 0) - 1,
-                                                    )
-                                                }
-                                                ui.MenuItem("Move down", icon: .arrow_down) {
-                                                    on choose: move_category(
-                                                        all,
-                                                        c,
-                                                        at: (all.channels.index_of(c) ?? 0) + 1,
-                                                    )
-                                                }
-                                                ui.MenuSeparator()
-                                                ui.MenuItem(
-                                                    "Delete category",
-                                                    icon: .trash,
-                                                    destructive: true,
-                                                ) {
-                                                    on choose: delete_category(all, c)
-                                                }
-                                            }
-                                        }
-                                        for x in c.channels {
-                                            match x {
-                                                ch: TextChannel => {
-                                                    if not ch.archived {
-                                                        ui.NavItem(
-                                                            ch.id(),
-                                                            ch.name,
-                                                            icon: .hash,
-                                                            item: ch,
-                                                            secondary: draft_line(writing, ch),
-                                                            mentions: mentions(ch),
-                                                        ) {
-                                                            menu: {
-                                                                ui.MenuItem(
-                                                                    "Rename channel",
-                                                                    icon: .pencil,
-                                                                ) {
-                                                                    on choose: rename_channel(ch)
-                                                                }
-                                                                ui.MenuItem(
-                                                                    "Set the topic",
-                                                                    icon: .file_text,
-                                                                ) {
-                                                                    on choose: set_topic(ch)
-                                                                }
-                                                                ui.MenuItem(
-                                                                    if ch.archived {
-                                                                        "Restore channel"
-                                                                    } else { "Archive channel" },
-                                                                    icon: .archive,
-                                                                ) {
-                                                                    on choose: archive_channel(
-                                                                        ch,
-                                                                        archived: not ch.archived,
-                                                                    )
-                                                                }
-                                                            }
-                                                            on select: set(shown, ch.id())
-                                                                .then(
-                                                                    open(ch),
-                                                                )
-                                                        }
-                                                    }
-                                                }
-                                                v: VoiceChannel => {
-                                                    // A voice channel, and under it who is in
-                                                    // its call now.
-                                                    let key = v.id()
-                                                    ui.NavItem(
-                                                        key,
-                                                        v.name,
-                                                        icon: .volume_2,
-                                                        item: v,
-                                                    ) {
-                                                        on select: set(shown, key).then(open(v))
-                                                    }
-                                                    for m in call_members(v) {
-                                                        ui.NavItem(
-                                                            "{key}/{m.who.id()}",
-                                                            m.who.name(),
-                                                            person: m.who,
-                                                            speaking: m.speaking,
-                                                            secondary: call_state(m),
-                                                            parent: key,
-                                                        ) {
-                                                            on select: set(shown, key).then(open(v))
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            ch: TextChannel => {
-                                if not ch.archived {
-                                    ui.NavItem(
-                                        ch.id(),
-                                        ch.name,
-                                        icon: .hash,
-                                        item: ch,
-                                        secondary: draft_line(writing, ch),
-                                        mentions: mentions(ch),
-                                    ) {
-                                        menu: {
-                                            ui.MenuItem("Rename channel", icon: .pencil) {
-                                                on choose: rename_channel(ch)
-                                            }
-                                            ui.MenuItem("Set the topic", icon: .file_text) {
-                                                on choose: set_topic(ch)
-                                            }
-                                            ui.MenuItem(
-                                                if ch.archived {
-                                                    "Restore channel"
-                                                } else { "Archive channel" },
-                                                icon: .archive,
-                                            ) {
-                                                on choose: archive_channel(
-                                                    ch,
-                                                    archived: not ch.archived,
-                                                )
-                                            }
-                                        }
-                                        on select: set(shown, ch.id()).then(open(ch))
-                                    }
-                                }
-                            }
-                            v: VoiceChannel => {
-                                let key = v.id()
-                                ui.NavItem(key, v.name, icon: .volume_2, item: v) {
-                                    on select: set(shown, key).then(open(v))
-                                }
-                                for m in call_members(v) {
-                                    ui.NavItem(
-                                        "{key}/{m.who.id()}",
-                                        m.who.name(),
-                                        person: m.who,
-                                        speaking: m.speaking,
-                                        secondary: call_state(m),
-                                        parent: key,
-                                    ) {
-                                        on select: set(shown, key).then(open(v))
-                                    }
-                                }
-                            }
-                            d: Direct => {
-                                // A direct conversation reads as the other person's row: their
-                                // avatar and presence. The conversation with yourself is your
-                                // notes, and says so. One you are not in is not yours to see.
-                                if d.people.contains(invoker) {
-                                    if let other = other_in(d, invoker) {
-                                        ui.NavItem(
-                                            d.id(),
-                                            other.name(),
-                                            person: other,
-                                            item: d,
-                                            secondary: draft_line(writing, d),
-                                            mentions: mentions(d),
-                                        ) {
-                                            on select: set(shown, d.id()).then(open(d))
-                                        }
-                                    } else {
-                                        ui.NavItem(
-                                            d.id(),
-                                            "Notes to self",
-                                            icon: .bookmark,
-                                            item: d,
-                                            secondary: draft_line(writing, d),
-                                            mentions: mentions(d),
-                                        ) {
-                                            on select: set(shown, d.id()).then(open(d))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // The workspace's assistant: the sub-agents it started and what it runs
-                    // on. Its conversation is the one under Direct messages, where the
-                    // workspace's agents stand as the members they are.
-                    ui.NavSection("Assistant", collapsible: true) {
-                        ui.NavItem("/assistant/sub-agents", "Sub-agents", icon: .users) {
-                            on select: set(shown, "/assistant/sub-agents")
-                                .then(open(all, view: sub_agents))
-                        }
-                        ui.NavItem("/assistant/start", "Start a sub-agent", icon: .pencil) {
-                            on select: set(shown, "/assistant/start")
-                                .then(
-                                    open(all, view: start_sub_agent),
-                                )
-                        }
-                        ui.NavItem("/assistant/supervision", "Supervision", icon: .gauge) {
-                            on select: set(shown, "/assistant/supervision")
-                                .then(open(all, view: supervision))
-                        }
-                    }
-                    // Everyone in the workspace, on a page of their own: the sidebar lists the
-                    // conversations a person has, never every member, so a workspace with a
-                    // thousand of them keeps its channels in sight.
-                    if not workspace.members.people.is_empty() {
-                        ui.NavSection("Direct messages") {
-                            ui.NavItem("/people", "Everyone", icon: .users) {
-                                on select: set(shown, "/people").then(open(all, view: people))
-                            }
-                        }
-                    }
-                    // How work is done here, which the workspace's agents read before they
-                    // start: a window of its own.
-                    ui.NavSection("Workspace") {
-                        ui.NavItem("/skills", "Workspace skills", icon: .sparkles) {
-                            on select: set(shown, "/skills").then(open(all, view: skills))
-                        }
-                        // What people reported, for those who decide it: every report of the
-                        // workspace on one page, the open ones to decide.
-                        if moderates(invoker) {
-                            ui.NavItem("/reports", "Reports", icon: .flag) {
-                                on select: set(shown, "/reports").then(open(all, view: reports))
-                            }
-                        }
-                    }
-                    // Who is looking, at the foot of the places: a person without a name reads
-                    // as you, never as the key the workspace knows them by. Choosing it opens
-                    // the conversation with yourself.
-                    ui.NavItem(
-                        "/me",
-                        if invoker.name().trim() == "" { "You" } else { invoker.name() },
-                        person: invoker,
-                    ) {
-                        on select: set(shown, "/me").then(message_person(all, invoker))
-                    }
-                }
+                ui.EmptyState("No channel open", icon: .hash)
             }
-        }
-        content: {
-            // What stands where a conversation would, while the places have one to choose. With
-            // no places at all the window says what is missing once, in place of both columns.
-            ui.EmptyState("No channel open", icon: .hash)
         }
     }
 }

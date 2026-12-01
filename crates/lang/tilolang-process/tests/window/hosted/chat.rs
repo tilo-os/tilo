@@ -69,6 +69,41 @@ fn chat_with_an_agent_on(
     (session, workspace)
 }
 
+/// A workspace holding nothing yet, as a person's first Chat window opens on it: no channel and
+/// nobody else to talk to, the window says what is missing where the first channel would stand,
+/// and the places keep the workspace's agent. The agent's places open the views behind them.
+#[test]
+fn a_first_workspace_lists_the_workspaces_agent() {
+    let _settled = ui::motion::testing::settled();
+    let bus = Rc::new(Bus::default());
+    bus.member(MemberId::person("ada"), "Ada");
+    let route = RouteSpec::app(CHAT, uuid::Uuid::new_v4());
+    let spec = spec_of(&route, "ada");
+    let mut session = Session::on_bus_window(&bus, &route, spec, |hosted| {
+        Window::in_harness_sized(hosted, (1280, 1600))
+    });
+    session.settle();
+    let names = |session: &mut Session| {
+        session
+            .controls()
+            .into_iter()
+            .map(|control| control.name)
+            .collect::<Vec<_>>()
+    };
+    let offered = names(&mut session);
+    assert!(
+        offered.iter().any(|name| name == "Sub-agents"),
+        "a first workspace lists the agent's places: {offered:?}"
+    );
+    session.window.press_named("Sub-agents");
+    session.settle();
+    let opened = names(&mut session);
+    assert!(
+        opened.iter().any(|name| name == "Create assistant"),
+        "the agent's place opens the view behind it: {opened:?}"
+    );
+}
+
 /// The person opens the conversation with their agent from the sidebar: Everyone lists who the
 /// workspace holds, the agent among them as the member list names it, and the way to the
 /// conversation with it opens that conversation.
