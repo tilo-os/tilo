@@ -2302,6 +2302,13 @@ class Walk:
         self.session = session or Session(state)
         self.steps: list[dict] = []
         self.window: dict | None = None
+        # The window the step's `open` answered (the last one it opened or raised): a step's
+        # waits and presses look for the places behind that window's sidebar, and a walk that
+        # names no app (the capabilities walk opens every one) has no window of its own to ask.
+        self.opened_window: dict | None = None
+        # What a sidebar fallback met when it found nothing to press: the window it looked at and
+        # the controls inside it, kept on the failed step as the finding.
+        self.sidebar_failure: dict | None = None
         # The step being walked: an op that finds nothing it was told to read names it, so a
         # finding says which walk's step it is and the family goes on.
         self.step_index = 0
@@ -2883,19 +2890,89 @@ class Walk:
     #: sidebar: a control the column behind it keeps is found there, and one a menu opens is not.
     SHOWN_BEHIND_SIDEBAR_WITHIN = 5.0
 
+    #: How long a step waits for the window it opened to be laid out before it looks for the
+    #: places behind its sidebar: the shell answers a window before it stands, and a person
+    #: presses the button once they see it.
+    WINDOW_LAID_WITHIN = 5.0
+
     def show_sidebar_for(self, offered) -> bool:
-        """Press the walk's window's own Show sidebar once when none of `offered` is on screen
-        and the window keeps its places behind that button, as a person does before they pick
-        one: a window narrow enough shows one column at a time. Answers whether it pressed it."""
-        window = self.window_of()
-        if window is None or window.get("rect") is None:
-            return False
+        """Press the window's own Show sidebar once when none of `offered` is on screen and the
+        window keeps its places behind that button, as a person does before they pick one: a
+        window narrow enough shows one column at a time. The window is the walk's own where it
+        names an app, else the one the step's `open` answered. Answers whether it pressed it."""
         if any(named_in(targets_of(self.session, offered), selector) for selector in offered):
             return False
         names = [selector for selector in offered if isinstance(selector, str)]
         if not names:
             return False
-        return show_sidebar(self.session, window, names[0])
+        window = self.window_for_sidebar()
+        if window is None or window.get("rect") is None:
+            self.note_sidebar_failure(window)
+            return False
+        pressed = show_sidebar(self.session, window, names[0])
+        if not pressed:
+            self.note_sidebar_failure(window)
+        return pressed
+
+    def window_for_sidebar(self) -> dict | None:
+        """The window whose sidebar a step's wait or press opens: the walk's own window where it
+        names an app, else the window the step's `open` answered, laid out by the shell."""
+        window = self.window_of()
+        row = window if window is not None else self.opened_window
+        if row is None:
+            return None
+        if row.get("rect") is not None:
+            return row
+        ident = row.get("app_id") or self.v.get("id")
+        if not ident:
+            return None
+
+        def laid():
+            # Read again every time: the row an open answered can come before the shell laid the
+            # window out, and the next answer says where it stands.
+            found = next((w for w in self.session.windows(ident) if w.get("app_id") == ident),
+                         None)
+            return found if found is not None and found.get("rect") is not None else None
+
+        try:
+            return until_value(f"the window of {ident} to be laid out", laid,
+                               self.WINDOW_LAID_WITHIN, 0.02)
+        except Failed:
+            return None
+
+    def note_sidebar_failure(self, window: dict | None) -> None:
+        """Keep what the window held when a control stood behind its sidebar and no button to
+        open it was found: the failed step's record says which window was looked at and what
+        stood inside it, so a missing button is told from a press gone wrong."""
+        rect = (window or {}).get("rect")
+        inside = []
+        sidebar = []
+        try:
+            listed = targets_of(self.session)
+        except Failed:
+            listed = []
+        for target in listed:
+            name = str(target.get("name") or "")
+            if "sidebar" in name.lower():
+                sidebar.append({"name": target.get("name"),
+                                "identity": target.get("identity"),
+                                "rect": target.get("rect")})
+            found = target.get("rect")
+            if rect is None or not found or len(found) != 4:
+                continue
+            x, y, w, h = (float(v) for v in rect)
+            tx, ty, tw, th = (float(v) for v in found)
+            if tx >= x and ty >= y and tx + tw <= x + w and ty + th <= y + h:
+                inside.append({"name": target.get("name"),
+                               "identity": target.get("identity"),
+                               "rect": found})
+        self.sidebar_failure = {
+            "window": window,
+            "opened": self.opened_window,
+            "window_of": self.window_of(),
+            "inside": inside[:60],
+            "sidebar_controls": sidebar,
+        }
 
     def op_press_any(self, value) -> dict:
         """Press the first of `selectors` the version offers, and say which: a
@@ -3582,19 +3659,25 @@ class Walk:
             self.op_press_any([{"prefix": answer}])
             # The window waited for is the app this op named, never the walk's own: a walk that
             # opens every app (capabilities) names none, and an answer's launch is still its.
-            until_value(f"the window of {ident}", lambda: next(
+            row = until_value(f"the window of {ident}", lambda: next(
                 (w for w in self.session.windows(ident) if w.get("app_id") == ident), None),
                 deadline)
             opened = {**self.session.opened_took,
                       "asked_ms": round((time.monotonic() - began) * 1000)}
         else:
             opened = self.session.launch(ident, deadline)
+            # The row the launch answered is the window: its place, and where it stands.
+            row = opened
             if "shown_ms" in opened:
                 # The app already shows its window: a person opening it again raises that window,
                 # which is the one the step presses in afterwards. The ask is made as the app's
                 # row offers it, so a window the strip has scrolled away from comes into view.
                 self.asking()
                 self.session.open(ident, deadline)
+        # The window this op opened is the one the step after it presses in, whatever the walk
+        # itself names: a walk of the whole desktop names no app, and its steps still look for
+        # the places behind the sidebar of the app just opened.
+        self.opened_window = row
         found = {"opened": ident, "waited_ms": round((time.monotonic() - began) * 1000)}
         # Where the open's time went: the ask (the action listed, then invoked) and the
         # window after it, as `Session.launch` timed them.
@@ -4899,6 +4982,8 @@ class Walk:
         self.listed = None
         self.frames_seen = {}
         self.shots_held = []
+        self.opened_window = None
+        self.sidebar_failure = None
         self.step_on = step.get("on")
         cut_by = patience_cut_by
         # A step that looks for what a failed step should have typed cannot find it: it fails at
@@ -5067,6 +5152,8 @@ class Walk:
                 # What could not be read of the failure is part of the finding: the step said
                 # what it met, and this says what a session that stopped answering could not.
                 record["failed"] += f"; its offered actions are unread: {error}"
+            if self.sidebar_failure is not None:
+                record["sidebar_failure"] = self.sidebar_failure
             # The windows a failed step opened stand where the next step looks: they close, so
             # the next step starts from what this one found and fails, if it does, for its own
             # reason rather than this one's.

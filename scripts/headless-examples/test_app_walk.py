@@ -2217,6 +2217,79 @@ class AControlBehindANarrowWindowsSidebar(unittest.TestCase):
         self.assertEqual(session.clicks, [(24.0, 24.0)])
 
 
+class AWindowAWalkNamesNoAppIn(unittest.TestCase):
+    """The capabilities walk opens every app and names none as its own: the window a step's wait
+    looks behind the sidebar is the one its `open` answered, waited for until the shell lays it
+    out, and the places behind it are found after."""
+
+    class Session:
+        """Chat's window, answered before it stands, its Show sidebar, and the places behind it."""
+
+        def __init__(self):
+            self.opened = False
+            self.clicks = []
+            self.pressed = []
+            self.window_answers = 0
+            self.raised = []
+
+        def launch(self, ident, deadline=120.0):
+            # The shell answers the window's row before it has laid the window out.
+            return {"app_id": ident, "shown_ms": 3, "title": "Chat", "tab": 7,
+                    "kind": "Foreign", "rect": None}
+
+        def open(self, ident, deadline=120.0):
+            self.raised.append(ident)
+            return {}
+
+        def answering(self, app, deadline):
+            return {}
+
+        def windows(self, app=None):
+            self.window_answers += 1
+            # The first answers stand nowhere; then the window is where it stands.
+            rect = None if self.window_answers <= 2 else [0.0, 0.0, 600.0, 700.0]
+            return [{"app_id": app, "frames": 1, "tab": 7, "rect": rect}]
+
+        def targets(self, names=(), identities=(), prefixes=(), doing=()):
+            found = [{"name": "Show sidebar",
+                      "identity": "tl:so.tilo.chat:root-1\u001fshow_sidebar",
+                      "rect": [8.0, 8.0, 32.0, 32.0], "level": None}]
+            if self.opened:
+                found.append({"name": "Sub-agents",
+                              "identity": "tl:so.tilo.chat:root-1\u001fsub_agents",
+                              "rect": [10.0, 60.0, 120.0, 24.0], "level": None})
+            return found
+
+        def click_at(self, x, y):
+            self.opened = True
+            self.clicks.append((x, y))
+
+        def click_named(self, name, verb="activate"):
+            self.pressed.append(name)
+
+    def walk_with(self, session):
+        import tempfile
+        out = Path(tempfile.mkdtemp(prefix="app-walk-capabilities-"))
+        walked = walk.Walk({"tl": {"session_args": []}, "steps": []}, "tl", out, out / "state",
+                           session=session)
+        walked.PRESS_ANY_WITHIN = 0.05
+        walked.SHOWN_BEHIND_SIDEBAR_WITHIN = 0.05
+        walked.WINDOW_LAID_WITHIN = 0.5
+        return walked
+
+    def test_the_window_the_open_answered_is_where_its_sidebar_is_opened(self):
+        session = self.Session()
+        walked = self.walk_with(session)
+        found = walked.op_open({"app": "so.tilo.chat", "deadline": 0.3})
+        self.assertEqual(found["opened"], "so.tilo.chat")
+        self.assertEqual(session.raised, ["so.tilo.chat"],
+                         "the shown app is asked to open again, raising its window")
+        target = walked.op_wait_for({"shown": "Sub-agents"})
+        self.assertEqual(target["shown"], "Sub-agents")
+        self.assertEqual(session.clicks, [(24.0, 24.0)],
+                         "Chat's window, waited for until it stood, holds the button pressed")
+
+
 class HoldingEachOpenToTheBar(unittest.TestCase):
     """Every open in a walk that starts its app, read from the session's launch timings and held
     to the open bar: the session's log is all a walk's verdict reads, so the log here is one a
