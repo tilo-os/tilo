@@ -1441,7 +1441,8 @@ tilo_test_env::scenario! {
                 json!({"path": "notes/Todo#slow", "wait_ms": 30}),
             )
             .await;
-            assert!(failed, "{text}");
+            // A call still running is under way, not failed: it says how to follow it.
+            assert!(!failed && text.starts_with("pending "), "{text}");
             let id = text
                 .strip_prefix("pending ")
                 .and_then(|rest| rest.split(':').next())
@@ -1449,7 +1450,7 @@ tilo_test_env::scenario! {
             assert!(uuid::Uuid::parse_str(id).is_ok(), "{text}");
             let (status, failed) =
                 tool(&agent(&host), "tilo_status", json!({"invocation_id": id})).await;
-            assert!(failed && status.starts_with("pending "), "{status}");
+            assert!(!failed && status.starts_with("pending "), "{status}");
         });
     }
 
@@ -1662,7 +1663,7 @@ tilo_test_env::scenario! {
                 json!({"path": "notes/Todo#slow", "wait_ms": 30}),
             )
             .await;
-            assert!(failed && text.starts_with("pending "), "{text}");
+            assert!(!failed && text.starts_with("pending "), "{text}");
             let id = text
                 .strip_prefix("pending ")
                 .and_then(|rest| rest.split(':').next())
@@ -1863,7 +1864,7 @@ fn earlier_tool_names_are_answered_by_the_tools_that_do_it_now() {
             json!({"app_id": "notes", "resource": "Todo", "action": "slow", "wait_ms": 30}),
         )
         .await;
-        assert!(failed && text.starts_with("pending "), "{text}");
+        assert!(!failed && text.starts_with("pending "), "{text}");
         let id = text
             .strip_prefix("pending ")
             .and_then(|rest| rest.split(':').next())
