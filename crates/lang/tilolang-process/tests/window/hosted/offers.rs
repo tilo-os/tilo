@@ -152,3 +152,66 @@ fn a_seat_taken_at_the_window_offers_leaving_the_table() {
         leave.description()
     );
 }
+
+/// The actions the host publishes on the document the window opens, by the resource and the
+/// action: what an agent or a person reads of the document's own resource.
+fn document_actions(hosted: &Hosted) -> std::collections::BTreeSet<(String, String)> {
+    hosted
+        .published()
+        .iter()
+        .filter(|descriptor| descriptor.resource_kind.contains(".Document"))
+        .map(|descriptor| {
+            (
+                descriptor.address.resource.clone(),
+                descriptor.address.action.clone(),
+            )
+        })
+        .collect()
+}
+
+/// Opening a Writer window offers the actions its document carries with the window's first
+/// frame: a call of `read_content` made as the open is answered, as an agent or a person makes
+/// one, finds it listed. The document itself is read off the frames that follow, so the first
+/// frame does not wait for the store.
+#[test]
+fn a_window_offers_its_open_documents_actions_when_it_opens() {
+    let _settled = ui::motion::testing::settled();
+    let route = collaboration::RouteSpec::app("so.tilo.word-processor", uuid::Uuid::new_v4());
+    let spec = Spec::new(
+        "so.tilo.word-processor",
+        route.cluster_id.to_string(),
+        1,
+        "ada",
+    )
+    .in_language("en-US");
+    let bus = Rc::new(tilolang_process::testing::Bus::default());
+    let mut session = Session::opened_on_bus(&bus, &route, spec);
+    // What the opener does before the window's first frame runs: the root opens and what it
+    // shows is offered.
+    session.instance_mut().offer();
+    let opened = document_actions(session.instance());
+    let document = opened
+        .iter()
+        .find(|(_, action)| action == "read_content")
+        .unwrap_or_else(|| panic!("the open document offers read_content as it opens: {opened:?}"));
+    assert!(
+        document.0.starts_with("tl:so.tilo.word-processor:"),
+        "read_content is the document's own, not the package's: {document:?}"
+    );
+    // The window draws its first frame from what the host sent: the actions stand as they were
+    // offered.
+    let _ = session.window.frame();
+    assert_eq!(
+        document_actions(session.instance()),
+        opened,
+        "the first frame changes none of what was offered"
+    );
+    // The document the store answers for publishes the same actions: what was offered from the
+    // declarations is what the document itself carries.
+    session.settle();
+    assert_eq!(
+        document_actions(session.instance()),
+        opened,
+        "the document's actions stand as they were first offered"
+    );
+}

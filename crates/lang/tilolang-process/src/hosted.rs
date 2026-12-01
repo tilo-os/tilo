@@ -263,13 +263,15 @@ const SURVEYED: usize = 8;
 static GENERATIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// What a [`Surface`]'s resources are built from: the published documents' revision, the
-/// loaded packages, the updates that saw a change, and the resources the window shows (its
-/// rows, as published ids) — a change in what a person can reach publishes too.
+/// loaded packages, the updates that saw a change, the resources the window shows (its rows, as
+/// published ids) and the documents it reaches that are still to be read — a change in any of
+/// them publishes too.
 type SurfaceInputs = (
     u64,
     Vec<tilolang_tilo::runtime::PackageId>,
     u64,
     Vec<String>,
+    usize,
 );
 
 /// The part of [`SurfaceInputs`] the directory depends on: the document's revision, the loaded
@@ -323,8 +325,9 @@ impl Surface {
             // here costs the first call the whole workspace.
             publications.own_app(app);
         } else {
-            // Nothing here is published up front: what an invocation names is published when it
-            // names it (`addressed`). A workspace of ten thousand costs an open what it takes.
+            // What the window shows is published, and what an invocation names is published
+            // when it names it (`addressed`). A workspace of ten thousand costs an open what it
+            // shows.
             publications.window();
         }
         let planner: Arc<dyn Planner> = handle;
@@ -389,14 +392,15 @@ impl Surface {
     }
 
     /// What [`Self::resources`] is built from, besides what never changes for this surface: the
-    /// published documents' revision, the loaded packages, the updates that saw a change, and the
-    /// ids of the resources the window shows.
+    /// published documents' revision, the loaded packages, the updates that saw a change, the
+    /// ids of the resources the window shows, and the documents still to be read.
     fn inputs(&self, shown: &[String]) -> SurfaceInputs {
         (
             self.publications.borrow().revision(),
             self.host.package_ids(),
             self.publications.borrow().moved(),
             shown.to_vec(),
+            self.publications.borrow().unread(),
         )
     }
 
@@ -539,9 +543,10 @@ impl Publication for Held {
         self.0.update();
     }
 
-    /// The publication reads the store as it updates: nothing is read off the frame.
+    /// A document a window reaches that the store has not been asked for yet is still to be
+    /// read: the frames after this one read it, one document a turn.
     fn pending(&self) -> bool {
-        false
+        self.0.publications.borrow().unread() > 0
     }
 
     fn behind(&self) -> bool {
@@ -5656,11 +5661,20 @@ impl Hosted {
         out.into_iter().collect()
     }
 
-    /// Open the host and offer what the instance publishes, before its first frame runs: an
-    /// instance with no window is opened for the callers of its actions, and a call that started
-    /// it is answered once it is open rather than once its first frame settles.
-    pub(crate) fn offer(&mut self) {
+    /// Open the host and offer what it publishes, before its first frame runs: a host with
+    /// nothing to show is opened for the callers of its actions, and a call that started it is
+    /// answered once it is open rather than once its first frame settles. A window's opener
+    /// runs the first half of its frame here, so what it offers already carries the document the
+    /// window shows and the actions offered on it; what the store holds of that document is
+    /// read off the frames that follow.
+    pub fn offer(&mut self) {
         self.instance.open_host();
+        if self.spec.shows == Shows::View {
+            // The first half of a frame: the root view opens, and what it shows is what is
+            // offered. It sends the window its first tree too, so the frame that follows draws
+            // the document the actions are offered on.
+            self.instance.sync();
+        }
         self.publish();
     }
 
@@ -6061,7 +6075,11 @@ impl Hosted {
         let Some((from, taken)) = &self.published_from else {
             return false;
         };
-        if !Rc::ptr_eq(from, surface) || taken.1 != inputs.1 || taken.3 != inputs.3 {
+        if !Rc::ptr_eq(from, surface)
+            || taken.1 != inputs.1
+            || taken.3 != inputs.3
+            || taken.4 != inputs.4
+        {
             return false;
         }
         let Some(labels) = surface.publications.borrow().labels_since(taken.0) else {

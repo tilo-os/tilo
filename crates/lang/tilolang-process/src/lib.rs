@@ -1258,12 +1258,12 @@ impl TilolangProcess {
         opening.reached("opening");
         self.attach_origin(opening, &mut hosted)?;
         opening.reached("opened");
-        // An instance with no window is open for its callers the moment it is admitted: it offers
-        // what it publishes before its first frame runs, so the call that started it answers as
-        // soon as it is open rather than once that frame settles.
-        if hosted.spec().shows == Shows::Nothing {
-            hosted.offer();
-        }
+        // A host with nothing to draw is open for its callers the moment it is admitted: it
+        // offers what it publishes before its first frame runs, so the call that started it
+        // answers as soon as it is open rather than once that frame settles. A window's opener
+        // runs the first half of its frame here too, so the actions its open document carries
+        // are offered with the window's first frame rather than after it.
+        hosted.offer();
         opening.say_opened();
         Ok(Step::Open(Box::new(hosted), watched))
     }

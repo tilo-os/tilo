@@ -1831,6 +1831,10 @@ pub struct Publications {
     /// What the window showed when the reached trees were read: a frame that shows the same,
     /// with none of those documents moved, reads nothing.
     shown: Option<Vec<String>>,
+    /// The documents a window reaches that no tree has read from the store yet: each publishes
+    /// what its package declares of it, so the actions it offers are listed in the frame that
+    /// opened it, and the document itself is read on a later turn, one document a turn.
+    unread: BTreeSet<String>,
     /// The documents of [`Self::own_app`] as the last update that read every one listed them,
     /// in that order, with each document a change named since: a surface with no window asks
     /// for them again on every call, and listing them asks the store once for each type its
@@ -1930,6 +1934,7 @@ impl Publications {
             motions: VecDeque::new(),
             reached: BTreeMap::new(),
             shown: None,
+            unread: BTreeSet::new(),
             listed: Vec::new(),
             unanswered: BTreeSet::new(),
         }
@@ -2157,8 +2162,15 @@ impl Publications {
     /// shows nothing of is not published: a workspace of ten thousand publishes the rows on
     /// screen.
     ///
-    /// The answer stands while the window shows what it showed and none of the documents it
-    /// reaches moved since they were read: a frame that changed neither reads nothing.
+    /// The answer stands while the window shows what it showed, none of the documents it
+    /// reaches moved since they were read, and nothing it reaches is still to be read: a frame
+    /// that changed neither reads nothing.
+    ///
+    /// A document the window reaches and no tree publishes yet is published from what its
+    /// package declares of it — its type's actions and the words it calls one of them — in the
+    /// frame that reached it, and the document itself is read off the frame on a later turn,
+    /// one document a turn. A window's first frame therefore offers the actions its open
+    /// document carries without waiting for the store.
     pub fn reached(
         &mut self,
         host: &crate::host::Host,
@@ -2168,6 +2180,7 @@ impl Publications {
     ) -> Vec<Rc<ResourceSpec>> {
         let pending = self.watch.peek();
         let stands = self.shown.as_deref() == Some(shown)
+            && self.unread.is_empty()
             && self
                 .reached
                 .keys()
@@ -2192,12 +2205,35 @@ impl Publications {
                 if fresh {
                     continue;
                 }
-                match self.read(host, planner, &doc, Some(&this)) {
+                if self.unread.contains(&doc) {
+                    // Its declarations stand until the store is asked for it.
+                    self.reached.insert(doc, this);
+                    continue;
+                }
+                if self.trees.contains_key(&doc) {
+                    // A change reached a document already published: read it now, as an update
+                    // does.
+                    match self.read(host, planner, &doc, Some(&this)) {
+                        Some(tree) => {
+                            self.trees.insert(doc.clone(), Rc::new(tree));
+                            self.reached.insert(doc, this);
+                        }
+                        None => self.unpublish(&doc),
+                    }
+                    continue;
+                }
+                // A document no tree publishes yet: what its package declares of it is
+                // published in the frame that reached it, and the document itself is read off
+                // the frame.
+                match self.declared(host, planner, app, &doc) {
                     Some(tree) => {
                         self.trees.insert(doc.clone(), Rc::new(tree));
-                        self.reached.insert(doc, this);
+                        self.reached.insert(doc.clone(), this);
+                        self.unread.insert(doc);
                     }
-                    None => self.unpublish(&doc),
+                    None => {
+                        self.reached.remove(&doc);
+                    }
                 }
             }
             // The revision counts what a reader of the whole workspace saw: a reached tree is
@@ -2208,6 +2244,34 @@ impl Publications {
             .keys()
             .filter_map(|doc| self.trees.get(doc).cloned())
             .collect()
+    }
+
+    /// The document `doc` published from what its package declares, before the store is asked
+    /// what it holds: the type of one of the app's shared roots, with the actions that type
+    /// offers and the words the package calls one of them. `None` for a document whose id names
+    /// no shared root of the app: nothing declares its type without the store.
+    fn declared(
+        &mut self,
+        host: &crate::host::Host,
+        planner: &Arc<dyn Planner>,
+        app: &str,
+        doc: &str,
+    ) -> Option<ResourceSpec> {
+        let root = doc.strip_prefix("root-")?;
+        host.find_in_packages(|package| {
+            (package.meta.app == app && package.meta.shared_roots().any(|knows| knows == root))
+                .then_some(())
+        })?;
+        let types = self.types_of(host, app, planner)?;
+        let name = types
+            .meta()
+            .types
+            .iter()
+            .find(|declared| declared.id == root)?
+            .name
+            .clone();
+        let label = types.untitled_of(&name);
+        Some(publish_resource(&types, &name, doc, &label))
     }
 
     /// The document of the resource `address` names, published down to it: what an invocation is
@@ -2342,6 +2406,14 @@ impl Publications {
     fn unpublish(&mut self, doc: &str) {
         self.reached.remove(doc);
         self.trees.remove(doc);
+        self.unread.remove(doc);
+    }
+
+    /// How many documents a window reaches that the store has not been asked for yet: each
+    /// publishes what its package declares of it until its turn to be read comes.
+    #[must_use]
+    pub fn unread(&self) -> usize {
+        self.unread.len()
     }
 
     /// How many documents the updates so far have read, one per document per turn: what
@@ -2514,6 +2586,31 @@ impl Publications {
                 self.republish(host, planner, doc, &mut relabels, &mut touched);
             }
         }
+        // A document a window reached that no tree has read yet is read now, one a turn: what
+        // its package declares of it was published with the frame that opened it, and what the
+        // document itself holds follows off the frame, one document a turn.
+        if let Some(doc) = self.unread.iter().next().cloned() {
+            let reach = self.reached.get(&doc).cloned();
+            match self.read(host, planner, &doc, reach.as_ref()) {
+                Some(tree) => {
+                    // What the declarations published is replaced by the document: a tree
+                    // changed in more than its labels.
+                    relabels = None;
+                    self.trees.insert(doc.clone(), Rc::new(tree));
+                    self.unread.remove(&doc);
+                    touched.push(doc);
+                }
+                // The store answers that it holds no such document yet: a root is made by the
+                // first write to it. What is declared of it stands, and it is read again when
+                // the store names it as moved, which the write is.
+                None if host.store().answers(&doc) => {
+                    self.unread.remove(&doc);
+                }
+                // A store that has not answered yet says nothing of whether it is there: what
+                // is declared of it stands, and it is read again on a later turn.
+                None => {}
+            }
+        }
         // A change may move what a requirement of an action reads without moving any tree of
         // its own (a task checked, and `Clear done` can run now): a surface holding the actions
         // reads the requirements of the documents that changed again.
@@ -2593,6 +2690,7 @@ impl Publications {
             None => *relabels = None,
         }
         self.trees.insert(doc.to_owned(), Rc::new(tree));
+        self.unread.remove(doc);
         touched.push(doc.to_owned());
     }
 
@@ -2602,6 +2700,7 @@ impl Publications {
     fn forget(&mut self, touched: &mut Vec<String>) {
         self.shown = None;
         self.reached.clear();
+        self.unread.clear();
         touched.extend(std::mem::take(&mut self.trees).into_keys());
     }
 
@@ -2620,6 +2719,7 @@ impl Publications {
             return;
         };
         self.unanswered.clear();
+        self.unread.clear();
         self.listed.clone_from(&docs);
         let now: BTreeSet<&str> = docs.iter().map(String::as_str).collect();
         let gone: Vec<String> = self
