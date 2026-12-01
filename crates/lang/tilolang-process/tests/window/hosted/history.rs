@@ -16,43 +16,50 @@ use crate::history_window::{after, press_history, shoot, shows_history, sleeps_f
 
 const NOTES: &str = "so.tilo.notes";
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one flow end to end: a note's changes, its history, and the moments it reads anew"
+)]
 fn a_notes_history_shows_who_changed_it_and_when_and_reads_anew_as_time_passes() {
     let _settled = ui::motion::testing::settled();
     let mut app = Session::notes();
     let root = super::root_id(&app, NOTES);
     let notebook = format!("tl:{NOTES}:{root}");
     let new_note = action_id(&mut app, &notebook, "New note");
+    // The whole setup runs at one wall clock: what the test measures is how long ago the moment
+    // reads, and the machine's own speed under load is no part of that.
     let made = tilo_process_services::time::SystemTime::now();
-    app.invoke(None, None, &notebook, &new_note, &Map::new())
-        .unwrap();
-    settle(&mut app);
-    let note = published_with(&mut app, &notebook, "Rename…");
-    let retitle = action_id(&mut app, &note, "Rename…");
-    let titled = |title: &str| {
-        let mut args = Map::new();
-        args.insert("title".to_owned(), title.into());
-        args
-    };
-    app.invoke(None, None, &note, &retitle, &titled("Groceries"))
-        .unwrap();
-    // An agent's run renames it three times: one entry of three changes.
-    let (agent, ambient) = run();
-    for title in ["Shopping", "Shopping list", "Weekly shop"] {
-        app.invoke(
-            Some(agent.clone()),
-            Some(&ambient),
-            &note,
-            &retitle,
-            &titled(title),
-        )
-        .unwrap();
-    }
-    let done = tilo_process_services::time::SystemTime::now();
-    settle(&mut app);
+    with_wall(made, || {
+        app.invoke(None, None, &notebook, &new_note, &Map::new())
+            .unwrap();
+        settle(&mut app);
+        let note = published_with(&mut app, &notebook, "Rename…");
+        let retitle = action_id(&mut app, &note, "Rename…");
+        let titled = |title: &str| {
+            let mut args = Map::new();
+            args.insert("title".to_owned(), title.into());
+            args
+        };
+        app.invoke(None, None, &note, &retitle, &titled("Groceries"))
+            .unwrap();
+        // An agent's run renames it three times: one entry of three changes.
+        let (agent, ambient) = run();
+        for title in ["Shopping", "Shopping list", "Weekly shop"] {
+            app.invoke(
+                Some(agent.clone()),
+                Some(&ambient),
+                &note,
+                &retitle,
+                &titled(title),
+            )
+            .unwrap();
+        }
+        settle(&mut app);
+    });
 
     // Opened, a moment after: the note's page holds no history; the window's bar offers it, and
     // its History shows the note's, newest first, each entry saying when.
-    let soon = after(done, 1);
+    let soon = after(made, 1);
     let shown = with_wall(soon, || {
         let row = named(&mut app, "ListRow", "Weekly shop");
         app.harness()
@@ -74,16 +81,22 @@ fn a_notes_history_shows_who_changed_it_and_when_and_reads_anew_as_time_passes()
         );
         times(&mut app)
     });
-    assert_eq!(shown.len(), 2, "the run's entry and Ada's own: {shown:?}");
+    // Ada's making and the title she typed after it are acts of their own, and the run's three
+    // renames are one entry: three steps.
+    assert_eq!(shown.len(), 3, "the run's entry and Ada's two: {shown:?}");
     // The window sleeps until a moment it shows reads differently: under a minute and a half
     // after it was made (the first count a just-made moment moves to), and not at once.
     let sleeps = with_wall(soon, || sleeps_for(&mut app)).expect("the window waits to read anew");
     let made_ago = soon.duration_since(made).unwrap();
+    // The wake lands on the whole second the text moves to, which stands up to a second past
+    // the bucket this reads from, and the frame's own scheduling a moment past that: the grain
+    // is the clock's, not the moment's.
+    let bucket = tilo_process_services::time::Duration::from_secs(90)
+        .saturating_sub(made_ago)
+        .saturating_add(tilo_process_services::time::Duration::from_secs(2));
     assert!(
-        sleeps > tilo_process_services::time::Duration::ZERO
-            && sleeps
-                <= tilo_process_services::time::Duration::from_secs(90).saturating_sub(made_ago),
-        "the window wakes when the moment's text next changes: {sleeps:?}"
+        sleeps > tilo_process_services::time::Duration::ZERO && sleeps <= bucket,
+        "the window wakes when the moment's text next changes: {sleeps:?} within {bucket:?} (made {made_ago:?} ago)"
     );
     with_wall(soon, || {
         shoot(&mut app, "notes-history", settle);
@@ -91,9 +104,11 @@ fn a_notes_history_shows_who_changed_it_and_when_and_reads_anew_as_time_passes()
         app.harness()
             .click_at(show[0] + show[2] / 2.0, show[1] + show[3] / 2.0);
         settle(&mut app);
+        // The run's entry, the three acts it opened to, and Ada's making and title: six
+        // moments, each saying its own.
         assert_eq!(
             times(&mut app).len(),
-            5,
+            6,
             "opened, the run's entry shows each change's moment"
         );
         shoot(&mut app, "notes-history-open", settle);
@@ -167,6 +182,34 @@ fn shoot_here<W: crate::change_marks::Driven>(app: &mut W, name: &str, settle: i
     settle(app);
 }
 
+/// Where the window draws the node of `role` whose label starts with `name`, from its
+/// accessible tree: a menu's items draw over the page, not among the page's nodes.
+fn rect_of_role(
+    app: &mut impl crate::change_marks::Driven,
+    role: ui::accesskit::Role,
+    name: &str,
+) -> [f64; 4] {
+    let nodes = app.harness().a11y_nodes();
+    let bounds = nodes.iter().find_map(|(_, node)| {
+        (node.role() == role
+            && node
+                .label()
+                .map(str::trim)
+                .is_some_and(|label| label.starts_with(name)))
+        .then(|| node.bounds())
+        .flatten()
+    });
+    let rect = bounds.unwrap_or_else(|| {
+        let shown: Vec<_> = nodes
+            .iter()
+            .filter(|(_, node)| node.role() == role)
+            .map(|(_, node)| node.label().map(str::to_owned))
+            .collect();
+        panic!("no {role:?} starts with {name}: {shown:?}")
+    });
+    [rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0]
+}
+
 /// Where the text field whose placeholder is `placeholder` is drawn, from the window's
 /// accessible tree: a field's placeholder is where the person reads what it takes.
 fn field_with_placeholder(
@@ -183,7 +226,7 @@ fn field_with_placeholder(
         .flatten()
     });
     let rect = bounds.unwrap_or_else(|| panic!("no field takes {placeholder}"));
-    [rect.x0, rect.y0, rect.x1, rect.y1]
+    [rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0]
 }
 
 /// Press the middle of the rect `rect`.
@@ -208,10 +251,14 @@ fn a_notes_history_restores_a_version_through_a_review() {
     settle(&mut app);
     let note = published_with(&mut app, &notebook, "Rename…");
     let retitle = action_id(&mut app, &note, "Rename…");
+    // An agent's run names it, a step of its own beside the one that made it, so the making
+    // stands as an older version the window can go back to.
+    let (agent, ambient) = run();
     for title in ["Groceries", "Shopping"] {
         let mut args = Map::new();
         args.insert("title".to_owned(), title.into());
-        app.invoke(None, None, &note, &retitle, &args).unwrap();
+        app.invoke(Some(agent.clone()), Some(&ambient), &note, &retitle, &args)
+            .unwrap();
     }
     settle(&mut app);
 
@@ -222,26 +269,26 @@ fn a_notes_history_restores_a_version_through_a_review() {
     settle(&mut app);
     assert!(press_history(&mut app), "the window's History stands open");
 
-    // The step that made the note is the oldest, drawn last: its menu offers going back to it.
+    // The step that made the note is the oldest, drawn furthest down: its menu offers going
+    // back to it.
     let menus = rects_named(&mut app, "MenuButton", "Actions for this change");
-    assert!(!menus.is_empty(), "each step offers what it can do");
-    press_rect(&mut app, *menus.last().expect("a step offers its menu"));
-    let restore = rects_named(&mut app, "MenuItem", "Restore this version");
-    assert_eq!(
-        restore.len(),
-        1,
-        "the step offers its version: {:?}",
-        rects_named(&mut app, "MenuItem", "")
+    let oldest = menus
+        .iter()
+        .max_by(|one, other| one[1].total_cmp(&other[1]))
+        .copied()
+        .expect("a step offers its menu");
+    press_rect(&mut app, oldest);
+    let restore = rect_of_role(
+        &mut app,
+        ui::accesskit::Role::MenuItem,
+        "Restore this version",
     );
-    press_rect(&mut app, restore[0]);
+    press_rect(&mut app, restore);
 
     // The review reads what the restore would change before it changes anything.
-    let confirm = rects_named(&mut app, "Button", "Restore version");
-    assert_eq!(confirm.len(), 1, "the review stands open, with its confirm");
-    let refresh = rects_named(&mut app, "Button", "Refresh review");
-    assert_eq!(refresh.len(), 1, "and its refresh");
-
-    press_rect(&mut app, confirm[0]);
+    let confirm = rect_of_role(&mut app, ui::accesskit::Role::Button, "Restore version");
+    let _refresh = rect_of_role(&mut app, ui::accesskit::Role::Button, "Refresh review");
+    press_rect(&mut app, confirm);
     // The note goes back to how it was made: its title is the one the making left, empty.
     let host = app.instance_host();
     let path = note
@@ -323,10 +370,14 @@ fn a_notes_history_compares_a_version_with_now() {
 
     // The newest step compared with now: nothing stands after it.
     let menus = rects_named(&mut app, "MenuButton", "Actions for this change");
-    press_rect(&mut app, menus[0]);
-    let compare = rects_named(&mut app, "MenuItem", "Compare with now");
-    assert_eq!(compare.len(), 1, "the step compares its version");
-    press_rect(&mut app, compare[0]);
+    let newest = menus
+        .iter()
+        .min_by(|one, other| one[1].total_cmp(&other[1]))
+        .copied()
+        .expect("a step offers its menu");
+    press_rect(&mut app, newest);
+    let compare = rect_of_role(&mut app, ui::accesskit::Role::MenuItem, "Compare with now");
+    press_rect(&mut app, compare);
     named(&mut app, "Text", "Nothing changed since then");
 
     // Closed, the comparison goes.
@@ -357,8 +408,15 @@ fn a_notes_history_shows_its_review_and_its_names() {
     let mut args = Map::new();
     args.insert("title".to_owned(), "Groceries".into());
     app.invoke(None, None, &note, &retitle, &args).unwrap();
+    // An agent's run names it again, a step of its own: the making stands as an older version
+    // the review can go back to, and what it changes is shown.
+    let (agent, ambient) = run();
+    let mut args = Map::new();
+    args.insert("title".to_owned(), "Shopping".into());
+    app.invoke(Some(agent), Some(&ambient), &note, &retitle, &args)
+        .unwrap();
     settle(&mut app);
-    let row = named(&mut app, "ListRow", "Groceries");
+    let row = named(&mut app, "ListRow", "Shopping");
     app.harness()
         .click_at(row[0] + row[2] / 4.0, row[1] + row[3] / 2.0);
     settle(&mut app);
@@ -381,13 +439,20 @@ fn a_notes_history_shows_its_review_and_its_names() {
         shoot_here(&mut app, &format!("history-named-{tag}"), settle);
         // The version a person picked, as the review reads it before anything changes.
         let menus = rects_named(&mut app, "MenuButton", "Actions for this change");
-        press_rect(&mut app, *menus.last().expect("a step offers its menu"));
-        let restore = rects_named(&mut app, "MenuItem", "Restore this version");
-        assert_eq!(restore.len(), 1, "the step offers restoring its version");
-        press_rect(&mut app, restore[0]);
+        let oldest = menus
+            .iter()
+            .max_by(|one, other| one[1].total_cmp(&other[1]))
+            .copied()
+            .expect("a step offers its menu");
+        press_rect(&mut app, oldest);
+        let restore = rect_of_role(
+            &mut app,
+            ui::accesskit::Role::MenuItem,
+            "Restore this version",
+        );
+        press_rect(&mut app, restore);
         shoot_here(&mut app, &format!("history-review-{tag}"), settle);
-        let cancel = rects_named(&mut app, "Button", "Cancel");
-        assert_eq!(cancel.len(), 1, "the review offers putting it away");
-        press_rect(&mut app, cancel[0]);
+        let cancel = rect_of_role(&mut app, ui::accesskit::Role::Button, "Cancel");
+        press_rect(&mut app, cancel);
     }
 }

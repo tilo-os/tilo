@@ -1130,11 +1130,25 @@ pub fn version_edit(
                 .target_heads()
                 .first()
                 .ok_or("the review names no version")?;
+            // The review was read over the resources it names: the restore is checked, and
+            // carried out, over those alone, so the documents it pins are the ones the review
+            // read and no other record of the tree moves its live heads.
+            let paths = review.paths();
+            let reviewed: Vec<ResourceRef> = refs
+                .iter()
+                .filter(|at| paths.iter().any(|path| path == &at.id_string()))
+                .cloned()
+                .collect();
+            let scope = if reviewed.is_empty() {
+                &refs
+            } else {
+                &reviewed
+            };
             let restored = store
                 .restore_version(
-                    &refs,
+                    scope,
                     version,
-                    Some(review.paths().to_vec()),
+                    Some(paths.to_vec()),
                     Some(review.live_heads().to_vec()),
                     Some(by),
                 )

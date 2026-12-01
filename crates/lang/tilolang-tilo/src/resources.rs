@@ -1291,14 +1291,22 @@ impl ResourceStore {
     }
 
     /// Each of `resources` by its kind and id in the store; one of a type not loaded here is
-    /// another app's, and none of these.
+    /// another app's, and none of these. A reference typed as any resource (the host's
+    /// `Resource`, which a view of any app's record holds) is typed by the id the store holds
+    /// it under, so its kind is read rather than taken from the reference.
     fn kinds_and_ids(&self, resources: &[ResourceRef]) -> Vec<(String, String)> {
         resources
             .iter()
             .filter_map(|at| {
                 let at = self.typed(at);
-                let kind = self.kind_of_type(&at.ty).ok()?;
-                Some((kind, id_of(&at)))
+                let id = id_of(&at);
+                let kind = self.kind_of_type(&at.ty).or_else(|_| {
+                    let ty = self
+                        .type_of_id(&id)
+                        .ok_or_else(|| not_found(format!("no type of {id} is loaded")))?;
+                    self.kind_of_type(&ty)
+                });
+                Some((kind.ok()?, id))
             })
             .collect()
     }
