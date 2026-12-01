@@ -1617,6 +1617,14 @@ impl Widget for Toolbar {
     fn apply_layout(&mut self, tree: &TaffyTree<()>, node: NodeId, origin: Point) {
         self.rect = tilo_ui_base::widget::layout_rect(tree, node, origin);
         self.place();
+        // Elements measured before the solve were laid out, and built, in trees of their own
+        // ([`Self::measure_detached_elements`]): what each keeps of its nodes names that tree's,
+        // so each is placed from it, as its events and its painting are. The window's tree only
+        // sized the row with them.
+        if !self.detached.is_empty() {
+            self.place_detached_elements();
+            return;
+        }
         let elements = self.element_nodes(tree, node);
         for (index, child) in elements {
             let rect = self.item_rects.get(index).copied().unwrap_or(Rect::ZERO);

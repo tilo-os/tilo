@@ -81,6 +81,8 @@ mod secret_focus;
 mod selection;
 #[path = "hosted/shortcuts.rs"]
 mod shortcuts;
+#[path = "hosted/slides_present.rs"]
+mod slides_present;
 #[path = "hosted/slides_words.rs"]
 mod slides_words;
 #[cfg(target_os = "linux")]
