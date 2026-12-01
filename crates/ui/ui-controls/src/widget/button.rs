@@ -97,9 +97,6 @@ pub struct Button {
     /// The width `measure` settled on, pinned onto the node so a stretching
     /// parent cannot widen an intrinsic button.
     measured_width: Option<f32>,
-    /// The last measure found no label metrics at all: a face laid out before its label's
-    /// metrics were read. A later pass that reads them asks the row to lay the face out again.
-    measured_nothing: bool,
     control_size: ControlSize,
     metrics: FaceMetrics,
     /// A scale an ancestor lays it at: a dock item under the pointer
@@ -234,7 +231,6 @@ impl Button {
             shows_choice: false,
             shortcut: None,
             measured_width: None,
-            measured_nothing: false,
             control_size: ControlSize::Regular,
             metrics: FaceMetrics::stock(ControlSize::Regular),
             visual_scale: 1.0,
@@ -2391,22 +2387,6 @@ impl Button {
             });
     }
 
-    /// The width the label measures this pass, noting a face whose label's metrics are not read
-    /// yet: the width comes on a later pass, and the row that stood the face is then asked to
-    /// lay it out again, rather than keeping the room it took at nothing.
-    fn label_width(&mut self, text: &mut TextRenderer) -> f32 {
-        let intrinsic = self.intrinsic_width(text);
-        if intrinsic > 0.0 {
-            if self.measured_nothing {
-                self.measured_nothing = false;
-                tilo_ui_base::widget::note_layout_moved();
-            }
-        } else {
-            self.measured_nothing = true;
-        }
-        intrinsic
-    }
-
     /// The face's height on the node, as the input asks for it now: a button made before the
     /// window told it a finger reaches it grows to the finger's target when it is laid out
     /// again, not only when its node is built anew.
@@ -2521,7 +2501,6 @@ impl Widget for Button {
     ) -> NodeId {
         self.observe_i18n_revision();
         self.measured_width = None;
-        self.measured_nothing = false;
         let metrics = FaceMetrics::of_role(self.control_size, self.role, theme);
         if let Some((control, side)) = &mut self.transport {
             *side = crate::widget::TransportFace::side(*control, theme);
@@ -2582,7 +2561,7 @@ impl Widget for Button {
         _available: Size<taffy::AvailableSpace>,
         text: &mut TextRenderer,
     ) -> Size<f32> {
-        let intrinsic = self.label_width(text);
+        let intrinsic = self.intrinsic_width(text);
         // A face laid out before its label's metrics are known measures nothing: the width is
         // asked for again on the next pass, rather than kept as none at all.
         if !self.fill_width && intrinsic > 0.0 {
@@ -2612,7 +2591,7 @@ impl Widget for Button {
             return;
         }
         if self.measured_width.is_none() {
-            let intrinsic = self.label_width(text);
+            let intrinsic = self.intrinsic_width(text);
             // A label whose metrics are not read yet measures nothing: the width is asked for
             // again next pass, not kept as none.
             if intrinsic > 0.0 {
@@ -2637,7 +2616,7 @@ impl Widget for Button {
             return tall;
         }
         if self.measured_width.is_none() {
-            let intrinsic = self.label_width(text);
+            let intrinsic = self.intrinsic_width(text);
             if intrinsic > 0.0 {
                 self.measured_width = Some(intrinsic);
             }
