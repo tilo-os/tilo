@@ -45,11 +45,21 @@ impl AppBrokerState {
             );
             return;
         }
+        // What moved, by address: a surface that names the same actions and differs only in what
+        // one says is churn traced to the action, which a person reading the log can find.
+        let changed: Vec<String> = surface
+            .actions
+            .iter()
+            .filter(|action| !previous.is_some_and(|old| old.actions.contains(action)))
+            .map(|action| format!("{}#{}", action.address.resource, action.address.action))
+            .take(8)
+            .collect();
         tracing::debug!(
             target: "tilo::publications",
             peer,
             app = %surface.app_id,
             actions = surface.actions.len(),
+            changed = ?changed,
             "action surface changed"
         );
         self.surfaces_changed();

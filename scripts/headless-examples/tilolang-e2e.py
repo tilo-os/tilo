@@ -1064,12 +1064,20 @@ def check_actions(session: Session) -> dict:
             for line in log_lines(session, pattern):
                 counts[line.get(key)] = counts.get(line.get(key), 0) + 1
             return counts
+        moved_actions = {}
+        for line in ANSI.sub("", session.log()).splitlines():
+            if "action surface changed" not in line:
+                continue
+            found = re.search(r"changed=\[(.*?)\]", line)
+            for action in (found.group(1).split(", ") if found else []):
+                moved_actions[action] = moved_actions.get(action, 0) + 1
         raise Failed(
             f"{failed}\n  the catalogue's revision moved: directory roots "
             f"{counted('action directory roots changed', 'cause')}, surfaces "
             f"{counted('published surfaces changed', 'cause')}, changed surfaces by app "
             f"{counted('action surface changed', 'app')}, unchanged republications by app "
-            f"{counted('an unchanged action surface republished', 'app')}") from None
+            f"{counted('an unchanged action surface republished', 'app')}, actions that moved "
+            f"{dict(sorted(moved_actions.items(), key=lambda it: -it[1])[:8])}") from None
 
 
 def actions_listed(session: Session) -> dict:
