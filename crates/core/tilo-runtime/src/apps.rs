@@ -685,6 +685,22 @@ impl Apps {
         launcher::capabilities::CapabilityPlan,
         launcher::egress_proxy::EgressDecision,
     ) {
+        let (plan, access) = self.launch_egress(app, workspace, manifest);
+        (plan, access.decision)
+    }
+
+    /// The sandbox plan and outbound access a launch of `app` gets in `workspace`, through the
+    /// launcher's own capability and egress rules: what a launch on this device is given, and what
+    /// its connector's process would have.
+    fn launch_egress(
+        &self,
+        app: &InstalledApp,
+        workspace: &str,
+        manifest: &launcher::manifest::ManifestView,
+    ) -> (
+        launcher::capabilities::CapabilityPlan,
+        launcher::egress_proxy::EgressAccess,
+    ) {
         let declared =
             launcher::capabilities::declared(manifest, self.app_grants(app, workspace).sandbox);
         let plan = launcher::capabilities::CapabilityPlan::for_app(
@@ -692,8 +708,8 @@ impl Apps {
             &declared,
             Some(tilo_clock::unix_now()),
         );
-        let egress = launcher::egress_proxy::egress_decision(manifest, &plan, &app.payload_root);
-        (plan, egress)
+        let access = launcher::egress_proxy::egress_access(manifest, &plan, &app.payload_root);
+        (plan, access)
     }
 
     /// Every installed package, GUI or not; empty without an app store or
@@ -1007,6 +1023,25 @@ impl Apps {
         let app = self
             .installed_one(app_id)
             .ok_or_else(|| format!("{app_id} is not installed"))?;
+        // A connector holds the network its app's manifest declares, and the launcher gives it
+        // only what the workspace granted: started with nothing, every request of its app would
+        // wait on a service it can never reach. Refuse in words instead, where the person reads
+        // why the app did not open.
+        let manifest = launcher::manifest::read_manifest(&app.manifest_path)
+            .map_err(|error| format!("{}: {error}", app.display_name))?;
+        let declared = match manifest.sandbox.net.mode.as_str() {
+            "off" => manifest.sandbox.net.calls,
+            _ => true,
+        };
+        if declared {
+            let (_, access) = self.launch_egress(&app, workspace, &manifest);
+            if !access.decision.shares_host_network() && !access.needs_proxy() {
+                return Err(format!(
+                    "{} cannot use the internet here: nobody in this workspace allowed it",
+                    app.display_name
+                ));
+            }
+        }
         if let Some(reason) = self.needs_runtime(app_id) {
             return Err(reason);
         }

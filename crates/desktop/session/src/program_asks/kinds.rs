@@ -550,14 +550,16 @@ fn reach(who: &str, details: Value) -> Kind {
             "portal-access-title",
             &[("app", who), ("what", &t("portal-access-network"))],
         ),
-        Some(t(if any {
-            "portal-network-any"
+        Some(if any {
+            // The manifest declares any host, and what the answer grants is any host: say so in
+            // the app's own name.
+            words("portal-network-any", &[("app", who)])
         } else if calls_only {
             // Nothing is a site here: the one line is the call itself.
-            "portal-network-calls"
+            t("portal-network-calls")
         } else {
-            "portal-network-hosts"
-        })),
+            words("portal-network-hosts", &[("app", who)])
+        }),
     );
     if !any {
         let site = t("portal-network-site");
@@ -1570,7 +1572,7 @@ mod tests {
         assert_eq!(
             facts.facts,
             vec![
-                line(t("portal-network-hosts")),
+                line(words("portal-network-hosts", &[("app", "Discord")])),
                 fact(
                     t("portal-network-site"),
                     words("portal-network-site-domain", &[("domain", "discord.media")]),
@@ -1583,7 +1585,10 @@ mod tests {
         // `*` is said as any site and lists none.
         let (any, _) =
             reach("Mail", serde_json::json!({"hosts": ["*"]})).expect("the question is shown");
-        assert_eq!(any.facts, vec![line(t("portal-network-any"))]);
+        assert_eq!(
+            any.facts,
+            vec![line(words("portal-network-any", &[("app", "Mail")]))]
+        );
         assert_eq!(
             any.words,
             words(

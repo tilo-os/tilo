@@ -44,7 +44,7 @@ const APPEARANCE: &str = "settings/appearance";
 /// The words the question shows, as its title names what the app reaches.
 const ASKED: &str = "wants to use the internet";
 /// The question's own line under its title.
-const DETAIL: &str = "It may reach any site.";
+const DETAIL: &str = "YouTube wants to reach any website.";
 /// The yes a plain permission question offers.
 const YES: &str = "Allow";
 /// The way out beside it.

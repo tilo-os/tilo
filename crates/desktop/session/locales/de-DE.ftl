@@ -1304,13 +1304,15 @@ portal-access-secret = deine gespeicherten Passwörter
 portal-access-host-shell = die Shell des Geräts
 portal-access-generic = { $capability }
 portal-access-network = das Internet
-portal-network-hosts = Es erreicht nur diese Seiten. Alle in diesem Arbeitsbereich sehen das und können es zurücknehmen.
-portal-network-any = Es darf jede Seite erreichen. Alle in diesem Arbeitsbereich sehen das und können es zurücknehmen.
+portal-network-hosts = { $app } möchte diese Seiten erreichen. Alle in diesem Arbeitsbereich sehen das und können es zurücknehmen.
+portal-network-any = { $app } möchte jede Website erreichen. Alle in diesem Arbeitsbereich sehen das und können es zurücknehmen.
 portal-network-site = Seite
 portal-network-calls = Anrufe dürfen Audio und Video an jede Internetadresse senden.
 portal-network-site-domain = jede Adresse unter { $domain }
 app-network-declined-title = { $app } wurde nicht geöffnet
 app-network-declined = Du hast es hier nicht ins Internet gelassen.
+app-network-not-here-title = { $app } wurde nicht geöffnet
+app-network-not-here = Dieser Computer ist nicht in diesem Arbeitsbereich.
 ## Der native Teil eines Pakets
 native-part-title = { $app } möchte ein eigenes natives Programm auf diesem Gerät ausführen
 native-part-process = Es läuft als eigener Prozess außerhalb der Sandbox der App-Sprache, mit nur dem, was die Sandbox der App erlaubt.

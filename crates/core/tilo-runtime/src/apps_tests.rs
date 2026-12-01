@@ -343,6 +343,56 @@ tilo_test_env::scenario! {
     }
 }
 
+/// An origin connector is started to hold its app's network, in the sandbox the launcher gives it
+/// from the workspace's grants. An app whose manifest declares a network that nobody here allowed
+/// is refused in the person's words, rather than started to reach nothing; once the person's answer
+/// is the workspace's net-host grant, the connector is started with it.
+#[cfg(unix)]
+#[test]
+fn a_connector_is_refused_until_the_workspace_grants_the_network_it_declares() {
+    let (_temp, root) = canonical_temp();
+    let mut store = Store::new(&root);
+    let declaring = manifest(VIEWER, "gui", "origins = [\"youtube\"]").replace(
+        "[sandbox.net]\nmode = \"off\"",
+        "[sandbox.net]\nmode = \"host\"",
+    );
+    store.install(VIEWER, &declaring, &[("probe", b"binary")]);
+    let (ours, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+    let socket = std::os::fd::OwnedFd::from(ours);
+
+    let refused = apps(&store, &root, Vec::new())
+        .start_connector(VIEWER, WORKSPACE, "youtube", &socket)
+        .err()
+        .expect("a connector with no network is refused");
+    assert!(
+        refused.contains("cannot use the internet here"),
+        "the refusal says why in the person's words: {refused}"
+    );
+
+    // The person's answer, written where the workspace keeps it: the app reaches any host its
+    // manifest declares, and the connector is started rather than refused.
+    let granted = installed(&store, &root, Vec::new());
+    granting(
+        &granted,
+        Arc::new(Granted::new(vec![
+            CapOverride::grant(
+                Grantee::person("person-7"),
+                Scope::NetHost("*".into()),
+                Access::Read,
+            )
+            .through(VIEWER),
+        ])),
+    );
+    let started = granted
+        .start_connector(VIEWER, WORKSPACE, "youtube", &socket)
+        .err()
+        .expect("a fixture has no launcher to start it with");
+    assert!(
+        !started.contains("cannot use the internet here"),
+        "the grant the person's answer writes lifts the refusal: {started}"
+    );
+}
+
 tilo_test_env::scenario! {
     fn the_catalogue_offers_what_is_installed_and_a_launch_stays_in_the_served_workspace;
 

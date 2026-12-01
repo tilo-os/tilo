@@ -23,6 +23,9 @@ pub(super) struct Reach {
     /// The apps, by workspace and app, whose network this session has looked at: each is asked
     /// about at most once a session, so an app the person declined starts without it.
     seen: RefCell<BTreeSet<(String, String)>>,
+    /// The launches the person allowed whose grant waits for the workspace's policy to arrive:
+    /// nothing is started until the workspace itself holds what they said.
+    awaiting_policy: RefCell<Vec<ReachFirst>>,
 }
 
 /// What became of the question a launch waited on.
@@ -177,17 +180,46 @@ impl Apps {
         answered
     }
 
+    /// Keep `first` until `workspace`'s policy has arrived: the person allowed its app, and
+    /// nothing starts before the workspace itself holds the grant the answer writes.
+    pub(crate) fn await_workspace_policy(&self, first: ReachFirst) {
+        self.reach.awaiting_policy.borrow_mut().push(first);
+    }
+
+    /// The allowed launches whose workspace policy `arrived` now says this session holds: what
+    /// waited for it, ready to have its grant written and start.
+    pub(crate) fn grants_ready(&self, mut arrived: impl FnMut(&str) -> bool) -> Vec<ReachFirst> {
+        let mut awaiting = self.reach.awaiting_policy.borrow_mut();
+        let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut *awaiting)
+            .into_iter()
+            .partition(|first| arrived(&first.workspace));
+        *awaiting = waiting;
+        ready
+    }
+
     /// The person declined what `first`'s app may reach here: its launches start nothing, and each
     /// one that held a window the person opened says why in that window's place. Whether any of
     /// them had a window to say it in.
     pub(crate) fn refuse_reached(&self, first: &ReachFirst) -> bool {
-        let why = crate::network_reach::declined();
+        self.refuse_in_window(first, &crate::network_reach::declined())
+    }
+
+    /// The person allowed what `first`'s app may reach, but this computer is not in that
+    /// workspace: nothing is written there, and each launch that held a window says why in that
+    /// window's place. Whether any of them had a window to say it in.
+    pub(crate) fn refuse_not_here(&self, first: &ReachFirst) -> bool {
+        self.refuse_in_window(first, &crate::network_reach::not_here())
+    }
+
+    /// The launches held for `first` start nothing, and each one that held a window the person
+    /// opened says `why` in that window's place. Whether any of them had a window to say it in.
+    fn refuse_in_window(&self, first: &ReachFirst, why: &str) -> bool {
         let mut said = false;
         for held in &first.launches {
             if held.instance.is_none() {
                 continue;
             }
-            self.could_not_open(held.instance, held.launch.app(), None, &why);
+            self.could_not_open(held.instance, held.launch.app(), None, why);
             said = true;
         }
         said

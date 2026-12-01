@@ -26,6 +26,10 @@ pub(crate) struct Reached {
     held: Rc<RefCell<BTreeSet<Key>>>,
     asking: Rc<RefCell<BTreeSet<Key>>>,
     refused: Rc<RefCell<BTreeMap<Key, Instant>>>,
+    /// The connectors whose refusal was lifted because the workspace answered the network its app
+    /// declares: each is asked once more at once, then keeps the ordinary retry its next answer
+    /// gives it.
+    lifted: Rc<RefCell<BTreeSet<Key>>>,
 }
 
 /// How long a connector the daemon refused is left alone before the session asks again.
@@ -124,6 +128,11 @@ pub(crate) fn reconcile(session: &crate::Session) {
         .refused
         .borrow_mut()
         .retain(|key, _| needed.contains(key));
+    session
+        .origins
+        .lifted
+        .borrow_mut()
+        .retain(|key| needed.contains(key));
     let processes = match apps.device_processes() {
         Ok(processes) => processes,
         Err(error) => {
@@ -137,6 +146,18 @@ pub(crate) fn reconcile(session: &crate::Session) {
         }
     };
     for key in needed {
+        // A connector the daemon refused for lack of the network its app declares is asked at
+        // once once the workspace answered that network, rather than after the backoff: what
+        // refused it was the question, and the answer lifts it.
+        if apps.workspace_named(&key.2).answers_reach(&key.0) {
+            let mut lifted = session.origins.lifted.borrow_mut();
+            if !lifted.contains(&key) {
+                session.origins.refused.borrow_mut().remove(&key);
+                lifted.insert(key.clone());
+            }
+        } else {
+            session.origins.lifted.borrow_mut().remove(&key);
+        }
         reach(
             key,
             &processes,

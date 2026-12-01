@@ -196,6 +196,15 @@ fn connector_launcher(dir: &Path) -> tilo_test_env::StandIn {
 /// package is a signed `.tapp` whose manifest declares the `youtube` origin, so the daemon starts
 /// its connector the way it starts any installed app's.
 fn session(root: &Path) -> (Session, DaemonShell) {
+    let (mut session, person, who) = client_installed(root);
+    allow_network(&mut session, &person, &who, TUBE, &["*"]);
+    connector_started(&mut session, root);
+    (session, person)
+}
+
+/// The client installed in the workspace the session shows, its connector started by nobody yet:
+/// what the person's answer to its network question comes before.
+fn client_installed(root: &Path) -> (Session, DaemonShell, String) {
     // The store this run installed the apps in, as a device has them: the daemon and the session's
     // own launcher read the packages from there, so the connector's app is the client's package.
     crate::common::app_store();
@@ -209,8 +218,9 @@ fn session(root: &Path) -> (Session, DaemonShell) {
         Some(launcher.path().to_owned()),
     ));
     // The person's own link to their daemon, beside the session's: what installs the client in
-    // the workspace, as the person's own install does.
+    // the workspace, as the person's own install does, and answers its network question.
     let mut person_link = None;
+    let mut who = String::new();
     let mut session = crate::common::on_its_daemon_with(
         &[tilo_compositor::OutputConfig::new(
             "HEADLESS-1",
@@ -224,6 +234,7 @@ fn session(root: &Path) -> (Session, DaemonShell) {
                     .link_person(tilo_test_env::hang_bound())
                     .expect("the daemon makes the person's link"),
             );
+            who.clone_from(&device.person);
             Options {
                 collab: true,
                 state: Some(root.join("state")),
@@ -263,19 +274,82 @@ fn session(root: &Path) -> (Session, DaemonShell) {
     // The person installs the client in the workspace, through the workspace's own install
     // action: what lets it keep its records there and use what its package names.
     install_in_workspace(&mut session, &person, TUBE);
-    // The daemon starts the client's connector through the launcher it was handed, and that
-    // process takes the socket the origin is reached over.
-    let started = |dir: &Path| {
-        std::fs::read_to_string(launcher_ran(dir))
-            .is_ok_and(|ran| ran.contains("--tilolang-connector youtube"))
-    };
-    crate::common::until(&mut session, "the client's connector started", |_| {
-        started(root)
+    (session, person, who)
+}
+
+/// The daemon starts the client's connector through the launcher it was handed, and that process
+/// takes the socket the origin is reached over.
+fn connector_started(session: &mut Session, root: &Path) {
+    crate::common::until(session, "the client's connector started", |_| {
+        connector_ran(root)
     });
-    crate::common::until(&mut session, "the client's connector attaching", |_| {
+    crate::common::until(session, "the client's connector attaching", |_| {
         child_ran(root, "youtube").is_file()
     });
-    (session, person)
+}
+
+/// Whether the stand-in launcher was run for the client's connector: the connector was started.
+fn connector_ran(root: &Path) -> bool {
+    std::fs::read_to_string(launcher_ran(root))
+        .is_ok_and(|ran| ran.contains("--tilolang-connector youtube"))
+}
+
+/// The person answers the client's network question: a net-host grant for each host its manifest
+/// declares (`*` when it declares any), written where the workspace keeps its sandbox, which is
+/// what the launcher reads before it starts the connector.
+fn allow_network(
+    session: &mut Session,
+    person: &DaemonShell,
+    who: &str,
+    app: &str,
+    hosts: &[&str],
+) {
+    let workspace = session
+        .handle()
+        .read(|tree| {
+            tree.active_workspace()
+                .map(|workspace| workspace.id().to_string())
+        })
+        .expect("the workspace the shell shows");
+    for host in hosts {
+        let capability = tilo_capabilities::CapOverride::grant(
+            tilo_action_policy::Grantee::person(who.to_owned()),
+            tilo_capabilities::Scope::NetHost((*host).to_owned()),
+            tilo_capabilities::Access::Read,
+        )
+        .through(app);
+        let command = tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Settings(
+            tilo_peer_state::workspace_membership::SettingsChange::GrantSandbox { capability },
+        );
+        let arguments =
+            json!({"command": serde_json::to_value(&command).expect("a membership command")});
+        let request = crate::common::invocation(
+            &tilo_actions::remote::RemoteActionTarget::workspace_governance(
+                &workspace,
+                tilo_session_client::workspace_view::MEMBERSHIP,
+            ),
+            &arguments,
+            None,
+            None,
+        );
+        let shell = person.clone();
+        let in_workspace = workspace.clone();
+        let (answered, answer) = std::sync::mpsc::sync_channel(1);
+        let runtime = shell.runtime().clone();
+        let _task = runtime.spawn(async move {
+            let settled = match shell.link() {
+                Ok(link) => link.dispatch().settled(Some(in_workspace), request).await,
+                Err(error) => Err(error),
+            };
+            let _ = answered.send(settled);
+        });
+        crate::common::wait_for(
+            session,
+            "the workspace takes the person's network grant",
+            |_| answer.try_recv().ok(),
+        )
+        .unwrap_or_else(|error| panic!("the workspace takes the person's network grant: {error}"));
+    }
 }
 
 /// Install `app`, as this run built it, in the workspace the session shows, as its person does
@@ -312,6 +386,33 @@ fn install_in_workspace(session: &mut Session, person: &DaemonShell, app: &str) 
         })
     })
     .unwrap_or_else(|error| panic!("the person installs {app} in the workspace: {error}"));
+}
+
+/// A connector is refused in the person's words while nobody answered the network its manifest
+/// declares, and started once their answer is the workspace's net-host grant: an app's declared
+/// reach reaches it through the connector, never through a connector started to reach nothing.
+#[test]
+fn a_connector_is_refused_until_the_persons_answer_is_the_workspaces_grant() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let dir = private_home();
+    let (mut session, person, who) = client_installed(dir.path());
+    // The client is installed and its records are kept here, so the session asks the daemon for
+    // its connector; nobody answered what it may reach, so the daemon refuses rather than start
+    // a connector that could reach nothing. The launcher is never run for it.
+    for _ in 0..300 {
+        session
+            .step(std::time::Duration::from_millis(20))
+            .expect("step");
+    }
+    assert!(
+        !connector_ran(dir.path()),
+        "a connector nobody allowed is refused, not started:\n{}",
+        std::fs::read_to_string(launcher_ran(dir.path())).unwrap_or_default()
+    );
+
+    // The person's answer, as the shell writes it: what the client's manifest declares, granted.
+    allow_network(&mut session, &person, &who, TUBE, &["*"]);
+    connector_started(&mut session, dir.path());
 }
 
 #[test]

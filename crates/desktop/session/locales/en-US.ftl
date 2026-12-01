@@ -1294,13 +1294,15 @@ portal-access-secret = your saved passwords
 portal-access-host-shell = the device's own shell
 portal-access-generic = { $capability }
 portal-access-network = the internet
-portal-network-hosts = It reaches only these sites. Everyone in this workspace sees this and can take it back.
-portal-network-any = It may reach any site. Everyone in this workspace sees this and can take it back.
+portal-network-hosts = { $app } wants to reach these sites. Everyone in this workspace sees this and can take it back.
+portal-network-any = { $app } wants to reach any website. Everyone in this workspace sees this and can take it back.
 portal-network-site = Site
 portal-network-calls = Calls may send audio and video to any internet address.
 portal-network-site-domain = every address under { $domain }
 app-network-declined-title = { $app } did not open
 app-network-declined = You didn't let it use the internet here.
+app-network-not-here-title = { $app } did not open
+app-network-not-here = This computer isn't in that workspace.
 
 ## A package's native part
 native-part-title = { $app } wants to run its own native program on this device
