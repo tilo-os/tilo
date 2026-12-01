@@ -20,6 +20,7 @@ from __future__ import annotations
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import tomllib
 
 # A line that declares an item another crate can name, or changes how one is built: `pub` that is
 # not `pub(crate)`, `pub(super)`, `pub(self)` or `pub(in …)`, an attribute other than a test one,
@@ -123,17 +124,59 @@ def source_reaches(root: Path, base: str, head: str, path: str) -> bool:
     return False
 
 
+_INTERNAL_MANIFEST_KEYS = ("test", "bench", "example", "dev-dependencies")
+
+
+def _manifest_surface(text: str) -> dict | None:
+    """The parts of a package's Cargo.toml that dependants compile against: everything except
+    tests, benches, examples, and dev-dependencies."""
+    if not text:
+        return None
+    try:
+        parsed = tomllib.loads(text)
+    except ValueError:
+        return None
+    surface = {k: v for k, v in parsed.items() if k not in _INTERNAL_MANIFEST_KEYS}
+    if isinstance(surface.get("target"), dict):
+        targets = {}
+        for cfg, table in surface["target"].items():
+            if isinstance(table, dict):
+                cleaned = {k: v for k, v in table.items() if k != "dev-dependencies"}
+                if cleaned:
+                    targets[cfg] = cleaned
+            else:
+                targets[cfg] = table
+        if targets:
+            surface["target"] = targets
+        else:
+            surface.pop("target", None)
+    return surface
+
+
+def manifest_reaches(root: Path, base: str, head: str, path: str) -> bool:
+    """Whether a Cargo.toml change from `base` to `head` can reach a dependant's compile."""
+    old = _manifest_surface("\n".join(_text(root, base, path)))
+    new = _manifest_surface("\n".join(_text(root, head, path)))
+    return old is None or new is None or old != new
+
+
 def change_reaches(root: Path, base: str, head: str, package_dir: str,
                    files: list[str]) -> bool:
     """Whether a package's changed files can change what its dependants compile against.
 
-    `files` are repository paths inside `package_dir`. A non-Rust file - the manifest, a build
+    `files` are repository paths inside `package_dir`. A non-Rust file - a build
     script's input, a file a macro reads - counts as reaching them, as does the build script.
+    A Cargo.toml edit counts unless it changes only internal targets (`[[test]]`, `[[bench]]`,
+    `[[example]]`) or `[dev-dependencies]`.
     """
     for path in files:
         relative = PurePosixPath(path).relative_to(package_dir) if package_dir not in ("", ".") \
             else PurePosixPath(path)
         if internal_path(relative):
+            continue
+        if relative.as_posix() == "Cargo.toml":
+            if manifest_reaches(root, base, head, path):
+                return True
             continue
         if not path.endswith(".rs") or relative.name == "build.rs":
             return True

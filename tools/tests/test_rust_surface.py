@@ -135,6 +135,28 @@ class Reaches(unittest.TestCase):
         self.assertTrue(self.reaches("", "fn main() { println!(); }\n", "lib/build.rs"))
         self.assertTrue(self.reaches("", "[package]\nname = \"lib\"\n", "lib/Cargo.toml"))
 
+    def test_manifest_test_and_dev_dependency_edits_reach_no_dependant(self):
+        self.write(
+            "lib/Cargo.toml",
+            '[package]\nname = "lib"\nversion = "0.1.0"\n\n[dependencies]\nfoo = "1"\n',
+        )
+        base = self.commit()
+        self.write(
+            "lib/Cargo.toml",
+            '[package]\nname = "lib"\nversion = "0.1.0"\n\n[dependencies]\nfoo = "1"\n\n'
+            '[dev-dependencies]\nbar = "1"\n\n[[test]]\nname = "it_extra"\npath = "tests/it_extra.rs"\n',
+        )
+        head = self.commit()
+        self.assertFalse(rust_surface.change_reaches(self.root, base, head, "lib", ["lib/Cargo.toml"]))
+
+        self.write(
+            "lib/Cargo.toml",
+            '[package]\nname = "lib"\nversion = "0.1.0"\n\n[dependencies]\nfoo = "1"\nbaz = "2"\n\n'
+            '[dev-dependencies]\nbar = "1"\n\n[[test]]\nname = "it_extra"\npath = "tests/it_extra.rs"\n',
+        )
+        head2 = self.commit()
+        self.assertTrue(rust_surface.change_reaches(self.root, head, head2, "lib", ["lib/Cargo.toml"]))
+
     def test_a_deleted_public_item_reaches_dependants(self):
         self.assertTrue(self.reaches("pub trait Shape {\n    fn area(&self) -> u32;\n}\n", ""))
 
