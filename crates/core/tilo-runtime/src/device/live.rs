@@ -28,7 +28,7 @@ pub(super) struct Published {
 
 /// Whether `caller` may read the rows: the person's desktop, which shows them, alone.
 fn granted(caller: &Caller) -> bool {
-    caller.app_id == tilo_desktop_model::commands::APP_ID
+    caller.app_id == tilo_app_host::shell::SHELL_APP
 }
 
 fn refused() -> String {

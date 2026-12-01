@@ -1701,7 +1701,8 @@ async fn own_shell(host: &Device) -> (runtime_collab::ShellClient, tilo_user_ide
 
 /// An action the session relays on the shell's link, of a resource the device publishes, is
 /// decided as the app it relays it for: an app invoking it on Settings' reading, or on any other
-/// app's, is refused as itself, while Settings, and the person's own shell, change it.
+/// app's, is refused as itself, while Settings changes it. The shell naming nobody is decided as
+/// the shell, whatever app it names.
 #[tokio::test(flavor = "current_thread")]
 async fn an_action_relayed_for_an_app_is_decided_as_that_app_whatever_app_it_names() {
     use tilo_actions::remote::ActionProvider as _;
@@ -1766,22 +1767,22 @@ async fn an_action_relayed_for_an_app_is_decided_as_that_app_whatever_app_it_nam
     let person =
         tilo_actions::remote::Caller::authenticated(own.user_public_key, own.device_public_key)
             .in_workspace(workspace.clone());
-    let shell_own = dispatch
-        .invoke(&person, invoke("so.tilo.settings"))
-        .await
-        .expect("the dispatch answers");
-    assert!(
-        shell_own.as_ref().is_ok_and(|receipt| !matches!(
-            receipt.status,
-            tilo_actions::remote::ReceiptStatus::Rejected { .. }
-        )),
-        "the person's own shell changes it: {shell_own:?}"
-    );
+    for named in ["so.tilo.settings", "so.tilo.vault"] {
+        let answer = dispatch
+            .invoke(&person, invoke(named))
+            .await
+            .expect("the dispatch answers");
+        assert!(
+            refused_as(&answer, crate::shell::SHELL_APP),
+            "the shell naming nobody and invoking an action of {named} is refused as the shell: {answer:?}"
+        );
+    }
 }
 
 /// A read the session relays on the shell's link is decided as the app it relays it for, as the
 /// session names it on the link: an app that names Settings, or any other app, as the one whose
-/// reading it reads is refused, while Settings, and the person's own shell, read it.
+/// reading it reads is refused, while Settings reads it. A read that names nobody is the shell's
+/// own: it is decided as the shell, never as Vault or Settings, whichever it claims.
 #[tokio::test(flavor = "current_thread")]
 async fn a_read_relayed_for_an_app_is_decided_as_that_app_whatever_app_it_names() {
     use tilo_actions::remote::{RemoteActionMessage, ResourceReads as _};
@@ -1837,13 +1838,15 @@ async fn a_read_relayed_for_an_app_is_decided_as_that_app_whatever_app_it_names(
             .is_ok_and(|read| read.contains("listening")),
         "Settings reads its own: {settings:?}"
     );
-    let shell = answered(person, "so.tilo.settings").await;
-    assert!(
-        shell
-            .as_deref()
-            .is_ok_and(|read| read.contains("listening")),
-        "the person's own shell reads it: {shell:?}"
-    );
+    for named in ["so.tilo.vault", "so.tilo.settings"] {
+        let shell = answered(person.clone(), named).await;
+        assert!(
+            shell.as_ref().is_err_and(|error| error
+                .to_string()
+                .contains(&format!("{} does not read", crate::shell::SHELL_APP))),
+            "a read naming nobody that claims {named} is decided as the shell: {shell:?}"
+        );
+    }
 }
 
 /// A follow of a resource the device publishes that asks to wait longer than any provider holds

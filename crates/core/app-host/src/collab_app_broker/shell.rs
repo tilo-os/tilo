@@ -1187,7 +1187,7 @@ async fn served_reply(
 
 /// The frame the device's services publish the action of `request` as, where they publish the
 /// record it names (its app, and the record's path), changed as an action of the app that
-/// invokes it ([`acting_app`]): `None` where they do not, or publish it only to be read, and the
+/// invokes it ([`acting_app`]), never as the app it names: `None` where they do not, or publish it only to be read, and the
 /// dispatch answers instead.
 async fn published_invoke_answer(
     services: &ShellServices,
@@ -1206,7 +1206,7 @@ async fn published_invoke_answer(
         return Ok(None);
     }
     let invoker = ServiceCaller {
-        app_id: acting_app(named, app),
+        app_id: acting_app(named),
         workspace: workspace.unwrap_or_default(),
         opened_for: None,
     };
@@ -1403,26 +1403,27 @@ fn named_caller(
     Ok(caller.in_new_execution())
 }
 
-/// The app a call relayed on the shell's link is decided as, whatever app it names (`claimed`,
-/// whose published resource it reads or changes): the app the session names on the link
-/// (`named`), which the session that runs it attests, or no app for an agent acting through none.
-/// Only the shell itself, the person's own session, naming nobody, is decided as the app it
-/// names. So no caller borrows an app's standing by naming it.
-fn acting_app(named: Option<&Caller>, claimed: &str) -> String {
+/// The app a call relayed on the shell's link is decided as, whatever app's published resource
+/// it reads or changes: the app the session names on the link (`named`), which the session that
+/// runs it attests, or no app for an agent acting through none. A call that names nobody is the
+/// shell's own, for its person: it is decided as the shell's package
+/// ([`crate::shell::SHELL_APP`]). So no caller borrows an app's standing by naming it, the shell
+/// included: the session names the app on the link for whatever it relays for one.
+fn acting_app(named: Option<&Caller>) -> String {
     match named {
         Some(named) => named
             .acting()
             .app()
             .map(|app| app.as_str().to_owned())
             .unwrap_or_default(),
-        None => claimed.to_owned(),
+        None => crate::shell::SHELL_APP.to_owned(),
     }
 }
 
 /// Who reads `read` of what the device's services publish: [`acting_app`].
 fn published_reader(named: Option<&Caller>, read: &ResourceReadRequest) -> ServiceCaller {
     ServiceCaller {
-        app_id: acting_app(named, &read.app),
+        app_id: acting_app(named),
         workspace: read.workspace.clone(),
         opened_for: None,
     }
