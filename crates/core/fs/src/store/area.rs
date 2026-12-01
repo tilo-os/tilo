@@ -66,9 +66,13 @@ pub const META_CACHE_BYTES: usize = 32 * 1024 * 1024;
 /// much of a transfer's progress.
 const SYNC_BATCH: u64 = 256 * 1024 * 1024;
 /// How large the log may grow before a barrier writes what it holds into the database
-/// ([`FileArea::checkpoint`]): what the area holds in memory beside the database, and what
-/// opening after a kill applies again.
-const CHECKPOINT_AT: u64 = 32 * 1024 * 1024;
+/// ([`FileArea::checkpoint`]): what opening after a kill applies again, and a bound on what the
+/// area holds in memory beside the database (outboards and entries are kept there as bytes, so
+/// a process with a few areas would grow by several times this between checkpoints).
+const CHECKPOINT_AT: u64 = 4 * 1024 * 1024;
+/// How many commits the log may hold before a barrier writes them into the database: what the
+/// overlay holds in memory, a few hundred bytes a commit, however small the commits are.
+const CHECKPOINT_FRAMES: u64 = 4096;
 
 pub type AreaKey = [u8; 32];
 
@@ -513,10 +517,10 @@ impl FileArea {
             .write_recover()
             .current
             .record(write, &mut logged.into_iter());
-        let due = kept.len() >= CHECKPOINT_AT;
+        let due = kept.due(1);
         // A window's barrier checkpoints the log; one that falls far behind a writer is caught
         // up by the writer, so the overlay never holds more than a few checkpoints' worth.
-        let behind = kept.len() >= CHECKPOINT_AT.saturating_mul(4);
+        let behind = kept.due(4);
         drop(log);
         if sync {
             self.sync_log()?;
@@ -594,7 +598,7 @@ impl FileArea {
     }
 
     /// Makes every commit so far durable: the log is synced, and written into the database once
-    /// it grew past [`CHECKPOINT_AT`]. A checkpoint under way is waited for, since the commits it
+    /// it grew past [`CHECKPOINT_AT`] or [`CHECKPOINT_FRAMES`]. A checkpoint under way is waited for, since the commits it
     /// took are durable only once the database holds them; one that failed is made again.
     pub fn sync_db(&self) -> io::Result<()> {
         let _syncs = tracing::trace_span!("area.sync_db").entered();
@@ -603,7 +607,7 @@ impl FileArea {
             .log
             .lock_recover()
             .as_ref()
-            .is_some_and(|log| log.len() >= CHECKPOINT_AT);
+            .is_some_and(|log| log.due(1));
         if due {
             return self.checkpoint();
         }

@@ -245,6 +245,8 @@ pub(super) struct CommitLog {
     file: Arc<File>,
     /// Bytes the log holds.
     len: u64,
+    /// Frames the log holds.
+    frames: u64,
     /// Bytes of it known to be on the disk.
     synced: u64,
     /// How many times the log was set aside for a checkpoint: a sync of an earlier one says
@@ -285,6 +287,7 @@ impl CommitLog {
             dir: dir.to_path_buf(),
             file: Arc::new(file),
             len,
+            frames: 0,
             synced: 0,
             generation: 0,
         })
@@ -323,6 +326,7 @@ impl CommitLog {
     pub(super) fn set_aside(&mut self) -> io::Result<()> {
         std::fs::rename(self.dir.join(LOG), self.dir.join(OLD))?;
         self.file = Arc::new(open_log(&self.dir.join(LOG))?);
+        self.frames = 0;
         // Both names are on the disk before a sync of the new log answers for what it holds: a
         // power loss never brings back the old log under the new one's name.
         tilo_files::native::atomic::sync_directory(&self.dir)?;
@@ -395,6 +399,7 @@ impl CommitLog {
         }
         let base = self.len.saturating_add(HEADER as u64);
         self.len = self.len.saturating_add(frame.len() as u64);
+        self.frames = self.frames.saturating_add(1);
         Ok(inline_at
             .into_iter()
             .map(|at| base.saturating_add(at as u64))
@@ -411,11 +416,18 @@ impl CommitLog {
         self.len
     }
 
+    /// Whether the log holds `times` as many bytes or frames as a checkpoint takes.
+    pub(super) const fn due(&self, times: u64) -> bool {
+        self.len >= super::CHECKPOINT_AT.saturating_mul(times)
+            || self.frames >= super::CHECKPOINT_FRAMES.saturating_mul(times)
+    }
+
     /// Empties the log: the database holds all of it on disk now.
     pub(super) fn clear(&mut self) -> io::Result<()> {
         if self.len > 0 {
             self.file.set_len(0)?;
             self.len = 0;
+            self.frames = 0;
             self.synced = 0;
         }
         self.checkpointed()
