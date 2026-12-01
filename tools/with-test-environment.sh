@@ -185,6 +185,10 @@ tilo_test_environment_enter() {
         if [ -r "$lavapipe" ]; then
             export VK_DRIVER_FILES="$lavapipe"
             export WGPU_ADAPTER_NAME="${WGPU_ADAPTER_NAME:-llvmpipe}"
+            # Mesa's llvmpipe defaults to one rasteriser thread per host CPU
+            # (up to 330 on build nodes), thrashing shared workers when many
+            # headless tests run together.
+            export LP_NUM_THREADS="${LP_NUM_THREADS:-4}"
         else
             export VK_DRIVER_FILES="$root/no-vulkan-driver.json"
         fi
