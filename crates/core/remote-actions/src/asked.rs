@@ -51,6 +51,9 @@ pub const NOTHING_ASKED: &str = "Nothing waits for an answer under that record";
 /// What an answer from another device to a question answered only where it was asked (what
 /// the person types in secret, the files they pick) is refused with.
 pub const ANSWERED_THERE: &str = "This question is answered on the device that asked it";
+/// What an approve and grant of a call the answering device signs each time is refused with
+/// ([`tilo_actions::remote::asked::AskedDispatch::signed_with_yes`]).
+pub const SIGNED_EACH_TIME: &str = "Your device signs this each time you allow it: allow it once";
 /// What an approve of a call whose secret this device no longer holds is refused with: it was
 /// asked before the device started again, and its record never kept the secret.
 pub const SECRET_GONE: &str = "This was asked before the device restarted, so its secret is no \
@@ -700,14 +703,16 @@ impl AskedStore {
             record.status = Status::Withdrawn;
             Admitted::Gone(caller, record.invocation, dispatch)
         } else {
-            record.status = Status::Running;
-            record.edited.clone_from(&edited);
             let mut request = record.request.clone();
             // The person's arguments, where they changed them: the dispatch admits the call with
             // them as a fresh call with them would be, so the action's contract checks them.
             if let Some(arguments) = &edited {
                 request.argument = tilo_actions::remote::InvokeArgument::Json(arguments.clone());
             }
+            let carried =
+                self.signed_with_yes(record, &mut request, (answering, answer), grant.is_some())?;
+            record.status = Status::Running;
+            record.edited.clone_from(&edited);
             if let Some(held) = held {
                 restore(&mut request, held);
             }
@@ -719,7 +724,7 @@ impl AskedStore {
                 chosen: answer.chosen.clone(),
                 typed: answer.typed.iter().cloned().map(Zeroizing::new).collect(),
                 files: answer.files.clone(),
-                arguments: edited.map(Box::new),
+                arguments: carried.or(edited).map(Box::new),
                 ..Approval::new(at.clone(), answer.choice)
             }));
             match grant {
@@ -736,6 +741,34 @@ impl AskedStore {
         kept.moved();
         drop(kept);
         Ok(admitted)
+    }
+
+    /// The arguments the call `request`, kept by its record's dispatch, goes on with, carrying
+    /// what the device `answering` answers on signed with its person's yes
+    /// ([`AskedDispatch::signed_with_yes`]), as `answer` carries it: refused until it has, and
+    /// for an approve and grant (`granting`), which would let it go on unsigned. `None` for a
+    /// call that needs nothing signed. `request` then carries them, and the record stays asked
+    /// until then.
+    fn signed_with_yes(
+        &self,
+        Record { dispatch, .. }: &Record,
+        request: &mut InvokeRequest,
+        (answering, answer): (&Caller, &Resolve),
+        granting: bool,
+    ) -> Result<Option<serde_json::Map<String, serde_json::Value>>, ActionCallError> {
+        let Some(carried) = self
+            .dispatch(dispatch)
+            .upgrade()
+            .and_then(|dispatch| dispatch.signed_with_yes(request, answering, &answer.signed))
+        else {
+            return Ok(None);
+        };
+        if granting {
+            return Err(refused(SIGNED_EACH_TIME));
+        }
+        let arguments = carried?;
+        request.argument = tilo_actions::remote::InvokeArgument::Json(arguments.clone());
+        Ok(Some(arguments))
     }
 
     /// Withdraw the record `at` while it is asked, as whoever asked it does when what asked
@@ -1390,6 +1423,10 @@ impl AskedStore {
             .collect();
         drop(kept);
         rows.sort_by_key(|row| row.asked.asked_at_ms);
+        // Read to be shown to their person: a yes to one signs only what it showed.
+        for row in &rows {
+            tilo_actions::remote::asked::shown(&row.asked);
+        }
         rows
     }
 }

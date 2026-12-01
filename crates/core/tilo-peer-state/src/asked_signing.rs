@@ -66,8 +66,9 @@ pub fn accepted_change(request: &InvokeRequest, frame: &[u8]) -> bool {
 
 /// `request` again, as a new invocation carrying the change it asks for, which `signer` signs on
 /// `facts`. The change the host names must be the one `request` asks for: a device signs nothing
-/// it did not ask for. A request that carried the device's signature carries it again, for the
-/// same scope.
+/// it did not ask for. A person's yes to a delete that waited for them carries the deletion this
+/// device signs ([`DeletionAsked`](tilo_server_protocol::ended::DeletionAsked)). A request that
+/// carried the device's signature carries it again, for the same scope.
 ///
 /// # Errors
 /// `request` asks no change a device makes, the host named another ([`NOT_ASKED`]), or the
@@ -82,6 +83,15 @@ pub async fn signed_again(
         InvokeArgument::Json(arguments) => arguments.clone(),
         _ => serde_json::Map::new(),
     };
+    if let Some(asked) = tilo_server_protocol::ended::DeletionAsked::of(&facts.change) {
+        let deletion = deletion_signed(request, &arguments, facts, &asked, (cert, signer), now)
+            .await?;
+        arguments.insert(
+            SIGNED_ARGUMENT.to_owned(),
+            serde_json::Value::Array(vec![serde_json::Value::String(deletion)]),
+        );
+        return asked_again(request, arguments, (cert, signer)).await;
+    }
     let answered: WorkspaceMembershipCommand =
         serde_json::from_value(facts.change.clone()).map_err(|_| NOT_ASKED.to_owned())?;
     // A grant a device signs is its own person's to give.
@@ -96,8 +106,6 @@ pub async fn signed_again(
         return Err(NOT_ASKED.to_owned());
     }
     let changes = signed_on(facts, &answered, (cert, signer), now).await?;
-    let mut again = request.clone();
-    again.invocation = InvocationId::new();
     arguments.insert(
         SIGNED_ARGUMENT.to_owned(),
         serde_json::Value::Array(
@@ -107,6 +115,17 @@ pub async fn signed_again(
                 .collect(),
         ),
     );
+    asked_again(request, arguments, (cert, signer)).await
+}
+
+/// `request` as a new invocation with `arguments`, carrying what its device signed in them.
+async fn asked_again(
+    request: &InvokeRequest,
+    arguments: serde_json::Map<String, serde_json::Value>,
+    (cert, signer): (&DeviceCert, &dyn DeviceSigner),
+) -> Result<InvokeRequest, String> {
+    let mut again = request.clone();
+    again.invocation = InvocationId::new();
     again.argument = InvokeArgument::Json(arguments);
     // It names a new invocation and carries new arguments: the signature the first ask carried
     // covers neither.
@@ -129,6 +148,82 @@ pub async fn signed_again(
     }
     Ok(again)
 }
+
+/// The deletion this device signs, hex-encoded, for `request`, its person's yes (with
+/// `arguments`) to a delete that waited for them, as its host asks on `facts`: only for an
+/// approve, of the workspace the host names, by a device of the person's own that may delete
+/// their workspaces, whose deletion their members act on.
+///
+/// # Errors
+/// `request` is no approve ([`NOT_ASKED`]), its card showed another workspace ([`NOT_SHOWN`]),
+/// this device signs no deletion, or it could not sign.
+async fn deletion_signed(
+    request: &InvokeRequest,
+    arguments: &serde_json::Map<String, serde_json::Value>,
+    facts: &SignFacts,
+    asked: &tilo_server_protocol::ended::DeletionAsked,
+    (cert, signer): (&DeviceCert, &dyn DeviceSigner),
+    now: SystemTime,
+) -> Result<String, String> {
+    use tilo_actions::remote::asked::{Offer, Resolve};
+    use tilo_server_protocol::ended::WorkspaceDeletion;
+    let approves = tilo_actions::remote::asked::is_resolve(&request.target)
+        && serde_json::from_value::<Resolve>(serde_json::Value::Object(arguments.clone()))
+            .is_ok_and(|answer| answer.resolution != Offer::Decline);
+    let named = tilo_server_protocol::WorkspaceId::parse(&facts.workspace);
+    if !approves || named != Some(asked.delete_workspace) {
+        return Err(NOT_ASKED.to_owned());
+    }
+    // The person said yes to the card this device showed them: it signs the deletion of the
+    // workspace that card named, and nothing a host names in its place.
+    let record = &request.target.address.resource;
+    let shown = tilo_actions::remote::asked::shown_of(record);
+    if shown
+        .as_ref()
+        .and_then(|shown| shown.workspace.as_deref())
+        .and_then(tilo_server_protocol::WorkspaceId::parse)
+        .is_none_or(|workspace| workspace != asked.delete_workspace)
+    {
+        tracing::warn!(
+            %record,
+            asked = %asked.delete_workspace,
+            shown = ?shown,
+            "a host asked this device to sign the deletion of a workspace its person was not \
+             shown: nothing signed"
+        );
+        return Err(NOT_SHOWN.to_owned());
+    }
+    if !cert.signs_endings() || !cert.capabilities.can_own_workspaces {
+        return Err(NOT_A_DEVICE_OF_YOURS.to_owned());
+    }
+    let at = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| u64::try_from(since.as_nanos()).unwrap_or(u64::MAX));
+    let bytes = WorkspaceDeletion::signing_bytes(asked.delete_workspace, at, cert)
+        .map_err(|error| error.to_string())?;
+    let signature = signer
+        .sign(bytes)
+        .await
+        .map_err(|error| format!("this device could not sign the deletion: {error}"))?;
+    WorkspaceDeletion {
+        workspace: asked.delete_workspace,
+        deleted_at_ns: at,
+        signer: cert.clone(),
+        signature,
+    }
+    .to_hex()
+    .map_err(|error| error.to_string())
+}
+
+/// What a person reads whose yes a host would have this device sign the deletion of a workspace
+/// their card did not show.
+pub const NOT_SHOWN: &str =
+    "This device signs the deletion only of the workspace it showed you. Nothing was deleted.";
+
+/// What a person reads who said yes to a delete on a device that signs no deletion: their
+/// workspace's members act only on one a device of their own signed.
+pub const NOT_A_DEVICE_OF_YOURS: &str =
+    "Only a device of your own can delete this workspace for everyone in it. Say yes there.";
 
 /// The changes `signer` signs for `request` on `facts`, checked as [`signed_again`] checks them,
 /// as [`SIGNED_ARGUMENT`] carries them: what a device that asked through a host of another

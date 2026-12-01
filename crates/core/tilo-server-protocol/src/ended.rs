@@ -43,6 +43,31 @@ pub struct WorkspaceDeletion {
     pub signature: [u8; 64],
 }
 
+/// The deletion a host asks the device a person said yes on to sign, as the change it names
+/// ([`tilo_actions::remote::SignFacts::change`]): a delete that waited for its person goes on
+/// with the deletion that device signed, which the workspace's members act on. A host signs one
+/// itself only when that device is its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeletionAsked {
+    /// The workspace deleted.
+    pub delete_workspace: WorkspaceId,
+}
+
+impl DeletionAsked {
+    /// The deletion `change` asks for, where it asks for one.
+    #[must_use]
+    pub fn of(change: &serde_json::Value) -> Option<Self> {
+        serde_json::from_value(change.clone()).ok()
+    }
+
+    /// This ask as the change it names.
+    #[must_use]
+    pub fn change(&self) -> serde_json::Value {
+        serde_json::to_value(self).unwrap_or_default()
+    }
+}
+
 /// The fields a deletion signs over, in the order they are signed.
 #[derive(Serialize)]
 struct Signed<'a> {

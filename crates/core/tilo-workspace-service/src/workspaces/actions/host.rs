@@ -494,8 +494,9 @@ impl Workspaces {
                 ));
             }
             Some(deletion) => Some(deletion),
-            // This device deletes it itself, or its person said yes to a delete asked for them:
-            // it signs the deletion when it is a device of theirs.
+            // This device deletes it itself, or its person said yes on it to a delete asked for
+            // them ([`Self::deletion_asked_with_yes`]): it signs the deletion when it is a device
+            // of theirs.
             None if request.approval().is_some()
                 || device.device_public_key == self.device_cert().device_public_key =>
             {
@@ -550,6 +551,59 @@ impl Workspaces {
             signer: device.clone(),
             signature,
         }))
+    }
+}
+
+impl Workspaces {
+    /// What the device `answering` answers on signs with its person's yes to `request`, where
+    /// `request` deletes a workspace with no deletion of its own: the deletion, which this device
+    /// signs only when it is the one they answer on ([`Self::deletion_signed_here`]). A host that
+    /// is none of the person's devices (a hosting provider's server) never signs one, so the
+    /// members end their copies on the deletion the person's own device signed. Asked of that
+    /// device until `signed` holds it; then the delete's arguments, carrying it as `deletion`.
+    pub(in crate::workspaces) fn deletion_asked_with_yes(
+        &self,
+        request: &InvokeRequest,
+        answering: &Caller,
+        signed: &[String],
+    ) -> Option<Result<serde_json::Map<String, Value>, ActionCallError>> {
+        if request.target.provider != HOST_ACTIONS_PROVIDER
+            || request.target.address.action != DELETE_WORKSPACE
+        {
+            return None;
+        }
+        let tilo_actions::remote::InvokeArgument::Json(arguments) = &request.argument else {
+            return None;
+        };
+        if arguments.contains_key("deletion")
+            || answering.device_public_key() == Some(&self.device_cert().device_public_key)
+        {
+            return None;
+        }
+        let workspace = arguments.get("workspace")?.as_str()?;
+        let id = WorkspaceId::parse(workspace)?;
+        let Some(deletion) = signed.first() else {
+            return Some(Err(ActionCallError::SignatureRequired(Box::new(
+                tilo_actions::remote::SignFacts {
+                    workspace: workspace.to_owned(),
+                    governance: Vec::new(),
+                    change: tilo_server_protocol::ended::DeletionAsked {
+                        delete_workspace: id,
+                    }
+                    .change(),
+                },
+            ))));
+        };
+        if tilo_server_protocol::ended::WorkspaceDeletion::from_hex(deletion)
+            .is_none_or(|deletion| deletion.workspace != id)
+        {
+            return Some(Err(ActionCallError::invalid_request(
+                "the yes carries no signed deletion of this workspace",
+            )));
+        }
+        let mut arguments = arguments.clone();
+        arguments.insert("deletion".to_owned(), Value::String(deletion.clone()));
+        Some(Ok(arguments))
     }
 }
 

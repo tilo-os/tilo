@@ -4991,6 +4991,21 @@ impl tilo_actions::remote::asked::AskedDispatch for HostAsked {
             .unwrap_or(Value::Null)
     }
 
+    fn signed_with_yes(
+        &self,
+        request: &InvokeRequest,
+        answering: &Caller,
+        signed: &[String],
+    ) -> Option<Result<serde_json::Map<String, Value>, ActionCallError>> {
+        self.server()
+            .ok()?
+            .shared
+            .workspaces
+            .get()
+            .and_then(WeakWorkspaces::upgrade)?
+            .deletion_asked_with_yes(request, answering, signed)
+    }
+
     fn readmit(
         &self,
         caller: &Caller,

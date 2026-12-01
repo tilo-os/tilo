@@ -646,8 +646,9 @@ pub struct Resolve {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub edits: Vec<crate::DraftEdit>,
-    /// The grant the answer gives ([`AskedGrants`]), as the answering device signed it, each
-    /// change hex-encoded: sent once the host asked that device to sign it
+    /// The grant the answer gives ([`AskedGrants`]), or what the call goes on with
+    /// ([`AskedDispatch::signed_with_yes`]), as the answering device signed it, each hex-encoded:
+    /// sent once the host asked that device to sign it
     /// ([`super::ActionCallError::SignatureRequired`]). Under [`super::SIGNED_ARGUMENT`].
     #[serde(
         default,
@@ -770,6 +771,68 @@ pub fn same_call(kept: &super::InvokeRequest, call: &super::InvokeRequest) -> bo
     matches!((kept, value(&call.target, &call.argument)), (Some(a), Some(b)) if a == b)
 }
 
+/// What an ask card this device rendered showed its person, kept by its record ([`shown`]):
+/// the workspace the asked call names (its `workspace` fact) and the name it was shown by, and
+/// a hash of every fact it showed. What their yes has this device sign is what it showed: a
+/// deletion names this workspace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardShown {
+    pub workspace: Option<String>,
+    pub workspace_name: Option<String>,
+    pub arguments: [u8; 32],
+}
+
+impl CardShown {
+    /// What the card `asked` shows.
+    #[must_use]
+    pub fn of(asked: &Asked) -> Self {
+        let facts = &asked.facts.facts;
+        Self {
+            workspace: facts
+                .iter()
+                .find(|fact| fact.label == "workspace")
+                .map(|fact| fact.value.clone()),
+            workspace_name: asked.facts.on.clone(),
+            arguments: super::argument_digest(serde_json::to_string(facts).ok().as_deref()),
+        }
+    }
+}
+
+/// How many cards a device keeps what it showed of: more than wait for anyone at once.
+const SHOWN_KEPT: usize = 1024;
+
+/// What this device showed of each ask card it rendered, by its record, with when it was asked.
+static SHOWN: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, (u64, CardShown)>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Keep what the ask card `asked` shows its person on this device, as its rows are read to be
+/// shown: a yes to it has this device sign only what it showed.
+pub fn shown(asked: &Asked) {
+    use tilo_lock::MutexRecover as _;
+    let mut kept = SHOWN.lock_recover();
+    if kept.len() >= SHOWN_KEPT
+        && !kept.contains_key(&asked.record.record)
+        && let Some(oldest) = kept
+            .iter()
+            .min_by_key(|(_, (at, _))| *at)
+            .map(|(record, _)| record.clone())
+    {
+        kept.remove(&oldest);
+    }
+    kept.insert(
+        asked.record.record.clone(),
+        (asked.asked_at_ms, CardShown::of(asked)),
+    );
+}
+
+/// What this device showed of the ask card of `record`, where it rendered one.
+#[must_use]
+pub fn shown_of(record: &str) -> Option<CardShown> {
+    use tilo_lock::MutexRecover as _;
+    SHOWN.lock_recover().get(record).map(|(_, shown)| shown.clone())
+}
+
 /// The dispatch that keeps a call waiting in its asked record, as the person's answer reaches
 /// it: the only place a call carrying their approve is admitted again.
 pub trait AskedDispatch: Send + Sync {
@@ -817,6 +880,23 @@ pub trait AskedDispatch: Send + Sync {
     /// their app permissions show and change them.
     fn runs_nothing(&self) -> bool {
         false
+    }
+
+    /// What the device `answering` answers on signs with its person's yes to `request`, before
+    /// the call goes on: something only a device of theirs may sign, which this dispatch's
+    /// device does not sign for them (the deletion of a workspace whose host is another
+    /// device). Their approve is refused with [`super::ActionCallError::SignatureRequired`]
+    /// while `signed` ([`Resolve::signed`]) is empty; once that device signed it, the call goes
+    /// on with the arguments answered here, which carry it as the action takes it
+    /// ([`Approval::arguments`]). `None` for a call that needs nothing signed.
+    fn signed_with_yes(
+        &self,
+        request: &super::InvokeRequest,
+        answering: &super::Caller,
+        signed: &[String],
+    ) -> Option<Result<serde_json::Map<String, serde_json::Value>, super::ActionCallError>> {
+        let _ = (request, answering, signed);
+        None
     }
 
     /// End `invocation`, which `caller` asked for, withdrawn by whoever asked it before its

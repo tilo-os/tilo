@@ -808,9 +808,9 @@ async fn an_owners_delete_lets_an_away_members_copy_go_as_deleted() {
 }
 
 /// An agent's delete of its person's workspace, even with a grant reaching all their workspaces,
-/// waits for their yes and signs nothing: declined, nothing is deleted. Allowed, the host deletes
-/// it and, a device of the owner's own, signs the deletion the members' devices act on; the
-/// grant's own certificate signs nothing.
+/// waits for their yes and signs nothing: declined, nothing is deleted. Allowed on the host
+/// itself, a device of the owner's own, the host deletes it and signs the deletion the members'
+/// devices act on; the grant's own certificate signs nothing.
 #[tokio::test]
 async fn an_agents_delete_waits_for_its_persons_yes_and_their_device_signs_it() {
     use crate::workspaces::fixtures::{Answering, device_cert, host_operation_on, shared};
@@ -859,19 +859,18 @@ async fn an_agents_delete_waits_for_its_persons_yes_and_their_device_signs_it() 
         "and nothing ended it"
     );
 
-    let _approving = Answering::approving();
-    let allowed = host_operation_on(&host, &agent, &agents_caller, delete())
+    let approve = agents_delete_approve(workspaces, &host, (&agent, &agents_caller), delete()).await;
+    // Said yes on the host itself, a device of theirs: it signs the deletion.
+    let on_the_host = Caller::authenticated(owner, workspaces.device_cert().device_public_key);
+    crate::workspaces::fixtures::settled(workspaces.resolve_asked(&on_the_host, &approve))
         .await
-        .expect("allowed, the host deletes it");
-    assert!(
-        matches!(allowed.status, ReceiptStatus::Completed { .. }),
-        "allowed, the host deletes it: {allowed:?}"
-    );
-    assert_eq!(
-        workspaces.workspace_name(id).await,
-        None,
-        "the workspace is gone"
-    );
+        .expect("allowed, the delete goes on");
+    tilo_test_env::within("the host deletes it", async {
+        while workspaces.workspace_name(id).await.is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
     let endings: Endings = postcard::from_bytes(
         &workspaces
             .endings_for(owner)
@@ -896,4 +895,229 @@ async fn an_agents_delete_waits_for_its_persons_yes_and_their_device_signs_it() 
         )
         .expect("it verifies against the owner's root");
     serving.shutdown().await;
+}
+
+/// An agent's delete of its person's workspace, said yes to on a device other than its host's:
+/// as a host that is none of the person's devices (a hosting provider's server), the host signs
+/// nothing itself. The device they answer on signs the deletion with their yes, the host carries
+/// it, and a member's copy goes as deleted by its owner. A key that is no device of theirs signs
+/// none.
+#[tokio::test]
+async fn a_yes_on_the_persons_device_signs_the_deletion_a_member_lets_go_on() {
+    use crate::workspaces::fixtures::{device_cert, member_service, settled, shared};
+    use crate::workspaces::sync::Status;
+    use tilo_server_protocol::ended::{Ended, Endings};
+    let (serving_state, member_state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Plans", 51).await;
+    let workspaces = serving.workspaces();
+    crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .expect("the person's own workspace is founded here");
+    let member = member_service(member_state.path(), device.clone()).await;
+    member
+        .workspaces()
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    let id = WorkspaceId::parse(&created.workspace).expect("a workspace id");
+    member
+        .workspaces()
+        .wait_member_link(id)
+        .await
+        .expect("the member copy's link is up");
+    member.shutdown().await;
+
+    let (agent_key, agent) = device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "agent",
+        tilo_user_identity::DeviceCapabilities::agent_grant(
+            tilo_user_identity::AgentScope::AllWorkspaces,
+        ),
+    );
+    let agents_caller = tilo_workspace_join::key_caller::caller_of_key_here(&agent);
+    let host = super::super::tests::host_dispatch(workspaces);
+    let delete = host_request(DELETE_WORKSPACE, json!({ "workspace": created.workspace }));
+    let resolve = agents_delete_approve(workspaces, &host, (&agent, &agents_caller), delete).await;
+
+    let owner = SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes();
+    let laptop = owners_laptop();
+    let answering = Caller::authenticated(owner, laptop.device_public_key);
+    let asked = settled(workspaces.resolve_asked(&answering, &resolve)).await;
+    let Err(ActionCallError::SignatureRequired(facts)) = asked else {
+        panic!("the yes waits for the device it was said on to sign the deletion: {asked:?}");
+    };
+    let now = web_time::SystemTime::now();
+    assert_eq!(
+        tilo_peer_state::asked_signing::signed_again(&resolve, &facts, (&agent, &agent_key), now)
+            .await
+            .err()
+            .as_deref(),
+        Some(tilo_peer_state::asked_signing::NOT_A_DEVICE_OF_YOURS),
+        "an agent's grant signs no deletion"
+    );
+    let signed = tilo_peer_state::asked_signing::signed_again(
+        &resolve,
+        &facts,
+        (&laptop, &SigningKey::from_bytes(&[5; 32])),
+        now,
+    )
+    .await
+    .expect("the person's laptop signs the deletion with their yes");
+    settled(workspaces.resolve_asked(&answering, &signed))
+        .await
+        .expect("signed, the yes lets the delete go on");
+    tilo_test_env::within("the host deletes it", async {
+        while workspaces.workspace_name(id).await.is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    let endings: Endings = postcard::from_bytes(
+        &workspaces
+            .endings_for(owner)
+            .await
+            .expect("the host keeps what ended the workspace for the people it had"),
+    )
+    .expect("what ended it reads");
+    let Some(Ended::Deleted(deletion)) = endings.ended.into_iter().next() else {
+        panic!("the workspace ended as deleted by its owner");
+    };
+    assert_eq!(
+        deletion.signer, laptop,
+        "the device the person said yes on signed it, not the host"
+    );
+
+    let member = member_service(member_state.path(), device).await;
+    let mut standing = member.workspaces().member_standing();
+    let workspace = created.workspace.clone();
+    let stood = *tilo_test_env::within(
+        "the member's copy stands as the host's answer makes it",
+        standing.wait_for(|standing| {
+            standing.get(&workspace).is_some_and(|stood| {
+                matches!(stood, Status::NotAdmitted | Status::Deleted | Status::Removed)
+            })
+        }),
+    )
+    .await
+    .expect("the copies' standing is followed")
+    .get(&workspace)
+    .expect("the copy stands");
+    assert_eq!(stood, Status::Deleted, "the copy goes as deleted by its owner");
+    member.shutdown().await;
+    serving.shutdown().await;
+}
+
+/// A host that asks the device a person said yes on to sign the deletion of a workspace other
+/// than the one their card showed gets nothing signed.
+#[tokio::test]
+async fn a_yes_signs_no_deletion_of_a_workspace_its_card_did_not_show() {
+    use crate::workspaces::fixtures::{device_cert, settled, shared};
+    let serving_state = tempfile::tempdir().unwrap();
+    let (serving, _, created, _) = shared(serving_state.path(), "Plans", 52).await;
+    let workspaces = serving.workspaces();
+    crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .expect("the person's own workspace is founded here");
+    let other = workspaces
+        .create("Archive")
+        .await
+        .expect("the person has another workspace");
+    let (_, agent) = device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "agent",
+        tilo_user_identity::DeviceCapabilities::agent_grant(
+            tilo_user_identity::AgentScope::AllWorkspaces,
+        ),
+    );
+    let agents_caller = tilo_workspace_join::key_caller::caller_of_key_here(&agent);
+    let host = super::super::tests::host_dispatch(workspaces);
+    let delete = host_request(DELETE_WORKSPACE, json!({ "workspace": created.workspace }));
+    let resolve = agents_delete_approve(workspaces, &host, (&agent, &agents_caller), delete).await;
+    let owner = SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes();
+    let laptop = owners_laptop();
+    let answering = Caller::authenticated(owner, laptop.device_public_key);
+    let asked = settled(workspaces.resolve_asked(&answering, &resolve)).await;
+    let Err(ActionCallError::SignatureRequired(_)) = asked else {
+        panic!("the yes waits for the device it was said on to sign the deletion: {asked:?}");
+    };
+    // The card showed "Plans"; the host names "Archive".
+    let elsewhere = WorkspaceId::parse(&other.workspace).expect("a workspace id");
+    let forged = tilo_actions::remote::SignFacts {
+        workspace: other.workspace.clone(),
+        governance: Vec::new(),
+        change: tilo_server_protocol::ended::DeletionAsked {
+            delete_workspace: elsewhere,
+        }
+        .change(),
+    };
+    assert_eq!(
+        tilo_peer_state::asked_signing::signed_again(
+            &resolve,
+            &forged,
+            (&laptop, &SigningKey::from_bytes(&[5; 32])),
+            web_time::SystemTime::now(),
+        )
+        .await
+        .err()
+        .as_deref(),
+        Some(tilo_peer_state::asked_signing::NOT_SHOWN),
+        "nothing is signed for a workspace the card did not show"
+    );
+    assert!(
+        workspaces.workspace_name(elsewhere).await.is_some()
+            && workspaces.endings_for(owner).await.is_none(),
+        "and nothing ended"
+    );
+    serving.shutdown().await;
+}
+
+/// `delete`, an agent's delete asked of `host` as `agent` on `caller`'s connection, waiting in
+/// its asked record for its person: their approve of it, as `<record>#resolve` asks it.
+async fn agents_delete_approve(
+    workspaces: &crate::workspaces::Workspaces,
+    host: &super::super::ServiceWorkspaceActions,
+    (agent, caller): (&DeviceCert, &Caller),
+    delete: InvokeRequest,
+) -> InvokeRequest {
+    use tilo_actions::remote::asked::{Offer, RESOLVE, Resolve};
+    let first = crate::workspaces::fixtures::settled(
+        host.as_host(agent).invoke(caller, delete.clone()),
+    )
+    .await;
+    assert!(
+        matches!(&first, Ok(receipt) if !receipt.status.is_terminal()),
+        "the agent's delete waits for its person: {first:?}"
+    );
+    let store = workspaces.asked_store().expect("this host keeps what it asks");
+    let record = delete.invocation.0.to_string();
+    let at = tilo_test_env::within("the delete waits in its asked record", async {
+        loop {
+            if let Some(at) = store.record(&record) {
+                return at;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    // The person's device reads it to show them its card.
+    assert!(
+        store
+            .waiting_in(&at.workspace)
+            .iter()
+            .any(|waiting| waiting.asked.record == at),
+        "the person is shown the delete"
+    );
+    let Ok(Value::Object(approve)) = serde_json::to_value(Resolve {
+        resolution: Offer::Approve,
+        ..Resolve::default()
+    }) else {
+        panic!("an approve reads as arguments");
+    };
+    let mut resolve = super::super::tests::request("", RESOLVE, json!({}));
+    resolve.target = RemoteActionTarget {
+        provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
+        address: ActionAddress::new(&at.record, RESOLVE),
+    };
+    resolve.argument = tilo_actions::remote::InvokeArgument::Json(approve);
+    resolve
 }
