@@ -147,9 +147,27 @@ tilo-content = { path = "../../core/content" }
 tilo-remote = { path = "../../engines/tilo-remote" }
 tilo-wake = { path = "../../platform/tilo-wake" }
 
+# Split into 5 balanced integration test binaries compiled in parallel (keeping `it` for all
+# modules named with `--test it` in `t.toml`) instead of one 145k-LOC serial `rustc` unit.
 [[test]]
 name = "it"
 path = "tests/it.rs"
+
+[[test]]
+name = "it_apps"
+path = "tests/it_apps.rs"
+
+[[test]]
+name = "it_tasks"
+path = "tests/it_tasks.rs"
+
+[[test]]
+name = "it_windows"
+path = "tests/it_windows.rs"
+
+[[test]]
+name = "it_more"
+path = "tests/it_more.rs"
 
 [[test]]
 name = "rust_types"
