@@ -2996,6 +2996,10 @@ impl Workspaces {
     /// copy would hold the record without them for good, and so would everything reading it
     /// here. What it takes in reaches whoever follows the record as the history it is.
     ///
+    /// The first run after the copy starts reads the whole history the store keeps; every run
+    /// after it tries only the writes the copy could not open since ([`HostedWorkspace::unopened`]).
+    /// The history is read without the copy held, so nothing waits for that read.
+    ///
     /// Answers the oldest epoch a write it took in still waits for the key of, if one does: the
     /// copy waits for the group's keys to hold that epoch and runs this again
     /// ([`Self::take_part_in_keys`]).
@@ -3003,35 +3007,45 @@ impl Workspaces {
         clippy::significant_drop_tightening,
         reason = "the copy stays held until every kept write is in, so a write that comes meanwhile is judged after them"
     )]
-    async fn take_in_what_keys_open(
+    pub(super) async fn take_in_what_keys_open(
         &self,
         workspace: &str,
     ) -> Option<collab_types::EncryptionMetadata> {
         let Ok(state) = self.workspace(workspace).await else {
             return None;
         };
-        let mut hosted = state.lock().await;
-        let retained = match self.inner.records.retained(hosted.workspace_id()).await {
-            Ok(retained) => retained,
-            Err(error) => {
-                tracing::warn!(%workspace, %error, "a member copy did not read the writes it kept");
-                return None;
-            }
+        // What arrives unopened from here on is kept for the next run, whatever this one reads.
+        let (workspace_id, unopened) = {
+            let mut hosted = state.lock().await;
+            let unopened = hosted.unopened.replace(Unopened::new());
+            (hosted.workspace_id(), unopened)
         };
+        let frames = match unopened {
+            Some(unopened) => unopened.into_values().collect(),
+            None => match self.inner.records.retained_after(workspace_id, &[]).await {
+                Ok(retained) => retained,
+                Err(error) => {
+                    tracing::warn!(%workspace, %error, "a member copy did not read the writes it kept");
+                    state.lock().await.unopened = None;
+                    return None;
+                }
+            },
+        };
+        #[cfg(test)]
+        recalls::tried(workspace, frames.len());
+        let mut hosted = state.lock().await;
         let mut took = false;
         let mut waiting: Option<collab_types::EncryptionMetadata> = None;
-        for frame in retained {
-            // A copy keeps every write it was sent, and taking each in again is work for this
-            // thread alone, none of it waiting: a copy of a large workspace takes minutes. The
-            // device's other work runs between two of them, its endpoint among it, so its server
-            // still hears from it and a dial it makes is answered rather than timing out.
+        for (author, message) in frames {
+            // Taking each in again is work for this thread alone, none of it waiting: a copy of a
+            // large workspace takes minutes the first time. The device's other work runs between
+            // two of them, its endpoint among it, so its server still hears from it and a dial it
+            // makes is answered rather than timing out.
             tokio::task::yield_now().await;
-            let Ok(message) = NeighbourMsg::decode(&frame.body) else {
-                continue;
-            };
             let NeighbourMsg::AppDocument {
                 app_id,
                 document_id,
+                envelope,
                 ..
             } = &message
             else {
@@ -3040,11 +3054,11 @@ impl Workspaces {
             // A resource's document is the store's, which takes it in as it does at the copy's
             // start ([`Self::recall_member_resources`]).
             if collab_types::is_store_document(document_id) {
-                self.follow_member_document(&mut hosted, frame.author, &message);
+                self.follow_member_document(&mut hosted, author, &message);
                 let restored = self
-                    .replay_resource_write(&mut hosted, frame.author, &message)
+                    .replay_resource_write(&mut hosted, author, &message)
                     .await;
-                self.note_restored(&hosted, frame.author, &message, restored);
+                self.note_restored(&mut hosted, author, &message, restored);
                 match restored {
                     Restored::Taken | Restored::Held => took = true,
                     Restored::Waiting(metadata) => {
@@ -3059,15 +3073,16 @@ impl Workspaces {
                     }
                     Restored::Lost(_) | Restored::NotOurs => {}
                 }
-            } else if hosted.take_served(frame.author, &message)
+            } else if hosted.take_served(author, &message)
                 || self
-                    .follow_kept_checked(&mut hosted, frame.author, message.clone())
+                    .follow_kept_checked(&mut hosted, author, message.clone())
                     .await
                     .changed
             {
-                self.tell_followers(&hosted, frame.author, &message, true)
-                    .await;
+                self.tell_followers(&hosted, author, &message, true).await;
                 took = true;
+            } else if envelope.encryption.is_some() {
+                hosted.keep_unopened(author, &message);
             }
             // The keys may have made a kept record readable: whoever follows it is told once it
             // is taken in, as reads do not wait for this copy's lock and would find it missing.
@@ -3084,11 +3099,18 @@ impl Workspaces {
     /// for from `author` ([`super::still_arriving`]); one it took in, or held already, is here.
     fn note_restored(
         &self,
-        hosted: &HostedWorkspace,
+        hosted: &mut HostedWorkspace,
         author: [u8; 32],
         message: &NeighbourMsg,
         restored: Restored,
     ) {
+        // A write it cannot open yet is tried again as this device's keys change, and one it took
+        // in is tried no more.
+        match restored {
+            Restored::Waiting(_) | Restored::Lost(_) => hosted.keep_unopened(author, message),
+            Restored::Taken | Restored::Held => hosted.taken_in(message),
+            Restored::NotOurs => {}
+        }
         let NeighbourMsg::AppDocument {
             document_id,
             readers,
@@ -3452,10 +3474,17 @@ impl Workspaces {
                 let restored = self
                     .replay_resource_write(&mut hosted, author, message)
                     .await;
-                self.note_restored(&hosted, author, message, restored);
+                self.note_restored(&mut hosted, author, message, restored);
                 // Sealed under an epoch whose key is not here yet, or not placed yet: the copy's
                 // wait for keys takes it in once they advance.
                 watch_keys = !matches!(restored, Restored::Taken | Restored::Held);
+            } else if !taken
+                && matches!(message, NeighbourMsg::AppDocument { envelope, .. }
+                    if envelope.encryption.is_some())
+            {
+                // Landed in the replica, but sealed under keys the copy could not open: a change
+                // of keys tries it again.
+                hosted.keep_unopened(author, message);
             }
             self.tell_followers(&hosted, author, message, history).await;
             self.wrote(workspace, app_id, document_id);
@@ -3471,6 +3500,12 @@ impl Workspaces {
             // service) is still the apps' to show, which may hold its keys.
             self.hand_on(&hosted, author, message, history);
             watch_keys = collab_types::is_store_document(document_id);
+            if watch_keys
+                || matches!(message, NeighbourMsg::AppDocument { envelope, .. }
+                    if envelope.encryption.is_some())
+            {
+                hosted.keep_unopened(author, message);
+            }
         }
         // A write of this device's own the serving device sent is one this
         // device made before it lost what it held, an empty disk after a move:
@@ -3639,8 +3674,8 @@ fn named_copy(reading: &super::readings::Reading) -> (String, StatePeer) {
     let name = peer.governance().workspace_name().unwrap_or_default();
     (name, peer)
 }
-/// How many frames each recall of a member copy read, for a test to say a recall reads only what
-/// arrived since the one before.
+/// How many frames each recall of a member copy read, and each pass as its keys changed tried,
+/// for a test to say neither reads the whole history again.
 #[cfg(test)]
 pub(crate) mod recalls {
     use std::sync::Mutex;
@@ -3661,5 +3696,57 @@ pub(crate) mod recalls {
             .filter(|(of, _)| of == workspace)
             .map(|(_, frames)| *frames)
             .collect()
+    }
+
+    static TRIED: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+
+    pub(super) fn tried(workspace: &str, frames: usize) {
+        TRIED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((workspace.to_owned(), frames));
+    }
+
+    /// The frames each pass of `workspace` as its keys changed tried to take in, in order.
+    pub(crate) fn tried_of(workspace: &str) -> Vec<usize> {
+        TRIED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|(of, _)| of == workspace)
+            .map(|(_, frames)| *frames)
+            .collect()
+    }
+}
+
+/// The frames a member copy kept and could not take in yet, by line and number, with their
+/// authors ([`HostedWorkspace::unopened`]).
+pub(super) type Unopened = std::collections::BTreeMap<
+    (tilo_peer_state::store::Lineage, u64),
+    ([u8; 32], NeighbourMsg),
+>;
+
+impl HostedWorkspace {
+    /// Keep `author`'s write `message`, which this copy could not take in, to try again as this
+    /// device's keys change: once the first try after the copy started read the whole history.
+    fn keep_unopened(&mut self, author: [u8; 32], message: &NeighbourMsg) {
+        let (Some(unopened), Ok(frame)) = (
+            self.unopened.as_mut(),
+            tilo_peer_state::store::Frame::of(message),
+        ) else {
+            return;
+        };
+        unopened.insert((frame.lineage, frame.seq), (author, message.clone()));
+    }
+
+    /// `message` was taken in: it is tried no more.
+    fn taken_in(&mut self, message: &NeighbourMsg) {
+        let (Some(unopened), Ok(frame)) = (
+            self.unopened.as_mut(),
+            tilo_peer_state::store::Frame::of(message),
+        ) else {
+            return;
+        };
+        unopened.remove(&(frame.lineage, frame.seq));
     }
 }

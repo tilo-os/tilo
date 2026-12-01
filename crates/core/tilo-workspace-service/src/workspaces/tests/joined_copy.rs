@@ -482,6 +482,79 @@ async fn a_write_carrying_the_first_change_the_copy_holds_already_writes_only_it
     home.shutdown().await;
 }
 
+/// The desk joins before the group lets it in, so it keeps the home device's note unopened. Its
+/// first pass reads the whole history; once the keys arrive, a pass tries only what it could not
+/// open, and a pass after it took that in tries nothing.
+#[tokio::test]
+async fn a_change_of_keys_tries_only_what_the_copy_could_not_open() {
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
+    let home_device = hex::encode(home.workspaces().signing_device().cert.device_public_key);
+    let tried = || crate::workspaces::member::recalls::tried_of(&workspace);
+    tilo_test_env::within("the desk keeps the home device's note for its keys", async {
+        loop {
+            let waiting = desk.workspaces().still_arriving().waits.iter().any(|wait| {
+                wait.workspace == workspace
+                    && wait.device == home_device
+                    && wait.what == WaitingFor::Keys
+                    && wait.label == "home"
+            });
+            if waiting && !tried().is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let before_the_keys = tried().len();
+
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    tilo_test_env::within("the desk reads the home device's note", async {
+        while !reads_note(desk.workspaces(), &workspace, "home").await {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    desk.workspaces().take_in_what_keys_open(&workspace).await;
+
+    let workspaces = desk.workspaces();
+    let workspace_id = workspaces
+        .workspace(&workspace)
+        .await
+        .expect("the desk's copy")
+        .lock()
+        .await
+        .workspace_id();
+    let history = workspaces
+        .inner
+        .records
+        .retained_after(workspace_id, &[])
+        .await
+        .expect("the history the desk keeps")
+        .len();
+    let since = tried().split_off(before_the_keys);
+    assert!(
+        since.iter().any(|frames| *frames > 0),
+        "a pass as the keys arrived tried the note: {since:?}"
+    );
+    assert!(
+        since.iter().all(|frames| *frames < history),
+        "no pass after the first read the whole history of {history}: {since:?}"
+    );
+    assert_eq!(
+        since.last(),
+        Some(&0),
+        "a pass after the note was taken in tries nothing: {since:?}"
+    );
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
 /// The ask the home device would be sent for its note `note`, by the device `requester`, naming
 /// `author` as the note's writer.
 async fn ask_for(

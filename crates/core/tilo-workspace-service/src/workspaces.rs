@@ -420,6 +420,11 @@ pub struct HostedWorkspace {
     /// resources ([`Workspaces::recall_member_resources`]): a recall takes in only what was kept
     /// after. A line stops at a frame that waits for keys, so the recall after them takes it in.
     recalled: Vec<tilo_peer_state::store::Cursor>,
+    /// For a member copy, the frames it kept and could not take in yet, by line and number:
+    /// sealed under keys this device does not hold, or under a genesis that lost
+    /// ([`Workspaces::take_in_what_keys_open`] tries them again as its keys change). `None` until
+    /// that first runs, reading the whole history the store keeps.
+    unopened: Option<member::Unopened>,
     /// Wakes [`Workspaces::take_part_in_keys`] when a kept write arrives that this device's keys
     /// cannot open yet: the pass that takes such writes in runs again once they can.
     keys_wanted: Arc<tokio::sync::Notify>,
@@ -695,6 +700,7 @@ impl HostedWorkspace {
             handed_by: holding::handed_by(&path),
             member: member::member_of(&path),
             recalled: Vec::new(),
+            unopened: None,
             keys_wanted: Arc::new(tokio::sync::Notify::new()),
             path,
             device: device.cloned(),
