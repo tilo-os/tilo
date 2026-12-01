@@ -1269,7 +1269,9 @@ async fn dispatch(
         RemoteActionMessage::ResourceRead {
             correlation, read, ..
         } => {
-            if let Some(answer) = published_read_answer(services, correlation, &read).await? {
+            if let Some(answer) =
+                published_read_answer(services, named.as_ref(), correlation, &read).await?
+            {
                 return Ok(answer);
             }
             read_answer(
@@ -1311,10 +1313,11 @@ async fn dispatch(
 }
 
 /// The frame the device's services publish `read` as, where they publish it (this device's
-/// server settings), read as the app the read names: `None` where they do not, and the device's
+/// server settings), read as the app that reads it: `None` where they do not, and the device's
 /// reader of its workspaces answers instead.
 async fn published_read_answer(
     services: &ShellServices,
+    named: Option<&Caller>,
     correlation: u64,
     read: &ResourceReadRequest,
 ) -> Result<Option<RemoteActionMessage>, String> {
@@ -1324,12 +1327,13 @@ async fn published_read_answer(
     let Some(published) = &services.published else {
         return Ok(None);
     };
-    let Some(revision) = published_revision(published, read).await? else {
+    let reader = published_reader(named, read);
+    let Some(revision) = published_revision(published, &reader, read).await? else {
         return Ok(None);
     };
     Ok(Some(RemoteActionMessage::ResourceReading {
         correlation,
-        result: published_read(published, read, revision)
+        result: published_read(published, &reader, read, revision)
             .await
             .map_err(|reason| ActionCallError::Unavailable { reason }),
     }))
@@ -1405,20 +1409,37 @@ fn named_caller(
     Ok(caller.in_new_execution())
 }
 
+/// Who reads `read` of what the device's services publish: the app or agent the shell names on
+/// its link (`named`), which the session that runs it attests, as the app it acts through, or no
+/// app for an agent acting through none; the shell itself, the person's own session, only where
+/// it names nobody. A read names whose records it reads (`read.app`), never who reads them, so
+/// no caller borrows an app's standing by naming it.
+fn published_reader(named: Option<&Caller>, read: &ResourceReadRequest) -> ServiceCaller {
+    let app_id = match named {
+        Some(named) => named
+            .acting()
+            .app()
+            .map(|app| app.as_str().to_owned())
+            .unwrap_or_default(),
+        None => read.app.clone(),
+    };
+    ServiceCaller {
+        app_id,
+        workspace: read.workspace.clone(),
+        opened_for: None,
+    }
+}
+
 /// Whether the device's services publish `record`, decided for `caller`: `None` when none here
 /// publishes it, so the read falls to the workspaces' records; why `caller` may not read it,
 /// when one does.
 async fn published_revision(
     published: &Arc<dyn PublishedResources>,
+    caller: &ServiceCaller,
     read: &ResourceReadRequest,
 ) -> Result<Option<u64>, String> {
-    let caller = ServiceCaller {
-        app_id: read.app.clone(),
-        workspace: read.workspace.clone(),
-        opened_for: None,
-    };
     let asked = published
-        .snapshot(&caller, &read.record)
+        .snapshot(caller, &read.record)
         .await
         .map_err(|_| "the device's read stopped before it answered".to_owned())?;
     match asked {
@@ -1440,22 +1461,18 @@ fn held_for(wait_ms: u32) -> std::time::Duration {
 /// `revision` when the read waits for it.
 pub(super) async fn published_read(
     published: &Arc<dyn PublishedResources>,
+    caller: &ServiceCaller,
     read: &ResourceReadRequest,
     revision: u64,
 ) -> Result<String, String> {
-    let caller = ServiceCaller {
-        app_id: read.app.clone(),
-        workspace: read.workspace.clone(),
-        opened_for: None,
-    };
     let mut current = published
-        .snapshot(&caller, &read.record)
+        .snapshot(caller, &read.record)
         .await
         .map_err(|_| "the device's read stopped before it answered".to_owned())??;
     let waited = read.wait_ms.unwrap_or(0);
     if read.after.as_deref() == Some(revision.to_string().as_str()) && waited > 0 {
         let (sink, mut readings) = tokio::sync::mpsc::unbounded_channel();
-        let watch = published.watch(&caller, &read.record, sink)?;
+        let watch = published.watch(caller, &read.record, sink)?;
         let waiting = async {
             while let Some(runtime_collab::wire::Event::Reading {
                 revision: moved,

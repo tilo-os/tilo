@@ -383,6 +383,12 @@ async fn device_with_shell() -> Device {
     device_carrying(Some(echoed_live()), None).await
 }
 
+/// A device whose daemon carries no live session and serves the shell's link what `published`
+/// publishes.
+async fn device_publishing(published: Arc<dyn PublishedResources>) -> Device {
+    device_serving(None, None, Some(published)).await
+}
+
 /// The device's live session as the daemon carries a shell's link into it: each byte the link
 /// sends comes back on it, until the shell closes it.
 fn echoed_live() -> crate::shell::LiveLinks {
@@ -399,6 +405,15 @@ fn echoed_live() -> crate::shell::LiveLinks {
 async fn device_carrying(
     live: Option<crate::shell::LiveLinks>,
     native_parts: Option<crate::shell::ShellNativeParts>,
+) -> Device {
+    device_serving(live, native_parts, None).await
+}
+
+/// [`device_carrying`], with the shell's link served what `published` publishes, or nothing.
+async fn device_serving(
+    live: Option<crate::shell::LiveLinks>,
+    native_parts: Option<crate::shell::ShellNativeParts>,
+    published: Option<Arc<dyn PublishedResources>>,
 ) -> Device {
     let dir = tempfile::tempdir().unwrap();
     super::tests::secure_socket_parent(dir.path()).unwrap();
@@ -446,7 +461,7 @@ async fn device_carrying(
                 document_writes: Arc::new(|| tokio::sync::broadcast::channel(1).1),
                 actions: Arc::new(NoDocuments),
                 standing: Arc::new(Published),
-                published: None,
+                published,
                 workspaces: host.workspaces().clone(),
                 device_itself: crate::services::DeviceSelf::for_tests(),
                 identity: None,
@@ -1619,6 +1634,125 @@ impl PublishedResources for Still {
     }
 }
 
+/// What the device publishes for Settings alone, as its server settings are: read by Settings,
+/// and refused to every other app, naming the app it refused.
+struct SettingsOnly;
+
+impl PublishedResources for SettingsOnly {
+    fn snapshot(
+        &self,
+        caller: &Caller,
+        _: &str,
+    ) -> tokio::sync::oneshot::Receiver<Result<Reading, String>> {
+        let (reply, answered) = tokio::sync::oneshot::channel();
+        let _ = reply.send(if caller.app_id == "so.tilo.settings" {
+            Ok((3, Some(br#"{"listening":true}"#.to_vec())))
+        } else {
+            Err(format!("{} does not read Settings' own", caller.app_id))
+        });
+        answered
+    }
+    fn watch(
+        &self,
+        _: &Caller,
+        _: &str,
+        _: tokio::sync::mpsc::UnboundedSender<Event>,
+    ) -> Result<ResourceWatch, String> {
+        Err("not followed here".to_owned())
+    }
+    fn unwatch(&self, _: ResourceWatch) {}
+    fn invoke(
+        &self,
+        _: &Caller,
+        _: &str,
+        _: &str,
+        _: Vec<u8>,
+    ) -> tokio::sync::oneshot::Receiver<Receipt> {
+        let (reply, answered) = tokio::sync::oneshot::channel();
+        let _ = reply.send(Receipt::Accepted);
+        answered
+    }
+}
+
+/// A read the session relays on the shell's link is decided as the app it relays it for, as the
+/// session names it on the link: an app that names Settings, or any other app, as the one whose
+/// reading it reads is refused, while Settings, and the person's own shell, read it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_read_relayed_for_an_app_is_decided_as_that_app_whatever_app_it_names() {
+    use tilo_actions::remote::{RemoteActionMessage, ResourceReads as _};
+    let host = device_publishing(Arc::new(SettingsOnly)).await;
+    // The link the daemon makes for the shell of the person whose device it is.
+    let own = host.record_host.workspaces().device_cert().clone();
+    let secret = host.links.make(ShellCaller {
+        person: own.user_public_key,
+    });
+    let mut opening = runtime_collab::wire::shell::SHELL_MAGIC.to_vec();
+    opening.extend_from_slice(&secret);
+    let shell = runtime_collab::ShellClient::open(
+        Endpoint::connect(&host.daemon_socket, &opening)
+            .await
+            .stream,
+    )
+    .0;
+    let dispatch = Arc::new(shell.dispatch());
+    let workspace = host.workspace.clone();
+    let read = |app: &str| tilo_actions::remote::ResourceReadRequest {
+        workspace: workspace.clone(),
+        app: app.to_owned(),
+        record: "mcp.server".to_owned(),
+        joined: false,
+        wait_ms: None,
+        after: None,
+        answer: tilo_actions::remote::ReadAnswer::Reading,
+    };
+    let person =
+        tilo_actions::remote::Caller::authenticated(own.user_public_key, own.device_public_key)
+            .in_workspace(workspace.clone());
+    let through = |app: &str| {
+        tilo_actions::remote::Caller::authenticated(own.user_public_key, [21; 32])
+            .in_workspace(workspace.clone())
+            .through_app(app)
+    };
+    let answered = |caller: tilo_actions::remote::Caller, named: &str| {
+        let dispatch = Arc::clone(&dispatch);
+        let read = read(named);
+        async move {
+            let RemoteActionMessage::ResourceReading { result, .. } =
+                dispatch.answer_read(&caller, 0, read).await
+            else {
+                panic!("the read is answered as a reading");
+            };
+            result
+        }
+    };
+    for (app, named) in [
+        ("so.tilo.notes", "so.tilo.settings"),
+        ("so.tilo.notes", "so.tilo.vault"),
+    ] {
+        let refused = answered(through(app), named).await;
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|error| error.to_string().contains("so.tilo.notes does not read")),
+            "{app} naming {named} is refused as itself: {refused:?}"
+        );
+    }
+    let settings = answered(through("so.tilo.settings"), "so.tilo.settings").await;
+    assert!(
+        settings
+            .as_deref()
+            .is_ok_and(|read| read.contains("listening")),
+        "Settings reads its own: {settings:?}"
+    );
+    let shell = answered(person, "so.tilo.settings").await;
+    assert!(
+        shell
+            .as_deref()
+            .is_ok_and(|read| read.contains("listening")),
+        "the person's own shell reads it: {shell:?}"
+    );
+}
+
 /// A follow of a resource the device publishes that asks to wait longer than any provider holds
 /// a read is answered within that limit with the reading as it stands, so its caller asks again
 /// rather than a call held open past the limit everything else keeps.
@@ -1635,7 +1769,12 @@ async fn a_follow_that_asks_to_wait_long_is_answered_within_the_remote_wait() {
         answer: tilo_actions::remote::ReadAnswer::Reading,
     };
     let asked = tokio::time::Instant::now();
-    let reading = super::shell::published_read(&published, &follow, 7).await;
+    let reader = Caller {
+        app_id: "so.tilo.settings".to_owned(),
+        workspace: "the-workspace".to_owned(),
+        opened_for: None,
+    };
+    let reading = super::shell::published_read(&published, &reader, &follow, 7).await;
     assert!(
         asked.elapsed() <= tilo_actions::remote::MAX_REMOTE_WAIT,
         "the follow was held {:?}, past {:?}",
