@@ -116,7 +116,9 @@ impl Workspaces {
     }
 }
 
-#[cfg(test)]
+// The person's record actions this asks are applied by the resource actions, which only a build
+// with agents registers.
+#[cfg(all(test, feature = "agents"))]
 mod tests {
     use super::super::fixtures::{hosting_device, test_host};
     use super::super::person_workspace::devices::{DEVICES, Devices};
