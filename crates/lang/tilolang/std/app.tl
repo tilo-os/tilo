@@ -1416,8 +1416,9 @@ view suggestions<R>(of: R) {
 }
 
 /// What happened to `of`, newest first, as the platform folds its history (`steps`): each step,
-/// consecutive changes by one person or by one run, is an entry saying who made it, what
-/// they did and when — one sentence, wrapping as a sentence does, the face of whoever made it
+/// consecutive changes of one act — one invocation, one gesture of typing — or, naming no act, by
+/// one person or in one run, is an entry saying who made it, what they did and when — one
+/// sentence, wrapping as a sentence does, the face of whoever made it
 /// beside it. What they did is what its one change says (`v.line`), worked out from the
 /// fields the change wrote, the person looking as "You" — or, where every change the step folds
 /// is one action's and that action's words say how many, the step's own words ("wrote 7
@@ -1459,6 +1460,13 @@ view history<R>(of: R) {
         ui.Scroll(fill_height: true) {
             page {
                 section(phrase("tilolang-history-of", title: name_of)) {
+                    // How many acts the page holds: a burst of typing is one, however many
+                    // letters it wrote, and each step below says what its own act did.
+                    ui.Text(
+                        phrase("tilolang-history-changes", count: count_changes(steps, 0)),
+                        role: .caption,
+                        secondary: true,
+                    )
                     // A version a person picked that cannot be read here says why, in words.
                     if problem != "" {
                         ui.Text(problem, role: .caption, secondary: true)

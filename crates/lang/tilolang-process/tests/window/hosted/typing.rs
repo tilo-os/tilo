@@ -41,13 +41,25 @@ fn steps(session: &Session) -> Vec<usize> {
     let mut steps: Vec<usize> = Vec::new();
     let mut previous: Option<tilolang_tilo::runtime::store::Version> = None;
     for version in versions(session) {
+        // The rule the store's history folds by: one run, one gesture or one invocation is one
+        // act, and changes naming none of them fold beside one another when one person made them.
         let same = previous.as_ref().is_some_and(|last| {
-            last.who == version.who
-                && match (&last.gesture, &version.gesture) {
-                    (Some(last), Some(now)) => last == now,
-                    (None, None) => true,
-                    _ => false,
-                }
+            let one = |last: &Option<String>, now: &Option<String>| last.is_some() && last == now;
+            let one_run = last
+                .run
+                .as_ref()
+                .zip(version.run.as_ref())
+                .is_some_and(|(last, now)| last.id == now.id);
+            let no_act = |version: &tilolang_tilo::runtime::store::Version| {
+                version.run.is_none() && version.gesture.is_none() && version.invocation.is_none()
+            };
+            one_run
+                || one(&last.gesture, &version.gesture)
+                || one(&last.invocation, &version.invocation)
+                || (no_act(last)
+                    && no_act(&version)
+                    && last.who.is_some()
+                    && last.who == version.who)
         });
         match steps.last_mut() {
             Some(step) if same => *step = step.saturating_add(1),

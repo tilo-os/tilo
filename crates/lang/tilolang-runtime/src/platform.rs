@@ -4260,26 +4260,30 @@ fn run_value(run: &crate::store::Run) -> Value {
 }
 
 /// What the version `version` of an app's own store records of the act it is one change of: who
-/// made it, and the run it was made in. A store's history folds a person's changes beside each
-/// other into one step, and the changes of one run into one.
+/// made it, the run it was made in, the gesture it is one keystroke of, and the invocation it ran
+/// in. The changes of one run, one gesture or one invocation are one step; a change naming none
+/// of them folds beside another the same person made.
 fn step_facts(version: &crate::store::Version) -> StepFacts<'_> {
     StepFacts {
         who: version.who.as_ref().map(Actor::id),
         run: version.run.as_ref().map(|run| run.id.as_str()),
-        ..StepFacts::default()
+        gesture: version.gesture.as_deref(),
+        invocation: version.invocation.as_deref(),
     }
 }
 
 /// The acts the versions of one step (oldest first) are, each a run of them in order: versions
-/// of one change (one command over many items), or of one gesture (the keystrokes of one burst
-/// of typing), are one act.
+/// of one change (one command over many items), of one gesture (the keystrokes of one burst of
+/// typing), or of one invocation (one action and the actions it called, which the store writes
+/// a burst of keystrokes as), are one act.
 fn acts_of(step: &[crate::store::Version]) -> Vec<&[crate::store::Version]> {
     let mut acts = Vec::new();
     let mut start = 0;
     for (at, pair) in step.windows(2).enumerate() {
         let [before, next] = pair else { continue };
         let continues = before.change == next.change
-            || (before.gesture.is_some() && before.gesture == next.gesture);
+            || (before.gesture.is_some() && before.gesture == next.gesture)
+            || (before.invocation.is_some() && before.invocation == next.invocation);
         if !continues {
             acts.push(step.get(start..=at).unwrap_or_default());
             start = at.saturating_add(1);

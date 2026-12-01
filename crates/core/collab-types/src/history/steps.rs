@@ -1052,22 +1052,37 @@ pub fn step_in_effect(
 /// ([`tilo_resource::history::same_step`], the one rule every store's history
 /// reads).
 pub fn same_step(last: &Version, next: &Version) -> bool {
-    history::same_step(&step_facts(last), &step_facts(next))
+    let (last_gesture, last_invocation) = act_ids(last);
+    let (next_gesture, next_invocation) = act_ids(next);
+    history::same_step(
+        &StepFacts {
+            gesture: last_gesture.as_deref(),
+            invocation: last_invocation.as_deref(),
+            ..StepFacts::default()
+        },
+        &StepFacts {
+            gesture: next_gesture.as_deref(),
+            invocation: next_invocation.as_deref(),
+            ..StepFacts::default()
+        },
+    )
 }
 
 /// What the change `version` records of the act it is one change of: the gesture it is one change
-/// of and the invocation that made it. A record's steps are the gestures and invocations that
-/// made its changes: a run is undone as a scope of its own ([`Scope::Session`]), and a person's
-/// changes beside each other are steps of their own, so neither folds here.
-fn step_facts(version: &Version) -> StepFacts<'_> {
+/// of and the invocation that made it, as the change names them. A record's steps are the
+/// gestures and invocations that made its changes: a run is undone as a scope of its own
+/// ([`Scope::Session`]), and a person's changes beside each other are steps of their own, so
+/// neither folds here.
+fn act_ids(version: &Version) -> (Option<String>, Option<String>) {
     let Some(context) = version.context.as_ref() else {
-        return StepFacts::default();
+        return (None, None);
     };
-    StepFacts {
-        gesture: context.gesture.as_ref(),
-        invocation: context.source_invocation.as_ref(),
-        ..StepFacts::default()
-    }
+    (
+        context.gesture.map(|gesture| gesture.0.to_string()),
+        context
+            .source_invocation
+            .map(|invocation| invocation.to_string()),
+    )
 }
 
 /// What `undo` would take back for `scope` now: its last `limit` steps in

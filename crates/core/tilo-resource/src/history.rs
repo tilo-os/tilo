@@ -136,10 +136,13 @@ pub struct StepFacts<'a> {
     pub who: Option<&'a str>,
     /// The run it was made in: an agent's connection, a task's run.
     pub run: Option<&'a str>,
-    /// The gesture it is one change of: the keystrokes of one burst of typing.
-    pub gesture: Option<&'a tilo_actions::ActionId>,
-    /// The invocation it is one change of: one action and the actions it called.
-    pub invocation: Option<&'a tilo_actions::InvocationId>,
+    /// The gesture it is one change of: the keystrokes of one burst of typing, as the change
+    /// names it. Two stores keep their ids their own way (a record's typed id, an app store's
+    /// text), so a step compares the ids each store wrote, never one store's with another's.
+    pub gesture: Option<&'a str>,
+    /// The invocation it is one change of: one action and the actions it called, as the change
+    /// names it, compared as [`StepFacts::gesture`] is.
+    pub invocation: Option<&'a str>,
 }
 
 /// Whether `next`, the change after `last`, is a change of the same step of
@@ -880,8 +883,8 @@ mod tests {
         phase one_act_is_one_step_and_a_person_alone_is_one_step_beside_their_changes;
         {
             use tilo_actions::{ActionId, InvocationId};
-            let (gesture, other) = (ActionId::new(), ActionId::new());
-            let (invocation, elsewhere) = (InvocationId::new(), InvocationId::new());
+            let (gesture, other) = (ActionId::new().0.to_string(), ActionId::new().0.to_string());
+            let (invocation, elsewhere) = (InvocationId::new().to_string(), InvocationId::new().to_string());
             let unnamed = |who| StepFacts {
                 who: Some(who),
                 ..StepFacts::default()
