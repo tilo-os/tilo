@@ -62,13 +62,15 @@ fn a_delivered_call_answers_the_record_the_app_made() {
     );
 }
 
-/// A delivered action that answers several resources shows the first of them: a window shows one
-/// page, and a bulk answer opens no pile of them.
+/// A delivered action that answers several resources moves no window: the caller is answered with
+/// both, and the window the app shows stays on the place it showed, as an agent's call does.
 #[test]
-fn a_delivered_call_that_answers_several_shows_the_first() {
+fn a_delivered_call_that_answers_several_moves_no_window() {
     let mut session = Session::new(HANDMADE, "ada");
     let root = format!("tl:{HANDMADE}:{}", root_id(&session, HANDMADE));
     let pair = crate::change_marks::action_id(&mut session, &root, "New pair");
+    let before = session.instance().instance().level_resources();
+    let title = session.hosted().window_title().map(str::to_owned);
     let made = session
         .invoke(None, None, &root, &pair, &serde_json::Map::new())
         .expect("the pair is made");
@@ -80,19 +82,18 @@ fn a_delivered_call_that_answers_several_shows_the_first() {
     );
     session.settle();
     assert_eq!(
-        session.hosted().window_title(),
-        Some("One"),
-        "the window shows the first book the answer names"
+        session.hosted().window_title().map(str::to_owned),
+        title,
+        "the window stays where it was"
     );
     let shown = session.instance().instance().level_resources();
-    assert!(
-        shown.contains(&made.resources[0]),
-        "the page it opened is the first of them: {shown:?}"
-    );
-    assert!(
-        !shown.contains(&made.resources[1]),
-        "and no page for the second: {shown:?}"
-    );
+    for named in &made.resources {
+        assert!(
+            !shown.contains(named),
+            "the call opened no page for {named}: {shown:?}"
+        );
+    }
+    assert_eq!(shown, before, "the window shows the place it showed");
     // The window that ran the call showed the place itself: no second window was asked for.
     assert!(
         !session.sent.borrow().iter().any(|request| matches!(

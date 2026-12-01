@@ -857,14 +857,14 @@ fn sections(node: &UiNode) -> Vec<(String, Vec<String>)> {
 fn a_new_channel_is_in_the_sidebar_before_anyone_writes_and_every_channel_under_its_category() {
     let mut session = Session::new(CHAT, "ada");
     let shell = composed(&mut session);
-    assert_eq!(
+    assert_ne!(
         shell.props.get("nothing_listed"),
         Some(&Value::Bool(true)),
-        "the window says it lists nothing"
+        "the places list the workspace's agent from the first day"
     );
     assert!(
-        part_of(&shell, "sidebar").is_empty(),
-        "the places draw no second state"
+        !part_of(&shell, "sidebar").is_empty(),
+        "the places stand in the sidebar"
     );
     let empty = shell.of_kind("ui.EmptyState");
     assert_eq!(empty.len(), 1, "one state, once: {empty:?}");

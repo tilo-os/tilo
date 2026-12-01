@@ -8,6 +8,10 @@ use std::time::Duration;
 /// How long the spare is left alone before its frames are counted.
 const WINDOW: Duration = Duration::from_millis(500);
 
+/// How long the spare may take to start and settle its first frames: a build server under load
+/// starts a process in seconds, never a reason to read a quiet window as a spinning one.
+const STARTUP: Duration = Duration::from_secs(60);
+
 #[test]
 fn an_idle_host_started_as_a_spare_settles_its_frames_and_then_sleeps() {
     // The device starts a spare on its process link with a storage directory of its own
@@ -45,9 +49,17 @@ fn an_idle_host_started_as_a_spare_settles_its_frames_and_then_sleeps() {
         }
     });
 
-    // The process is left alone: nothing reaches it, so nothing should wake it.
-    std::thread::sleep(WINDOW);
+    // The process is left alone once it settled its frames: nothing reaches it after, so nothing
+    // should wake it again. How long the process takes to start is the machine's, never a reason
+    // for the test to fail: the settle is waited for, and what the wait counts is the quiet
+    // after it.
+    let beginning = std::time::Instant::now();
+    while frames.load(Ordering::SeqCst) == 0 && beginning.elapsed() < STARTUP {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     let taken = frames.load(Ordering::SeqCst);
+    std::thread::sleep(WINDOW);
+    let after = frames.load(Ordering::SeqCst);
     // Still running: it settled its frames and is asleep in its wait, not spinning and not gone.
     let running = child.try_wait().unwrap().is_none();
 
@@ -63,7 +75,11 @@ fn an_idle_host_started_as_a_spare_settles_its_frames_and_then_sleeps() {
     );
     assert_eq!(
         taken, 1,
-        "an idle spare settled {taken} frames in {WINDOW:?} and then slept: it should settle one \
-         frame and wait, not run a frame every few milliseconds"
+        "an idle spare settles one frame, not one every few milliseconds"
+    );
+    assert_eq!(
+        after, taken,
+        "an idle spare settled {after} frames in {WINDOW:?} while nothing reached it: it should \
+         wait rather than run a frame every few milliseconds"
     );
 }

@@ -152,11 +152,10 @@ fn rects_named(
         .collect()
 }
 
-/// Write the window as `<name>-light.png` and `<name>-dark.png` under the worktree's scratch,
-/// where the shots of a change are kept.
+/// Write the window as `<name>-light.png` and `<name>-dark.png` under the build's own scratch,
+/// where a run keeps its shots: a build tree is read-only, and the output is fetched from here.
 fn shoot_here<W: crate::change_marks::Driven>(app: &mut W, name: &str, settle: impl Fn(&mut W)) {
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../.claude/scratch/p2a-shots");
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("p2a-shots");
     std::fs::create_dir_all(&dir).expect("the shots' directory is written");
     for (shade, theme) in [("light", ui::Theme::light()), ("dark", ui::Theme::dark())] {
         app.harness().set_theme(theme);
@@ -175,10 +174,13 @@ fn field_with_placeholder(
     placeholder: &str,
 ) -> [f64; 4] {
     let nodes = app.harness().a11y_nodes();
+    // The field is named by the words it shows while it is empty: a field given no name of its
+    // own is its hint's, so a reader and this test find it by either.
     let bounds = nodes.iter().find_map(|(_, node)| {
-        (node.placeholder().map(str::trim) == Some(placeholder))
-            .then(|| node.bounds())
-            .flatten()
+        (node.placeholder().map(str::trim) == Some(placeholder)
+            || node.label().map(str::trim) == Some(placeholder))
+        .then(|| node.bounds())
+        .flatten()
     });
     let rect = bounds.unwrap_or_else(|| panic!("no field takes {placeholder}"));
     [rect.x0, rect.y0, rect.x1, rect.y1]

@@ -92,10 +92,18 @@ fn a_toolkit_pick_asks_the_persons_chooser_the_session_opened() {
 }
 
 /// The emoji picker a note's Add reaction opens stands over the note's discussion: a click on a
-/// tile drawn over the comment field is the tile's, and picks its emoji, never the field's.
+/// tile drawn over the comment field is the tile's, never the field's. The tile over the field
+/// is the picker's own Add tile, which asks the person's chooser for the picture it adds.
 #[test]
 fn a_click_on_the_pickers_tile_over_the_comment_field_picks_the_tile() {
     let _settled = ui::motion::testing::settled();
+    let picture = std::sync::Arc::new(OnePicture {
+        name: "dot.png",
+        png: b"\x89PNG\r\n\x1a\n".to_vec(),
+        asked: std::sync::Mutex::new(0),
+    });
+    let chooser: std::sync::Arc<dyn tilo_dialogs::FilePicker> = picture.clone();
+    Session::choosing_files_with(&chooser);
     let mut session = Session::notes();
     super::new_note(&mut session, "Party");
     session.window.press_named("Add reaction");
@@ -108,39 +116,29 @@ fn a_click_on_the_pickers_tile_over_the_comment_field_picks_the_tile() {
             .unwrap_or_else(|| panic!("the window draws {name:?}"))
     };
     let field = rect(&mut session, "Add a comment");
-    // A tile the picker draws over the comment field.
-    let tile = session
+    // The picker's Add tile, drawn over the comment field.
+    let (name, bounds) = session
         .window
         .a11y()
         .into_iter()
         .filter(|(_, node)| node.role() == ui::accesskit::Role::Button)
         .filter_map(|(_, node)| Some((node.label()?.to_owned(), node.bounds()?)))
-        .find(|(_, bounds)| {
+        .find(|(name, bounds)| {
             let (x, y) = (
                 f64::midpoint(bounds.x0, bounds.x1),
                 f64::midpoint(bounds.y0, bounds.y1),
             );
-            x > field.x0 && x < field.x1 && y > field.y0 && y < field.y1
-        });
-    let (name, bounds) = tile.expect("the picker stands over the comment field");
+            name == "Add emoji" && x > field.x0 && x < field.x1 && y > field.y0 && y < field.y1
+        })
+        .expect("the picker's Add tile stands over the comment field");
     session.window.click_at(
         f64::midpoint(bounds.x0, bounds.x1),
         f64::midpoint(bounds.y0, bounds.y1),
     );
     session.settle();
-    let shown = names(&mut session);
-    assert!(
-        !shown.iter().any(|label| label == "Emoji"),
-        "the click on {name:?} picks it, which closes the picker: {shown:?}"
+    assert_eq!(
+        picture.asked(),
+        1,
+        "the click on {name:?} is the picker's tile, and never the comment field's"
     );
-}
-
-/// Every name the window says now.
-fn names(session: &mut Session) -> Vec<String> {
-    session
-        .window
-        .a11y()
-        .into_iter()
-        .filter_map(|(_, node)| node.label().map(str::to_owned))
-        .collect()
 }

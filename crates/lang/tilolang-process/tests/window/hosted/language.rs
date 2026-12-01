@@ -68,10 +68,10 @@ fn a_hosted_windows_own_words_read_in_its_language() {
         "no word Tasks' package has in German is left in its source language: {shown:?}"
     );
 
-    // Chat's window: its sidebar, its new channel and the place it opens on read German.
+    // Chat's window: its sidebar and the first workspace's empty state read German.
     let mut chat = Session::in_language(CHAT, "ada", "de-DE");
     let shown = chat.shown();
-    for word in ["Kanäle", "Kein Kanal offen"] {
+    for word in ["Kanäle", "Noch keine Kanäle"] {
         assert!(
             shown.iter().any(|shown| shown == word),
             "Chat reads {word:?} in German: {shown:?}"

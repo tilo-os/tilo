@@ -75,7 +75,15 @@ fn a_later_build_that_changes_a_field_type_starts_over_on_the_same_data() {
             .iter()
             .fold(
                 source.replace("tags: Set<Text>", "tags: Set<Int>"),
-                |source, signature| tag_takes_int(&source, signature),
+                |source, signature| {
+                    // A package's source is several files: the action is edited in the file that
+                    // declares it, and the scenarios that only call it are edited below.
+                    if source.contains(signature) {
+                        tag_takes_int(&source, signature)
+                    } else {
+                        source
+                    }
+                },
             );
         source
             // A note's tags are numbers now: what its actions write and compare is one, while
