@@ -1028,8 +1028,8 @@ fn site_facts(asked: &tilo_actions::remote::asked::AskedFacts) -> Vec<String> {
 /// A key whose grant reaches one workspace asks a site for more than that: a new workspace,
 /// named and labelled, or another workspace of its person's to enter. The site founds nothing:
 /// it keeps each for a device that keeps the person's root, in the workspace the key reaches,
-/// asking what the key asked, labels and entry among it, and naming itself, its operator and
-/// its address as where a new workspace will live.
+/// asking what the key asked, labels and entry among it, and naming itself, as its device was
+/// certified, and its signed address as where a new workspace will live.
 #[tokio::test]
 async fn an_agents_make_beyond_its_grant_waits_at_a_site_for_its_persons_root() {
     let site = Site::new().await;
@@ -1050,7 +1050,7 @@ async fn an_agents_make_beyond_its_grant_waits_at_a_site_for_its_persons_root() 
     }
     let shown = site_facts(&asked.facts);
     assert_eq!(shown.len(), 2, "{shown:?}");
-    assert_eq!(shown[0], "Kept at: home, run by tilo.test");
+    assert_eq!(shown[0], "Kept at: home");
     assert!(
         shown[1].starts_with(&format!(
             "Address: {}",
@@ -1132,10 +1132,7 @@ async fn an_agents_make_on_its_persons_device_is_made_once_on_their_yes() {
     let invocation = waits.invocation();
     let asked = kept_at_root(workspaces, &waits).await;
     let question = taken_in(workspaces, &asked.at).await;
-    assert_eq!(
-        site_facts(&question.facts)[0],
-        "Kept at: home, run by tilo.test"
-    );
+    assert_eq!(site_facts(&question.facts)[0], "Kept at: home");
     answer_at_root(
         workspaces,
         at_root,

@@ -833,7 +833,7 @@ async fn an_agent_held_to_one_workspace_makes_another_only_at_its_persons_root()
             .facts
             .contains(&tilo_actions::remote::asked::Fact::new(
                 "Kept at",
-                "alice-home, run by tilo.test"
+                "alice-home"
             )),
         "the question names where it will live: {:?}",
         question.facts

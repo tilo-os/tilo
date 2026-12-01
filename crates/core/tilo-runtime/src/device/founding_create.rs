@@ -144,7 +144,8 @@ pub(crate) async fn ask(
         .map_err(NotFounded::Refused)?;
     let context = at_root::make_context(&own, &place).map_err(NotFounded::Refused)?;
     let facts = at_root::make_question(&creating.name, &own.device_label);
-    let facts = at_root::make_facts(facts, Some(&own), &request, &place);
+    let facts =
+        at_root::make_facts(facts, Some(&own), &request, &place).map_err(NotFounded::Refused)?;
     // Asked as this device, never signed as the person: the root's device decides it by the
     // person's grants for this device, and the person answers there what they leave to them.
     let asking =

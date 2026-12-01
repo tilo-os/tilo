@@ -68,19 +68,19 @@ impl Workspaces {
             .map_or_else(|| crate::i18n::workspace_name(None), str::to_owned);
         // The make itself waits at the person's root, as every make does: the call the asking
         // device signed, its site's address signed for the workspace it asks for beside it.
-        let id = args
-            .text("id")?
-            .map_or_else(|| crate::workspaces::at_root::made_id(request.invocation), str::to_owned);
-        let place = self
-            .make_place(&id)
-            .map_err(ActionCallError::refused)?;
+        let id = args.text("id")?.map_or_else(
+            || crate::workspaces::at_root::made_id(request.invocation),
+            str::to_owned,
+        );
+        let place = self.make_place(&id).map_err(ActionCallError::refused)?;
         let context = crate::workspaces::at_root::make_context(here, &place)
             .map_err(ActionCallError::refused)?;
         let own = tilo_server_protocol::servers::person_workspace_id(&person);
         let asking =
             Caller::authenticated(person, device.device_public_key).in_workspace(own.clone());
         let facts = crate::workspaces::at_root::make_question(&name, &device.device_label);
-        let facts = crate::workspaces::at_root::make_facts(facts, Some(device), request, &place);
+        let facts = crate::workspaces::at_root::make_facts(facts, Some(device), request, &place)
+            .map_err(ActionCallError::refused)?;
         let ended = self
             .ask_at_root(
                 &own,

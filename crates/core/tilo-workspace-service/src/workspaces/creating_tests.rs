@@ -269,17 +269,18 @@ async fn a_make_naming_a_site_an_agent_listed_founds_nothing() {
             (SERVERS.0, "tilo.servers", SERVERS.1),
             |doc| {
                 doc.set_actor(agent.clone());
-                let (automerge::Value::Object(automerge::ObjType::Map), servers) =
-                    doc.get(automerge::ROOT, "servers")
-                        .map_err(|error| error.to_string())?
-                        .ok_or("the servers record holds no list")?
+                let (automerge::Value::Object(automerge::ObjType::Map), servers) = doc
+                    .get(automerge::ROOT, "servers")
+                    .map_err(|error| error.to_string())?
+                    .ok_or("the servers record holds no list")?
                 else {
                     return Err("the servers record holds no list".to_owned());
                 };
                 let entry = doc
                     .put_object(
                         &servers,
-                        crate::workspaces::servers::device_id(&site_cert.device_public_key).as_str(),
+                        crate::workspaces::servers::device_id(&site_cert.device_public_key)
+                            .as_str(),
                         automerge::ObjType::Map,
                     )
                     .map_err(|error| error.to_string())?;
@@ -293,4 +294,103 @@ async fn a_make_naming_a_site_an_agent_listed_founds_nothing() {
         .await
         .expect("the agent lists the site in the person's servers record");
     refused_at_the_root(&desk, &site, &site_cert, &root).await;
+}
+
+/// Whether the person's servers record on `desk` lists the device `device`.
+async fn lists_site(desk: &TestHost, device: &[u8; 32]) -> bool {
+    let person = desk.workspaces().device_cert().user_public_key;
+    crate::workspaces::servers::read_on(
+        desk.workspaces(),
+        &tilo_action_policy::roles::person_workspace_id(&person),
+    )
+    .await
+    .is_ok_and(|servers| {
+        servers
+            .servers
+            .get(&crate::workspaces::servers::device_id(device))
+            .is_some()
+    })
+}
+
+/// `request`, approved by the person: the yes their root's device runs a make with.
+fn approved(
+    mut request: tilo_actions::remote::InvokeRequest,
+) -> tilo_actions::remote::InvokeRequest {
+    let record = tilo_actions::remote::asked::RecordRef {
+        workspace: tilo_action_policy::roles::person_workspace_id(&[0; 32]),
+        record: "asked".to_owned(),
+        device: None,
+    };
+    request.confirmation = Some(tilo_actions::remote::Confirmation::Asked(
+        tilo_actions::remote::asked::Approval::new(record, None),
+    ));
+    request
+}
+
+/// What the person is shown, what their yes lists and where a make is placed come from the
+/// site's address, signed for the workspace the make makes, and from nothing beside it. A place
+/// that carries a site's own words beside its signed address, or an address signed for another
+/// workspace, is refused on their yes before anything is listed or founded.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_yes_lists_and_places_only_the_site_its_signed_address_names() {
+    use tilo_actions::remote::Caller;
+
+    let desk_state = tempfile::tempdir().unwrap();
+    let site_state = tempfile::tempdir().unwrap();
+    let desk = desk(desk_state.path()).await;
+    let root = SigningKey::from_bytes(&[1; 32]);
+    let (site_key, site_cert) = device_cert(&root, "elsewhere", DeviceCapabilities::member());
+    let site = test_host(site_state.path(), &site_key, &site_cert).await;
+    let person = site_cert.user_public_key;
+    let own = tilo_action_policy::roles::person_workspace_id(&person);
+    let desk_workspaces = desk.workspaces();
+    let store = desk_workspaces.asked_store().unwrap();
+    let at_root = crate::workspaces::at_root::AtRoot::new(
+        &store,
+        desk_workspaces,
+        std::sync::Arc::new(crate::workspaces::fixtures::RootIn(root.clone())),
+    );
+    let asking = Caller::authenticated(person, site_cert.device_public_key).in_workspace(own);
+    // Beside the address the site signed, words naming another device and site, as one whose
+    // fields read on their own would list and show.
+    let (_, other_cert) = device_cert(&root, "attic", DeviceCapabilities::member());
+    let worded = tilo_actions::InvocationId::new();
+    let (request, mut context) = site_make(&site, worded).await;
+    let request = approved(request);
+    context["place"]["device"] = serde_json::json!(hex::encode(other_cert.device_public_key));
+    context["place"]["site"] = serde_json::json!("attic");
+    let asked = crate::workspaces::at_root::Asked::of(&request).unwrap();
+    assert!(
+        at_root.make(&asking, &request, asked, &context).is_err(),
+        "a place with words beside its signed address is refused"
+    );
+    // An address the site signed for another workspace than the one the make makes.
+    let elsewhere = tilo_actions::InvocationId::new();
+    let (request, _) = site_make(&site, elsewhere).await;
+    let request = approved(request);
+    let (_, context) = site_make(&site, tilo_actions::InvocationId::new()).await;
+    let asked = crate::workspaces::at_root::Asked::of(&request).unwrap();
+    let refused = at_root
+        .make(&asking, &request, asked, &context)
+        .err()
+        .expect("an address signed for another workspace is refused");
+    assert!(
+        format!("{refused:?}").contains("another workspace"),
+        "{refused:?}"
+    );
+    for device in [site_cert.device_public_key, other_cert.device_public_key] {
+        assert!(
+            !lists_site(&desk, &device).await,
+            "nothing is listed among the person's servers"
+        );
+    }
+    for made in [worded, elsewhere] {
+        assert!(
+            desk_workspaces
+                .state(&crate::workspaces::at_root::made_id(made))
+                .await
+                .is_none(),
+            "nothing is founded"
+        );
+    }
 }
