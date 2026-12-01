@@ -2761,13 +2761,10 @@ impl Workspaces {
         self.recall_member_resources(&mut hosted, Some(&link))
             .await?;
         drop(hosted);
-        if let Ok(mut links) = self.inner.member.links.lock() {
-            links.insert(workspace_id, link.clone());
-        }
+        self.inner.member.links.lock_recover().insert(workspace_id, link.clone());
         let following = self.follow_member(&name, &link);
         self.keep_member_state(&name, &link);
-        let (up, waiting) = tokio::sync::watch::channel(false);
-        drop(waiting);
+        let up = tokio::sync::watch::channel(false).0;
         if let Ok(mut ups) = self.inner.member.up.lock() {
             ups.insert(workspace_id, up.clone());
         }
