@@ -1373,13 +1373,23 @@ fn a_device_path_in_the_workspaces_mount_opens_that_folder() {
     );
 }
 
-/// The governance that names this window's workspace arrives after the window opens. A device
-/// path under the one workspace mounted here is still read as a path of its tree before then,
-/// never as a device path nobody chose.
+/// A device path under the mount's layout is the workspace's tree even while the folders
+/// reading names no folder for it (the tree kept for its records alone): the walk's step pastes
+/// `<mount>/.workspaces/<id>/<rest>`, and it opens `<rest>` in the tree, never a device folder
+/// nobody chose.
 #[test]
-fn a_device_path_opens_before_the_governance_reading_arrives() {
+fn a_device_path_in_the_mounts_layout_opens_the_tree() {
     let app = Files::new();
-    let mount = app.disk.home.join("Studio");
+    let mount = "/var/workspace";
+    app.host
+        .runtime()
+        .set_reading(
+            &reading("folders"),
+            r#"{"folders": [{"workspace": "w1", "name": "Studio", "server": "",
+                "path": "", "waiting": false, "state": "in-sync", "stuck": "",
+                "refused": "", "files": 2}]}"#,
+        )
+        .expect("the folders reading is set");
     set_workspace_folder(
         &app,
         "Plans",
@@ -1387,11 +1397,8 @@ fn a_device_path_opens_before_the_governance_reading_arrives() {
             "size": 3, "changed": "2026-01-01T00:00:00Z"}"#,
     );
     app.call("arrive", vec![app.root_value()]);
-    let inside = mount.join("Plans/trip.md");
-    app.call(
-        "show",
-        vec![app.root_value(), Files::text(&inside.display().to_string())],
-    );
+    let inside = format!("{mount}/.workspaces/w1/Plans/trip.md");
+    app.call("show", vec![app.root_value(), Files::text(&inside)]);
 
     let mut window = app.window();
     let words = shown(&mut window);

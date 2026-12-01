@@ -2114,11 +2114,52 @@ fn below(prefix: Text, path: Text) -> Text {
 /// or a device path inside the folder this computer mounts the workspace at, which is that
 /// same tree seen from outside.
 fn workspace_form(path: Text) -> Text {
+    if let form = layout_form(path) {
+        return form
+    }
     let mount = workspace_mount(path)
     if mount == "" {
         return path
     }
     below(mount, path)
+}
+
+/// The tree path a device path names in the mount's layout, `<mount>/.workspaces/<id>/rest`:
+/// `rest`, and the workspace's own folder for a path that ends at the id. None when `path` is
+/// not laid out so, or names a workspace this window does not show. It is read from the path
+/// itself, so a path pasted from outside opens the tree even before the folders reading names
+/// the folder the mount holds it at.
+fn layout_form(path: Text) -> Option<Text> {
+    if not path.starts_with("/") {
+        return .none
+    }
+    let parts = path.split("/").filter(p -> p != "")
+    if let at = parts.index_of(".workspaces") {
+        if at + 1 >= parts.len() {
+            return .none
+        }
+        let named = parts.at(at + 1) ?? ""
+        let folders = device.folders.folders
+        let key = workspace_key()
+        let ours = if key != "" {
+            named == key
+        } else {
+            match folders.first() {
+                .some(only) => folders.len() == 1 and only.workspace == named,
+                .none => false,
+            }
+        }
+        if not ours {
+            return .none
+        }
+        let prefix = "/" + parts.take(at + 2).join("/")
+        let form = below(prefix, path)
+        if form == path {
+            return .none
+        }
+        return .some(form)
+    }
+    .none
 }
 
 /// What `path` is called where a person reads it: a place under a folder this computer mounts
