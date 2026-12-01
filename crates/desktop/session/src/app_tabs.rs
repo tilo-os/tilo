@@ -1475,7 +1475,15 @@ impl Answers<'_> {
                 let attributed =
                     own.or_else(|| speaks_for.filter(|named| instance == Some(*named)));
                 match attributed {
-                    Some(tab) => self.windows.set(tab, connection, window, tree),
+                    Some(tab) => {
+                        // Whether the window's dialog stands open: it answers a press by name
+                        // before the shell's chrome, which may go by the same words.
+                        let modal = crate::a11y::shows_modal(&tree);
+                        self.windows.set(tab, connection, window, tree);
+                        self.desktop.with_policy(|policy| {
+                            policy.handle().set_tab_modal(tab, modal);
+                        });
+                    }
                     None => refuse(&reply, &app, &name, NO_WINDOW),
                 }
             }

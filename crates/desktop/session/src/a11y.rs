@@ -112,6 +112,14 @@ pub(crate) struct WindowExports {
     actions: Vec<AppAction>,
 }
 
+/// Whether the tree a window published holds an open dialog: what stands in front of the
+/// shell's chrome while it is, for a press by name.
+pub(crate) fn shows_modal(tree: &TreeUpdate) -> bool {
+    tree.nodes
+        .iter()
+        .any(|(_, node)| node.role() == ui::accesskit::Role::Dialog && node.is_modal())
+}
+
 impl WindowExports {
     /// The window `instance` says what assistive technology reads of it now: `tree`, named
     /// `name`, on the shell-ui connection `connection`.
@@ -590,6 +598,32 @@ mod tests {
     use std::cell::RefCell;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use ui::accesskit::{Action, Node, NodeId, Role, TreeId, TreeInfo};
+
+    /// An open dialog in a window's tree is what stands in front of the shell's chrome: a press
+    /// by its words reaches the dialog, never the chrome's control of the same name.
+    #[test]
+    fn an_open_dialog_in_a_windows_tree_stands_in_front() {
+        fn tree(open: bool) -> TreeUpdate {
+            let mut dialog = Node::new(Role::Dialog);
+            if open {
+                dialog.set_modal();
+            }
+            TreeUpdate {
+                nodes: vec![(NodeId(0), Node::new(Role::Window)), (NodeId(1), dialog)],
+                tree: Some(TreeInfo::new(NodeId(0))),
+                tree_id: TreeId::ROOT,
+                focus: NodeId(0),
+            }
+        }
+        assert!(
+            shows_modal(&tree(true)),
+            "the window's open dialog is read as one"
+        );
+        assert!(
+            !shows_modal(&tree(false)),
+            "a dialog that is not open stands in front of nothing"
+        );
+    }
 
     /// A surface in place of one the session paints: the window name it carries, and whether it
     /// would take the keys.

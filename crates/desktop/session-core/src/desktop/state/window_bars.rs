@@ -42,6 +42,10 @@ pub struct Bars {
     /// The controls each window's app describes for its own content, by tab,
     /// with the connection that declared them.
     pub targets: std::collections::BTreeMap<u64, (u64, Vec<WindowTarget>)>,
+    /// Whether the window of a tab shows an open dialog, by tab: what stands in front of the
+    /// shell's chrome while it is, for a press by name — a help sheet's Close before the
+    /// window's own.
+    pub modal: std::collections::BTreeMap<u64, bool>,
     /// What the apps in processes of their own declared of their windows' content since the last
     /// update pass.
     pub declared_targets: Vec<(u64, u64, Vec<WindowTarget>)>,
@@ -392,6 +396,29 @@ impl DesktopHandle {
     /// what a session finds and presses there.
     pub fn declare_targets(&self, tab: u64, connection: u64, targets: Vec<WindowTarget>) {
         self.queue_bar_ask(|bars| bars.declared_targets.push((tab, connection, targets)));
+    }
+
+    /// The window of `tab` shows an open dialog (`open`) or shut it: what it holds answers a
+    /// press by name before a control of the chrome behind it that goes by the same words.
+    pub fn set_tab_modal(&self, tab: u64, open: bool) {
+        self.queue_bar_ask(|bars| {
+            bars.modal.insert(tab, open);
+        });
+    }
+
+    /// The window with an open dialog that offers `name`, if any: where a press by those words
+    /// goes before the shell's chrome, which may go by them too.
+    #[must_use]
+    pub fn modal_window_offering(&self, name: &str) -> Option<u64> {
+        let shared = self.shared.borrow();
+        shared.tree.tabs().map(|tab| tab.id).find(|tab| {
+            shared.bars.modal.get(tab).copied().unwrap_or(false)
+                && shared.bars.targets.get(tab).is_some_and(|(_, targets)| {
+                    targets
+                        .iter()
+                        .any(|target| target.name == name && !target.actions.is_empty())
+                })
+        })
     }
 
     /// The controls the windows the shell shows offer by name and by what they do now, each with
@@ -868,6 +895,49 @@ mod tests {
         assert!(
             asked.swap(false, std::sync::atomic::Ordering::Relaxed),
             "dropping what a closed connection asked for asks for its pass"
+        );
+    }
+
+    /// A window whose dialog is open answers a press by name before the shell's chrome: the
+    /// bars read the dialog's controls as the ones in front while it stands open, and as any
+    /// other window's once it shuts.
+    #[test]
+    fn a_windows_dialog_stands_in_front_of_the_chrome() {
+        let handle = shell();
+        handle.declare_targets(
+            7,
+            41,
+            vec![ui::window_targets::WindowTarget {
+                role: "Button".to_owned(),
+                name: "Close".to_owned(),
+                identity: None,
+                rect: [0.0, 0.0, 10.0, 10.0],
+                actions: vec![ui::window_targets::TargetAction::Activate],
+                level: None,
+                selected: false,
+            }],
+        );
+        handle.follow_bars();
+        assert!(
+            handle.modal_window_offering("Close").is_none(),
+            "no dialog stands open yet"
+        );
+        handle.set_tab_modal(7, true);
+        handle.follow_bars();
+        assert_eq!(
+            handle.modal_window_offering("Close"),
+            Some(7),
+            "the window with the dialog answers before the chrome"
+        );
+        assert!(
+            handle.modal_window_offering("Minimize").is_none(),
+            "a name the dialog does not hold answers nowhere there"
+        );
+        handle.set_tab_modal(7, false);
+        handle.follow_bars();
+        assert!(
+            handle.modal_window_offering("Close").is_none(),
+            "shut, the window is no longer in front"
         );
     }
 

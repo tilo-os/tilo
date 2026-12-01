@@ -600,6 +600,17 @@ impl tilo_session_core::surfaces::Published for ShellDesktop {
             .press_window_control_doing(identity, action)
     }
 
+    /// A window whose dialog is open is what the person works in: a press by name reaches the
+    /// control the dialog answers with before the shell's chrome, which may go by the same words.
+    fn stands_in_front_of(&self, name: &str) -> bool {
+        let desktop = self.desktop.borrow();
+        desktop
+            .policy
+            .handle()
+            .modal_window_offering(name)
+            .is_some()
+    }
+
     fn press_action(
         &mut self,
         name: &str,
@@ -607,6 +618,11 @@ impl tilo_session_core::surfaces::Published for ShellDesktop {
     ) -> Result<(), String> {
         let desktop = self.desktop.borrow();
         let handle = desktop.policy.handle();
+        // A window whose dialog stands open answers by what the dialog holds, before any window
+        // behind it and before the shell's chrome that goes by the same words.
+        if let Some(modal) = handle.modal_window_offering(name) {
+            return handle.press_window_control_in(modal, name, action);
+        }
         // The window in front answers for its own content: a person pointing at a control there
         // presses that window's, never one behind it that goes by the same name — another
         // window's sidebar toggle.

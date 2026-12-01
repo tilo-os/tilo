@@ -177,9 +177,7 @@
         },
         {
           "press_any": [
-            {
-              "doing": "modal.secondary"
-            }
+            "Close"
           ]
         }
       ]

@@ -227,6 +227,14 @@ pub trait Published {
         true
     }
 
+    /// Whether what it shows stands in front of every other surface for a press by `name`: a
+    /// window whose app has a dialog open, which is what the person works in while it is. The
+    /// press reaches the control the dialog answers with before one of the chrome behind it that
+    /// goes by the same words.
+    fn stands_in_front_of(&self, _name: &str) -> bool {
+        false
+    }
+
     /// Whether, while offered, it withholds every other surface: setup
     /// over the whole desktop until the person finished it.
     fn exclusive(&self) -> bool {
@@ -515,7 +523,26 @@ impl Surfaces {
         // The refusal of the last surface that listed it and answered nothing: a surface that
         // never listed the name says nothing of what a press on it would have reached.
         let mut refusal = None;
-        for (_, surface) in self.offered().into_iter().rev() {
+        let offered = self.offered();
+        // A dialog stands in front of everything behind its window: the control it answers with
+        // goes before a control of the chrome that goes by the same words — a window's Close and
+        // a help sheet's.
+        for (_, surface) in offered.iter().rev() {
+            let mut surface = surface.borrow_mut();
+            if !surface.stands_in_front_of(name)
+                || !surface
+                    .controls()
+                    .iter()
+                    .any(|control| control.name == name)
+            {
+                continue;
+            }
+            match surface.press_action(name, action) {
+                Ok(()) => return Ok(()),
+                Err(error) => refusal = Some(error),
+            }
+        }
+        for (_, surface) in offered.into_iter().rev() {
             let mut surface = surface.borrow_mut();
             if !surface
                 .controls()
@@ -642,8 +669,8 @@ mod tests {
     }
 
     impl Named {
-        fn showing(shown: &[&'static str], answers: &[&'static str]) -> Rc<RefCell<Self>> {
-            Rc::new(RefCell::new(Self {
+        fn of(shown: &[&'static str], answers: &[&'static str]) -> Self {
+            Self {
                 controls: shown
                     .iter()
                     .map(|name| ui::window_targets::WindowControl {
@@ -657,7 +684,11 @@ mod tests {
                     .collect(),
                 answers: answers.to_vec(),
                 pressed: std::cell::RefCell::default(),
-            }))
+            }
+        }
+
+        fn showing(shown: &[&'static str], answers: &[&'static str]) -> Rc<RefCell<Self>> {
+            Rc::new(RefCell::new(Self::of(shown, answers)))
         }
     }
 
@@ -733,6 +764,68 @@ mod tests {
         assert!(
             error.contains("no control named Search YouTube"),
             "the refusal says which name reached nothing: {error}"
+        );
+    }
+
+    /// A surface whose dialog stands open: what it holds answers a press by name before the
+    /// chrome behind it, though the chrome is offered in front of it.
+    struct Sheet(Named);
+
+    impl Published for Sheet {
+        fn resources(&mut self) -> Vec<ResourceSpec> {
+            self.0.resources()
+        }
+
+        fn invoke(
+            &mut self,
+            address: &ActionAddress,
+            arguments: &serde_json::Map<String, serde_json::Value>,
+            look: &mut Look<'_>,
+        ) -> Result<ResourceOperationStart, ApiError> {
+            self.0.invoke(address, arguments, look)
+        }
+
+        fn accessible_labels(&mut self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn controls(&mut self) -> Vec<ui::window_targets::WindowControl> {
+            self.0.controls()
+        }
+
+        fn press_action(
+            &mut self,
+            name: &str,
+            action: ui::window_targets::TargetAction,
+        ) -> Result<(), String> {
+            self.0.press_action(name, action)
+        }
+
+        fn stands_in_front_of(&self, name: &str) -> bool {
+            self.0.controls.iter().any(|control| control.name == name)
+        }
+    }
+
+    /// A window whose dialog is open stands in front of the shell's chrome: a press by name
+    /// reaches the dialog's close, never the chrome's that goes by the same words.
+    #[test]
+    fn a_dialog_stands_before_the_chrome_that_goes_by_the_same_words() {
+        let dialog = Rc::new(RefCell::new(Sheet(Named::of(&["Close"], &["Close"]))));
+        let chrome = Named::showing(&["Close"], &["Close"]);
+        let mut api = Surfaces::default();
+        api.add(Rc::clone(&dialog) as Shared);
+        // The chrome is offered in front of every window, as the shell's is.
+        api.add(Rc::clone(&chrome) as Shared);
+        api.press_action("Close", ui::window_targets::TargetAction::Activate)
+            .expect("the dialog answers the press");
+        assert_eq!(
+            dialog.borrow().0.pressed.borrow().as_slice(),
+            ["Close".to_owned()],
+            "the press reached the dialog"
+        );
+        assert!(
+            chrome.borrow().pressed.borrow().is_empty(),
+            "the chrome behind it is not pressed"
         );
     }
 

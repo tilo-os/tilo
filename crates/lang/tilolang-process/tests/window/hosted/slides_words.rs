@@ -122,19 +122,9 @@ fn the_references_close_shuts_it_and_the_deck_stays() {
         "the reference opens: {:?}",
         shown_names(&mut session)
     );
-    // The close the reference's footer shows, by the identity its view gives it: a press by the
-    // words would reach the window's own Close behind it.
-    let message = ui::floating_surface::FloatingSurfaceHostMessage::PressTarget {
-        name: "Close".to_owned(),
-        role: "Button".to_owned(),
-        identity: Some("tilo.view\u{1f}modal.secondary".to_owned()),
-        action: ui::window_targets::TargetAction::Activate,
-        after_input: None,
-    };
-    match &mut session.window {
-        Window::Harness(window) => window.app_mut().test_deliver_host_message(message),
-        Window::Live(app) => app.test_deliver_host_message(message),
-    }
+    // The close the reference's footer shows: the open dialog's control answers a press by the
+    // words before any chrome behind it that goes by the same ones.
+    press_from_the_shell(&mut session, "Close");
     session.settle();
     assert!(
         !session
@@ -148,6 +138,30 @@ fn the_references_close_shuts_it_and_the_deck_stays() {
     assert!(
         session.window.node_named("Add slide").is_some(),
         "the deck stands as it was: {:?}",
+        shown_names(&mut session)
+    );
+}
+
+/// Blanking the screen to black and back keeps the window standing: the speaker's toolbar does
+/// not hold a layout node the blanked view took away.
+#[test]
+fn blanking_the_presentation_keeps_the_window_standing() {
+    let mut session = Session::open(SLIDES, "ada", Window::live);
+    session.settle();
+    press_from_the_shell(&mut session, "Present");
+    session.settle();
+    press_from_the_shell(&mut session, "Black");
+    session.settle();
+    assert!(
+        session.window.node_named("End").is_some(),
+        "the speaker's controls stand while the screen is black: {:?}",
+        shown_names(&mut session)
+    );
+    press_from_the_shell(&mut session, "Black");
+    session.settle();
+    assert!(
+        session.window.node_named("Next").is_some(),
+        "the deck stands again once the screen is back: {:?}",
         shown_names(&mut session)
     );
 }
