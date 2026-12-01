@@ -2591,6 +2591,10 @@ impl Publications {
         // document itself holds follows off the frame, one document a turn.
         if let Some(doc) = self.unread.iter().next().cloned() {
             let reach = self.reached.get(&doc).cloned();
+            // A store that has not answered gives up on the read within a pass, as one a view
+            // draws does: what is declared of the document stands, and the read is asked again
+            // on the next turn rather than a turn waiting for the store with a call behind it.
+            let _waiting = tilolang_runtime::store::building_view();
             match self.read(host, planner, &doc, reach.as_ref()) {
                 Some(tree) => {
                     // What the declarations published is replaced by the document: a tree
