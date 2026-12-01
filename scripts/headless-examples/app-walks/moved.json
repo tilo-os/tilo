@@ -2370,5 +2370,469 @@
   "so.tilo.file-explorer tilo.host.zoom#zoom-reset": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#zoom_reset",
     "test": "crates/lang/tilolang-tilo/tests/files.rs::the_keyboard_reference_is_the_desktops_own_and_actual_size_resets_the_step"
+  },
+  "so.tilo.browser browser.application#delete-address": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#delete_address",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.application#edit-address": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Address#open",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.application#forget-form": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#forget_form",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.application#forget-site-forms": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#forget_site_forms",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.application#remember-forms": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#remember_form",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.application#remove-bookmark": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#remove_bookmark",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.application#set-site-protection": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#set_site_protection",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.application#show-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser#show-page",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.application#show-settings": {
+    "to": "so.tilo.browser tl.so.tilo.browser#show-settings",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.bookmarks#show-bookmarks": {
+    "to": "so.tilo.browser tl.so.tilo.browser#show-bookmarks",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.downloads#start-download": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#download",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.extensions#add-extension": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#install_extension",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.extensions#show-extensions": {
+    "to": "so.tilo.browser tl.so.tilo.browser#show-extensions",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.history#clear-history": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#clear_history",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.library#clear-library-filter": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#clear_library_filter",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.library#set-library-filter": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#set_library_filter",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.library#show-bookmarks": {
+    "to": "so.tilo.browser tl.so.tilo.browser#show-bookmarks",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.library#show-downloads": {
+    "to": "so.tilo.browser tl.so.tilo.browser#show-downloads",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.library#show-extensions": {
+    "to": "so.tilo.browser tl.so.tilo.browser#show-extensions",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.library#show-history": {
+    "to": "so.tilo.browser tl.so.tilo.browser#show-history",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.personal-bookmarks#import-personal-bookmarks": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#import_bookmarks",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.service-sessions#list-service-sessions": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#list_service_sessions",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.settings#read-all-remembered-forms": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#read_all_remembered_forms",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.settings#request-site-data-clear": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#clear_site_data",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#back": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#back",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#capture-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#capture_page",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#click-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#click_page",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#drag-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#drag_page",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#fill-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#fill_page",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#fill-page-files": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#fill_page_files",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#fill-page-form": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#fill_page_form",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#fill-page-secret": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#fill_page_secret",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#find-page-text": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#find_page_text",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#forward": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#forward",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#hover-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#hover_page",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#navigate": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#navigate",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#picture-in-picture": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#float_page_video",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#pointer-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#pointer_page",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#pointer-path": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#pointer_path",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#press-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#press_page",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#read-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#read_page",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#read-page-changes": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#read_page_changes",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#read-page-console": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#read_page_console",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#read-page-fields": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#read_page_fields",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#read-page-forms": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#read_page_forms",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#read-page-network": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#read_page_network",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#read-page-record": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#read_page_record",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#read-page-table": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#read_page_table",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#read-remembered-forms": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#read_remembered_forms",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#reader-view": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#reader",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#reset-zoom": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#reset_zoom",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#select-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#select_page",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#set-site-protection": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#toggle_site_protection",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#show-page-field": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#show_page_field",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#review-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#read_page_record",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#stop": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#stop_loading",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#submit-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#submit_page",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#wait-page-settled": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#wait_page_settled",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#zoom-in": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#zoom",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#zoom-out": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#zoom",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.page#open-tab": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#go",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.browser browser.application#read": {
+    "to": "so.tilo.browser tl.so.tilo.browser#read",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_library"
+  },
+  "so.tilo.code-editor code_editor.project#delete": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#delete",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#delete-line": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Entry#delete_line",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#duplicate-line": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Entry#duplicate_line",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#find": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#find_in_window",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#format-file": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#format_file",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#go-to-problems": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#show_problems",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#go-to-search": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#show_search_results",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#go-to-terminal": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#show_terminal",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#move-line-down": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Entry#move_line",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#move-line-up": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Entry#move_line",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#new-buffer": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#new_file",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#open-folder": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#open_folder",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#open-terminal": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#open_terminal",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#record-command": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#ran",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#record-entry": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#read_into",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#record-text": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#read_text",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#replace": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#replace_in_file",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#replace-range": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Entry#replace_range",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#replace-text": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Entry#replace_text",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#rerun": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#rerun",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#rerun-test": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#rerun_test",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#reveal": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Entry#reveal_line",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#revert-file": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#reload",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#run": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#run",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#save": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#save",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#save-as": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#save_into",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#search-project": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#search_project",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#show-result": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#open_hit",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#show-symbol": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#symbols",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#stop": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#stop",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#toggle-bottom-panel": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#toggle_bottom_panel",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_panel"
+  },
+  "so.tilo.code-editor code_editor.project#toggle-comment": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Entry#toggle_comment",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#toggle-format-on-save": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#toggle_format_on_save",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#toggle-language-servers": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#toggle_language_servers",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#claim-pane": {
+    "to": "so.tilo.terminal tl.so.tilo.terminal.Session#claim_pane",
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_sessions_facts_are_the_valid_ones_it_closed"
+  },
+  "so.tilo.code-editor code_editor.project#record-target": {
+    "to": "so.tilo.terminal tl.so.tilo.terminal.Session#record_target",
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_sessions_facts_are_the_valid_ones_it_closed"
+  },
+  "so.tilo.code-editor code_editor.project#record-relay-session": {
+    "to": "so.tilo.terminal tl.so.tilo.terminal.Session#record_relay_session",
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_sessions_facts_are_the_valid_ones_it_closed"
+  },
+  "so.tilo.code-editor code_editor.project#open-file": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#open_file",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#new-file": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#new_file",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#new-folder": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#new_folder",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#move-entry": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#move_entry",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#rename": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#rename",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_1"
+  },
+  "so.tilo.code-editor code_editor.project#save-all": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#save_all",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#go-to-line": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#go_to_line",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor code_editor.project#outline": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor#outline",
+    "test": "crates/desktop/session/src/window_share/tests.rs::a_window_the_session_does_not_run_is_read_and_pictured"
+  },
+  "so.tilo.code-editor tilo.host.zoom#zoom-in": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#zoom_in",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor tilo.host.zoom#zoom-out": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#zoom_out",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.code-editor tilo.host.zoom#zoom-reset": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#zoom_reset",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.browser browser.application#forget-all-forms": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#forget_all_forms",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_more"
+  },
+  "so.tilo.browser browser.application#open-link": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#open_link",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_more"
+  },
+  "so.tilo.browser browser.application#outline": {
+    "to": "so.tilo.browser tl.so.tilo.browser#outline",
+    "test": "crates/desktop/session/src/window_share/tests.rs::a_window_the_session_does_not_run_is_read_and_pictured"
+  },
+  "so.tilo.browser browser.history-pause#toggle-pause": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#toggle_pause",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_more"
+  },
+  "so.tilo.browser browser.page#read-page-element-at": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#read_page_element_at",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_more"
+  },
+  "so.tilo.browser browser.page#reload": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#reload",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_more"
   }
 }

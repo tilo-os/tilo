@@ -2855,4 +2855,67 @@ mod cases {
             );
         }
     }
+
+    tilo_test_env::scenario! {
+        fn e2e_browser_more;
+
+        phase a_link_opens_a_page_of_its_own_and_the_page_reloads_and_reads_a_point;
+        {
+            let b = Browser::new();
+            let opened = returned_ref(b.run(
+                "open_link",
+                &[
+                    ("b", Value::resource(&b.root)),
+                    ("link", Value::text("https://example.org/x")),
+                ],
+            ));
+            assert_eq!(b.text(&opened, "url"), "https://example.org/x");
+
+            b.page.forget();
+            b.page("reload", &[]);
+            assert_eq!(b.page.ops(), ["reload"], "the page is loaded again");
+
+            b.page.forget();
+            b.page(
+                "read_page_element_at",
+                &[("x", Value::Float(10.0)), ("y", Value::Float(20.0))],
+            );
+            assert_eq!(b.page.ops(), ["at"], "the point is asked of the page");
+            assert_eq!(b.page.last()["x"].as_f64(), Some(10.0));
+            assert_eq!(b.page.last()["y"].as_f64(), Some(20.0));
+
+            b.page("toggle_pause", &[("paused", Value::Bool(true))]);
+            assert_eq!(
+                b.read(&b.opened, "paused"),
+                Value::Bool(true),
+                "the page's window pauses its history"
+            );
+        }
+
+        phase every_remembered_form_is_forgotten_at_once;
+        {
+            let b = Browser::new();
+            b.run(
+                "remember_form",
+                &[
+                    ("b", Value::resource(&b.root)),
+                    ("origin", Value::text("https://shop.example.org")),
+                    ("signature", Value::text("checkout-1a2b")),
+                    ("label", Value::text("Delivery address")),
+                    ("page", Value::text("/checkout")),
+                    ("questions", Value::List(vec![Value::text("full_name\ttext\tFull name\ttrue\t")])),
+                    ("whole", Value::Bool(true)),
+                ],
+            );
+            let forms = |b: &Browser| {
+                b.rt.project(&b.read(&b.root, "forms"))["items"]
+                    .as_array()
+                    .map(Vec::len)
+                    .unwrap_or(0)
+            };
+            assert_eq!(forms(&b), 1, "the form is remembered");
+            b.run("forget_all_forms", &[("b", Value::resource(&b.root))]);
+            assert_eq!(forms(&b), 0, "and forgotten with every other");
+        }
+    }
 }
