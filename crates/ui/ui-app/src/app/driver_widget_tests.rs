@@ -126,7 +126,10 @@ fn the_root_takes_a_key_under_the_modifier_state_it_is_given() {
     let modifiers = Modifiers::from(ModifiersState::CONTROL | ModifiersState::SHIFT);
     assert!(driver.dispatch_to_root_with(&key, &modifiers));
     assert!(!driver.root::<NavShell>().is_sidebar_open());
+    // The first key changed what the window shows: the next waits for the frame that draws it,
+    // and is taken then under the modifiers it was pressed with.
     assert!(driver.dispatch_to_root_with(&key, &modifiers));
+    driver.settle();
     assert!(driver.root::<NavShell>().is_sidebar_open());
 }
 
