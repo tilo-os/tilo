@@ -310,10 +310,14 @@ async fn holds_its_workspace_and_lists_what_the_server_keeps(
     )
     .await
     .expect("the device founds the workspace");
-    assert!(
-        hosted.summary(&labs.workspace).await.is_ok(),
-        "the server keeps the workspace its person's device founded"
-    );
+    // The make answers once the workspace is founded; placing it at the server goes on after,
+    // so the server keeps it once its placement reached it, not by the make's answer.
+    tilo_test_env::within("the server keeps the founded workspace", async {
+        while hosted.summary(&labs.workspace).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
     tilo_test_env::within("the server's list names the new workspace", async {
         loop {
             let listed = account

@@ -198,6 +198,7 @@ device-endorseImage = Ein Systemabbild bestätigen
 device-floor = Die Rollback-Grenze verschieben lassen
 device-found = Als neue Person beginnen
 device-journal = Das Journal eines Servers lesen
+device-keepRecoveryKey = Den Wiederherstellungsschlüssel der Festplatte dieses Rechners behalten
 device-openTerminal = Eine gehostete Terminal-Shell öffnen
 device-openVault = Einen Secret-Service-Tresor öffnen
 device-pause-updates = Updates auf einem Server anhalten

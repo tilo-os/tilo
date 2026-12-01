@@ -109,6 +109,7 @@ async fn the_host_answers_its_devices_and_refuses_the_rest() {
         seen,
         [Caller::authenticated(user.user_pk, a.device_pubkey())
             .in_workspace(WS.to_string())
+            .from_another_device()
             .kept()],
         "the app action server sees the device that asked, nobody else"
     );
@@ -212,6 +213,7 @@ async fn a_request_addressed_to_another_device_is_passed_on() {
         seen,
         [Caller::authenticated(user.user_pk, a.device_pubkey())
             .in_workspace(WS.to_string())
+            .from_another_device()
             .kept()],
         "the page runs the request as the device that signed it"
     );

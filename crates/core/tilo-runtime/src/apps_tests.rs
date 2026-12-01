@@ -180,10 +180,12 @@ fn granting(apps: &Apps, source: Arc<dyn LaunchGrantsSource>) {
     std::mem::forget(source);
 }
 
-/// The apps installed in `store`, launched into [`WORKSPACE`] with no grants.
+/// The apps installed in `store`, launched into [`WORKSPACE`] with no grants, as the daemon's
+/// start hands them its launch signer.
 fn apps(store: &Store, root: &Path, candidates: Vec<PathBuf>) -> Apps {
     let apps = installed(store, root, candidates);
     granting(&apps, Arc::new(Granted::new(Vec::new())));
+    apps.sign_launches_with(super::attested::test_signer());
     apps
 }
 
@@ -1476,7 +1478,6 @@ tilo_test_env::scenario! {
         )
         .unwrap();
         let apps = apps(&store, &root, vec![launcher.path().to_owned()]);
-        apps.sign_launches_with(super::attested::test_signer());
         assert_eq!(
             apps.connections()
                 .into_iter()
@@ -1540,7 +1541,6 @@ fn a_held_connection_runs_at_the_app_host() {
         .ordering_of_the_seat()
         .hosting_connections_at(socket);
     let lines = own_lines_made(&apps);
-    apps.sign_launches_with(super::attested::test_signer());
 
     connection_started(&apps, WORKSPACE, BRIDGE).expect("its connection starts at the app host");
     assert!(
@@ -3336,7 +3336,6 @@ fn a_tilolang_apps_connection_program_is_the_runtimes_own_binary() {
         .set(runtime_bundle::RUNTIME_DIR_ENV, root.join("runtimes"))
         .set(launcher::dev_env::TRUSTED_PUBLISHERS_FILE_ENV, &listed);
     let apps = apps(&store, &root, Vec::new());
-    apps.sign_launches_with(super::attested::test_signer());
     assert_eq!(
         apps.connections()
             .into_iter()

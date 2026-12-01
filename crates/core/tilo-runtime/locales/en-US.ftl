@@ -198,6 +198,7 @@ device-endorseImage = Endorse a system image
 device-floor = Ask the rollback floor to move
 device-found = Start as a new person
 device-journal = Read a server's journal
+device-keepRecoveryKey = Keep this machine's disk recovery key
 device-openTerminal = Open a hosted Terminal shell
 device-openVault = Open a Secret Service vault
 device-pause-updates = Stop a server taking updates

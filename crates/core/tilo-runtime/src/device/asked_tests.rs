@@ -319,12 +319,15 @@ fn a_call_that_stops_for_the_persons_yes_after_it_was_taken_asks_them() {
         matches!(receipt.status, ReceiptStatus::Accepted),
         "{receipt:?}"
     );
+    // The dispatch answers once it took the call; the update its store keeps follows as the
+    // action runs, so Scout reads it once it is there.
+    let standing = tilo_test_env::wait_for("Scout reads its call", || device.standing(&call));
     assert!(
         matches!(
-            device.standing(&call),
-            Some(InvocationUpdate::Progress { phase, .. }) if phase == asked::ASKED_PHASE
+            standing,
+            InvocationUpdate::Progress { phase, .. } if phase == asked::ASKED_PHASE
         ),
-        "Scout reads that it is asked, not that it failed"
+        "Scout reads that it is asked, not that it failed: {standing:?}"
     );
     assert_eq!(device.store.asked_of(&ADA).len(), 1, "Ada is asked");
     assert!(
