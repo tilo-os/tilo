@@ -674,7 +674,7 @@ def manifest_seeds(root: Path, push: Push, metadata: dict) -> set[str] | None:
             return None
         changed = {key for key in old_workspace.keys() | new_workspace.keys()
                    if old_workspace.get(key) != new_workspace.get(key)}
-        if not changed <= {"members", "dependencies"}:
+        if not changed <= {"members", "dependencies", "exclude"}:
             return None
         if "members" in changed:
             added = set(new_workspace.get("members", ())) - set(old_workspace.get("members", ()))
