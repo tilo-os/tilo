@@ -141,6 +141,56 @@ impl WorkspaceDocuments {
         }
     }
 
+    /// The frames `workspace_id`'s store keeps after `cursors`, each with its author, in the
+    /// order the store kept them: what a copy that took in everything up to `cursors` has yet to
+    /// take in. A line the store retired past its cursor (a checkpoint covers what it held) is
+    /// read again from the earliest frame the store keeps of it.
+    ///
+    /// # Errors
+    ///
+    /// The workspace is not kept here, or a kept frame does not read back.
+    pub async fn retained_after(
+        &self,
+        workspace_id: WorkspaceId,
+        cursors: &[tilo_peer_state::store::Cursor],
+    ) -> Result<Vec<([u8; 32], NeighbourMsg)>, String> {
+        let kept = self.workspaces.lock().await.contains_key(&workspace_id);
+        if !kept {
+            return Err("the workspace is not hosted here".into());
+        }
+        let mut cursors = cursors.to_vec();
+        let mut frames = Vec::new();
+        loop {
+            let replay = self
+                .store
+                .replay(
+                    workspace_id,
+                    &cursors,
+                    tilo_peer_state::store::Budget::default(),
+                )
+                .map_err(|error| error.to_string())?;
+            if !replay.floors.is_empty() {
+                cursors.retain(|cursor| {
+                    !replay
+                        .floors
+                        .iter()
+                        .any(|floor| floor.lineage == cursor.lineage)
+                });
+                continue;
+            }
+            tilo_peer_state::store::advance(&mut cursors, &replay.frames);
+            frames.extend(replay.frames.into_iter().map(|message| {
+                (
+                    tilo_peer_state::store::author_of(&message).unwrap_or_default(),
+                    message,
+                )
+            }));
+            if !replay.more {
+                return Ok(frames);
+            }
+        }
+    }
+
     /// Every kept body of `workspace_id`, as [`Self::retained`] once the
     /// writes this host made are durable: the store is durable when it
     /// answers, so this is the same read.

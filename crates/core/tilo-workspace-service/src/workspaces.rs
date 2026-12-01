@@ -415,6 +415,10 @@ pub struct HostedWorkspace {
     handed_by: Option<tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1>,
     /// For a member copy, the address of the device serving the workspace.
     member: Option<member::Member>,
+    /// For a member copy, how far each line of the frames its store keeps was taken into its
+    /// resources ([`Workspaces::recall_member_resources`]): a recall takes in only what was kept
+    /// after. A line stops at a frame that waits for keys, so the recall after them takes it in.
+    recalled: Vec<tilo_peer_state::store::Cursor>,
     /// Wakes [`Workspaces::take_part_in_keys`] when a kept write arrives that this device's keys
     /// cannot open yet: the pass that takes such writes in runs again once they can.
     keys_wanted: Arc<tokio::sync::Notify>,
@@ -689,6 +693,7 @@ impl HostedWorkspace {
             // Read before the path moves into the workspace.
             handed_by: holding::handed_by(&path),
             member: member::member_of(&path),
+            recalled: Vec::new(),
             keys_wanted: Arc::new(tokio::sync::Notify::new()),
             path,
             device: device.cloned(),

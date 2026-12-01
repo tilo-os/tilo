@@ -3096,33 +3096,60 @@ impl Workspaces {
         })
     }
 
-    /// Project this copy's retained resource frames before starting its link.
+    /// Project this copy's retained resource frames into its resources: before starting its link,
+    /// and when a write finds a document the copy does not hold yet.
+    ///
+    /// Between link starts, only what the store kept after the copy's last recall is read and
+    /// taken in ([`HostedWorkspace::recalled`]): every write's recall reading the whole history
+    /// again held the copy, and every read of it, for as long as that took on a device that keeps
+    /// a long one. A
+    /// frame that waits for keys, or for its author to make it again, holds its line where it is,
+    /// so a recall once they arrived takes it in.
     pub(super) async fn recall_member_resources(
         &self,
         hosted: &mut HostedWorkspace,
         link: Option<&DirectSync>,
     ) -> Result<(), String> {
-        let retained = self.inner.records.retained(hosted.workspace_id()).await?;
-        for frame in retained {
-            let Ok(message) = NeighbourMsg::decode(&frame.body) else {
-                continue;
-            };
-            if matches!(&message, NeighbourMsg::AppDocument { document_id, .. }
+        // A link starting fills its catch-up history with every frame of this device's the store
+        // keeps, so its start reads them all.
+        let after = if link.is_some() { &[][..] } else { &hosted.recalled[..] };
+        let retained = self
+            .inner
+            .records
+            .retained_after(hosted.workspace_id(), after)
+            .await?;
+        #[cfg(test)]
+        recalls::read(hosted.workspace(), retained.len());
+        // Lines a frame of which waits: nothing after it on its line is counted as taken in.
+        let mut waiting = Vec::new();
+        for (author, message) in retained {
+            let frame = tilo_peer_state::store::Frame::of(&message).ok();
+            let restored = if matches!(&message, NeighbourMsg::AppDocument { document_id, .. }
                 if collab_types::is_store_document(document_id))
             {
-                self.follow_member_document(hosted, frame.author, &message);
-                let restored = self
-                    .replay_resource_write(hosted, frame.author, &message)
-                    .await;
-                self.note_restored(hosted, frame.author, &message, restored);
+                self.follow_member_document(hosted, author, &message);
+                let restored = self.replay_resource_write(hosted, author, &message).await;
+                self.note_restored(hosted, author, &message, restored);
                 let admitted = !matches!(restored, Restored::NotOurs);
                 if admitted
-                    && self.member_device_key() == Some(frame.author)
+                    && self.member_device_key() == Some(author)
                     && let Some(link) = link
                 {
                     // Fill the link's catch-up history if this copy ended after retention.
-                    link.send(message)?;
+                    link.send(message.clone())?;
                 }
+                Some(restored)
+            } else {
+                None
+            };
+            let Some(frame) = frame else {
+                continue;
+            };
+            if matches!(restored, Some(Restored::Waiting(_) | Restored::Lost(_))) {
+                waiting.push(frame.lineage);
+            }
+            if !waiting.contains(&frame.lineage) {
+                tilo_peer_state::store::advance(&mut hosted.recalled, std::slice::from_ref(&message));
             }
         }
         Ok(())
@@ -3662,4 +3689,29 @@ fn own_group_founded(keys: &super::DeviceKeys, workspace: &str, person: [u8; 32]
             tracing::debug!(%workspace, %error, "the person's own reader group is not held yet");
         }
     });
+}
+
+/// How many frames each recall of a member copy read, for a test to say a recall reads only what
+/// arrived since the one before.
+#[cfg(test)]
+pub(crate) mod recalls {
+    use std::sync::Mutex;
+
+    static READ: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+
+    pub(super) fn read(workspace: &str, frames: usize) {
+        READ.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((workspace.to_owned(), frames));
+    }
+
+    /// The frames each recall of `workspace` read so far, in order.
+    pub(crate) fn of(workspace: &str) -> Vec<usize> {
+        READ.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|(of, _)| of == workspace)
+            .map(|(_, frames)| *frames)
+            .collect()
+    }
 }

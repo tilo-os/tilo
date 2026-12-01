@@ -405,3 +405,66 @@ async fn an_ask_for_a_write_this_device_did_not_author_makes_nothing() {
     assert_eq!(home.workspaces().remakes(), (0, 0));
     home.shutdown().await;
 }
+
+/// A recall of the desk's copy, as a write that finds a document the copy does not hold makes
+/// one: how many frames it read.
+async fn recalled(desk: &TestHost, workspace: &str) -> usize {
+    let state = desk.workspaces().workspace(workspace).await.unwrap();
+    let mut hosted = state.lock().await;
+    desk.workspaces()
+        .recall_member_resources(&mut hosted, None)
+        .await
+        .expect("the copy recalls what its store keeps");
+    *crate::workspaces::member::recalls::of(workspace)
+        .last()
+        .expect("the recall was counted")
+}
+
+/// The desk's copy recalls what its store keeps when it starts and whenever a write finds a
+/// document it does not hold. Each recall reads only what the store kept since the one before:
+/// none when nothing arrived, and the home device's next note when that arrived, never the whole
+/// history again.
+#[tokio::test]
+async fn a_recall_reads_only_what_arrived_since_the_last() {
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
+    tilo_test_env::within("the desk reads the home device's note", async {
+        while !reads_note(desk.workspaces(), &workspace, "home").await {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let history: usize = crate::workspaces::member::recalls::of(&workspace)
+        .iter()
+        .sum::<usize>()
+        + recalled(&desk, &workspace).await;
+    assert!(history > 0, "the copy's store keeps the home device's writes");
+    assert_eq!(
+        recalled(&desk, &workspace).await,
+        0,
+        "a recall after one that took everything in reads nothing"
+    );
+
+    write_note(home.workspaces(), &workspace, "later", "from home, later").await;
+    tilo_test_env::within("the desk reads the later note", async {
+        while !reads_note(desk.workspaces(), &workspace, "later").await {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let since = recalled(&desk, &workspace).await;
+    assert!(
+        since < history,
+        "the recall after the later note reads what arrived since, not all {history} frames again: {since}"
+    );
+    assert_eq!(recalled(&desk, &workspace).await, 0);
+    assert!(reads_note(desk.workspaces(), &workspace, "home").await);
+    desk.shutdown().await;
+    home.shutdown().await;
+}
