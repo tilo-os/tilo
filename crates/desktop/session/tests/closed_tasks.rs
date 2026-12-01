@@ -168,6 +168,8 @@ fn said_of_content(device: &Device) -> String {
                 || line.contains(KINDS)
                 || line.contains("held message")
                 || line.contains("may not send")
+                || line.contains("is not made again")
+                || line.contains("holds none of a root")
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -230,7 +232,8 @@ fn an_agents_step_makes_a_task_with_tasks_closed_and_the_persons_devices_read_it
         "info,tilo_peer_state::direct=debug,tilo_peer_state::join_transport=debug,\
          tilo_workspace_service::workspaces::content=debug,\
          tilo_workspace_service::workspaces::surfaces=debug,\
-         tilo_workspace_service::workspaces::resources=debug,tilo_peer_state::state::held=debug",
+         tilo_workspace_service::workspaces::resources=debug,tilo_peer_state::state::held=debug,\
+         tilolang_tilo::host=debug",
     );
     let ada = Person::new("Ada");
     let site = Site::start(&ada, "Studio");

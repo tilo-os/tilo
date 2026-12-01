@@ -2224,6 +2224,7 @@ impl Host {
         if keeps_nothing {
             return Ok(root);
         }
+        tracing::debug!(app, ty, root = %root.doc, "this store holds none of a root, so it is made");
         // Made with what its type starts with, in one change that is nobody's: what a package
         // fills its first start with is there before the window that asked for the root is
         // drawn, and nothing about it is anyone's to catch up on.
