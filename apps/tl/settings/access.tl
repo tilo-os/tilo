@@ -1,4 +1,10 @@
-/// Every app that can reach outside the workspace or reach a file, and what each one reaches.
+/// Every app the workspace in front runs, who signed it, and what each app reaches outside the
+/// workspace or of its files.
+///
+/// The apps come first: the workspace judges each one's publisher on this device when the page
+/// asks, so a package nobody the workspace trusts vouches for reads as from an unverified
+/// publisher, with the short fingerprint of its key, which a person compares with the one its
+/// maker gave them.
 ///
 /// The outside capabilities are each app's own package declares (`smtp.send`): a switch turns one
 /// off, writing the workspace's denial through the access root's own action, and turning it back
@@ -8,10 +14,40 @@
 /// Below them is the same view Files draws for a file, grouped by app: a workspace's grant on a
 /// file's node, or this device's record of a file chosen outside any workspace. Taking one back
 /// writes the workspace's change or the device's record, as whoever gave it.
-view apps_access_pane() {
+view apps_access_pane(s: Settings) {
     let access = workspace.access
     let entries = access.workspaces.flat_map(w -> w.grants)
+    let installed = installed_apps(s)
     ui.Page {
+        ui.Section("Installed") {
+            if s.installed_apps_problem != "" {
+                ui.Text(s.installed_apps_problem, role: .caption, secondary: true)
+            } else if s.installed_apps == "" and workspace_apps() != "" {
+                ui.Text("Reading the apps this workspace runs…", role: .caption, secondary: true)
+            } else if installed.is_empty() {
+                ui.Text("This workspace runs no apps yet.", role: .caption, secondary: true)
+            }
+            for each in installed {
+                ui.ListRow(
+                    each.name,
+                    secondary: if each.verified or each.key == "" {
+                        "Version {each.version}"
+                    } else { "Key {each.key}" },
+                    icon: .app_window,
+                ) {
+                    trailing: {
+                        row(gap: .tight, align: .center, wrap: true) {
+                            if each.dev {
+                                ui.Chip("Development build", tone: .info)
+                            }
+                            if not each.verified {
+                                ui.Chip("Unverified publisher", tone: .warning)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         ui.Section("Beyond the workspace") {
             ui.Text(
                 "Each app's code can queue these to go out of the workspace, such as sending a message or calling a service. Turning one off makes what it queues for that capability settle as refused, and nothing leaves; turning it back on lets it go.",
@@ -146,5 +182,89 @@ fn outside_standing(capability: workspace.OutsideCapability) -> Text {
         "Sends beyond the workspace"
     } else {
         "Stopped: what it queues for this settles as refused"
+    }
+}
+
+/// One app the workspace runs, as the Apps page lists it.
+type InstalledApp {
+    /// The app's package id.
+    package: Text
+    /// What the app calls itself.
+    name: Text
+    /// The version the workspace runs.
+    version: Text
+    /// The short fingerprint of the key that signed it; empty for an app no key signs.
+    key: Text
+    /// Whether someone the workspace trusts vouches for its publisher.
+    verified: Bool = true
+    /// Whether it is a developer's own build, run with `tilolang run`.
+    dev: Bool = false
+}
+
+/// The apps the workspace last listed for the Apps page, in the order it listed them.
+fn installed_apps(s: Settings) -> List<InstalledApp> {
+    let listed: List<InstalledApp> = []
+    if s.installed_apps != "" {
+        match json.parse(s.installed_apps) {
+            .ok(answer) => {
+                for each in json_items(json_field(answer, "apps")) {
+                    listed = [
+                        listed,
+                        [
+                            InstalledApp(
+                                package: json_text(each, "app"),
+                                name: json_text(each, "name"),
+                                version: json_text(each, "version"),
+                                key: json_text(each, "key"),
+                                verified: json_flag(each, "verified", true),
+                                dev: json_flag(each, "dev", false),
+                            ),
+                        ],
+                    ]
+                        .flat_map(one -> one)
+                }
+            }
+            .err(why) => {}
+        }
+    }
+    listed
+}
+
+/// The flag `value` holds of a JSON object's `key`, and `otherwise` where it holds none.
+fn json_flag(value: json.Value, key: Text, otherwise: Bool) -> Bool {
+    match json_field(value, key) {
+        .none => otherwise,
+        .some(one) => match one {
+            .bool(flag) => flag,
+            .string(text) => otherwise,
+            .object(fields) => otherwise,
+            .array(items) => otherwise,
+            .number(number) => otherwise,
+            .null => otherwise,
+        },
+    }
+}
+
+/// Asks the workspace in front which apps it runs, and keeps the answer for the Apps page. The
+/// page asks when the person opens it: the workspace judges each publisher then, on this device.
+action read_installed_apps() (icon: .refresh, label: "Read the apps your workspace runs") {
+    let s = root Settings
+    if s.pane == "apps" and workspace_apps() != "" {
+        if let empty = empty_ask() {
+            let answer = actions.call(address: workspace_apps() + "#installed", arguments: empty)
+            if concluded(answer) {
+                let listed = if let out = answer.output { json.encode(out) } else { "" }
+                if s.installed_apps != listed {
+                    s.installed_apps = listed
+                }
+                if s.installed_apps_problem != "" {
+                    s.installed_apps_problem = ""
+                }
+            } else if let why = answer.failure {
+                if s.installed_apps_problem != why {
+                    s.installed_apps_problem = why
+                }
+            }
+        }
     }
 }

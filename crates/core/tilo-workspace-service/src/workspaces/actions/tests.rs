@@ -18,8 +18,8 @@ use tilo_workspace_join::Role;
 
 use super::{
     ADD_ATTESTOR, ADD_REGISTRY, CANCEL_INVITATION, DISABLE_REGISTRY, ENABLE_REGISTRY,
-    HostActionServer, INVITATIONS, MAIL_INVITATION, NAME, REGISTRIES, REGISTRY_CHANNEL,
-    REMOVE_ATTESTOR, REMOVE_REGISTRY, REVOKE_PUBLISHER, REVOKED_PUBLISHERS,
+    HostActionServer, INSTALLED_APPS, INVITATIONS, MAIL_INVITATION, NAME, REGISTRIES,
+    REGISTRY_CHANNEL, REMOVE_ATTESTOR, REMOVE_REGISTRY, REVOKE_PUBLISHER, REVOKED_PUBLISHERS,
     ServiceWorkspaceActions, TRUSTED_ATTESTORS, UNLIST, VERBS, WAIT_LIST,
 };
 use crate::app_serving::AppActionServer as _;
@@ -173,9 +173,9 @@ const INVITE_FAMILY: [&str; 6] = [
 ];
 
 /// Leaving, naming themselves, saying where their own work runs, handing their connections to
-/// apps, and reading what their workspace trusts and where it fetches from: what every person is
-/// offered in a workspace they are in and no grant gives them.
-const OWN: [&str; 7] = [
+/// apps, and reading what their workspace trusts, where it fetches from and which apps it runs:
+/// what every person is offered in a workspace they are in and no grant gives them.
+const OWN: [&str; 8] = [
     governance::REMOVE_MEMBER,
     NAME,
     governance::SET_DEVICE_WORK,
@@ -183,6 +183,7 @@ const OWN: [&str; 7] = [
     TRUSTED_ATTESTORS,
     REVOKED_PUBLISHERS,
     REGISTRIES,
+    INSTALLED_APPS,
 ];
 
 /// `verbs` in the order the catalogue offers them.
@@ -273,6 +274,7 @@ async fn the_catalogue_offers_what_the_workspaces_governance_lets_each_caller_do
             TRUSTED_ATTESTORS,
             REVOKED_PUBLISHERS,
             REGISTRIES,
+            INSTALLED_APPS,
         ])
     );
 

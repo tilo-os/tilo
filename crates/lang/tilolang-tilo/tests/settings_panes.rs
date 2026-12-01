@@ -652,21 +652,10 @@ fn called_address(args: &[(String, Value)]) -> String {
     text_argument(args, "address")
 }
 
-/// The language packs the workspace's registries offer are read from the workspace itself and
-/// shown on Region's page, each installed through the workspace's own `install`; a language this
-/// desktop already speaks is not offered again.
-#[test]
-#[allow(clippy::too_many_lines, reason = "one scenario, read top to bottom")]
-fn the_region_page_installs_a_language_the_workspace_offers() {
-    let (host, _) = settings();
+/// The workspace in front, `w1`, as the session reads it: its apps are at its governance's path.
+fn workspace_in_front(host: &Host) {
     crate::fixtures::set_reading(
-        &host,
-        "settings/languages",
-        &serde_json::json!({"languages": [{"tag": "en-US", "name": "English"}]}),
-    );
-    // The workspace in front, as the session reads it: its apps are at its governance's path.
-    crate::fixtures::set_reading(
-        &host,
+        host,
         "workspace/access",
         &serde_json::json!({
             "known": true,
@@ -698,6 +687,70 @@ fn the_region_page_installs_a_language_the_workspace_offers() {
             "defaults": null,
         }),
     );
+}
+
+/// The Apps page lists every app the workspace runs, read from the workspace when the page opens.
+/// One whose publisher nobody the workspace trusts vouches for says so, with its key's short
+/// fingerprint; one a registry offered shows its version.
+#[test]
+fn the_apps_page_names_an_unverified_publisher_by_its_key() {
+    let (host, _) = settings();
+    workspace_in_front(&host);
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    host.runtime().set_foreign_invoker(Workspace {
+        answer: ended(serde_json::json!({
+            "apps": [
+                {"app": "so.tilo.notes", "name": "Notes", "version": "1.4.0",
+                 "key": "1111 2222 3333 4444", "verified": true, "dev": false},
+                {"app": "org.example.handed", "name": "Handed", "version": "0.1.0",
+                 "key": "ab12 cd34 ef56 7890", "verified": false, "dev": false},
+            ],
+        })),
+        sent: Rc::clone(&sent),
+    });
+    invoke(&host, "open_pane", vec![Value::text("apps")]);
+    invoke(&host, "read_installed_apps", Vec::new());
+    let shown = texts(&open_window(&host));
+    for expected in [
+        "Notes",
+        "Version 1.4.0",
+        "Handed",
+        "Key ab12 cd34 ef56 7890",
+        "Unverified publisher",
+    ] {
+        assert!(shown.iter().any(|text| text == expected), "{expected}: {shown:?}");
+    }
+    assert_eq!(
+        shown.iter().filter(|text| *text == "Unverified publisher").count(),
+        1,
+        "only the app nobody vouches for says so: {shown:?}"
+    );
+    let calls = sent.borrow();
+    let asked = calls
+        .iter()
+        .find_map(|invocation| match invocation {
+            Invocation::Action {
+                app, name, args, ..
+            } if app == "tilo.actions" && name == "call" => Some(called_address(args)),
+            _ => None,
+        })
+        .expect("the workspace is asked which apps it runs");
+    assert_eq!(asked, "tilo.workspace/workspace.permissions:w1/apps#installed");
+}
+
+/// The language packs the workspace's registries offer are read from the workspace itself and
+/// shown on Region's page, each installed through the workspace's own `install`; a language this
+/// desktop already speaks is not offered again.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one scenario, read top to bottom")]
+fn the_region_page_installs_a_language_the_workspace_offers() {
+    let (host, _) = settings();
+    crate::fixtures::set_reading(
+        &host,
+        "settings/languages",
+        &serde_json::json!({"languages": [{"tag": "en-US", "name": "English"}]}),
+    );
+    workspace_in_front(&host);
     let sent = Rc::new(RefCell::new(Vec::new()));
     host.runtime().set_foreign_invoker(Workspace {
         answer: ended(serde_json::json!({

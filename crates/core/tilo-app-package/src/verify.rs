@@ -142,3 +142,20 @@ fn find_matching_attestor(
     }
     None
 }
+
+/// Whether someone a person trusts vouches for the publisher of `meta`: a trusted attestor signed
+/// for this package, or one of `trusted_keys` (the publishers the system ships its own apps
+/// from) signed it. A valid signature by anyone else is a package from an unverified publisher,
+/// which installs all the same, as an ordinary app, once the person said yes.
+#[must_use]
+pub fn publisher_vouched(
+    meta: &PackageMeta,
+    trusted_keys: &[[u8; 32]],
+    trusted_attestors: &[TrustedAttestor],
+    revoked: &RevocationList,
+) -> bool {
+    matches!(
+        verify_with_trust(meta, trusted_keys, trusted_attestors, revoked),
+        Verification::AttestedBy { .. } | Verification::Trusted { .. }
+    )
+}

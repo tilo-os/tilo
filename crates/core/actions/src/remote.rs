@@ -361,7 +361,7 @@ pub fn workspace_agent_effects(operation: &str) -> Vec<crate::ActionEffect> {
 /// own name; one listed on [`WORKSPACE_MEMBER`] is published on each person, who
 /// is its `person`. One listed on [`WORKSPACE_PERMISSION`] is published on each of the
 /// workspace's grants.
-pub const WORKSPACE_MEMBER_LIST_PUBLISHED: [(&str, Option<&str>, &str); 49] = [
+pub const WORKSPACE_MEMBER_LIST_PUBLISHED: [(&str, Option<&str>, &str); 50] = [
     (
         "member.add",
         Some(WORKSPACE_MEMBERS),
@@ -411,6 +411,7 @@ pub const WORKSPACE_MEMBER_LIST_PUBLISHED: [(&str, Option<&str>, &str); 49] = [
     ("install-app", Some(WORKSPACE_APPS), "install"),
     ("upload-app-file", Some(WORKSPACE_APPS), "upload"),
     ("app.offers", Some(WORKSPACE_APPS), "offers"),
+    ("app.installed", Some(WORKSPACE_APPS), "installed"),
     ("app.pin", Some(WORKSPACE_APPS), "pin"),
     ("app.unpin", Some(WORKSPACE_APPS), "unpin"),
     ("uninstall-app", Some(WORKSPACE_APPS), "uninstall"),

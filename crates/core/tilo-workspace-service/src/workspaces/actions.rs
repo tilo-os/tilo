@@ -185,6 +185,9 @@ pub(crate) const REGISTRIES: &str = "registry.list";
 /// The apps the configured registries offer, with the version, package and publisher an install
 /// names; language packs among them, which Settings offers a person.
 pub(crate) const APP_OFFERS: &str = "app.offers";
+/// The apps the workspace runs, each with who signed it and whether anyone this workspace
+/// trusts vouches for that key, judged on this device when asked.
+pub(crate) const INSTALLED_APPS: &str = "app.installed";
 
 /// How long an invitation stays redeemable when the caller does not say.
 const DEFAULT_INVITATION_HOURS: u64 = 7 * 24;
@@ -222,7 +225,7 @@ pub struct Verb {
 }
 
 /// What the workspaces serve, in catalogue order.
-const VERBS: [Verb; 58] = [
+const VERBS: [Verb; 59] = [
     Verb {
         id: WORKSPACE_INVITE,
         label: "Invite",
@@ -449,6 +452,14 @@ const VERBS: [Verb; 58] = [
         id: APP_OFFERS,
         label: "The apps the registries offer",
         // A read: every member may see what could be installed.
+        check: "",
+        kind: ActionKind::Read,
+        params: Vec::new,
+    },
+    Verb {
+        id: INSTALLED_APPS,
+        label: "List the apps this workspace runs",
+        // A reading: every member sees what runs in the workspace and who signed it.
         check: "",
         kind: ActionKind::Read,
         params: Vec::new,
@@ -2590,6 +2601,10 @@ impl Workspaces {
             FETCH_GRANT => Ok(self.fetch_grant(call)),
             UPLOAD_APP_FILE => self.upload_app_piece(call.workspace, call.args),
             APP_OFFERS => self.apps_offers(call.workspace).await,
+            INSTALLED_APPS => self
+                .installed_listing(call.workspace)
+                .await
+                .map_err(ActionCallError::refused),
             EARLIER_APP_VERSIONS => self.earlier_app_versions(call).await,
             REVOKE_KEY => self.governance_revoke_key(call).await,
             WEBHOOKS | CREATE_WEBHOOK | DELETE_WEBHOOK => self.webhook_actions(action, call).await,
@@ -3128,7 +3143,7 @@ impl Workspaces {
         if verb.check.is_empty() {
             // Naming themselves is every person's; so is reading what their
             // workspace trusts and where it fetches from, which their Store
-            // shows them.
+            // shows them, and which apps it runs, which their Settings lists.
             return matches!(
                 verb.id,
                 NAME | SET_DEVICE_WORK
@@ -3136,6 +3151,7 @@ impl Workspaces {
                     | TRUSTED_ATTESTORS
                     | REVOKED_PUBLISHERS
                     | REGISTRIES
+                    | INSTALLED_APPS
             ) && caller.acting().is_person();
         }
         if grants

@@ -2,6 +2,43 @@ d-so-tilo-settings = Einstellungen
 
 d-so-tilo-settings-keywords = Einstellungen, Präferenzen, Konfiguration, einstellungen, system, optionen, design, designs, farben, aussehen, hintergrund, hintergrundbild, anpassen, personalisieren, schriftarten, farbschema
 
+d-rlzhpme2 = Installierte App
+    .doc = Eine App, die der Arbeitsbereich ausführt, wie die Seite „Apps“ sie auflistet.
+    .noun = { $count ->
+        [one] installierte App
+       *[other] installierte Apps
+    }
+
+d-l4yzm2ka = Paket
+    .doc = Die Paketkennung der App.
+
+d-kyve5unb = Name
+    .doc = Wie die App sich selbst nennt.
+
+d-jvvl6c4h = Version
+    .doc = Die Version, die der Arbeitsbereich ausführt.
+
+d-ug7unv4n = Schlüssel
+    .doc = Der kurze Fingerabdruck des Schlüssels, der sie signiert hat; leer bei einer App, die kein Schlüssel signiert.
+
+d-hnr4cfbr = Verifiziert
+    .doc = Ob jemand, dem der Arbeitsbereich vertraut, für ihren Herausgeber bürgt.
+
+d-xjsj4faq = Entwicklung
+    .doc = Ob es der eigene Build einer Entwicklerin oder eines Entwicklers ist, gestartet mit `tilolang run`.
+
+d-rlzhpme2-filter-verified = Verifiziert
+
+d-rlzhpme2-filter-dev = Entwicklung
+
+d-irj57pnc = Installierte Apps
+    .doc = Die Apps, die der Arbeitsbereich vorne ausführt, wie er sie zuletzt für die Seite „Apps“ aufgelistet hat, und warum er es nicht konnte.
+
+d-xqv4umz5 = Problem bei installierten Apps
+
+d-znj32s2e = Die Apps deines Arbeitsbereichs lesen
+    .doc = Fragt den Arbeitsbereich vorne, welche Apps er ausführt, und behält die Antwort für die Seite „Apps“.
+
 d-7eg6gmz4 = Settings
     .doc = Die Wurzel des Fensters.
     .noun = { $count ->
@@ -2814,6 +2851,13 @@ d-ohb75mq6 = Bildschirmwörter
     .w-the-primary-screen = , der Hauptbildschirm
 
 d-3ufe44kf = App-Zugriff
+    .w-installed = Installiert
+    .w-reading-the-apps-this-workspace-runs = Die Apps dieses Arbeitsbereichs werden gelesen …
+    .w-this-workspace-runs-no-apps-yet = In diesem Arbeitsbereich läuft noch keine App.
+    .w-version = Version { $version }
+    .w-key = Schlüssel { $key }
+    .w-development-build = Entwicklungs-Build
+    .w-unverified-publisher = Nicht verifizierter Herausgeber
     .w-beyond-the-workspace = Außerhalb des Arbeitsbereichs
     .w-each-app-s-code-can-queue = Der Code jeder App kann dies als Ausgang aus dem Arbeitsbereich einreihen, etwa um eine Nachricht zu senden oder einen Dienst aufzurufen. Wird eine Fähigkeit ausgeschaltet, werden ihre eingereihten Wirkungen als abgelehnt abgeschlossen, und nichts verlässt den Arbeitsbereich; wieder eingeschaltet geht sie wieder.
     .w-what-the-apps-here-can-reach = Was die Apps hier über den Arbeitsbereich hinaus erreichen können, ist nicht prüfbar; es ist unbekannt und nicht etwa nichts.

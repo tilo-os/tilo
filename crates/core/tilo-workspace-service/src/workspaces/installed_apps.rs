@@ -734,6 +734,62 @@ impl Workspaces {
         })
     }
 
+    /// The apps `workspace` runs, as a person lists them: each one's name and version, the short
+    /// fingerprint of the key that signed it, and whether that publisher is verified
+    /// ([`publisher_verified`]). Judged now, on this device, against the workspace's trust list as
+    /// it stands: a claim stored with the release would go stale while devices run different
+    /// builds. A Flatpak names no key, and an app the workspace names without running it yet is
+    /// left out.
+    ///
+    /// # Errors
+    /// The workspace is not held here.
+    pub(super) async fn installed_listing(&self, workspace: &str) -> Result<serde_json::Value, String> {
+        let running = self
+            .app_versions(workspace)
+            .await
+            .map_err(|error| error.to_string())?;
+        let (attestors, revoked) = self
+            .package_trust(workspace)
+            .await
+            .map_err(|error| error.to_string())?;
+        let trust = Trust::of(attestors, revoked);
+        let catalog = package_store::Catalog::from_env().ok();
+        let mut apps: Vec<serde_json::Value> = running
+            .into_iter()
+            .filter(|installed| installed.release.pending.is_none())
+            .map(|installed| {
+                let release = installed.release;
+                let held = catalog
+                    .as_ref()
+                    .and_then(|catalog| catalog.find(&release.app).ok().flatten());
+                // The name its package gives itself, where this device holds it.
+                let name = held
+                    .as_ref()
+                    .and_then(|held| std::fs::read_to_string(&held.manifest_path).ok())
+                    .and_then(|text| tilo_app_package::Manifest::from_toml_str(&text).ok())
+                    .and_then(|manifest| manifest.package.name)
+                    .unwrap_or_else(|| package_store::display_name_for_package_id(&release.app));
+                let tapp = matches!(release.payload, AppPayload::Tapp);
+                let verified = !tapp
+                    || publisher_verified(&release, &trust, |file| self.app_file(workspace, file));
+                json!({
+                    "app": release.app,
+                    "name": name,
+                    "version": release.version,
+                    "key": if tapp {
+                        tilo_app_package::trust::short_fingerprint(&release.publisher)
+                    } else {
+                        String::new()
+                    },
+                    "verified": verified,
+                    "dev": release.dev,
+                })
+            })
+            .collect();
+        apps.sort_by_key(|app| app["name"].as_str().unwrap_or_default().to_lowercase());
+        Ok(json!({ "apps": apps }))
+    }
+
     /// Write each of `apps` as the record of the app it names: the version it runs, or, with
     /// `None`, no version, which removes the record. Written as this device's person, in one
     /// action, as the workspace's `install-app` or `uninstall-app`. An app with no record is
@@ -960,6 +1016,86 @@ fn fields_of(installed: &InstalledApp) -> Fields {
         }
     }
     fields
+}
+
+/// The trust a workspace keeps for packages, as verifying a package takes it.
+pub(super) struct Trust {
+    attestors: Vec<tilo_app_package::trust::TrustedAttestor>,
+    revoked: tilo_app_package::RevocationList,
+    /// The publishers the system this device runs ships its own apps from.
+    system: Vec<[u8; 32]>,
+}
+
+impl Trust {
+    pub(super) fn of(
+        attestors: Vec<tilo_peer_state::TrustAttestor>,
+        revoked: Vec<tilo_peer_state::RevokedPublisher>,
+    ) -> Self {
+        Self {
+            attestors: attestors
+                .into_iter()
+                .filter_map(|attestor| {
+                    Some(tilo_app_package::trust::TrustedAttestor {
+                        scope: tilo_app_package::trust::AttestorScope::parse(&attestor.scope)
+                            .ok()?,
+                        id: attestor.id,
+                        pubkey_hex: attestor.pubkey_hex,
+                    })
+                })
+                .collect(),
+            revoked: tilo_app_package::RevocationList {
+                revoked: revoked
+                    .into_iter()
+                    .map(|key| tilo_app_package::trust::RevokedKey {
+                        pubkey_hex: key.pubkey_hex,
+                        reason: key.reason,
+                    })
+                    .collect(),
+            },
+            system: package_store::system_settings::system_app_publishers().unwrap_or_default(),
+        }
+    }
+}
+
+/// Whether someone the workspace trusts vouches for the publisher of `release`, a package: a
+/// version a registry offered (no file), which the registry reviewed; one signed by a publisher
+/// the system ships its own apps from; or a file a trusted attestor signed for. A package file
+/// nobody vouches for, as `app install FILE` installs one, is from an unverified publisher.
+/// `file` reads the package file the workspace keeps, where this device keeps it; one it does
+/// not keep is judged by what this device's install of it found.
+pub(super) fn publisher_verified(
+    release: &AppRelease,
+    trust: &Trust,
+    file: impl Fn(&str) -> Option<Vec<u8>>,
+) -> bool {
+    let Some(kept) = &release.file else {
+        return true;
+    };
+    let Ok(key) = <[u8; 32]>::try_from(hex::decode(&release.publisher).unwrap_or_default()) else {
+        return false;
+    };
+    if trust.system.contains(&key) {
+        return true;
+    }
+    if let Some(bytes) = file(kept) {
+        let Ok(tapp) =
+            tilo_app_package::tapp::read(bytes.as_slice(), &mut tilo_app_package::blobs::DiscardBlobs)
+        else {
+            return false;
+        };
+        return tilo_app_package::verify::publisher_vouched(
+            &tapp.meta,
+            &trust.system,
+            &trust.attestors,
+            &trust.revoked,
+        );
+    }
+    package_store::Catalog::from_env()
+        .ok()
+        .and_then(|catalog| catalog.find(&release.app).ok().flatten())
+        .is_some_and(|held| {
+            held.package_id_hex.eq_ignore_ascii_case(&release.package) && !held.attested_by.is_empty()
+        })
 }
 
 #[cfg(test)]

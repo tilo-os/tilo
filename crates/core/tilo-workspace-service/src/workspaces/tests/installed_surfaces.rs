@@ -204,6 +204,8 @@ async fn a_self_signed_file_keeps_its_own_records_and_only_its_key_updates_it() 
         !running.release.dev,
         "a handed file is no development build"
     );
+    // The Apps page lists it from an unverified publisher, by its key's fingerprint, judged now.
+    assert_listed_unverified(&workspaces, &workspace, app, &maker).await;
     let policy = workspaces
         .policy_of(&workspace)
         .await
@@ -263,4 +265,28 @@ async fn a_self_signed_file_keeps_its_own_records_and_only_its_key_updates_it() 
     )
     .await
     .expect("the same key's update installs");
+}
+
+/// The Apps page's listing names `app` as from an unverified publisher, by `key`'s fingerprint.
+async fn assert_listed_unverified(
+    workspaces: &crate::workspaces::Workspaces,
+    workspace: &str,
+    app: &str,
+    key: &ed25519_dalek::SigningKey,
+) {
+    let listed = workspaces
+        .installed_listing(workspace)
+        .await
+        .expect("the workspace lists its apps");
+    let row = listed["apps"]
+        .as_array()
+        .and_then(|apps| apps.iter().find(|row| row["app"] == app))
+        .cloned()
+        .expect("the app is listed");
+    assert_eq!(row["verified"], false, "{row}");
+    assert_eq!(
+        row["key"],
+        tilo_app_package::trust::short_fingerprint(&hex::encode(key.verifying_key().to_bytes())),
+        "{row}"
+    );
 }

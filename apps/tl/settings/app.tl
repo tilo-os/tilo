@@ -48,6 +48,10 @@ type Settings {
     setups: Collection<SpeakerSetup>
     /// The outputs the person's devices offer now, each a resource a set names when it picks it.
     outputs: Collection<SpeakerOutput>
+    /// The apps the workspace in front runs, as it last listed them for the Apps page, and why it
+    /// could not.
+    installed_apps: Text = ""
+    installed_apps_problem: Text = ""
 }
 
 /// One screen on the layout: whose it is, where it stands in the person's layout, and how
@@ -188,7 +192,7 @@ view settings_window(s: Settings) {
                         on select: open_pane("permissions")
                     }
                     ui.NavItem("apps", "Apps", icon: .app_window) {
-                        on select: open_pane("apps")
+                        on select: open_pane("apps").then(read_installed_apps())
                     }
                     ui.NavItem("agent_models", "Agent models", icon: .sparkles) {
                         on select: open_pane("agent_models")
@@ -228,7 +232,7 @@ view settings_window(s: Settings) {
             // ten thousand grants keep only the rows in view.
             if s.pane == "apps" {
                 read_pane(of: workspace.access, what: pane_title(s.pane)) {
-                    apps_access_pane()
+                    apps_access_pane(s)
                 }
             } else {
                 ui.Page(keep: place) {
