@@ -239,6 +239,8 @@ mod tests {
             let saves = Saves::default();
             let mut indicator = SaveIndicator::new(saves.clone(), "Probe");
             saves.saving();
+            assert!(indicator.needs_redraw(t0), "a reported save is a sync");
+            indicator.sync(t0);
             assert_eq!(
                 indicator.next_wake_deadline(),
                 Some(at(t0, SAVE_STALL.as_secs())),
