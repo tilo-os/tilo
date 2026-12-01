@@ -350,26 +350,13 @@ impl VirtualRows {
                     // caller pressed by name shows where it went.
                     self.scroll_to_index(index);
                     // A row whose own view says what activating it opens — a list row with its
-                    // `on activate` — answers before the list does: a list that only selects
-                    // would otherwise leave the row's activate unreached by assistive technology.
-                    if self.on_activate.is_none() && !self.opens_here(index) {
-                        let answered = self
-                            .mounted
-                            .iter_mut()
-                            .find(|row| row.key == key)
-                            .is_some_and(|row| {
-                                let own = row
-                                    .widget
-                                    .accessibility()
-                                    .and_then(|node| node.action_target);
-                                own.is_some_and(|own| {
-                                    row.widget
-                                        .perform_semantic_action(&own, action, state, path)
-                                })
-                            });
-                        if answered {
-                            return true;
-                        }
+                    // `on activate` — answers before the list does: the list's own press answers
+                    // where the row says nothing (the list's `activate`, or only a selection),
+                    // and a row that opens would otherwise be left to it.
+                    if !self.opens_here(index)
+                        && self.run_rows_own_activate(&key, action, state, path)
+                    {
+                        return true;
                     }
                     self.activate_key(key);
                     true
@@ -418,6 +405,32 @@ impl VirtualRows {
             }
         }
         false
+    }
+
+    /// Run what the row `key`'s own view says activating it does, where it says one — a list
+    /// row's `on activate`, a library row opening its document. The list answers only where the
+    /// row says nothing, so an app that writes the handler on the row is not silently ignored.
+    /// Whether the row answered.
+    pub(super) fn run_rows_own_activate(
+        &mut self,
+        key: &ListKey,
+        action: &tilo_ui_base::a11y::Action,
+        state: &mut tilo_ui_base::widget::Edits<'_>,
+        path: &tilo_ui_base::widget::ModelPath,
+    ) -> bool {
+        self.mounted
+            .iter_mut()
+            .find(|row| row.key == *key)
+            .is_some_and(|row| {
+                let own = row
+                    .widget
+                    .accessibility()
+                    .and_then(|node| node.action_target);
+                own.is_some_and(|own| {
+                    row.widget
+                        .perform_semantic_action(&own, action, state, path)
+                })
+            })
     }
 
     /// A row the list did not lay out, as a reader, an agent or a keyboard meets it: its name, its

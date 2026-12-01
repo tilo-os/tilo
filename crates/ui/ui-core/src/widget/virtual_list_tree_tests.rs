@@ -255,32 +255,32 @@ tilo_test_env::scenario! {
         let mut list = nested().with_tree(Rc::clone(&marks));
         let _ = super::test_support::lay_out(&mut list, 300.0);
         let key = |named| Key::Named(named);
-        assert!(list.on_key(&key(NamedKey::ArrowDown), false, false));
+        assert!(list.on_key(&key(NamedKey::ArrowDown), false, false, None, None));
         assert_eq!(
             list.focused_key(),
             Some(&0),
             "the keyboard starts on the first row"
         );
 
-        assert!(list.on_key(&key(NamedKey::ArrowRight), false, false));
+        assert!(list.on_key(&key(NamedKey::ArrowRight), false, false, None, None));
         assert_eq!(list.focused_key(), Some(&1));
-        assert!(list.on_key(&key(NamedKey::ArrowRight), false, false));
+        assert!(list.on_key(&key(NamedKey::ArrowRight), false, false, None, None));
         assert_eq!(list.focused_key(), Some(&2));
         assert!(
-            !list.on_key(&key(NamedKey::ArrowRight), false, false),
+            !list.on_key(&key(NamedKey::ArrowRight), false, false, None, None),
             "a row with nothing under it has nowhere to step"
         );
 
-        assert!(list.on_key(&key(NamedKey::ArrowLeft), false, false));
+        assert!(list.on_key(&key(NamedKey::ArrowLeft), false, false, None, None));
         assert_eq!(list.focused_key(), Some(&1));
-        assert!(list.on_key(&key(NamedKey::ArrowLeft), false, false));
+        assert!(list.on_key(&key(NamedKey::ArrowLeft), false, false, None, None));
         assert!(list.row_folded(&1), "the branch folded its subtask away");
         assert_eq!(
             list.focused_key(),
             Some(&1),
             "the folded row keeps the keyboard"
         );
-        assert!(list.on_key(&key(NamedKey::ArrowRight), false, false));
+        assert!(list.on_key(&key(NamedKey::ArrowRight), false, false, None, None));
         assert!(!list.row_folded(&1), "right shows what it folded away");
     }
 
@@ -666,11 +666,11 @@ tilo_test_env::scenario! {
         );
 
         let key = |named| Key::Named(named);
-        assert!(list.on_key(&key(NamedKey::End), false, false));
+        assert!(list.on_key(&key(NamedKey::End), false, false, None, None));
         assert_eq!(list.focused_key(), Some(&2), "End reaches the last row");
-        assert!(list.on_key(&key(NamedKey::Home), false, false));
+        assert!(list.on_key(&key(NamedKey::Home), false, false, None, None));
         assert_eq!(list.focused_key(), Some(&0), "Home the first");
-        assert!(list.on_key(&key(NamedKey::PageDown), false, false));
+        assert!(list.on_key(&key(NamedKey::PageDown), false, false, None, None));
         assert_eq!(list.focused_key(), Some(&2), "a page down the flat rows");
     }
 }

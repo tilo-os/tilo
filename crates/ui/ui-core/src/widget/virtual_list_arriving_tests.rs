@@ -349,7 +349,7 @@ fn the_keyboard_reaches_a_row_the_host_sends_after_it_was_asked_for() {
     let _ = lay_out(&mut list, 300.0);
 
     assert!(
-        list.on_key(&Key::Named(NamedKey::End), false, false),
+        list.on_key(&Key::Named(NamedKey::End), false, false, None, None),
         "End is the list's to take"
     );
     let _ = lay_out(&mut list, 300.0);
@@ -372,7 +372,7 @@ fn the_keyboard_reaches_a_row_the_host_sends_after_it_was_asked_for() {
         "the keyboard is on the last row once it arrives"
     );
 
-    assert!(list.on_key(&Key::Named(NamedKey::Home), false, false));
+    assert!(list.on_key(&Key::Named(NamedKey::Home), false, false, None, None));
     assert_eq!(
         list.focused_key(),
         Some(&0),
@@ -383,11 +383,11 @@ fn the_keyboard_reaches_a_row_the_host_sends_after_it_was_asked_for() {
     *sent.borrow_mut() = std::iter::once(0..4).collect();
     let _ = lay_out(&mut list, 300.0);
     // The first page down goes to the foot of the screenful, which is there; the next one past it.
-    assert!(list.on_key(&Key::Named(NamedKey::PageDown), false, false));
+    assert!(list.on_key(&Key::Named(NamedKey::PageDown), false, false, None, None));
     let _ = lay_out(&mut list, 300.0);
     let foot = list.focused_key().copied();
     assert!(foot.is_some_and(|key| key > 0 && key < 4), "{foot:?}");
-    assert!(list.on_key(&Key::Named(NamedKey::PageDown), false, false));
+    assert!(list.on_key(&Key::Named(NamedKey::PageDown), false, false, None, None));
     let _ = lay_out(&mut list, 300.0);
     assert!(
         list.focused_key().copied() == foot,

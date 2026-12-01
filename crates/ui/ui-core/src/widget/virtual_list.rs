@@ -1749,7 +1749,16 @@ impl VirtualRows {
         scrolled || index != current
     }
 
-    fn on_key(&mut self, key: &Key, toggle: bool, extend: bool) -> bool {
+    /// The key `key` on the list, as a press on it: `state` and `path` are the document an
+    /// activation may change, reached by a row whose own view says what activating it does.
+    fn on_key(
+        &mut self,
+        key: &Key,
+        toggle: bool,
+        extend: bool,
+        state: Option<&mut tilo_ui_base::widget::Edits<'_>>,
+        path: Option<&tilo_ui_base::widget::ModelPath>,
+    ) -> bool {
         // The pill, while it is the control the keyboard is on: the way back is taken by Return
         // or Space, and any other key goes back to the rows.
         if self.jump_focused {
@@ -1823,7 +1832,20 @@ impl VirtualRows {
                         matches!(self.model.row_state(index), Arrival::Ready(()))
                     });
                     if ready {
-                        self.activate_key(key);
+                        // A row whose own view says what activating it opens answers first, as
+                        // a press on it does; the list answers where the row says nothing.
+                        let answered = match (state, path) {
+                            (Some(state), Some(path)) => self.run_rows_own_activate(
+                                &key,
+                                &tilo_ui_base::a11y::Action::Activate,
+                                state,
+                                path,
+                            ),
+                            _ => false,
+                        };
+                        if !answered {
+                            self.activate_key(key);
+                        }
                     }
                     ready
                 })
@@ -2888,12 +2910,20 @@ impl Widget for VirtualRows {
                     } else {
                         let toggle = ctx.modifiers.state().control_key()
                             || ctx.modifiers.state().super_key();
-                        *ctx.handled = self.on_key(
-                            &event.logical_key,
-                            toggle,
-                            ctx.modifiers.state().shift_key(),
-                        );
-                        if *ctx.handled && !self.is_focused {
+                        let extend = ctx.modifiers.state().shift_key();
+                        let path = ctx.path.clone();
+                        let handled = {
+                            let mut edits = ctx.edits();
+                            self.on_key(
+                                &event.logical_key,
+                                toggle,
+                                extend,
+                                Some(&mut edits),
+                                Some(&path as &tilo_ui_base::widget::ModelPath),
+                            )
+                        };
+                        *ctx.handled = handled;
+                        if handled && !self.is_focused {
                             *ctx.focus_target = Some(ctx.node_id);
                         }
                     }

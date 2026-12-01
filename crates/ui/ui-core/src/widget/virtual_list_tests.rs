@@ -138,10 +138,10 @@ tilo_test_env::scenario! {
             assert!(list.set_row_height(0, 300.0));
             list.focused_key = Some(ListKey::new(1u32));
 
-            assert!(list.on_key(&Key::Named(NamedKey::PageDown), false, false));
+            assert!(list.on_key(&Key::Named(NamedKey::PageDown), false, false, None, None));
             assert_eq!(list.focused_key(), Some(&1));
             assert_eq!(list.scroll_offset(), 90.0);
-            assert!(list.on_key(&Key::Named(NamedKey::PageUp), false, false));
+            assert!(list.on_key(&Key::Named(NamedKey::PageUp), false, false, None, None));
             assert_eq!(list.focused_key(), Some(&1));
             assert_eq!(list.scroll_offset(), 0.0);
         }
@@ -159,9 +159,9 @@ tilo_test_env::scenario! {
             .with_viewport_height(100.0);
             list.focused_key = Some(ListKey::new(1u32));
 
-            assert!(list.on_key(&Key::Named(NamedKey::PageDown), false, false));
+            assert!(list.on_key(&Key::Named(NamedKey::PageDown), false, false, None, None));
             assert_eq!(list.focused_key(), Some(&3));
-            assert!(list.on_key(&Key::Named(NamedKey::PageUp), false, false));
+            assert!(list.on_key(&Key::Named(NamedKey::PageUp), false, false, None, None));
             assert_eq!(list.focused_key(), Some(&1));
             assert_eq!(list.scroll_offset(), 0.0);
         }
@@ -239,6 +239,42 @@ tilo_test_env::scenario! {
             opened.get(),
             2,
             "a choosing list's row still opens what it stands for"
+        );
+
+        // The same rows in a list that answers an activation of its own — the shape a view's
+        // list always has: the row's own activate still answers first, rather than being left
+        // to the list's press, which may only select.
+        let answered = Rc::new(Cell::new(0));
+        let by_the_list = Rc::clone(&answered);
+        let opened_row = Rc::clone(&count);
+        let model = VecListModel::new(vec![10_u64, 20], |key| *key).unwrap();
+        let mut list = VirtualList::new(model, 24.0, move |_, _, key| {
+            let opened = Rc::clone(&opened_row);
+            Box::new(
+                crate::widget::ListRow::new(key.to_string(), "Row twenty")
+                    .on_open(move || opened.set(opened.get() + 1)),
+            )
+        })
+        .with_viewport_height(100.0)
+        .with_semantic_key(u64::to_string)
+        .on_activate(move |_| by_the_list.set(by_the_list.get() + 1));
+        let _ = lay_out(&mut list, 300.0);
+        assert!(Widget::perform_semantic_action(
+            &mut list,
+            "key:20",
+            &tilo_ui_base::a11y::Action::Activate,
+            &mut tilo_ui_base::widget::Edits::lend(&mut AutoCommit::new()),
+            &automerge::ROOT,
+        ));
+        assert_eq!(
+            opened.get(),
+            3,
+            "a view's list runs the row's own activate, not only its own"
+        );
+        assert_eq!(
+            answered.get(),
+            0,
+            "the list's own press is the fallback, not what the row said"
         );
     }
 }
@@ -1731,7 +1767,7 @@ tilo_test_env::scenario! {
         let _ = lay_out(&mut list, 300.0);
         list.set_focus(true);
         let x = winit::keyboard::Key::Character("x".into());
-        let choice_mode = |list: &mut VirtualList<VecListModel<u32, u32>>| list.on_key(&x, false, false);
+        let choice_mode = |list: &mut VirtualList<VecListModel<u32, u32>>| list.on_key(&x, false, false, None, None);
         assert!(choice_mode(&mut list), "the list takes x");
         click_row(&mut list, 1, winit::keyboard::ModifiersState::empty());
         assert!(

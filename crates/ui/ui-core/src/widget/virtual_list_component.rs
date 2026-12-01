@@ -1380,7 +1380,10 @@ pub fn bare_row(
                     props.meta = None;
                     props.meta_tone = tilo_ui_base::widget::Tone::Neutral;
                 }
-                props.activate = Event::None;
+                // A row whose own view says what activating it opens — a library row with its
+                // `on activate` — keeps that event: the row answers an activation before the
+                // list does, and the list's own `on activate` answers where the row says
+                // nothing.
                 // // The row's own figure stands unless the tree's count takes that column.
                 let value_free = props.value.is_none();
                 let mut row = ListRow::from_props(key, *props);
