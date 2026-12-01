@@ -333,6 +333,10 @@ def until_value(what: str, check, deadline: float = 30.0, step: float = 0.1):
 #: for it. A step that does not hang on the failure still finds what it looks for in this time.
 CUT_PATIENCE = 5.0
 
+#: How long a wheel turn's own frame takes to be drawn: a list is read after it, never before, so
+#: a turn that moved the list is not taken for one that did not and turned again.
+TURN_FRAME_WITHIN = 0.25
+
 #: The step whose failure cut the patience of the steps after it (`CUT_PATIENCE`), or None.
 patience_cut_by: str | None = None
 
@@ -4139,9 +4143,19 @@ class Walk:
                 # A row the list has not drawn is either further down or, once the list stands
                 # at its end, further up: look down first, then back up.
                 up = turns >= 30
+            before = self.session.presented_frames()
             self.session.control({"op": "scroll", "x": x, "y": y,
                                   "dy": 160.0 if up else -160.0})
-            time.sleep(0.05)
+            # The turn's own frame, before another is decided on: the controls are read as drawn,
+            # and a read taken before that frame says the row did not move, so the turn after it
+            # scrolls past the row the first one brought into view.
+            try:
+                until(f"the frame the turn of {sheet_name!r} drew",
+                      lambda: self.session.presented_frames() > before,
+                      TURN_FRAME_WITHIN, 0.01)
+            except Failed:
+                # A turn with nowhere left to go draws nothing, and the read says so.
+                pass
         last = named_in(targets_of(self.session, [wanted]), wanted)
         raise Failed(f"the sheet {sheet_name!r} never shows {wanted!r} above {lower_name!r}: "
                      f"it stands at {last['rect'] if last else None}, the list from {top} to {bottom}")

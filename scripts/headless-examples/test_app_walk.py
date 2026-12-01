@@ -1012,6 +1012,64 @@ class DiscoveringAViewsOwnControl(unittest.TestCase):
         self.assertEqual(found["rect"], [0, 30, 60, 24])
 
 
+class TheTurnAListIsWheeled(unittest.TestCase):
+    """A wheel turn is read after the frame it drew, never before it.
+
+    The controls are read as drawn, so a read taken before the turn's frame says the row did not
+    move; the turn after it then scrolls past the row the first one brought into view — which is
+    what a busy machine's second nudge did to the backups sheet, and what the driver kept too
+    eager a read from doing."""
+
+    SHEET = {"name": "Set up a backup", "rect": [304.0, 152.0, 600.0, 550.0]}
+    CANCEL = {"name": "Cancel", "rect": [678.0, 658.0, 92.0, 32.0]}
+
+    class Session:
+        """A list whose turns stand where the frame after them draws them, and nowhere before."""
+
+        def __init__(self):
+            self.applied = 0
+            self.pending = 0
+            self.frames = 0
+            self.scrolls = []
+
+        def targets(self, names=(), identities=(), prefixes=(), doing=None):
+            rows = [dict(TheTurnAListIsWheeled.SHEET), dict(TheTurnAListIsWheeled.CANCEL)]
+            if "Calendar" in names:
+                rows.append({"name": "Calendar",
+                             "rect": [404.0, 700.0 - 60.0 * self.applied, 464.0, 52.0]})
+            if not (names or identities or prefixes or doing is not None):
+                return rows
+            return [row for row in rows
+                    if row["name"] in names
+                    or row.get("identity") in identities
+                    or any(row["name"].startswith(prefix) for prefix in prefixes)]
+
+        def control(self, request):
+            if request.get("op") == "scroll":
+                self.scrolls.append(request["dy"])
+                self.pending += 1
+            return {"ok": {}}
+
+        def presented_frames(self):
+            if self.pending:
+                self.applied += self.pending
+                self.pending = 0
+                self.frames += 1
+            return self.frames
+
+    def test_the_driver_reads_a_turn_only_after_its_frame(self):
+        session = self.Session()
+        walked = walk.Walk({"tl": {"id": "so.tilo.backups"}, "steps": []}, "tl",
+                           Path("/nonexistent"), Path("/nonexistent"), session=session)
+        found = walked.op({"scroll_to": {"to": "Calendar", "in": "Set up a backup",
+                                         "above": "Cancel"}})
+        self.assertEqual(found["scrolled_to"], "Calendar")
+        # Two turns bring the row into view; each is drawn before the next is decided on.
+        self.assertEqual(found["turns"], 2)
+        self.assertEqual(len(session.scrolls), 2)
+        self.assertEqual(session.frames, 2)
+
+
 class AskingOnlyForTheControlsAStepNames(unittest.TestCase):
     """A step asks the session for the controls it names, not for every control the desktop
     shows: one ask per look, and an ask narrowed to the names, identities or prefixes named."""
