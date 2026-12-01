@@ -1058,13 +1058,18 @@ def check_actions(session: Session) -> dict:
         return actions_listed(session)
     except Failed as failed:
         # A listing that never settles is a catalogue whose revision moves under every page: the
-        # broker's own log says how often and where the action directory roots moved.
-        moved = log_lines(session, "action directory roots changed")
-        causes = {}
-        for line in moved:
-            causes[line.get("cause")] = causes.get(line.get("cause"), 0) + 1
-        raise Failed(f"{failed}\n  the catalogue's directory roots moved {len(moved)} times: "
-                     f"{causes}") from None
+        # broker's own log says how often and where it moved, and which app's surface took it.
+        def counted(pattern: str, key: str) -> dict:
+            counts = {}
+            for line in log_lines(session, pattern):
+                counts[line.get(key)] = counts.get(line.get(key), 0) + 1
+            return counts
+        raise Failed(
+            f"{failed}\n  the catalogue's revision moved: directory roots "
+            f"{counted('action directory roots changed', 'cause')}, surfaces "
+            f"{counted('published surfaces changed', 'cause')}, changed surfaces by app "
+            f"{counted('action surface changed', 'app')}, unchanged republications by app "
+            f"{counted('an unchanged action surface republished', 'app')}") from None
 
 
 def actions_listed(session: Session) -> dict:
