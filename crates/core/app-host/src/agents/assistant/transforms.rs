@@ -157,8 +157,8 @@ impl tilo_actions::remote::Admits for Transforms {
             .ok_or("the transform was asked in no workspace of this device")?;
         let workspace = WorkspaceId::parse(asked_in)
             .ok_or("the transform was asked in no workspace of this device")?;
-        let content =
-            ui::content::session(asked_in).unwrap_or_else(ui::content::ContentStore::memory);
+        let content = tilo_content_device::session(asked_in)
+            .unwrap_or_else(tilo_content::ContentStore::memory);
         let argument = request.argument.to_slot();
         let call = transform::bind_wire(&address.action, argument.as_deref(), &content)
             .map_err(|failure| failure.message)?;

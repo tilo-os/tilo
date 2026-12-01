@@ -974,8 +974,8 @@ impl ServerAgents {
         reason = "the routes it reaches are a test's, and exist in no other build"
     )]
     fn web(&self, workspace: &str) -> web_search::Web {
-        let content =
-            ui::content::session(workspace).unwrap_or_else(ui::content::ContentStore::memory);
+        let content = tilo_content_device::session(workspace)
+            .unwrap_or_else(tilo_content::ContentStore::memory);
         let web = web_search::Web::new(content);
         #[cfg(any(test, feature = "fixture-servers"))]
         {

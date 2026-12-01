@@ -522,7 +522,7 @@ impl Call {
 /// where the workspace's content is.
 pub(super) struct Web {
     state: SearchState,
-    content: ui::content::ContentStore,
+    content: tilo_content::ContentStore,
     /// Where a search asks and a read reaches instead of the web: a server on this machine, in
     /// place of the engines and the pages.
     #[cfg(any(test, feature = "fixture-servers"))]
@@ -532,7 +532,7 @@ pub(super) struct Web {
 impl Web {
     /// The tools, keeping a body that is not text in `content`.
     #[must_use]
-    pub(super) fn new(content: ui::content::ContentStore) -> Self {
+    pub(super) fn new(content: tilo_content::ContentStore) -> Self {
         Self {
             state: SearchState::default(),
             content,
@@ -681,7 +681,7 @@ impl Web {
                 let media = if page.content_type.is_empty()
                     || page.content_type == "application/octet-stream"
                 {
-                    ui::content::opened_as(&bytes).1.to_owned()
+                    tilo_content::opened_as(&bytes).1.to_owned()
                 } else {
                     page.content_type.clone()
                 };
@@ -842,7 +842,7 @@ fn window(text: &str, offset: usize, max_chars: usize) -> Window {
 /// device, as the person who called it.
 pub struct WebSearch {
     /// Where an answer that is not text is kept.
-    content: Option<ui::content::ContentStore>,
+    content: Option<tilo_content::ContentStore>,
     /// Where the calls run, off the broker's connection threads.
     runtime: tokio::runtime::Handle,
     #[cfg(any(test, feature = "fixture-servers"))]
@@ -874,7 +874,7 @@ impl WebSearch {
         clippy::unused_self,
         reason = "the routes it reaches are a test's, and exist in no other build"
     )]
-    fn web(&self, content: ui::content::ContentStore) -> Web {
+    fn web(&self, content: tilo_content::ContentStore) -> Web {
         let web = Web::new(content);
         #[cfg(any(test, feature = "fixture-servers"))]
         {
@@ -929,8 +929,8 @@ impl tilo_actions::remote::Admits for WebSearch {
         let content = self
             .content
             .clone()
-            .or_else(|| ui::content::session(workspace))
-            .unwrap_or_else(ui::content::ContentStore::memory);
+            .or_else(|| tilo_content_device::session(workspace))
+            .unwrap_or_else(tilo_content::ContentStore::memory);
         let web = self.web(content);
         let (done, answer) = tilo_actions::remote::pending();
         self.runtime.spawn(async move {
