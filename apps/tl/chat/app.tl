@@ -1903,24 +1903,45 @@ view start_sub_agent(all: Conversations) {
     let roster = workspace.agents
     match assistant(roster) {
         .none => no_assistant(all, roster),
-        .some(a) => stack(gap: .group) {
-            ui.Text("Start a sub-agent", role: .title)
-            text(
-                "{a.name} starts it in your conversation and reports there, so you follow it where it works.",
-                role: .caption,
-                secondary: true,
-            )
-            ui.TextInput(
-                bind: job,
-                lines: 3,
-                placeholder: "What the sub-agent should do",
-            ) {
-                on submit: ask_for_sub_agent(all, agent: a)
+        .some(a) => {
+            stack(gap: .group) {
+                ui.Text("Start a sub-agent", role: .title)
+                text(
+                    "{a.name} starts it in your conversation and reports there, so you follow it where it works.",
+                    role: .caption,
+                    secondary: true,
+                )
+                ui.TextInput(bind: job, lines: 3, placeholder: "What the sub-agent should do") {
+                    // The request stands in the conversation with the assistant, so the window
+                    // follows it there: the person sees what they started and the sub-agent's
+                    // reports where they arrive.
+                    on submit: {
+                        let _ = ask_for_sub_agent(all, agent: a, job: job)
+                        match direct_of(
+                            all,
+                            people_of(invoker.principal(), agent_member(a) ?? invoker),
+                        ) {
+                            .some(d) => open(d),
+                            // The assistant has no member to talk to yet: the form stays as it is.
+                            .none => set(job, job),
+                        }
+                    }
+                }
+                ui.Button("Start", role: .primary) {
+                    on press: {
+                        let _ = ask_for_sub_agent(all, agent: a, job: job)
+                        match direct_of(
+                            all,
+                            people_of(invoker.principal(), agent_member(a) ?? invoker),
+                        ) {
+                            .some(d) => open(d),
+                            // The assistant has no member to talk to yet: the form stays as it is.
+                            .none => set(job, job),
+                        }
+                    }
+                } as start_sub_agent
             }
-            ui.Button("Start", role: .primary) {
-                on press: ask_for_sub_agent(all, agent: a, job: job)
-            } as start_sub_agent
-        },
+        }
     }
 }
 
