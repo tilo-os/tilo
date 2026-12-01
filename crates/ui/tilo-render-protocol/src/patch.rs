@@ -66,6 +66,10 @@ pub fn is_virtual_list(kind: &str) -> bool {
 /// beside it or not, and gives it the shell's Back.
 pub const PAGE: &str = "page";
 
+/// What the keys of the window after the root's carry in the window's composed tree, so what its
+/// controls report, and a key the app names for the keyboard, reach that view.
+pub const DETAIL: &str = "detail~";
+
 /// One window's two views: the app's root, and the view of the resource `open(r)` (or a
 /// row) went to, shown after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

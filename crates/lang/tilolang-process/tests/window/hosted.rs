@@ -65,6 +65,8 @@ mod packages;
 mod place_switch;
 #[path = "hosted/remote_form.rs"]
 mod remote_form;
+#[path = "hosted/contacts_rows.rs"]
+mod contacts_rows;
 
 use packages::{package, package_of};
 

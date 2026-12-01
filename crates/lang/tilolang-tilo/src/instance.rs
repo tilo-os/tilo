@@ -2682,6 +2682,12 @@ impl Instance {
     pub fn show_ran(&mut self) {
         self.take_open_requests();
         self.poll_views();
+        // What the presses that ran now added takes the keyboard; what anything else added
+        // since leaves it where it is.
+        let added = self.store.take_inserted();
+        if self.ran != self.fired_told {
+            self.focus_made(&added);
+        }
         self.tell_took();
         self.flush();
     }
@@ -2833,6 +2839,9 @@ impl Instance {
         if let (Some(calls), Some((invocation, address, argument))) = (&self.press_calls, &press) {
             calls.announce(*invocation, address, argument);
         }
+        // What the press adds, as it runs here or once the dispatch hands it back, is told from
+        // what was added before it.
+        let _ = self.store.take_inserted();
         let fired = view
             .borrow()
             .fire_held(key, name, value.as_ref(), gesture, held);
@@ -3477,6 +3486,45 @@ impl Instance {
             && let Some(made) = made_resource(&result)
         {
             self.pressed_shows.push((self.last_fire, made.id_string()));
+        }
+    }
+
+    /// The keyboard goes to the first text field the window now draws of what the person's press
+    /// added: a mailbox added to a card takes the address typed next, rather than the field the
+    /// keyboard was in before. What the window draws no field of leaves the keyboard where it is.
+    fn focus_made(&mut self, made: &[String]) {
+        fn field_of(node: &UiNode, made: &[String]) -> Option<String> {
+            let edits_made = node
+                .binding
+                .as_ref()
+                .and_then(|binding| binding.field())
+                .is_some_and(|(target, _)| {
+                    let id = target.id_string();
+                    made.iter().any(|item| {
+                        id == *item
+                            || id
+                                .strip_suffix(item.as_str())
+                                .is_some_and(|parent| parent.ends_with('/'))
+                    })
+                });
+            if node.kind == "ui.TextInput" && edits_made {
+                return Some(node.key.clone());
+            }
+            node.children.iter().find_map(|child| field_of(child, made))
+        }
+        if made.is_empty() {
+            return;
+        }
+        let key = [Level::Detail, Level::Root].into_iter().find_map(|level| {
+            let shown = self.level(level)?;
+            let key = field_of(shown.view.borrow().tree(), made)?;
+            Some(match level {
+                Level::Root => key,
+                Level::Detail => format!("{}{key}", tilo_render_protocol::patch::DETAIL),
+            })
+        });
+        if let Some(key) = key {
+            self.out.push(ToUi::Focus { key: Some(key) });
         }
     }
 

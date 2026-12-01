@@ -1,0 +1,109 @@
+//! A row a person adds to a contact is drawn at once and takes the keyboard, so what they type
+//! next goes into it rather than into the field they were in before.
+
+use super::*;
+
+/// What a mailbox's address field is named: the field of the mailbox it edits.
+const MAILBOX: &str = "Value";
+
+/// The window's text fields, each its accessible name or placeholder and the value it shows,
+/// and which one holds the keyboard.
+fn fields(session: &mut Session) -> (Vec<(String, String)>, Option<String>) {
+    let Window::Live(app) = &mut session.window else {
+        panic!("the contact's card is read from a live window");
+    };
+    let update = app.build_a11y_tree_update(1.0);
+    let mut focused = None;
+    let mut shown = Vec::new();
+    for (id, node) in &update.nodes {
+        if node.role() != ui::accesskit::Role::TextInput {
+            continue;
+        }
+        let name = node.label().unwrap_or_default().trim().to_owned();
+        let value = node.value().unwrap_or_default().to_owned();
+        if *id == update.focus {
+            focused = Some(name.clone());
+        }
+        shown.push((name, value));
+    }
+    (shown, focused)
+}
+
+/// Press where the window draws the control named `name` (of `role`, when one is named).
+fn press_drawn(session: &mut Session, name: &str, role: Option<ui::accesskit::Role>) {
+    let nodes = session.window.a11y();
+    let rect = nodes
+        .iter()
+        .filter(|(_, node)| {
+            (node.label().map(str::trim) == Some(name)
+                || node.placeholder().map(str::trim) == Some(name))
+                && role.is_none_or(|role| node.role() == role)
+        })
+        .find_map(|(_, node)| node.bounds())
+        .unwrap_or_else(|| {
+            let shown: Vec<_> = nodes
+                .iter()
+                .filter_map(|(_, node)| {
+                    Some((node.role(), node.label()?.to_owned(), node.bounds()))
+                })
+                .collect();
+            panic!("the window draws no {name:?}: {shown:?}")
+        });
+    session.window.click_at(
+        f64::midpoint(rect.x0, rect.x1),
+        f64::midpoint(rect.y0, rect.y1),
+    );
+    session.settle();
+}
+
+// USER REQUIREMENT: pressing Add email on a contact shows the new mailbox's field and puts the
+// keyboard in it: the address typed next is the mailbox's, never more letters of the name.
+#[test]
+fn an_added_mailbox_takes_the_keyboard_and_what_is_typed_next() {
+    let mut session = Session::open("so.tilo.contacts", "ada", Window::live);
+    // The list's own field that names a new contact, as the walk types into it.
+    press_drawn(
+        &mut session,
+        "New contact",
+        Some(ui::accesskit::Role::TextInput),
+    );
+    session.settle();
+    session.window.type_text("Ada Lovelace");
+    session
+        .window
+        .press_key(ui::winit::keyboard::NamedKey::Enter);
+    session.settle();
+    press_drawn(&mut session, "Ada Lovelace", None);
+    session.settle();
+    let (before, _) = fields(&mut session);
+    let mailboxes =
+        |shown: &[(String, String)]| shown.iter().filter(|(name, _)| name == MAILBOX).count();
+
+    press_drawn(&mut session, "Add email", None);
+    session.settle();
+    let (shown, focused) = fields(&mut session);
+    assert_eq!(
+        mailboxes(&shown),
+        mailboxes(&before) + 1,
+        "the new mailbox's field is drawn once the press ran: {shown:?}"
+    );
+    assert_eq!(
+        focused.as_deref(),
+        Some(MAILBOX),
+        "the new mailbox's field holds the keyboard: {shown:?}"
+    );
+
+    session.window.type_text("ada@example.org");
+    session.settle();
+    let (shown, _) = fields(&mut session);
+    assert!(
+        shown
+            .iter()
+            .any(|(name, value)| name == MAILBOX && value == "ada@example.org"),
+        "the address is the new mailbox's: {shown:?}"
+    );
+    assert!(
+        !shown.iter().any(|(_, value)| value.contains("Lovelaceada")),
+        "no letter of the address went into the name: {shown:?}"
+    );
+}

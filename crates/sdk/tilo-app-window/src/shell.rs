@@ -15,7 +15,7 @@ use crate::adapter::{PART, kind};
 use crate::{Event, UiNode, Value};
 
 /// What the keys of the window after the root's carry in the composed tree.
-pub const DETAIL: &str = "detail~";
+pub const DETAIL: &str = tilo_render_protocol::patch::DETAIL;
 
 /// The event of the composed shell that goes back from the window after the root's.
 pub const BACK: &str = "back";

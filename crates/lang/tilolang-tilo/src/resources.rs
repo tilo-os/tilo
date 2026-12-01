@@ -370,6 +370,9 @@ struct Inner {
     /// what a reader of this instance's own writes tells a change by. Undo and redo read the
     /// record's history, never a list kept here.
     last_write: RefCell<Option<String>>,
+    /// The items written into collections from here since a reader last took them
+    /// ([`ResourceStore::take_inserted`]).
+    inserted: RefCell<Vec<String>>,
     /// The burst of typing the person is in: its keystrokes are one invocation.
     burst: RefCell<Option<Burst>>,
     /// How long a pause in the typing ends the burst.
@@ -753,6 +756,7 @@ impl ResourceStore {
                 refused: RefCell::default(),
                 watches: RefCell::default(),
                 last_write: RefCell::default(),
+                inserted: RefCell::default(),
                 now: RefCell::new(Rc::new(crate::clock::system_time)),
             }),
         }
@@ -1511,6 +1515,12 @@ impl ResourceStore {
     #[must_use]
     pub fn last_written(&self) -> Option<String> {
         self.inner.last_write.borrow().clone()
+    }
+
+    /// The ids of the items written into collections from here since this was last asked: what a
+    /// person's press added, which the window gives the keyboard to.
+    pub fn take_inserted(&self) -> Vec<String> {
+        std::mem::take(&mut *self.inner.inserted.borrow_mut())
     }
 
     /// A reader's watch over the store: everything has moved until it first takes it.
@@ -4020,6 +4030,7 @@ impl ResourceStore {
                     .clone()
                     .unwrap_or_else(|| self.fresh(&format!("{}-", short(&item.ty))));
                 self.insert(txn, at, field, item, *index, &item_id)?;
+                self.inner.inserted.borrow_mut().push(item_id.clone());
                 Ok(Some(Applied::Item(item_id)))
             }
             Mutation::CollRemove { field, item } => {

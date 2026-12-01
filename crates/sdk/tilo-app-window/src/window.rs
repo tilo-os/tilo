@@ -1495,6 +1495,11 @@ impl AppWindow {
                 // or no control at all (the `blur()` a view applies), which the tree reads as an
                 // empty request.
                 ToUi::Focus { key } => {
+                    // The app's own word on where the keyboard goes outlasts the first field of
+                    // the page a press showed: a row the press added takes it from the title.
+                    opened_for_input = false;
+                    self.opened = None;
+                    self.page_focus = None;
                     self.focus_request = Some(key.unwrap_or_default());
                     self.structure_dirty = true;
                 }
