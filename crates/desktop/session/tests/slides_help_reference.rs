@@ -125,6 +125,54 @@ fn press(device: &Device, name: &str) {
     );
 }
 
+/// A chord sent the moment after a press reaches what the press opened: the window's keys wait
+/// for it to read the press, in order, never dropped. Text pressed, then Shift+F10 within a
+/// person's typing speed, opens the words' menu inside the box the press made.
+#[test]
+fn a_chord_sent_right_after_a_press_reaches_what_it_opened() {
+    let ada = Person::new("Ada");
+    let mut device = ada.device("Ada's laptop");
+    crate::common::dev_apps::install_named(&device.store(), &[SLIDES]);
+    crate::common::dev_apps::install_runtimes(&device.store().join("runtimes"));
+    device.start();
+    install_in_workspace(&device, SLIDES);
+    device.open(SLIDES);
+    device.wait_for_window(SLIDES);
+
+    press(&device, "Add slide");
+    press(&device, "Text");
+    // The chord at once, with no wait for the app's answer: a person types that fast, and the
+    // keys after a press belong to what it opens.
+    let asked = std::time::Instant::now();
+    for op in [
+        json!({"op": "key_down", "key": "Shift"}),
+        json!({"op": "key", "key": "F10"}),
+        json!({"op": "key_up", "key": "Shift"}),
+    ] {
+        let answer = device.ask(&op);
+        assert!(
+            answer.get("err").is_none(),
+            "{} sends the chord: {answer}\n{}",
+            device.label,
+            device.diagnostic()
+        );
+    }
+    assert!(
+        asked.elapsed() < std::time::Duration::from_millis(50),
+        "the chord follows the press within a person's typing speed: {:?}",
+        asked.elapsed()
+    );
+
+    // The box the press made took the chord: the words' menu stands in it.
+    wait_drawn(&device, "Bold");
+    wait_drawn(&device, "Italic");
+    assert!(
+        !named(&device, "Bold").is_empty(),
+        "the words' menu stands in the box the press opened\n{}",
+        device.diagnostic()
+    );
+}
+
 /// The keyboard reference opens from the deck's Help, and its own Close shuts it while the deck
 /// stands: the window's Close goes by the same word, and the dialog's answers first.
 #[test]

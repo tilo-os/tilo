@@ -293,6 +293,13 @@ pub enum FloatingSurfaceClientMessage {
     /// [`FloatingSurfaceHostMessage::PointAt`] (sent once). An app that never
     /// says so is never asked.
     SelectionCapable,
+    /// The window read the press `press` the shell sent it
+    /// ([`FloatingSurfaceHostMessage::PressTarget`]): the shell held the window's keys until it
+    /// heard this, so a key typed the moment after a press reaches what the press opens. It says
+    /// nothing of whether the app ran the press, which the keys after it wait for in the window.
+    PressRead {
+        press: u32,
+    },
     /// The resource this window shows (the first it publishes), sent when it changes: the shell menus
     /// for the window (its window menu) attach it, as the app menus do.
     WindowResource {

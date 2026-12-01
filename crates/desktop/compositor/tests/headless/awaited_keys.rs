@@ -109,6 +109,30 @@ fn a_chord_typed_before_the_window_shows_reaches_it_once_it_does() {
     assert_eq!(client.seen.presses.last(), Some(&(KEY_N, 0)));
 }
 
+/// With no press a window has not read, a key is routed in the call it arrives in: the shell
+/// queues nothing, so a person's typing costs no wait.
+#[test]
+fn a_key_costs_no_wait_when_no_press_is_in_flight() {
+    let waits = Rc::new(Cell::new(false));
+    let mut compositor = headless(Box::new(Launching {
+        waits: Rc::clone(&waits),
+    }));
+    let mut client = mapped_client(&mut compositor, "notes", (200, 100), [0, 255, 0, 255]);
+    pump(&mut compositor, &mut [&mut client], |_, clients| {
+        clients[0].seen.keyboard_focused
+    });
+    let before = client.seen.keys.len();
+    key(&mut compositor, KEY_N, true);
+    pump(&mut compositor, &mut [&mut client], |_, clients| {
+        clients[0].seen.keys.len() == before + 1
+    });
+    assert_eq!(
+        client.seen.presses.last(),
+        Some(&(KEY_N, 0)),
+        "the key went to the window at once, in the pass it came in"
+    );
+}
+
 #[test]
 fn keys_that_waited_for_a_launch_that_gave_up_go_where_keys_go() {
     let waits = Rc::new(Cell::new(false));

@@ -52,6 +52,11 @@ pub struct Bars {
     /// The controls the person pressed in the windows' content, by connection, waiting for the
     /// session to write them to the app.
     pub presses: Vec<TargetPress>,
+    /// The last press written to each window's connection, and the last one its window read:
+    /// the shell holds a window's keys while the two differ, so a key typed the moment after a
+    /// press reaches what the press opens.
+    pub presses_written: std::collections::BTreeMap<u64, u32>,
+    pub presses_read: std::collections::BTreeMap<u64, u32>,
     /// The parts each window's app declared for its bar, by tab, with the connection that declared
     /// them: what names the window ([`Self::names`]) and what the shell's bar reads.
     pub toolbars: std::collections::BTreeMap<u64, (u64, WindowToolbar)>,
@@ -218,6 +223,8 @@ impl DesktopHandle {
             bars.toolbars.retain(|_, (owner, _)| *owner != connection);
             bars.offers.retain(|_, (owner, _)| *owner != connection);
             bars.modal.remove(&connection);
+            bars.presses_written.remove(&connection);
+            bars.presses_read.remove(&connection);
             changed |= before != (bars.targets.len(), bars.toolbars.len(), bars.offers.len());
         }
         for (tab, connection, toolbar) in declared {
@@ -396,6 +403,40 @@ impl DesktopHandle {
             }
             bars.targets.insert(tab, (connection, targets));
         });
+    }
+
+    /// The press `press` was written to the window speaking on `connection`: the shell holds
+    /// that window's keys until the window says it read it ([`Self::press_read`]).
+    pub fn press_written(&self, connection: u64, press: u32) {
+        let mut shared = self.shared.borrow_mut();
+        shared.bars.presses_written.insert(connection, press);
+    }
+
+    /// The window speaking on `connection` read the press `press`: the keys the shell held for
+    /// it go now, to what that press opens.
+    pub fn press_read(&self, connection: u64, press: u32) {
+        let mut shared = self.shared.borrow_mut();
+        shared.bars.presses_read.insert(connection, press);
+        shared.changed();
+    }
+
+    /// The keys typed after a press a window has not read wait for it, in order, so what the
+    /// press opens is where they go. A window ends: its holds go with it
+    /// ([`Self::bar_connection_closed`]).
+    #[must_use]
+    pub fn keys_await_press(&self) -> bool {
+        let Some(front) = self.window_in_front() else {
+            return false;
+        };
+        let shared = self.shared.borrow();
+        shared
+            .bars
+            .targets
+            .get(&front)
+            .is_some_and(|(connection, _)| {
+                shared.bars.presses_written.get(connection)
+                    != shared.bars.presses_read.get(connection)
+            })
     }
 
     /// The window in front whose app describes its own content (`bars.targets`), if any: a press
@@ -985,6 +1026,49 @@ mod tests {
         assert!(
             handle.modal_window_offering("Close").is_none(),
             "shut, the window is no longer in front"
+        );
+    }
+
+    /// The keys typed after a press a window has not read wait for it, and go once it is read: a
+    /// key typed the moment after a press belongs to what the press opens, which the shell cannot
+    /// see yet. With no press in flight nothing waits.
+    #[test]
+    fn a_windows_keys_wait_for_the_press_it_has_not_read() {
+        let handle = shell();
+        handle.declare_targets(
+            7,
+            41,
+            vec![ui::window_targets::WindowTarget {
+                role: "Button".to_owned(),
+                name: "Text".to_owned(),
+                identity: None,
+                rect: [0.0, 0.0, 10.0, 10.0],
+                actions: vec![ui::window_targets::TargetAction::Activate],
+                level: None,
+                selected: false,
+            }],
+        );
+        assert!(
+            !handle.keys_await_press(),
+            "no press is in flight, so a key costs no wait"
+        );
+        handle.press_written(41, 9);
+        assert!(
+            handle.keys_await_press(),
+            "the window has not read the press: its keys wait"
+        );
+        handle.press_read(41, 9);
+        assert!(
+            !handle.keys_await_press(),
+            "the press is read: the keys go, in order"
+        );
+        // The window in front ends: its holds go with it, and no key waits for a window gone.
+        handle.press_written(41, 10);
+        handle.bar_connection_closed(41);
+        handle.follow_bars();
+        assert!(
+            !handle.keys_await_press(),
+            "the window ended, so its keys go where keys go"
         );
     }
 

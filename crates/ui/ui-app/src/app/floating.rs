@@ -1496,6 +1496,19 @@ impl App {
                     after_input,
                     press,
                 } => {
+                    // The shell held this window's keys until it heard the press was read: what
+                    // the press opens is where a key typed the moment after it belongs. The read
+                    // says nothing of whether the app ran it; the keys after it wait for that in
+                    // the window ([`crate::held_input`]).
+                    if let Some(press) = press
+                        && let Some(client) = self.floating.client.as_mut()
+                    {
+                        let _ = client.send(
+                            &crate::floating_surface::FloatingSurfaceClientMessage::PressRead {
+                                press: *press,
+                            },
+                        );
+                    }
                     self.receive_press(
                         name,
                         role,

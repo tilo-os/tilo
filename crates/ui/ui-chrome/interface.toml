@@ -5,7 +5,7 @@
 # App ↔ shell: what an app and the session shell say on the shell-ui
 # connection the launcher hands the app.
 name = "shell-ui"
-version = 40
+version = 41
 version_const = "crates/ui/ui-chrome/src/floating_surface.rs:FLOATING_SURFACE_PROTOCOL_VERSION"
 encoding = "json"
 served_to_apps = true
@@ -228,6 +228,8 @@ ActionRequest = "accesskit::ActionRequest: one assistive action a client takes o
 "FloatingSurfaceClientMessage::pointed.request" = "u64"
 "FloatingSurfaceClientMessage::present" = "struct"
 "FloatingSurfaceClientMessage::present.request" = "FloatingSurfaceProtocolRequest"
+"FloatingSurfaceClientMessage::press_read" = "struct"
+"FloatingSurfaceClientMessage::press_read.press" = "u32"
 "FloatingSurfaceClientMessage::reopen_closed_tab" = "unit"
 "FloatingSurfaceClientMessage::retry_workspace" = "struct"
 "FloatingSurfaceClientMessage::retry_workspace.instance" = "Option<u64> optional"

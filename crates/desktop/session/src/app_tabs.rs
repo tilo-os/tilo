@@ -1541,6 +1541,13 @@ impl Answers<'_> {
                     tracing::debug!(app = %link.app, "a window opens a send-to box");
                 }
             }
+            // The window read a press the shell wrote it: the keys the shell held for that window
+            // go now, in order, to what the press opens.
+            FloatingSurfaceClientMessage::PressRead { press } => {
+                self.desktop.with_policy(|policy| {
+                    policy.handle().press_read(connection, press);
+                });
+            }
             // An app's own card — a call, a route — is a window of its own: the app presents it,
             // the floating layer decides where it stands, and the app draws the activity inline
             // whenever its own window is on the shell.
@@ -1840,6 +1847,12 @@ fn write_target_presses(
         // person's press in that window, so the call it makes is theirs, as a click on the
         // control would be.
         let window = desktop.with_policy(|policy| policy.window_of_tab(press.tab));
+        let serial = window.map(|window| compositor.person_pressed_in(window));
+        // The shell holds this window's keys until its window says it read the press: a key typed
+        // the moment after it belongs to what it opens, a frame the shell cannot see yet.
+        if let Some(serial) = serial {
+            desktop.with_policy(|policy| policy.handle().press_written(press.connection, serial));
+        }
         tell(
             &link.writer,
             &FloatingSurfaceHostMessage::PressTarget {
@@ -1850,7 +1863,7 @@ fn write_target_presses(
                 // In its place among the window's own input: a save pressed as the person's
                 // typing is still on its way reads every character typed before it.
                 after_input: input_before(desktop, compositor, press.tab),
-                press: window.map(|window| compositor.person_pressed_in(window)),
+                press: serial,
             },
             &link.app,
         );

@@ -315,6 +315,14 @@ impl WellPolicy {
 }
 
 impl WindowPolicy for WellPolicy {
+    /// A press the shell wrote to the window in front and its window has not read: the keys
+    /// typed after it wait for the read, in order, so what the press opens is where they go. A
+    /// press already read holds nothing, so a key costs no wait.
+    fn keyboard_awaits_window(&mut self) -> bool {
+        self.desktop
+            .with_policy(|policy| policy.handle().keys_await_press())
+    }
+
     fn monitors(&mut self, monitors: &[(LayoutRect, String)], primary: Option<&str>) {
         self.desktop.monitors(monitors, primary);
     }
