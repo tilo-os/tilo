@@ -2870,7 +2870,7 @@ impl AppWindow {
             return;
         }
         if crate::form::in_form(&event) {
-            if let Some(edit) = self.form.as_ref().and_then(|form| form.edit(&event)) {
+            if let Some(edit) = self.form.as_mut().and_then(|form| form.edit(&event)) {
                 self.out.push(edit);
             }
             return;

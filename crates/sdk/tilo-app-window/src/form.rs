@@ -50,6 +50,12 @@ pub struct Shown {
     /// Each field's text as the app last said it, by key: what a field shows that holds no text
     /// of its own (a choice) is what the app drew there.
     fields: Vec<(String, String)>,
+    /// The text the window last sent the app for each field it has typed into since its last
+    /// read, by key: what the app's own answer to that edit carries once it has read it. The app
+    /// sends each of its fields' text again with every answer, and an answer written before the
+    /// person's newest letters would put an earlier text back under them: the window keeps
+    /// showing what they typed until the app has read it.
+    sent: BTreeMap<String, String>,
 }
 
 /// The dialog the window mounts: the fields, in a pane the reconciler reaches again.
@@ -89,6 +95,7 @@ impl Shown {
             confirm: true,
             press: form.press.clone(),
             fields: form.fields.clone(),
+            sent: BTreeMap::new(),
         };
         shown.show_confirm(&mut sheet, form.confirm);
         (shown, sheet)
@@ -115,10 +122,17 @@ impl Shown {
             pane.replace(replaced);
         }
         // A choice or the calendar set a control the person has not touched: the field shows what
-        // the app read.
+        // the app read. A text the person is still typing keeps its own: the app's answer says
+        // what it read, and one written before their newest letters is no later than the last
+        // text the window sent it.
         for (key, text) in &form.fields {
-            reconciler.set_text(key, text);
-            reconciler.set_flag(key, text == "true");
+            // The app has read the person's last edit once it answers with the text they typed.
+            let caught_up = self.sent.get(key).is_none_or(|sent| sent == text);
+            if caught_up {
+                self.sent.remove(key);
+                reconciler.set_text(key, text);
+                reconciler.set_flag(key, text == "true");
+            }
         }
         sheet.invalidate_layout();
         self.tree = tree;
@@ -188,7 +202,7 @@ impl Shown {
     }
 
     #[must_use]
-    pub fn edit(&self, event: &UiEvent) -> Option<ToApp> {
+    pub fn edit(&mut self, event: &UiEvent) -> Option<ToApp> {
         let (field, text) = match event {
             UiEvent::Edit(key, text) => (key.clone(), text.clone()),
             UiEvent::Toggle(key, checked) => (key.clone(), checked.to_string()),
@@ -200,15 +214,16 @@ impl Shown {
         let answered = self.completes.contains(&field);
         let edit = ToApp::FormEdit {
             form: self.id,
-            field,
-            text,
+            field: field.clone(),
+            text: text.clone(),
         };
-        if !matches!(&edit, ToApp::FormEdit { field, .. } if field.starts_with(KEY)) {
+        if !field.starts_with(KEY) {
             return None;
         }
         if answered {
             self.picked.set(true);
         }
+        self.sent.insert(field, text);
         Some(edit)
     }
 }
@@ -372,6 +387,67 @@ mod tests {
             shown.take_answer(),
             None,
             "a form with a field left to fill waits for its submit"
+        );
+    }
+
+    /// A form asking one thing in a field the person types into.
+    fn tags_form(text: &str) -> wire::Form {
+        wire::Form {
+            id: 9,
+            title: "Edit tags…".to_owned(),
+            submit: "Edit tags".to_owned(),
+            destructive: false,
+            ready: true,
+            error: None,
+            from: None,
+            fields: vec![("form~tags".to_owned(), text.to_owned())],
+            short: false,
+            answers: Vec::new(),
+            confirm: true,
+            press: None,
+            tree: UiNode {
+                kind: "form".to_owned(),
+                key: KEY.to_owned(),
+                props: BTreeMap::new(),
+                binding: None,
+                events: BTreeMap::new(),
+                anchor: None,
+                children: vec![UiNode::empty("ui.TextInput", "form~tags")],
+            },
+        }
+    }
+
+    /// A person types a whole word faster than the app answers each letter: the app's answer to
+    /// the earlier letters arrives after the word, and putting its text back would submit only
+    /// what it had read. The field keeps what the person typed until the app has read it.
+    #[test]
+    fn an_apps_earlier_read_never_puts_back_the_text_the_person_is_typing() {
+        let mut reconciler = Reconciler::new(Rc::default());
+        let (mut shown, mut sheet) = Shown::build(&tags_form(""), &mut reconciler);
+        shown
+            .edit(&UiEvent::Edit("form~tags".to_owned(), "k8s, deploy".to_owned()))
+            .expect("the typing is the field's edit");
+        // The field's own widget holds what the person typed, as every key lands in it.
+        reconciler.set_text("form~tags", "k8s, deploy");
+        // The app's answer to the first letter, written before it read the rest, arrives after.
+        shown.update(&tags_form("k"), &mut sheet, &mut reconciler);
+        assert_eq!(
+            reconciler.shown_text("form~tags").as_deref(),
+            Some("k8s, deploy"),
+            "the field keeps every letter the person typed"
+        );
+        // What the app answers once it has read the whole word is that word.
+        shown.update(&tags_form("k8s, deploy"), &mut sheet, &mut reconciler);
+        assert_eq!(
+            reconciler.shown_text("form~tags").as_deref(),
+            Some("k8s, deploy")
+        );
+        // A choice the person has not touched shows what the app read.
+        shown.update(&tags_form("changed by the app"), &mut sheet, &mut reconciler);
+        assert_eq!(
+            reconciler.shown_text("form~tags").as_deref(),
+            Some("changed by the app"),
+            "an edit the app changed by itself is its own"
         );
     }
 
