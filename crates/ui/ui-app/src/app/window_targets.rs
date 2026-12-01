@@ -84,7 +84,7 @@ impl App {
                 .or_else(|| says.then(|| described.value()).flatten())
                 .map(str::trim)
                 .filter(|name| !name.is_empty());
-            let Some(bounds) = described.bounds().and_then(pressed_area) else {
+            let Some(bounds) = pressable(&described) else {
                 continue;
             };
             let actions: Vec<TargetAction> =
@@ -273,10 +273,10 @@ impl App {
             };
             known && described.supports_action(action.accesskit())
         };
-        // Two controls can say one name: a window's button and a command of the
-        // action palette it lists but does not draw. The one a person sees is the
-        // one drawn largest, as a menu item is read; a control drawn nowhere is
-        // pressed only where it is the only one.
+        // A press reaches what the window lists: the same nodes the listing names, in the same
+        // order, so a name two controls go by presses the one the listing names first — a list
+        // item and the row inside it are told apart by their role, and only a control drawn where
+        // a person can point at it takes a press.
         let nodes: Vec<(
             tilo_ui_base::accesskit::NodeId,
             tilo_ui_base::accesskit::Node,
@@ -284,27 +284,8 @@ impl App {
             .build_a11y_tree_update(1.0)
             .nodes
             .into_iter()
-            .filter(|(_, described)| shows(described))
+            .filter(|(_, described)| shows(described) && pressable(described).is_some())
             .collect();
-        let area = |described: &tilo_ui_base::accesskit::Node| {
-            described.bounds().map_or(0.0, |bounds| {
-                let drawn = bounds.x1 > bounds.x0 && bounds.y1 > bounds.y0;
-                if drawn {
-                    (bounds.x1 - bounds.x0) * (bounds.y1 - bounds.y0)
-                } else {
-                    0.0
-                }
-            })
-        };
-        let largest = |candidates: &[(
-            tilo_ui_base::accesskit::NodeId,
-            tilo_ui_base::accesskit::Node,
-        )]| {
-            candidates
-                .iter()
-                .max_by(|left, right| area(&left.1).total_cmp(&area(&right.1)))
-                .map(|(node, _)| *node)
-        };
         let chosen = if identity.is_some() {
             // A field and the button that saves it share the identity of the action they serve:
             // the button runs it, and pressing what a control does is the button's, where the
@@ -316,14 +297,13 @@ impl App {
                         | tilo_ui_base::accesskit::Role::MultilineTextInput
                 )
             };
-            let running: Vec<_> = nodes
+            nodes
                 .iter()
-                .filter(|(_, described)| !editing(described))
-                .cloned()
-                .collect();
-            largest(&running).or_else(|| largest(&nodes))
+                .find(|(_, described)| !editing(described))
+                .or_else(|| nodes.first())
+                .map(|(node, _)| *node)
         } else {
-            largest(&nodes)
+            nodes.first().map(|(node, _)| *node)
         };
         let Some(chosen) = chosen else {
             return false;
@@ -535,6 +515,17 @@ impl App {
             crate::surface_peer::publish_targets(targets);
         }
     }
+}
+
+/// Where `described` stands when a person can press it: its bounds clipped to the window, `None`
+/// for the window itself, a hidden node, and a control drawn nowhere. What the listing names and
+/// what a press by name or by what it does reaches both read this one rule.
+#[cfg(feature = "native")]
+fn pressable(described: &tilo_ui_base::accesskit::Node) -> Option<tilo_ui_base::accesskit::Rect> {
+    if described.role() == tilo_ui_base::accesskit::Role::Window || described.is_hidden() {
+        return None;
+    }
+    described.bounds().and_then(pressed_area)
 }
 
 /// Where a control is pressed on the window it is shown in: the part of its described bounds that
