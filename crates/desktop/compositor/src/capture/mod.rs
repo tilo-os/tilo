@@ -794,7 +794,7 @@ where
 /// The placeholders of what `output` shows a capture may not see, where it stands on it, in
 /// physical pixels: the windows of an app the session keeps private (one that closed included,
 /// while the desktop still animates it away), and the layers of a surface that shows a
-/// secret (see [`protect`] and [`ShellSurface::withholds_captures`](tilo_session_core::surface::ShellSurface::withholds_captures)), and the lock
+/// secret (see [`protect`] and [`ShellSurface::withholds_captures`](tilo_session_surface::surface::ShellSurface::withholds_captures)), and the lock
 /// screen while it is up. A capture draws them over the scene and under the pointer: a protected
 /// window or surface hides, one that merely passes behind it is covered along with it, which shows
 /// nothing it would not show anyway. A copy that is the session's own look ([`Held::Nothing`])

@@ -39,7 +39,7 @@ mod nested {
     use tilo_compositor::{
         Compositor, NestedBackend, NestedConfig, OutputConfig, Screenshot, StackPolicy,
     };
-    use tilo_session_core::surface::{ShellSurface, SurfaceFrame, SurfaceLayer};
+    use tilo_session_surface::surface::{ShellSurface, SurfaceFrame, SurfaceLayer};
 
     const WIDTH: i32 = 320;
     const HEIGHT: i32 = 200;
@@ -73,7 +73,7 @@ mod nested {
     impl ShellSurface for Marker {
         fn layers(&self) -> Vec<SurfaceLayer> {
             vec![SurfaceLayer {
-                pose: tilo_session_core::surface::LayerPose::SETTLED,
+                pose: tilo_session_surface::surface::LayerPose::SETTLED,
                 over_windows: false,
                 location: (0, 0),
                 size: (WIDTH, HEIGHT),

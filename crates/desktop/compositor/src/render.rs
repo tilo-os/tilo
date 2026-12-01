@@ -29,7 +29,7 @@ use crate::effects::WindowEffect;
 use crate::state::State;
 use crate::uploads::{Placed, Uploads};
 
-use tilo_session_core::surface::{PictureSource, SurfaceLayer};
+use tilo_session_surface::surface::{PictureSource, SurfaceLayer};
 
 /// The colour behind every window: the desktop's background before a wallpaper surface covers it.
 pub const BACKGROUND: [f32; 4] = [0.102, 0.106, 0.149, 1.0];
@@ -674,7 +674,7 @@ where
 fn picture_elements<R>(
     renderer: &mut R,
     state: &State,
-    picture: &tilo_session_core::surface::WindowPicture,
+    picture: &tilo_session_surface::surface::WindowPicture,
     output_origin: Point<f64, Logical>,
     output: (Rectangle<i32, Physical>, f64),
 ) -> Vec<OutputRenderElement<R>>

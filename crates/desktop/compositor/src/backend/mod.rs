@@ -16,7 +16,7 @@ pub use drm::tablet::TabletConfig;
 pub use drm::{DisplayConfig, DrmBackend, Seat};
 pub use headless::HeadlessBackend;
 pub use nested::{HostWindow, NestedBackend, NestedConfig};
-use tilo_session_core::surface::{BackdropImage, BackdropRequest};
+use tilo_session_surface::surface::{BackdropImage, BackdropRequest};
 
 /// What a backend does for the compositor.
 pub trait Backend {

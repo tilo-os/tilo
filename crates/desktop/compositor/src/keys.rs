@@ -27,7 +27,7 @@ use smithay::wayland::keyboard_shortcuts_inhibit::{
 };
 
 use crate::state::State;
-use tilo_session_core::surface::SurfaceKey;
+use tilo_session_surface::surface::SurfaceKey;
 
 /// How held keys repeat: after `delay` , `rate` times a second.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -299,7 +299,7 @@ impl State {
 )]
 mod tests {
     use super::*;
-    use tilo_session_core::surface::KeyModifiers;
+    use tilo_session_surface::surface::KeyModifiers;
 
     fn key(keycode: u32) -> SurfaceKey {
         SurfaceKey {

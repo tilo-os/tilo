@@ -175,7 +175,7 @@ pub use switch_scan::{Scan, SwitchConfig, SwitchPair};
 pub use text_input::{
     FocusedField, TextCaret, TextEntry, TextField, TextFieldRefusal, TextInsertion,
 };
-use tilo_session_core::surface::{
+use tilo_session_surface::surface::{
     LayerPose, ShellSurface, SurfaceDrag, SurfaceFrame, SurfaceLayer,
 };
 pub use toplevel_icon::{IconArtwork, IconImage, WindowIcon};
@@ -448,7 +448,7 @@ pub struct Compositor {
     /// else ends the wait.
     woken: Arc<std::sync::atomic::AtomicBool>,
     /// What the surfaces' frames drawn on other threads wake the loop with as each finishes
-    /// ([`tilo_session_core::surface::SurfaceFrame::wake_on_change`]).
+    /// ([`tilo_session_surface::surface::SurfaceFrame::wake_on_change`]).
     frame_waker: std::task::Waker,
 }
 
@@ -2209,7 +2209,7 @@ impl Compositor {
 
     /// Offer `tap` the person's every input as it arrives: Super alone is the desktop's, and what
     /// its press, its hold and its release mean is read from there, before the keys are routed.
-    pub fn set_super_tap(&mut self, tap: Rc<RefCell<tilo_session_core::super_tap::SuperTap>>) {
+    pub fn set_super_tap(&mut self, tap: Rc<RefCell<tilo_session_surface::super_tap::SuperTap>>) {
         self.data.state.super_tap = Some(tap);
     }
 
@@ -2410,7 +2410,7 @@ impl Compositor {
         let mut material = Vec::new();
         for surface in &mut self.data.state.surfaces {
             surface.set_frame_interval(interval);
-            let preparing = tilo_session_core::surface::drawing::preparing();
+            let preparing = tilo_session_surface::surface::drawing::preparing();
             drew |= surface.prepare_frame();
             tilo_startup_metrics::launch_present_phase(surface.phase());
             let draws = preparing.hold();
@@ -2457,7 +2457,7 @@ impl Compositor {
         // and show once their draw is done.
         for surface in &self.data.state.surfaces {
             for picture in surface.window_pictures() {
-                if let tilo_session_core::surface::PictureSource::Drawn { frame, .. } =
+                if let tilo_session_surface::surface::PictureSource::Drawn { frame, .. } =
                     &picture.source
                 {
                     frame.wake_on_change(&self.frame_waker);

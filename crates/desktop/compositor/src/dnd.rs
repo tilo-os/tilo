@@ -26,7 +26,7 @@
 //! finger; its icon (the client's icon surface, or the image a surface app
 //! gave) is drawn under it, in front of everything but the idle dim.
 //!
-//! [`ShellSurface::drop_offered`]: tilo_session_core::surface::ShellSurface::drop_offered
+//! [`ShellSurface::drop_offered`]: tilo_session_surface::surface::ShellSurface::drop_offered
 
 use std::collections::BTreeMap;
 use std::io::Read as _;
@@ -104,7 +104,7 @@ pub(crate) enum DragIcon {
     },
     /// A surface app's image, its hotspot (logical) on the drag's point.
     Image {
-        frame: tilo_session_core::surface::SurfaceFrame,
+        frame: tilo_session_surface::surface::SurfaceFrame,
         hotspot: Point<i32, Logical>,
     },
 }
@@ -260,7 +260,7 @@ impl State {
         &mut self,
         offer: Vec<(String, Vec<u8>)>,
         icon: Option<(
-            tilo_session_core::surface::SurfaceFrame,
+            tilo_session_surface::surface::SurfaceFrame,
             Point<i32, Logical>,
         )>,
     ) -> bool {
@@ -313,7 +313,7 @@ impl State {
         values: BTreeMap<String, Vec<u8>>,
         origin: Option<usize>,
         icon: Option<(
-            tilo_session_core::surface::SurfaceFrame,
+            tilo_session_surface::surface::SurfaceFrame,
             Point<i32, Logical>,
         )>,
         touch: Option<(u32, usize, Point<f64, Logical>)>,

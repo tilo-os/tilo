@@ -16702,7 +16702,7 @@ dependencies = [
  "tilo-liveness",
  "tilo-neighbour-wire",
  "tilo-paths",
- "tilo-session-core",
+ "tilo-session-surface",
  "tilo-settings-store",
  "tilo-startup-metrics",
  "tilo-test-env",
@@ -21066,7 +21066,6 @@ name = "tilo-session-core"
 version = "0.1.0"
 dependencies = [
  "blake3",
- "cursor-icon",
  "ed25519-dalek 3.0.0",
  "hex",
  "serde",
@@ -21101,6 +21100,7 @@ dependencies = [
  "tilo-process-services",
  "tilo-resource",
  "tilo-service",
+ "tilo-session-surface",
  "tilo-sort",
  "tilo-surface-compile",
  "tilo-test-env",
@@ -21109,7 +21109,6 @@ dependencies = [
  "tilo-user-identity",
  "tracing",
  "uuid",
- "web-time",
  "workspace-hack",
 ]
 
@@ -21154,6 +21153,18 @@ dependencies = [
  "tilo-resource-store",
  "tracing",
  "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "tilo-session-surface"
+version = "0.1.0"
+dependencies = [
+ "cursor-icon",
+ "tilo-actions",
+ "tilo-ui-base",
+ "tilo-winit",
+ "web-time",
  "workspace-hack",
 ]
 
@@ -29237,6 +29248,7 @@ dependencies = [
  "tilo-session-logging",
  "tilo-session-power",
  "tilo-session-search",
+ "tilo-session-surface",
  "tilo-settings-model",
  "tilo-settings-store",
  "tilo-sheet",

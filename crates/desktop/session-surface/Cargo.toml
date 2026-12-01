@@ -1,0 +1,25 @@
+[package]
+name = "tilo-session-surface"
+description = "What a session's own surfaces and lone-Super gestures are, shared by the compositor and the session without pulling the UI toolkit."
+version = "0.1.0"
+edition = "2024"
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+# The pointer shapes a surface asks for: the same type the toolkit and the compositor name, so one
+# shape crosses the boundary unconverted.
+cursor-icon = "1"
+# A press on the system's own surfaces names itself through `tilo_actions::remote::press_points`.
+tilo-actions = { path = "../../core/actions" }
+tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
+web-time = "1"
+winit.workspace = true
+
+# The hack unifies the workspace's native features; this crate also builds for
+# wasm32, where it would drag mio in.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+workspace-hack = { version = "0.1" }
+
+[lints]
+workspace = true

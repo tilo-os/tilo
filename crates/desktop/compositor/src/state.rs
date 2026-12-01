@@ -48,8 +48,8 @@ use crate::app_liveness;
 use crate::input::InputEvent;
 use crate::keys::SurfaceKeys;
 use crate::policy::{WindowInfo, WindowPolicy};
-use tilo_session_core::super_tap::{self, SuperTap};
-use tilo_session_core::surface::{
+use tilo_session_surface::super_tap::{self, SuperTap};
+use tilo_session_surface::surface::{
     KeyClaim, KeyModifiers, Scroll, ShellSurface, SurfaceKey, SurfaceOutput,
 };
 
@@ -305,7 +305,7 @@ pub struct State {
     pub(crate) person_presses: std::sync::Arc<crate::presses::PersonPresses>,
     /// The serial of the person's newest press on the compositor's own surfaces: what those
     /// surfaces act on, a press and the release that completes it alike
-    /// ([`tilo_session_core::surface::handling_press`]). Input another seat sent there clears it.
+    /// ([`tilo_session_surface::surface::handling_press`]). Input another seat sent there clears it.
     pub(crate) shell_press: Option<u32>,
     /// The cell the session's shell holds for whether the desktop's focus is its own views: kept
     /// current here as the keyboard's owner moves, so a key pressed the moment a window is pointed
@@ -347,7 +347,7 @@ pub struct State {
     /// The cards the shell draws in front of the windows, bottom first as the shell stacks them:
     /// the shell draws a floating window's bar and body round it, and the windows beneath the card
     /// are drawn around it, as a window under a floating one is, and under its shadows.
-    pub(crate) covers: Vec<tilo_session_core::surface::WindowCover>,
+    pub(crate) covers: Vec<tilo_session_surface::surface::WindowCover>,
     /// The part of the layout each window is cut to, by id, as the policy arranged it: a window
     /// draws and takes the pointer there only ([`crate::policy::WindowPlacement::clip`]).
     pub(crate) clips: std::collections::HashMap<u64, smithay::utils::Rectangle<i32, Logical>>,
@@ -903,7 +903,7 @@ impl State {
     }
 
     /// The card the shell draws in front of the windows for the window `id` , if it floats.
-    pub(crate) fn cover_of(&self, id: u64) -> Option<&tilo_session_core::surface::WindowCover> {
+    pub(crate) fn cover_of(&self, id: u64) -> Option<&tilo_session_surface::surface::WindowCover> {
         self.covers.iter().find(|cover| cover.window == id)
     }
 
@@ -1195,7 +1195,7 @@ impl State {
                     // What the person's key press makes the compositor's own surfaces do (a
                     // shortcut, the palette's Enter) is that press's.
                     let press = (pressed && person).then(|| u32::from(serial));
-                    tilo_session_core::surface::handling_press(press, || {
+                    tilo_session_surface::surface::handling_press(press, || {
                         self.key(keycode, pressed, serial, time, at, person);
                     });
                 }
@@ -1666,7 +1666,7 @@ impl State {
                 surface.pointer_modifiers(held);
                 // A control acts on the press or on the release that completes it: either is the
                 // person's press.
-                tilo_session_core::surface::handling_press(press, || {
+                tilo_session_surface::surface::handling_press(press, || {
                     surface.pointer_button(button, pressed);
                 });
             }

@@ -77,7 +77,7 @@ use crate::state::State;
 use crate::{Error, LoopData};
 use devices::{ModeInfo, select_mode};
 use phase::{FrameCost, PhaseWindow};
-use tilo_session_core::surface::{BackdropImage, BackdropRequest};
+use tilo_session_surface::surface::{BackdropImage, BackdropRequest};
 use wake_check::{LitState, WakeCheck, WakeStage, WakeVerdict};
 
 pub use crate::config::DisplayConfig;

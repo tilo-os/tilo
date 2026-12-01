@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use tilo_compositor::{Compositor, InputEvent, OutputConfig, WindowPolicy};
-use tilo_session_core::surface::{
+use tilo_session_surface::surface::{
     ShellSurface, SurfaceFrame, SurfaceIme, SurfaceKey, SurfaceLayer, SurfaceTextInput,
 };
 use wayland_client::protocol::wl_data_device_manager::DndAction;
@@ -968,7 +968,7 @@ impl DropZone {
 impl ShellSurface for DropZone {
     fn layers(&self) -> Vec<SurfaceLayer> {
         vec![SurfaceLayer {
-            pose: tilo_session_core::surface::LayerPose::SETTLED,
+            pose: tilo_session_surface::surface::LayerPose::SETTLED,
             over_windows: false,
             location: (500, 20),
             size: (100, 100),
@@ -2062,7 +2062,7 @@ pub struct HostLog {
     /// Whether a press anywhere else closes the surface, as an open launcher closes.
     pub closes_on_press_elsewhere: bool,
     /// What the surface draws over the windows, by the window each part is of, in the layout.
-    pub covers: Vec<tilo_session_core::surface::WindowCover>,
+    pub covers: Vec<tilo_session_surface::surface::WindowCover>,
 }
 
 /// A surface: one square of one colour. Like any surface it keeps the frame it drew and
@@ -2101,7 +2101,7 @@ impl Square {
 impl ShellSurface for Square {
     fn layers(&self) -> Vec<SurfaceLayer> {
         vec![SurfaceLayer {
-            pose: tilo_session_core::surface::LayerPose::SETTLED,
+            pose: tilo_session_surface::surface::LayerPose::SETTLED,
             over_windows: false,
             location: (self.rect.0, self.rect.1),
             size: (self.rect.2, self.rect.3),
@@ -2113,7 +2113,7 @@ impl ShellSurface for Square {
         self.below
     }
 
-    fn drawn_over_windows(&self) -> Vec<tilo_session_core::surface::WindowCover> {
+    fn drawn_over_windows(&self) -> Vec<tilo_session_surface::surface::WindowCover> {
         self.log.borrow().covers.clone()
     }
 
@@ -2134,7 +2134,7 @@ impl ShellSurface for Square {
         let mut log = self.log.borrow_mut();
         log.buttons.push((button, pressed));
         log.handled
-            .push(tilo_session_core::surface::handled_press());
+            .push(tilo_session_surface::surface::handled_press());
     }
 
     fn pressed_elsewhere(&mut self, _x: f64, _y: f64) {
@@ -2152,7 +2152,7 @@ impl ShellSurface for Square {
         let mut log = self.log.borrow_mut();
         log.keys.push(key.clone());
         log.handled
-            .push(tilo_session_core::surface::handled_press());
+            .push(tilo_session_surface::surface::handled_press());
     }
 
     fn text_input(&self) -> Option<SurfaceTextInput> {

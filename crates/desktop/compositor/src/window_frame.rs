@@ -33,7 +33,7 @@ use std::collections::HashMap;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Physical, Rectangle, Transform};
-pub use tilo_session_core::surface::{Edge, Shadow, WindowFrame};
+pub use tilo_session_surface::surface::{Edge, Shadow, WindowFrame};
 
 /// The shadow reaches this many standard deviations before it is cut, where the toolkit's blur
 /// stops painting it too.

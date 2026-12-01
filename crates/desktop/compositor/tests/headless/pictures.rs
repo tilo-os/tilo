@@ -320,7 +320,7 @@ fn a_window_the_session_draws_is_pictured_from_its_frame() {
     // A frame the session renders again shows in the picture.
     frame.set_pixels(
         &solid([0, 255, 0, 255]),
-        &[tilo_session_core::surface::Region::new(0, 0, 200, 100)],
+        &[tilo_session_surface::surface::Region::new(0, 0, 200, 100)],
     );
     compositor.draw_frame().expect("a frame");
     let shot = compositor.screenshot("HEADLESS-1").unwrap();

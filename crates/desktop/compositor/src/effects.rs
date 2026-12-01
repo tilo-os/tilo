@@ -8,7 +8,7 @@
 //! and clocks are the toolkit's, in the session, not the compositor's.
 //! A surface that shows other clients' windows (the overview's
 //! thumbnails, a switcher card) names them and the rects they rest at
-//! ([`WindowPicture`], from [`ShellSurface::window_pictures`](tilo_session_core::surface::ShellSurface::window_pictures)); the
+//! ([`WindowPicture`], from [`ShellSurface::window_pictures`](tilo_session_surface::surface::ShellSurface::window_pictures)); the
 //! compositor draws each window's live buffer there, scaled to fit, in
 //! front of that surface's layers — and a window a capture may not show
 //! ([`crate::capture::protect`]) as the same placeholder a capture draws of
@@ -40,7 +40,7 @@ use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size};
 
 use crate::render::OutputRenderElement;
 use crate::window_frame::{self, FrameImages, WindowFrame};
-use tilo_session_core::surface::WindowPicture;
+use tilo_session_surface::surface::WindowPicture;
 
 /// How one window is drawn this frame instead of as it stands.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -829,7 +829,7 @@ where
 pub(crate) fn drawn<R>(
     renderer: &mut R,
     uploads: &crate::uploads::Uploads,
-    (frame, size): (&tilo_session_core::surface::SurfaceFrame, (f64, f64)),
+    (frame, size): (&tilo_session_surface::surface::SurfaceFrame, (f64, f64)),
     picture: &WindowPicture,
     radius: f64,
     output_origin: Point<f64, Logical>,

@@ -1,6 +1,6 @@
 //! Touchscreens and touchpad gestures, routed.
 //! A touch on a surface reaches it as a pointer press, or as a finger of its own on a surface that
-//! takes fingers ([`tilo_session_core::surface::ShellSurface::takes_fingers`]); the
+//! takes fingers ([`tilo_session_surface::surface::ShellSurface::takes_fingers`]); the
 //! desktop is offered every touch first and may take it (the top edge's swipe); every other touch
 //! goes to the client surface under it through the seat's touch handle and stays with that surface
 //! until the finger lifts. Touchpad gestures of one or two fingers belong to the client under the
@@ -22,7 +22,7 @@ use crate::gestures;
 use crate::input::{BTN_LEFT, GestureEvent};
 use crate::policy::TouchSample;
 use crate::state::State;
-use tilo_session_core::surface::FingerPhase;
+use tilo_session_surface::surface::FingerPhase;
 
 /// A client surface and its origin in the logical layout.
 pub(crate) type Focus = Option<(WlSurface, Point<f64, Logical>)>;
@@ -105,7 +105,7 @@ impl State {
                 && surface.takes_fingers(at.x, at.y)
             {
                 let press = self.shell_press;
-                tilo_session_core::surface::handling_press(press, || {
+                tilo_session_surface::surface::handling_press(press, || {
                     surface.finger(slot, FingerPhase::Down, at.x, at.y);
                 });
                 self.touch.surfaces.push((slot, index, at, true));
@@ -114,7 +114,7 @@ impl State {
             let press = self.shell_press;
             if let Some(surface) = self.surfaces.get_mut(index) {
                 surface.pointer_motion(at.x, at.y);
-                tilo_session_core::surface::handling_press(press, || {
+                tilo_session_surface::surface::handling_press(press, || {
                     surface.pointer_button(BTN_LEFT, true);
                 });
             }
@@ -259,7 +259,7 @@ impl State {
             let press = self.shell_press;
             if fingers {
                 if let Some(surface) = self.surfaces.get_mut(index) {
-                    tilo_session_core::surface::handling_press(press, || {
+                    tilo_session_surface::surface::handling_press(press, || {
                         surface.finger(slot, FingerPhase::Up, at.x, at.y);
                     });
                 }
@@ -267,7 +267,7 @@ impl State {
             }
             if let Some(surface) = self.surfaces.get_mut(index) {
                 // A control acts on the lift that completes the finger's press: the person's.
-                tilo_session_core::surface::handling_press(press, || {
+                tilo_session_surface::surface::handling_press(press, || {
                     surface.pointer_button(BTN_LEFT, false);
                 });
                 surface.pointer_leave();

@@ -15,14 +15,12 @@ tilo-member-types.workspace = true
 tilo-action-services = { version = "0.1.0", path = "../../core/action-services" }
 tilo-failure = { version = "0.1.0", path = "../../platform/tilo-failure" }
 automerge.workspace = true
-# The pointer shapes a surface asks for: the same type the toolkit and the compositor name, so one
-# shape crosses the boundary unconverted.
-cursor-icon = "1"
 serde.workspace = true
 serde_json.workspace = true
 tilo-actions = { path = "../../core/actions", features = ["answer-reads", "document-read"] }
 tilo-action-calls = { path = "../../core/action-calls", features = ["answer-reads"] }
 tilo-desktop-model = { path = "../desktop-model" }
+tilo-session-surface = { path = "../session-surface" }
 # The layout as the surfaces draw it and the person arranges it: the handle the layout changes
 # and the search text typed on the canvas places through.
 tilo-desktop-search = { path = "../desktop-search" }
@@ -62,7 +60,6 @@ tilo-action-policy = { version = "0.1.0", path = "../../core/action-policy" }
 tilo-app-id = { version = "0.1.0", path = "../../core/tilo-app-id" }
 blake3.workspace = true
 uuid.workspace = true
-web-time = "1"
 # The sweep that answers requests past their deadline, on the page's own thread.
 
 # The hack unifies the workspace's native features; this crate also builds for

@@ -4,9 +4,9 @@
 //! made of a material that shows a blur of what lies behind it. A surface
 //! app cannot see behind itself: the windows and the surfaces below are the
 //! compositor's. So a surface names the regions it draws the material
-//! in ([`BackdropRequest`], from [`ShellSurface::backdrops`](tilo_session_core::surface::ShellSurface::backdrops)) and the
+//! in ([`BackdropRequest`], from [`ShellSurface::backdrops`](tilo_session_surface::surface::ShellSurface::backdrops)) and the
 //! compositor hands back, after each frame, a blurred image of what lies
-//! below each ([`BackdropImage`], [`ShellSurface::set_backdrops`](tilo_session_core::surface::ShellSurface::set_backdrops)),
+//! below each ([`BackdropImage`], [`ShellSurface::set_backdrops`](tilo_session_surface::surface::ShellSurface::set_backdrops)),
 //! drawn at the request's texel size, only when what lies below changed.
 //! The app draws it in its material, under its tint, the next frame.
 //!
@@ -38,7 +38,7 @@ use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transfor
 use crate::backend::BackendError;
 use crate::render::{BACKGROUND, below_surface};
 use crate::state::State;
-use tilo_session_core::surface::{BackdropImage, BackdropRequest};
+use tilo_session_surface::surface::{BackdropImage, BackdropRequest};
 
 /// The shader each of the blur's two passes runs.
 const SHADER: &str = include_str!("blur.glsl");

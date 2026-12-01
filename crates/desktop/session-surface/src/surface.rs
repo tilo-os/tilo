@@ -376,12 +376,12 @@ pub struct KeyModifiers {
 impl KeyModifiers {
     /// These modifiers as the toolkit reports them to a surface it hosts.
     #[must_use]
-    pub fn state(self) -> ui::winit::keyboard::ModifiersState {
-        let mut state = ui::winit::keyboard::ModifiersState::empty();
-        state.set(ui::winit::keyboard::ModifiersState::SHIFT, self.shift);
-        state.set(ui::winit::keyboard::ModifiersState::CONTROL, self.ctrl);
-        state.set(ui::winit::keyboard::ModifiersState::ALT, self.alt);
-        state.set(ui::winit::keyboard::ModifiersState::SUPER, self.logo);
+    pub fn state(self) -> winit::keyboard::ModifiersState {
+        let mut state = winit::keyboard::ModifiersState::empty();
+        state.set(winit::keyboard::ModifiersState::SHIFT, self.shift);
+        state.set(winit::keyboard::ModifiersState::CONTROL, self.ctrl);
+        state.set(winit::keyboard::ModifiersState::ALT, self.alt);
+        state.set(winit::keyboard::ModifiersState::SUPER, self.logo);
         state
     }
 }

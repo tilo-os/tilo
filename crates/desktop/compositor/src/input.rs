@@ -12,7 +12,7 @@ use smithay::backend::input::{
 };
 use smithay::utils::{Logical, Size};
 use smithay::wayland::tablet_manager::{TabletDescriptor, TabletPadDescriptor};
-use tilo_session_core::surface::Scroll;
+use tilo_session_surface::surface::Scroll;
 
 /// The pointer button a pen's tip presses for apps that know no tablets.
 pub const BTN_LEFT: u32 = 0x110;

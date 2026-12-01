@@ -39,7 +39,7 @@ use crate::state::State;
 use crate::{Error, LoopData};
 use graphics::{HostRef, SharedEvents, WindowGraphics};
 use recovery::{Frame, Painter, Recovery};
-use tilo_session_core::surface::{BackdropImage, BackdropRequest};
+use tilo_session_surface::surface::{BackdropImage, BackdropRequest};
 
 /// The name of the window's output.
 pub const OUTPUT_NAME: &str = "NESTED-1";

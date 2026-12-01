@@ -16,6 +16,5 @@ pub mod layout;
 pub mod linked_accounts;
 pub mod presence;
 pub mod shell;
-pub mod super_tap;
-pub mod surface;
+pub use tilo_session_surface::{super_tap, surface};
 pub mod surfaces;

@@ -67,10 +67,10 @@ use tilo_compositor::{
     TabletPhase, TextField, TextFieldRefusal, TextInsertion, WindowEffect, WindowFrame, WindowIcon,
     WindowInfo, WindowPlacement, WindowPolicy,
 };
-use tilo_session_core::surface::{
+use tilo_session_surface::surface::{
     BackdropImage, BackdropRequest, KeyClaim, PictureSource, SurfaceKey, WindowCover, WindowPicture,
 };
-use tilo_session_core::surface::{
+use tilo_session_surface::surface::{
     ShellSurface, SurfaceDrag, SurfaceFrame, SurfaceIme, SurfaceLayer, SurfaceTextInput,
 };
 use wayland_client::Connection;
@@ -919,7 +919,7 @@ fn a_press_on_the_shells_own_surface_is_the_persons_and_what_it_does_names_it() 
     assert_ne!(typed, serial, "each press has its own serial");
     assert_eq!(log.borrow().handled, [Some(typed)]);
     assert_eq!(
-        tilo_session_core::surface::handled_press(),
+        tilo_session_surface::surface::handled_press(),
         None,
         "nothing after the press acts on it"
     );

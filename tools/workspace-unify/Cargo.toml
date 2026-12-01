@@ -1272,6 +1272,7 @@ doc = false
 "tilo-session-logging" = { path = "../../crates/desktop/session-logging", default-features = false, features = [] }
 "tilo-session-power" = { path = "../../crates/os/power-service", default-features = false, features = ["default", "service"] }
 "tilo-session-search" = { path = "../../crates/desktop/session-search", default-features = false, features = [] }
+"tilo-session-surface" = { path = "../../crates/desktop/session-surface", default-features = false, features = [] }
 "tilo-settings-model" = { path = "../../crates/sdk/settings-model", default-features = false, features = ["default", "model"] }
 "tilo-settings-store" = { path = "../../crates/desktop/settings", default-features = false, features = ["model", "search", "watch"] }
 "tilo-sheet" = { path = "../../crates/engines/tilo-sheet", default-features = false, features = [] }

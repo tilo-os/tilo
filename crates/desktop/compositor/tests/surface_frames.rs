@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use tilo_compositor::{Compositor, InputEvent, OutputConfig, StackPolicy};
-use tilo_session_core::surface::{LayerPose, Region, ShellSurface, SurfaceFrame, SurfaceLayer};
+use tilo_session_surface::surface::{LayerPose, Region, ShellSurface, SurfaceFrame, SurfaceLayer};
 
 /// A surface that fills its frame row by row, the way a toolkit app draws into one:
 /// red above the middle, blue below.
@@ -723,7 +723,7 @@ impl ShellSurface for DrawsOnPress {
         true
     }
 
-    fn key(&mut self, key: &tilo_session_core::surface::SurfaceKey) {
+    fn key(&mut self, key: &tilo_session_surface::surface::SurfaceKey) {
         self.pressed |= key.pressed;
     }
 }

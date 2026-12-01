@@ -21,7 +21,7 @@ use smithay::backend::renderer::element::texture::{TextureRenderBuffer, TextureR
 use smithay::backend::renderer::{ContextId, ImportAll, ImportDma, ImportMem, Renderer};
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform};
 
-use tilo_session_core::surface::{Region, SurfaceBuffers, SurfaceFrame};
+use tilo_session_surface::surface::{Region, SurfaceBuffers, SurfaceFrame};
 
 use crate::render::OutputRenderElement;
 
@@ -63,7 +63,7 @@ pub(crate) struct Uploads {
 struct Drawn {
     /// The frame's pixels, watched so a frame the surface dropped takes its buffer with it (a
     /// surface that resized, a surface that went).
-    frame: tilo_session_core::surface::FrameWatch,
+    frame: tilo_session_surface::surface::FrameWatch,
     shown: Shown,
 }
 

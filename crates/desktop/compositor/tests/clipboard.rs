@@ -22,7 +22,7 @@ use tilo_compositor::clipboard_history::{
     History, PASSWORD_MANAGER_HINT_MIME, Pulled, SECRET_MIME, TEXT_MIME, kept_mime,
 };
 use tilo_compositor::{Compositor, Selection, StackPolicy};
-use tilo_session_core::surface::{ShellSurface, SurfaceLayer};
+use tilo_session_surface::surface::{ShellSurface, SurfaceLayer};
 
 use crate::harness::{
     TestClient, headless, mapped_client, pump as pump_many, pump_one as pump, settle,

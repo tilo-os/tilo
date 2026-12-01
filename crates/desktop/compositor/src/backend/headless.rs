@@ -54,7 +54,7 @@ use crate::output::{OutputChange, OutputConfig, apply_placement, refresh_interva
 use crate::pacing::Pacing;
 use crate::render::{BACKGROUND, output_elements};
 use crate::state::State;
-use tilo_session_core::surface::{BackdropImage, BackdropRequest};
+use tilo_session_surface::surface::{BackdropImage, BackdropRequest};
 
 struct HeadlessOutput {
     output: Output,

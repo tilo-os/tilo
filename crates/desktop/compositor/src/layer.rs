@@ -43,7 +43,7 @@ use smithay::wayland::shell::wlr_layer::{
 
 use crate::render::OutputRenderElement;
 use crate::state::{ClientState, State};
-use tilo_session_core::surface::LayerPose;
+use tilo_session_surface::surface::LayerPose;
 
 /// The layer surfaces, in the order their clients made them: of two on one layer, the later one is
 /// above.

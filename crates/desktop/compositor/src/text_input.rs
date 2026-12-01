@@ -34,7 +34,7 @@ use smithay::wayland::virtual_keyboard::{VirtualKeyboardHandler, VirtualKeyboard
 use crate::input::{InputEvent, Switch};
 use crate::render::OutputRenderElement;
 use crate::state::{ClientState, State};
-use tilo_session_core::surface::{SurfaceIme, SurfaceTextInput};
+use tilo_session_surface::surface::{SurfaceIme, SurfaceTextInput};
 
 fn trusted(client: &Client) -> bool {
     client

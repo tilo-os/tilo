@@ -431,6 +431,7 @@ members = [
     "crates/desktop/onboarding-walk",
     "crates/desktop/control-cli",
     "crates/desktop/session-core",
+    "crates/desktop/session-surface",
     "crates/desktop/session-search",
     "crates/desktop/desktop-model",
     "crates/desktop/window-placement",

@@ -41,7 +41,7 @@ use super::tablet::{
 use crate::LoopData;
 use crate::input::{InputEvent, PadAction, TabletEvent, TabletPadEvent, TabletPhase};
 use crate::state::State;
-use tilo_session_core::surface::Scroll;
+use tilo_session_surface::surface::Scroll;
 
 /// An output as a tablet maps onto it: connector, position, logical size.
 type OutputRect = (String, (i32, i32), (u32, u32));
