@@ -95,6 +95,29 @@ pub enum HistoryAsk {
     UndoStep(String),
     /// Take back every step of the run (its group).
     UndoRun(String),
+    /// Restore the resource `target` to `version`, only while its documents still stand at the
+    /// heads a review pinned (`heads`), changing only the resources it saw differ (`paths`).
+    Restore {
+        target: ResourceRef,
+        version: String,
+        heads: Vec<String>,
+        paths: Vec<String>,
+    },
+    /// Name the version the resource `target` stands at, or remove its name when `name` is
+    /// empty.
+    NameVersion { target: ResourceRef, name: String },
+}
+
+impl HistoryAsk {
+    /// The resource the ask is about, where it names one: a restore or a name changes only that
+    /// resource's tree, never every record the window published.
+    #[must_use]
+    pub fn target(&self) -> Option<&ResourceRef> {
+        match self {
+            Self::Undo | Self::Redo | Self::UndoStep(_) | Self::UndoRun(_) => None,
+            Self::Restore { target, .. } | Self::NameVersion { target, .. } => Some(target),
+        }
+    }
 }
 
 /// The call the person signed for what they did at the window, and the member it names: what

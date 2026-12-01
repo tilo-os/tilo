@@ -186,6 +186,41 @@ tilolang-change-to = zu
 tilolang-history-actions = Aktionen für diese Änderung
 tilolang-history-revert = Diese Änderung zurücknehmen
 
+# Auf eine ältere Version zurückgehen, als Prüfung gelesen, bevor sich etwas ändert.
+tilolang-history-restore = Diese Version wiederherstellen…
+tilolang-history-review-title = Diese Version wiederherstellen
+tilolang-history-review-body = { $name } geht auf die gewählte Version zurück. Hat sich hier seit dem Blick etwas geändert, prüfe die Wiederherstellung zuerst neu.
+tilolang-history-review-differs = { $count ->
+    [one] 1 Ressource ändert sich
+   *[other] { $count } Ressourcen ändern sich
+}
+tilolang-history-review-confirm = Version wiederherstellen
+tilolang-history-review-cancel = Abbrechen
+tilolang-history-review-refresh = Prüfung aktualisieren
+
+# Die Version benennen, auf der eine Ressource steht, und die Versionen mit einem Namen.
+tilolang-history-name-placeholder = Name der Version
+tilolang-history-name-save = Namen speichern
+tilolang-history-name-why = Gib zuerst einen Namen ein
+tilolang-history-named = Benannt „{ $name }“
+
+# Die gewählte Version mit dem jetzigen Stand vergleichen.
+tilolang-history-compare = Mit jetzt vergleichen
+tilolang-history-compare-hide = Vergleich ausblenden
+tilolang-history-before = Vorher
+tilolang-history-after = Nachher
+tilolang-history-since-none = Seitdem hat sich nichts geändert.
+tilolang-history-since = { $count ->
+    [one] 1 Änderung seitdem
+   *[other] { $count } Änderungen seitdem
+}
+
+# Was History von einem Datensatz zeigen kann und was nicht, in Worten statt als nichts.
+tilolang-history-unsupported = Diese Art führt keinen Verlauf.
+tilolang-history-unavailable = Diese Version ist nicht hier: { $reason }
+# Warum die gewählte Version nicht im Datensatz ist: die Ergänzung zum Satz oben.
+tilolang-history-missing = sie steht nicht im Verlauf dieses Datensatzes
+
 tilolang-call-microphone = Mikrofon
 tilolang-call-camera = Kamera
 tilolang-call-people = In diesem Anruf

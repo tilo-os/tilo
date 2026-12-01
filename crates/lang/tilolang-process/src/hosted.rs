@@ -4069,12 +4069,46 @@ impl Hosted {
                 .failed("the app has not started yet".to_owned());
             return true;
         };
+        // A name is the version of the record the person read it on, named here by the store
+        // itself: the app's trees are named by their roots, which is not the record a window
+        // showing an item reads.
+        if let tilolang_tilo::instance::HistoryAsk::NameVersion { target, name } = asked {
+            return match host.store().name_version(target, name, Some(&by)) {
+                Ok(()) => {
+                    self.store_moved();
+                    true
+                }
+                Err(error) => {
+                    tracing::warn!(app = self.spec.app, %error, "a version name failed");
+                    self.instance.failed(error.to_string());
+                    true
+                }
+            };
+        }
         // The trees the window published: a change the person named is resolved to the step of
         // its version there.
         let surfaced = self.surface.borrow().as_ref().cloned();
-        let held: Vec<Rc<ResourceSpec>> = surfaced
+        let published: Vec<Rc<ResourceSpec>> = surfaced
             .as_ref()
             .map_or_else(Vec::new, |surface| surface.history_trees());
+        // An ask that names a resource changes only the tree that publishes it: a restore or a
+        // name never touches the window's other records. An undo names none, and is the
+        // person's own step wherever the window published it.
+        let held: Vec<Rc<ResourceSpec>> = match asked.target() {
+            Some(target) => published
+                .into_iter()
+                .filter(|tree| tree_holds(tree, target))
+                .collect(),
+            None => published,
+        };
+        if asked.target().is_some() && held.is_empty() {
+            self.instance.failed(
+                "This window does not show the resource whose history this is, so it cannot \
+                 carry it out."
+                    .to_owned(),
+            );
+            return true;
+        }
         match carry_history(&host, &held, asked, &by) {
             Ok(_) => {
                 self.store_moved();
@@ -6756,7 +6790,27 @@ fn history_edit(asked: &tilolang_tilo::instance::HistoryAsk) -> HistoryEdit {
             step: Some(step.clone()),
             chosen: None,
         },
+        HistoryAsk::Restore {
+            version,
+            heads,
+            paths,
+            ..
+        } => HistoryEdit::RestoreReviewed {
+            review: collab_types::history::verbs::review::RestoreReview::new(
+                vec![version.clone()],
+                heads.clone(),
+                paths.clone(),
+            ),
+        },
+        HistoryAsk::NameVersion { name, .. } => HistoryEdit::Checkpoint { name: name.clone() },
     }
+}
+
+/// Whether the published `tree` is the document `target` stands in: its published path is the
+/// target's document, which every tree names at its root.
+fn tree_holds(tree: &ResourceSpec, target: &tilolang_tilo::runtime::ResourceRef) -> bool {
+    tilolang_tilo::publish::split_published(tree.id.as_str())
+        .is_some_and(|(_, path)| path == target.doc.as_str())
 }
 
 /// The history verb `asked` carried out on `host` over the trees `resources` the window published,
@@ -6915,6 +6969,46 @@ mod kept_address_tests {
         assert_eq!(
             kept_address(&directory, "tl:so.tilo.chat:nothing", "decide"),
             "tl:so.tilo.chat:nothing"
+        );
+    }
+}
+
+#[cfg(test)]
+mod resource_scope_tests {
+    use super::tree_holds;
+    use tilo_actions::ResourceSpec;
+    use tilolang_tilo::runtime::ResourceRef;
+
+    /// Two trees a window publishes, of two documents, and the asks that name records in each:
+    /// an ask that names a record keeps to the one tree that publishes it, so a restore or a
+    /// name changes nothing of the other document the window shows.
+    #[test]
+    fn an_ask_that_names_a_record_keeps_to_its_own_tree() {
+        let notes = ResourceSpec::new("tl:so.tilo.notes:r1", "notes.Notebook", "Notebook");
+        let tasks = ResourceSpec::new("tl:so.tilo.tasks:r9", "tasks.Board", "Tasks");
+        let notebook = ResourceRef::root("r1", "notes.Notebook");
+        let note = notebook.item("n1", "notes.Note");
+        let task = ResourceRef::root("r9", "tasks.Board").item("t1", "tasks.Task");
+
+        assert!(tree_holds(&notes, &notebook), "a tree holds its own root");
+        assert!(
+            tree_holds(&notes, &note),
+            "and every record in its document"
+        );
+        assert!(!tree_holds(&tasks, &note), "and no record of another");
+        assert!(tree_holds(&tasks, &task));
+        assert!(!tree_holds(&notes, &task));
+        // A document whose id holds slashes of its own (a device's) is a tree of its own.
+        let device = ResourceSpec::new(
+            "tl:so.tilo.readings:devices/a/readings",
+            "readings.Readings",
+            "Readings",
+        );
+        let reading = ResourceRef::root("devices/a/readings", "readings.Readings");
+        assert!(tree_holds(&device, &reading));
+        assert!(
+            !tree_holds(&notes, &reading),
+            "a tree is never another's because their ids share a word"
         );
     }
 }

@@ -659,7 +659,9 @@ impl Core {
             | Imp::RunChanges
             | Imp::Unseen
             | Imp::Steps
-            | Imp::ReviewRestore => {
+            | Imp::ReviewRestore
+            | Imp::HistoryCoverage
+            | Imp::VersionGap => {
                 let value = self.versions_import(imp, a)?;
                 self.ret_h(value)
             }
@@ -931,6 +933,7 @@ impl Core {
             Value::Int(i64::from(v.count)),
             Value::Actor(owner),
             Value::Text(line),
+            Value::Text(v.named.clone().unwrap_or_default()),
             Value::Text(v.action),
             Value::Text(v.change),
         ]))
@@ -1925,6 +1928,15 @@ impl Core {
         }
         let target = self.ref_arg(a.h(0)?)?;
         let at = &target.target;
+        // Which kind of history a resource keeps, and why one of its versions is not here, are
+        // asked of every resource, another app's included: that is how a view says the words
+        // instead of drawing an empty history.
+        if imp == Imp::HistoryCoverage {
+            return Ok(self.history_coverage_value(at));
+        }
+        if imp == Imp::VersionGap {
+            return self.version_gap_value(at, a.h(1)?);
+        }
         // The history of a resource of an app this runtime does not run is kept where that app
         // runs, and its reading carries none of it: nothing of it is held here.
         if crate::foreign::is_foreign(at) {
@@ -2051,6 +2063,54 @@ impl Core {
             Value::List(review.live.into_iter().map(Value::Text).collect()),
             Value::List(review.differing.into_iter().map(Value::Text).collect()),
         ]))
+    }
+
+    /// `history_coverage(at)`: why History cannot show this kind's versions, in the person's
+    /// words, or empty when it keeps a content history ([`HistoricalSupport`]). History is
+    /// simply not offered for a kind that keeps none, which a person reads as that, never as an
+    /// empty list.
+    fn history_coverage_value(&self, at: &ResourceRef) -> Value {
+        use tilo_resource::history::{HistoricalGap, HistoricalSupport};
+        let support = HistoricalSupport::of(!crate::foreign::is_foreign(at));
+        if support.restorable() {
+            return Value::Text(String::new());
+        }
+        let unsupported = self.word("tilolang-history-unsupported", "this kind keeps no history");
+        Value::Text(HistoricalGap::unsupported(unsupported).reason().to_owned())
+    }
+
+    /// `version_gap(at, version)`: why this version is not here, in the person's words, or empty
+    /// when the record holds it ([`HistoricalGap`]). A version is named by its change or by the
+    /// name a checkpoint gave it.
+    fn version_gap_value(&self, at: &ResourceRef, version: i32) -> HResult<Value> {
+        use tilo_resource::history::HistoricalGap;
+        let trapped = |e: crate::store::StoreError| crate::engine::HostFail::Trap(e.to_string());
+        let version = self.text(version)?;
+        if version.is_empty() {
+            return Ok(Value::Text(String::new()));
+        }
+        if crate::foreign::is_foreign(at) {
+            let unsupported =
+                self.word("tilolang-history-unsupported", "this kind keeps no history");
+            return Ok(Value::Text(
+                HistoricalGap::unsupported(unsupported).reason().to_owned(),
+            ));
+        }
+        let held = self.store.borrow().versions(at).map_err(trapped)?;
+        self.read_versions_of(at);
+        let found = held.iter().any(|v| {
+            v.change.starts_with(version.as_str()) || v.named.as_deref() == Some(version.as_str())
+        });
+        if found {
+            return Ok(Value::Text(String::new()));
+        }
+        let missing = self.word(
+            "tilolang-history-missing",
+            "it is not in this record's history",
+        );
+        Ok(Value::Text(
+            HistoricalGap::unavailable(missing).reason().to_owned(),
+        ))
     }
 
     /// `steps(at)`: the changes made to a resource, newest first, each with the versions one

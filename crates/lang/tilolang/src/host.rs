@@ -390,6 +390,12 @@ pub const VALUE_TYPES: &[ValueType] = &[
                  (`rescheduled it`, `added Sam Rivera to guests`, `created Design review`): what \
                  its history entry says, and what a mark of it says with who made it.",
             ),
+            (
+                "named",
+                "Text",
+                "The name a checkpoint gave the version it stands at, when it is one; empty for \
+                 a version with no name.",
+            ),
         ],
     },
     ValueType {

@@ -363,6 +363,57 @@ impl Checker<'_> {
         Ex::host(Imp::ReviewRestore, vec![r, version], host_ty("Review"))
     }
 
+    /// `history_coverage(r)`: why History cannot show this kind's versions, in words, or empty
+    /// when it keeps a content history: "this kind keeps no history", never a list that is
+    /// simply empty.
+    pub(super) fn builtin_history_coverage(&mut self, args: &[ast::Arg], span: Span) -> Ex {
+        let Some(r) = self.resource_arg("history_coverage", args, span) else {
+            return Ex::error();
+        };
+        Ex::host(Imp::HistoryCoverage, vec![r], Ty::Text)
+    }
+
+    /// `version_gap(r, version)`: why this version is not here, in words, or empty when the
+    /// record holds it.
+    pub(super) fn builtin_version_gap(&mut self, args: &[ast::Arg], span: Span) -> Ex {
+        let [r, version] = args else {
+            self.err(
+                "E022",
+                span,
+                "`version_gap` takes a resource and a version: `version_gap(n, change_of(v))`",
+            );
+            for a in args {
+                let _ = self.expr(&a.value, None);
+            }
+            return Ex::error();
+        };
+        if r.name.is_some() || version.name.is_some() {
+            self.err(
+                "E022",
+                span,
+                "`version_gap` takes the resource and the version by position: \
+                 `version_gap(n, change_of(v))`",
+            );
+        }
+        let r_span = r.value.span;
+        let r = self.expr(&r.value, None);
+        match &r.ty {
+            Ty::Record(_) | Ty::Union(_) => {}
+            Ty::Error => return Ex::error(),
+            other => {
+                let t = self.show(other);
+                self.err(
+                    "E020",
+                    r_span,
+                    format!("`version_gap` takes a resource; this is {t}"),
+                );
+                return Ex::error();
+            }
+        }
+        let version = self.expr_as(&version.value, &Ty::Text);
+        Ex::host(Imp::VersionGap, vec![r, version], Ty::Text)
+    }
+
     /// `unseen(r)`: the versions of `r` the person looking has not seen, oldest first: those someone
     /// else made after their seen mark and their own last change.
     pub(super) fn builtin_unseen(&mut self, args: &[ast::Arg], span: Span) -> Ex {
@@ -1365,6 +1416,104 @@ impl Checker<'_> {
         };
         let of = Ex::new(Ek::I32(of), Ty::Bool);
         Ex::host(Imp::ActUndo, vec![what, of], Ty::Action)
+    }
+
+    /// `restore(review)`: the action that restores the version a `host.Review` read, only while
+    /// its documents still stand where the review pinned them.
+    pub(super) fn builtin_restore(&mut self, args: &[ast::Arg], span: Span) -> Ex {
+        if self.st.ctx != super::Ctx::View {
+            let who = self.st.ctx.word();
+            self.err(
+                "E067",
+                span,
+                format!(
+                    "`restore(review)` is applied from a view, on a control; {who} cannot restore"
+                ),
+            );
+            return Ex::error();
+        }
+        let [a] = args else {
+            self.err(
+                "E022",
+                span,
+                "`restore` takes one review: `restore(review_restore(r, v))`",
+            );
+            return Ex::error();
+        };
+        if a.name.is_some() {
+            self.err(
+                "E022",
+                a.value.span,
+                "`restore` takes the review by position: `restore(review)`",
+            );
+        }
+        let review = self.expr(&a.value, None);
+        match &review.ty {
+            Ty::Error => return Ex::error(),
+            ty if *ty == host_ty("Review") => {}
+            other => {
+                let t = self.show(other);
+                self.err(
+                    "E020",
+                    a.value.span,
+                    format!("`restore` takes a `host.Review`; this is {t}"),
+                );
+                return Ex::error();
+            }
+        }
+        Ex::host(Imp::ActRestore, vec![review], Ty::Action)
+    }
+
+    /// `name_version(r, name)`: the action that names the version `r` stands at, or removes its
+    /// name when the name is empty.
+    pub(super) fn builtin_name_version(&mut self, args: &[ast::Arg], span: Span) -> Ex {
+        if self.st.ctx != super::Ctx::View {
+            let who = self.st.ctx.word();
+            self.err(
+                "E067",
+                span,
+                format!(
+                    "`name_version` is applied from a view, on a control; {who} cannot name a version"
+                ),
+            );
+            return Ex::error();
+        }
+        let [r, name] = args else {
+            self.err(
+                "E022",
+                span,
+                "`name_version` takes a resource and a name: `name_version(r, name)`",
+            );
+            for a in args {
+                let _ = self.expr(&a.value, None);
+            }
+            return Ex::error();
+        };
+        if r.name.is_some() || name.name.is_some() {
+            self.err(
+                "E022",
+                span,
+                "`name_version` takes the resource and the name by position: \
+                 `name_version(r, name)`",
+            );
+        }
+        let r_span = r.value.span;
+        let r = self.expr(&r.value, None);
+        match &r.ty {
+            Ty::Record(_) | Ty::Union(_) => {}
+            Ty::Error => return Ex::error(),
+            other => {
+                let t = self.show(other);
+                self.err(
+                    "E020",
+                    r_span,
+                    format!("`name_version` takes a resource; this is {t}"),
+                );
+                return Ex::error();
+            }
+        }
+        let name = self.expr_as(&name.value, &Ty::Text);
+        Ex::host(Imp::ActNameVersion, vec![r, name], Ty::Action)
     }
 
     /// `e.label()`, `e.icon()`, `e.tone()` or `e.name()` of a declared enum: what a control shows for

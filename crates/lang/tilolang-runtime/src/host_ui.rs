@@ -146,6 +146,15 @@ pub const REVIEW_ACTION: &str = "$review";
 /// change or the run, and the resource the version is of (`Unit` for a run).
 pub const UNDO_ACTION: &str = "$undo";
 
+/// The action of `restore(review)`: carry out the restore a review pinned, if its documents still
+/// stand where it read them. Its arguments are the resource it restores, the version, and the
+/// review's pinned heads and paths.
+pub const RESTORE_ACTION: &str = "$restore";
+
+/// The action of `name_version(r, name)`: name the version `r` stands at, or remove the name when
+/// it is empty. Its arguments are the resource and the name.
+pub const NAME_VERSION_ACTION: &str = "$name-version";
+
 /// The action of a catch-up's *Mark all seen*: every change the person has not seen of the
 /// resources it lists, in one move. Its only argument is the list of their ids; what it moved
 /// can be given back with [`crate::Runtime::undo_seen`].
@@ -808,6 +817,69 @@ impl Core {
         }))
     }
 
+    /// `restore(review)`: the action that carries out what a `host.Review` pinned — the resource
+    /// it restores, the version, and the heads and paths it read then.
+    fn act_restore(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
+        let Value::Tuple(review) = self.val(a.h(0)?)? else {
+            return trap("restore: expected a review");
+        };
+        let field = |name: &str| {
+            tilolang::host::value_field("Review", name)
+                .and_then(|at| review.get(at))
+                .cloned()
+        };
+        let (
+            Some(Value::Ref(of)),
+            Some(Value::Text(version)),
+            Some(Value::List(heads)),
+            Some(Value::List(paths)),
+        ) = (
+            field("of"),
+            field("version"),
+            field("heads"),
+            field("paths"),
+        )
+        else {
+            return trap("restore: a review names its resource, version, heads and paths");
+        };
+        self.with_view(|_| Ok(()))?;
+        let author = Some(self.module_of_frame()?);
+        self.ret_h(Value::Action(ActionRef {
+            action: RESTORE_ACTION.to_owned(),
+            args: vec![
+                Value::Ref(of),
+                Value::Text(version),
+                Value::List(heads),
+                Value::List(paths),
+            ],
+            author,
+            from: None,
+        }))
+    }
+
+    /// `name_version(r, name)`: the action that names the version `r` stands at, or removes its
+    /// name when the name is empty.
+    fn act_name_version(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
+        let of = match self.val(a.h(0)?)? {
+            Value::Ref(of) => of,
+            other => {
+                return trap(format!(
+                    "name_version: expected a resource reference, got {}",
+                    other.kind_name()
+                ));
+            }
+        };
+        let name = self.text(a.h(1)?)?;
+        self.with_view(|_| Ok(()))?;
+        let author = Some(self.module_of_frame()?);
+        self.ret_h(Value::Action(ActionRef {
+            action: NAME_VERSION_ACTION.to_owned(),
+            args: vec![Value::Ref(of), Value::Text(name)],
+            author,
+            from: None,
+        }))
+    }
+
     /// `c.before` (`a.h(1) == 0`) or `c.after` of a `host.Change`, keyed `a.h(2)`: a node
     /// showing what the field held as its type shows it.
     fn change_view(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
@@ -950,6 +1022,8 @@ impl Core {
             Imp::ActCallVolume => self.act_call_volume(a),
             Imp::ActRunLine => self.act_run_line(a),
             Imp::ActUndo => self.act_undo(a),
+            Imp::ActRestore => self.act_restore(a),
+            Imp::ActNameVersion => self.act_name_version(a),
             Imp::ChangeView => self.change_view(a),
             Imp::EngineView => self.engine_view(a),
             _ => trap("not a ui import"),

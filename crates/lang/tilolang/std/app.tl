@@ -1441,14 +1441,45 @@ view suggestions<R>(of: R) {
 /// Lisbon"), since a window shows a list as readily as one item.
 view history<R>(of: R) {
     state open: Text = ""
+    // The review a person read and holds until they confirm it: the version, the heads it
+    // pinned and what differs. A restore carries it, so it changes only while nothing moved.
+    state review: Option<host.Review> = .none
+    // The version a person compares with how the record stands now, and the name they type for
+    // the version it stands at.
+    state compare: Text = ""
+    state name: Text = ""
+    // Why the version a person picked cannot be read here, in words: never nothing.
+    state problem: Text = ""
+    // It stands where the page did, so it keeps the page's gutters.
+    let titled = meta(of).title
+    let name_of = if titled.trim() == "" { phrase("tilolang-untitled") } else { titled }
     let steps = steps(of)
+    let coverage = history_coverage(of)
     if not steps.is_empty() {
-        // It stands where the page did, so it keeps the page's gutters.
-        let titled = meta(of).title
-        let name = if titled.trim() == "" { phrase("tilolang-untitled") } else { titled }
         ui.Scroll(fill_height: true) {
             page {
-                section(phrase("tilolang-history-of", title: name)) {
+                section(phrase("tilolang-history-of", title: name_of)) {
+                    // A version a person picked that cannot be read here says why, in words.
+                    if problem != "" {
+                        ui.Text(problem, role: .caption, secondary: true)
+                    }
+                    // Naming the version the record stands at, kept beside it so the whole of
+                    // the record's history reads as one timeline.
+                    row(gap: .tight, align: .center) {
+                        ui.TextInput(
+                            bind: name,
+                            placeholder: phrase("tilolang-history-name-placeholder"),
+                        )
+                        ui.Button(
+                            phrase("tilolang-history-name-save"),
+                            icon: .check,
+                            size: .small,
+                            enabled: name.trim() != "",
+                            description: phrase("tilolang-history-name-why"),
+                        ) {
+                            on press: name_version(of, name).then(set(name, ""))
+                        }
+                    }
                     for s in steps {
                         let key = "{s.at}/{s.who}"
                         // The step above this one: where it is the same hand's a moment before, this
@@ -1502,6 +1533,15 @@ view history<R>(of: R) {
                                             ui.Text(run.title, role: .caption, secondary: true)
                                         }
                                     }
+                                    // The name a checkpoint gave a version of this step, beside
+                                    // what the step did.
+                                    if let named = s.versions.find(v -> v.named != "") {
+                                        ui.Text(
+                                            phrase("tilolang-history-named", name: named.named),
+                                            role: .caption,
+                                            secondary: true,
+                                        )
+                                    }
                                     if s.changes == 1 {
                                         if let v = s.versions.last() {
                                             std.version_notes(v, spoken: s.run == .none)
@@ -1536,37 +1576,130 @@ view history<R>(of: R) {
                                         }
                                     }
                                 }
-                                // What the step offers to take back stands at the row's trailing
-                                // edge, a quiet control of its own: it never takes a line of the
-                                // sentence beside it.
-                                if undoable {
+                                // What the step offers stands at the row's trailing edge, a quiet
+                                // control of its own: it never takes a line of the sentence
+                                // beside it. Going back to the step's version is reviewed before
+                                // it changes anything; what a step of the person's own offers to
+                                // take back stands beside it.
+                                if let v = s.versions.last() {
                                     ui.MenuButton(
                                         phrase("tilolang-history-actions"),
                                         icon: .more_horizontal,
                                         icon_only: true,
                                         role: .plain,
                                     ) {
-                                        if let run = s.run {
-                                            ui.MenuItem(
-                                                phrase(
-                                                    if newest {
-                                                        "tilolang-undo"
-                                                    } else { "tilolang-history-revert" },
-                                                ),
-                                                icon: .undo_2,
-                                            ) {
-                                                on choose: undo(run)
+                                        ui.MenuItem(
+                                            phrase("tilolang-history-restore"),
+                                            icon: .history,
+                                        ) {
+                                            // What restoring it would change, read now and
+                                            // pinned, so the restore is refused once anything
+                                            // moved and the person reviews again. A version the
+                                            // record does not hold says why instead.
+                                            on choose: if version_gap(of, change_of(v)) == "" {
+                                                set(review, review_restore(of, change_of(v)))
+                                                    .then(
+                                                        set(problem, ""),
+                                                    )
+                                            } else {
+                                                set(
+                                                    problem,
+                                                    phrase(
+                                                        "tilolang-history-unavailable",
+                                                        reason: version_gap(of, change_of(v)),
+                                                    ),
+                                                )
                                             }
-                                        } else if let v = s.versions.last() {
-                                            ui.MenuItem(
-                                                phrase(
-                                                    if newest {
-                                                        "tilolang-undo"
-                                                    } else { "tilolang-history-revert" },
-                                                ),
-                                                icon: .undo_2,
-                                            ) {
-                                                on choose: undo(v)
+                                        }
+                                        ui.MenuItem(
+                                            phrase("tilolang-history-compare"),
+                                            icon: .chevron_right,
+                                        ) {
+                                            on choose: set(compare, change_of(v))
+                                        }
+                                        if undoable {
+                                            if let run = s.run {
+                                                ui.MenuItem(
+                                                    phrase(
+                                                        if newest {
+                                                            "tilolang-undo"
+                                                        } else { "tilolang-history-revert" },
+                                                    ),
+                                                    icon: .undo_2,
+                                                ) {
+                                                    on choose: undo(run)
+                                                }
+                                            } else {
+                                                ui.MenuItem(
+                                                    phrase(
+                                                        if newest {
+                                                            "tilolang-undo"
+                                                        } else { "tilolang-history-revert" },
+                                                    ),
+                                                    icon: .undo_2,
+                                                ) {
+                                                    on choose: undo(v)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // The version a person picked, read against how the record stands now:
+                    // each change since then, its values before beside what they became.
+                    if compare != "" {
+                        let gap = version_gap(of, compare)
+                        stack(gap: .related) {
+                            row(gap: .tight, align: .center) {
+                                ui.Text(
+                                    if gap == "" {
+                                        phrase(
+                                            "tilolang-history-since",
+                                            count: count_changes(
+                                                steps_since(steps, 0, compare),
+                                                0,
+                                            ),
+                                        )
+                                    } else {
+                                        phrase("tilolang-history-unavailable", reason: gap)
+                                    },
+                                    role: .label,
+                                )
+                                ui.Button(
+                                    phrase("tilolang-history-compare-hide"),
+                                    icon: .x,
+                                    size: .small,
+                                    icon_only: true,
+                                ) {
+                                    on press: set(compare, "")
+                                }
+                            }
+                            if gap == "" {
+                                if steps_since(steps, 0, compare).is_empty() {
+                                    ui.Text(
+                                        phrase("tilolang-history-since-none"),
+                                        role: .caption,
+                                        secondary: true,
+                                    )
+                                } else {
+                                    ui.Text(
+                                        phrase("tilolang-history-before")
+                                            + " → "
+                                            + phrase("tilolang-history-after"),
+                                        role: .caption,
+                                        secondary: true,
+                                    )
+                                    for s in steps_since(steps, 0, compare) {
+                                        if let v = s.versions.last() {
+                                            stack(gap: .tight) {
+                                                ui.Time(
+                                                    v.at,
+                                                    lead: "{v.actor} {v.line} · ",
+                                                    role: .label,
+                                                )
+                                                std.version_notes(v)
                                             }
                                         }
                                     }
@@ -1577,7 +1710,68 @@ view history<R>(of: R) {
                 }
             }
         }
+    } else if coverage != "" {
+        // A kind that keeps no history says so, in words: History is not offered for it, and
+        // nothing reads as a history that is simply empty.
+        page {
+            section(phrase("tilolang-history-of", title: name_of)) {
+                ui.Text(coverage, role: .caption, secondary: true)
+            }
+        }
     }
+    // The review a person read before a restore: the version, what it changes, and the review
+    // itself held until they confirm it. The restore carries the heads it pinned, so one read
+    // before anything moved is refused in words rather than applying over newer changes, and a
+    // draft the store still holds is refused the same way; both are read again here.
+    if let r = review {
+        ui.ModalDialog(
+            title: phrase("tilolang-history-review-title"),
+            open: true,
+            primary: phrase("tilolang-history-review-confirm"),
+            secondary: .some(phrase("tilolang-history-review-cancel")),
+            icon: .history,
+        ) {
+            on act_primary: restore(r).then(set(review, .none))
+            on act_secondary: set(review, .none)
+            on dismiss: set(review, .none)
+            body: {
+                ui.Text(phrase("tilolang-history-review-body", name: name_of), role: .caption)
+                ui.Text(
+                    phrase("tilolang-history-review-differs", count: r.paths.len()),
+                    role: .caption,
+                    secondary: true,
+                )
+                row(gap: .related, align: .center) {
+                    ui.Button(
+                        phrase("tilolang-history-review-refresh"),
+                        icon: .refresh,
+                        size: .small,
+                    ) {
+                        // The same version, read again: the heads it pins are the live ones
+                        // now, and only what differs now is restored.
+                        on press: set(review, review_restore(of, r.version))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The steps newer than the one that holds the version `change`, `steps` from `at`: what
+/// changed since it.
+fn steps_since(steps: List<host.Step>, at: Int, change: Text) -> List<host.Step> {
+    if let s = steps.at(at) {
+        if s.versions.any(v -> change_of(v) == change) {
+            []
+        } else {
+            [[s], steps_since(steps, at + 1, change)].flat_map(x -> x)
+        }
+    } else { [] }
+}
+
+/// How many changes the steps from `at` fold together.
+fn count_changes(steps: List<host.Step>, at: Int) -> Int {
+    if let s = steps.at(at) { s.changes + count_changes(steps, at + 1) } else { 0 }
 }
 
 /// What stands muted under a version's sentence: what the change did to each field it holds,

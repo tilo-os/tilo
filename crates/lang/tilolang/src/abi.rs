@@ -332,6 +332,8 @@ imports! {
     ActMany = "act_many" ([H] -> [H]);
     ActOpen = "act_open" ([H, H, I32] -> [H]);
     ActUndo = "act_undo" ([H, I32] -> [H]);
+    ActRestore = "act_restore" ([H] -> [H]);
+    ActNameVersion = "act_name_version" ([H, H] -> [H]);
     ChangeView = "change_view" ([H, I32, H] -> [H]);
     EventValue = "event_value" ([] -> [H]);
     StateAt = "state_at" ([H, I32] -> [H]);
@@ -385,6 +387,8 @@ imports! {
     Mentions = "mentions" ([H, H, H] -> [I64]);
     Steps = "steps" ([H] -> [H]);
     ReviewRestore = "review_restore" ([H, H] -> [H]);
+    HistoryCoverage = "history_coverage" ([H] -> [H]);
+    VersionGap = "version_gap" ([H, H] -> [H]);
     // `ranked(items)`: the resources of a list, the ones the person looking chose most often and
     // most lately first, as their histories say.
     Ranked = "ranked" ([H] -> [H]);

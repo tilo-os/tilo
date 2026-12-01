@@ -222,6 +222,41 @@ tilolang-history-actions = Actions for this change
 # Taking an older change back, as a new change that reverses it.
 tilolang-history-revert = Revert this change
 
+# Going back to an older version, read as a review before it changes anything.
+tilolang-history-restore = Restore this version…
+tilolang-history-review-title = Restore this version
+tilolang-history-review-body = { $name } goes back to the version you picked. If anything changed here since you looked, refresh the review first.
+tilolang-history-review-differs = { $count ->
+    [one] 1 resource changes
+   *[other] { $count } resources change
+}
+tilolang-history-review-confirm = Restore version
+tilolang-history-review-cancel = Cancel
+tilolang-history-review-refresh = Refresh review
+
+# Naming the version a resource stands at, and the versions that carry a name.
+tilolang-history-name-placeholder = Version name
+tilolang-history-name-save = Save name
+tilolang-history-name-why = Type a name first
+tilolang-history-named = Named “{ $name }”
+
+# Comparing the version a person picked with how the resource stands now.
+tilolang-history-compare = Compare with now
+tilolang-history-compare-hide = Hide comparison
+tilolang-history-before = Before
+tilolang-history-after = After
+tilolang-history-since-none = Nothing changed since then.
+tilolang-history-since = { $count ->
+    [one] 1 change since then
+   *[other] { $count } changes since then
+}
+
+# What History can and cannot show of a record, in words rather than as nothing.
+tilolang-history-unsupported = This kind keeps no history.
+tilolang-history-unavailable = This version isn't here: { $reason }
+# Why the version a person asked for is not in the record: the detail after the sentence above.
+tilolang-history-missing = it is not in this record's history
+
 tilolang-call-microphone = Microphone
 tilolang-call-camera = Camera
 tilolang-call-people = In this call

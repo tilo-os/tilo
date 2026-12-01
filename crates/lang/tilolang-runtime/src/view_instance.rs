@@ -16,8 +16,9 @@ use crate::host_res::to_scalar;
 use crate::host_ui::{
     ANSWER_ACTION, BLUR_ACTION, CALL_ACTION, CALL_INPUT_ACTION, CALL_VOLUME_ACTION, CHOOSE_ACTION,
     CHOOSE_CASE_ACTION, CHOOSE_EDITING_ACTION, CHOOSE_FOLDER_ACTION, CLOSE_ACTION,
-    COPY_LINK_ACTION, EXPORT_ACTION, KEEP_ACTION, MARK_SEEN_ACTION, OPEN_ACTION, REVIEW_ACTION,
-    RUN_LINE_ACTION, SAVE_ACTION, SET_ACTION, SHORTCUT_ACTION, UNDO_ACTION,
+    COPY_LINK_ACTION, EXPORT_ACTION, KEEP_ACTION, MARK_SEEN_ACTION, NAME_VERSION_ACTION,
+    OPEN_ACTION, RESTORE_ACTION, REVIEW_ACTION, RUN_LINE_ACTION, SAVE_ACTION, SET_ACTION,
+    SHORTCUT_ACTION, UNDO_ACTION,
 };
 use crate::ids::{Actor, AppId, DocId, ModuleHash};
 use crate::live::{Live, LiveStats};
@@ -52,6 +53,17 @@ pub enum ViewEvent {
     /// `undo(v)` or `undo(run)` was pressed: take back, through the platform's history, the
     /// step a version is part of, or every step of a run.
     Undo(UndoAsk),
+    /// `restore(review)` was pressed: restore `target` to `version`, only while its documents
+    /// still stand at the review's `heads`, changing only `paths`.
+    Restore {
+        target: ResourceRef,
+        version: String,
+        heads: Vec<String>,
+        paths: Vec<String>,
+    },
+    /// `name_version(r, name)` was pressed: name the version `target` stands at, or remove its
+    /// name when `name` is empty.
+    NameVersion { target: ResourceRef, name: String },
     /// *Mark all seen* was pressed and moved `count` marks: the window says so, and the person
     /// can take the move back with it.
     Seen { count: usize },
@@ -1153,6 +1165,8 @@ impl ViewInstance {
             OPEN_ACTION => self.platform_open(aref),
             REVIEW_ACTION => self.review_mark(aref),
             UNDO_ACTION => self.undo_step(aref),
+            RESTORE_ACTION => self.restore_review(aref),
+            NAME_VERSION_ACTION => self.name_version(aref),
             MARK_SEEN_ACTION => self.mark_seen(aref),
             CHOOSE_CASE_ACTION => self.choose_case(aref),
             THEN_ACTION => self.run_then(aref, gesture),
@@ -1298,6 +1312,50 @@ impl ViewInstance {
             _ => return Err(RuntimeError::BadArgs("a malformed `undo`".into())),
         };
         self.events.borrow_mut().push(ViewEvent::Undo(ask));
+        Ok(InvokeOutcome::Done(Value::Unit))
+    }
+
+    /// `restore(review)`: restore the resource to the version the review pinned, only while its
+    /// documents still stand at the heads it read.
+    fn restore_review(&self, aref: &ActionRef) -> Result<InvokeOutcome, RuntimeError> {
+        let [
+            Value::Ref(of),
+            Value::Text(version),
+            Value::List(heads),
+            Value::List(paths),
+        ] = aref.args.as_slice()
+        else {
+            return Err(RuntimeError::BadArgs("a malformed `restore`".into()));
+        };
+        let texts = |values: &[Value], what: &str| -> Result<Vec<String>, RuntimeError> {
+            values
+                .iter()
+                .map(|value| {
+                    value.as_text().map(str::to_owned).ok_or_else(|| {
+                        RuntimeError::BadArgs(format!("a restore names its {what} as text"))
+                    })
+                })
+                .collect()
+        };
+        self.events.borrow_mut().push(ViewEvent::Restore {
+            target: ResourceRef::clone(&of.target),
+            version: version.clone(),
+            heads: texts(heads, "heads")?,
+            paths: texts(paths, "paths")?,
+        });
+        Ok(InvokeOutcome::Done(Value::Unit))
+    }
+
+    /// `name_version(r, name)`: name the version the resource stands at, or remove its name when
+    /// the name is empty.
+    fn name_version(&self, aref: &ActionRef) -> Result<InvokeOutcome, RuntimeError> {
+        let [Value::Ref(of), Value::Text(name)] = aref.args.as_slice() else {
+            return Err(RuntimeError::BadArgs("a malformed `name_version`".into()));
+        };
+        self.events.borrow_mut().push(ViewEvent::NameVersion {
+            target: ResourceRef::clone(&of.target),
+            name: name.clone(),
+        });
         Ok(InvokeOutcome::Done(Value::Unit))
     }
 

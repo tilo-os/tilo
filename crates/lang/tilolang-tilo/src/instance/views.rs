@@ -1078,6 +1078,31 @@ impl Instance {
                         let call = self.asked.window.clone();
                         self.history.push_back((HistoryAsk::UndoRun(run), call));
                     }
+                    // A restore a view confirmed is the document's, carried out as the person
+                    // under the store's own decision, and only on the tree it reviewed.
+                    ViewEvent::Restore {
+                        target,
+                        version,
+                        heads,
+                        paths,
+                    } => {
+                        let call = self.asked.window.clone();
+                        self.history.push_back((
+                            HistoryAsk::Restore {
+                                target,
+                                version,
+                                heads,
+                                paths,
+                            },
+                            call,
+                        ));
+                    }
+                    // A version named from a view is the document's too, on the tree it names.
+                    ViewEvent::NameVersion { target, name } => {
+                        let call = self.asked.window.clone();
+                        self.history
+                            .push_back((HistoryAsk::NameVersion { target, name }, call));
+                    }
                     // One move marked a catch-up seen: the window says how much, and offers to
                     // take it back while it says it.
                     // A step in a call is the system's call service's to carry out: the host
