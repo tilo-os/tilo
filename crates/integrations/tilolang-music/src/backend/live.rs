@@ -27,13 +27,13 @@ const DESCRIPTION_LIMIT: usize = 16 * 1024;
 
 pub struct RustyPipeBackend {
     rp: RustyPipe,
-    rt: &'static ui::rt::AppRuntime,
+    rt: &'static tilo_rt::AppRuntime,
 }
 
 impl RustyPipeBackend {
     /// Audio resolves through the player client that needs no `PoToken`.
     pub fn new() -> Result<Self, BackendError> {
-        let rt = ui::rt::try_app().map_err(|e| BackendError(format!("tokio runtime: {e}")))?;
+        let rt = tilo_rt::try_app().map_err(|e| BackendError(format!("tokio runtime: {e}")))?;
         // rustypipe's reqwest client takes the process-default TLS provider.
         tilo_net::install_crypto_provider();
         let rp = RustyPipe::builder()
@@ -54,7 +54,7 @@ impl RustyPipeBackend {
 }
 
 fn block_with_deadline<F, T, E>(
-    runtime: &ui::rt::AppRuntime,
+    runtime: &tilo_rt::AppRuntime,
     operation: &str,
     deadline: std::time::Duration,
     future: F,
@@ -572,7 +572,7 @@ mod bounded_transport_tests {
 
         {
             let result = block_with_deadline(
-                ui::rt::app(),
+                tilo_rt::app(),
                 "test request",
                 std::time::Duration::from_millis(5),
                 async {

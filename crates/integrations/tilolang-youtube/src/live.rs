@@ -32,7 +32,7 @@ use crate::service::{
 /// The one rustypipe client of the process, with the runtime its queries wait on.
 pub struct LiveClient {
     client: &'static RustyPipe,
-    runtime: &'static ui::rt::AppRuntime,
+    runtime: &'static tilo_rt::AppRuntime,
     /// The pictures this process has fetched, by the URL they came from, with the content
     /// address each is kept at: an answer naming a still twice (a video in a search and in its
     /// channel's page) fetches it once, and two answers of the same picture name one content.
@@ -41,7 +41,7 @@ pub struct LiveClient {
     /// The content store the pictures are kept in: this device's, which the app reads its
     /// `tilo-blob://` addresses from, or a store of its own where the process was handed none
     /// (a test). `None` leaves every picture's field empty.
-    content: Option<ui::content::ContentStore>,
+    content: Option<tilo_content::ContentStore>,
     /// The bytes of the picture at a URL: this device's network. A test hands one answering a
     /// recording, so what a recorded answer becomes is a claim a test can make.
     fetch: PictureFetch,
@@ -56,7 +56,7 @@ impl LiveClient {
     /// recorded answer becomes is then a claim the test makes, with no network.
     pub fn over(
         fetch: PictureFetch,
-        content: Option<ui::content::ContentStore>,
+        content: Option<tilo_content::ContentStore>,
     ) -> Result<Self, ServiceError> {
         let mut client = client()?;
         client.fetch = fetch;
@@ -76,7 +76,7 @@ impl std::fmt::Debug for LiveClient {
 /// The process's client, built on first use inside the app runtime.
 pub fn client() -> Result<LiveClient, ServiceError> {
     static CLIENT: OnceLock<Result<RustyPipe, String>> = OnceLock::new();
-    let runtime = ui::rt::try_app()
+    let runtime = tilo_rt::try_app()
         .map_err(|e| ServiceError(format!("the YouTube client needs the app runtime: {e}")))?;
     let built = runtime.block_on(async {
         CLIENT
@@ -104,7 +104,7 @@ pub fn client() -> Result<LiveClient, ServiceError> {
         // the launcher handed none (a test, a tool run outside a session) keeps none: the
         // answers' pictures are then left empty rather than naming content nobody holds.
         content: {
-            let store = ui::content::device();
+            let store = tilo_content_device::device();
             // A connector whose pictures stay empty is read as the app's fault. Which store
             // this process reached, and whether it reached one at all, is what says otherwise.
             tracing::debug!(
@@ -235,7 +235,7 @@ impl LiveClient {
                 return String::new();
             }
         };
-        let address = format!("{}{hash}", ui::pictures::BLOB_SCHEME);
+        let address = format!("tilo-blob://{hash}");
         // The address is only readable by a window whose store holds the same content: say
         // where this one put it, and whether reading it back through the store answers.
         tracing::debug!(

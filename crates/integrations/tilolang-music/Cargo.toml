@@ -15,9 +15,10 @@ runtime-portal = { package = "tilo-runtime-portal", path = "../../core/runtime-p
 # YouTube Music's own client, as Music reached it: each query compiled once beside rustypipe.
 tilo-innertube = { path = "../tilo-innertube", optional = true }
 rustypipe = { workspace = true, features = ["rustls-no-provider"], optional = true }
-# The app runtime the lyrics are fetched on and rustypipe's connections live on, and its TLS
-# provider: the origin asks what it holds without this site's client too.
-ui = { package = "tilo-ui", path = "../../ui/ui-core", default-features = false, features = ["model", "content"] }
+# The app runtime the lyrics are fetched on and rustypipe's connections live on, and the device's
+# content store for kept songs.
+tilo-rt.workspace = true
+tilo-content-device = { path = "../../core/content-device" }
 # The device's network: the queries, the pictures and the songs an answer names, fetched here
 # because the app's window never has one.
 tilo-net = { path = "../../platform/tilo-net", default-features = false, features = ["blocking"], optional = true }

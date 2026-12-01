@@ -134,7 +134,7 @@ async fn live_fetch(meta: &TrackMeta) -> Option<Lyrics> {
 ///
 /// Why the words could not be asked for: this process holds no app runtime to ask on.
 pub fn fetch(title: &str, artist: &str) -> Result<Lyrics, String> {
-    let runtime = ui::rt::try_app().map_err(|e| e.to_string())?;
+    let runtime = tilo_rt::try_app().map_err(|e| e.to_string())?;
     let meta = TrackMeta {
         title: title.to_owned(),
         artist: artist.to_owned(),
@@ -447,7 +447,7 @@ impl LyricsWorker {
     pub fn request(&self, meta: TrackMeta) {
         let tx = self.tx.clone();
         // Always deliver a result, an empty one on a miss, so the view never waits forever.
-        match ui::rt::try_app() {
+        match tilo_rt::try_app() {
             Ok(runtime) => drop(runtime.spawn(async move {
                 let lyrics = resolve(&meta).await.unwrap_or_default();
                 let _ = tx.send((meta.track_id, lyrics));
@@ -600,7 +600,7 @@ mod tests {
                     track_id: "tk_g1".into(),
                     ..Default::default()
                 };
-                let lr = ui::rt::app()
+                let lr = tilo_rt::app()
                     .block_on(resolve(&meta))
                     .expect("the app runtime runs")
                     .expect("bundled resolves offline");

@@ -36,17 +36,17 @@ pub fn pin(url: &str, name: &str) -> Result<String, String> {
     let client = tilo_net::http::blocking_client()
         .build()
         .map_err(|error| format!("this process has no network: {error}"))?;
-    let fetch: ui::content::Fetch = std::sync::Arc::new(move |url: &str| {
-        client
-            .get(url)
-            .send()
-            .ok()?
-            .bytes()
-            .ok()
-            .map(|bytes| bytes.to_vec())
-    });
-    let store = ui::content::device()
+    let bytes = client
+        .get(url)
+        .send()
+        .ok()
+        .and_then(|response| response.bytes().ok())
+        .map(|bytes| bytes.to_vec())
+        .ok_or_else(|| format!("`{name}` could not be fetched or kept"))?;
+    let store = tilo_content_device::device()
         .ok_or_else(|| format!("this computer cannot keep `{name}`: it holds no content store"))?;
-    ui::content::keep_fetched(&store, &fetch, url)
-        .ok_or_else(|| format!("`{name}` could not be fetched or kept"))
+    let hash = store
+        .put(&bytes)
+        .map_err(|_| format!("`{name}` could not be fetched or kept"))?;
+    Ok(format!("tilo-blob://{hash}"))
 }

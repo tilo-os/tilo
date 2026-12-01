@@ -102,8 +102,8 @@ fn png() -> Vec<u8> {
 
 /// The recording as the client's page: its pictures fetched (answering a real PNG) and kept in
 /// a store of the test's, which is where the package's addresses point.
-fn recorded_page() -> (tilolang_youtube::SearchPage, ui::content::ContentStore) {
-    let store = ui::content::ContentStore::memory();
+fn recorded_page() -> (tilolang_youtube::SearchPage, tilo_content::ContentStore) {
+    let store = tilo_content::ContentStore::memory();
     let bytes = png();
     let fetch: tilolang_youtube::live::PictureFetch = Arc::new(move |url: &str| {
         // Only the image CDNs: a fetch of anything else is a test's mistake.
