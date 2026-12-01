@@ -77,6 +77,24 @@ impl SourceManifest {
     }
 }
 
+/// The capabilities the package in `dir` asks for in its `tilo-app.toml`, required and optional:
+/// what the device grants it when it ships the package as one of the system's own apps.
+///
+/// # Errors
+/// The manifest does not read.
+pub fn declared_capabilities(dir: &Path) -> Result<Vec<String>, String> {
+    Ok(source_manifest(dir)?
+        .capabilities
+        .map(|declared| {
+            declared
+                .required
+                .into_iter()
+                .chain(declared.optional)
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
 /// What `dir`'s `tilo-app.toml` declares, when the package has one.
 fn source_manifest(dir: &Path) -> Result<SourceManifest, String> {
     let path = dir.join("tilo-app.toml");

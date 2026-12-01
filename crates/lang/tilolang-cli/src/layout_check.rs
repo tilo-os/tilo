@@ -25,8 +25,43 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub use audit::Kind;
 pub use layouts::{DISPLAY_SCALES, Layout, SIZES, Size, TEXT_SCALES, layouts};
-pub use stage::Work;
+pub use stage::{ME, Work};
 use tilo_render_protocol::patch::ResourceRef;
+
+/// The providers each window runs beside its app ([`register_service`]).
+static SERVICES: Mutex<Vec<tilolang_window::MakeService>> = Mutex::new(Vec::new());
+
+/// Run the provider `make` makes beside every window whose app uses it, as the session runs it for
+/// a person: a scenario that calls its actions (a person's own themes, through the appearance's
+/// `import-theme`) changes what it keeps, and the window reads what it publishes then. A program
+/// that links the provider registers it before it checks.
+pub fn register_service(make: tilolang_window::MakeService) {
+    SERVICES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(make);
+}
+
+/// The providers registered so far.
+fn services() -> Vec<tilolang_window::MakeService> {
+    SERVICES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// The packages `compiled` and `platform` as a window of `app` loads them: beside the providers
+/// registered, `app` holding what its package asks for in `dir`.
+fn window_packages(
+    compiled: Vec<tilolang_tilo::tilolang::Compiled>,
+    platform: Vec<tilolang_tilo::tilolang::PackageMeta>,
+    app: &str,
+    grants: Vec<String>,
+) -> stage::Packages {
+    stage::Packages::new(Rc::new(compiled), platform)
+        .serving(services())
+        .granting(app, grants)
+}
 
 use reach::{
     back_chip, destinations, reachable, sidebar_toggle, surface_presses, tappable_row, unchosen_row,
@@ -833,6 +868,9 @@ struct App {
     /// The packages it uses as metadata rather than as a package directory: the native apps' (each
     /// a committed description) and the platform's, which every window of it loads too.
     platform: Vec<tilolang_tilo::tilolang::PackageMeta>,
+    /// The capabilities its package asks for: the grants a provider beside its window admits its
+    /// calls by.
+    grants: Vec<String>,
 }
 
 impl App {
@@ -849,7 +887,9 @@ impl App {
         let meta = built.last().ok_or("no package")?.compiled.meta.clone();
         let short = meta.app.rsplit('.').next().unwrap_or(&meta.app).to_owned();
         let compiled = built.into_iter().map(|built| built.compiled).collect();
+        let grants = crate::package::declared_capabilities(dir)?;
         Ok(Self {
+            grants,
             dir: dir.to_path_buf(),
             short,
             roots: layers_of(&meta, root),
@@ -1829,9 +1869,11 @@ impl Worker<'_> {
         };
         // A copy of what the app's own read compiled: the window loads packages of its own, and
         // compiling them again would spend seconds of every worker's first unit on it.
-        let packages = Rc::new(stage::Packages::new(
-            Rc::new(held.compiled.clone()),
+        let packages = Rc::new(window_packages(
+            held.compiled.clone(),
             held.platform.clone(),
+            &held.meta.app,
+            held.grants.clone(),
         ));
         self.loaded = Some((app, Rc::clone(&packages)));
         Ok(packages)

@@ -10,6 +10,8 @@ homepage.workspace = true
 description = "A tilolang app's window with nothing on screen: its instance staged with a scenario, its views laid out by the toolkit's frame pipeline, and the platform it stands on."
 
 [dependencies]
+# The readings and call arguments of the providers a window runs beside its app.
+serde_json.workspace = true
 tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
 tilolang-runtime = { version = "0.1.0", path = "../tilolang-runtime", default-features = false }
 # The app instance a window talks to, the platform's packages and the scenarios it stages.

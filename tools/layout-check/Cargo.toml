@@ -4,7 +4,10 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 license.workspace = true
-description = "The layout check Tilo's own checks run over the apps in apps/tl: with the sample data the Mail and Tube apps' outside services hold."
+description = "The layout check Tilo's own checks run over the apps in apps/tl: with the sample data the Mail and Tube apps' outside services hold, and the session's settings service."
+
+[lib]
+path = "src/lib.rs"
 
 [[bin]]
 name = "tilo-layout-check"
@@ -18,6 +21,14 @@ tilolang-cli = { path = "../../crates/lang/tilolang-cli", features = ["layout-ch
 # services' origins as a seeded workspace takes them in.
 tilolang-mail = { path = "../../crates/integrations/tilolang-mail", default-features = false }
 tilolang-youtube = { path = "../../crates/integrations/tilolang-youtube", default-features = false }
+# The session's settings service, run beside a window over settings kept in memory: a scenario
+# changes a person's settings (their own themes) through its actions.
+settings-sections = { path = "../../crates/desktop/settings-sections", features = ["test-support"] }
+settings-store = { package = "tilo-settings-store", path = "../../crates/desktop/settings" }
+tilo-service = { path = "../../crates/desktop/service" }
+tilolang-window = { path = "../../crates/lang/tilolang-window" }
+ui = { package = "tilo-app", path = "../../crates/sdk/tilo-app" }
+serde_json.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

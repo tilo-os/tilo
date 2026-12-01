@@ -21,8 +21,10 @@ use ui::headless::Driver;
 pub use tilo_app_window::media_source;
 
 mod platform;
+mod services;
 
 pub use platform::Packages;
+pub use services::{MakeService, Service};
 
 /// How often the window and its instance may answer each other before a frame is taken as it is:
 /// the rows a list shows, then the rows those rows show.
@@ -95,6 +97,8 @@ pub struct Window {
     /// The app's view fills a whole screen (`screen "Lock screen"`): it is laid at the display's
     /// full size, with no app-window frame and no window bar, as the session draws the shell.
     screen: bool,
+    /// The providers it runs beside its app, whose changed readings it takes in as it exchanges.
+    providers: Option<services::Providers>,
 }
 
 impl Window {
@@ -150,6 +154,12 @@ impl Window {
             instance.without_root();
         }
         instance.sync();
+        // The providers the app uses that run here take its calls to them, so what its scenario
+        // and its controls change of theirs is changed by their own actions.
+        let providers = packages.served(app)?;
+        if let (Some(providers), Some(host)) = (&providers, instance.host()) {
+            host.runtime().set_foreign_invoker(providers.clone());
+        }
         // No frame comes to take in the indexes its load builds off the frame, so they are waited
         // for, as a host without frames waits for them.
         instance.settle_pending();
@@ -179,6 +189,7 @@ impl Window {
         if let Some(scenario) = scenario {
             instance.stage_story(scenario)?;
         }
+        take_in(providers.as_ref(), &instance)?;
         // What the page opened the app with, run as a shell launches the app on it: the app's
         // own action for the file's kind, or its `open-link`, and what either made opens.
         if let Some(opened) = open {
@@ -211,6 +222,7 @@ impl Window {
             instance,
             harness,
             screen,
+            providers,
         })
     }
 
@@ -252,6 +264,10 @@ impl Window {
     /// window out after each answer.
     pub fn exchange(&mut self) {
         for _ in 0..EXCHANGES {
+            // What a provider published since a control changed it is what the window reads.
+            if let Err(why) = take_in(self.providers.as_ref(), &self.instance) {
+                eprintln!("tilolang: a provider beside the window: {why}");
+            }
             self.instance.settle_pending();
             self.change_app_window(AppWindow::flush);
             let moved = self.instance.update();
@@ -263,6 +279,14 @@ impl Window {
             }
             self.harness.relayout();
         }
+    }
+}
+
+/// Hand `instance` what its providers published since their last calls.
+fn take_in(providers: Option<&services::Providers>, instance: &Instance) -> Result<(), String> {
+    match (providers, instance.host()) {
+        (Some(providers), Some(host)) => providers.take_in(&host),
+        _ => Ok(()),
     }
 }
 

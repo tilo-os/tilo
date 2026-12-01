@@ -18300,10 +18300,16 @@ dependencies = [
 name = "tilo-layout-check"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
+ "settings-sections",
  "tempfile",
+ "tilo-app",
+ "tilo-service",
+ "tilo-settings-store",
  "tilo-test-env",
  "tilolang-cli",
  "tilolang-mail",
+ "tilolang-window",
  "tilolang-youtube",
  "workspace-hack",
 ]
@@ -23954,6 +23960,7 @@ dependencies = [
 name = "tilolang-window"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tilo-app-window",
  "tilo-clipboard",
  "tilo-content",

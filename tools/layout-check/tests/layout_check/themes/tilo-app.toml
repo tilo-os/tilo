@@ -1,0 +1,4 @@
+# The fixture changes the person's settings, as Settings does: the device grants that to a
+# package that asks for it.
+[capabilities]
+optional = ["settings.system"]

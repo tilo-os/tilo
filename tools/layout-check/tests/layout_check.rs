@@ -1028,3 +1028,53 @@ fn two_runs_of_one_tree_find_the_same_things() {
         "two runs of one tree find the same things"
     );
 }
+
+/// The themes fixture laid out by the command at a phone's size, every frame dumped: whether the
+/// run passed, and what it wrote.
+fn themes_run(dir: &Path) -> (bool, String) {
+    use tilo_test_env::SpawnUnderEnvLock as _;
+
+    let output = Command::new(env!("CARGO_BIN_EXE_tilo-layout-check"))
+        .arg(dir)
+        .args(["--dump", "390x844"])
+        .output_locked()
+        .expect("the check runs");
+    (
+        output.status.success(),
+        format!(
+            "{}{}{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+    )
+}
+
+/// A scenario gives the person themes of their own through the settings service's own action,
+/// with the service running beside the window as the session runs it: the window lists the
+/// themes the service publishes then, by the names it gave them.
+#[test]
+fn a_scenario_fills_a_providers_collection_through_its_own_actions() {
+    let (passed, doc) = themes_run(&manifest().join("tests/layout_check/themes"));
+    assert!(passed, "the fixture is laid out: {doc}");
+    for name in ["Tilo dark copy", "Tilo light copy"] {
+        assert!(doc.contains(name), "the window lists `{name}`:\n{doc}");
+    }
+}
+
+/// The settings service admits a change of the person's settings from a package that asks for
+/// the grant, as the device does: the same scenario in a package that does not ask is refused,
+/// and the run says which grant it lacks rather than laying out an empty list.
+#[test]
+fn a_scenario_without_the_providers_grant_is_refused() {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let themes = scratch.path().join("themes");
+    copy_tree(&manifest().join("tests/layout_check/themes"), &themes).expect("the fixture copies");
+    std::fs::remove_file(themes.join("tilo-app.toml")).expect("the grant is taken away");
+    let (passed, doc) = themes_run(&themes);
+    assert!(!passed, "a scenario refused its calls lays nothing out:\n{doc}");
+    assert!(
+        doc.contains("does not ask for `settings.system`"),
+        "the run names the grant the package lacks:\n{doc}"
+    );
+}

@@ -40,6 +40,11 @@ pub struct Packages {
     now: Option<String>,
     /// Whether it publishes what its host holds while its windows run, as an app host does.
     publish: bool,
+    /// The providers each window runs beside its app ([`crate::services`]), made fresh for it.
+    services: Vec<crate::services::MakeService>,
+    /// The capabilities each app's package asks for, by app: the grants a provider admits its
+    /// calls by.
+    grants: std::collections::HashMap<String, Vec<String>>,
 }
 
 impl Packages {
@@ -56,7 +61,47 @@ impl Packages {
             content: ContentStore::memory(),
             now: None,
             publish: false,
+            services: Vec::new(),
+            grants: std::collections::HashMap::new(),
         }
+    }
+
+    /// The same packages, each window of them running the providers `services` make beside its
+    /// app, as the session runs them for a person: what its app changes of theirs, through their
+    /// own actions, it reads back from them.
+    #[must_use]
+    pub fn serving(mut self, services: Vec<crate::services::MakeService>) -> Self {
+        self.services = services;
+        self
+    }
+
+    /// The same packages, `app`'s package asking for the capabilities `grants` (as its manifest
+    /// declares them), which a provider admits that app's calls by.
+    #[must_use]
+    pub fn granting(mut self, app: &str, grants: Vec<String>) -> Self {
+        self.grants.insert(app.to_owned(), grants);
+        self
+    }
+
+    /// The providers a window of `app` runs beside it: `None` when its package uses none.
+    pub(crate) fn served(
+        &self,
+        app: &str,
+    ) -> Result<Option<crate::services::Providers>, String> {
+        if self.services.is_empty() {
+            return Ok(None);
+        }
+        let uses = self
+            .compiled
+            .iter()
+            .find(|compiled| compiled.meta.app == app)
+            .map(|compiled| compiled.meta.uses.clone())
+            .unwrap_or_default();
+        let grants = self.grants.get(app).map_or(&[][..], Vec::as_slice);
+        Ok(
+            crate::services::Served::new(app, &uses, grants, &self.services)?
+                .map(crate::services::Providers::new),
+        )
     }
 
     /// The same packages, with `clipboard` in place of the page's: what a test hands a page to
