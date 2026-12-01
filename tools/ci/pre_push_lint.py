@@ -795,7 +795,10 @@ def select(root: Path, push: Push, files: set[str]) -> Selection | None:
                 "reaches, so the whole workspace is linted")
             return whole_workspace(members, metadata)
         seeds |= reached
-        reaching |= reached
+        # A member whose own manifest changed in this push is judged by rust_surface.change_reaches
+        # below, so a `[dev-dependencies]`-only manifest+lockfile edit doesn't force compiling all
+        # direct dependants; lockfile-only bumps (members not in `owners`) still reach dependants.
+        reaching |= reached - owners
     if WORKSPACE_MANIFEST in files:
         reached = manifest_seeds(root, push, metadata)
         if reached is None:

@@ -1649,7 +1649,7 @@ def returned_words(code: str, starts: list[int],
     outcome, which that caller shows in its own words."""
     found = []
     for begin, close in return_ranges(code, brace, end):
-        if code[:begin].rstrip().endswith("return") and code[begin:close].lstrip().startswith(
+        if code[max(0, begin - 16) : begin].rstrip().endswith("return") and code[begin:close].lstrip().startswith(
                 "Err("):
             continue
         for literal in painted_literals(code, starts, by_start, begin, close):
@@ -1681,9 +1681,8 @@ def file_returning_words(root: Path, path: Path) -> dict[str, list[tuple[str, in
         by_start = {literal.start: literal for literal in literals if not literal.byte}
         marked = list(code)
         for literal in literals:
-            for index in range(literal.start, literal.end):
-                if marked[index] != "\n":
-                    marked[index] = "x"
+            if marked[literal.start] != "\n":
+                marked[literal.start] = "x"
         kept = rust_source.blank_test_items("".join(marked))
         for function in FUNCTION.finditer(code):
             brace = code.find("{", function.end())
@@ -2009,9 +2008,8 @@ def word_constant_table(root: Path,
         by_start = {literal.start: literal for literal in literals if not literal.byte}
         marked = list(code)
         for literal in literals:
-            for index in range(literal.start, literal.end):
-                if marked[index] != "\n":
-                    marked[index] = "x"
+            if marked[literal.start] != "\n":
+                marked[literal.start] = "x"
         kept = rust_source.blank_test_items("".join(marked))
         for name, held in word_constants(code, starts, by_start, kept).items():
             table.setdefault(name, []).extend(
