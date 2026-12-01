@@ -1031,6 +1031,8 @@ impl AppBrokerState {
                 }),
                 #[cfg(any(test, feature = "test-support"))]
                 gone: BrokerGone::default(),
+                #[cfg(test)]
+                policy_checks: AtomicU64::new(0),
             }),
             bridge_rx,
         )

@@ -303,13 +303,13 @@ fn an_idle_broker_rechecks_at_an_expiry_and_on_a_revocation(
     });
 }
 
-/// The broker a daemon runs over `workspaces`, its socket in `directory`, and its thread's id.
+/// The broker a daemon runs over `workspaces`, its socket in `directory`.
 #[cfg(target_os = "linux")]
 fn serving_daemon(
     directory: &std::path::Path,
     workspaces: &tilo_workspace_service::workspaces::Workspaces,
     authority: &crate::services::WorkspaceAuthorityHandle,
-) -> (crate::collab_broker::BrokerHandle, String) {
+) -> crate::collab_broker::BrokerHandle {
     super::tests::secure_socket_parent(directory).expect("private socket directory");
     let services = ProcessServices {
         workspace_memberships: Some(tilo_workspace_service::workspaces::ProfileMemberships::new(
@@ -318,27 +318,25 @@ fn serving_daemon(
         ) as Arc<_>),
         ..ProcessServices::default()
     };
-    // The kernel's 15-byte name of `tilo-collab-broker`.
-    tilo_test_env::idle::spawned_thread("tilo-collab-bro", || {
-        crate::collab_broker::spawn_with_test_services(
-            directory.join("policy.sock"),
-            Some(Arc::clone(authority)),
-            PeerPublisher::disabled(),
-            None,
-            services,
-            None,
-            Arc::new(Mutex::new(BrokerChannels::default())),
-            Arc::new(FanoutState::new()),
-        )
-        .expect("test broker")
-    })
+    crate::collab_broker::spawn_with_test_services(
+        directory.join("policy.sock"),
+        Some(Arc::clone(authority)),
+        PeerPublisher::disabled(),
+        None,
+        services,
+        None,
+        Arc::new(Mutex::new(BrokerChannels::default())),
+        Arc::new(FanoutState::new()),
+    )
+    .expect("test broker")
 }
 
 /// The daemon's broker over the workspaces its device hosts, wired as the daemon wires it: a
 /// person a grant lets read a workspace keeps the window it opened there only while the grant
-/// stands. Idle, the broker sleeps through what a one-second clock would wake it for; when the
-/// owner takes the grant back, the change is announced and the window is dropped on that, sooner
-/// than any one-second re-check could have.
+/// stands. Idle, nothing clocks a re-check: only announcements do, so the broker runs the
+/// re-checks a one-second clock would have and no more; when the owner takes the grant back, the
+/// change is announced and the window is dropped on that, sooner than any one-second re-check
+/// could have.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_revoked_grant_drops_the_window_it_let_in_on_the_announcement() {
@@ -375,7 +373,7 @@ fn a_revoked_grant_drops_the_window_it_let_in_on_the_announcement() {
 
     let directory = tempfile::tempdir().expect("temporary socket directory");
     let authority: crate::services::WorkspaceAuthorityHandle = Arc::new(workspaces.clone());
-    let (broker, tid) = serving_daemon(directory.path(), &workspaces, &authority);
+    let broker = serving_daemon(directory.path(), &workspaces, &authority);
     let state = Arc::clone(broker.app_action_broker().unwrap().state());
 
     // The guest's window on a record of the workspace, admitted for the grant.
@@ -401,14 +399,17 @@ fn a_revoked_grant_drops_the_window_it_let_in_on_the_announcement() {
             && matches!(window.try_recv(), Ok(ContextUpdate::RecordsMoved(_)))
     });
 
-    // Idle: no clock wakes the broker, only announcements do, each a turn of about two switches.
-    let settled = tilo_test_env::idle::asleep_switches(&tid);
+    // Idle: no clock re-checks the policy, only announcements do, each at most the two re-checks
+    // a second's clock would have run. The re-checks are counted, not the thread's switches: a
+    // switch also counts a lock the turn waited on and a loaded machine's preemption of it,
+    // whatever the broker did.
+    let settled = state.policy_checks();
     std::thread::sleep(RECHECK_INTERVAL.saturating_mul(2));
-    let woke = tilo_test_env::idle::asleep_switches(&tid).saturating_sub(settled);
+    let ran = state.policy_checks().saturating_sub(settled);
     let announced = policy_change::epoch().wrapping_sub(epoch);
     assert!(
-        woke <= announced.saturating_mul(2),
-        "the idle broker thread woke {woke} times with {announced} announcements"
+        ran <= announced.saturating_mul(2),
+        "the idle broker re-checked {ran} times with {announced} announcements"
     );
 
     // The owner takes the grant back: the window is dropped on the announcement.

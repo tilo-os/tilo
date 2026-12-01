@@ -700,6 +700,12 @@ impl AppBrokerState {
         }
         Some(*hasher.finalize().as_bytes())
     }
+    /// How many policy re-checks this broker ran ([`Self::refresh_policy_surfaces`]): what an
+    /// idle broker's test counts, where a thread's switches would also count the machine's load.
+    #[cfg(test)]
+    pub(super) fn policy_checks(&self) -> u64 {
+        self.policy_checks.load(Ordering::Relaxed)
+    }
     /// Re-check every membership surface and native context subscriber,
     /// and register with
     /// [`crate::policy_schedule::announce_at`] the first instant at
@@ -708,6 +714,8 @@ impl AppBrokerState {
     /// the next re-check must come on the one-second clock instead of on an
     /// announcement: an input nothing announces, or a check that failed.
     pub(super) fn refresh_policy_surfaces(self: &Arc<Self>) -> bool {
+        #[cfg(test)]
+        self.policy_checks.fetch_add(1, Ordering::Relaxed);
         if self.services.workspace_memberships.is_none() || self.membership.is_none() {
             // No native context subscriber can be admitted: nothing here changes with policy.
             return false;

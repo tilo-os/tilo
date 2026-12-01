@@ -592,6 +592,11 @@ pub struct AppBrokerState {
     job_canceller: Mutex<Option<JobCanceller>>,
     #[cfg(any(test, feature = "test-support"))]
     gone: BrokerGone,
+    /// How many policy re-checks this broker ran: a thread's switches also count the locks it
+    /// waits on and a loaded machine's preemptions, so an idle broker's re-checks are counted
+    /// here instead ([`Self::refresh_policy_surfaces`]).
+    #[cfg(test)]
+    policy_checks: AtomicU64,
 }
 
 /// A save the shell asked of a window's app, still unanswered: the connection asked, and where
