@@ -59,6 +59,8 @@ tilolang-did-changed-titled = hat { $title } geändert
 # der es alles als gesehen markiert.
 tilolang-since-you-looked = Seit Sie zuletzt hinsahen
 tilolang-mark-all-seen = Alle als gesehen markieren
+# The control that opens an item a change removed, whose title cannot be read.
+tilolang-open-item = Öffnen
 tilolang-marked-seen = { $count ->
     [one] 1 Änderung als gesehen markiert
    *[other] { $count } Änderungen als gesehen markiert

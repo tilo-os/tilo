@@ -849,11 +849,17 @@ impl Core {
         let mut held = UiNode::empty("stack", row_key);
         held.props.insert("gap".to_owned(), Value::text("tight"));
         // The item it changed, by its title: pressing it opens the item, which marks it seen.
+        // An item whose title cannot be read — one a change removed, or a record that names
+        // itself no way — is named by what pressing it does, the action's own label, never by
+        // the id its node stands under.
+        let titled = self.item_title(rid, versions.last());
+        let label = if titled.trim().is_empty() {
+            self.word("tilolang-open-item", "Open")
+        } else {
+            titled
+        };
         let mut item = UiNode::empty("ui.Button", &format!("{row_key}~item"));
-        item.props.insert(
-            "label".to_owned(),
-            Value::Text(self.item_title(rid, versions.last())),
-        );
+        item.props.insert("label".to_owned(), Value::Text(label));
         item.props.insert("role".to_owned(), Value::text("plain"));
         item.events.insert(
             "press".to_owned(),

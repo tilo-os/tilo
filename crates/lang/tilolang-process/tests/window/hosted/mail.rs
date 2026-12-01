@@ -1621,6 +1621,21 @@ fn on_page(
     })
 }
 
+/// The window shell's control whose key ends with `suffix`, as the person sees it.
+fn control_ending(session: &mut Session, suffix: &str) -> Option<tilo_app_window::UiNode> {
+    fn find(
+        node: &tilo_app_window::UiNode,
+        want: &dyn Fn(&tilo_app_window::UiNode) -> bool,
+    ) -> Option<tilo_app_window::UiNode> {
+        if want(node) {
+            return Some(node.clone());
+        }
+        node.children.iter().find_map(|child| find(child, want))
+    }
+    let composed = session.hosted().view()?.composed()?;
+    find(composed, &|node| node.key.ends_with(suffix))
+}
+
 /// The reply bar under a conversation, pressed: the answer it makes leaves the system, so it
 /// confirms first, once: the send the answer's own code makes runs on that yes. It goes once,
 /// and the bar empties for the next reply.
@@ -3364,6 +3379,45 @@ fn a_trashed_message_is_deleted_for_good_on_the_server() {
     // The untouched conversation is still there, in the inbox.
     assert_eq!(session.threads().len(), 1);
     assert_eq!(servers.imap.messages("INBOX").len(), 1);
+}
+
+/// A change that removed an item still names the control that opens it: the item's title went
+/// with it, so the control carries the label of what pressing it does, never the id its node
+/// stands under.
+#[test]
+fn a_removed_items_control_carries_what_pressing_it_does() {
+    let servers = servers();
+    let (_connector, mut session) = window_of(account(&servers));
+    synced(&mut session);
+    let plan = session.thread("Launch plan");
+    session.call("delete", &plan, &json!({}));
+    session.until("the server to put it in the trash", |_| {
+        servers.imap.messages("INBOX").len() == 1
+            && servers.imap.messages("[Gmail]/Trash").len() == 2
+    });
+    session.call("purge", &plan, &json!({}));
+    session.until("the window to take the deletion in", |session| {
+        !session
+            .threads()
+            .iter()
+            .any(|thread| session.text(thread, "subject") == "Launch plan")
+    });
+    session.settle();
+    let item = control_ending(&mut session, "~change~since-0~item")
+        .expect("the mark lists the item the purge removed");
+    match item.props.get("label") {
+        Some(tilo_app_window::Value::Text(label)) => {
+            assert!(
+                !label.trim().is_empty(),
+                "the control is named by what pressing it does, not left nameless"
+            );
+            assert_ne!(
+                label, &item.key,
+                "the control is never named by the id its node stands under"
+            );
+        }
+        other => panic!("the control carries a label: {other:?}"),
+    }
 }
 
 /// A message goes out as the person wrote it: from the identity they chose, with what it says
