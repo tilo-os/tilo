@@ -3,11 +3,12 @@
 //!
 //! The server keeps the make as its record in the person's own workspace, which both keep, for
 //! a device that keeps the root, asked as itself, a device of theirs
-//! ([`Workspaces::found_at_their_root`]): the same record and runner every other device of
-//! theirs makes a workspace through ([`crate::workspaces::at_root::found_request`]). That device
-//! founds it, places it at the server and lists it with the person's others; the server takes it
-//! in from that placement. The server founds nothing itself: it keeps the workspace as the
-//! person's own once it holds it, and answers with what their root's device answered.
+//! ([`Workspaces::found_at_their_root`]): the same call every make is
+//! as every make is, its site's signed address kept beside it.
+//! That device founds it, places it at the server and lists it with the person's others; the
+//! server takes it in from that placement. The server founds nothing itself: it keeps the
+//! workspace as the person's own once it holds it, and answers with what their root's device
+//! answered.
 
 use std::time::Duration;
 
@@ -65,21 +66,28 @@ impl Workspaces {
         let name = args
             .text("name")?
             .map_or_else(|| crate::i18n::workspace_name(None), str::to_owned);
-        let labels = labels.unwrap_or_default();
-        // The make's id is the call's: the same call asked again makes the same workspace.
-        let id = crate::workspaces::at_root::made_id(request.invocation);
-        let mut asked = crate::workspaces::at_root::found_request(&name, &labels, Some(&id));
-        asked.invocation = request.invocation;
+        // The make itself waits at the person's root, as every make does: the call the asking
+        // device signed, its site's address signed for the workspace it asks for beside it.
+        let id = args
+            .text("id")?
+            .map_or_else(|| crate::workspaces::at_root::made_id(request.invocation), str::to_owned);
+        let place = self
+            .make_place(&id)
+            .map_err(ActionCallError::refused)?;
+        let context = crate::workspaces::at_root::make_context(here, &place)
+            .map_err(ActionCallError::refused)?;
         let own = tilo_server_protocol::servers::person_workspace_id(&person);
         let asking =
-            Caller::authenticated(person, here.device_public_key).in_workspace(own.clone());
-        let facts = crate::workspaces::at_root::found_question(&name, &here.device_label);
+            Caller::authenticated(person, device.device_public_key).in_workspace(own.clone());
+        let facts = crate::workspaces::at_root::make_question(&name, &device.device_label);
+        let facts = crate::workspaces::at_root::make_facts(facts, Some(device), request, &place);
         let ended = self
             .ask_at_root(
                 &own,
-                (&asking, &asked),
+                (&asking, request),
                 &facts,
                 (REACHED_WITHIN, ANSWERED_WITHIN),
+                Some(context),
             )
             .await;
         let made = match ended {
@@ -117,11 +125,6 @@ impl Workspaces {
         if let Some(own) = self.own() {
             own.record(&person, &workspace)
                 .map_err(ActionCallError::refused)?;
-        }
-        if !labels.is_empty() {
-            self.label(&workspace, &labels)
-                .await
-                .map_err(|error| ActionCallError::refused(error.to_string()))?;
         }
         let summary = self
             .summary(&workspace)

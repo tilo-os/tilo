@@ -6,13 +6,13 @@
 //! for a device that keeps the root ([`tilo_actions::remote::asked::AT_ROOT`]), and waits there
 //! for how it ended ([`ask`]). That device takes the record in through the runner that runs every
 //! call kept for the root ([`tilo_workspace_service::workspaces::at_root`]), founds the workspace
-//! there (`Workspaces::found_asked`), lists it with the person's others, and writes into the record how it
-//! went. The asking device takes the workspace in as every device of the person takes in each
+//! there, places it where the
+//! call asked, lists it with the person's others, and writes into the record how it went. The asking device takes the workspace in as every device of the person takes in each
 //! workspace of their list. A root no device reaches is said so within [`WAITED`], and nothing
 //! else founds it.
 //!
 //! The root runs only what the person's own other devices ask, as the person, and their grants
-//! for that device decide the rest (`Workspaces::found_decides`): a computer on an operating
+//! for that device decide the rest: a computer on an operating
 //! system Tilo does not control makes nothing that reaches out without the person's yes, asked
 //! on the root's device, and declined as one.
 
@@ -100,9 +100,51 @@ pub(crate) async fn ask(
     let own = workspaces.device_cert();
     let person = own.user_public_key;
     let workspace = person_workspace_id(&person);
-    let facts = at_root::found_question(&creating.name, &own.device_label);
-    let id = creating.id.map(|id| id.to_string());
-    let request = at_root::found_request(&creating.name, &creating.labels, id.as_deref());
+    let invocation = tilo_actions::InvocationId::new();
+    let made = creating
+        .id
+        .map_or_else(|| at_root::made_id(invocation), |id| id.to_string());
+    // The make itself waits at the person's root, as every make does: this device signs the
+    // call it asks there, and its site's address for the workspace beside it.
+    let mut arguments = serde_json::Map::new();
+    arguments.insert("name".into(), Value::String(creating.name.clone()));
+    if !creating.labels.is_empty()
+        && let Ok(labels) = serde_json::to_value(&creating.labels)
+    {
+        arguments.insert("labels".into(), labels);
+    }
+    if creating.id.is_some() {
+        arguments.insert("workspace".into(), Value::String(made.clone()));
+    }
+    let mut request = tilo_actions::remote::InvokeRequest::plain(
+        tilo_actions::remote::RemoteActionTarget {
+            provider: tilo_server_protocol::workspaces::HOST_ACTIONS_PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(
+                tilo_server_protocol::workspaces::HOST_WORKSPACES_RESOURCE,
+                tilo_server_protocol::workspaces::CREATE_OWN_WORKSPACE,
+            ),
+        },
+        arguments,
+    );
+    request.invocation = invocation;
+    request.signed = Some(Box::new(
+        tilo_server_protocol::invocation::sign_invocation(
+            "",
+            &request,
+            &own,
+            workspaces.signer().as_ref(),
+            tilo_clock::unix_now_ns(),
+        )
+        .await
+        .map_err(|error| NotFounded::Refused(error.to_string()))?,
+    ));
+    let place = workspaces
+        .copies()
+        .make_place(&made)
+        .map_err(NotFounded::Refused)?;
+    let context = at_root::make_context(&own, &place).map_err(NotFounded::Refused)?;
+    let facts = at_root::make_question(&creating.name, &own.device_label);
+    let facts = at_root::make_facts(facts, Some(&own), &request, &place);
     // Asked as this device, never signed as the person: the root's device decides it by the
     // person's grants for this device, and the person answers there what they leave to them.
     let asking =
@@ -114,6 +156,7 @@ pub(crate) async fn ask(
             (&asking, &request),
             &facts,
             (WAITED, ANSWERED_WITHIN),
+            Some(context),
         )
         .await;
     let mut made = match ended {

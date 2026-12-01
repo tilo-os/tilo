@@ -4918,23 +4918,15 @@ pub(super) fn published_params(
             .find(|verb| verb.id == action)
             .map(|verb| (verb.params)());
     }
-    // A make kept for the person's root takes what making one here takes: none of it secret,
-    // so the device that keeps the root reads its name.
-    let action = if super::at_root::found_target(target) {
-        tilo_server_protocol::workspaces::CREATE_WORKSPACE
-    } else {
-        action
-    };
-    ((target.provider == tilo_server_protocol::workspaces::HOST_ACTIONS_PROVIDER
+    (target.provider == tilo_server_protocol::workspaces::HOST_ACTIONS_PROVIDER
         && target.address.resource == HOST_WORKSPACES_RESOURCE)
-        || super::at_root::found_target(target))
-    .then(|| {
-        host::ACCOUNT_VERBS
-            .iter()
-            .find(|(verb, _)| verb.id == action)
-            .map(|(verb, _)| (verb.params)())
-    })
-    .flatten()
+        .then(|| {
+            host::ACCOUNT_VERBS
+                .iter()
+                .find(|(verb, _)| verb.id == action)
+                .map(|(verb, _)| (verb.params)())
+        })
+        .flatten()
 }
 
 /// Whether the action `target` names answers a secret, as the workspace's governance declares

@@ -2600,9 +2600,9 @@ impl Workspaces {
     }
 
     /// The address of the device serving `workspace`, as its member copy here holds it: what a
-    /// test holding the copy again presents.
-    #[cfg(test)]
-    pub(super) async fn member_hint(&self, workspace: WorkspaceId) -> Option<TransportHint> {
+    /// test holding the copy again presents, and what says where a copy of the person's own
+    /// workspace is served from ([`crate::workspaces::at_root::Place`]).
+    pub(crate) async fn member_hint(&self, workspace: WorkspaceId) -> Option<TransportHint> {
         let state = self
             .inner
             .workspaces

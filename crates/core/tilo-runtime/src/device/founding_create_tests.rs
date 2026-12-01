@@ -386,10 +386,10 @@ async fn a_workspace_asked_for_on_a_device_that_founds_none_is_made_on_the_one_t
     asked.insert("name".into(), json!("Not yours"));
     let request = InvokeRequest::plain(
         RemoteActionTarget {
-            provider: at_root::FOUND_PROVIDER.to_owned(),
+            provider: tilo_server_protocol::workspaces::HOST_ACTIONS_PROVIDER.to_owned(),
             address: tilo_actions::ActionAddress::new(
-                at_root::FOUND_RESOURCE,
-                at_root::FOUND_ACTION,
+                tilo_server_protocol::workspaces::HOST_WORKSPACES_RESOURCE,
+                tilo_server_protocol::workspaces::CREATE_OWN_WORKSPACE,
             ),
         },
         asked,
@@ -399,20 +399,13 @@ async fn a_workspace_asked_for_on_a_device_that_founds_none_is_made_on_the_one_t
             .in_workspace(workspace.clone());
         assert!(
             matches!(
-                devices.first.copies().found_decides(&caller, &workspace),
+                devices
+                    .first
+                    .copies()
+                    .make_decides(&caller, &workspace, &request),
                 Decided::Refuse(_)
             ),
             "a device of another person is refused before anyone is asked in {workspace}"
-        );
-        let ran = devices
-            .first
-            .copies()
-            .found_asked(&caller, &request, &workspace)
-            .await;
-        assert!(
-            matches!(&ran, tilo_actions::InvocationUpdate::Failed { error, .. }
-                if error.message == at_root::NOT_FOR_THIS_DEVICE),
-            "nothing is made for a device of another person in {workspace}: {ran:?}"
         );
     }
     studio.shutdown().await;
@@ -549,17 +542,27 @@ async fn a_workspace_a_device_off_tilo_os_asks_for_waits_for_the_persons_yes_on_
     let desk = devices.second_cert.device_public_key;
     let person = Caller::authenticated(devices.person, desk).in_workspace(own.clone());
     let agent = Caller::delegated_agent("planner", devices.person, desk).in_workspace(own.clone());
+    // Both wait at the root now, as every make does: the person is asked what they leave to
+    // them, and an agent's key asking beyond its grant is theirs to answer, never the key's.
+    let request = InvokeRequest::plain(
+        RemoteActionTarget {
+            provider: tilo_server_protocol::workspaces::HOST_ACTIONS_PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(
+                tilo_server_protocol::workspaces::HOST_WORKSPACES_RESOURCE,
+                tilo_server_protocol::workspaces::CREATE_OWN_WORKSPACE,
+            ),
+        },
+        serde_json::Map::new(),
+    );
     assert_eq!(
-        devices.first.copies().found_decides(&person, &own),
+        devices.first.copies().make_decides(&person, &own, &request),
         Decided::Ask,
         "the person is asked"
     );
-    assert!(
-        matches!(
-            devices.first.copies().found_decides(&agent, &own),
-            Decided::Refuse(_)
-        ),
-        "an agent is refused"
+    assert_eq!(
+        devices.first.copies().make_decides(&agent, &own, &request),
+        Decided::Ask,
+        "an agent's key asking beyond its grant is the person's to answer"
     );
 }
 

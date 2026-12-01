@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use ed25519_dalek::SigningKey;
-use tilo_user_identity::DeviceCapabilities;
+use tilo_user_identity::{DeviceCapabilities, DeviceCert};
 
 use crate::workspaces::fixtures::{TestHost, device_cert, hosting_device_with, lists, test_host};
 use crate::workspaces::person_workspace;
@@ -125,4 +125,172 @@ async fn founding_the_persons_workspace_names_them_in_it() {
         named["name"], "Ada",
         "the person's row reads the name they go by: {rows:?}"
     );
+}
+
+/// The call the site `site_cert` signs for a workspace called `Plans`, and the context the
+/// person's root reads it with: the site's own address for the workspace, signed by its key.
+async fn site_make(
+    site: &TestHost,
+    invocation: tilo_actions::InvocationId,
+) -> (tilo_actions::remote::InvokeRequest, serde_json::Value) {
+    use tilo_actions::ActionAddress;
+    use tilo_actions::remote::RemoteActionTarget;
+
+    let mut request = tilo_actions::remote::InvokeRequest::plain(
+        RemoteActionTarget {
+            provider: tilo_server_protocol::workspaces::HOST_ACTIONS_PROVIDER.to_owned(),
+            address: ActionAddress::new(
+                tilo_server_protocol::workspaces::HOST_WORKSPACES_RESOURCE,
+                tilo_server_protocol::workspaces::CREATE_OWN_WORKSPACE,
+            ),
+        },
+        serde_json::Map::from_iter([("name".to_owned(), serde_json::json!("Plans"))]),
+    );
+    request.invocation = invocation;
+    let client = site.workspaces();
+    request.signed = Some(Box::new(
+        tilo_server_protocol::invocation::sign_invocation(
+            "",
+            &request,
+            client.device_cert(),
+            client.signer(),
+            tilo_clock::unix_now_ns(),
+        )
+        .await
+        .unwrap(),
+    ));
+    let made = crate::workspaces::at_root::made_id(invocation);
+    let place = client.make_place(&made).unwrap();
+    let context = crate::workspaces::at_root::make_context(client.device_cert(), &place).unwrap();
+    (request, context)
+}
+
+/// Ask the `desk`, the device that keeps the person's root, to make what the site signed, and
+/// hold it to refusing: a site the person never chose places nothing, and nothing is founded.
+async fn refused_at_the_root(
+    desk: &TestHost,
+    site: &TestHost,
+    site_cert: &DeviceCert,
+    root: &SigningKey,
+) {
+    use tilo_actions::InvocationUpdate;
+    use tilo_actions::remote::Caller;
+
+    let person = site_cert.user_public_key;
+    let own = tilo_action_policy::roles::person_workspace_id(&person);
+    let invocation = tilo_actions::InvocationId::new();
+    let made = crate::workspaces::at_root::made_id(invocation);
+    let (request, context) = site_make(site, invocation).await;
+    let desk_workspaces = desk.workspaces();
+    let store = desk_workspaces.asked_store().unwrap();
+    let at_root = crate::workspaces::at_root::AtRoot::new(
+        &store,
+        desk_workspaces,
+        std::sync::Arc::new(crate::workspaces::fixtures::RootIn(root.clone())),
+    );
+    let asking = Caller::authenticated(person, site_cert.device_public_key).in_workspace(own);
+    let asked = crate::workspaces::at_root::Asked::of(&request).unwrap();
+    let run = at_root.make(&asking, &request, asked, &context).unwrap();
+    let ended = run.await;
+    let InvocationUpdate::Failed { error, .. } = ended else {
+        panic!("a site the person never chose places nothing: {ended:?}");
+    };
+    assert!(
+        error.message.contains("never chose"),
+        "the refusal names the site the person never chose: {error:?}"
+    );
+    assert!(
+        desk_workspaces.state(&made).await.is_none(),
+        "no workspace was founded under the id the make named"
+    );
+}
+
+/// A make carries its site's address as a claim on what that site signed. A site the person's
+/// own workspace does not name as a keeper of theirs is refused before anything is founded: an
+/// agent, app or program acting for the person places none of their workspaces where they never
+/// chose.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_make_naming_a_site_the_person_never_chose_founds_nothing() {
+    let desk_state = tempfile::tempdir().unwrap();
+    let site_state = tempfile::tempdir().unwrap();
+    let desk = desk(desk_state.path()).await;
+    let root = SigningKey::from_bytes(&[1; 32]);
+    let (site_key, site_cert) = device_cert(&root, "elsewhere", DeviceCapabilities::member());
+    let site = test_host(site_state.path(), &site_key, &site_cert).await;
+    refused_at_the_root(&desk, &site, &site_cert, &root).await;
+}
+
+/// A listing in the person's servers record is one of their own devices' work: their press, or a
+/// `server add` they ran. An agent's key can write a listing there, and still the make is
+/// refused: a listing an agent wrote is no site of theirs, so nothing is founded there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_make_naming_a_site_an_agent_listed_founds_nothing() {
+    use crate::workspaces::servers::SERVERS;
+    use automerge::ReadDoc as _;
+    use automerge::transaction::Transactable as _;
+
+    let desk_state = tempfile::tempdir().unwrap();
+    let site_state = tempfile::tempdir().unwrap();
+    let desk = desk(desk_state.path()).await;
+    let root = SigningKey::from_bytes(&[1; 32]);
+    let (site_key, site_cert) = device_cert(&root, "elsewhere", DeviceCapabilities::member());
+    let site = test_host(site_state.path(), &site_key, &site_cert).await;
+    let person = site_cert.user_public_key;
+    let own = tilo_action_policy::roles::person_workspace_id(&person);
+    // The person's own device founds their servers record; the change that lists the site in it
+    // is made under an agent's key, which is the listing's author the make's check reads.
+    let desk_workspaces = desk.workspaces();
+    desk_workspaces
+        .author_record_as(
+            desk_workspaces.signing_device(),
+            &own,
+            (SERVERS.0, "tilo.servers", SERVERS.1),
+            |doc| {
+                doc.put_object(automerge::ROOT, "servers", automerge::ObjType::Map)
+                    .map_err(|error| error.to_string())?;
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+    // The agent's key is one of the person's certified devices, listed in their record: the
+    // listing is still no site of theirs, because an agent's key wrote it.
+    let (agent_key, agent_cert) = device_cert(
+        &root,
+        "scout",
+        DeviceCapabilities::agent_grant(tilo_user_identity::AgentScope::AllWorkspaces),
+    );
+    desk_workspaces.keep_issued_device(&agent_cert, "").await;
+    let agent = automerge::ActorId::from(agent_key.verifying_key().to_bytes().to_vec());
+    desk_workspaces
+        .author_record_as(
+            desk_workspaces.signing_device(),
+            &own,
+            (SERVERS.0, "tilo.servers", SERVERS.1),
+            |doc| {
+                doc.set_actor(agent.clone());
+                let (automerge::Value::Object(automerge::ObjType::Map), servers) =
+                    doc.get(automerge::ROOT, "servers")
+                        .map_err(|error| error.to_string())?
+                        .ok_or("the servers record holds no list")?
+                else {
+                    return Err("the servers record holds no list".to_owned());
+                };
+                let entry = doc
+                    .put_object(
+                        &servers,
+                        crate::workspaces::servers::device_id(&site_cert.device_public_key).as_str(),
+                        automerge::ObjType::Map,
+                    )
+                    .map_err(|error| error.to_string())?;
+                doc.put(&entry, "label", "elsewhere")
+                    .map_err(|error| error.to_string())?;
+                doc.put(&entry, "endpoint", "{}")
+                    .map_err(|error| error.to_string())?;
+                Ok(())
+            },
+        )
+        .await
+        .expect("the agent lists the site in the person's servers record");
+    refused_at_the_root(&desk, &site, &site_cert, &root).await;
 }

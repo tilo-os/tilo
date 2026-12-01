@@ -567,6 +567,7 @@ impl Workspaces {
         (caller, request): (&Caller, &InvokeRequest),
         facts: &AskedFacts,
         (reached_within, answered_within): (Duration, Duration),
+        context: Option<serde_json::Value>,
     ) -> Result<InvocationUpdate, NotAtRoot> {
         use tokio::sync::broadcast::error::RecvError;
 
@@ -578,7 +579,14 @@ impl Workspaces {
         let mut writes = self.document_writes();
         self.inner.awaited_at_root.lock_recover().insert(invocation);
         let _awaited = Awaited(self, invocation);
-        let runs_there: Weak<dyn AskedDispatch> = Weak::<RunsThere>::new();
+        // What the record keeps beside the call, where the root that answers it reads more than
+        // the call itself: the key that asked and where the workspace it makes is placed.
+        let beside: Option<Arc<dyn AskedDispatch>> = context
+            .map(|context| Arc::new(super::at_root::KeptBeside(context)) as Arc<dyn AskedDispatch>);
+        let runs_there: Weak<dyn AskedDispatch> = match beside.as_ref() {
+            Some(beside) => Arc::downgrade(beside),
+            None => Weak::<RunsThere>::new(),
+        };
         let at = store
             .writes_for(AT_ROOT, runs_there)
             .write_asked(workspace, caller, request, facts)

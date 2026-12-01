@@ -36,9 +36,11 @@ use tilo_server_protocol::workspaces::{
 use tilo_user_identity::DeviceCert;
 
 use super::{WeakWorkspaces, Workspaces};
+use tilo_action_policy::roles::person_workspace_id;
 
-mod found;
-pub use found::{NOT_FOR_THIS_DEVICE, found_target, is_found};
+/// What a make asks a device that keeps the person's root for, and may not: one of their
+/// workspaces made or entered for a device that is no device of theirs.
+pub const NOT_FOR_THIS_DEVICE: &str = "it does not make workspaces for this device";
 
 /// The device that wrote `ask` into its workspace, where its signature over the call holds.
 fn written_by(ask: &KeptAsk) -> Option<[u8; 32]> {
@@ -86,41 +88,10 @@ pub trait RootKept: Send + Sync {
     fn mark(&self, person: [u8; 32], device: [u8; 32]) -> Option<[u8; 64]>;
 }
 
-/// The provider a make of one of the person's workspaces, asked by another device of theirs, is
-/// kept for their root under: a device that keeps it runs it ([`found_request`]).
-pub const FOUND_PROVIDER: &str = "so.tilo.founding";
-/// The resource the person's workspaces are made under, as their account names it.
-pub const FOUND_RESOURCE: &str = "account/workspaces";
-/// Make a workspace.
-pub const FOUND_ACTION: &str = "create";
-
-/// The make of a workspace called `name`, under `labels` and the id `id`, that another device
-/// of the person's keeps for a device that keeps their root.
-#[must_use]
-pub fn found_request(name: &str, labels: &WorkspaceLabels, id: Option<&str>) -> InvokeRequest {
-    let mut arguments = serde_json::Map::new();
-    arguments.insert("name".into(), Value::String(name.to_owned()));
-    if !labels.is_empty()
-        && let Ok(labels) = serde_json::to_value(labels)
-    {
-        arguments.insert("labels".into(), labels);
-    }
-    if let Some(id) = id {
-        arguments.insert("id".into(), Value::String(id.to_owned()));
-    }
-    InvokeRequest::plain(
-        tilo_actions::remote::RemoteActionTarget {
-            provider: FOUND_PROVIDER.to_owned(),
-            address: tilo_actions::ActionAddress::new(FOUND_RESOURCE, FOUND_ACTION),
-        },
-        arguments,
-    )
-}
-
 /// What the person reads on the device that keeps their root before saying yes to making the
 /// workspace `name` for their device `asking`.
 #[must_use]
-pub fn found_question(name: &str, asking: &str) -> AskedFacts {
+pub fn make_question(name: &str, asking: &str) -> AskedFacts {
     let mut args = tilo_history::FluentArgs::new();
     args.set("name", name.to_owned());
     args.set("device", asking.to_owned());
@@ -132,8 +103,8 @@ pub fn found_question(name: &str, asking: &str) -> AskedFacts {
     }
 }
 
-/// How a device that keeps the person's root takes in a call kept for it that the host runs
-/// ([`Workspaces::found_decides`]).
+/// How a device that keeps the person's root takes in a make kept for it
+/// ([`Workspaces::make_decides`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decided {
     /// The person is asked here, and it runs on their yes.
@@ -156,7 +127,7 @@ pub fn let_work(agent: &str) -> String {
 
 /// What a host's `workspace.create-own` asks for, as its arguments name it.
 #[derive(Debug, Default)]
-struct Asked {
+pub(crate) struct Asked {
     /// The name of a new workspace.
     name: Option<String>,
     /// The workspace it names: one of the person's to enter, or the identity a new one takes.
@@ -167,7 +138,7 @@ struct Asked {
 
 impl Asked {
     /// What `request` asks, where it is a host's `workspace.create-own`.
-    fn of(request: &InvokeRequest) -> Option<Self> {
+    pub(crate) fn of(request: &InvokeRequest) -> Option<Self> {
         let target = &request.target;
         if target.provider != HOST_ACTIONS_PROVIDER
             || target.address.resource != HOST_WORKSPACES_RESOURCE
@@ -235,7 +206,7 @@ fn held_to_its_workspace(certificate: &DeviceCert) -> bool {
 /// shown it with the question, so they know where the workspace will live before they say yes.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Place {
+pub struct Place {
     /// The host's device key, in hex.
     device: String,
     /// The host, by the name its operator gave its device.
@@ -244,6 +215,9 @@ pub(crate) struct Place {
     operator: Option<String>,
     /// Where it is reached.
     address: iroh_base::EndpointAddr,
+    /// The address the host signed for the workspace, hex postcard ([`Place::verified`]): a
+    /// claim this device checks before it places anything, never a grant.
+    signature: String,
 }
 
 impl Place {
@@ -261,9 +235,79 @@ impl Place {
         [Fact::new("Kept at", site), Fact::new("Address", address)]
     }
 
-    /// The device it names, where it reads as one.
-    fn device(&self) -> Option<[u8; 32]> {
-        hex::decode(&self.device).ok()?.try_into().ok()
+    /// Where the make is placed, once the site's signed address is checked: the device that
+    /// signs it, and the address it answers at for `workspace`.
+    ///
+    /// The address is a claim by the host that kept the make, signed by its key: it is checked
+    /// against that key, the workspace it is for, and the person's own workspace naming it (its
+    /// founder, or a device keeping it) before anything is placed there. A site the person's governance does not name is
+    /// refused however the make reached this device, so no agent, app or program acting for
+    /// them places one of their workspaces somewhere they never chose.
+    async fn verified(
+        &self,
+        workspaces: &Workspaces,
+        person: [u8; 32],
+        workspace: &str,
+    ) -> Result<([u8; 32], iroh_base::EndpointAddr), String> {
+        let hint: tilo_workspace_join::TransportHint = super::holding::decode_hex(&self.signature)?;
+        let (site, _) = tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::
+            authenticate_transport_hint(&hint)
+            .map_err(|error| format!("the site a make names does not read: {error}"))?;
+        // A site of another operator keeps people's workspaces for them: whose it is is the
+        // person's own workspace's to say, never the site's certificate alone.
+        if site.workspace_id.to_string() != workspace {
+            return Err(format!(
+                "the site a make names answers another workspace than the one it makes: \
+                 {workspace}"
+            ));
+        }
+        let own = workspaces
+            .state(&person_workspace_id(&person))
+            .await
+            .ok_or_else(|| {
+                "this device holds no copy of the person's own workspace, so it cannot say \
+                 which sites they chose"
+                    .to_owned()
+            })?;
+        // The person's own workspace names the places theirs came from: the device that founded
+        // it, and the devices keeping it now. A site none of them names is no site of theirs.
+        let governance = own.governance();
+        let mut named = governance.founder() == Some(site.device_certificate.device_public_key)
+            || governance.keeping_devices().iter().any(|keeping| {
+                keeping.host.device_public_key == site.device_certificate.device_public_key
+                    && keeping.host.user_public_key == site.user_public_key
+            });
+        // A device that entered their own workspace through a site keeps a joined copy of it:
+        // the site serving that copy is where their workspace is, and the one they chose.
+        if !named
+            && let Some(id) =
+                tilo_server_protocol::WorkspaceId::parse(&person_workspace_id(&person))
+            && let Some(hint) = workspaces.member_hint(id).await
+            && let Ok(serving) =
+                tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::from_transport_hint(
+                    &hint,
+                )
+        {
+            named = serving.device_certificate.device_public_key
+                == site.device_certificate.device_public_key;
+        }
+        // The person's servers record lists the sites they chose to keep their workspaces, when
+        // one of their own devices wrote the listing there.
+        if !named {
+            named = workspaces
+                .listed_by_a_person_device(person, site.device_certificate.device_public_key)
+                .await;
+        }
+        if !named {
+            return Err(
+                "the make names a site this person never chose, so nothing is placed there"
+                    .to_owned(),
+            );
+        }
+        Ok((
+            site.device_certificate.device_public_key,
+            site.endpoint_addr,
+        ))
     }
 }
 
@@ -294,6 +338,17 @@ fn asked_at_root(
     facts
 }
 
+/// The facts a make kept for the person's root is shown with: the site the workspace will live
+/// at, and the choice to let the key that asked work in it.
+pub fn make_facts(
+    facts: AskedFacts,
+    certificate: Option<&DeviceCert>,
+    request: &InvokeRequest,
+    place: &Place,
+) -> AskedFacts {
+    asked_at_root(facts, certificate, request, place)
+}
+
 /// What a host keeps beside a make it keeps for the person's root: the certificate the agent's
 /// key asked under, which names the key and what the person called it, and where the workspace
 /// is placed, as the question names it.
@@ -305,8 +360,19 @@ struct MakeContext {
     place: Option<Place>,
 }
 
+/// The context a host that keeps a make for the person's root keeps beside its record: the
+/// certificate the key that asked proved itself with, and the site, its address signed for the
+/// workspace it asks for.
+pub fn make_context(certificate: &DeviceCert, place: &Place) -> Result<Value, String> {
+    serde_json::to_value(MakeContext {
+        certificate: certificate.clone(),
+        place: Some(place.clone()),
+    })
+    .map_err(|error| error.to_string())
+}
+
 /// What a host keeps beside one make as it writes its record: never handed an answer.
-struct KeptBeside(Value);
+pub(crate) struct KeptBeside(pub(crate) Value);
 
 impl AskedDispatch for KeptBeside {
     fn context(&self, _: InvocationId) -> Value {
@@ -323,15 +389,138 @@ impl AskedDispatch for KeptBeside {
 }
 
 impl Workspaces {
-    /// This host, as a make kept here for the person's root is placed at it.
-    fn place_here(&self) -> Place {
+    /// This host, as a make kept here for the person's root is placed at it, its address for
+    /// `workspace` signed by its own key.
+    ///
+    /// # Errors
+    ///
+    /// The workspace id does not read, or this host cannot sign its address.
+    pub fn make_place(&self, workspace: &str) -> Result<Place, String> {
+        let id = tilo_server_protocol::WorkspaceId::parse(workspace)
+            .ok_or_else(|| format!("{workspace} names no workspace"))?;
+        let hint = self
+            .host_address(id, tilo_peer_state::CopyRole::KeyHolder)
+            .map_err(|error| error.to_string())?;
+        let signature = hex::encode(postcard::to_stdvec(&hint).map_err(|error| error.to_string())?);
         let cert = self.device_cert();
-        Place {
+        Ok(Place {
             device: hex::encode(cert.device_public_key),
             site: cert.device_label.clone(),
             operator: self.own().map(|own| own.offer().host.clone()),
             address: self.inner.host.endpoint.addr(),
+            signature,
+        })
+    }
+
+    /// How this device, which keeps the person's root, takes in the make `caller` kept in
+    /// `workspace`: run here where the person's grants allow it, asked of them where they leave
+    /// it to them, and refused for a key that is no device of theirs. An agent's key whose grant
+    /// reaches one workspace asks for more than it has, which only the person can answer: it is
+    /// asked of them, and a yes is what makes it.
+    pub fn make_decides(
+        &self,
+        caller: &Caller,
+        workspace: &str,
+        request: &InvokeRequest,
+    ) -> Decided {
+        let person = self.device_cert().user_public_key;
+        let Some(device) = caller
+            .device_public_key()
+            .filter(|_| self.asks_as_the_person(caller, workspace))
+        else {
+            return if caller.user_public_key() == Some(&person) {
+                Decided::Ask
+            } else {
+                Decided::Refuse(NOT_FOR_THIS_DEVICE.to_owned())
+            };
+        };
+        // An enter is the person letting one of their own devices into a workspace they have:
+        // it is theirs to answer, never refused for want of a grant to make one.
+        if Asked::of(request).is_some_and(|asked| asked.enters()) {
+            return Decided::Run;
         }
+        match self.make_granted(workspace, *device) {
+            tilo_action_policy::Answer::Allow => Decided::Run,
+            tilo_action_policy::Answer::Ask => Decided::Ask,
+            tilo_action_policy::Answer::Deny => Decided::Refuse(NOT_FOR_THIS_DEVICE.to_owned()),
+        }
+    }
+
+    /// Whether `caller`, which kept a make in `workspace`, asks as the person themselves from a
+    /// device of theirs other than this one, in their own workspace.
+    fn asks_as_the_person(&self, caller: &Caller, workspace: &str) -> bool {
+        let own = self.device_cert();
+        let person = own.user_public_key;
+        let acting = caller.acting();
+        !acting.is_agent()
+            && acting.is_person()
+            && acting.app().is_none()
+            && acting.acted_for_person().is_none()
+            && caller.launched_app().is_none()
+            && caller.user_public_key() == Some(&person)
+            && caller.device_public_key() != Some(&own.device_public_key)
+            && workspace == person_workspace_id(&person)
+    }
+
+    /// What the person's grants in `workspace` answer `device` making one of their workspaces:
+    /// it reaches out beyond the device, so a device on an operating system Tilo does not
+    /// control is asked about. A device the workspace does not admit is refused.
+    fn make_granted(&self, workspace: &str, device: [u8; 32]) -> tilo_action_policy::Answer {
+        let now = tilo_clock::wall();
+        self.read_now(workspace, |peer| {
+            peer.permissions(device, now).map(|access| {
+                let node = tilo_action_policy::TreePath::workspace(access.workspace())
+                    .app(tilo_app_id::apps::SETTINGS)
+                    .rest()
+                    .resource("account/workspaces")
+                    .rest()
+                    .action("create");
+                access.answer(
+                    &node,
+                    tilo_action_types::ActionKind::Outside,
+                    &tilo_action_policy::Context::at_time(now),
+                )
+            })
+        })
+        .and_then(|(_, answer)| answer.ok())
+        .unwrap_or(tilo_action_policy::Answer::Deny)
+    }
+
+    /// Whether the person's servers record lists `device` because one of the person's own devices
+    /// wrote it there: their own press, or a `server add` they ran, which their root certified.
+    /// The record's entry is read with the author of the change that wrote it, never with a field
+    /// it states about itself: a listing written by an agent, an app or the server itself is no
+    /// listing the person made, and is no site of theirs.
+    async fn listed_by_a_person_device(&self, person: [u8; 32], device: [u8; 32]) -> bool {
+        let Ok(Some(bytes)) = crate::workspaces::person_workspace::document_on(
+            self,
+            &person_workspace_id(&person),
+            crate::workspaces::servers::SERVERS,
+        )
+        .await
+        else {
+            return false;
+        };
+        let Ok(doc) = automerge::AutoCommit::load(&bytes) else {
+            return false;
+        };
+        let Some(actor) = listed_by(&doc, device) else {
+            return false;
+        };
+        let Ok(writer) = <[u8; 32]>::try_from(actor.to_bytes()) else {
+            return false;
+        };
+        let now = tilo_clock::unix_now_ns();
+        crate::workspaces::person_workspace::devices::of(self, &person)
+            .await
+            .listed(&person)
+            .into_iter()
+            .any(|listed| {
+                listed.cert.device_public_key == writer
+                    && listed.cert.capabilities.agent.is_none()
+                    && !listed.device.revoked(&listed.cert)
+                    && tilo_user_identity::verify_device_cert_at(&listed.cert, now).is_ok()
+            })
     }
 
     /// Keep `request`, which `caller` asked under `certificate` and only a device that keeps
@@ -369,14 +558,17 @@ impl Workspaces {
         if let Some(kept) = self.kept_again(&workspace, certificate, request) {
             return Some(Ok((kept.at, kept.facts)));
         }
-        let place = self.place_here();
+        // The workspace the make is about: one it names, else the id its invocation makes.
+        let target = Asked::of(request)
+            .and_then(|asked| asked.workspace)
+            .unwrap_or_else(|| made_id(request.invocation));
+        let place = match self.make_place(&target) {
+            Ok(place) => place,
+            Err(why) => return Some(Err(why)),
+        };
         let facts = asked_at_root(facts, certificate, request, &place);
         let context = certificate
-            .map(|certificate| MakeContext {
-                certificate: certificate.clone(),
-                place: Some(place),
-            })
-            .and_then(|context| serde_json::to_value(context).ok())
+            .and_then(|certificate| make_context(certificate, &place).ok())
             .unwrap_or(Value::Null);
         let beside: Arc<dyn AskedDispatch> = Arc::new(KeptBeside(context));
         let records = store.writes_for(AT_ROOT, Arc::downgrade(&beside));
@@ -636,7 +828,7 @@ impl AtRoot {
             }
             // Any other call waits for the person here: the device that asked reads that it
             // reached a device that keeps their root before they answer.
-            if !is_found(&ask.request) {
+            if Asked::of(&ask.request).is_none() || ask.request.approval().is_some() {
                 if self.adds_unasked(ask) {
                     ask.taken.clone_from(&here);
                 } else if ask.seen.is_none() {
@@ -644,11 +836,13 @@ impl AtRoot {
                 }
                 continue;
             }
+            // A make kept here for the person's root waits on their grants for the device that
+            // asked: taken in as taken here where they allow it, so it runs without a question.
             let Some(workspaces) = self.workspaces.upgrade() else {
                 return;
             };
             let caller = ask.caller.clone().restored();
-            match workspaces.found_decides(&caller, &ask.at.workspace) {
+            match workspaces.make_decides(&caller, &ask.at.workspace, &ask.request) {
                 // Taken in as taken here: it runs at once, and nobody is asked.
                 Decided::Run => ask.taken.clone_from(&here),
                 Decided::Ask if ask.seen.is_none() => asked.push(ask.at.clone()),
@@ -702,7 +896,7 @@ impl AtRoot {
         clippy::too_many_lines,
         reason = "one make read top to bottom: whose root, where it is placed, who is let in, and the founding"
     )]
-    fn make(
+    pub(crate) fn make(
         &self,
         caller: &Caller,
         request: &InvokeRequest,
@@ -744,10 +938,6 @@ impl AtRoot {
                  place: nothing was made",
             ));
         }
-        let at = place
-            .device()
-            .ok_or_else(|| refused("the question names no device to place it at"))?;
-        let placed_at = (at != this_device).then(|| (at, place.address.clone()));
         // Picked among the choices the person was shown with the question, and only then.
         let let_in = asked.enters()
             || approval.is_some_and(|approval| {
@@ -756,7 +946,6 @@ impl AtRoot {
                         .as_ref()
                         .is_some_and(|ask| ask.facts.many && ask.facts.choices.len() > LET_WORK)
             });
-        let approved = approval.is_some();
         let invocation = request.invocation;
         let kept = Arc::clone(&self.kept);
         Ok(Box::pin(async move {
@@ -766,6 +955,12 @@ impl AtRoot {
                 .workspace
                 .clone()
                 .unwrap_or_else(|| made_id(invocation));
+            // Where it is placed: the site the make named, its address checked against its key,
+            // the workspace, and the person's own keepers before anything is founded there.
+            let placed_at = match place.verified(&workspaces, person, &workspace).await {
+                Ok((at, address)) => (at != this_device).then_some((at, address)),
+                Err(why) => return failed(invocation, &why),
+            };
             let (summary, placed) = match workspaces.summary(&workspace).await {
                 // Founded already, before this device started again: placed where it was then,
                 // and the agent enters there as it would have.
@@ -794,13 +989,6 @@ impl AtRoot {
                         &format!(
                             "This device keeps no {workspace}, so it can't let the agent in there"
                         ),
-                    );
-                }
-                Err(_) if !approved => {
-                    return failed(
-                        invocation,
-                        "It was answered before this device started again, and nothing was made: \
-                         ask again",
                     );
                 }
                 Err(_) => {
@@ -894,6 +1082,30 @@ fn is_member(summary: &WorkspaceSummary, person: [u8; 32]) -> bool {
         .any(|member| member.root() == Some(person) && !member.removed)
 }
 
+/// The actor that made the servers record's listing of the server `device`: the change that
+/// wrote the entry there. `None` where the record lists none, which no author made.
+fn listed_by(doc: &automerge::AutoCommit, device: [u8; 32]) -> Option<automerge::ActorId> {
+    use automerge::ReadDoc as _;
+    let (automerge::Value::Object(automerge::ObjType::Map), servers) =
+        doc.get(automerge::ROOT, "servers").ok()??
+    else {
+        return None;
+    };
+    let (automerge::Value::Object(automerge::ObjType::Map), entry) = doc
+        .get(
+            &servers,
+            crate::workspaces::servers::device_id(&device).as_str(),
+        )
+        .ok()??
+    else {
+        return None;
+    };
+    match entry {
+        automerge::ObjId::Id(_, actor, _) => Some(actor),
+        automerge::ObjId::Root => None,
+    }
+}
+
 /// Whether `request` is the call the agent whose certificate is `certificate` signed itself, as
 /// it asked it, whoever carried it here: a site that kept it carries the ask and never makes one
 /// up. Checked as of when the agent signed it, since the person answers it later.
@@ -949,7 +1161,7 @@ fn agent_of(caller: &Caller, context: &Value) -> Result<(DeviceCert, AgentNamed)
 }
 
 /// The id of the workspace the make `invocation` founds.
-pub(crate) fn made_id(invocation: InvocationId) -> String {
+pub fn made_id(invocation: InvocationId) -> String {
     uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, invocation.0.as_bytes()).to_string()
 }
 
@@ -987,14 +1199,6 @@ impl AskedDispatch for AtRoot {
     ) -> Result<(), ActionCallError> {
         let run = if let Some(asked) = Asked::of(&request) {
             self.make(caller, &request, asked, context)?
-        } else if is_found(&request) {
-            let workspaces = self
-                .workspaces
-                .upgrade()
-                .ok_or_else(|| refused("this device keeps no workspaces"))?;
-            let (caller, request) = (caller.clone(), request.clone());
-            let workspace = caller.workspace().unwrap_or_default().to_owned();
-            Box::pin(async move { workspaces.found_asked(&caller, &request, &workspace).await })
         } else if self.kept.runs(&request) {
             self.kept.run(request.clone(), caller.clone())
         } else {
