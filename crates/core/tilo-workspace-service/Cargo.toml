@@ -103,7 +103,7 @@ thiserror.workspace = true
 tracing.workspace = true
 tilo-desktop-model = { path = "../../desktop/desktop-model" }
 # The toolkit-free Fluent catalogue the name it gives a workspace is read from.
-tilo-history = { path = "../../sdk/tilo-history" }
+tilo-history = { path = "../../core/tilo-history" }
 collab-types = { package = "tilo-collab-types", path = "../collab-types" }
 key-group = { package = "tilo-key-group", path = "../key-group" }
 neighbour-wire = { package = "tilo-neighbour-wire", path = "../neighbour-wire" }

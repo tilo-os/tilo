@@ -314,7 +314,7 @@ tilo-search = { version = "0.1.0", path = "../../platform/search" }
 # focused app instance's open resources and dispatch their exported actions.
 tilo-actions = { version = "0.1.0", path = "../../core/actions" }
 tilo-action-types = { version = "0.1.0", path = "../../platform/action-types" }
-tilo-history = { version = "0.1.0", path = "../../sdk/tilo-history" }
+tilo-history = { version = "0.1.0", path = "../../core/tilo-history" }
 # What a reference in rich text refers to: a person, or the catalogue's resource reference.
 tilo-reference = { version = "0.1.0", path = "../../core/reference", optional = true }
 # Who may invoke which action: grants over the published tree.

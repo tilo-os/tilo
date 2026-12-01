@@ -1155,7 +1155,7 @@ doc = false
 "tilo-git" = { path = "../../crates/engines/tilo-git", default-features = false, features = [] }
 "tilo-headless-schema" = { path = "../../crates/platform/headless-schema", default-features = false, features = [] }
 "tilo-highlight-grammars" = { path = "../../crates/ui/highlight-grammars", default-features = false, features = ["syntax-definitions"] }
-"tilo-history" = { path = "../../crates/sdk/tilo-history", default-features = false, features = [] }
+"tilo-history" = { path = "../../crates/core/tilo-history", default-features = false, features = [] }
 "tilo-host-search" = { path = "../../crates/integrations/tilo-host-search", default-features = false, features = [] }
 "tilo-identity" = { path = "../../crates/core/tilo-identity", default-features = false, features = ["test-support", "throwaway-test-identity"] }
 "tilo-identity-client" = { path = "../../crates/core/tilo-identity-client", default-features = false, features = [] }
@@ -2309,7 +2309,7 @@ doc = false
 "tilo-files" = { path = "../../crates/platform/tilo-files", default-features = false, features = ["json", "test-support", "watch"] }
 "tilo-fleet-catalogue" = { path = "../../crates/core/fleet-catalogue", default-features = false, features = [] }
 "tilo-formats" = { path = "../../crates/ui/tilo-formats", default-features = false, features = ["model"] }
-"tilo-history" = { path = "../../crates/sdk/tilo-history", default-features = false, features = [] }
+"tilo-history" = { path = "../../crates/core/tilo-history", default-features = false, features = [] }
 "tilo-image-codec" = { path = "../../crates/platform/image-codec", default-features = false, features = [] }
 "tilo-image-info" = { path = "../../crates/platform/image-info", default-features = false, features = [] }
 "tilo-local-time" = { path = "../../crates/platform/local-time", default-features = false, features = [] }
@@ -3648,7 +3648,7 @@ doc = false
 "tilo-git" = { path = "../../crates/engines/tilo-git", default-features = false, features = [] }
 "tilo-headless-schema" = { path = "../../crates/platform/headless-schema", default-features = false, features = [] }
 "tilo-highlight-grammars" = { path = "../../crates/ui/highlight-grammars", default-features = false, features = ["syntax-definitions"] }
-"tilo-history" = { path = "../../crates/sdk/tilo-history", default-features = false, features = [] }
+"tilo-history" = { path = "../../crates/core/tilo-history", default-features = false, features = [] }
 "tilo-host-search" = { path = "../../crates/integrations/tilo-host-search", default-features = false, features = [] }
 "tilo-identity" = { path = "../../crates/core/tilo-identity", default-features = false, features = ["test-support", "throwaway-test-identity"] }
 "tilo-identity-client" = { path = "../../crates/core/tilo-identity-client", default-features = false, features = [] }
@@ -4800,7 +4800,7 @@ doc = false
 "tilo-failure" = { path = "../../crates/platform/tilo-failure", default-features = false, features = [] }
 "tilo-files" = { path = "../../crates/platform/tilo-files", default-features = false, features = ["json", "test-support", "watch"] }
 "tilo-formats" = { path = "../../crates/ui/tilo-formats", default-features = false, features = ["model"] }
-"tilo-history" = { path = "../../crates/sdk/tilo-history", default-features = false, features = [] }
+"tilo-history" = { path = "../../crates/core/tilo-history", default-features = false, features = [] }
 "tilo-image-codec" = { path = "../../crates/platform/image-codec", default-features = false, features = [] }
 "tilo-image-info" = { path = "../../crates/platform/image-info", default-features = false, features = [] }
 "tilo-key-group" = { path = "../../crates/core/key-group", default-features = false, features = [] }
@@ -5473,7 +5473,7 @@ doc = false
 "tilo-fs-protocol" = { path = "../../crates/core/fs-protocol", default-features = false, features = [] }
 "tilo-headless-schema" = { path = "../../crates/platform/headless-schema", default-features = false, features = [] }
 "tilo-highlight-grammars" = { path = "../../crates/ui/highlight-grammars", default-features = false, features = [] }
-"tilo-history" = { path = "../../crates/sdk/tilo-history", default-features = false, features = [] }
+"tilo-history" = { path = "../../crates/core/tilo-history", default-features = false, features = [] }
 "tilo-identity" = { path = "../../crates/core/tilo-identity", default-features = false, features = [] }
 "tilo-identity-client" = { path = "../../crates/core/tilo-identity-client", default-features = false, features = [] }
 "tilo-image-codec" = { path = "../../crates/platform/image-codec", default-features = false, features = [] }

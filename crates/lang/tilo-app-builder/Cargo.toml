@@ -41,7 +41,7 @@ runtime-bundle = { version = "0.1.0", package = "tilo-runtime-bundle", path = ".
 blake3.workspace = true
 tilo-caps = { version = "0.1.0", path = "../../sdk/tilo-caps" }
 # History's message convention, which `check` lists missing messages by.
-tilo-history = { version = "0.1.0", path = "../../sdk/tilo-history" }
+tilo-history = { version = "0.1.0", path = "../../core/tilo-history" }
 # The window actions an app publishes, bound from what collab-types declares.
 tilo-resource-macros = { version = "0.1.0", path = "../../core/tilo-resource-macros" }
 # The form a surface is kept by, whose hash `install-app` names.

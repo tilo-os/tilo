@@ -119,7 +119,7 @@ names are stable even when directories move.
 | Resources, actions and their macros | `crates/core/tilo-resource`, `crates/core/tilo-resource-macros` |
 | UI toolkit: widgets, layout, text, headless testing | `crates/ui/ui-core` |
 | The toolkit's rendering pipeline: render worker, retained raster targets, strips, GPU video | `crates/ui/ui-render` |
-| History, search | `crates/sdk/tilo-history`, `crates/platform/search` |
+| History, search | `crates/core/tilo-history`, `crates/platform/search` |
 | Example apps, one idea each | `examples/apps` |
 | First-party apps | `apps/` ([list](../../apps/README.md)) |
 | Identity, MLS groups, action policy, collaboration state | `crates/core/` (`tilo-user-identity`, `tilo-device-identity`, `key-group`, `action-policy`, `tilo-peer-state`) |

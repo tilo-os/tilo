@@ -120,7 +120,7 @@ hex.workspace = true
 tilo-formats = { version = "0.1.0", path = "../../ui/tilo-formats" }
 tilo-wake.workspace = true
 # The platform's phrases the standard library's frames say, without the toolkit.
-tilo-history = { version = "0.1.0", path = "../../sdk/tilo-history" }
+tilo-history = { version = "0.1.0", path = "../../core/tilo-history" }
 # The device's clock, which is the person's: the same clock their window's dates and days read
 # by, so what an instance writes as today is the day their window shows it under.
 tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }

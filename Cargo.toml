@@ -119,7 +119,7 @@ members = [
     "crates/sdk/runner-native",
     "crates/sdk/tilo-app",
     "crates/sdk/tilo-caps",
-    "crates/sdk/tilo-history",
+    "crates/core/tilo-history",
     "crates/ui/tilo-cpu-raster",
     "crates/ui/ui-kms",
     "crates/engines/tilo-webview",

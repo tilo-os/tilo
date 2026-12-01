@@ -190,7 +190,7 @@ ignored = ["blake3", "jiff", "tilo-secrets"]
 url.workspace = true
 test-http = { package = "tilo-test-http", path = "../../tools/test-http" }
 # The sentences History shows for the resource's changes.
-tilo-history = { path = "../../crates/sdk/tilo-history" }
+tilo-history = { path = "../../crates/core/tilo-history" }
 tilo-test-env = { path = "../../tools/test-env" }
 tilo-ui-base = { version = "0.1.0", path = "../../crates/ui/ui-base", default-features = false }
 ui = { package = "tilo-ui-app", path = "../../crates/ui/ui-app", features = ["test-support", "model", "host"] }
