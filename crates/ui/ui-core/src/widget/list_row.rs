@@ -3657,7 +3657,12 @@ impl Widget for ListRow {
         path: &tilo_ui_base::widget::ModelPath,
     ) -> bool {
         let id = self.activation.id().to_owned();
-        if target == id {
+        // The list's own press for the row, handed to the row first by a list that opens nothing
+        // itself: a row whose view says what activating it opens runs that, as a pointer's press
+        // on it does, rather than leaving the list only to select it.
+        let the_lists_press_for_it =
+            self.activation.is_bound() && self.list_action.as_deref() == Some(target);
+        if target == id || the_lists_press_for_it {
             return self.perform_action(action, &[], state, path);
         }
         if target.strip_prefix(id.as_str()) == Some("/check") {

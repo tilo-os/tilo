@@ -198,6 +198,48 @@ tilo_test_env::scenario! {
             1,
             "the row's own activate ran, not only its selection"
         );
+
+        // The same rows in a list that chooses: each row is published as the list's own press for
+        // it, and activating it by that name still runs what the row opens.
+        let chosen = Rc::new(RefCell::new(Vec::new()));
+        let chooses = Rc::clone(&chosen);
+        let opened_row = Rc::clone(&count);
+        let model = VecListModel::new(vec![10_u64, 20], |key| *key).unwrap();
+        let mut list = VirtualList::new(model, 24.0, move |_, _, key| {
+            let opened = Rc::clone(&opened_row);
+            Box::new(
+                crate::widget::ListRow::new(key.to_string(), "Row twenty")
+                    .on_open(move || opened.set(opened.get() + 1)),
+            )
+        })
+        .with_viewport_height(100.0)
+        .with_semantic_key(u64::to_string)
+        .on_select(move |key, _| chooses.borrow_mut().push(key));
+        let _ = lay_out(&mut list, 300.0);
+        fn targets(node: &tilo_ui_base::a11y::AccessNode, out: &mut Vec<String>) {
+            out.extend(node.action_target.clone());
+            node.children.iter().for_each(|child| targets(child, out));
+        }
+        let mut named = Vec::new();
+        if let Some(node) = Widget::accessibility(&list) {
+            targets(&node, &mut named);
+        }
+        assert!(
+            named.iter().any(|target| target == "key:20"),
+            "the row is the list's press for it: {named:?}"
+        );
+        assert!(Widget::perform_semantic_action(
+            &mut list,
+            "key:20",
+            &tilo_ui_base::a11y::Action::Activate,
+            &mut tilo_ui_base::widget::Edits::lend(&mut AutoCommit::new()),
+            &automerge::ROOT,
+        ));
+        assert_eq!(
+            opened.get(),
+            2,
+            "a choosing list's row still opens what it stands for"
+        );
     }
 }
 
