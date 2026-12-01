@@ -640,4 +640,87 @@ tilo_test_env::scenario! {
             "their session here is offered {here:?}: this device's apps beside the workspace's"
         );
     }
+    phase the_machines_own_program_is_offered_to_the_person_at_this_device;
+    // A computer's own program (its Chromium, its text editor) is no Tilo package: it is an
+    // entry the machine keeps, offered to the person here as `applications.host-app`.
+    {
+        struct Hosts;
+        impl crate::services::LauncherServices for Hosts {
+            fn applications(&self) -> Vec<crate::services::LaunchableApplication> {
+                vec![
+                    crate::services::LaunchableApplication {
+                        capabilities: Vec::new(),
+                        package_id: NOTES.into(),
+                        display_name: "Notes".into(),
+                        unconfined: false,
+                        offers: Vec::new(),
+                        surface: None,
+                    },
+                    crate::services::LaunchableApplication {
+                        capabilities: Vec::new(),
+                        package_id: "host:chromium-browser".into(),
+                        display_name: "Chromium Web Browser".into(),
+                        unconfined: true,
+                        offers: Vec::new(),
+                        surface: None,
+                    },
+                ]
+            }
+            fn launch(
+                &self,
+                _: &str,
+                _: &tilo_desktop_model::Workspace,
+                _: Option<&str>,
+                _: &crate::services::LaunchPlace,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            fn attest_process(&self, _: u32, _: &str, _: &str) -> bool {
+                false
+            }
+        }
+        let workspace = workspace();
+        let workspace_id = workspace.id().to_string();
+        let state = broker_with(Arc::new(Hosts), vec![workspace], true);
+        let person = Caller::local_person("owner".to_owned()).in_workspace(&workspace_id);
+        let page = state
+            .action_query(
+                &person,
+                &CatalogueQuery {
+                    provider: Some(workspace_provider(&workspace_id)),
+                    max_results: tilo_actions::remote::MAX_CATALOGUE_PAGE,
+                    ..CatalogueQuery::default()
+                },
+            )
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("the broker answers");
+        let page = page.expect("the query is answered");
+        let listed: Vec<(String, String, String)> = page
+            .rows
+            .iter()
+            .map(|row| {
+                (
+                    row.app_id.clone(),
+                    row.resource.kind.clone(),
+                    row.resource.id.clone(),
+                )
+            })
+            .collect();
+        let host = page
+            .rows
+            .iter()
+            .find(|row| row.app_id == "host:chromium-browser")
+            .unwrap_or_else(|| panic!("the machine's Chromium is offered: {listed:?}"));
+        assert_eq!(
+            host.resource.kind, "applications.host-app",
+            "a program the machine keeps is offered as one"
+        );
+        assert_eq!(
+            host.action.as_ref().map(|action| action.address.action.as_str()),
+            Some(APPLICATION_OPEN_ACTION),
+            "with the open the catalogue names"
+        );
+    }
 }
