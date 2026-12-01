@@ -4175,6 +4175,7 @@ impl ResourceStore {
         }
     }
 
+    #[allow(clippy::too_many_lines, reason = "one dispatch over Mutation variants")]
     fn apply_to(&self, txn: Txn, at: &ResourceRef, m: &Mutation) -> Result<Applied, StoreError> {
         if let Some(applied) = self.apply_structure(txn, at, m)? {
             return Ok(applied);
