@@ -80,8 +80,8 @@ use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler};
 use iroh::{Endpoint, EndpointAddr};
 use neighbour_wire::actions::{
-    ANSWERS_NONE_PASSED, ActionReplayWindow, ActionServiceFrame, DeviceAction, NO_LINK,
-    NOT_OF_WORKSPACE, SignedDeviceAction, unpassed,
+    ANSWERS_NONE_PASSED, ActionReplayWindow, ActionServiceFrame, ActionSignatureError,
+    DeviceAction, NO_LINK, NOT_OF_WORKSPACE, SignedDeviceAction, unpassed,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
@@ -1895,6 +1895,62 @@ struct Admitted {
     dispatcher: Arc<dyn ActionProvider + Send + Sync>,
 }
 
+/// What one way of delivering a request came to.
+enum Delivered {
+    /// The device answered: its answer.
+    Answered(Vec<u8>),
+    /// The device refused the signed action as one it admitted already: the other way's copy of
+    /// the request reached it first.
+    Replayed(Vec<u8>),
+    /// This way reached no answer.
+    Failed(String),
+}
+
+/// [`Delivered::Failed`] for a device this one holds no way of reaching at all, as [`offline`]
+/// says it.
+const OFFLINE: &str = "the device has no way of reaching it";
+
+/// Wait for `own` and `through`, the two ways one request is delivered, and answer with what it
+/// came to: the first answer; and where a way is refused as a replay, the other way's copy of the
+/// request is the one that reached the device, so its answer is the request's whichever arrives
+/// later. A replay is reported only when it is all that came, and two ways that answered nothing
+/// are both reasons.
+async fn settled(
+    own: impl Future<Output = Delivered>,
+    through: impl Future<Output = Delivered>,
+) -> Result<Vec<u8>, (Option<String>, Option<String>)> {
+    tokio::pin!(own, through);
+    let (mut own_done, mut through_done) = (false, false);
+    let (mut own_failed, mut through_failed) = (None, None);
+    let mut replayed: Option<Vec<u8>> = None;
+    loop {
+        if own_done && through_done {
+            return match replayed {
+                Some(answer) => Ok(answer),
+                None => Err((own_failed, through_failed)),
+            };
+        }
+        tokio::select! {
+            delivered = &mut own, if !own_done => {
+                own_done = true;
+                match delivered {
+                    Delivered::Answered(answer) => return Ok(answer),
+                    Delivered::Replayed(answer) => replayed = replayed.or(Some(answer)),
+                    Delivered::Failed(why) => own_failed = Some(why),
+                }
+            }
+            delivered = &mut through, if !through_done => {
+                through_done = true;
+                match delivered {
+                    Delivered::Answered(answer) => return Ok(answer),
+                    Delivered::Replayed(answer) => replayed = replayed.or(Some(answer)),
+                    Delivered::Failed(why) => through_failed = Some(why),
+                }
+            }
+        }
+    }
+}
+
 impl ProtocolHandler for ActionService {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         self.serve(connection)
@@ -2423,7 +2479,7 @@ impl Device {
             |error| tilo_actions::remote::ActionCallError::unavailable(error.to_string()),
         )?;
         let answer = match asked {
-            Some((host, message)) => self.either(host, &message, &bytes).await?,
+            Some((host, message)) => Box::pin(self.either(host, &message, &bytes)).await?,
             None => self.exchange(&bytes).await?,
         };
         RemoteActionFrame::decode(&answer)
@@ -2444,55 +2500,79 @@ impl Device {
         let Way::Dial { endpoint, addr } = &self.way else {
             return self.exchange(bytes).await;
         };
+        let replayed = |answer: &[u8]| {
+            let message = RemoteActionFrame::decode(answer).map(|frame| frame.message);
+            message.as_ref().ok()
+                == tilo_actions::remote::refuse(
+                    asked,
+                    tilo_actions::remote::ActionCallError::Refused {
+                        reason: ActionSignatureError::Replayed.to_string(),
+                    },
+                )
+                .as_ref()
+        };
         let own = async {
-            self.exchange(bytes)
-                .await
-                .map_err(|error| error.to_string())
+            match self.exchange(bytes).await {
+                Ok(answer) if replayed(&answer) => Delivered::Replayed(answer),
+                Ok(answer) => Delivered::Answered(answer),
+                Err(error) => Delivered::Failed(error.to_string()),
+            }
         };
         let through = async {
-            let answer = host
-                .exchange(bytes)
-                .await
-                .map_err(|error| error.to_string())?;
+            let answer = match host.exchange(bytes).await {
+                Ok(answer) => answer,
+                Err(error) => return Delivered::Failed(error.to_string()),
+            };
             let message = RemoteActionFrame::decode(&answer).map(|frame| frame.message);
-            for why in [NO_LINK, NOT_OF_WORKSPACE, ANSWERS_NONE_PASSED] {
+            for why in [NOT_OF_WORKSPACE, ANSWERS_NONE_PASSED] {
                 let reason = unpassed(self.target, why);
-                let refused = tilo_actions::remote::ActionCallError::Refused {
-                    reason: reason.clone(),
-                };
+                let refused = tilo_actions::remote::ActionCallError::Refused { reason };
                 if message.as_ref().ok() == tilo_actions::remote::refuse(asked, refused).as_ref() {
-                    return Err(reason);
+                    return Delivered::Failed(unpassed(self.target, why));
                 }
             }
-            Ok(answer)
-        };
-        tokio::pin!(own, through);
-        let (mut own_failed, mut through_failed) = (None, None);
-        loop {
-            tokio::select! {
-                answer = &mut own, if own_failed.is_none() => match answer {
-                    Ok(answer) => return Ok(answer),
-                    Err(why) => own_failed = Some(why),
-                },
-                answer = &mut through, if through_failed.is_none() => match answer {
-                    Ok(answer) => return Ok(answer),
-                    Err(why) if why != unpassed(self.target, NO_LINK) => {
-                        through_failed = Some(why);
-                    }
-                    Err(why) => match endpoint.remote_info(addr.id).await {
-                        Some(known) if known.addrs().any(|addr| {
-                            matches!(addr.usage(), iroh::endpoint::TransportAddrUsage::Active)
-                        }) => through_failed = Some(why),
-                        _ => return Err(offline(self.target)),
+            // The host holds no link to the device: the direct way is all there is for it.
+            if message.as_ref().ok()
+                == tilo_actions::remote::refuse(
+                    asked,
+                    tilo_actions::remote::ActionCallError::Refused {
+                        reason: unpassed(self.target, NO_LINK),
                     },
-                },
+                )
+                .as_ref()
+            {
+                let active = matches!(endpoint.remote_info(addr.id).await, Some(known) if known.addrs().any(|addr| {
+                    matches!(addr.usage(), iroh::endpoint::TransportAddrUsage::Active)
+                }));
+                return Delivered::Failed(if active {
+                    unpassed(self.target, NO_LINK)
+                } else {
+                    OFFLINE.to_owned()
+                });
             }
-            if let (Some(own), Some(through)) = (&own_failed, &through_failed) {
-                return Err(unavailable(&format!(
-                    "device {} answered neither at its own address ({own}) nor through its \
-                     workspace's host ({through})",
-                    hex::encode(&self.target[..8])
-                )));
+            if replayed(&answer) {
+                Delivered::Replayed(answer)
+            } else {
+                Delivered::Answered(answer)
+            }
+        };
+        match settled(own, through).await {
+            Ok(answer) => Ok(answer),
+            Err((own_failed, through_failed)) => {
+                let offline_way = own_failed.as_deref() == Some(OFFLINE)
+                    || through_failed.as_deref() == Some(OFFLINE);
+                if offline_way {
+                    return Err(offline(self.target));
+                }
+                match (own_failed, through_failed) {
+                    (Some(own), Some(through)) => Err(unavailable(&format!(
+                        "device {} answered neither at its own address ({own}) nor through its \
+                         workspace's host ({through})",
+                        hex::encode(&self.target[..8])
+                    ))),
+                    (Some(why), None) | (None, Some(why)) => Err(unavailable(&why)),
+                    (None, None) => Err(unavailable("the device answered nothing")),
+                }
             }
         }
     }
@@ -3375,6 +3455,48 @@ mod exchange_tests {
         assert!(
             matches!(answer, Some(Err(ActionCallError::Unavailable { .. }))),
             "the call says the device did not answer: {answer:?}"
+        );
+    }
+
+    /// A way refused as a replay is the other way's copy having reached the device: the request's
+    /// answer is the other way's, whichever arrives later, and the replay never answers the
+    /// caller.
+    #[tokio::test]
+    async fn a_replayed_way_never_wins_over_the_other_ways_answer() {
+        let answered = settled(
+            std::future::ready(Delivered::Replayed(b"already admitted".to_vec())),
+            async {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                Delivered::Answered(b"kept".to_vec())
+            },
+        )
+        .await;
+        assert_eq!(answered, Ok(b"kept".to_vec()));
+    }
+
+    /// Both ways answer nothing: the caller hears both reasons; and a replay is said only when it
+    /// is all that came.
+    #[tokio::test]
+    async fn both_ways_refusing_answer_the_caller_in_words() {
+        let both = settled(
+            std::future::ready(Delivered::Failed("its address said nothing".to_owned())),
+            std::future::ready(Delivered::Failed("its host said nothing".to_owned())),
+        )
+        .await
+        .expect_err("neither way answered");
+        assert!(
+            both.0.is_some() && both.1.is_some(),
+            "both ways' reasons are said: {both:?}"
+        );
+        let replayed = settled(
+            std::future::ready(Delivered::Replayed(b"already admitted".to_vec())),
+            std::future::ready(Delivered::Failed("its host said nothing".to_owned())),
+        )
+        .await;
+        assert_eq!(
+            replayed,
+            Ok(b"already admitted".to_vec()),
+            "a replay is said only when it is all that came"
         );
     }
 }
