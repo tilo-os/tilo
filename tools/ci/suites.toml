@@ -1476,6 +1476,7 @@ inputs = [
   "os/components.toml", "os/scripts/install-components.py",
   "os/dev/install-board-layer.sh", "os/usr/lib/systemd/system/tilo-board-headless-session@.service",
   "os/usr/libexec/tilo-seat-session", "os/usr/libexec/tilo-session",
+  "os/usr/lib/systemd/system/tilo-account-session@.service",
   "os/usr/share/tilo/system-interfaces.toml", "tools/font-catalog.py",
   "crates/ui/ui-core/assets/fonts/**",
   # The session file must start the login wrapper.

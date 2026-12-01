@@ -91,6 +91,7 @@ RUN cc -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared /tmp/build-clock.c -o /b
 FROM scratch AS dev-inputs
 COPY os/components.toml /tilo/os/
 COPY os/usr/libexec/tilo-session /tilo/os/usr/libexec/
+COPY os/usr/lib/systemd/system/tilo-account-session@.service /tilo/os/usr/lib/systemd/system/
 COPY os/usr/lib/systemd/user/tilo-ush.service /tilo/os/usr/lib/systemd/user/
 COPY os/usr/share/tilo/system-interfaces.toml /tilo/os/usr/share/tilo/
 # The node files the manifest places beside the daemon (`@manifest/...`).
