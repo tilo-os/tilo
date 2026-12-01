@@ -1764,15 +1764,15 @@ def row_of(session: Session, window: dict | None, name: str) -> dict | None:
     return min(places, key=lambda target: target["rect"][1]) if places else None
 
 
-def show_sidebar(session: Session, window: dict | None, name: str) -> None:
+def show_sidebar(session: Session, window: dict | None, name: str) -> bool:
     """Nothing when the row `name` stands in the window's sidebar already; else press
     the window's own Show sidebar, where the window is narrow enough to show one
     column at a time and keeps its places behind that button: what a person does
-    before they pick a place there."""
+    before they pick a place there. Answers whether it pressed it."""
     if row_of(session, window, name) is not None:
-        return
+        return False
     if window is None or window.get("rect") is None:
-        return
+        return False
     x, y, w, h = window["rect"]
     for target in targets_of(session, ["Show sidebar"]):
         if target.get("name") != "Show sidebar" or not drawn(target):
@@ -1780,7 +1780,8 @@ def show_sidebar(session: Session, window: dict | None, name: str) -> None:
         tx, ty, tw, th = target["rect"]
         if tx >= x and ty >= y and tx + tw <= x + w and ty + th <= y + h:
             session.click_at(tx + tw / 2, ty + th / 2)
-            return
+            return True
+    return False
 
 
 def press(session: Session, selector, verb: str = "activate") -> dict:
@@ -2863,6 +2864,23 @@ class Walk:
     #: just before it may have made the control — a tab's content, a page a
     #: button opened — and a person presses it once they see it, not before.
     PRESS_ANY_WITHIN = 5.0
+    #: How long a `wait_for` looks for a control on screen before it opens the window's own Show
+    #: sidebar: a control the column behind it keeps is found there, and one a menu opens is not.
+    SHOWN_BEHIND_SIDEBAR_WITHIN = 5.0
+
+    def show_sidebar_for(self, offered) -> bool:
+        """Press the walk's window's own Show sidebar once when none of `offered` is on screen
+        and the window keeps its places behind that button, as a person does before they pick
+        one: a window narrow enough shows one column at a time. Answers whether it pressed it."""
+        window = self.window_of()
+        if window is None or window.get("rect") is None:
+            return False
+        if any(named_in(targets_of(self.session, offered), selector) for selector in offered):
+            return False
+        names = [selector for selector in offered if isinstance(selector, str)]
+        if not names:
+            return False
+        return show_sidebar(self.session, window, names[0])
 
     def op_press_any(self, value) -> dict:
         """Press the first of `selectors` the version offers, and say which: a
@@ -2883,7 +2901,15 @@ class Walk:
             selector, found = until_shown(f"a control of {offered}", first_offered,
                                           self.PRESS_ANY_WITHIN, 0.05)
         except Failed:
-            return {"pressed": None, "offered_none": offered}
+            # A narrow window keeps its places behind its own Show sidebar: a person opens it
+            # before picking one, and the look after it finds the control that was behind it.
+            if not self.show_sidebar_for(offered):
+                return {"pressed": None, "offered_none": offered}
+            try:
+                selector, found = until_shown(f"a control of {offered}", first_offered,
+                                              self.PRESS_ANY_WITHIN, 0.05)
+            except Failed:
+                return {"pressed": None, "offered_none": offered}
         press(self.session, selector)
         return {"pressed": selector, **self.identity(found)}
 
@@ -3246,11 +3272,20 @@ class Walk:
             # A control the window draws: a menu's item stands nowhere until its
             # menu opens, and a press aimed at it before then lands on nothing.
             wanted = value["shown"]
-            target = until_shown(
-                f"the control {wanted!r} to be drawn",
-                lambda: (lambda target: target if target is not None and drawn(target) else None)(
-                    control(self.session, wanted)),
-                30)
+
+            def shown() -> dict | None:
+                found = control(self.session, wanted)
+                return found if found is not None and drawn(found) else None
+
+            try:
+                target = until_shown(f"the control {wanted!r} to be drawn", shown,
+                                     self.SHOWN_BEHIND_SIDEBAR_WITHIN)
+            except Failed:
+                # A narrow window keeps its places behind its own Show sidebar: a person opens it
+                # before they look for one, and the wait goes on with the column it opened.
+                if not self.show_sidebar_for([wanted]):
+                    raise
+                target = until_shown(f"the control {wanted!r} to be drawn", shown, 25)
             return {"shown": wanted, **self.identity(target)}
         selector = pick(value, self.variant)
         target = until_shown(f"the control {selector!r}", lambda: control(self.session, selector), 30)

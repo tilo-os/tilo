@@ -1136,6 +1136,9 @@ class APressOfAControlTheStepBeforeRevealed(unittest.TestCase):
             self.pressed.append(name)
             return {"ok": {}}
 
+        def windows(self, app=None):
+            return []
+
     def walked(self, session):
         walked = walk.Walk({"tl": {"id": "so.tilo.api-tester"}, "steps": []}, "tl",
                            Path("/nonexistent"), Path("/nonexistent"), session=session)
@@ -2134,6 +2137,63 @@ class AnOpenOfAShownAppRaisesIt(unittest.TestCase):
         self.assertEqual(found["opened"], "so.tilo.chat")
         self.assertEqual(session.raised, ["so.tilo.chat"],
                          "the shown app is asked to open again, raising its window")
+
+
+class AControlBehindANarrowWindowsSidebar(unittest.TestCase):
+    """A window narrow enough to show one column at a time keeps its places behind its own Show
+    sidebar: a step's wait and press open it first, as a person does, and find the control after."""
+
+    class Session:
+        """The window, its Show sidebar, and the places the button keeps until it is pressed."""
+
+        def __init__(self):
+            self.opened = False
+            self.clicks = []
+            self.pressed = []
+
+        def windows(self, app=None):
+            return [{"app_id": app, "frames": 1, "tab": 7,
+                     "rect": [0.0, 0.0, 600.0, 700.0]}]
+
+        def targets(self, names=(), identities=(), prefixes=(), doing=()):
+            found = [{"name": "Show sidebar",
+                      "identity": "tl:so.tilo.chat:root-1\u001fshow_sidebar",
+                      "rect": [8.0, 8.0, 32.0, 32.0], "level": None}]
+            if self.opened:
+                found.append({"name": "Sub-agents",
+                              "identity": "tl:so.tilo.chat:root-1\u001fsub_agents",
+                              "rect": [10.0, 60.0, 120.0, 24.0], "level": None})
+            return found
+
+        def click_at(self, x, y):
+            self.opened = True
+            self.clicks.append((x, y))
+
+        def click_named(self, name, verb="activate"):
+            self.pressed.append(name)
+
+    def walk_with(self, session):
+        import tempfile
+        out = Path(tempfile.mkdtemp(prefix="app-walk-sidebar-"))
+        walked = walk.Walk({"tl": {"id": "so.tilo.chat"}, "steps": []}, "tl", out, out / "state",
+                           session=session)
+        walked.PRESS_ANY_WITHIN = 0.05
+        walked.SHOWN_BEHIND_SIDEBAR_WITHIN = 0.05
+        return walked
+
+    def test_a_press_opens_the_sidebar_it_was_behind(self):
+        session = self.Session()
+        found = self.walk_with(session).op_press_any(["Sub-agents"])
+        self.assertEqual(found["pressed"], "Sub-agents")
+        self.assertEqual(session.clicks, [(24.0, 24.0)],
+                         "the window's Show sidebar is pressed where it stands")
+        self.assertEqual(session.pressed, ["Sub-agents"], "then the place behind it is pressed")
+
+    def test_a_wait_for_a_control_behind_the_sidebar_opens_it_then_finds_it(self):
+        session = self.Session()
+        found = self.walk_with(session).op_wait_for({"shown": "Sub-agents"})
+        self.assertEqual(found["shown"], "Sub-agents")
+        self.assertEqual(session.clicks, [(24.0, 24.0)])
 
 
 class HoldingEachOpenToTheBar(unittest.TestCase):
