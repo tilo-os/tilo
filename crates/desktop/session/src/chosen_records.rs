@@ -115,6 +115,8 @@ mod tests {
             app: "so.tilo.notes".to_owned(),
             kind: "read".to_owned(),
             host: std::path::PathBuf::from("/home/ada/plan.txt"),
+            on: String::new(),
+            node: String::new(),
         }];
         store.keep(held.clone());
         assert_eq!(store.load(), held);

@@ -161,7 +161,7 @@
         {
           "must": [
             "Notes",
-            "$FILES/Shared plan.md",
+            "Shared plan.md",
             "Take back"
           ]
         }
@@ -180,7 +180,7 @@
         },
         {
           "must_not": [
-            "$FILES/Shared plan.md"
+            "Shared plan.md"
           ]
         }
       ]

@@ -952,7 +952,15 @@ fn copies(downloaded: &DownloadedProgram) -> Vec<String> {
 /// Where the record `record` is now, under the workspace mounts this device has: the mount's
 /// exact record index, one bounded read. A file or a folder: what a grant names.
 pub fn workspace_resource(record: [u8; 16]) -> Option<PathBuf> {
+    workspace_node(record).map(|(host, _)| host)
+}
+
+/// The record `record` as the workspace's own reading names it: where it stands on this device's
+/// mounts, and its path in the workspace's tree — the one address every view of the tree names
+/// the node by (`Plans/trip.md`), never the host path the mount gives it.
+pub fn workspace_node(record: [u8; 16]) -> Option<(PathBuf, String)> {
     let id = uuid::Uuid::from_bytes(record);
+    // What the tree path is joined by: one step per component, never the mount's own path.
     for root in workspace_roots() {
         let name = format!(
             "{}{id}",
@@ -981,7 +989,7 @@ pub fn workspace_resource(record: [u8; 16]) -> Option<PathBuf> {
         {
             continue;
         }
-        return Some(root.join(path));
+        return Some((root.join(path), relative.to_owned()));
     }
     None
 }

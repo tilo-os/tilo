@@ -598,6 +598,9 @@ pub(crate) struct DeviceLists {
     /// The passing notice last published, so one appearing, changing or going is a reading that
     /// moved.
     pub(crate) notice_seen: Option<ui::window_toolbar::ToolbarNotice>,
+    /// The files the person chose for apps outside any workspace: what a choice's node is read
+    /// against where the workspaces stand.
+    pub(crate) chosen: Option<std::sync::Arc<tilo_dialogs::chosen::ChosenTable>>,
 }
 
 /// The pieces a session's shell is made of, once: the same agent sessions, surfaces and records
@@ -629,6 +632,9 @@ pub(crate) struct Shared {
     pub(crate) wallpapers: std::sync::Arc<crate::wallpapers::Wallpapers>,
     /// The content a chosen file's address names, kept on the device's one shelf.
     pub(crate) content: std::sync::Arc<crate::record_content::RecordContent>,
+    /// The files the person chose for apps outside any workspace: the table a choice's node is
+    /// read against where the workspaces stand.
+    pub(crate) chosen: Option<std::sync::Arc<tilo_dialogs::chosen::ChosenTable>>,
 }
 
 /// A factory making the session's shell: called once for the shell's own service and once for the
@@ -654,6 +660,7 @@ pub(crate) fn device_lists_from(shared: Shared) -> impl Fn() -> DeviceLists {
         lists_source: shared.lists.clone(),
         wallpapers: std::sync::Arc::clone(&shared.wallpapers),
         content: std::sync::Arc::clone(&shared.content),
+        chosen: shared.chosen.clone(),
         lists: None,
         notice_seen: None,
     }
@@ -779,17 +786,40 @@ impl DeviceLists {
                 ),
                 current: self.chosen_style.borrow().1.clone(),
             })),
-            FOLDERS_RESOURCE => Some(reading(&Folders {
-                folders: self
+            FOLDERS_RESOURCE => {
+                let folders: Vec<Folder> = self
                     .folders
                     .get()
                     .folders
                     .into_iter()
                     .map(Folder::from)
-                    .collect(),
-                cloud: cloud_mounts(),
-                cloud_ready: cloud_ready(),
-            })),
+                    .collect();
+                // The chosen files' table reads a choice's node against where the person's
+                // workspaces stand: the folder each tree is projected at here, and the roots the
+                // mount's `.workspaces/<id>` layout stands under. A choice names a node only when
+                // its path lies under one of these, never because a folder is called
+                // `.workspaces`.
+                if let Some(chosen) = &self.chosen {
+                    chosen.set_mounts(tilo_dialogs::chosen::Mounts {
+                        projected: folders
+                            .iter()
+                            .filter(|folder| !folder.path.is_empty())
+                            .map(|folder| {
+                                (
+                                    folder.workspace.clone(),
+                                    std::path::PathBuf::from(&folder.path),
+                                )
+                            })
+                            .collect(),
+                        layout: tilo_app_launch::downloaded::workspace_roots(),
+                    });
+                }
+                Some(reading(&Folders {
+                    folders,
+                    cloud: cloud_mounts(),
+                    cloud_ready: cloud_ready(),
+                }))
+            }
             SEARCH_RESOURCE => Some(reading(&self.search())),
             WALLPAPER_RESOURCE => Some(reading(&self.wallpaper())),
             LAUNCHPAD_RESOURCE => Some(reading(&Launchpad {

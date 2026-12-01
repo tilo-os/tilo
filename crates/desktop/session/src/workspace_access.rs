@@ -452,28 +452,41 @@ struct EmojiOpen {
     record: FollowedResource<EmojiRecord>,
 }
 
-/// The host paths record ids were read as, at the mounts' revision they were read at.
+/// The host paths, and the workspace tree paths, record ids were read as, at the mounts'
+/// revision they were read at.
 #[derive(Default)]
 struct Paths {
     at: Option<u64>,
-    resolved: std::collections::HashMap<[u8; 16], Option<PathBuf>>,
+    resolved: std::collections::HashMap<[u8; 16], Option<(PathBuf, String)>>,
 }
 
 impl Paths {
-    /// The host path of `record` as the mounts at `mounts` say: read from the record index when
-    /// the mounts moved since the ones held, or when `record` was not found before. A record the
-    /// mounts do not hold yet — a mount that is not up — is no path kept, so it is looked for
-    /// again the next time the reading is read.
-    fn of(&mut self, mounts: u64, record: [u8; 16]) -> Option<&PathBuf> {
+    /// The record `record` as the mounts at `mounts` say: where it stands on the host, and its
+    /// path in the workspace's tree. Read from the record index when the mounts moved since the
+    /// ones held, or when `record` was not found before. A record the mounts do not hold yet — a
+    /// mount that is not up — is no path kept, so it is looked for again the next time the
+    /// reading is read.
+    fn node(&mut self, mounts: u64, record: [u8; 16]) -> Option<&(PathBuf, String)> {
         if self.at != Some(mounts) {
             self.resolved.clear();
             self.at = Some(mounts);
         }
         if let std::collections::hash_map::Entry::Vacant(hole) = self.resolved.entry(record) {
-            let found = tilo_app_launch::downloaded::workspace_resource(record)?;
+            let found = tilo_app_launch::downloaded::workspace_node(record)?;
             hole.insert(Some(found));
         }
         self.resolved.get(&record).and_then(Option::as_ref)
+    }
+
+    /// The host path of `record` as the mounts at `mounts` say: what a caller reaching the file
+    /// asks for.
+    fn of(&mut self, mounts: u64, record: [u8; 16]) -> Option<&PathBuf> {
+        self.node(mounts, record).map(|(host, _)| host)
+    }
+
+    /// The workspace's own path of `record`: the one address the tree's views name the node by.
+    fn tree_path(&mut self, mounts: u64, record: [u8; 16]) -> Option<&str> {
+        self.node(mounts, record).map(|(_, tree)| tree.as_str())
     }
 }
 
@@ -2265,9 +2278,9 @@ fn entry_of(
     ) {
         (Some(app), Some(record)) if app == fs_protocol::tree::FILES_APP => {
             let uuid = uuid::Uuid::parse_str(record).ok()?;
-            paths
-                .of(mounts, *uuid.as_bytes())
-                .map(|path| path.to_string_lossy().into_owned())?
+            // The node's address in the workspace's tree, which every view of it names it by;
+            // the host path the mount gives it is this device's own name for the same node.
+            paths.tree_path(mounts, *uuid.as_bytes())?.to_owned()
         }
         _ => return None,
     };
@@ -2331,8 +2344,16 @@ fn chosen_entry(key: &AppKey, token: &str, held: &tilo_dialogs::chosen::Chosen) 
         "expiry": tilo_ui_base::format::lifetime(tilo_action_types::Lifetime::UntilRevoked),
         "granted_by": name,
         "app": key.app(),
-        "path": held.host.to_string_lossy(),
-        "workspace": key.workspace(),
+        "path": if held.on.is_empty() {
+            held.host.to_string_lossy().into_owned()
+        } else {
+            held.node.clone()
+        },
+        "workspace": if held.on.is_empty() {
+            key.workspace()
+        } else {
+            held.on.as_str()
+        },
         "holder_kind": "app",
         "granted_by_name": name,
         "granted_by_kind": "you",
@@ -2832,6 +2853,8 @@ mod tests {
             reference: PathBuf::from("/run/tilo/chosen/records/t/plan.md"),
             name: "plan.md".to_owned(),
             host: PathBuf::from("/home/ada/plan.md"),
+            on: String::new(),
+            node: String::new(),
             kind: ChosenKind::Read,
             save_sibling: None,
         };

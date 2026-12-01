@@ -1118,6 +1118,10 @@ impl Session {
             invite_link,
             wallpapers: std::sync::Arc::clone(&wallpapers),
             content: std::sync::Arc::clone(&record_content),
+            chosen: options
+                .desktop
+                .as_ref()
+                .map(|desktop| std::sync::Arc::clone(desktop.chosen())),
         });
         let shell_service = shell();
         // Whether the desktop's focus is the shell's views rather than a window: written every

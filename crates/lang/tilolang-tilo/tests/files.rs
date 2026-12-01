@@ -1426,11 +1426,10 @@ fn a_device_path_in_the_mounts_layout_opens_the_tree() {
     );
 }
 
-/// The access reading names a grant by the host path its node stands at, and the window names
-/// the file by the tree's own path: the grant reaches the file shown beside it, with who gave it
-/// and the control that takes it back.
+/// A grant names its node by the workspace's own path, as the window does: it reaches the file
+/// shown beside it, with who gave it and the control that takes it back.
 #[test]
-fn a_grant_named_by_its_host_path_reaches_the_file_the_window_shows() {
+fn a_grant_named_by_its_workspace_path_reaches_the_file_the_window_shows() {
     let app = Files::new();
     let mount = "/var/workspace";
     app.host
@@ -1460,7 +1459,7 @@ fn a_grant_named_by_its_host_path_reaches_the_file_the_window_shows() {
                         "id": "grant-1", "section": "apps", "holder": "Notes",
                         "allows": "Read", "expiry": "", "granted_by": "ada",
                         "app": "so.tilo.notes",
-                        "path": format!("{mount}/.workspaces/w1/Plans/trip.md"),
+                        "path": "Plans/trip.md",
                         "workspace": "w1", "holder_kind": "app",
                         "granted_by_name": "Ada", "granted_by_kind": "you",
                         "granted_by_you": true, "device": false, "can_revoke": true

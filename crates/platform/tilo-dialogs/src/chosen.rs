@@ -38,7 +38,85 @@ pub struct Kept {
     pub workspace: String,
     pub app: String,
     pub kind: String,
+    /// The file or folder on this device's host: what the app's reference resolves to.
     pub host: PathBuf,
+    /// The workspace whose tree holds the node, where one does: empty for a file outside any
+    /// workspace, which the host path alone names.
+    #[serde(default)]
+    pub on: String,
+    /// The node's address in that tree: its path there. Empty for a file outside any workspace.
+    #[serde(default)]
+    pub node: String,
+}
+
+/// Where the person's workspaces stand on this device, as the session that mounts them names
+/// them: each workspace's id with the folder its tree is projected at, and the roots whose
+/// `.workspaces/<id>` folders hold the same trees. A choice is a node of a workspace only when the
+/// path a person chose is under one of these, exactly: a folder that happens to be called
+/// `.workspaces` somewhere else is no tree, and nothing outside a root is a node.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mounts {
+    /// The folder each workspace's tree stands at on this device, by workspace id.
+    pub projected: Vec<(String, PathBuf)>,
+    /// The roots this device mounts workspaces on: `<root>/.workspaces/<id>/<path>` is that
+    /// workspace's tree as the mount layout shows it.
+    pub layout: Vec<PathBuf>,
+}
+
+impl Mounts {
+    /// The workspace and tree path `host` names, when it stands exactly under a mount root: the
+    /// node's address in its workspace. `host` must be canonical (no `.` or `..` inside): a path
+    /// that climbs is not a node, whatever it lands on.
+    #[must_use]
+    pub fn address(&self, host: &Path) -> Option<(String, String)> {
+        if host
+            .components()
+            .any(|part| !matches!(part, Component::RootDir | Component::Normal(_)))
+        {
+            return None;
+        }
+        for (workspace, root) in &self.projected {
+            if let Ok(rest) = host.strip_prefix(root)
+                && let Some(tree) = tree_of(rest)
+            {
+                return Some((workspace.clone(), tree));
+            }
+        }
+        for root in &self.layout {
+            let at = root.join(".workspaces");
+            let Ok(rest) = host.strip_prefix(&at) else {
+                continue;
+            };
+            let mut parts = rest.components();
+            let Some(Component::Normal(workspace)) = parts.next() else {
+                continue;
+            };
+            let workspace = workspace.to_string_lossy().into_owned();
+            // The layout's id names a workspace only where the mounts list it: a folder under
+            // `.workspaces` that is no workspace the person holds is no tree of one.
+            if !self.projected.iter().any(|(id, _)| *id == workspace) {
+                continue;
+            }
+            let tree = parts.as_path();
+            if let Some(tree) = tree_of(tree) {
+                return Some((workspace, tree));
+            }
+        }
+        None
+    }
+}
+
+/// The path `rest` names in a tree, as the tree's views write it: `Some` for a path of plain names
+/// under no root, never empty.
+fn tree_of(rest: &Path) -> Option<String> {
+    let names: Vec<String> = rest
+        .components()
+        .map(|part| match part {
+            Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    (!names.is_empty()).then(|| names.join("/"))
 }
 
 /// Where the device keeps the table: its own records, read when the session starts and written as
@@ -154,6 +232,11 @@ pub struct Document {
     /// The chosen file or folder on the host, resolved when it was chosen. For a [`Kind::Save`] of
     /// a new file, the resolved folder joined with the chosen name.
     pub host: PathBuf,
+    /// The workspace whose tree holds the node, where one does: empty for a file outside any
+    /// workspace, which the host path alone names.
+    pub on: String,
+    /// The node's address in that tree: its path there. Empty for a file outside any workspace.
+    pub node: String,
     pub kind: Kind,
 }
 
@@ -186,6 +269,12 @@ pub struct Chosen {
     pub name: String,
     /// The host file or folder it is.
     pub host: PathBuf,
+    /// The workspace whose tree holds the node, where one does: empty for a file outside any
+    /// workspace, which the host path alone names.
+    pub on: String,
+    /// The node's address in that tree: its path there, which is what every view names it by.
+    /// Empty for a file outside any workspace.
+    pub node: String,
     /// What the person's choice allows.
     pub kind: Kind,
     /// Where a save writes before its bytes replace the file; `None` for anything but a save.
@@ -258,12 +347,42 @@ pub struct ChosenTable {
     /// How often what the table holds changed: what a reader compares to tell whether any choice
     /// moved since it last read.
     revision: Arc<AtomicU64>,
+    /// Where the person's workspaces stand on this device: what a choice's node is read against.
+    mounts: Arc<RwLock<Mounts>>,
 }
 
 impl ChosenTable {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Where the person's workspaces stand on this device, as the session mounts them: what a
+    /// choice's node, and a record kept by its host path, are read against. A reading that moved
+    /// reads the record again, so a choice made before its workspace mounted still finds its node
+    /// once it has.
+    pub fn set_mounts(&self, mounts: Mounts) {
+        if self
+            .mounts
+            .read()
+            .map(|held| held.clone())
+            .unwrap_or_default()
+            == mounts
+        {
+            return;
+        }
+        if let Ok(mut held) = self.mounts.write() {
+            *held = mounts;
+        }
+        self.load();
+    }
+
+    /// Where the workspaces stand now.
+    fn mounts_now(&self) -> Mounts {
+        self.mounts
+            .read()
+            .map(|held| held.clone())
+            .unwrap_or_default()
     }
 
     /// How often what the table holds changed. A number that moves each time a choice is made,
@@ -295,7 +414,11 @@ impl ChosenTable {
                 table.follow();
             });
         if let Err(error) = loaded {
-            tracing::warn!(%error, "the files people chose earlier are not read");
+            // A loader this device cannot start reads the record here: a choice kept earlier is
+            // never lost to a thread the system refused.
+            tracing::warn!(%error, "the files people chose earlier are read here instead");
+            self.load();
+            self.follow();
         }
     }
 
@@ -321,6 +444,7 @@ impl ChosenTable {
     /// changed where it did.
     fn replace(&self, kept: Vec<Kept>) {
         let mut views: Views = HashMap::new();
+        let mut migrated = false;
         for kept in kept {
             let (Some(key), Some(kind)) = (
                 AppKey::new(&kept.workspace, &kept.app),
@@ -331,7 +455,26 @@ impl ChosenTable {
             let Ok(host) = resolve_choice(&kept.host, kind) else {
                 continue;
             };
-            let document = Document { host, kind };
+            // A record kept before choices named their tree node has only its host path: the
+            // node's address is read out of it, and the record is written once with it.
+            let mounts = self.mounts_now();
+            let (on, node) = if kept.on.is_empty() && kept.node.is_empty() {
+                match mounts.address(&host) {
+                    Some((on, node)) => {
+                        migrated = true;
+                        (on, node)
+                    }
+                    None => (String::new(), String::new()),
+                }
+            } else {
+                (kept.on.clone(), kept.node.clone())
+            };
+            let document = Document {
+                host,
+                on,
+                node,
+                kind,
+            };
             let token = token(&key, &document);
             views.entry(key).or_default().keep_older(token, document);
         }
@@ -344,6 +487,9 @@ impl ChosenTable {
         });
         if changed {
             self.changed();
+        }
+        if migrated {
+            self.keep();
         }
     }
 
@@ -360,6 +506,8 @@ impl ChosenTable {
                         app: key.app.clone(),
                         kind: document.kind.tag().to_owned(),
                         host: document.host.clone(),
+                        on: document.on.clone(),
+                        node: document.node.clone(),
                     })
                 })
                 .collect::<Vec<_>>()
@@ -379,7 +527,19 @@ impl ChosenTable {
     /// it cannot be resolved.
     pub fn grant(&self, key: &AppKey, chosen: &Path, kind: Kind) -> Result<Chosen, GrantError> {
         let host = resolve_choice(chosen, kind)?;
-        let document = Document { host, kind };
+        // A path that climbs is no node of a workspace, whatever it lands on: the address comes
+        // from the canonical path a person reached, never from steps out of a root.
+        let (on, node) = if chosen.components().any(|part| part == Component::ParentDir) {
+            (String::new(), String::new())
+        } else {
+            self.mounts_now().address(&host).unwrap_or_default()
+        };
+        let document = Document {
+            host,
+            on,
+            node,
+            kind,
+        };
         let token = token(key, &document);
         let changed = self.views.write().is_ok_and(|mut views| {
             views
@@ -524,6 +684,8 @@ fn entry(token: &str, document: Document) -> Chosen {
         name,
         save_sibling: document.save_sibling(),
         host: document.host,
+        on: document.on,
+        node: document.node,
         kind: document.kind,
     }
 }
@@ -669,6 +831,158 @@ mod tests {
                 "{workspace:?} {app:?}"
             );
         }
+    }
+
+    /// The workspace's tree as this device mounts it, for tests: its layout root and its
+    /// projection folder.
+    fn mounts(dir: &Path) -> Mounts {
+        let id = "5ba25f73-87c5-447f-a5a6-880dc4249a81";
+        let layout = dir.join("mount");
+        let projected = layout.join(".workspaces").join(id);
+        Mounts {
+            projected: vec![(id.to_owned(), projected)],
+            layout: vec![layout],
+        }
+    }
+
+    /// A choice reached in a workspace's tree is named by its path there — the node's one address
+    /// in the workspace — in both forms the mount shows it in, and a file outside any workspace by
+    /// its host path.
+    #[test]
+    fn a_choice_in_a_workspace_tree_is_named_by_its_path_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "5ba25f73-87c5-447f-a5a6-880dc4249a81";
+        let tree = dir.path().join("mount/.workspaces").join(id).join("Plans");
+        std::fs::create_dir_all(&tree).unwrap();
+        let plan = tree.join("trip.md");
+        std::fs::write(&plan, b"# Trip").unwrap();
+        let table = ChosenTable::new();
+        table.set_mounts(mounts(dir.path()));
+        let chosen = table.grant(&key(), &plan, Kind::Read).unwrap();
+        assert_eq!(chosen.on, id);
+        assert_eq!(chosen.node, "Plans/trip.md");
+
+        // The same node as the mount projects it at the workspace's own folder.
+        let projected = dir.path().join("shown/Plans");
+        std::fs::create_dir_all(&projected).unwrap();
+        let pinned = projected.join("trip.md");
+        std::fs::write(&pinned, b"# Trip").unwrap();
+        let table = ChosenTable::new();
+        table.set_mounts(Mounts {
+            projected: vec![(id.to_owned(), dir.path().join("shown"))],
+            layout: Vec::new(),
+        });
+        let shown = table.grant(&key(), &pinned, Kind::Read).unwrap();
+        assert_eq!(shown.on, id, "the projection form names the same node");
+        assert_eq!(shown.node, "Plans/trip.md");
+
+        let outside = dir.path().join("notes.txt");
+        std::fs::write(&outside, b"hi").unwrap();
+        let beside = table.grant(&key(), &outside, Kind::Read).unwrap();
+        assert!(
+            beside.on.is_empty(),
+            "a file outside any workspace has no tree"
+        );
+        assert!(beside.node.is_empty());
+        assert_eq!(beside.host, outside.canonicalize().unwrap());
+    }
+
+    /// A folder that happens to carry a `.workspaces/<id>` in its path, outside every mount root,
+    /// is no workspace's tree; neither is a folder under a root whose id names no workspace the
+    /// mounts list. Both stay host-only.
+    #[test]
+    fn a_look_alike_workspaces_folder_outside_the_mounts_is_no_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "5ba25f73-87c5-447f-a5a6-880dc4249a81";
+        let look_alike = dir.path().join("Documents/.workspaces").join(id);
+        std::fs::create_dir_all(&look_alike).unwrap();
+        let file = look_alike.join("notes.md");
+        std::fs::write(&file, b"mine").unwrap();
+        let table = ChosenTable::new();
+        table.set_mounts(mounts(dir.path()));
+        let chosen = table.grant(&key(), &file, Kind::Read).unwrap();
+        assert!(
+            chosen.on.is_empty(),
+            "a folder the person made is no workspace: {chosen:?}"
+        );
+        assert!(chosen.node.is_empty());
+
+        // Under a real layout root, but for a workspace these mounts do not list: its id is
+        // uuid-shaped and still names no tree.
+        let unlisted = dir
+            .path()
+            .join("mount/.workspaces/00000000-0000-0000-0000-000000000000");
+        std::fs::create_dir_all(&unlisted).unwrap();
+        let stranger = unlisted.join("notes.md");
+        std::fs::write(&stranger, b"not mine").unwrap();
+        let chosen = table.grant(&key(), &stranger, Kind::Read).unwrap();
+        assert!(
+            chosen.on.is_empty(),
+            "an id no mount lists is no workspace: {chosen:?}"
+        );
+        assert!(chosen.node.is_empty());
+    }
+
+    /// A path that climbs out of a mount root names no node: the steps are never read out of it.
+    #[test]
+    fn a_path_that_climbs_is_no_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "5ba25f73-87c5-447f-a5a6-880dc4249a81";
+        let tree = dir.path().join("mount/.workspaces").join(id).join("Plans");
+        std::fs::create_dir_all(&tree).unwrap();
+        let plan = tree.join("trip.md");
+        std::fs::write(&plan, b"# Trip").unwrap();
+        let climbing = dir
+            .path()
+            .join("mount/.workspaces")
+            .join(id)
+            .join("Plans/../../elsewhere");
+        std::fs::create_dir_all(&climbing).unwrap();
+        let file = climbing.join("x.md");
+        std::fs::write(&file, b"x").unwrap();
+        let table = ChosenTable::new();
+        table.set_mounts(mounts(dir.path()));
+        let chosen = table.grant(&key(), &file, Kind::Read).unwrap();
+        assert!(
+            chosen.on.is_empty() && chosen.node.is_empty(),
+            "climbing out of a root is no node: {chosen:?}"
+        );
+    }
+
+    /// A record kept before a choice named its node by its workspace path holds only the host
+    /// path: the table reads the address out of it once, and keeps the record with it.
+    #[test]
+    fn a_record_kept_by_its_host_path_reads_its_workspace_address_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "5ba25f73-87c5-447f-a5a6-880dc4249a81";
+        let tree = dir.path().join("mount/.workspaces").join(id);
+        std::fs::create_dir_all(&tree).unwrap();
+        let plan = tree.join("trip.md");
+        std::fs::write(&plan, b"# Trip").unwrap();
+        let app = key();
+        let store = Arc::new(Held(Mutex::new(vec![Kept {
+            workspace: app.workspace().to_owned(),
+            app: app.app().to_owned(),
+            kind: "read".to_owned(),
+            host: plan.canonicalize().unwrap(),
+            on: String::new(),
+            node: String::new(),
+        }])));
+        let table = ChosenTable::new();
+        table.set_mounts(mounts(dir.path()));
+        table.bind(store.clone());
+        wait_for(&table, &key(), 1);
+        let held = store.0.lock().unwrap().clone();
+        assert_eq!(held[0].on, id);
+        assert_eq!(
+            held[0].node, "trip.md",
+            "the record is kept with the address"
+        );
+        assert_eq!(
+            table.entries(&key())[0].node,
+            "trip.md",
+            "the table names the node by its path in the tree"
+        );
     }
 
     #[test]
