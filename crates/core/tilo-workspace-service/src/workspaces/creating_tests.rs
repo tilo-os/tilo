@@ -433,3 +433,85 @@ async fn a_yes_lists_and_places_only_the_site_its_signed_address_names() {
         );
     }
 }
+
+/// A make the person's grants allow runs without their yes, and a make taken up again after the
+/// device that keeps their root started again founds nothing new: the workspace's id is the
+/// invocation's, so the same call answers with the workspace it made the first time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_make_run_again_after_a_restart_makes_one_workspace() {
+    use crate::workspaces::fixtures::{TestGroupKeys, test_host_holding};
+    use tilo_actions::InvocationUpdate;
+    use tilo_actions::remote::Caller;
+
+    let desk_state = tempfile::tempdir().unwrap();
+    let site_state = tempfile::tempdir().unwrap();
+    let (desk_key, desk_cert) = hosting_device_with(DeviceCapabilities::primary());
+    let keys = std::sync::Arc::new(TestGroupKeys::default());
+    let root = SigningKey::from_bytes(&[1; 32]);
+    let (site_key, site_cert) = device_cert(&root, "elsewhere", DeviceCapabilities::member());
+    let site = test_host(site_state.path(), &site_key, &site_cert).await;
+    let person = site_cert.user_public_key;
+    let own = tilo_action_policy::roles::person_workspace_id(&person);
+    let invocation = tilo_actions::InvocationId::new();
+    let made = crate::workspaces::at_root::made_id(invocation);
+    let (request, _) = site_make(&site, invocation).await;
+    let asking = Caller::authenticated(person, site_cert.device_public_key).in_workspace(own);
+    let kept = desk_state.path().join("workspaces");
+    let founded = || {
+        std::fs::read_dir(&kept)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.file_name().to_string_lossy().ends_with(".workspace"))
+                    .count()
+            })
+            .unwrap_or_default()
+    };
+    let mut answered = Vec::new();
+    let mut counted = Vec::new();
+    for started in 0..2 {
+        let desk = test_host_holding(
+            desk_state.path(),
+            &desk_key,
+            &desk_cert,
+            std::sync::Arc::clone(&keys),
+        )
+        .await;
+        let desk_workspaces = desk.workspaces();
+        if started == 0 {
+            person_workspace::found_named_by_the_fixture(desk_workspaces)
+                .await
+                .expect("the person's own workspace is founded here");
+        }
+        // Placed at the device that keeps the root, which founded the person's own workspace.
+        let place = desk_workspaces.make_place(&made).unwrap();
+        let context = crate::workspaces::at_root::make_context(&site_cert, &place).unwrap();
+        let store = desk_workspaces.asked_store().unwrap();
+        let at_root = crate::workspaces::at_root::AtRoot::new(
+            &store,
+            desk_workspaces,
+            std::sync::Arc::new(crate::workspaces::fixtures::RootIn(root.clone())),
+        );
+        let asked = crate::workspaces::at_root::Asked::of(&request).unwrap();
+        let ended = at_root
+            .make(&asking, &request, asked, &context)
+            .unwrap()
+            .await;
+        let InvocationUpdate::Succeeded { output, .. } = ended else {
+            panic!("the make runs as the person's grants allow: {ended:?}");
+        };
+        answered.push(output.value.unwrap_or_default()["workspace"].clone());
+        drop(at_root);
+        desk.shutdown().await;
+        counted.push(founded());
+    }
+    assert_eq!(answered[0], serde_json::json!(made), "{answered:?}");
+    assert_eq!(
+        answered[0], answered[1],
+        "the same call answers the same workspace"
+    );
+    assert_eq!(
+        counted[0], counted[1],
+        "nothing more is founded: {counted:?}"
+    );
+}
