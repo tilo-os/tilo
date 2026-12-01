@@ -133,8 +133,9 @@ impl super::Workspaces {
     }
 
     /// [`Self::found_at`] that places the workspace before it answers, and answers the address
-    /// `device` signed for it where it took it: a make that also lets an agent in names that
-    /// address in the invitation it answers, so it is had before the answer rather than after.
+    /// `device` signed for it where it took it: a make asked from the site it is placed at is
+    /// answered there only once the site holds it, so the site finds the workspace it reads the
+    /// answer of.
     ///
     /// # Errors
     ///
