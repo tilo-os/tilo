@@ -2605,8 +2605,12 @@ tilo_test_env::scenario! {
                 Some(Role::Button),
             ),
         ];
-        let small = |min| {
-            inspect(&root, (400, 300), min, 1.0)
+        let small = |min: Option<f64>| {
+            let targets = min.map(|finger| Targets {
+                finger,
+                key_across: 32.0,
+            });
+            inspect(&root, (400, 300), targets, 1.0)
                 .into_iter()
                 .filter(|p| p.kind == Kind::SmallHitTarget)
                 .map(|p| p.id)
@@ -2616,38 +2620,55 @@ tilo_test_env::scenario! {
         assert!(small(None).is_empty());
     }
 
-    phase keys_that_tile_their_pad_take_the_pointers_minimum_across;
-    // A keyboard's keys stand edge to edge, so a finger that lands off one key lands on the next:
-    // ten 32-wide keys across a 320 pad are each a target, held to the pointer's 32 along the row
-    // and a finger's 48 down it. The same keys with room between them, or one key alone, are
-    // held to a finger's 48 both ways.
+    phase an_on_screen_keyboards_keys_alone_take_the_pointers_minimum_across;
+    // The HIG's one exception to a finger's 48: an on-screen keyboard's ten keys across a 320
+    // phone are each 32 wide, the theme's `min_pointer_target`, and still a finger's 48 tall. A
+    // grid of 32×32 cells that meet edge to edge (a month's days) is no keyboard, and is caught;
+    // so is a keyboard whose keys are shorter than a finger, or narrower than the theme's scaled
+    // minimum.
     {
-        let pad = |gap: f64, count: usize, height: f64| {
-            let keys: Vec<AccessNode> = (0..count)
-                .map(|at| {
-                    #[expect(clippy::cast_precision_loss, reason = "ten keys")]
-                    let x = at as f64 * (32.0 + gap);
-                    AccessNode::new(Role::Button).with_bounds(Rect::new(
-                        x,
-                        300.0,
-                        x + 32.0,
-                        300.0 + height,
-                    ))
-                })
-                .collect();
-            let mut pad = node("KeyPad", "pad", [0.0, 300.0, 320.0, height], None);
-            pad.semantics = Some(AccessNode::new(Role::Group).with_children(keys));
+        let touch = |key_across| Targets {
+            finger: 48.0,
+            key_across,
+        };
+        let parts = |widget: &str, columns: usize, rows: usize, (wide, tall): (f64, f64)| {
+            let mut cells = Vec::new();
+            for row in 0..rows {
+                for column in 0..columns {
+                    #[expect(clippy::cast_precision_loss, reason = "a few cells")]
+                    let (x, y) = (column as f64 * wide, 100.0 + row as f64 * tall);
+                    cells.push(
+                        AccessNode::new(Role::Button).with_bounds(Rect::new(x, y, x + wide, y + tall)),
+                    );
+                }
+            }
+            #[expect(clippy::cast_precision_loss, reason = "a few cells")]
+            let size = [0.0, 100.0, columns as f64 * wide, rows as f64 * tall];
+            let mut holder = node(widget, "holder", size, None);
+            holder.semantics = Some(AccessNode::new(Role::Group).with_children(cells));
             let mut root = node("Column", "root", [0.0, 0.0, 320.0, 568.0], None);
-            root.children = vec![pad];
-            inspect(&root, (320, 568), Some(48.0), 1.0)
+            root.children = vec![holder];
+            root
+        };
+        let small = |root: &InspectionNode, targets: Targets| {
+            inspect(root, (320, 568), Some(targets), 1.0)
                 .into_iter()
                 .filter(|p| p.kind == Kind::SmallHitTarget)
                 .count()
         };
-        assert_eq!(pad(0.0, 10, 56.0), 0, "tiled keys are targets");
-        assert!(pad(0.0, 10, 40.0) > 0, "a key shorter than a finger down the pad is caught");
-        assert!(pad(4.0, 9, 56.0) > 0, "keys with room between them are caught");
-        assert!(pad(0.0, 1, 56.0) > 0, "one key alone is caught");
+        let keyboard = parts("KeyPad", 10, 5, (32.0, 56.0));
+        assert_eq!(small(&keyboard, touch(32.0)), 0, "a phone keyboard's keys are targets");
+        assert!(
+            small(&keyboard, touch(40.0)) > 0,
+            "keys narrower than the theme's scaled minimum are caught"
+        );
+        let short = parts("KeyPad", 10, 5, (32.0, 40.0));
+        assert!(small(&short, touch(32.0)) > 0, "keys shorter than a finger are caught");
+        let month = parts("Grid", 7, 6, (32.0, 32.0));
+        assert!(
+            small(&month, touch(32.0)) > 0,
+            "a tiled grid of 32×32 cells is no keyboard, and is caught"
+        );
     }
 
     phase an_edge_between_device_pixels_is_found_at_the_outermost_box_it_moves;

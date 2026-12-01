@@ -1459,6 +1459,15 @@ is a field of `theme.tokens.metrics` (`ui::tokens::Metrics`), scaled by
 - Minimum pointer target 32×32 (`min_pointer_target`) — a 20 px glyph
   (`icon_md`) gets a 32 px hit rect. Glyphs: `icon_sm` 14, `icon_md` 20,
   `icon_lg` 24; icon-to-label gap `icon_label_gap` 6.
+- **Touch targets** are 48×48 on a coarse pointer
+  (`InteractionEnvironment::minimum_target`): every control a finger presses,
+  and every part a widget draws for pressing, whatever stands beside it. A grid
+  of cells that meet edge to edge is held to 48 like any other: a finger that
+  misses a cell lands on its neighbour, which is a wrong press, not a near one.
+  The one exception is an on-screen keyboard (`KeyPad`): a phone's row holds
+  ten keys, so across its row a key needs only `min_pointer_target`, scaled as
+  the theme is; down its column it still needs 48. The layout check reads this
+  rule.
 - Panel width: 320 for a utility Panel (quick settings,
   `panel_width_utility`; an overlay drawer is the same width,
   `drawer_width`), 360 for a roster or list Panel (`panel_width_list`), 560

@@ -599,26 +599,9 @@ fn is_control(node: &InspectionNode) -> bool {
     }
 }
 
-/// Whether the part at `bounds` stands tiled among `parts`, across and down: along that axis
-/// another part meets it edge to edge, and each of its two sides meets one or stands on the edge
-/// of the widget `own` that draws them. A press beside such a part lands on its neighbour, never
-/// on nothing between them.
-fn tiled(bounds: Rect, parts: &[Rect], own: Rect) -> (bool, bool) {
-    let near = |a: f64, b: f64| (a - b).abs() <= 0.5;
-    let beside = |other: &Rect| other.y0 < bounds.y1 - 0.5 && other.y1 > bounds.y0 + 0.5;
-    let above = |other: &Rect| other.x0 < bounds.x1 - 0.5 && other.x1 > bounds.x0 + 0.5;
-    let meets = |side: &dyn Fn(&Rect) -> bool| {
-        parts.iter().any(|other| *other != bounds && side(other))
-    };
-    let left = meets(&|other| beside(other) && near(other.x1, bounds.x0));
-    let right = meets(&|other| beside(other) && near(other.x0, bounds.x1));
-    let top = meets(&|other| above(other) && near(other.y1, bounds.y0));
-    let bottom = meets(&|other| above(other) && near(other.y0, bounds.y1));
-    // A neighbour on one side, and on the other a neighbour or the widget's own edge.
-    let across = (left && (right || near(bounds.x1, own.x1))) || (right && near(bounds.x0, own.x0));
-    let down = (top && (bottom || near(bounds.y1, own.y1))) || (bottom && near(bounds.y0, own.y0));
-    (across, down)
-}
+/// The on-screen keyboard: the one widget whose keys the HIG lets stand narrower than a finger
+/// across their row.
+const KEYBOARD: &str = "KeyPad";
 
 fn interactive(role: tilo_ui_base::a11y::Role) -> bool {
     use tilo_ui_base::a11y::Role;
@@ -691,7 +674,7 @@ impl Holds {
 struct Walk<'a> {
     viewport: Rect,
     holds: Holds,
-    min_target: Option<f64>,
+    targets: Option<Targets>,
     display_scale: f64,
     page: Option<Rect>,
     /// The column of the window's shell the node stands in:
@@ -750,12 +733,35 @@ struct Navigation {
     id: Option<String>,
 }
 
-/// Every problem of the frame `root`, laid out in `viewport`, where a target needs `min_target`
-/// logical pixels on each side.
+/// What a target must measure on a touch screen, in logical pixels on each side: a finger's
+/// minimum for every control, and the one narrower width an on-screen keyboard's key may have
+/// across its row (HIG.md, "Touch targets").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Targets {
+    /// The least side of any control a finger presses.
+    pub finger: f64,
+    /// The least width of an on-screen keyboard's key: the theme's `min_pointer_target`, scaled
+    /// as the theme is. Down its column a key still needs `finger`.
+    pub key_across: f64,
+}
+
+impl Targets {
+    /// The targets a touch layout in `theme` needs, for a finger whose minimum is `finger`.
+    #[must_use]
+    pub fn touch(finger: f64, theme: &tilo_ui_base::Theme) -> Self {
+        Self {
+            finger,
+            key_across: f64::from(theme.tokens.metrics.min_pointer_target).min(finger),
+        }
+    }
+}
+
+/// Every problem of the frame `root`, laid out in `viewport`, where a target needs what `targets`
+/// says (a touch layout) or nothing is read of targets (a pointer's).
 pub fn inspect(
     root: &InspectionNode,
     viewport: (u32, u32),
-    min_target: Option<f64>,
+    targets: Option<Targets>,
     display_scale: f64,
 ) -> Vec<Problem> {
     let mut out = Vec::new();
@@ -763,7 +769,7 @@ pub fn inspect(
     let mut walk = Walk {
         viewport,
         holds: Holds::default(),
-        min_target,
+        targets,
         display_scale,
         page: None,
         column: None,
@@ -1123,8 +1129,8 @@ impl Walk<'_> {
         }
         if geometric && !hangs(&node.widget) {
             self.reach(node, keys, own, parent, scroller);
-            if let Some(min) = self.min_target {
-                self.target(node, keys, own, min);
+            if let Some(targets) = self.targets {
+                self.target(node, keys, own, targets);
             }
         }
         let placed_content = matches!(
@@ -1894,41 +1900,43 @@ impl Walk<'_> {
         );
     }
 
-    fn target(&mut self, node: &InspectionNode, keys: &[String], own: Rect, min: f64) {
+    fn target(&mut self, node: &InspectionNode, keys: &[String], own: Rect, targets: Targets) {
         let Some(semantics) = &node.semantics else {
             return;
         };
+        let min = targets.finger;
         let pressable = interactive(semantics.role)
             || (node.focusable && semantics.role == tilo_ui_base::a11y::Role::ListItem);
         if pressable && !semantics.state.disabled {
             let hit = semantics
                 .bounds
                 .map_or(own, |bounds| own.union(bounds.to_rect()));
-            self.small(node, keys, hit, min, &format!("{:?}", semantics.role));
+            self.small(node, keys, hit, (min, min), &format!("{:?}", semantics.role));
         }
+        // The one exception to a finger's minimum, as the HIG names it: an on-screen keyboard's
+        // keys stand ten to a phone's row, so across its row a key needs the pointer's minimum;
+        // down its column it needs a finger's, as every other target does.
+        let wide = if node.widget == KEYBOARD {
+            targets.key_across
+        } else {
+            min
+        };
         // The parts a widget draws itself (a chip's remove button, a keyboard's keys), each with
         // its own bounds. A part the layout gives no room (a choice a strip holds for its overflow
         // menu) is no target: nothing can be pressed there.
-        let parts: Vec<(_, Rect)> = semantics
-            .children
-            .iter()
-            .filter(|part| interactive(part.role) && !part.state.disabled)
-            .filter_map(|part| part.bounds.map(|bounds| (part, bounds.to_rect())))
-            .filter(|(_, bounds)| has_area(*bounds))
-            .collect();
-        let cells: Vec<Rect> = parts.iter().map(|(_, bounds)| *bounds).collect();
-        // Along a side its neighbours meet, a finger that lands off the part lands on the next
-        // one rather than on nothing: the part needs the pointer's minimum there, the HIG's
-        // `min_pointer_target`, as a phone keyboard's ten columns are laid.
-        let floor =
-            f64::from(tilo_ui_base::interaction::InteractionEnvironment::POINTER.minimum_target())
-                .min(min);
-        for (part, bounds) in &parts {
-            let (across, down) = tiled(*bounds, &cells, own);
-            let wide = if across { floor } else { min };
-            let tall = if down { floor } else { min };
-            if bounds.width() < wide - 0.5 || bounds.height() < tall - 0.5 {
-                self.small(node, keys, *bounds, min, &format!("its {:?}", part.role));
+        for part in &semantics.children {
+            if interactive(part.role)
+                && !part.state.disabled
+                && let Some(bounds) = part.bounds
+                && has_area(bounds.to_rect())
+            {
+                self.small(
+                    node,
+                    keys,
+                    bounds.to_rect(),
+                    (wide, min),
+                    &format!("its {:?}", part.role),
+                );
             }
         }
     }
@@ -2331,8 +2339,16 @@ impl Walk<'_> {
         }
     }
 
-    fn small(&mut self, node: &InspectionNode, keys: &[String], hit: Rect, min: f64, what: &str) {
-        if hit.width() < min - 0.5 || hit.height() < min - 0.5 {
+    /// A target `hit` narrower or shorter than `min` (wide, tall) is too small to press.
+    fn small(
+        &mut self,
+        node: &InspectionNode,
+        keys: &[String],
+        hit: Rect,
+        (wide, tall): (f64, f64),
+        what: &str,
+    ) {
+        if hit.width() < wide - 0.5 || hit.height() < tall - 0.5 {
             self.push(
                 Kind::SmallHitTarget,
                 node,
@@ -2340,8 +2356,8 @@ impl Walk<'_> {
                 format!(
                     "{what} is {} where a target is at least {:.0}×{:.0}",
                     size(hit),
-                    min,
-                    min
+                    wide,
+                    tall
                 ),
             );
         }
