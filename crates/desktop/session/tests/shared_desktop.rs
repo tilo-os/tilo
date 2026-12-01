@@ -5,18 +5,7 @@
 //! the workspace's other devices then draw: a page one device opens arrives over
 //! the peer replication and stands on another device's shell, with what the first
 //! device changed about it afterwards.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    clippy::too_many_lines,
-    reason = "in a test these are the assertion, not a hazard"
-)]
-
 use std::collections::HashMap;
-
-tilo_automerge_isolate::test_worker!();
 
 use automerge::AutoCommit;
 use ed25519_dalek::SigningKey;

@@ -107,6 +107,8 @@ mod search;
 mod second_device;
 #[path = "seeded_workspace.rs"]
 mod seeded_workspace;
+#[path = "shared_desktop.rs"]
+mod shared_desktop;
 #[path = "sheets_placement.rs"]
 mod sheets_placement;
 #[path = "shell_navigation.rs"]

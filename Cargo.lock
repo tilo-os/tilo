@@ -21059,7 +21059,6 @@ name = "tilo-session-core"
 version = "0.1.0"
 dependencies = [
  "blake3",
- "ed25519-dalek 3.0.0",
  "hex",
  "serde",
  "serde_json",
@@ -21073,7 +21072,6 @@ dependencies = [
  "tilo-audio-service",
  "tilo-automerge",
  "tilo-automerge-fork",
- "tilo-automerge-isolate",
  "tilo-capabilities",
  "tilo-clock",
  "tilo-collab-types",
@@ -21089,7 +21087,6 @@ dependencies = [
  "tilo-media",
  "tilo-member-types",
  "tilo-notifications-service",
- "tilo-peer-state",
  "tilo-process-services",
  "tilo-resource",
  "tilo-service",
@@ -21099,7 +21096,6 @@ dependencies = [
  "tilo-test-env",
  "tilo-ui-app",
  "tilo-ui-base",
- "tilo-user-identity",
  "tracing",
  "uuid",
  "workspace-hack",
