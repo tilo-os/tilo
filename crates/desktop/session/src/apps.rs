@@ -1526,6 +1526,9 @@ impl Apps {
             return;
         };
         let mut asked = desktop.take_launches();
+        if !asked.is_empty() {
+            tilo_startup_metrics::launch_present_phase("launches taken");
+        }
         let held = std::mem::take(&mut self.state.borrow_mut().deferred);
         asked.extend(held);
         if asked.is_empty() {

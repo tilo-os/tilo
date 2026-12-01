@@ -1048,6 +1048,7 @@ impl Session {
         // What the apps copied since the last pass joins the history; a copy chosen in it is pasted
         // once the panel let the keyboard go.
         self.shared.clipboard.follow(&mut self.compositor);
+        tilo_startup_metrics::launch_present_phase("clipboard history");
         // What the tilolang apps copied goes on the clipboard as the person's own copy, and what
         // they paste is read off the selection: their processes hold no display to do it on.
         if let Some(clipboard) = self.shared.table.clipboard() {
