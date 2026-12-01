@@ -103,12 +103,17 @@ impl Widget for Unmeasured {
     }
 }
 
-/// The room the sidebar's header row gives its first action.
-fn room(harness: &Driver) -> f64 {
+/// The room the sidebar's header row gives its action at `index`.
+fn room_at(harness: &Driver, index: usize) -> f64 {
     harness
         .root::<NavShell>()
-        .test_part(Part::Action(Column::Sidebar, 0))
+        .test_part(Part::Action(Column::Sidebar, index))
         .map_or(0.0, |action| action.get_rect().width())
+}
+
+/// The room the sidebar's header row gives its first action.
+fn room(harness: &Driver) -> f64 {
+    room_at(harness, 0)
 }
 
 fn shell(width: SharedRc<Cell<f32>>) -> NavShell {
@@ -139,4 +144,43 @@ fn a_header_action_measured_at_nothing_stands_or_names_itself_in_the_overflow() 
         "the action stands at the width its face came to, not the square it stood at: {}",
         room(&harness)
     );
+}
+
+/// A row that stands another action first, and the action it never measured: the measured one
+/// takes the room, and the unmeasured one still stands as the row's own square rather than
+/// waiting in the menu on a width nobody read.
+#[test]
+fn a_header_action_measured_at_nothing_stands_beside_one_that_takes_the_room() {
+    let (w, h) = (629, 636);
+    let width = SharedRc::new(Cell::new(0.0));
+    let mut harness = harness(
+        NavShell::new()
+            .content(TestLeaf::fill("content").boxed().0)
+            .sidebar(TestLeaf::fill("sidebar").boxed().0)
+            .sidebar_header(
+                "Notes",
+                vec![
+                    Box::new(Button::new(
+                        "archive",
+                        "Archive everything in this notebook",
+                    )),
+                    Box::new(Unmeasured::new(SharedRc::clone(&width))),
+                ],
+            ),
+        w,
+        h,
+        Theme::light(),
+    );
+    settle(&mut harness, w, h);
+    assert!(
+        room_at(&harness, 1) > 0.5,
+        "the unmeasured action stands as the row's square: {} wide",
+        room_at(&harness, 1)
+    );
+
+    // Its face arrives, and the row cannot hold it beside the action that took the room: it
+    // waits in the row's menu, named there, where the other test keeps it standing in a row with
+    // the room for it.
+    width.set(96.0);
+    settle(&mut harness, w, h);
 }

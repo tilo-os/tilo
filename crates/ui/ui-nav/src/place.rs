@@ -203,6 +203,7 @@ fn place_header(
     let count = inputs.actions.get(ci).copied().unwrap_or(0);
     let mut items: Vec<(usize, f64, f64)> = Vec::with_capacity(count);
     let mut strips: Vec<bool> = Vec::with_capacity(count);
+    let mut unread: Vec<bool> = Vec::with_capacity(count);
     for i in 0..count {
         if let Some(index) = index_of(Part::Action(column, i)) {
             let widget = ctx.widget(index);
@@ -212,6 +213,11 @@ fn place_header(
                     && !super::link_action(action)
             });
             let (w, h) = measure(ctx, index, Some(avail))?;
+            // A row weighs an action it has no face for by nothing: one measured before its
+            // label's metrics arrive answers nothing, and folding it on that width is a press
+            // no person can make and no reader can name. Such an action stands as the row's
+            // own square until its face comes, rather than waiting in the menu.
+            unread.push(w <= 0.0);
             // A control the row cannot fold (a File menu) stands at least the row's own square: a
             // bound narrower than its button would cut the button the row stands, and a press
             // would land on the column behind it.
@@ -400,8 +406,17 @@ fn place_header(
         width
     };
     // The actions the row never gives up: those, every control it hosts, and those before them.
-    // The view switch is one whatever line it stands on, so the row's menu never names it.
-    let controls: Vec<usize> = fit.controls.clone();
+    // The view switch is one whatever line it stands on, so the row's menu never names it. An
+    // action the row measured at nothing is one it never gives up either: with no face to weigh
+    // there is no width that could say it does not fit, so it stands as the row's own square
+    // until its label's metrics arrive.
+    let mut controls: Vec<usize> = fit.controls.clone();
+    for (index, unread) in unread.iter().enumerate() {
+        if *unread && !controls.contains(&index) {
+            controls.push(index);
+        }
+    }
+    controls.sort_unstable();
     // The buttons before the app's primary action stand, since a row stands its controls from
     // the start, and the primary itself never leaves the row.
     let primary_keep = if inputs.actions_listed {
