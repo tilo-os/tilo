@@ -50,7 +50,9 @@ view dock_run(s: Shell) {
                 for item in s.dock_items {
                     if item.pinned or s.dock_running {
                         ui.DragItem(item, title: dock_item_name(item)) {
-                            on activate: open_item(s, item.key)
+                            on activate: if item.key == "launcher" {
+                                device.show_surface(device.overlays, surface: "launcher")
+                            } else { open_item(s, item.key) }
                             dock_tile(s, item)
                         }
                     }
@@ -73,7 +75,9 @@ view dock_run(s: Shell) {
                     for item in s.dock_items {
                         if item.pinned or s.dock_running {
                             ui.DragItem(item, title: dock_item_name(item)) {
-                                on activate: open_item(s, item.key)
+                                on activate: if item.key == "launcher" {
+                                    device.show_surface(device.overlays, surface: "launcher")
+                                } else { open_item(s, item.key) }
                                 dock_tile(s, item)
                             }
                         }
@@ -94,7 +98,9 @@ view dock_run(s: Shell) {
                     for item in s.dock_items {
                         if item.pinned or s.dock_running {
                             ui.DragItem(item, title: dock_item_name(item)) {
-                                on activate: open_item(s, item.key)
+                                on activate: if item.key == "launcher" {
+                                    device.show_surface(device.overlays, surface: "launcher")
+                                } else { open_item(s, item.key) }
                                 dock_tile(s, item)
                             }
                         }
@@ -170,8 +176,9 @@ view dock_running_tiles(s: Shell, running: List<DockItem>, vertical: Bool, to_en
 /// What a press on a dock item does, by the app the item stands for: a window of that app on this
 /// screen comes to the front, so the shell says which window the person is in and the top bar's
 /// commands are its own; the window is the one the item was drawn for, so a press never opens a
-/// second copy. An app with no window open is opened (`session.open_app`), and the launcher
-/// shows.
+/// second copy. An app with no window open is opened (`session.open_app`). The launcher's own
+/// item is no app: its press shows the launcher straight away, with nothing of the person's record
+/// to run on, so a page whose person's devices give no answer still opens it.
 ///
 /// It takes the app's key and not the item: an item the shell's document holds reaches an action as
 /// a document reference, and the press names the one thing it needs, so a run's item reaches it
@@ -179,8 +186,6 @@ view dock_running_tiles(s: Shell, running: List<DockItem>, vertical: Bool, to_en
 action open_item(s: Shell, key: Text (label: "App")) {
     if let w = device.windows.all.find(w -> w.app_key == key) {
         session.focus(window: window(w))
-    } else if key == "launcher" {
-        device.show_surface(device.overlays, surface: "launcher")
     } else { session.open_app(app: key) }
 }
 
@@ -218,7 +223,9 @@ view dock_tile(s: Shell, item: DockItem) {
             dot: item.attention,
             alert: item.attention,
         ) {
-            on press: open_item(s, item.key)
+            on press: if item.key == "launcher" {
+                device.show_surface(device.overlays, surface: "launcher")
+            } else { open_item(s, item.key) }
         }
     }
 }
