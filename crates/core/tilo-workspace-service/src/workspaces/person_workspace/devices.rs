@@ -962,8 +962,9 @@ impl Devices {
     }
 
     /// The certificates of `person`'s keys the record keeps that hold at `now_ns`: what one of
-    /// their devices seals to, offers a file to or dials as theirs. One another root signed, or
-    /// that ran out, is left out.
+    /// their devices seals to, offers a file to or dials as theirs. One another root signed, that
+    /// ran out, or that their root took back ([`Device::revoked`]) is left out, so nothing of
+    /// theirs reaches a device they revoked.
     #[must_use]
     pub fn certified_at(&self, person: &[u8; 32], now_ns: u64) -> Vec<DeviceCert> {
         self.certified_at_with_endpoints(person, now_ns)
@@ -984,9 +985,10 @@ impl Devices {
         self.devices
             .iter()
             .filter_map(|(_, device)| Some((device.cert()?, device)))
-            .filter(|(cert, _)| {
+            .filter(|(cert, device)| {
                 cert.user_public_key == *person
                     && tilo_user_identity::verify_device_cert_at(cert, now_ns).is_ok()
+                    && !device.revoked(cert)
             })
             .map(|(cert, device)| (cert, device.endpoint_addrs()))
             .collect()
@@ -3639,6 +3641,76 @@ mod tests {
             .apply(Devices::retiring_notice(&later))
             .expect("the desktop takes it away");
         assert!(devices.state().unwrap().notices.is_empty());
+    }
+
+    /// A device its person's root revoked is none of the devices its person seals to or dials,
+    /// and stays listed, marked, for the person to see.
+    #[test]
+    fn a_device_its_root_took_back_is_none_the_person_seals_to_or_dials() {
+        use ed25519_dalek::SigningKey;
+        use tilo_user_identity::{RevocationReason, sign_revocation_entry};
+
+        let root = SigningKey::from_bytes(&[0x51; 32]);
+        let person = root.verifying_key().to_bytes();
+        let [laptop, phone] = [0x52, 0x53].map(|n| {
+            crate::workspaces::fixtures::member_cert(
+                &root,
+                &SigningKey::from_bytes(&[n; 32]),
+                &format!("device {n}"),
+            )
+        });
+        let mut devices = tilo_resource::Replica::<Devices>::new().in_app("so.tilo.model", "Model");
+        for cert in [&laptop, &phone] {
+            devices
+                .apply(Devices::keeping(cert).unwrap())
+                .expect("the root's certificate is kept");
+        }
+        let now = tilo_clock::unix_now_ns();
+        let reached = |devices: &tilo_resource::Replica<Devices, AppNamed>| {
+            let state = devices.state().unwrap();
+            let sealed: Vec<[u8; 32]> = state
+                .certified_at(&person, now)
+                .iter()
+                .map(|cert| cert.device_public_key)
+                .collect();
+            let dialled: Vec<[u8; 32]> = state
+                .certified_at_with_endpoints(&person, now)
+                .iter()
+                .map(|(cert, _)| cert.device_public_key)
+                .collect();
+            assert_eq!(sealed, dialled, "one list, whatever is read of it");
+            sealed
+        };
+        assert_eq!(reached(&devices).len(), 2);
+
+        let mut entry = RevocationEntry {
+            user_public_key: person,
+            revoked_device_public_key: phone.device_public_key,
+            revoked_at_ns: now,
+            reason: RevocationReason::Compromised,
+            signature: [0; 64],
+        };
+        sign_revocation_entry(&mut entry, &root).unwrap();
+        devices
+            .apply(Devices::REVOKE_DEVICE.with((
+                hex::encode(phone.device_public_key),
+                hex::encode(postcard::to_allocvec(&entry).unwrap()),
+            )))
+            .expect("the root takes the phone back");
+        assert_eq!(
+            reached(&devices),
+            [laptop.device_public_key],
+            "a revoked device is sealed to, offered and dialled as theirs no more"
+        );
+        assert!(
+            devices
+                .state()
+                .unwrap()
+                .listed(&person)
+                .iter()
+                .any(|listed| listed.cert.device_public_key == phone.device_public_key),
+            "it stays listed, marked, for the person to see"
+        );
     }
 
     /// A device added from a nearby one is an ask the record keeps beside the person's devices,

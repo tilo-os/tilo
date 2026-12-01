@@ -167,12 +167,9 @@ impl Fleet for Lan {
             && tilo_user_identity::verify_device_cert(cert).is_ok()
             && self.record.lock_recover().as_ref().is_some_and(|record| {
                 record
-                    .listed(&self.cert.user_public_key)
-                    .into_iter()
-                    .any(|listed| {
-                        listed.cert.device_public_key == cert.device_public_key
-                            && !listed.device.revoked(&listed.cert)
-                    })
+                    .certified_at(&self.cert.user_public_key, tilo_clock::unix_now_ns())
+                    .iter()
+                    .any(|kept| kept.device_public_key == cert.device_public_key)
             })
     }
 }
