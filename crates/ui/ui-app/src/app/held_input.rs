@@ -23,6 +23,9 @@ use tilo_ui_base::{widget::Widget, widget::capability::capability};
 #[derive(Debug, Default)]
 pub(crate) struct HeldInput {
     queue: VecDeque<(WindowEvent, Modifiers)>,
+    /// The window's app still answers a press it took: what that press made is drawn when the
+    /// answer lands, so the keys typed after it wait for that frame.
+    owed: bool,
     /// The content stood once: nothing is held from then on.
     arrived: bool,
     /// The window stands in for an app still on its way to it (a launch's loading window): it holds
@@ -53,9 +56,16 @@ impl HeldInput {
         }
     }
 
-    /// Whether `event` takes its place behind input already waiting: it may not overtake it.
+    /// Whether `event` takes its place behind input already waiting, or behind the frame the
+    /// app's answer to a press it took is drawn on: it may not overtake either.
     pub(crate) fn behind(&self, event: &WindowEvent) -> bool {
-        !self.queue.is_empty() && Self::waits(event)
+        (self.owed || !self.queue.is_empty()) && Self::waits(event)
+    }
+
+    /// The app still answers a press it took: what that press made is drawn when the answer
+    /// lands, and the keys typed after it wait for that frame.
+    pub(crate) fn owe_frame(&mut self) {
+        self.owed = true;
     }
 
     /// Queue `event`, pressed with `modifiers`: behind what waits already, or because nothing in
@@ -69,7 +79,7 @@ impl HeldInput {
         // A key let go starts nothing: it waits only behind its own press.
         let released = matches!(&event, WindowEvent::KeyboardInput { event, .. }
             if event.state == winit::event::ElementState::Released);
-        if !self.queue.is_empty() || (!released && self.holding(root)) {
+        if self.owed || !self.queue.is_empty() || (!released && self.holding(root)) {
             self.queue.push_back((event, modifiers));
             return true;
         }
@@ -91,11 +101,17 @@ impl HeldInput {
         awaits(root, |widget| widget.awaits_answer())
     }
 
-    /// What waited, in order, once the content of `root` stands; nothing while it does not.
-    pub(crate) fn release(&mut self, root: &dyn Widget) -> Vec<(WindowEvent, Modifiers)> {
-        if self.queue.is_empty() || self.holding(root) {
+    /// What waited, in order, once the content of `root` stands and the app's answer to the
+    /// press it took is drawn; nothing while either does not.
+    pub(crate) fn release(
+        &mut self,
+        root: &dyn Widget,
+        owes_frame: bool,
+    ) -> Vec<(WindowEvent, Modifiers)> {
+        if self.queue.is_empty() || self.holding(root) || (self.owed && owes_frame) {
             return Vec::new();
         }
+        self.owed = false;
         self.queue.drain(..).collect()
     }
 
@@ -136,6 +152,12 @@ impl super::App {
     /// Queue `event` behind input already waiting for the window's content, handing it back when
     /// nothing waits ([`HeldInput`]).
     pub(super) fn queue_behind_held_input(&mut self, event: WindowEvent) -> Option<WindowEvent> {
+        // A press the window took changes what it shows — the box a Text press made takes the
+        // keyboard — and that change is drawn once the app answers the press: a key typed in
+        // between waits for that answer, so it reaches the box rather than the tree it left.
+        if HeldInput::waits(&event) && self.press_awaits_answer() {
+            self.input.held.owe_frame();
+        }
         if !self.input.held.behind(&event) {
             return Some(event);
         }
@@ -144,6 +166,27 @@ impl super::App {
             .held
             .keep(self.root_widget.as_ref(), event, modifiers);
         None
+    }
+
+    /// Whether a press the window took still asks for a frame before the person sees what it
+    /// made: the control invocation it queued has not run, the app's answer to a call is still
+    /// on its way, or the tree that answer builds has not been laid out.
+    fn press_awaits_answer(&self) -> bool {
+        if self.layout.structure_dirty
+            || tilo_ui_base::widget::controls::has_pending_control_invocation(
+                self.root_widget.as_ref(),
+            )
+        {
+            return true;
+        }
+        #[cfg(feature = "model")]
+        {
+            self.actions.bound_calls_running() || !self.actions.local_invocations.is_empty()
+        }
+        #[cfg(not(feature = "model"))]
+        {
+            false
+        }
     }
 
     /// A copy of `event` to keep if nothing takes it while the window's content is on its way.
@@ -186,7 +229,8 @@ impl super::App {
             self.needs_sync = true;
             surface.request_redraw();
         }
-        let held = self.input.held.release(self.root_widget.as_ref());
+        let owes = self.press_awaits_answer();
+        let held = self.input.held.release(self.root_widget.as_ref(), owes);
         if held.is_empty() {
             if pressed {
                 surface.request_redraw();

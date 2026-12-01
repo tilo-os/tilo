@@ -1180,3 +1180,40 @@ fn a_long_menu_lists_every_row_it_holds() {
         );
     }
 }
+
+/// A key typed after the shell presses a control waits for the frame that draws what the press
+/// changed: a press that opens a box hands the keys after it to the box, never to the tree it
+/// left.
+#[test]
+fn a_key_after_a_pressed_control_waits_for_the_frame_the_press_changed() {
+    use tilo_ui_base::synthetic_input;
+
+    let (mut app, _shell, keys) = box_window();
+    drawn(&mut app);
+    // The shell presses a control whose change the window owes a frame for — a box the press
+    // made, which the tree has not been rebuilt for yet — and the person types at once.
+    app.apply_floating_host_messages(vec![FloatingSurfaceHostMessage::PressTarget {
+        name: "Go".to_owned(),
+        role: "Button".to_owned(),
+        identity: None,
+        action: TargetAction::Activate,
+        after_input: None,
+    }]);
+    app.layout.structure_dirty = true;
+    app.surface_input(
+        &Window,
+        synthetic_input::char_key("A"),
+        false,
+    );
+    assert_eq!(
+        keys.get(),
+        0,
+        "the key waits for the frame the press's change is drawn on"
+    );
+    drawn(&mut app);
+    assert_eq!(
+        keys.get(),
+        1,
+        "the frame that drew it hands the key to the window"
+    );
+}
