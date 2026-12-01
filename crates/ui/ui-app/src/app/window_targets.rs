@@ -258,6 +258,13 @@ impl App {
         tilo_ui_base::accesskit::NodeId,
         tilo_ui_base::accesskit::Node,
     )> {
+        // What the window shows stands laid out before a press finds it by name: a widget the
+        // composition replaced since the last frame leaves the layout's node map behind the
+        // tree, and a node found in that map is not one the action below can act on — the press
+        // runs nothing, silently. The build a frame makes before input reaches the window runs
+        // now, as it does for input handed between frames.
+        let mut damage = crate::app::SurfaceDamage::default();
+        self.surface_build_tree(&mut damage);
         // The name a caller reads is the one described, trimmed as it was listed, so a
         // description padded around its text still presses. What it does names it on its own:
         // the role is the caller's reading of it, and a control that does one thing is the one

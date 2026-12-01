@@ -61,6 +61,17 @@ fn sent(shell: &mut UnixStream) -> Vec<FloatingSurfaceClientMessage> {
         .collect()
 }
 
+/// Tell the window the shell pressed the control `name` of its content, as a walk does.
+fn press_from_the_shell(app: &mut App, name: &str, role: &str) {
+    app.test_deliver_host_message(FloatingSurfaceHostMessage::PressTarget {
+        name: name.to_owned(),
+        role: role.to_owned(),
+        identity: None,
+        action: TargetAction::Activate,
+        after_input: None,
+    });
+}
+
 /// What the window last told the shell it shows, after a pass of its own.
 fn described(app: &mut App, shell: &mut UnixStream) -> Option<Vec<WindowTarget>> {
     app.pump_floating_surface_service();
@@ -1252,4 +1263,128 @@ fn a_press_by_name_reaches_the_open_dialogs_close_before_the_windows_own() {
         "the open dialog's Close is the one pressed"
     );
     assert_eq!(chrome.get(), 0, "the window's own Close behind it is not");
+}
+
+/// A widget showing one child, replaced for another after `swap` is set, as a view switching
+/// what it shows does: the composition says its structure changed, and the layout is a frame
+/// behind the tree until that frame builds it.
+struct Switcher {
+    child: Box<dyn tilo_ui_base::widget::Widget>,
+    swap: Rc<Cell<bool>>,
+    changed: bool,
+    rect: vello::kurbo::Rect,
+}
+
+impl tilo_ui_base::widget::Widget for Switcher {
+    fn sync(
+        &mut self,
+        _state: &tilo_ui_base::widget::AppModel,
+        _path: &tilo_ui_base::widget::ModelPath,
+    ) {
+        if self.swap.replace(false) {
+            self.child = Box::new(crate::widget::Text::new("after"));
+            self.changed = true;
+        }
+    }
+    fn take_structure_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+    fn build_layout(
+        &mut self,
+        taffy: &mut taffy::TaffyTree<()>,
+        theme: &tilo_ui_base::theme::Theme,
+        node_map: &mut std::collections::HashMap<
+            taffy::NodeId,
+            *mut dyn tilo_ui_base::widget::Widget,
+        >,
+    ) -> taffy::NodeId {
+        use tilo_ui_base::widget::TaffyTreeExt as _;
+        let child = self.child.build_layout(taffy, theme, node_map);
+        taffy.widget_node(taffy::Style::default(), &[child], node_map, self)
+    }
+    fn apply_layout(
+        &mut self,
+        taffy: &taffy::TaffyTree<()>,
+        node: taffy::NodeId,
+        origin: vello::kurbo::Point,
+    ) {
+        self.rect = vello::kurbo::Rect::from_origin_size(origin, (100.0, 40.0));
+        if let Ok(children) = taffy.children(node)
+            && let Some(child) = children.first()
+        {
+            self.child.apply_layout(taffy, *child, origin);
+        }
+    }
+    fn children(&self) -> Vec<&dyn tilo_ui_base::widget::Widget> {
+        vec![self.child.as_ref()]
+    }
+    fn children_mut(&mut self) -> Vec<&mut (dyn tilo_ui_base::widget::Widget + '_)> {
+        vec![self.child.as_mut()]
+    }
+    fn name(&self) -> &'static str {
+        "Switcher"
+    }
+    fn get_rect(&self) -> vello::kurbo::Rect {
+        self.rect
+    }
+}
+
+/// A press that arrives after the composition replaced what the window shows, before the frame
+/// that builds the tree it left: the control the press names is found in the tree the window
+/// shows, not in the layout it left behind.
+#[test]
+fn a_press_finds_the_control_the_window_shows_after_its_composition_changed() {
+    let swap = Rc::new(Cell::new(false));
+    let pressed = Rc::new(Cell::new(0));
+    let count = Rc::clone(&pressed);
+    let switcher = Switcher {
+        child: Box::new(crate::widget::Text::new("before")),
+        swap: Rc::clone(&swap),
+        changed: false,
+        rect: vello::kurbo::Rect::ZERO,
+    };
+    let go = crate::widget::Button::new("go", "Go").on_click(move || count.set(count.get() + 1));
+    let column = crate::widget::Column::new()
+        .push(Box::new(switcher))
+        .push(Box::new(go));
+    let mut app = app_with_root(crate::State::new(), Box::new(column));
+    layout(&mut app);
+    swap.set(true);
+    press_from_the_shell(&mut app, "Go", "Button");
+    assert_eq!(
+        pressed.get(),
+        1,
+        "the press reaches the control the window shows"
+    );
+}
+
+/// A menu opened from a control at the window's foot, where it flips above what opened it: the
+/// shell presses its row by the name it listed, and the row runs — the point the press falls back
+/// to is the row the person sees, not one the window never drew.
+#[test]
+fn a_press_on_an_open_menus_row_near_the_windows_foot_runs_it() {
+    let pressed = Rc::new(Cell::new(0));
+    let count = Rc::clone(&pressed);
+    let panel = crate::widget::Button::new("panel", "Panel").with_menu(vec![
+        crate::widget::MenuItem::action("Terminal", move || count.set(count.get() + 1)),
+    ]);
+    let column = crate::widget::Column::new()
+        .push(Box::new(crate::widget::Spacer::fixed(600.0)))
+        .push(Box::new(panel));
+    let mut app = app_with_root(crate::State::new(), Box::new(column));
+    layout(&mut app);
+    press_from_the_shell(&mut app, "Panel", "Button");
+    layout(&mut app);
+    let rows: Vec<(String, [f64; 4])> = app
+        .window_controls()
+        .into_iter()
+        .filter(|control| control.name == "Terminal")
+        .map(|control| {
+            let (x, y, w, h) = control.rect;
+            (control.name, [x, y, w, h])
+        })
+        .collect();
+    assert!(!rows.is_empty(), "the open menu lists its row");
+    press_from_the_shell(&mut app, "Terminal", "MenuItem");
+    assert_eq!(pressed.get(), 1, "the row ran: {rows:?}");
 }
