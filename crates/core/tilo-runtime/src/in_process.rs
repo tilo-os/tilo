@@ -322,8 +322,13 @@ impl Device {
             .apps()
             .window_in_this_process(app, workspace)
             .map_err(anyhow::Error::msg)?;
-        let verdicts =
-            crate::device::shown::declared(services.workspaces(), &person, workspace, (app, &[]));
+        let verdicts = crate::device::shown::declared(
+            services.workspaces(),
+            services.apps(),
+            &person,
+            workspace,
+            (app, &[]),
+        );
         Ok(WindowConnection {
             person,
             instance,

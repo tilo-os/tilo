@@ -38,6 +38,10 @@ const ANY_RECORD: &str = "\u{1}any record";
 /// What the action of a [`ShownAction::reach`] question starts with, before the capability.
 const REACH: &str = "\u{1}reach ";
 
+/// What the action of a [`ShownAction::network`] question is: the app's declared network, decided
+/// with its launch from what the workspace grants it.
+const NETWORK: &str = "\u{1}network";
+
 /// What the action of a [`ShownAction::role`] question starts with, before the role's key.
 const ROLE: &str = "\u{1}role ";
 
@@ -145,6 +149,26 @@ impl ShownAction {
         let app = self.node.id_at(Level::App)?;
         let capability = self.node.id_at(Level::Action)?.strip_prefix(REACH)?;
         Some((app, capability))
+    }
+
+    /// Whether the app `app` may use the internet in the window's workspace, as its signed
+    /// manifest declares it and the workspace grants it: the same decision its connector's launch
+    /// is given, handed with the window's launch so the net is decided once.
+    #[must_use]
+    pub fn network(app: &str) -> Self {
+        Self::at(
+            TreePath::root().app(app).action(NETWORK),
+            ActionKind::Outside,
+        )
+    }
+
+    /// The app a [`Self::network`] question asks about.
+    #[must_use]
+    pub fn networked(&self) -> Option<&str> {
+        if self.node.id_at(Level::Action)? != NETWORK {
+            return None;
+        }
+        self.node.id_at(Level::App)
     }
 
     /// Whether the person at the window holds `role` in the workspace: what an app's code reads as
@@ -520,6 +544,10 @@ pub fn held_role(
 
 /// What a person reads when the workspace took an app's outside reach back.
 pub const REACH_REFUSED: &str = "This workspace doesn't let this app reach outside for this.";
+
+/// What a person reads when the workspace has not let an app use the internet, so its connector
+/// is not started to reach nothing.
+pub const NETWORK_REFUSED: &str = "This workspace doesn't let this app use the internet.";
 
 /// A [`ShownAction`] and what the device says of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -927,6 +955,26 @@ mod tests {
             shown.answer(&send),
             Answer::Deny,
             "the app's outside actions being allowed says nothing of its reach"
+        );
+    }
+
+    /// The network an app's manifest declares is a question of its own, decided with its launch:
+    /// it reaches the app alone, and never another app's actions or outside capability.
+    #[test]
+    fn an_apps_network_is_its_own_question() {
+        const TUBE: &str = "so.tilo.tube";
+        let net = ShownAction::network(TUBE);
+        assert_eq!(net.networked(), Some(TUBE));
+        assert_eq!(net.reached(), None);
+        assert_eq!(net.kind_needed, ActionKind::Outside);
+        assert_eq!(
+            ShownAction::reach(TUBE, "youtube.search").networked(),
+            None,
+            "an outside capability is not the network question"
+        );
+        assert_eq!(
+            ShownAction::app(TUBE, ActionKind::Outside).networked(),
+            None
         );
     }
 }

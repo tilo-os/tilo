@@ -716,7 +716,7 @@ impl Apps {
     }
 
     /// The installed package `app_id`, GUI or not.
-    fn installed_one(&self, app_id: &str) -> Option<InstalledApp> {
+    pub(crate) fn installed_one(&self, app_id: &str) -> Option<InstalledApp> {
         self.installed_with(app_id, InstalledApp::clone)
     }
 
@@ -3061,6 +3061,18 @@ pub(crate) fn launch_plan(
         &declared,
         Some(tilo_clock::unix_now()),
     )
+}
+
+/// The outbound access a launch of `app` gets in a workspace granting `sandbox`, through the
+/// launcher's own egress rules: what a launch on this device is given, and what its connector's
+/// process would have. The window's launch decision and the connector's launch both read it.
+pub(crate) fn egress_access(
+    app: &InstalledApp,
+    sandbox: Vec<tilo_capabilities::CapOverride>,
+    manifest: &launcher::manifest::ManifestView,
+) -> launcher::egress_proxy::EgressAccess {
+    let plan = launch_plan(app, sandbox, manifest);
+    launcher::egress_proxy::egress_access(manifest, &plan, &app.payload_root)
 }
 
 /// Where `tilo-launcher` is looked for: the one lookup every launcher caller makes

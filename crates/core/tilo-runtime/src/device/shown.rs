@@ -78,6 +78,7 @@ impl Shown {
 /// them without asking.
 pub(crate) fn declared(
     workspaces: &Workspaces,
+    apps: &crate::apps::Apps,
     person: &str,
     workspace: &str,
     (app, uses): (&str, &[&str]),
@@ -97,11 +98,53 @@ pub(crate) fn declared(
     for used in uses.iter().filter(|used| **used != app) {
         actions.extend(tilo_actions::shown::declared_by(used, &[]));
     }
-    decide_shown(
+    let mut decisions = decide_shown(
         workspaces,
         &BrokerActor::person(person.to_owned()),
         Some(workspace),
         &actions,
+    );
+    // Whether the app may use the internet here is decided with the same grants its connector's
+    // launch reads: one decision for the net, taken at launch.
+    if let Some(verdict) = network_decision(workspaces, apps, workspace, app) {
+        decisions.push(ActionDecision {
+            action: ShownAction::network(app),
+            verdict,
+        });
+    }
+    decisions
+}
+
+/// What `workspace` says of the network `app`'s signed manifest declares, decided as the
+/// launcher decides its connector's launch: allowed when the workspace grants what it declares,
+/// refused in words when it declares a network nobody allowed, and `None` when it declares none.
+fn network_decision(
+    workspaces: &Workspaces,
+    apps: &crate::apps::Apps,
+    workspace: &str,
+    app: &str,
+) -> Option<ActionVerdict> {
+    use tilo_actions::shown::NETWORK_REFUSED;
+    let id = tilo_desktop_model::WorkspaceId::parse(workspace)?;
+    // The package the launch itself plans from, never another read of the same id.
+    let installed = apps.installed_one(app)?;
+    let manifest = launcher::manifest::read_manifest(&installed.manifest_path).ok()?;
+    if manifest.sandbox.net.mode == "off" && !manifest.sandbox.net.calls {
+        return None;
+    }
+    let sandbox = workspaces
+        .copy_now(id)?
+        .peer
+        .governance()
+        .member_sandbox()
+        .ok()?;
+    let access = crate::apps::egress_access(&installed, sandbox, &manifest);
+    Some(
+        if access.decision.shares_host_network() || access.needs_proxy() {
+            ActionVerdict::Allowed
+        } else {
+            ActionVerdict::Refused(Refusal::unnamed(NETWORK_REFUSED))
+        },
     )
 }
 

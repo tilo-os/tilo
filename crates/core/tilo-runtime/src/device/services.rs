@@ -5241,7 +5241,10 @@ fn shell_processes(
             Arc::new(DeviceContent(workspaces.copies().clone()));
         processes.read_content_from(content);
         follow_content_changes(&processes, workspaces.copies());
-        processes.decide_verdicts_with(Arc::new(DeviceVerdicts(workspaces.copies().clone())));
+        processes.decide_verdicts_with(Arc::new(DeviceVerdicts {
+            workspaces: workspaces.copies().clone(),
+            apps: Arc::clone(apps),
+        }));
         // What a session handed over ends with it: a process serves one seat's windows, and a
         // launch after that seat's session ends starts a process of its own.
         shell_links.when_seat_ends({
@@ -5281,12 +5284,16 @@ impl super::processes::ContentOf for DeviceContent {
 
 /// What this device says of an app's declared actions, for the person at a window of it.
 #[cfg(target_os = "linux")]
-struct DeviceVerdicts(tilo_workspace_service::workspaces::Workspaces);
+struct DeviceVerdicts {
+    workspaces: tilo_workspace_service::workspaces::Workspaces,
+    apps: Arc<apps::Apps>,
+}
 
 #[cfg(target_os = "linux")]
 impl super::processes::VerdictsOf for DeviceVerdicts {
     fn declared(&self, workspace: &str, person: &str, app: &str, uses: &[&str]) -> String {
-        let decisions = super::shown::declared(&self.0, person, workspace, (app, uses));
+        let decisions =
+            super::shown::declared(&self.workspaces, &self.apps, person, workspace, (app, uses));
         if decisions.is_empty() {
             return String::new();
         }
