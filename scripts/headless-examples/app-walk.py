@@ -3761,8 +3761,12 @@ class Walk:
         (`at_path`), for a later op on any device; `"expect": {"path": value}` is what it must
         read there, and a path kept or expected that the answer lacks fails the step."""
         value = pick(value, self.variant)
+        began, listed = time.monotonic(), dict(real_apps.LISTED)
         row = until_value(f"{value.get('kind') or ''}#{value['action']} to be published",
                           lambda: self.published_row(value), float(value.get("within", 30)))
+        # What finding the row cost: how long, and the listings, pages and restarts it read.
+        finding = {"found_ms": round((time.monotonic() - began) * 1000),
+                   **{key: real_apps.LISTED[key] - listed[key] for key in listed}}
         resource = address(row)[0]
         offered = choices_of(row)
         args = pick(value.get("args"), self.variant) if "args" in value else None
@@ -3779,7 +3783,7 @@ class Walk:
         answer = self.session.invoke_row(row, args)
         if isinstance(answer, dict) and ("Failed" in answer or "Refused" in answer):
             raise Failed(f"{resource}#{value['action']} answered {json.dumps(answer)[:500]}")
-        found = {"did": f"{resource}#{value['action']}"}
+        found = {"did": f"{resource}#{value['action']}", "finding": finding}
         try:
             found["value"] = value_of(answer)
         except Failed:

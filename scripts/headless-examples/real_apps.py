@@ -389,6 +389,11 @@ def frame(message: dict) -> dict:
     return {"version": FRAME_VERSION, "message": message}
 
 
+# What the listings asked of the session so far: whole listings read, the pages they took and how
+# often a listing started over on a stale cursor. A step that waits on a row reads what it cost.
+LISTED = {"listings": 0, "pages": 0, "restarts": 0}
+
+
 def listing(ask, needle: str = "", app: str | None = None) -> tuple[list, str]:
     """Every row a session lists that mentions `needle` — only `app`'s where one is named — page
     by page: each a catalogue row (`provider`, `app_id`, `resource`, and the `action` with its
@@ -403,7 +408,9 @@ def listing(ask, needle: str = "", app: str | None = None) -> tuple[list, str]:
     # every stale cursor names how often, and how many revisions it saw, so a catalogue that
     # keeps changing under it is told from one that pages without end.
     restarts, revisions = 0, set()
+    LISTED["listings"] += 1
     for _ in range(256):
+        LISTED["pages"] += 1
         answer = ask(frame({"CatalogueRequest": {"correlation": 1, "query": query}}))
         result = answer["message"]["CatalogueResponse"]["result"]
         if "Ok" not in result:
@@ -413,6 +420,7 @@ def listing(ask, needle: str = "", app: str | None = None) -> tuple[list, str]:
         revision = page.get("revision") or revision
         if page.get("stale_cursor"):
             restarts += 1
+            LISTED["restarts"] += 1
             rows, query = [], start
             continue
         if page.get("budget_exhausted"):
