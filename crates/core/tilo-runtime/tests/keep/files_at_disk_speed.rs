@@ -587,6 +587,18 @@ fn copy_into_folder(
     }
 }
 
+/// The process's resident memory now, in megabytes: how it grows while the files move says what
+/// holds on to them, where the peak says only how far it got.
+fn resident_mb() -> u64 {
+    let pages = std::fs::read_to_string("/proc/self/statm")
+        .ok()
+        .and_then(|statm| statm.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .unwrap_or(0);
+    // SAFETY: `sysconf` reads a constant of the system.
+    let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096);
+    pages.saturating_mul(page) / (1024 * 1024)
+}
+
 /// The process's peak resident memory, page faults and context switches, for the report.
 fn usage() -> String {
     // SAFETY: an all-zero rusage is valid for `getrusage` to fill.
@@ -670,9 +682,10 @@ async fn wait_for_move(
         if told.elapsed() >= Duration::from_secs(1) {
             told = Instant::now();
             eprintln!(
-                "{:>6.1?}: {} files copied in, {going} of {pieces} pieces going",
+                "{:>6.1?}: {} files copied in, {going} of {pieces} pieces going, {} MB resident",
                 started.elapsed(),
                 copying.files.load(Ordering::Relaxed),
+                resident_mb(),
             );
         }
         // The push moved when an answer came, or the copy or the naming ended: looked at again
