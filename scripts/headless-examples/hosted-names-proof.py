@@ -185,6 +185,10 @@ def main() -> int:
                 return said if wanted(said) else None
             try:
                 return until(f"Bo's window to read {step}", read, deadline, 0.1)
+            except Failed as error:
+                # What the window named, so a step that failed says what it drew.
+                named = [name for names in last.values() for name in names]
+                raise Failed(f"{error}; Bo's window names {named}") from None
             finally:
                 (out / f"bo-{step}.json").write_text(json.dumps(last, indent=1))
                 bo.snapshot(out / f"bo-{step}.png")
@@ -192,7 +196,11 @@ def main() -> int:
 
         ada.launch(CHAT)
         bo.launch(CHAT)
-        bo_reads("opened", lambda said: "Ada" in said)
+        # Chat names the workspace's people on the page behind its Everyone place, not on the
+        # view a window opens on: what the opening view shows of them is that there are others.
+        # The sidebar holds "Everyone" only while someone else is in the workspace, and the
+        # content says "No channels yet" only while it knows nobody else.
+        bo_reads("opened", lambda said: "Everyone" in said and "No channels yet" not in said)
         # Ada makes a channel and stands in it; Bo opens it once it reached him.
         click_on(ada, "New channel")
         until("Ada's channel open in her window",
