@@ -155,20 +155,22 @@ pub trait AccountHere: Send + Sync {
         workspace: String,
         on: bool,
     ) -> AccountAnswer<Result<Held<bool>, ServerError>>;
-    /// Record `grant` revoked in `workspace`, when the workspace keeps it; whether it changed.
+    /// Record `grant` revoked in `workspace`, when the workspace keeps it; whether it changed,
+    /// now or once its person said yes where the workspace asks them first.
     fn revoke_key(
         &self,
         key: crate::grant_key::GrantKey,
         workspace: String,
         grant: String,
-    ) -> AccountAnswer<Result<bool, ServerError>>;
+    ) -> AccountAnswer<Result<Held<bool>, ServerError>>;
     /// The webhooks the key registered, in `workspace` alone when one is named, each with why
-    /// nothing is posted to its URL where nothing is: `{"webhooks": [...]}`.
+    /// nothing is posted to its URL where nothing is: `{"webhooks": [...]}`, now or once its
+    /// person said yes where a workspace asks them first.
     fn webhooks(
         &self,
         _key: crate::grant_key::GrantKey,
         _workspace: Option<String>,
-    ) -> AccountAnswer<Result<serde_json::Value, ServerError>> {
+    ) -> AccountAnswer<Result<Held<serde_json::Value>, ServerError>> {
         Box::pin(async { Err(ServerError::NoAccountHere) })
     }
     /// Ask `request` of `workspace`'s dispatch as `key` (a turn of its model, or a key the
@@ -184,7 +186,8 @@ pub trait AccountHere: Send + Sync {
         Box::pin(async { None })
     }
     /// Register a webhook of the key's in `workspace`, answered as it was made, with the key
-    /// its deliveries are signed with.
+    /// its deliveries are signed with, now or once its person said yes where the workspace asks
+    /// them first.
     fn create_webhook(
         &self,
         _key: crate::grant_key::GrantKey,
@@ -192,15 +195,16 @@ pub trait AccountHere: Send + Sync {
         _url: String,
         _events: Vec<String>,
         _path: Option<String>,
-    ) -> AccountAnswer<Result<serde_json::Value, ServerError>> {
+    ) -> AccountAnswer<Result<Held<serde_json::Value>, ServerError>> {
         Box::pin(async { Err(ServerError::NoAccountHere) })
     }
-    /// Remove a webhook the key registered, wherever it is kept: `{"deleted": webhook}`.
+    /// Remove a webhook the key registered, wherever it is kept: `{"deleted": webhook}`, now or
+    /// once its person said yes where the workspace asks them first.
     fn delete_webhook(
         &self,
         _key: crate::grant_key::GrantKey,
         _webhook: String,
-    ) -> AccountAnswer<Result<serde_json::Value, ServerError>> {
+    ) -> AccountAnswer<Result<Held<serde_json::Value>, ServerError>> {
         Box::pin(async { Err(ServerError::NoAccountHere) })
     }
 }

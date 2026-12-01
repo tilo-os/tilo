@@ -6465,19 +6465,29 @@ impl tilo_api::session::AccountHere for Daemon {
         key: GrantKey,
         workspace: String,
         grant: String,
-    ) -> AccountAnswer<Result<bool, ServerError>> {
+    ) -> AccountAnswer<Result<Held<bool>, ServerError>> {
+        // A workspace that holds no such grant, or already refuses the key as revoked, has
+        // nothing left to record.
+        fn recorded(answered: Result<Value, ServerError>) -> Result<bool, ServerError> {
+            match answered {
+                Ok(_) => Ok(true),
+                Err(ServerError::NotFound) => Ok(false),
+                Err(error) => Err(error),
+            }
+        }
         let workspaces = Arc::clone(&self.workspaces);
         let device = self.cert.clone();
         Box::pin(async move {
             known(&device, &key)?;
             let mut arguments = Map::new();
             arguments.insert("grant".into(), json!(grant));
-            match workspace_verb(&workspaces, &workspace, &key, REVOKE_KEY, arguments).await {
-                Ok(_) => Ok(true),
-                // A workspace that holds no such grant, or already refuses the key as revoked,
-                // has nothing left to record.
-                Err(ServerError::NotFound) => Ok(false),
-                Err(error) => Err(error),
+            match workspace_verb_held(&workspaces, &workspace, &key, REVOKE_KEY, arguments).await {
+                Ok(Held::Now(answered)) => recorded(Ok(answered)).map(Held::Now),
+                Ok(Held::Awaiting(ask, decided)) => Ok(Held::Awaiting(
+                    ask,
+                    Box::pin(async move { recorded(decided.await) }),
+                )),
+                Err(error) => recorded(Err(error)).map(Held::Now),
             }
         })
     }
@@ -6486,7 +6496,7 @@ impl tilo_api::session::AccountHere for Daemon {
         &self,
         key: GrantKey,
         workspace: Option<String>,
-    ) -> AccountAnswer<Result<Value, ServerError>> {
+    ) -> AccountAnswer<Result<Held<Value>, ServerError>> {
         let targets = match workspace {
             Some(workspace) => vec![workspace],
             None => <Self as tilo_api::session::AccountHere>::workspaces(self, &key)
@@ -6498,24 +6508,7 @@ impl tilo_api::session::AccountHere for Daemon {
         let device = self.cert.clone();
         Box::pin(async move {
             known(&device, &key)?;
-            let mut rows = Vec::new();
-            for workspace in targets {
-                let answered =
-                    workspace_verb(&workspaces, &workspace, &key, LIST_WEBHOOKS, Map::new()).await;
-                match answered {
-                    Ok(answered) => rows.extend(
-                        answered
-                            .get("webhooks")
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default(),
-                    ),
-                    // A workspace this device does not serve keeps no webhook it could list.
-                    Err(ServerError::NotFound | ServerError::Refused(_)) => {}
-                    Err(error) => return Err(error),
-                }
-            }
-            Ok(json!({"webhooks": rows}))
+            listed_webhooks(workspaces, key, targets.into_iter(), Vec::new()).await
         })
     }
 
@@ -6526,7 +6519,7 @@ impl tilo_api::session::AccountHere for Daemon {
         url: String,
         events: Vec<String>,
         path: Option<String>,
-    ) -> AccountAnswer<Result<Value, ServerError>> {
+    ) -> AccountAnswer<Result<Held<Value>, ServerError>> {
         let workspaces = Arc::clone(&self.workspaces);
         let device = self.cert.clone();
         Box::pin(async move {
@@ -6539,7 +6532,7 @@ impl tilo_api::session::AccountHere for Daemon {
             if let Some(path) = path {
                 arguments.insert("path".into(), json!(path));
             }
-            workspace_verb(&workspaces, &workspace, &key, CREATE_WEBHOOK, arguments).await
+            workspace_verb_held(&workspaces, &workspace, &key, CREATE_WEBHOOK, arguments).await
         })
     }
 
@@ -6547,7 +6540,7 @@ impl tilo_api::session::AccountHere for Daemon {
         &self,
         key: GrantKey,
         webhook: String,
-    ) -> AccountAnswer<Result<Value, ServerError>> {
+    ) -> AccountAnswer<Result<Held<Value>, ServerError>> {
         let targets: Vec<String> = <Self as tilo_api::session::AccountHere>::workspaces(self, &key)
             .into_iter()
             .map(|workspace| workspace.id)
@@ -6559,7 +6552,8 @@ impl tilo_api::session::AccountHere for Daemon {
             for workspace in targets {
                 let mut arguments = Map::new();
                 arguments.insert("webhook".into(), json!(webhook));
-                match workspace_verb(&workspaces, &workspace, &key, DELETE_WEBHOOK, arguments).await
+                match workspace_verb_held(&workspaces, &workspace, &key, DELETE_WEBHOOK, arguments)
+                    .await
                 {
                     Ok(deleted) => return Ok(deleted),
                     Err(ServerError::NotFound | ServerError::Refused(_)) => {}
@@ -6568,6 +6562,63 @@ impl tilo_api::session::AccountHere for Daemon {
             }
             Err(ServerError::NotFound)
         })
+    }
+}
+
+/// The webhooks `key` registered in each workspace of `targets`, after `rows`: listed now, or,
+/// where a workspace waits for its person's yes first, once they said it, the rest listed then.
+async fn listed_webhooks(
+    workspaces: Arc<ServiceWorkspaces>,
+    key: GrantKey,
+    mut targets: std::vec::IntoIter<String>,
+    mut rows: Vec<Value>,
+) -> Result<Held<Value>, ServerError> {
+    while let Some(workspace) = targets.next() {
+        match listed_in(&workspaces, &workspace, &key).await? {
+            Held::Now(listed) => rows.extend(listed),
+            Held::Awaiting(ask, decided) => {
+                return Ok(Held::Awaiting(
+                    ask,
+                    Box::pin(async move {
+                        rows.extend(decided.await?);
+                        for workspace in targets {
+                            match listed_in(&workspaces, &workspace, &key).await? {
+                                Held::Now(listed) => rows.extend(listed),
+                                Held::Awaiting(_, decided) => rows.extend(decided.await?),
+                            }
+                        }
+                        Ok(json!({"webhooks": rows}))
+                    }),
+                ));
+            }
+        }
+    }
+    Ok(Held::Now(json!({"webhooks": rows})))
+}
+
+/// The webhooks `key` registered in `workspace`, now or once its person said yes: none where
+/// this device does not serve it.
+async fn listed_in(
+    workspaces: &ServiceWorkspaces,
+    workspace: &str,
+    key: &GrantKey,
+) -> Result<Held<Vec<Value>>, ServerError> {
+    fn webhooks_of(answered: Result<Value, ServerError>) -> Result<Vec<Value>, ServerError> {
+        Ok(answered?
+            .get("webhooks")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default())
+    }
+    match workspace_verb_held(workspaces, workspace, key, LIST_WEBHOOKS, Map::new()).await {
+        Ok(Held::Now(answered)) => webhooks_of(Ok(answered)).map(Held::Now),
+        Ok(Held::Awaiting(ask, decided)) => Ok(Held::Awaiting(
+            ask,
+            Box::pin(async move { webhooks_of(decided.await) }),
+        )),
+        // A workspace this device does not serve keeps no webhook it could list.
+        Err(ServerError::NotFound | ServerError::Refused(_)) => Ok(Held::Now(Vec::new())),
+        Err(error) => Err(error),
     }
 }
 
@@ -6844,23 +6895,6 @@ async fn workspace_verb_held(
             ),
         },
     )
-}
-
-/// [`workspace_verb_held`] for a verb whose caller has no way to follow it to its person's
-/// answer: one that waits for them is answered so.
-async fn workspace_verb(
-    workspaces: &ServiceWorkspaces,
-    workspace: &str,
-    key: &GrantKey,
-    action: &str,
-    arguments: Map<String, Value>,
-) -> Result<Value, ServerError> {
-    match workspace_verb_held(workspaces, workspace, key, action, arguments).await? {
-        Held::Now(value) => Ok(value),
-        Held::Awaiting(..) => Err(ServerError::Unavailable(
-            "the workspace did not finish its answer".into(),
-        )),
-    }
 }
 
 /// What a workspace's own rules refused `key`, as the account answers it.

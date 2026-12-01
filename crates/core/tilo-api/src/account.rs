@@ -830,20 +830,15 @@ impl Account {
                 Outcome::Ran(Box::new(receipt))
             }
             Asked::Webhooks(WebhookAction::List { workspace }) => {
-                match host
-                    .webhooks(
-                        key,
-                        workspace
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|workspace| !workspace.is_empty())
-                            .map(str::to_owned),
-                    )
-                    .await
-                {
-                    Ok(listed) => Outcome::Ok(listed),
-                    Err(error) => refused(&error),
-                }
+                let named = workspace
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|workspace| !workspace.is_empty())
+                    .map(str::to_owned);
+                held(host.webhooks(key, named).await, |listed| async move {
+                    Outcome::Ok(listed)
+                })
+                .await
             }
             Asked::Webhooks(WebhookAction::Create {
                 workspace,
@@ -859,7 +854,7 @@ impl Account {
                     );
                 }
                 let events = events.clone().unwrap_or_default();
-                match host
+                let made = host
                     .create_webhook(
                         key,
                         workspace.trim().to_owned(),
@@ -867,17 +862,12 @@ impl Account {
                         events,
                         path.as_deref().map(str::trim).map(str::to_owned),
                     )
-                    .await
-                {
-                    Ok(made) => Outcome::Ok(made),
-                    Err(error) => refused(&error),
-                }
+                    .await;
+                held(made, |made| async move { Outcome::Ok(made) }).await
             }
             Asked::Webhooks(WebhookAction::Delete { webhook }) => {
-                match host.delete_webhook(key, webhook.trim().to_owned()).await {
-                    Ok(deleted) => Outcome::Ok(deleted),
-                    Err(error) => refused(&error),
-                }
+                let deleted = host.delete_webhook(key, webhook.trim().to_owned()).await;
+                held(deleted, |deleted| async move { Outcome::Ok(deleted) }).await
             }
         }
     }
@@ -1808,14 +1798,21 @@ impl Recorder<'_> {
         }
     }
 
-    /// How `workspace` recorded the revocation of `id`: whether it changed.
-    async fn revoke(&self, workspace: &str, id: &str) -> Result<bool, Outcome> {
+    /// How `workspace` recorded the revocation of `id`: whether it changed, or the person's yes
+    /// it waits for first.
+    async fn revoke(
+        &self,
+        workspace: &str,
+        id: &str,
+    ) -> Result<crate::session::Held<bool>, Outcome> {
         match self {
             Self::Here(host, key) => host
                 .revoke_key((*key).clone(), workspace.to_owned(), id.to_owned())
                 .await
                 .map_err(|error| refused(&error)),
-            Self::Server(connection) => revoke_in(connection, workspace, id).await,
+            Self::Server(connection) => revoke_in(connection, workspace, id)
+                .await
+                .map(crate::session::Held::Now),
         }
     }
 }
@@ -1844,10 +1841,11 @@ async fn revoke(
             Ok(workspaces) => workspaces,
             Err(outcome) => return outcome,
         };
-        let mut kept = false;
+        let (mut kept, mut waiting) = (false, Vec::new());
         for workspace in workspaces {
             match recorder.revoke(&workspace, id).await {
-                Ok(changed) => kept |= changed,
+                Ok(crate::session::Held::Now(changed)) => kept |= changed,
+                Ok(crate::session::Held::Awaiting(ask, decided)) => waiting.push((ask, decided)),
                 Err(outcome) => {
                     tracing::warn!(
                         workspace,
@@ -1860,7 +1858,7 @@ async fn revoke(
                 }
             }
         }
-        if kept_here.is_none() && !kept {
+        if kept_here.is_none() && !kept && waiting.is_empty() {
             return failed(
                 "not_found",
                 "no such key of yours",
@@ -1877,7 +1875,7 @@ async fn revoke(
                 "try again shortly",
             );
         }
-        return Outcome::Ok(json!({"revoked": id}));
+        return revoked_after(id, waiting);
     }
     if id != grant.id && !minted {
         return failed(
@@ -1903,19 +1901,52 @@ async fn revoke(
         );
     }
     // The workspace keeps the revocation, so every device and API server refuses the key.
-    if let Some(workspace) = workspace
-        && let Err(outcome) = recorder.revoke(&workspace, id).await
-    {
-        tracing::warn!(
-            workspace,
-            grant = id,
-            "the workspace did not record a key's revocation"
-        );
-        if fails {
-            return outcome;
+    if let Some(workspace) = workspace {
+        match recorder.revoke(&workspace, id).await {
+            Ok(crate::session::Held::Now(_)) => {}
+            Ok(crate::session::Held::Awaiting(ask, decided)) => {
+                return revoked_after(id, vec![(ask, decided)]);
+            }
+            Err(outcome) => {
+                tracing::warn!(
+                    workspace,
+                    grant = id,
+                    "the workspace did not record a key's revocation"
+                );
+                if fails {
+                    return outcome;
+                }
+            }
         }
     }
     Outcome::Ok(json!({"revoked": id}))
+}
+
+/// The key `id` revoked, once each workspace in `waiting` recorded it on its person's yes: at
+/// once where none waits, else awaiting the first one's ask, ending as they all decided.
+fn revoked_after(
+    id: &str,
+    waiting: Vec<(
+        tilo_actions::remote::asked::RecordRef,
+        crate::session::AccountAnswer<Result<bool, ServerError>>,
+    )>,
+) -> Outcome {
+    let mut waiting = waiting.into_iter();
+    let Some((ask, first)) = waiting.next() else {
+        return Outcome::Ok(json!({"revoked": id}));
+    };
+    let id = id.to_owned();
+    Outcome::Awaiting(
+        ask,
+        Box::pin(async move {
+            for decided in std::iter::once(first).chain(waiting.map(|(_, decided)| decided)) {
+                if let Err(error) = decided.await {
+                    return refused(&error);
+                }
+            }
+            Outcome::Ok(json!({"revoked": id}))
+        }),
+    )
 }
 
 /// Whether `grant` is one of the person's own keys rather than an agent's grant: an API key they
@@ -2674,4 +2705,82 @@ fn mint_key(
         now_ns,
     )
     .map_err(|error| failed("not_permitted", error.0, crate::APPROVE_AGAIN))
+}
+
+#[cfg(test)]
+mod awaiting_tests {
+    use super::{Outcome, ServerError, held, revoked_after};
+    use crate::session::{AccountAnswer, Held};
+    use serde_json::json;
+    use tilo_actions::remote::asked::RecordRef;
+
+    fn ask(record: &str) -> RecordRef {
+        RecordRef {
+            workspace: "own".into(),
+            record: record.into(),
+            device: None,
+        }
+    }
+
+    fn answers<T: Send + 'static>(
+        answer: Result<T, ServerError>,
+    ) -> AccountAnswer<Result<T, ServerError>> {
+        Box::pin(std::future::ready(answer))
+    }
+
+    /// A revocation that waits for its person in two workspaces is answered awaiting the first
+    /// one's ask, and ends revoked once both said yes; a no in either ends it declined.
+    #[tokio::test]
+    async fn a_revocation_that_waits_for_its_person_answers_awaiting_and_ends_as_they_decide() {
+        let both = revoked_after(
+            "k1",
+            vec![
+                (ask("a"), answers(Ok(true))),
+                (ask("b"), answers(Ok(false))),
+            ],
+        );
+        let Outcome::Awaiting(asked, decided) = both else {
+            panic!("the revocation waits for its person");
+        };
+        assert_eq!(asked, ask("a"), "the agent follows the first ask");
+        assert!(
+            matches!(decided.await, Outcome::Ok(done) if done == json!({"revoked": "k1"})),
+            "after their yes, the key is revoked"
+        );
+
+        let Outcome::Awaiting(_, decided) = revoked_after(
+            "k1",
+            vec![
+                (ask("a"), answers(Ok(true))),
+                (ask("b"), answers(Err(ServerError::Declined))),
+            ],
+        ) else {
+            panic!("the revocation waits for its person");
+        };
+        assert!(
+            matches!(decided.await, Outcome::Failed { code: "declined", .. }),
+            "after their no, the agent reads that they declined"
+        );
+        assert!(
+            matches!(revoked_after("k1", Vec::new()), Outcome::Ok(_)),
+            "nothing waiting, it is revoked at once"
+        );
+    }
+
+    /// A webhook call that waits for its person answers awaiting, and ends with what the call
+    /// answered once they said yes.
+    #[tokio::test]
+    async fn a_webhook_call_that_waits_answers_awaiting_and_then_its_answer() {
+        let made = json!({"webhook": "w1"});
+        let answered = held(
+            Ok(Held::Awaiting(ask("w"), answers(Ok(made.clone())))),
+            |made| async move { Outcome::Ok(made) },
+        )
+        .await;
+        let Outcome::Awaiting(asked, decided) = answered else {
+            panic!("the call waits for its person");
+        };
+        assert_eq!(asked, ask("w"));
+        assert!(matches!(decided.await, Outcome::Ok(done) if done == made));
+    }
 }
