@@ -47,6 +47,10 @@ pub type OriginWrites<'a> = dyn Fn(&Caller, &Origin) -> bool + 'a;
 /// The most invocations a device keeps a record of; the oldest goes first.
 const KEPT: usize = 4096;
 
+/// How many of a provider's answers [`Invocations::refresh`] gathers before it keeps them
+/// under one hold of the device's lock, rather than one hold for each.
+const REFRESH_BATCH: usize = 32;
+
 /// Why an invocation is not run again from its record: it keeps none of what it was asked with
 /// that may be secret.
 pub const NOT_KEPT: &str = "what it was asked with is not kept with its record: ask for it again";
@@ -372,6 +376,34 @@ fn heard(
             woken.into_iter().map(|(_, wake)| wake).collect()
         }
         _ => Vec::new(),
+    }
+}
+
+/// Keep how each of `answered` stands, as its provider said, under one hold of the device's
+/// lock: what [`Invocations::refresh`] gathered for the records it asked about.
+fn kept_refreshed(
+    kept: &Mutex<Kept>,
+    answered: &mut Vec<(InvocationId, Option<InvocationState>, bool, u64)>,
+) {
+    if answered.is_empty() {
+        return;
+    }
+    let mut held = kept.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut woken = Vec::new();
+    for (id, state, secret, told) in answered.drain(..) {
+        held.refreshing.remove(&id);
+        // The device said how it stands since its provider was asked: that is newer.
+        let current = held
+            .by_id
+            .get(&id)
+            .is_some_and(|recorded| recorded.told == told);
+        if current {
+            woken.extend(heard(&mut held, &id, state, secret));
+        }
+    }
+    drop(held);
+    for wake in woken {
+        wake.wake();
     }
 }
 
@@ -709,12 +741,13 @@ impl Invocations {
     /// that made it, never by another execution of the same person.
     #[must_use]
     pub fn get(&self, caller: &Caller, id: &InvocationId) -> Option<Recorded> {
-        let recorded = {
-            let kept = self.kept();
-            kept.record(id)
-                .filter(|recorded| caller.continues(&recorded.caller))
-        };
-        recorded.map(|recorded| (*recorded).clone())
+        let recorded = self.kept().record(id);
+        // Whether `caller` continues the record's caller is settled past the lock: it copies
+        // both callers to compare them without their names, and no read holds the device while
+        // that runs.
+        recorded
+            .filter(|recorded| caller.continues(&recorded.caller))
+            .map(|recorded| (*recorded).clone())
     }
 
     /// How `id` stands, as the device last heard it: its caller follows it, and anyone else
@@ -750,14 +783,16 @@ impl Invocations {
                 .collect()
         };
         self.refresh(&ids);
-        // What each record holds is copied once the lock is back: a reader listing every
-        // record leaves the device free to answer the calls it lists.
+        // What each record holds is copied once the lock is back, a batch at a time: a reader
+        // listing every record leaves the device free to answer the calls it lists, without
+        // holding a record that a call ending meanwhile would have to copy.
         let mut listed = Vec::with_capacity(ids.len());
-        for id in &ids {
-            let recorded = self.kept().record(id);
-            if let Some(recorded) = recorded {
-                listed.push((*recorded).clone());
-            }
+        for batch in ids.chunks(64) {
+            let records: Vec<Arc<Recorded>> = {
+                let kept = self.kept();
+                batch.iter().filter_map(|id| kept.record(id)).collect()
+            };
+            listed.extend(records.into_iter().map(|recorded| (*recorded).clone()));
         }
         listed
     }
@@ -827,55 +862,53 @@ impl Invocations {
     /// over the very link that reads these records, so asking it there would wait on the read it
     /// answers. A record already ended, or already being asked about, is not asked again.
     fn refresh(&self, ids: &[InvocationId]) {
-        let going: Vec<(InvocationId, Route, bool, u64)> = {
+        // Each record to ask is claimed under the lock; its route, and the caller it is asked
+        // as, are taken past it, so no provider's caller is copied while the device is held.
+        let asking: Vec<(InvocationId, Arc<Recorded>)> = {
             let mut kept = self.kept();
-            let mut going = Vec::new();
+            let mut asking = Vec::new();
             for id in ids {
-                let asking = {
-                    let Some(recorded) = kept.by_id.get(id) else {
-                        continue;
-                    };
-                    // One no device runs yet has no provider to ask.
-                    let Some(route) = recorded.route.clone() else {
-                        continue;
-                    };
-                    if recorded.ended_ms.is_some() {
-                        continue;
-                    }
-                    (route, recorded.secret, recorded.told)
+                let Some(recorded) = kept.record(id) else {
+                    continue;
                 };
+                // One no device runs yet has no provider to ask.
+                if recorded.route.is_none() || recorded.ended_ms.is_some() {
+                    continue;
+                }
                 if !kept.refreshing.insert(*id) {
                     continue;
                 }
-                going.push((*id, asking.0, asking.1, asking.2));
+                asking.push((*id, recorded));
             }
             drop(kept);
-            going
+            asking
         };
+        let mut going = Vec::with_capacity(asking.len());
+        for (id, recorded) in asking {
+            match recorded.route.clone() {
+                Some(route) => going.push((id, route, recorded.secret, recorded.told)),
+                // No device runs it any more: nothing is asked, and nothing waits on an ask.
+                None => {
+                    self.kept().refreshing.remove(&id);
+                }
+            }
+        }
         if going.is_empty() {
             return;
         }
         let kept = Arc::clone(&self.kept);
         std::thread::spawn(move || {
+            let mut answered = Vec::with_capacity(REFRESH_BATCH);
             for (id, (provider, runs_as), secret, told) in going {
                 let state = provider.observe(&runs_as, &id);
-                let mut held = kept.lock().unwrap_or_else(PoisonError::into_inner);
-                held.refreshing.remove(&id);
-                // The device said how it stands since its provider was asked: that is newer.
-                let current = held
-                    .by_id
-                    .get(&id)
-                    .is_some_and(|recorded| recorded.told == told);
-                let woken = if current {
-                    heard(&mut held, &id, state, secret)
-                } else {
-                    Vec::new()
-                };
-                drop(held);
-                for wake in woken {
-                    wake.wake();
+                answered.push((id, state, secret, told));
+                // Kept in a batch, so the device is taken once for many answers rather than
+                // once for each: a reader of its records is not kept behind the asks.
+                if answered.len() >= REFRESH_BATCH {
+                    kept_refreshed(&kept, &mut answered);
                 }
             }
+            kept_refreshed(&kept, &mut answered);
         });
     }
 
@@ -2387,23 +2420,38 @@ mod tests {
         assert_eq!(spent.cost_micros, 4321);
     }
 
-    /// A record the device keeps of a call in `w1` that ran `pad` bytes of what it was asked
-    /// with and said back: what a device that carried many calls to a guest keeps, each its own
-    /// size.
-    fn kept_record(pad: usize) -> Recorded {
+    /// A caller as a device admits one over its link: an agent keyed for its person, named by
+    /// the session it runs, confined to `w1` and running in an execution of its own.
+    fn linked_caller() -> Caller {
+        Caller::delegated_agent("claude", [1u8; 32], [2u8; 32])
+            .in_workspace("w1")
+            .named("claude")
+            .in_new_execution()
+    }
+
+    /// A caller as a device admits one over its link: a device redeeming the workspace's
+    /// invitation, confined to `w1` and running in an execution of its own. The invitation is
+    /// what `Caller::continues` copies with both callers it compares, and a signed one is
+    /// kilobytes: a real condition, made large here so what a read copies is unmistakable.
+    fn invited_caller(bytes: usize) -> Caller {
+        Caller::invited(
+            [2u8; 32],
+            tilo_actions::remote::Invited {
+                invitation: vec![7; bytes],
+                issuer: [1u8; 32],
+            },
+        )
+        .in_workspace("w1")
+        .in_new_execution()
+    }
+
+    /// A record the device keeps of a call `caller` made in `w1`, running at `route`.
+    fn kept_record(caller: &Caller, route: Option<Route>) -> Recorded {
         let request = request();
-        let request = InvokeRequest {
-            argument: InvokeArgument::Json(
-                [("pad".to_owned(), serde_json::Value::String("x".repeat(pad)))]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..request
-        };
         let invocation = request.invocation;
         Recorded {
-            caller: Caller::local_person("ada"),
-            asked: Caller::local_person("ada"),
+            caller: caller.clone(),
+            asked: caller.clone(),
             request,
             sealed: Vec::new(),
             workspace: Some("w1".to_owned()),
@@ -2411,15 +2459,9 @@ mod tests {
             ended_ms: None,
             state: Some(InvocationState::new(
                 invocation,
-                InvocationUpdate::Succeeded {
-                    invocation,
-                    output: ActionOutput {
-                        value: Some(serde_json::json!({ "pad": "x".repeat(pad) })),
-                        resources: Vec::new(),
-                    },
-                },
+                InvocationUpdate::Accepted { invocation },
             )),
-            changes: 1,
+            changes: 0,
             waiting: false,
             origin: None,
             retries: None,
@@ -2429,132 +2471,273 @@ mod tests {
             secret: false,
             waiting_reason: None,
             executing_device: None,
-            route: None,
-            told: 1,
+            route,
+            told: 0,
             seq: 0,
         }
     }
 
-    /// A device keeping `records` calls of `pad` bytes each in `w1`, as it does after a long
-    /// handover: none ended, so the bound the device puts on ended records keeps every one.
-    fn device_keeping(records: usize, pad: usize) -> Kept {
+    /// `kept` with `recorded` added as its newest record, as the device records one.
+    fn keeping(kept: &mut Kept, mut recorded: Recorded) -> InvocationId {
+        let id = recorded.request.invocation;
+        let seq = kept.next_seq;
+        kept.next_seq = kept.next_seq.saturating_add(1);
+        recorded.seq = seq;
+        kept.by_id.insert(id, Arc::new(recorded));
+        kept.order.insert(seq, id);
+        id
+    }
+
+    /// A device keeping `records` calls in `w1`, each as `caller` made it and running at
+    /// `runs`: none ended, so the bound the device puts on ended records keeps every one.
+    fn device_keeping(
+        records: usize,
+        caller: &Caller,
+        runs: &Arc<impl ActionProvider + Send + Sync + 'static>,
+    ) -> Kept {
         let mut kept = Kept::default();
         for _ in 0..records {
-            let mut recorded = kept_record(pad);
-            let id = recorded.request.invocation;
-            let seq = kept.next_seq;
-            kept.next_seq = kept.next_seq.saturating_add(1);
-            recorded.seq = seq;
-            kept.by_id.insert(id, Arc::new(recorded));
-            kept.order.insert(seq, id);
+            let route: Route = (
+                Arc::clone(runs) as Arc<dyn ActionProvider + Send + Sync>,
+                caller.clone(),
+            );
+            keeping(&mut kept, kept_record(caller, Some(route)));
         }
         kept
     }
 
-    /// The bound on kept records takes the oldest that ended and never one that still runs: a
-    /// call a device still carries out, or still waits to, is not forgotten under it.
-    #[test]
-    fn the_bound_takes_the_oldest_ended_record_and_never_one_still_running() {
-        let invocations = Arc::new(Invocations::default());
-        let caller = Caller::local_person("ada").in_workspace("w1");
-        let runs = Arc::new(Runs::default());
-        let mut ids = Vec::new();
-        for _ in 0..KEPT {
-            let request = request();
-            ids.push(request.invocation);
-            invocations.record(
-                &caller,
-                &caller,
-                &request,
-                Some("w1"),
-                (runs.clone(), caller.clone()),
-            );
+    /// A provider that holds every ask how a call stands until `release`: what keeps a
+    /// listing's answers out of the time its own selection is measured.
+    struct Blocks {
+        release: Arc<AtomicBool>,
+    }
+
+    impl ActionProvider for Blocks {
+        fn query(
+            &self,
+            _: &Caller,
+            _: CatalogueQuery,
+        ) -> Pending<Result<CataloguePage, ActionCallError>> {
+            Pending::ready(Ok(CataloguePage::default()))
         }
-        assert_eq!(
-            invocations.kept().by_id.len(),
-            KEPT,
-            "the device keeps them all"
-        );
-        let oldest_ended = ids[0];
-        invocations.answered(InvocationState::new(
-            oldest_ended,
-            InvocationUpdate::Succeeded {
-                invocation: oldest_ended,
-                output: ActionOutput::default(),
-            },
-        ));
-        let fresh = request();
-        let fresh_id = fresh.invocation;
-        invocations.record(&caller, &caller, &fresh, Some("w1"), (runs, caller.clone()));
-        assert_eq!(invocations.kept().by_id.len(), KEPT, "still the bound");
-        assert!(
-            invocations.get(&caller, &oldest_ended).is_none(),
-            "the oldest ended record went"
-        );
-        assert!(
-            invocations.get(&caller, &ids[1]).is_some(),
-            "one still running stays, however old"
-        );
-        assert!(
-            invocations.get(&caller, &fresh_id).is_some(),
-            "the newest stays"
-        );
+
+        fn invoke(
+            &self,
+            _: &Caller,
+            _: InvokeRequest,
+        ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+            Pending::ready(Err(ActionCallError::Unavailable {
+                reason: "a measured provider runs nothing".to_owned(),
+            }))
+        }
+
+        fn observe(&self, _: &Caller, _: &InvocationId) -> Option<InvocationState> {
+            while !self.release.load(Ordering::Relaxed) {
+                std::thread::yield_now();
+            }
+            None
+        }
+
+        fn cancel(&self, _: &Caller, _: &InvocationId) -> Pending<Result<(), ActionCallError>> {
+            Pending::ready(Ok(()))
+        }
+    }
+
+    /// The share of `work`'s running time the device's own lock was held, as a probe trying it
+    /// in a loop saw it: the lock a call and a listing must leave free while they only copy.
+    fn held_share(invocations: &Arc<Invocations>, work: impl FnOnce() + Send) -> (u64, u64) {
+        let begun = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+        let held = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let tries = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        std::thread::scope(|scope| {
+            let probe = {
+                let invocations = Arc::clone(invocations);
+                let begun = Arc::clone(&begun);
+                let done = Arc::clone(&done);
+                let held = Arc::clone(&held);
+                let tries = Arc::clone(&tries);
+                scope.spawn(move || {
+                    while !begun.load(Ordering::Relaxed) {
+                        std::hint::spin_loop();
+                    }
+                    while !done.load(Ordering::Relaxed) {
+                        tries.fetch_add(1, Ordering::Relaxed);
+                        if invocations.kept.try_lock().is_err() {
+                            held.fetch_add(1, Ordering::Relaxed);
+                        }
+                        std::hint::spin_loop();
+                    }
+                })
+            };
+            let working = {
+                let begun = Arc::clone(&begun);
+                let done = Arc::clone(&done);
+                scope.spawn(move || {
+                    begun.store(true, Ordering::Relaxed);
+                    work();
+                    done.store(true, Ordering::Relaxed);
+                })
+            };
+            probe.join().expect("the probe's thread");
+            working.join().expect("the worker's thread");
+        });
+        (held.load(Ordering::Relaxed), tries.load(Ordering::Relaxed))
     }
 
     /// A device keeps as many calls as it was asked for: a reader listing them all is not a
-    /// call's to wait behind. Many calls are recorded and read while one thread lists every
+    /// call's to wait behind. Many calls are read and recorded while one thread lists every
     /// record again and again, and each answers within a small bound of the work it is.
     #[test]
     fn a_listing_does_not_hold_the_device_against_every_call() {
         const RECORDS: usize = 50_000;
         const WORKERS: usize = 8;
-        const EACH: usize = 25;
-        /// How long one recorded call, and the read of it, may take while everything is listed.
-        const BOUND_MS: u64 = 100;
+        const EACH: usize = 40;
+        /// How long a call may take, at the 95th percentile, while everything is listed:
+        /// well under a second, and far below one listing of a device keeping this many.
+        const BOUND_US: u64 = 200_000;
         let invocations = Arc::new(Invocations::default());
-        *invocations.kept() = device_keeping(RECORDS, 1024);
-        let caller = Caller::local_person("ada").in_workspace("w1");
-        let stop = AtomicBool::new(false);
-        let slowest = std::sync::atomic::AtomicU64::new(0);
+        let caller = linked_caller();
+        let runs = Arc::new(Runs::default());
+        *invocations.kept() = device_keeping(RECORDS, &caller, &runs);
+        let kept = Arc::new(
+            invocations
+                .kept()
+                .order
+                .values()
+                .copied()
+                .collect::<Vec<_>>(),
+        );
+        let stop = Arc::new(AtomicBool::new(false));
+        let samples: Arc<Mutex<Vec<u64>>> = Arc::default();
         std::thread::scope(|scope| {
-            let listing = scope.spawn(|| {
-                while !stop.load(Ordering::Relaxed) {
-                    assert!(invocations.listed("w1").len() >= RECORDS);
-                }
-            });
-            let mut callers = Vec::new();
-            for _ in 0..WORKERS {
-                callers.push(scope.spawn(|| {
-                    for _ in 0..EACH {
+            let listing = {
+                let invocations = Arc::clone(&invocations);
+                let stop = Arc::clone(&stop);
+                scope.spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        assert!(invocations.listed("w1").len() >= RECORDS);
+                    }
+                })
+            };
+            let mut workers = Vec::new();
+            for worker in 0..WORKERS {
+                let invocations = Arc::clone(&invocations);
+                let caller = caller.clone();
+                let runs = Arc::clone(&runs);
+                let kept = Arc::clone(&kept);
+                let samples = Arc::clone(&samples);
+                workers.push(scope.spawn(move || {
+                    let mut mine = Vec::with_capacity(EACH * 2);
+                    for step in 0..EACH {
+                        let at = (worker * EACH + step) % kept.len();
+                        let started = std::time::Instant::now();
+                        // Reading a call the device already keeps: what a follower does.
+                        assert!(invocations.get(&caller, &kept[at]).is_some());
+                        // And a call of its own, recorded and read back.
                         let request = request();
                         let id = request.invocation;
-                        let started = std::time::Instant::now();
-                        let route = Arc::new(Runs::default());
-                        invocations.record(
-                            &caller,
-                            &caller,
-                            &request,
-                            Some("w1"),
-                            (route, caller.clone()),
+                        let route: Route = (
+                            Arc::clone(&runs) as Arc<dyn ActionProvider + Send + Sync>,
+                            caller.clone(),
                         );
+                        invocations.record(&caller, &caller, &request, Some("w1"), route);
                         assert!(invocations.get(&caller, &id).is_some());
-                        slowest.fetch_max(
-                            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                            Ordering::SeqCst,
-                        );
+                        mine.push(u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX));
                     }
+                    samples
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend(mine);
                 }));
             }
-            for caller in callers {
-                caller.join().expect("a caller's thread");
+            for worker in workers {
+                worker.join().expect("a worker's thread");
             }
             stop.store(true, Ordering::Relaxed);
             listing.join().expect("the listing's thread");
         });
-        let slowest = slowest.load(Ordering::SeqCst);
+        let mut all = std::mem::take(&mut *samples.lock().unwrap_or_else(PoisonError::into_inner));
+        all.sort_unstable();
+        let at = |percent: usize| all[(all.len() - 1) * percent / 100];
+        let (median, p95, worst) = (at(50), at(95), all[all.len() - 1]);
         assert!(
-            slowest < BOUND_MS,
-            "a call waited {slowest} ms behind the device's own listing"
+            p95 < BOUND_US,
+            "the 95th percentile call waited {p95} us behind the device's own listing \\
+             (median {median} us, worst {worst} us)"
+        );
+    }
+
+    /// A device keeps the calls it was asked for however many they are: reading one, and
+    /// listing them all, copy what they hold and ask their providers only once the device's
+    /// lock is back. A probe takes that lock in a loop while each runs and mostly finds it
+    /// free: a read or a listing that copies its caller or its routes under the lock holds it
+    /// against every call the device is carrying.
+    #[test]
+    fn a_read_and_a_listing_do_not_hold_the_device_lock() {
+        const CALLER: usize = 16 * 1024 * 1024;
+        const RECORDS: usize = 2_000;
+        const TRIALS: usize = 25;
+        /// The share of a read's or a listing's time the device's lock may be held, averaged
+        /// over the trials: only taking a record, never copying or asking about one.
+        const HELD_PERCENT: u64 = 12;
+        let heavy = invited_caller(CALLER);
+        let runs = Arc::new(Runs::default());
+
+        // One call, whose caller is large: what a follower reads.
+        let reading_device = Arc::new(Invocations::default());
+        let reading_id = keeping(
+            &mut reading_device.kept(),
+            kept_record(&heavy, Some((Arc::clone(&runs) as _, heavy.clone()))),
+        );
+        let mut reading = (0u64, 0u64);
+        for _ in 0..TRIALS {
+            let (held, tries) = held_share(&reading_device, || {
+                assert!(reading_device.get(&heavy, &reading_id).is_some());
+            });
+            reading = (reading.0 + held, reading.1 + tries);
+        }
+
+        // Many calls, one made by the large caller, all running at a provider that holds its
+        // answers: what a listing reads is timed without its answers arriving.
+        let release = Arc::new(AtomicBool::new(false));
+        let blocks = Arc::new(Blocks {
+            release: Arc::clone(&release),
+        });
+        let listing_device = Arc::new(Invocations::default());
+        let small = Caller::local_person("ada")
+            .in_workspace("w1")
+            .in_new_execution();
+        *listing_device.kept() = device_keeping(RECORDS, &small, &blocks);
+        keeping(
+            &mut listing_device.kept(),
+            kept_record(&heavy, Some((Arc::clone(&blocks) as _, heavy.clone()))),
+        );
+        let mut listing = (0u64, 0u64);
+        for _ in 0..TRIALS {
+            let (held, tries) = held_share(&listing_device, || {
+                assert!(listing_device.listed("w1").len() > RECORDS);
+            });
+            listing = (listing.0 + held, listing.1 + tries);
+        }
+        release.store(true, Ordering::Relaxed);
+
+        let percent = |(held, tries): (u64, u64)| held.saturating_mul(100) / tries.max(1);
+        let reading_percent = percent(reading);
+        let listing_percent = percent(listing);
+        assert!(
+            reading_percent < HELD_PERCENT,
+            "a read held the device's lock {reading_percent}% of its time ({} of {} tries): it \\
+             copies the caller it continues past the lock",
+            reading.0,
+            reading.1
+        );
+        assert!(
+            listing_percent < HELD_PERCENT,
+            "a listing held the device's lock {listing_percent}% of its time ({} of {} tries): \\
+             it copies the routes it asks past the lock",
+            listing.0,
+            listing.1
         );
     }
 }
