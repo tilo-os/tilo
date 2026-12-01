@@ -203,19 +203,27 @@ impl AppBrokerState {
         // Where the person pressed it, by this device's id and the window's tab key as the
         // session publishes them, so the shell stands the question at that press. A call the
         // app makes for an invocation delivered to it, with no press of its own, asks over
-        // that invocation's view: the window its connection is.
+        // that invocation's view. Any other call asks in the window its connection is, whoever
+        // it runs as: a press nobody proved to be the person's is the app's own call, and its
+        // question still stands where it was pressed, never nowhere.
         let stands = self.services.shell.as_ref().and_then(|shell| {
             let device = shell.workspaces.device_cert().device_public_key;
+            let in_window = |window: u64, at, control| Pressed {
+                device: hex::encode(device),
+                app: app.to_owned(),
+                instance: window.to_string(),
+                resource: request.target.address.resource.clone(),
+                at,
+                control,
+            };
             match pressed {
-                Some((window, at, control)) => Some(Pressed {
-                    device: hex::encode(device),
-                    app: app.to_owned(),
-                    instance: window.to_string(),
-                    resource: request.target.address.resource.clone(),
-                    at,
-                    control,
-                }),
-                None => self.parent_view(provider.own_peer, &device, request),
+                Some((window, at, control)) => Some(in_window(window, at, control)),
+                None => self
+                    .parent_view(provider.own_peer, &device, request)
+                    .or_else(|| {
+                        self.window_of_peer(provider.own_peer)
+                            .map(|window| in_window(window, None, None))
+                    }),
             }
         });
         if let Some(stands) = stands {

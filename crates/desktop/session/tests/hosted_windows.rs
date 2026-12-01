@@ -437,6 +437,7 @@ fn a_hosted_windows_control_pressed_by_what_it_does_reaches_the_app() {
         identity: Some(identity),
         action: TargetAction::Activate,
         after_input: None,
+        press: None,
     };
     let told = host_frames(&mut session, &mut connection, |told| {
         told.contains(&pressed)

@@ -65,8 +65,13 @@ pub struct Bars {
 
 /// A control of a window's content the person pressed, as the session writes it to the app: the
 /// connection that declared it, its name and role, and what it does when the person named it by
-/// that instead of its name — the one a test, an agent or assistive technology looks up without
-/// reading the person's language.
+/// that instead of its name — the one a test or assistive technology looks up without reading the
+/// person's language.
+///
+/// Every press queued here is the seat's: the session's own keys and menus, and its development
+/// control socket, which drives the seat as the person at it. The session records each as the
+/// person's press in its window. An agent never presses here: it acts through the device's
+/// daemon, as itself.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TargetPress {
     pub connection: u64,

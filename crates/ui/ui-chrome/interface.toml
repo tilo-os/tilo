@@ -323,6 +323,7 @@ ActionRequest = "accesskit::ActionRequest: one assistive action a client takes o
 "FloatingSurfaceHostMessage::press_target.after_input" = "Option<u32> optional"
 "FloatingSurfaceHostMessage::press_target.identity" = "Option<String> optional"
 "FloatingSurfaceHostMessage::press_target.name" = "String"
+"FloatingSurfaceHostMessage::press_target.press" = "Option<u32> optional"
 "FloatingSurfaceHostMessage::press_target.role" = "String"
 "FloatingSurfaceHostMessage::reattach" = "struct"
 "FloatingSurfaceHostMessage::reattach.id" = "String"

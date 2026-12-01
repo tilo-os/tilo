@@ -69,6 +69,7 @@ fn press_from_the_shell(app: &mut App, name: &str, role: &str) {
         identity: None,
         action: TargetAction::Activate,
         after_input: None,
+        press: None,
     });
 }
 
@@ -391,6 +392,7 @@ fn press(shell: &mut UnixStream, name: &str, role: &str, action: TargetAction) {
         identity: None,
         action,
         after_input: None,
+        press: None,
     })
     .expect("a shell-ui frame");
     frame.push(b'\n');
@@ -1209,6 +1211,7 @@ fn a_key_after_a_pressed_control_waits_for_the_frame_the_press_changed() {
         identity: None,
         action: TargetAction::Activate,
         after_input: None,
+        press: None,
     }]);
     app.layout.structure_dirty = true;
     app.surface_input(&Window, synthetic_input::char_key("A"), false);
@@ -1255,6 +1258,7 @@ fn a_press_by_name_reaches_the_open_dialogs_close_before_the_windows_own() {
         identity: None,
         action: TargetAction::Activate,
         after_input: None,
+        press: None,
     });
     drawn(&mut app);
     assert_eq!(

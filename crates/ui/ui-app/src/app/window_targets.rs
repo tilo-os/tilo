@@ -333,6 +333,9 @@ impl App {
             .collect()
     }
 
+    /// Press the control the window offers by `name` and `role`, or by `identity`, as `action`
+    /// says. `press` is the serial the compositor issued for it as the person's, when the shell
+    /// pressed for them: a call the press makes names it, and is theirs.
     #[cfg(feature = "native")]
     fn press_window_target(
         &mut self,
@@ -340,6 +343,7 @@ impl App {
         role: &str,
         identity: Option<&str>,
         action: TargetAction,
+        press: Option<u32>,
     ) -> bool {
         let verb = match action {
             TargetAction::Activate => tilo_ui_base::a11y::Action::Activate,
@@ -385,7 +389,7 @@ impl App {
         // handles it, so a press is never only a select beside the control it meant.
         let mut pointer = None;
         for (node, _) in ordered {
-            match self.dispatch_a11y_action_checked(node, &verb) {
+            match self.dispatch_a11y_action_pressed(node, &verb, press) {
                 Ok(None) => return true,
                 Ok(Some((x, y))) => {
                     pointer.get_or_insert((x, y));
@@ -405,7 +409,7 @@ impl App {
     /// by what the control does.
     #[cfg(feature = "native")]
     pub fn press_window_control(&mut self, identity: &str, action: TargetAction) -> bool {
-        self.press_window_target("", "", Some(identity), action)
+        self.press_window_target("", "", Some(identity), action, None)
     }
 
     /// Tell the shell what the window's content offers by name, when the tree
@@ -576,7 +580,9 @@ impl App {
                 &press.role,
                 press.identity.as_deref(),
                 press.action,
-                press.after_input,
+                // A surface app's press came over its own socket, from no compositor that saw
+                // the person make it: its calls are the app's own.
+                (press.after_input, None),
             );
             pressed = true;
         }

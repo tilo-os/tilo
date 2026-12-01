@@ -547,6 +547,7 @@ impl SurfaceWindow {
                 // A surface app's input reaches it on this same connection, so what came
                 // before the press is already in order.
                 after_input: None,
+                press: None,
             }))
             .map_err(|_| format!("{} is not running", self.name))
     }

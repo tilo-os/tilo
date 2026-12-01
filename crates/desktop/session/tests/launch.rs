@@ -950,7 +950,8 @@ fn a_windows_app_describes_the_controls_of_its_content_and_hears_the_press() {
 
     // The press reaches the app on the connection that described it, as the control's own context
     // menu, not as a point aimed at. Where the input before it went is the session's own reading
-    // of the window, which this walk of its frames leaves out.
+    // of the window, which this walk of its frames leaves out. The seat pressed it, so it carries
+    // the press the compositor recorded as the person's: a call it makes is theirs.
     let documents_pressed = |told: &FloatingSurfaceHostMessage| {
         matches!(
             told,
@@ -959,6 +960,7 @@ fn a_windows_app_describes_the_controls_of_its_content_and_hears_the_press() {
                 role,
                 identity,
                 action,
+                press: Some(_),
                 ..
             } if name == "Documents"
                 && role == "ListItem"

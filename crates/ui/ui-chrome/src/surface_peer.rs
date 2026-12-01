@@ -363,6 +363,7 @@ fn read_messages(
             identity,
             action,
             after_input,
+            ..
         }) = serde_json::from_slice(&body)
         {
             frame.lock_recover().presses.push_back(Press {

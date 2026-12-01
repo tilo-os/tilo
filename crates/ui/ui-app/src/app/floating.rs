@@ -187,6 +187,9 @@ pub(super) struct HeldPress {
     pub role: String,
     pub identity: Option<String>,
     pub action: crate::window_targets::TargetAction,
+    /// The serial the compositor issued for the press as the person's, where the shell pressed
+    /// for them: what a call it makes names.
+    pub press: Option<u32>,
 }
 
 #[cfg(feature = "native")]
@@ -454,11 +457,11 @@ impl App {
         role: &str,
         identity: Option<&str>,
         action: crate::window_targets::TargetAction,
-        after_input: Option<u32>,
+        (after_input, press): (Option<u32>, Option<u32>),
     ) {
         if let Some(after) = after_input.filter(|serial| !self.floating.window_bar.handled(*serial))
         {
-            self.hold_press(Some(after), name, role, identity, action);
+            self.hold_press((Some(after), press), name, role, identity, action);
             return;
         }
         // The app's answer to a press before this one, and the tree it left, may already be in
@@ -470,18 +473,18 @@ impl App {
         self.deliver_held_presses();
         if self.content_awaits_answer()
             || !self.floating.held_presses.is_empty()
-            || !self.press_window_target(name, role, identity, action)
+            || !self.press_window_target(name, role, identity, action, press)
         {
-            self.hold_press(None, name, role, identity, action);
+            self.hold_press((None, press), name, role, identity, action);
         }
     }
 
     /// Keep a press of the shell's until the window can take it: behind the presses before it,
-    /// under the input serial `after` where it named one.
+    /// under the input serial `after` where it named one, still the person's `press`.
     #[cfg(feature = "native")]
     fn hold_press(
         &mut self,
-        after: Option<u32>,
+        (after, press): (Option<u32>, Option<u32>),
         name: &str,
         role: &str,
         identity: Option<&str>,
@@ -494,6 +497,7 @@ impl App {
             role: role.to_owned(),
             identity: identity.map(str::to_owned),
             action,
+            press,
         });
     }
 
@@ -517,6 +521,7 @@ impl App {
                 &press.role,
                 press.identity.as_deref(),
                 press.action,
+                press.press,
             );
             if !pressed {
                 // The window has not drawn the control the press names: it waits for the frame
@@ -1489,8 +1494,15 @@ impl App {
                     identity,
                     action,
                     after_input,
+                    press,
                 } => {
-                    self.receive_press(name, role, identity.as_deref(), *action, *after_input);
+                    self.receive_press(
+                        name,
+                        role,
+                        identity.as_deref(),
+                        *action,
+                        (*after_input, *press),
+                    );
                 }
                 FloatingSurfaceHostMessage::AccessibilityAction {
                     request,

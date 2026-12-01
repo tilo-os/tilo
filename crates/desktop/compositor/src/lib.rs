@@ -2262,6 +2262,17 @@ impl Compositor {
         self.data.state.last_input_serial.get(&id).copied()
     }
 
+    /// The person pressed a control in the window `id` through the shell, as their assistive
+    /// technology does, rather than with input this compositor delivered: a serial is issued for
+    /// the press and recorded as theirs in that window ([`presses::PersonPresses`]), so a call the
+    /// press makes names it and runs as the person, as a click on the control would.
+    #[must_use]
+    pub fn person_pressed_in(&self, id: u64) -> u32 {
+        let serial = u32::from(smithay::utils::SERIAL_COUNTER.next_serial());
+        self.data.state.person_presses.note(id, serial, None);
+        serial
+    }
+
     /// The person's own presses this compositor delivered, and the serials it issued to the
     /// windows they reached, waiting to be handed to the device's daemon
     /// ([`presses::PersonPresses`]): what a call an app makes names to run as the person.

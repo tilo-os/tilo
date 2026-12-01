@@ -1836,6 +1836,10 @@ fn write_target_presses(
         let Some(link) = links.get(&press.connection) else {
             continue;
         };
+        // A press queued here is the seat's (`TargetPress`): the compositor records it as the
+        // person's press in that window, so the call it makes is theirs, as a click on the
+        // control would be.
+        let window = desktop.with_policy(|policy| policy.window_of_tab(press.tab));
         tell(
             &link.writer,
             &FloatingSurfaceHostMessage::PressTarget {
@@ -1846,6 +1850,7 @@ fn write_target_presses(
                 // In its place among the window's own input: a save pressed as the person's
                 // typing is still on its way reads every character typed before it.
                 after_input: input_before(desktop, compositor, press.tab),
+                press: window.map(|window| compositor.person_pressed_in(window)),
             },
             &link.app,
         );

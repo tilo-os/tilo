@@ -1539,9 +1539,27 @@ impl App {
         target: accesskit::NodeId,
         action: &tilo_ui_base::a11y::Action,
     ) -> Result<Option<(f64, f64)>, String> {
-        // An assistive activation is no input the compositor issued a serial for: the press
-        // this window last handled names another one, and a call it makes now claims none.
-        tilo_ui_base::press::unhandled();
+        self.dispatch_a11y_action_pressed(target, action, None)
+    }
+
+    /// [`Self::dispatch_a11y_action_checked`] for the person's press the compositor issued
+    /// `press` for, when the shell pressed for them: a call the action makes names it.
+    ///
+    /// # Errors
+    /// As [`Self::dispatch_a11y_action_checked`].
+    pub fn dispatch_a11y_action_pressed(
+        &mut self,
+        target: accesskit::NodeId,
+        action: &tilo_ui_base::a11y::Action,
+        press: Option<u32>,
+    ) -> Result<Option<(f64, f64)>, String> {
+        // An assistive activation carries no input of the window's own: the press this window
+        // last handled names another one. It names the press the compositor issued for it as
+        // the person's, where there is one, and otherwise none, so a call it makes is the app's.
+        match press {
+            Some(serial) => tilo_ui_base::press::note(serial),
+            None => tilo_ui_base::press::unhandled(),
+        }
         #[cfg(feature = "model")]
         let capture = self.begin_local_input_capture();
         let result = self.dispatch_local_a11y_action(target, action);

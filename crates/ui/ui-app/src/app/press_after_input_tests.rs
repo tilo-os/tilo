@@ -68,6 +68,7 @@ fn press_from_shell(app: &mut App, name: &str, role: &str, after_input: Option<u
         identity: None,
         action: TargetAction::Activate,
         after_input,
+        press: None,
     });
 }
 

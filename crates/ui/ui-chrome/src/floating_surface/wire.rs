@@ -582,6 +582,12 @@ pub enum FloatingSurfaceHostMessage {
         /// shell names none, which runs the press at once.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after_input: Option<u32>,
+        /// The serial the compositor issued for this press, as one of the person's own, where the
+        /// shell pressed for them: a call the press makes names it, and runs as theirs once the
+        /// compositor's record of it reaches the device's daemon. Absent for a press that is no
+        /// person's, whose calls are the app's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        press: Option<u32>,
     },
     /// A client of the session's AT-SPI export invoked `request` on a node of
     /// this window's tree ([`FloatingSurfaceClientMessage::AccessibilityTree`]):

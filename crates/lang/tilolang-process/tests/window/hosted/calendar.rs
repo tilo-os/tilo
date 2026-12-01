@@ -17,6 +17,7 @@ fn press_from_the_shell(session: &mut Session, name: &str) {
         identity: None,
         action: ui::window_targets::TargetAction::Activate,
         after_input,
+        press: None,
     };
     match &mut session.window {
         Window::Harness(window) => window.app_mut().test_deliver_host_message(message),

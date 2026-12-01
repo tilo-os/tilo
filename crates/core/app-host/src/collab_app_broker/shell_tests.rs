@@ -1425,7 +1425,7 @@ fn pressed_prompt<'a>(
     store: &'a tilo_remote_actions::asked::AskedStore,
     prompt: (u32, &'a str, &'a str),
     press: (Option<u32>, Option<PressRect>),
-) -> Driven<'a, Option<Pressed>> {
+) -> Driven<'a, (Option<Pressed>, tilo_actions::remote::asked::AskedBy)> {
     Box::pin(async move {
         use tilo_actions::remote::{InvocationReceipt, ReceiptStatus, RemoteActionMessage};
         let request = asking_for(&host.workspace, PAGE, prompt);
@@ -1451,13 +1451,13 @@ fn pressed_prompt<'a>(
             .expect("the call is kept as its asked record");
         // Withdrawn once read: the person is asked only one question at a time here.
         store.withdraw(&asked.asked.record, "done looking");
-        asked.asked.pressed.clone()
+        (asked.asked.pressed.clone(), asked.asked.facts.by.clone())
     })
 }
 
 /// Each prompt the Browser raises keeps where the compositor says its press was and the control
-/// the press answered, which its window says; a call no press made, or one naming another
-/// window's press, stands nowhere.
+/// the press answered, which its window says; a call no press proved, or one naming another
+/// window's press, stands in the Browser's window with no point of its own.
 fn assert_pressed_prompts(asking: &mut PressedAsking) -> Driven<'_, ()> {
     Box::pin(async move {
         let in_window = |at, control| {
@@ -1487,7 +1487,8 @@ fn assert_pressed_prompts(asking: &mut PressedAsking) -> Driven<'_, ()> {
                 (7, "https://meet.example", "camera"),
                 (Some(5), None),
             )
-            .await,
+            .await
+            .0,
             in_window(Some(asking.point), None),
             "the question keeps the press in the Browser's window"
         );
@@ -1500,7 +1501,8 @@ fn assert_pressed_prompts(asking: &mut PressedAsking) -> Driven<'_, ()> {
                 (10, "https://meet.example", "camera"),
                 (Some(5), Some(control)),
             )
-            .await,
+            .await
+            .0,
             in_window(Some(asking.point), Some(control)),
             "a pointer's press keeps both where it landed and the control it answered"
         );
@@ -1513,22 +1515,28 @@ fn assert_pressed_prompts(asking: &mut PressedAsking) -> Driven<'_, ()> {
                 (11, "https://meet.example", "microphone"),
                 (Some(7), Some(control)),
             )
-            .await,
+            .await
+            .0,
             in_window(None, Some(control)),
             "a key press has no point: it keeps the control its window says the key answered"
         );
+        let (stands, by) = pressed_prompt(
+            &mut asking.browser,
+            &asking.channel,
+            &asking.host,
+            &asking.store,
+            (8, "https://meet.example", "microphone"),
+            (None, Some(control)),
+        )
+        .await;
         assert_eq!(
-            pressed_prompt(
-                &mut asking.browser,
-                &asking.channel,
-                &asking.host,
-                &asking.store,
-                (8, "https://meet.example", "microphone"),
-                (None, Some(control)),
-            )
-            .await,
-            None,
-            "a call no press made stands in no window"
+            stands,
+            in_window(None, None),
+            "a call no press proved stands in the window its connection is"
+        );
+        assert!(
+            matches!(&by, tilo_actions::remote::asked::AskedBy::App { app, .. } if app == BROWSER),
+            "the app asks it as its own call, never the person: {by:?}"
         );
         assert_eq!(
             pressed_prompt(
@@ -1539,9 +1547,10 @@ fn assert_pressed_prompts(asking: &mut PressedAsking) -> Driven<'_, ()> {
                 (9, "https://meet.example", "camera"),
                 (Some(6), Some(control)),
             )
-            .await,
-            None,
-            "a press in another window is not this one's"
+            .await
+            .0,
+            in_window(None, None),
+            "a press in another window is not this one's: the call asks where its connection is"
         );
     })
 }
@@ -1549,8 +1558,8 @@ fn assert_pressed_prompts(asking: &mut PressedAsking) -> Driven<'_, ()> {
 /// A call the person's press in an app's window made, and that asks first, is kept with where
 /// they pressed it: this device, the app, the window's tab key as the session publishes it, the
 /// point the compositor attested over the shell link and the control the window says the press
-/// answered. The shell stands the question beside that control. A call no press made, or one
-/// naming a press in another window, asks with no window.
+/// answered. The shell stands the question beside that control. A call no press proved, or one
+/// naming a press in another window, asks in the window its connection is.
 #[tokio::test(flavor = "current_thread")]
 async fn a_press_that_asks_first_is_kept_where_it_was_pressed() {
     let mut asking = pressed_asking(WINDOW).await;
