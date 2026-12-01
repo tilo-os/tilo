@@ -1,7 +1,6 @@
 //! A key holder compacts an encrypted document's sealed history; a replica
 //! without the document's key accepts a verified compaction in place of exactly
 //! the writes it covers, and never opens it.
-use super::decided_base::DecidedBase;
 use super::{
     AutoCommit, DocumentMutation, Ed25519PublicKey, NeighbourMsg, OpKind, PeerPublication,
     PeerPublicationMut, Route, SignedOp, StatePeer, SystemTime, err, peer_handle,
@@ -276,13 +275,15 @@ impl<'peer> PeerPublication<'peer> {
             Some(rebuilt) => rebuilt,
             None => merge_sealed_reading(
                 document,
+                document.sealed.iter(),
                 open,
                 &mut |write, mutation, base| {
                     self.peer
                         .check_write_in_log((app, document_id), write, mutation, base)
                 },
                 &|checkpoint| self.peer.checkpoint_settled((app, document_id), checkpoint),
-            )?,
+            )?
+            .save(),
         };
         AutoCommit::load(&rebuilt).map_err(err)?;
         if document.sealed.is_empty() {
@@ -690,54 +691,13 @@ fn holds_every_change(
     if holds_after(&mut folded, &DocumentMutation::Snapshot(snapshot))?.is_none() {
         return Err("the sealed compaction's snapshot is not complete".into());
     }
-    let mut transfers = collab_types::Transfers::default();
-    let mut refused = RefusedChanges::of(document);
-    let mut writes = Vec::new();
-    let mut decided = DecidedBase::over((*document.doc).clone());
-    for (index, write) in replaced.iter().enumerate() {
-        let Some(mutation) = transfers.take(*write.author.as_bytes(), &open(write)?)? else {
-            continue;
-        };
-        if write.kind == OpKind::Compaction {
-            let read = super::checkpoints::read_checkpoint(
-                document,
-                &mutation,
-                &mut *open,
-                &mut *check,
-                settled,
-            )
-            .map_err(|refusal| refusal.to_string())?;
-            read.refuse_in(&mut refused);
-            let read = read.instead.unwrap_or(mutation);
-            decided.take(&read)?;
-            writes.push((index, read));
-            continue;
-        }
-        match check(write, &mutation, decided.record()) {
-            Ok(()) => {
-                decided.take(&mutation)?;
-                writes.push((index, mutation));
-            }
-            Err(super::document_capture::OpenedRefusal::Refused(_)) => refused.refuse(&mutation),
-            Err(refusal @ super::document_capture::OpenedRefusal::CannotDecide(_)) => {
-                return Err(refusal.to_string());
-            }
-        }
-    }
-    if transfers.waits_for_changes() {
-        return Err("a segmented write of the sealed history is incomplete".into());
-    }
-    let (_, writes) = refused.left_out(writes);
-    let mut changes = Vec::new();
-    for (_, mutation) in writes {
-        match mutation {
-            DocumentMutation::Snapshot(bytes) | DocumentMutation::Incremental(bytes) => {
-                changes.extend_from_slice(&bytes);
-            }
-        }
-    }
-    if !changes.is_empty()
-        && holds_after(&mut folded, &DocumentMutation::Incremental(changes))? != Some(false)
+    let base = document.doc.committed_document().get_heads();
+    let mut record = merge_sealed_reading(document, replaced, open, check, settled)?;
+    // Every change the writes taken in made is in the compaction.
+    if record
+        .get_changes(&base)
+        .iter()
+        .any(|change| folded.get_change_by_hash(&change.hash()).is_none())
     {
         return Err(LACKS_HELD_WRITES.into());
     }
@@ -778,27 +738,27 @@ pub(super) fn merge_sealed(
     open: &mut dyn FnMut(&SignedOp) -> Result<Vec<u8>, String>,
     check: &mut CheckOpened<'_>,
 ) -> Result<Vec<u8>, String> {
-    merge_sealed_reading(document, open, check, &|_| false)
+    merge_sealed_reading(document, document.sealed.iter(), open, check, &|_| false)
+        .map(|mut record| record.save())
 }
 
-/// `merge_sealed`, with `settled` saying whether every device with the record's keys checked a
-/// checkpoint, which is then read as itself when the writes it stands in for are not here.
-pub(super) fn merge_sealed_reading(
+/// `merge_sealed` of `writes`, writes of `document`'s sealed history in its order, unsaved, with
+/// `settled` saying whether every device with the record's keys checked a checkpoint, which is
+/// then read as itself when the writes it stands in for are not here.
+pub(super) fn merge_sealed_reading<'w>(
     document: &super::Document,
+    writes: impl IntoIterator<Item = &'w SignedOp>,
     open: &mut dyn FnMut(&SignedOp) -> Result<Vec<u8>, String>,
     check: &mut CheckOpened<'_>,
     settled: &dyn Fn(&SignedOp) -> bool,
-) -> Result<Vec<u8>, String> {
-    // One isolated merge of every write, which takes them in causal order
-    // whatever order they were admitted in: a merge per write copied the
-    // whole record into the isolate each time.
-    let mut writes = Vec::new();
+) -> Result<AutoCommit, String> {
     let mut refused = RefusedChanges::of(document);
     // A write too large for one op, a compaction's snapshot among them, is
     // read once all of its segments are.
     let mut transfers = collab_types::Transfers::default();
-    let mut decided = DecidedBase::over((*document.doc).clone());
-    for (index, write) in document.sealed.iter().enumerate() {
+    let mut record = (*document.doc).clone();
+    let mut waiting = Vec::new();
+    for (index, write) in writes.into_iter().enumerate() {
         let Some(mutation) = transfers.take(*write.author.as_bytes(), &open(write)?)? else {
             continue;
         };
@@ -814,17 +774,27 @@ pub(super) fn merge_sealed_reading(
             .map_err(|refusal| refusal.to_string())?;
             read.refuse_in(&mut refused);
             let read = read.instead.unwrap_or(mutation);
-            decided.take(&read)?;
-            writes.push((index, read));
+            take_write(
+                &mut record,
+                &mut waiting,
+                (index, read),
+                STRICT,
+                &mut refused,
+            )?;
             continue;
         }
         // A write this device opened is decided as admission decides the same
         // write in the clear, over the record the writes before it build, before the
         // compaction folds it in.
-        match check(write, &mutation, decided.record()) {
+        match check(write, &mutation, &record) {
             Ok(()) => {
-                decided.take(&mutation)?;
-                writes.push((index, mutation));
+                take_write(
+                    &mut record,
+                    &mut waiting,
+                    (index, mutation),
+                    STRICT,
+                    &mut refused,
+                )?;
             }
             Err(super::document_capture::OpenedRefusal::Refused(_)) => refused.refuse(&mutation),
             Err(refusal @ super::document_capture::OpenedRefusal::CannotDecide(_)) => {
@@ -837,40 +807,19 @@ pub(super) fn merge_sealed_reading(
     if transfers.waits_for_changes() {
         return Err("a segmented write of the sealed history is incomplete".into());
     }
-    let (_, writes) = refused.left_out(writes);
-    let mut history = Vec::new();
-    for (_, mutation) in &writes {
-        match mutation {
-            DocumentMutation::Snapshot(bytes) | DocumentMutation::Incremental(bytes) => {
-                history.extend_from_slice(bytes);
-            }
+    let (merged, left) = merge_writes(record, waiting, LeftOut::Named, None, &mut refused)?;
+    match left
+        .into_iter()
+        .find(|(_, reason, _)| !reason.leaves_the_record_whole())
+    {
+        None => Ok(merged),
+        Some((_, UnmergedReason::MissingDependencies { .. }, _)) => {
+            Err("sealed history does not merge into a complete record".into())
         }
+        Some((_, reason, _)) => Err(format!(
+            "a write of the sealed history does not merge: {reason}"
+        )),
     }
-    let base = (*document.doc).clone();
-    let mut merged = base.clone();
-    // A record with rules of its own reads each write by them, which one pass over the whole
-    // history does not.
-    if !history.is_empty() && !refused.ruled() {
-        match crate::document::merge_committed_with_status(
-            &mut merged,
-            &DocumentMutation::Incremental(history),
-        ) {
-            Ok(crate::document::MergeOutcome::Changed(_)) => return Ok(merged.save()),
-            Ok(crate::document::MergeOutcome::MissingDependencies) => {
-                return Err("sealed history does not merge into a complete record".into());
-            }
-            // One pass is the fast path, and a refused one is answered by the
-            // write-by-write merge below.
-            Err(refused) => {
-                tilo_failure::ignored!(
-                    "the merge below reports a refusal that is real",
-                    tracing::debug!(error = ?refused, "a sealed history does not merge in one pass")
-                );
-            }
-        }
-    }
-    let (mut merged, _) = merge_writes(base, writes, LeftOut::ForkOnly, None, &mut refused)?;
-    Ok(merged.save())
 }
 
 /// A sealed record as its channel's key holder reads it
@@ -936,6 +885,18 @@ pub enum UnmergedReason {
         /// The action, named.
         action: String,
     },
+}
+
+impl UnmergedReason {
+    /// Whether a record without the write is still whole: the record holds its changes already,
+    /// or every reader leaves it out by the workspace's rules. A compaction folds such a write
+    /// away; it keeps every other.
+    const fn leaves_the_record_whole(&self) -> bool {
+        matches!(
+            self,
+            Self::AlreadyHeld { .. } | Self::Refused { .. } | Self::BuiltOnRefused { .. }
+        )
+    }
 }
 
 impl std::fmt::Display for UnmergedReason {
@@ -1084,6 +1045,53 @@ pub(super) enum LeftOut {
 /// writes.
 pub(super) type LeftWrite = (usize, UnmergedReason, DocumentMutation);
 
+/// How a compaction takes in its writes ([`take_write`]): none left out but a fork.
+const STRICT: (LeftOut, Option<&Signers<'_>>) = (LeftOut::ForkOnly, None);
+
+/// Take `write`, a write of a history at its place in it, into `record`, the record the writes
+/// of the history taken in before it build, which the write after it is decided over: how a
+/// record is made of its history, one write at a time, wherever it is read, a checkpoint is
+/// checked or a history is compacted. A write that builds on a change not here yet waits in
+/// `waiting`, and merges once a later write brings the change. Answers what else the merge left
+/// out ([`merge_writes`]); `policy` refuses that, as there.
+///
+/// # Errors
+/// A write does not read, this device could not merge it, or `policy` refuses what it left out.
+pub(super) fn take_write(
+    record: &mut AutoCommit,
+    waiting: &mut Vec<(usize, DocumentMutation)>,
+    write: (usize, DocumentMutation),
+    (policy, signers): (LeftOut, Option<&Signers<'_>>),
+    refused: &mut RefusedChanges,
+) -> Result<Vec<LeftWrite>, String> {
+    let mut writes = std::mem::take(waiting);
+    writes.push(write);
+    let (merged, left) = merge_writes(
+        std::mem::take(record),
+        writes,
+        LeftOut::Named,
+        signers,
+        refused,
+    )?;
+    *record = merged;
+    let mut out = Vec::new();
+    for (index, reason, mutation) in left {
+        match reason {
+            UnmergedReason::MissingDependencies { .. } | UnmergedReason::BehindUnsent { .. } => {
+                waiting.push((index, mutation));
+            }
+            reason if reason.leaves_the_record_whole() => out.push((index, reason, mutation)),
+            reason if policy == LeftOut::ForkOnly => {
+                return Err(format!(
+                    "a write of the sealed history does not merge: {reason}"
+                ));
+            }
+            reason => out.push((index, reason, mutation)),
+        }
+    }
+    Ok(out)
+}
+
 /// The changes of the writes of a history that the workspace's rules refuse, and of every write
 /// built on one of them: a reader leaves each such write out, and the record reads without them.
 /// The verdict on a write is the same on every device that opens it, so every reader leaves out
@@ -1118,11 +1126,6 @@ impl RefusedChanges {
                 .map_err(|refusal| refusal.to_string())
         });
         Self(std::collections::HashSet::new(), rule)
-    }
-
-    /// Whether the record's own rules read its writes ([`Self::of`]).
-    pub(super) const fn ruled(&self) -> bool {
-        self.1.is_some()
     }
 
     /// Leave out `mutation`, a write the workspace's rules refuse: what is built on its changes is
@@ -1615,13 +1618,25 @@ pub(super) fn open_sealed_after(
 ) -> Result<(OpenedDocument, Option<MergedDocument>), OpenSealedError> {
     let sealed: Vec<&SignedOp> = document.sealed.iter().collect();
     let base = document.doc.committed_document().get_heads();
-    let (from, merged) = match continued(document, &sealed, &base, prior) {
+    let (from, mut merged) = match continued(document, &sealed, &base, prior) {
         Ok(continued) => continued,
         Err(unchanged) => return Ok(*unchanged),
     };
-    let mut decided = DecidedBase::over(merged.clone());
+    let signed: Vec<super::unsent_bases::Signed> = sealed
+        .iter()
+        .map(|op| super::unsent_bases::Signed {
+            author: *op.author.as_bytes(),
+            seq: op.seq,
+        })
+        .collect();
+    let signers = Signers {
+        of: &|index| signed.get(index).copied(),
+        held: &|| super::unsent_bases::HeldThrough::of(document),
+    };
+    let reading = (LeftOut::Named, Some(&signers));
     let mut unmerged = Vec::new();
-    let mut writes = Vec::new();
+    let mut left = Vec::new();
+    let mut waiting_changes = Vec::new();
     let mut refused = RefusedChanges::of(document);
     // Writes the checkpoint stands in for that the workspace's rules refuse: no write of the
     // history, so named apart.
@@ -1653,14 +1668,22 @@ pub(super) fn open_sealed_after(
                     &mut refused,
                     &mut beside,
                 )?;
-                decided.take(&mutation)?;
-                writes.push((index, mutation));
+                left.extend(take_write(
+                    &mut merged,
+                    &mut waiting_changes,
+                    (index, mutation),
+                    reading,
+                    &mut refused,
+                )?);
             }
-            Ok(Some(mutation)) => match check(write, &mutation, decided.record()) {
-                Ok(()) => {
-                    decided.take(&mutation)?;
-                    writes.push((index, mutation));
-                }
+            Ok(Some(mutation)) => match check(write, &mutation, &merged) {
+                Ok(()) => left.extend(take_write(
+                    &mut merged,
+                    &mut waiting_changes,
+                    (index, mutation),
+                    reading,
+                    &mut refused,
+                )?),
                 Err(super::document_capture::OpenedRefusal::Refused(refusal)) => {
                     refused.refuse(&mutation);
                     unmerged.push((
@@ -1678,20 +1701,18 @@ pub(super) fn open_sealed_after(
             Err(why) => unmerged.push((index, UnmergedReason::Unreadable(why))),
         }
     }
-    let signed: Vec<super::unsent_bases::Signed> = sealed
-        .iter()
-        .map(|op| super::unsent_bases::Signed {
-            author: *op.author.as_bytes(),
-            seq: op.seq,
-        })
-        .collect();
-    let signers = Signers {
-        of: &|index| signed.get(index).copied(),
-        held: &|| super::unsent_bases::HeldThrough::of(document),
-    };
-    let (mut merged, left) =
-        merge_writes(merged, writes, LeftOut::Named, Some(&signers), &mut refused)?;
-    unmerged.extend(left.into_iter().map(|(index, reason, _)| (index, reason)));
+    let (mut merged, last) = merge_writes(
+        merged,
+        waiting_changes,
+        LeftOut::Named,
+        Some(&signers),
+        &mut refused,
+    )?;
+    unmerged.extend(
+        left.into_iter()
+            .chain(last)
+            .map(|(index, reason, _)| (index, reason)),
+    );
     unmerged.sort_by_key(|(index, _)| *index);
     let saved = merged.save_with_options(automerge::SaveOptions {
         retain_orphans: false,

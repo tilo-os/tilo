@@ -24,7 +24,7 @@ pub(super) struct Reading<'base> {
     /// names what it reads without, so it is not told again at each read.
     pub in_log: bool,
     /// The record an opened write of a sealed record is decided over: its plaintext as the
-    /// writes before it that were taken in build it ([`super::decided_base::DecidedBase`]).
+    /// writes before it that were taken in build it ([`super::sealed_compaction::take_write`]).
     /// This device holds such a record sealed, so the copy it keeps names none of what the
     /// write changes. `None` decides a write over that copy, as a write in the clear is.
     pub base: Option<&'base AutoCommit>,

@@ -1,11 +1,12 @@
 //! The sealed records this device decides writes over, kept opened between writes.
 //!
 //! A write of a sealed record is decided over the record the writes before it build
-//! ([`super::decided_base`]). Opening the whole history for every write this device drafts or
-//! receives made each write cost the record's history; the record is kept opened here instead, as
-//! a reader keeps it ([`KeptDocument`]), and each use opens only the writes sealed since. It is a
-//! cache of what was decided: a history that was compacted or replaced is opened again from its
-//! start, a write the workspace's rules refuse never enters it, and nothing of it is stored.
+//! ([`super::sealed_compaction::take_write`]). Opening the whole history for every write this
+//! device drafts or receives made each write cost the record's history; the record is kept opened
+//! here instead, as a reader keeps it ([`KeptDocument`]), and each use opens only the writes
+//! sealed since. It is a cache of what was decided: a history that was compacted or replaced is
+//! opened again from its start, a write the workspace's rules refuse never enters it, and nothing
+//! of it is stored.
 //!
 //! What it holds is plaintext this device's keys opened, so it lives in this device's memory,
 //! shared by every copy of its state, and decides only this device's own drafts and verdicts.

@@ -406,8 +406,8 @@ impl StatePeer {
     /// tells its author.
     ///
     /// A write of a record kept sealed is decided over `base`, the record its history opens to
-    /// ([`super::decided_base::DecidedBase`]): the copy this device keeps of it holds none of its
-    /// writes. Without it the write is decided where the record is read.
+    /// ([`super::sealed_compaction::take_write`]): the copy this device keeps of it holds none of
+    /// its writes. Without it the write is decided where the record is read.
     pub(crate) fn check_opened_write(
         &self,
         (app, record): (&str, &str),
@@ -479,7 +479,7 @@ impl StatePeer {
     /// Decide `write` of a record read in the order its log holds the writes, as opening it,
     /// checking its checkpoint and compacting it read it: by the changes it carries, as admission
     /// decides the same write in the clear, over `base`, the record the writes before it that
-    /// were taken in build ([`super::decided_base::DecidedBase`]).
+    /// were taken in build ([`super::sealed_compaction::take_write`]).
     pub(crate) fn check_write_in_log(
         &self,
         (app, record): (&str, &str),
@@ -914,23 +914,6 @@ fn opened_history(
     )
 }
 
-/// Merge the writes of a look within a turn, answering whether the turn is over.
-fn merge_a_look(
-    opened: &mut Opened,
-    writes: &mut Vec<(usize, collab_types::DocumentMutation)>,
-    signers: &super::sealed_compaction::Signers<'_>,
-) -> Result<bool, PeerDocumentReadError> {
-    let (merged, waiting) = merge_some(
-        std::mem::take(&mut opened.document),
-        std::mem::take(writes),
-        signers,
-        (&mut opened.refusing, &mut opened.refused),
-    )?;
-    opened.document = merged;
-    *writes = waiting;
-    Ok(crate::opening::due())
-}
-
 /// What a checkpoint this reader cannot read yet makes of the read: one whose writes are not
 /// here waits for them; one this device cannot decide is not opened.
 /// How a write this device opens to admit it is read: as one a holder handed on from what it kept,
@@ -1050,12 +1033,16 @@ fn open_history<'a>(
                 .map_err(checkpoint_refused)?;
                 read.refuse_in(&mut opened.refusing);
                 opened.refused.extend(read.named().iter().cloned());
-                writes.push((index, read.instead.unwrap_or(mutation)));
+                opened.take(
+                    (index, read.instead.unwrap_or(mutation)),
+                    &mut writes,
+                    &signers,
+                )?;
             } else {
                 // Decided over the record the writes before it that were taken in build, which
                 // each write taken in is merged into before the next is decided.
                 match peer.check_write_in_log((app, record), op, &mutation, &opened.document) {
-                    Ok(()) => writes.push((index, mutation)),
+                    Ok(()) => opened.take((index, mutation), &mut writes, &signers)?,
                     Err(OpenedRefusal::Refused(refused)) => {
                         opened.refusing.refuse(&mutation);
                         opened
@@ -1076,8 +1063,7 @@ fn open_history<'a>(
             }
             opened.count = index.saturating_add(1);
             opened.last = Some(op.signature);
-            if merge_a_look(&mut opened, &mut writes, &signers)? && in_turns && ops.peek().is_some()
-            {
+            if in_turns && ops.peek().is_some() && crate::opening::due() {
                 opened.waiting = writes;
                 kept.0 = Some(opened);
                 crate::opening::stopped();
@@ -1093,6 +1079,43 @@ fn open_history<'a>(
 }
 
 impl Opened {
+    /// Take `write` into the document ([`super::sealed_compaction::take_write`]), naming it where
+    /// the workspace's rules leave it out; one that waits for a change a later write may carry
+    /// waits in `waiting`.
+    ///
+    /// # Errors
+    /// The write does not read, or this device could not merge it.
+    fn take(
+        &mut self,
+        write: (usize, collab_types::DocumentMutation),
+        waiting: &mut Vec<(usize, collab_types::DocumentMutation)>,
+        signers: &super::sealed_compaction::Signers<'_>,
+    ) -> Result<(), PeerDocumentReadError> {
+        let left = super::sealed_compaction::take_write(
+            &mut self.document,
+            waiting,
+            write,
+            (super::sealed_compaction::LeftOut::Named, Some(signers)),
+            &mut self.refusing,
+        )
+        .map_err(PeerDocumentReadError::Opening)?;
+        for (index, reason, mutation) in left {
+            match reason {
+                super::sealed_compaction::UnmergedReason::Unreadable(why) => {
+                    return Err(PeerDocumentReadError::Opening(why));
+                }
+                super::sealed_compaction::UnmergedReason::AlreadyHeld { .. } => {}
+                super::sealed_compaction::UnmergedReason::WaitsForAction { .. }
+                | super::sealed_compaction::UnmergedReason::MissingDependencies { .. }
+                | super::sealed_compaction::UnmergedReason::BehindUnsent { .. } => {
+                    waiting.push((index, mutation));
+                }
+                reason => name_refused(&mut self.refused, vec![(index, reason, mutation)], signers),
+            }
+        }
+        Ok(())
+    }
+
     /// Merge `writes`, the last of the history, and the writes read without before, over the
     /// document.
     ///
@@ -1151,50 +1174,6 @@ impl Opened {
         self.document = merged;
         Ok(())
     }
-}
-
-/// Merge `writes`, some of a history whose later writes are still to open, over `document`: the
-/// document, and the writes that wait for a change not in it yet, which a later write may carry.
-/// A write whose sequences the document holds is folded away, as at the end of a read.
-///
-/// # Errors
-/// A write does not read, or this device could not decide one.
-fn merge_some(
-    document: AutoCommit,
-    writes: Vec<(usize, collab_types::DocumentMutation)>,
-    signers: &super::sealed_compaction::Signers<'_>,
-    (refusing, refused): (
-        &mut super::sealed_compaction::RefusedChanges,
-        &mut Vec<super::sealed_compaction::UnmergedWrite>,
-    ),
-) -> Result<(AutoCommit, Vec<(usize, collab_types::DocumentMutation)>), PeerDocumentReadError> {
-    let (merged, left) = super::sealed_compaction::merge_writes(
-        document,
-        writes,
-        super::sealed_compaction::LeftOut::Named,
-        Some(signers),
-        refusing,
-    )
-    .map_err(PeerDocumentReadError::Opening)?;
-    let mut waiting = Vec::new();
-    for (index, reason, mutation) in left {
-        match reason {
-            super::sealed_compaction::UnmergedReason::AlreadyHeld { .. } => {}
-            reason @ (super::sealed_compaction::UnmergedReason::Refused { .. }
-            | super::sealed_compaction::UnmergedReason::BuiltOnRefused { .. }) => {
-                name_refused(refused, vec![(index, reason, mutation)], signers);
-            }
-            super::sealed_compaction::UnmergedReason::BehindUnsent { .. }
-            | super::sealed_compaction::UnmergedReason::MissingDependencies { .. }
-            | super::sealed_compaction::UnmergedReason::WaitsForAction { .. } => {
-                waiting.push((index, mutation));
-            }
-            super::sealed_compaction::UnmergedReason::Unreadable(why) => {
-                return Err(PeerDocumentReadError::Opening(why));
-            }
-        }
-    }
-    Ok((merged, waiting))
 }
 
 /// Name `left`, writes a read leaves out for the workspace's rules, in `refused`.

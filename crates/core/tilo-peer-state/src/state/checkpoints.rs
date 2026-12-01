@@ -18,7 +18,7 @@
 use super::document_capture::OpenedRefusal;
 use super::facades::{PeerPublication, PeerWorkspaceMut};
 use super::sealed_compaction::{
-    CheckOpened, LeftOut, RefusedChanges, UnmergedReason, UnmergedWrite, merge_writes,
+    CheckOpened, LeftOut, RefusedChanges, UnmergedReason, UnmergedWrite, merge_writes, take_write,
 };
 use super::{DocumentMutation, OpKind, Route, SignedOp, StatePeer, SystemTime, now_ns};
 use automerge::transaction::Transactable as _;
@@ -354,11 +354,13 @@ fn merged_writes(
         })
         .transpose()?;
     let mut transfers = collab_types::Transfers::default();
-    let mut writes = Vec::new();
     let mut refused = RefusedChanges::of(document);
     let mut named = Vec::new();
     // Each write is decided over the record the writes before it that were taken in build.
-    let mut decided = super::decided_base::DecidedBase::over((*document.doc).clone());
+    let mut merged = (*document.doc).clone();
+    let mut waiting = Vec::new();
+    let mut left = Vec::new();
+    let reading = (LeftOut::Named, None);
     for (index, op) in cached.iter().enumerate() {
         let of_start = from.as_ref().is_some_and(|(first, parsed)| {
             first.signature == op.signature || segment_of(op, parsed)
@@ -379,15 +381,23 @@ fn merged_writes(
         else {
             continue;
         };
-        if of_start {
-            decided.take(&mutation).map_err(cannot)?;
-            writes.push((index, mutation));
-            continue;
-        }
-        match check(op, &mutation, decided.record()) {
+        // The checkpoint every device with the record's keys checked, which the writes after it
+        // build on, is read as itself.
+        let decided = if of_start {
+            Ok(())
+        } else {
+            check(op, &mutation, &merged)
+        };
+        match decided {
             Ok(()) => {
-                decided.take(&mutation).map_err(cannot)?;
-                writes.push((index, mutation));
+                let taken = take_write(
+                    &mut merged,
+                    &mut waiting,
+                    (index, mutation),
+                    reading,
+                    &mut refused,
+                );
+                left.extend(taken.map_err(cannot)?);
             }
             Err(OpenedRefusal::Refused(refusal)) => {
                 refused.refuse(&mutation);
@@ -407,14 +417,10 @@ fn merged_writes(
             "a segmented write the checkpoint stands in for is incomplete".into(),
         ));
     }
-    let (mut merged, left) = merge_writes(
-        (*document.doc).clone(),
-        writes,
-        LeftOut::Named,
-        None,
-        &mut refused,
-    )
-    .map_err(cannot)?;
+    let (mut merged, last) =
+        merge_writes(merged, waiting, LeftOut::Named, None, &mut refused).map_err(cannot)?;
+    left.extend(last);
+    left.sort_by_key(|(index, _, _)| *index);
     for (index, reason, _) in left {
         match reason {
             UnmergedReason::AlreadyHeld { .. } => continue,

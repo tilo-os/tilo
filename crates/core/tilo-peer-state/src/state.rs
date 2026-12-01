@@ -117,7 +117,6 @@ mod checkpoints;
 pub use checkpoints::CHECKPOINT_CHECKS_KEY;
 pub(crate) use checkpoints::kept_by as checkpoint_check_kept_by;
 mod compaction_set;
-mod decided_base;
 mod decided_records;
 mod quarantine;
 mod sealed_compaction;
