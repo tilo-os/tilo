@@ -3380,6 +3380,10 @@ async fn logged_in_computer(
 /// itself, so the second login's device adds its row beside the first's and neither refuses the
 /// other's changes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "two computers logging in, joining and reading the record back, top to bottom"
+)]
 async fn two_computers_logged_in_from_one_device_each_join_and_write() {
     use tilo_server_protocol::WorkspaceId;
     use tilo_workspace_service::workspaces::person_workspace;
@@ -3487,6 +3491,19 @@ async fn two_computers_logged_in_from_one_device_each_join_and_write() {
                 hex::encode(login.cert.device_public_key)
             );
         }
+    }
+    // The device that issued the tickets reads the record with both computers in it: what every
+    // view of the person's devices lists — a shell's Displays page, Nearby Send's list.
+    let listing =
+        tilo_workspace_service::workspaces::person_workspace::devices::of(issuer.copies(), &person)
+            .await
+            .listed(&person);
+    for (_, login) in &logins {
+        assert!(
+            listing.iter().any(|device| device.cert == login.cert),
+            "the issuing device lists {} among the person's devices",
+            hex::encode(login.cert.device_public_key)
+        );
     }
     let _ = router.shutdown().await;
 }
