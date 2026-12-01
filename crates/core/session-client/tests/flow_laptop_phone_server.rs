@@ -539,7 +539,17 @@ async fn flow_chat_turn_writes_a_view_backed_by_a_dataset() {
     let fake = fake_model_providers::FakeProviders::start().await.unwrap();
     let laptop = f.client(&f.laptop_session, &f.laptop, "laptop");
     flow::run_work_on(&laptop, f.work_id(), &fake.openai_api_url(), "custom-model").await;
+    // The person leaves their server their workspaces' compute, as they do on a device of
+    // theirs that keeps their root: its agents' turns run there while none of their own devices
+    // does, and the desk's root certifies the key it signs as the agent.
+    flow::offer_compute(f.desk.server.workspaces().unwrap(), &f.host).await;
     flow::make_agent(&laptop, &f.work, "Scout", "scout").await;
+    flow::wait_for_agent_approved(
+        f.desk.server.workspaces().unwrap(),
+        &f.work,
+        &flow::key_of(&f.server_device.cert),
+    )
+    .await;
     let chat = f
         .host
         .app_tapp("so.tilo.chat")
