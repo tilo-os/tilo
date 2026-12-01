@@ -1304,3 +1304,110 @@ fn the_control_socket_answers_while_the_store_has_not_answered_the_move() {
     );
     assert_eq!(answered.last().map(String::as_str), Some("kept"));
 }
+/// A service whose records are kept in the workspace, asking the workspace's store for them on
+/// the pass it moves: the device's answer comes back to the pass after, and the move is done.
+struct RoundTrip {
+    /// How many times the store answered with the device's own answer.
+    kept: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// How many times the move asked.
+    asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl tilo_service::Service for RoundTrip {
+    fn resources(&self) -> Vec<tilo_actions::ResourceSpec> {
+        Vec::new()
+    }
+
+    fn read(&self, _resource: &str) -> Option<serde_json::Value> {
+        None
+    }
+
+    fn invoke(
+        &mut self,
+        resource: &str,
+        action: &str,
+        _arguments: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<tilo_service::Started, tilo_actions::ApiError> {
+        Err(tilo_actions::ApiError::Unavailable {
+            code: "round-trip".to_owned(),
+            reason: format!("{resource}:{action} is not this test's"),
+        })
+    }
+
+    fn keep_in_workspace(
+        &mut self,
+        store: &std::rc::Rc<dyn tilo_service::WorkspaceStore>,
+    ) -> Result<bool, String> {
+        use std::sync::atomic::Ordering;
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        let reply = store.command(
+            "so.tilo.check",
+            br#"{"Get":{"kind":"check.note","id":"check/note"}}"#,
+        )?;
+        // What the store answers a command the device has not answered yet is the read waiting,
+        // never a failure: the move is asked again on the pass the answer comes.
+        if String::from_utf8_lossy(&reply).contains("Pending") {
+            return Err(tilolang_tilo::runtime::store::NOT_ANSWERED.to_owned());
+        }
+        self.kept.fetch_add(1, Ordering::Relaxed);
+        Ok(true)
+    }
+}
+
+/// The apps' records reach the workspace while the loop never waits on the device: the move asks,
+/// goes on, and reads the device's answer on the pass the store wakes it for.
+#[test]
+fn the_move_of_the_apps_records_completes_with_the_loop_never_waiting() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = private_home();
+    let socket = root.path().join("test-control.sock");
+    let kept = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut home = tilo_test_env::TestHome::new().expect("a home");
+    let daemon = tilo_session::daemon_fixture::TestDaemon::start();
+    daemon.serve_identity(&mut home);
+    daemon.found_person_workspace();
+    let person = hex::encode(daemon.certificate().user_public_key);
+    let mut session = crate::common::headless_on(
+        &[tilo_compositor::OutputConfig::new(
+            "HEADLESS-1",
+            WIDTH,
+            HEIGHT,
+        )],
+        Options {
+            person,
+            collab: false,
+            state: Some(home.state().to_path_buf()),
+            services: vec![Box::new(RoundTrip {
+                kept: std::sync::Arc::clone(&kept),
+                asked: std::sync::Arc::clone(&asked),
+            })],
+            shell_link: Some(daemon.shell_link()),
+            shell_daemon: Some(Box::new(daemon)),
+            test_control: Some(socket),
+            ..Options::default()
+        },
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !session.apps_kept_in_workspace() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the apps' records never reached the workspace: {} after {} asks",
+            session.apps_in_workspace(),
+            asked.load(std::sync::atomic::Ordering::Relaxed)
+        );
+        // A pass that waited on the device would be seen here; the bound is loose because a pass
+        // that draws the shell first is work of its own.
+        let began = std::time::Instant::now();
+        session.step(Duration::from_millis(1)).expect("a turn");
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "a pass waited {:?} on the device",
+            began.elapsed()
+        );
+    }
+    assert!(
+        kept.load(std::sync::atomic::Ordering::Relaxed) > 0,
+        "the move read the device's answer, not only its waiting"
+    );
+}

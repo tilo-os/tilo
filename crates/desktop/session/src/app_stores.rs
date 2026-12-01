@@ -264,23 +264,37 @@ pub(crate) fn held_stores(
     wake: tilo_service::Wake,
     answers: StoreAnswers,
 ) -> HeldStores {
+    // One store for each workspace, for as long as the session runs: the answer to a command a
+    // pass went on without is kept there, and the pass that wakes for it reads it. A store made
+    // on every ask would drop the answer with the pass that gave up on it, and the command asked
+    // again forever.
+    type Stores =
+        std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, std::rc::Rc<HeldStore>>>>;
+    let held: Stores = std::rc::Rc::default();
     std::rc::Rc::new(move |workspace, _runtime| {
         daemon.link().ok()?;
+        let held_view = std::sync::Arc::clone(view.as_ref()?);
+        if let Some(store) = held.borrow().get(&workspace).cloned() {
+            return Some(store as std::rc::Rc<dyn tilo_service::WorkspaceStore>);
+        }
         let told = std::sync::Arc::new(Told {
             held: std::sync::Mutex::default(),
             answers: answers.clone(),
             wake: std::sync::Arc::clone(&wake),
         });
-        Some(std::rc::Rc::new(HeldStore {
+        let store = std::rc::Rc::new(HeldStore {
             daemon: daemon.clone(),
-            view: std::sync::Arc::clone(view.as_ref()?),
-            workspace,
+            view: held_view,
+            workspace: workspace.clone(),
             asked: std::sync::Mutex::new(Asked {
                 pending: std::collections::HashMap::new(),
                 telling: Some(std::sync::Arc::clone(&told)),
             }),
             told,
-        }))
+        });
+        held.borrow_mut()
+            .insert(workspace, std::rc::Rc::clone(&store));
+        Some(store as std::rc::Rc<dyn tilo_service::WorkspaceStore>)
     })
 }
 
@@ -367,15 +381,13 @@ pub(crate) fn waits_for_answers() -> impl Drop {
 
 /// How long a command on this thread waits for the device now.
 ///
-/// Never on the session's loop: it draws every frame, answers every control request and every
-/// app's request, and a device slow to answer — a busy disk, a daemon still holding another
-/// write — would otherwise freeze the desktop for as long as the answer takes. The loop asks,
-/// goes on, and reads the answer on the pass the store wakes it for, which keeps it for exactly
-/// that pass. A thread off the loop waits for the answers its step must not go on without.
+/// A pass waits a command's patience and no longer, however much the step that asks says it must:
+/// a device slow to answer — a busy disk, a daemon still holding another write — costs the pass
+/// that patience per command, never the desktop, and the step that must not go on without the
+/// answer finishes on the pass the store wakes it for ([`Told`], which keeps the answer, and the
+/// store, for the session). A thread off the loop waits for the answers its step needs.
 fn patience() -> std::time::Duration {
-    if tilo_session_client::daemon_documents::on_the_loop() {
-        std::time::Duration::ZERO
-    } else if WAITS_FOR_ANSWERS.get() > 0 {
+    if WAITS_FOR_ANSWERS.get() > 0 && !tilo_session_client::daemon_documents::on_the_loop() {
         std::time::Duration::MAX
     } else {
         COMMAND_WAIT
@@ -415,8 +427,8 @@ struct GaveUp {
     /// The commands a pass gave up waiting for: their answer, when it comes, is kept for the
     /// read that asks again, and the views that waited are woken for it.
     waited: std::collections::BTreeSet<String>,
-    /// What the daemon answered a command a pass gave up waiting for, until the read that asks
-    /// again takes it.
+    /// What the daemon answered a command a pass gave up waiting for, until the workspace
+    /// moves on.
     answers: std::collections::HashMap<String, Result<Vec<u8>, String>>,
 }
 
@@ -425,8 +437,8 @@ impl Told {
     /// once, with room; past it the oldest are let go, and the read that wanted one asks again.
     const KEPT: usize = 256;
 
-    /// The daemon answered `key`: keep it for the pass that asks again, and wake that pass when
-    /// one had given up on it.
+    /// The daemon answered `key`: keep it for the passes that ask again, until the workspace
+    /// moves, and wake the pass that had given up on it.
     fn answered(&self, key: &str, answer: &Result<Vec<u8>, String>) {
         let waited = {
             let mut held = self.lock();
@@ -446,19 +458,20 @@ impl Told {
     /// or none, kept for the pass that asks again.
     fn gave_up(&self, key: &str) -> Option<Result<Vec<u8>, String>> {
         let mut held = self.lock();
-        if let Some(answer) = held.answers.remove(key) {
-            return Some(answer);
+        if let Some(answer) = held.answers.get(key) {
+            return Some(answer.clone());
         }
         held.waited.insert(key.to_owned());
         None
     }
 
-    /// Where `key` stands: the answer the daemon gave since a pass took what it had, a pass
-    /// waiting for it, or neither — the command is asked now.
+    /// Where `key` stands: the answer the daemon gave, still kept for the step that asks again — a
+    /// move of the apps' records is asked again from its start on every pass, and reads what it
+    /// read already — a pass waiting for it, or neither: the command is asked now.
     fn kept(&self, key: &str) -> Kept {
-        let mut held = self.lock();
-        if let Some(answer) = held.answers.remove(key) {
-            return Kept::Answer(answer);
+        let held = self.lock();
+        if let Some(answer) = held.answers.get(key) {
+            return Kept::Answer(answer.clone());
         }
         if held.waited.contains(key) {
             Kept::Coming
@@ -467,12 +480,11 @@ impl Told {
         }
     }
 
-    /// The answer came within the pass that asked: what it read is that answer, so nothing is kept
-    /// for a pass that asks again and no wake is owed for it.
-    fn read_by_pass(&self, key: &str) {
+    /// The workspace's resources moved on: what the store kept of its reads is read again.
+    fn forget(&self) {
         let mut held = self.lock();
-        held.answers.remove(key);
-        held.waited.remove(key);
+        held.answers.clear();
+        held.waited.clear();
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, GaveUp> {
@@ -595,7 +607,7 @@ impl tilo_service::WorkspaceStore for HeldStore {
             app: app.to_owned(),
             command,
         };
-        match answered_within(&runtime, &self.asked, key.clone(), async move {
+        match answered_within(&runtime, &self.asked, key, async move {
             match tokio::time::timeout(deadline, daemon.ask(call)).await {
                 Ok(Ok(ShellReply::Resources(reply))) => reply.map(String::into_bytes),
                 Ok(Ok(other)) => Err(format!(
@@ -612,9 +624,8 @@ impl tilo_service::WorkspaceStore for HeldStore {
             }
         }) {
             Ok(answer) => {
-                // The answer that came within the pass is read here: the copy kept for a pass
-                // that asks again is this one, and is not read twice.
-                self.told.read_by_pass(&key);
+                // The answer that came within the pass is read here, and kept with the rest: a
+                // step asked again from its start reads what it read already.
                 Ok(answer)
             }
             // The answer is on its way: the read waits, and the views that waited run again
@@ -630,6 +641,10 @@ impl tilo_service::WorkspaceStore for HeldStore {
             policy,
             hex::encode(self.view.person()),
         ))
+    }
+
+    fn moved(&self) {
+        self.told.forget();
     }
 }
 
@@ -890,9 +905,9 @@ mod tests {
         );
     }
 
-    /// The session's loop never waits on the device, however much the step that asks says it
-    /// must: the answer is finished on the pass the store wakes it for, and every pass in between
-    /// answers the person. Without the loop's rule this waits for the device at the step's will.
+    /// The session's loop waits a pass's patience for the device, whatever the step that asks
+    /// says it must: the answer is read on the pass the store wakes it for, and every pass in
+    /// between answers the person. Without the loop's rule this waits at the step's will.
     #[test]
     fn a_command_on_the_loop_is_never_waited_for() {
         let runtime = tokio::runtime::Builder::new_multi_thread()
