@@ -10213,6 +10213,7 @@ dependencies = [
  "tilo-settings-store",
  "tilo-test-env",
  "tilo-test-http",
+ "tilo-wasm-aot",
  "tilolang",
  "tilolang-tilo",
  "toml 1.0.6+spec-1.1.0",

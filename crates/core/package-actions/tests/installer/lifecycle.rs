@@ -923,3 +923,27 @@ fn changes_are_asked_of_the_daemon() {
     }
     assert!(!env.tilo_apps().join("registry.toml").exists());
 }
+
+/// An offline install — `app --offline-store … install`, the path a session or an image build
+/// takes — compiles the modules the package brings into the device's compiled store, as an
+/// install through the daemon does: one install path, one cache, and no open left to interpret
+/// what it installed.
+#[test]
+fn an_offline_install_compiles_the_modules_it_brings() {
+    let env = Env::new();
+    let build = env.home.path().join("wasm-build");
+    let payload = build.join("payload");
+    write_payload(&payload, b"#!/bin/true\n");
+    let wasm = b"\0asm\x01\0\0\0".to_vec();
+    std::fs::write(payload.join("app.wasm"), &wasm).unwrap();
+    let manifest = Manifest::from_toml_str(&manifest_src("1.0.0", &env.pub_hex, None)).unwrap();
+    let path = build.join("pkg.tapp");
+    build_tapp(&path, &manifest, &env.sk, &payload);
+    let (ok, out, err) = env.cmd(&["install", path.to_str().unwrap()]);
+    assert!(ok, "the install passed: {out}{err}");
+    let store = env.xdg_data().join("tilolang-compiled");
+    assert!(
+        tilo_wasm_aot::kept_in(&store, &wasm).is_some(),
+        "the install compiled the module it brought, where the device's processes read it"
+    );
+}

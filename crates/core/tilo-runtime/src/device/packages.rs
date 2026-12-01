@@ -541,7 +541,7 @@ impl PackageCache {
             let installed = Arc::clone(&cache);
             if let Err(error) = std::thread::Builder::new()
                 .name("tilolang-installed".into())
-                .spawn(move || super::compiled::compile_installed(&installed.writer.root))
+                .spawn(move || package_actions::compiled::compile_installed(&installed.writer.root))
             {
                 tracing::warn!(%error, "no thread compiles the packages installed before this start");
             }
@@ -655,7 +655,7 @@ fn cache_root() -> Option<PathBuf> {
 /// machine code, also after the daemon starts again.
 #[cfg(feature = "test-support")]
 pub fn compile_installed_at(root: &Path, data_home: &Path) {
-    let Some(compiler) = super::compiled::compiler_in(data_home) else {
+    let Some(compiler) = package_actions::compiled::compiler_in(data_home) else {
         return;
     };
     let catalog = package_store::Catalog::at(root, None);
@@ -666,7 +666,7 @@ pub fn compile_installed_at(root: &Path, data_home: &Path) {
     // one the device will run from, which is not always this process's own.
     let runtimes = runtime_bundle::bundles_in_store(root);
     for package in packages {
-        super::compiled::compile_package(
+        package_actions::compiled::compile_package(
             &compiler,
             &package.id,
             &package.manifest_path,
@@ -704,10 +704,9 @@ fn device_content(root: &Path) -> PathBuf {
 impl Writer {
     /// Make `change` to the cache, to its end.
     ///
-    /// A change that installs leaves the package in the store; the modules it runs are compiled
-    /// here, by the device's one compiler, so the app's first open finds the machine code it
-    /// runs on instead of compiling it then, and its signed surface is named here, so its types
-    /// and actions are known before anything opens it.
+    /// A change that installs leaves the package in the store, its modules compiled by the
+    /// install itself (`package_actions::compiled`, where every install runs), and its signed
+    /// types are named here so its actions are known before anything opens it.
     fn apply(&self, change: package_actions::Change) -> Result<package_actions::Report, String> {
         // What was installed before the change, so what the change installs is compiled and
         // named; a reading that failed is no reason to compile everything.
@@ -720,7 +719,6 @@ impl Writer {
         if let Some(before) = before
             && applied.is_ok()
         {
-            self.compile_installed(&before);
             self.name_installed_surfaces(&before);
             self.held
                 .send_modify(|count| *count = count.wrapping_add(1));
@@ -798,7 +796,7 @@ impl Writer {
         Ok(report)
     }
 
-    /// Whether `change` leaves a package installed, and so brings modules this device runs.
+    /// Whether `change` leaves a package installed, and so brings the types it ships.
     fn installs(change: &package_actions::Change) -> bool {
         use package_actions::Change;
         match change {
@@ -836,36 +834,6 @@ impl Writer {
             .into_iter()
             .map(|package| format!("{}:{}", package.id, package.package_id_hex))
             .collect())
-    }
-
-    /// Compile the modules of every package installed since `before`: the machine code the
-    /// device runs them as, on the one compiler, so a process deserializes it instead of
-    /// compiling anything itself, and the app opens without a compile. How many of them the
-    /// cache did not hold is said with the time each package took.
-    fn compile_installed(&self, before: &std::collections::BTreeSet<String>) {
-        let Some(compiler) = super::compiled::compiler() else {
-            return;
-        };
-        let catalog =
-            package_store::Catalog::at(&self.root, package_store::SystemStore::from_env());
-        let Ok(packages) = catalog.list() else {
-            return;
-        };
-        // The runtime bundles this device keeps, whose standard library each package's code
-        // runs beside.
-        let runtimes = runtime_bundle::bundle_root().unwrap_or_default();
-        for package in packages {
-            if before.contains(&format!("{}:{}", package.id, package.package_id_hex)) {
-                continue;
-            }
-            super::compiled::compile_package(
-                &compiler,
-                &package.id,
-                &package.manifest_path,
-                &package.payload_root,
-                &runtimes,
-            );
-        }
     }
 
     /// Where the device keeps the bytes `source` names.

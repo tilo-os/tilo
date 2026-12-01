@@ -868,9 +868,9 @@ fn an_install_compiles_the_modules_the_app_runs() {
         .find(APP)
         .unwrap()
         .expect("the app installed");
-    let modules = super::super::compiled::payload_modules(&installed.payload_root);
+    let modules = package_actions::compiled::payload_modules(&installed.payload_root);
     assert_eq!(modules.len(), 2, "its module and its import");
-    let store = dir.path().join("data").join(super::super::compiled::DIR);
+    let store = dir.path().join("data").join(package_actions::compiled::DIR);
     for module in &modules {
         assert!(
             tilo_wasm_aot::kept_in(&store, module).is_some(),
@@ -879,9 +879,11 @@ fn an_install_compiles_the_modules_the_app_runs() {
     }
 }
 
-/// A device that starts over packages already installed — a test device's apps, another
-/// process's install — compiles them as it starts: the cache is filled with no install to fill
-/// it, and the app that opens first reads machine code it never compiled.
+/// A device whose cache was cleared — or which starts over a store another process filled, or
+/// whose OS update brought a runtime's standard library afresh — compiles what its store holds
+/// as it starts: the app that opens first reads machine code, not a parse it pays for. The
+/// install itself is one path (`package_actions::compiled`); this is the start that repairs a
+/// cache no install can know about.
 #[test]
 fn a_start_compiles_the_packages_installed_before_it() {
     const APP: &str = "so.tilo.start-compiled";
@@ -914,18 +916,18 @@ fn a_start_compiles_the_packages_installed_before_it() {
         .find(APP)
         .unwrap()
         .expect("the app installed");
-    let modules = super::super::compiled::payload_modules(&installed.payload_root);
+    let modules = package_actions::compiled::payload_modules(&installed.payload_root);
     assert_eq!(modules.len(), 2, "its module and its import");
     // A device that starts over that store has a cache of its own, holding none of them.
     configure(&mut env, "start-data");
-    let start = dir.path().join("start-data").join(super::super::compiled::DIR);
+    let start = dir.path().join("start-data").join(package_actions::compiled::DIR);
     for module in &modules {
         assert!(
             tilo_wasm_aot::kept_in(&start, module).is_none(),
             "the device that starts over the store compiled nothing yet"
         );
     }
-    super::super::compiled::compile_installed(&root);
+    package_actions::compiled::compile_installed(&root);
     for module in &modules {
         assert!(
             tilo_wasm_aot::kept_in(&start, module).is_some(),

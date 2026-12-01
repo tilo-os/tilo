@@ -606,7 +606,7 @@ impl Processes {
     /// handed to a process.
     fn compiler(&self) -> Option<Arc<tilo_wasm_aot::Cache>> {
         self.compiler
-            .get_or_init(|| super::compiled::compiler_in(&self.data_home))
+            .get_or_init(|| package_actions::compiled::compiler_in(&self.data_home))
             .clone()
     }
 

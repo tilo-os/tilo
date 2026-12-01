@@ -41,6 +41,9 @@ tilo-server-protocol = { path = "../tilo-server-protocol" }
 tilo-app-package = { path = "../tilo-app-package" }
 package-store = { package = "tilo-package-store", path = "../package-store", features = ["store"] }
 runtime-bundle = { package = "tilo-runtime-bundle", path = "../runtime-bundle" }
+# An install compiles the modules it brings into the device's one compiled store, on the same
+# compiler every runtime reads: no path leaves the next open to compile what it installed.
+tilo-wasm-aot = { package = "tilo-wasm-aot", path = "../../platform/tilo-wasm-aot", features = ["compile"] }
 # Payload blobs a thin package does not carry, from a registry server.
 app-registry = { package = "tilo-app-registry", path = "../app-registry" }
 registry-types = { package = "tilo-registry-types", path = "../registry-types" }

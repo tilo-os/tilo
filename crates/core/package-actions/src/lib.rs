@@ -15,6 +15,7 @@ use tilo_app_package::trust::{RevocationList, RevokedKey, TrustedAttestor};
 use tilo_app_package::{BlobFetcher, PackageId, SigningIdentity};
 
 pub mod catalogue;
+pub mod compiled;
 #[cfg(any(unix, windows))]
 pub mod device;
 pub mod flatpak;
@@ -385,6 +386,15 @@ fn apply_here(target: &Target<'_>, change: Change, entry: &Entry<'_>) -> Result<
             | Change::Update { dry_run: false, .. }
             | Change::Uninstall { dry_run: false, .. }
     );
+    // An install compiles what it brought, here where every install is made: the device's
+    // daemon, the offline store a session or an image writes, and the app command line alike.
+    let installing = matches!(
+        &change,
+        Change::Install { dry_run: false, .. }
+            | Change::InstallDev { .. }
+            | Change::Update { dry_run: false, .. }
+    );
+    let before = installing.then(|| compiled::installed_ids(target));
     if let Err(error) = run(target, change, entry, &mut said) {
         let Said(Report {
             mut lines,
@@ -397,6 +407,9 @@ fn apply_here(target: &Target<'_>, change: Change, entry: &Entry<'_>) -> Result<
     }
     if collects {
         collect_after(target, started, &mut said);
+    }
+    if let Some(before) = before {
+        compiled::compile_new_installed(target, &before);
     }
     Ok(said.0)
 }

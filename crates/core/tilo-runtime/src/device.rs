@@ -61,7 +61,7 @@ mod compiled;
 /// Where a device keeps the machine code it compiled its packages into, under its data home: a
 /// test that shares one run's compiled modules names it.
 #[cfg(feature = "test-support")]
-pub const COMPILED_DIR: &str = compiled::DIR;
+pub const COMPILED_DIR: &str = package_actions::compiled::DIR;
 mod content;
 mod dev_builds;
 pub use dev_builds::install_package;
