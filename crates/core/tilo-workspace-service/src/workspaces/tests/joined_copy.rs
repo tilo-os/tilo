@@ -821,6 +821,7 @@ async fn retains_app(workspaces: &Workspaces, workspace: &str, app: &str) -> boo
 async fn a_joined_device_holds_a_record_until_its_app_record_arrives() {
     const WAITING: &str = "test.waits";
     const KEPT: &str = "tl.test.waits.Kept";
+    const LATER: &str = "tl.test.waits.Later";
     let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
     let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
@@ -835,6 +836,11 @@ async fn a_joined_device_holds_a_record_until_its_app_record_arrives() {
         "early",
     )
     .await;
+    // The version the record was written with is the one the person installs; the writing device
+    // runs a later one from now on. The desk shares this process's surfaces with it, so only then
+    // is the record's version one the desk has nowhere until it runs it.
+    let written = crate::workspaces::fixtures::release(WAITING).expect("the app has a release");
+    declare_app(&home, WAITING, &surface_of(LATER));
     let readers = own_readers(home.workspaces());
     let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
     desk_keys.hand_every_member_of(&home_keys, &workspace);
@@ -852,7 +858,7 @@ async fn a_joined_device_holds_a_record_until_its_app_record_arrives() {
         "the copy reads no record whose app record has not arrived"
     );
     // The app record arrives: the workspace installs the app, and the copy runs it.
-    crate::workspaces::fixtures::install_app(home.workspaces(), &workspace, WAITING)
+    crate::workspaces::fixtures::install_release(home.workspaces(), &workspace, WAITING, written)
         .await
         .expect("the person installs the app");
     tilo_test_env::within("the copy runs the app its app record names", async {
@@ -868,13 +874,17 @@ async fn a_joined_device_holds_a_record_until_its_app_record_arrives() {
         }
     })
     .await;
-    // The version the app record names declares the kind, so the record written before it is
-    // applied, not dropped: the copy declares the version's types from its surface, which a member
-    // that has it answers with where this device does not keep it. The replay the version's
-    // arrival asks for is asked here too, so the wait does not depend on the arrival's watch.
+    assert!(
+        !reads_record(desk.workspaces(), &workspace, (KEPT, "early")).await,
+        "the app record alone declares nothing: the copy still reads none of it"
+    );
+    // The copy runs the version the app record names, and its declaration arrives: the record
+    // written before either is applied, not dropped. The surface's arrival replays the writes it
+    // declares; the same replay is asked for here, so the wait does not depend on its watch.
+    declare_app(&desk, WAITING, &surface_of(KEPT));
     desk.workspaces().replay_soon(workspace.clone());
     tilo_test_env::within(
-        "the copy applies the record its app record declares",
+        "the copy applies the record once its app is declared",
         async {
             while !reads_record(desk.workspaces(), &workspace, (KEPT, "early")).await {
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
