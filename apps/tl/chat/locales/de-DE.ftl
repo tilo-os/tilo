@@ -1314,3 +1314,142 @@ d-y357bfk2 = Anhang speichern
 d-sodl6jf3 = Schritt beschrieben
     .w-used = { $name } verwendet
     .w-a-step = Ein Schritt
+
+d-gkyhfwdy = Anrufwunsch
+    .doc = Ein Schritt, den das Fenster eines Anrufs ausführen soll, mit dem eigenen Argument des Schritts.
+    .noun = { $count ->
+        [one] Anrufwunsch
+       *[other] Anrufwünsche
+    }
+
+d-gkyhfwdy-filter-step = Schritt
+
+d-kvdggfx4 = Kanal
+    .doc = Der Sprachkanal, dessen Anruf es ist, nach seiner Kennung.
+
+d-trc53bpr = Schritt
+    .doc = Der Schritt.
+
+d-3ysw45jm = Wert
+    .doc = Was der Schritt außer sich selbst benennt: das Mikrofon oder die Kamera, aus denen ein `input`-Schritt sendet, leer für jeden anderen Schritt.
+
+d-gb5httg5 = Anrufe
+    .doc = Was ein Fenster von Chat gebeten wurde, in einem Anruf von außerhalb zu tun.
+    .noun = { $count ->
+        [one] Anruf
+       *[other] Anrufe
+    }
+
+d-cidmvaf4 = Wünsche
+
+d-bhxjml7h = Gewünschter Schritt
+    .doc = Der Schritt, um den das Fenster eines Anrufs gebeten wird.
+
+d-s4rpbf22 = Zeigen beenden
+    .doc = Zeigen beenden.
+
+d-nk2pzzti = Kamera zeigen
+    .doc = Kamera zeigen.
+
+d-c4vzq46c = Nichts hören und von niemandem gehört werden
+    .doc = Nichts hören und von niemandem gehört werden.
+
+d-mvn6xdch = Das Mikrofon aus einer anderen Quelle senden
+    .doc = Das Mikrofon aus einer anderen Quelle senden.
+
+d-6pgtfoxu = Dem Anruf beitreten
+    .doc = Dem Anruf beitreten.
+
+d-ba4ox3oi = Mit eingeschalteter Kamera beitreten
+    .doc = Mit eingeschalteter Kamera beitreten.
+
+d-x7wnd2yh = Ihn verlassen
+    .doc = Ihn verlassen.
+
+d-zhajjweg = Mikrofon ausschalten
+    .doc = Mikrofon ausschalten.
+
+d-3njjthpu = Den Bildschirm dieses Geräts teilen
+    .doc = Den Bildschirm dieses Geräts teilen.
+
+d-zmpwaufw = Teilen beenden
+    .doc = Teilen beenden.
+
+d-ilcmezlf = Den Anruf wieder hören
+    .doc = Den Anruf wieder hören.
+
+d-cxhx2zlm = Es wieder einschalten
+    .doc = Es wieder einschalten.
+
+d-m5pdpcxl = Einen Anrufschritt anfordern
+    .doc = Bittet dieses Gerät, `step` im Anruf auf `v` zu gehen, sofern er nicht schon angefragt ist: Das Fenster, das den Kanal zeigt, führt ihn aus, nimmt die Anfrage zurück und führt keine zweite Kopie aus.
+    .did = forderte einen Anrufschritt an
+d-m5pdpcxl-step = Schritt
+d-m5pdpcxl-value = Wert
+
+d-4rxvn7wt = Anrufschritt ausgeführt
+    .doc = Nimmt einen Wunsch zurück, sobald ein Fenster seinen Schritt ausgeführt hat, sodass kein zweites Fenster ihn noch einmal ausführt.
+d-4rxvn7wt-a = Anfrage
+
+d-bhg535jz = Anrufstatus
+    .doc = Was dieses Gerät im Anruf auf `v` tut, in einem Satz: wer darin ist und ob die Person, die schaut, es ist.
+    .w-in-the-call-with-others = Im Anruf mit { $value } weiteren
+    .w-nobody-is-in-the-call = Niemand ist im Anruf
+    .w-in-the-call-and-you-are = { $len } im Anruf, und du bist es nicht
+
+d-a3uvsdia = Kamera ausschalten
+    .doc = Bittet das Fenster, das diesen Sprachkanal zeigt, die Kamera in seinem Anruf nicht mehr zu zeigen.
+    .did = schaltete eine Kamera aus
+
+d-zupfggaa = Kamera einschalten
+    .doc = Bittet das Fenster, das diesen Sprachkanal zeigt, die Kamera in seinem Anruf zu zeigen.
+    .did = schaltete eine Kamera ein
+
+d-7rulsofd = Ton aus
+    .doc = Bittet das Fenster, das diesen Sprachkanal zeigt, nichts von seinem Anruf zu hören und von niemandem gehört zu werden, was auch das Mikrofon stummschaltet.
+    .did = schaltete den Ton eines Anrufs aus
+
+d-kxgmqt2h = Anruf beitreten
+    .doc = Bittet das Fenster, das diesen Sprachkanal zeigt, seinem Anruf beizutreten: Die Liste der Shell, ein Skript oder die Befehlspalette führt das aus, um dieses Gerät in den Anruf zu bringen.
+    .did = trat einem Anruf bei
+
+d-ezoshu7h = Anruf verlassen
+    .doc = Bittet das Fenster, das diesen Sprachkanal zeigt, seinen Anruf zu verlassen.
+    .did = verließ einen Anruf
+
+d-4rim4sct = Stummschalten
+    .doc = Bittet das Fenster, das diesen Sprachkanal zeigt, das Mikrofon auszuschalten.
+    .did = schaltete einen Anruf stumm
+
+d-qoj3y6bi = Mikrofon wählen
+    .doc = Sendet das Mikrofon dieses Geräts im Anruf auf `v` aus der Eingabe `input`, wie die Auswahl des Anrufs sie auflistet.
+    .w-say-which-microphone-to-use = Sag, welches Mikrofon du verwenden willst
+d-qoj3y6bi-input = Eingabe
+
+d-cfr5mgwa = Eingabe wählen~present
+
+d-56gdotd5 = Bildschirm teilen
+    .doc = Bittet das Fenster, das diesen Sprachkanal zeigt, den Bildschirm dieses Geräts in seinem Anruf zu teilen.
+    .did = teilte einen Bildschirm
+
+d-6djlvhmi = Anruf starten
+    .doc = Startet den Anruf des Arbeitsbereichs: tritt dem ersten Sprachkanal in der Seitenleiste bei und legt einen mit dem Namen „Sprache" an, wenn der Arbeitsbereich keinen hat.
+    .did = startete einen Anruf
+    .w-voice = Sprache
+
+d-xrirbjcc = Videoanruf starten
+    .doc = Startet den Anruf des Arbeitsbereichs mit eingeschalteter Kamera: tritt bei, wie `start_call` es tut, und schaltet die Kamera ein, sobald der Anruf steht.
+    .did = startete einen Videoanruf
+    .w-voice = Sprache
+
+d-6fqvtaxl = Bildschirmteilen beenden
+    .doc = Bittet das Fenster, das diesen Sprachkanal zeigt, den Bildschirm dieses Geräts nicht mehr zu teilen.
+    .did = beendete das Teilen eines Bildschirms
+
+d-jc6hh3vx = Ton an
+    .doc = Bittet das Fenster, das diesen Sprachkanal zeigt, seinen Anruf wieder zu hören.
+    .did = schaltete den Ton eines Anrufs ein
+
+d-l7tvnhr2 = Stummschaltung aufheben
+    .doc = Bittet das Fenster, das diesen Sprachkanal zeigt, das Mikrofon wieder einzuschalten.
+    .did = hob die Stummschaltung eines Anrufs auf

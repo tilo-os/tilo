@@ -348,3 +348,124 @@ fn a_window_showing_a_channel_joins_nothing_unasked() {
         "a plain visit to a channel joins nothing"
     );
 }
+
+/// The call's own verbs are typed actions on the voice channel: each asks this device's window
+/// for its step ([`Calling.asks`]), and the window showing the channel takes it once and takes
+/// the ask back. A script, the palette or an agent asks the same way the call's buttons do.
+#[test]
+fn each_call_verb_asks_the_window_and_the_window_takes_it_once() {
+    let (ada, loaded) =
+        Replica::on_device("ada", "ada-laptop", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let meta = loaded[0].meta.clone();
+    let channel = lounge(
+        &ada,
+        &[member("ada", true, false), member("bo", false, true)],
+    );
+    let calling = tilolang_runtime::ResourceRef::root(
+        format!(
+            "devices/ada-laptop/{APP}/root-{}",
+            type_id(&meta, "Calling")
+        ),
+        type_id(&meta, "Calling"),
+    );
+    for (verb, step) in [
+        ("mute", CallStep::Mute(true)),
+        ("unmute", CallStep::Mute(false)),
+        ("deafen", CallStep::Deafen(true)),
+        ("undeafen", CallStep::Deafen(false)),
+        ("camera_on", CallStep::Camera(true)),
+        ("camera_off", CallStep::Camera(false)),
+        ("share_screen", CallStep::Screen(true)),
+        ("stop_sharing_screen", CallStep::Screen(false)),
+        ("leave", CallStep::Leave),
+    ] {
+        call(&ada, verb, vec![channel.clone()]);
+        ada.commit();
+        let mut voice = ada.host.open_resource(&target(&channel), None).unwrap();
+        let timers = voice.tree().of_kind("ui.Timer");
+        assert_eq!(timers.len(), 1, "{verb} waits for the window showing the channel");
+        let clock = timers[0].key.clone();
+        voice.fire(&clock, "tick").unwrap();
+        ada.commit();
+        assert_eq!(steps(&mut voice), vec![step], "{verb} takes its step");
+        let asks = ada.read(&calling, "asks");
+        assert!(
+            matches!(&asks, Value::List(asks) if asks.is_empty()),
+            "{verb} takes its ask back, so no second window takes it again: {asks:?}"
+        );
+    }
+}
+
+/// Joining from a verb asks the window for the join, and a video call asks for the camera after
+/// it; choosing a microphone sends the call from it.
+#[test]
+fn joining_and_a_video_call_and_a_microphone_are_the_windows_steps() {
+    let (ada, _) = Replica::on_device("ada", "ada-phone", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let channel = lounge(&ada, &[member("bo", false, true)]);
+    call(&ada, "join", vec![channel.clone()]);
+    ada.commit();
+    let mut voice = ada.host.open_resource(&target(&channel), None).unwrap();
+    let clock = voice.tree().of_kind("ui.Timer")[0].key.clone();
+    voice.fire(&clock, "tick").unwrap();
+    ada.commit();
+    assert_eq!(steps(&mut voice), vec![CallStep::Join]);
+
+    call(&ada, "select_input", vec![channel.clone(), Value::text("mic-2")]);
+    ada.commit();
+    voice.poll_patches().unwrap();
+    let clock = voice.tree().of_kind("ui.Timer")[0].key.clone();
+    voice.fire(&clock, "tick").unwrap();
+    ada.commit();
+    assert_eq!(
+        steps(&mut voice),
+        vec![CallStep::SelectInput("mic-2".into())],
+        "the call sends from the microphone the verb named"
+    );
+}
+
+/// Starting a call joins the first voice channel, making one called "Voice" when the workspace
+/// has none; a video call turns the camera on as the call comes up.
+#[test]
+fn starting_a_call_makes_the_voice_channel_it_needs() {
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let all = Value::resource(&ada.host.root_of(APP).unwrap());
+    ada.commit();
+    let made = call(&ada, "start_call", vec![all.clone()]);
+    ada.commit();
+    let made = target(&made);
+    assert!(made.item.is_some(), "the start answers the channel it joined");
+    let mut voice = ada.host.open_resource(&made, None).unwrap();
+    let clock = voice.tree().of_kind("ui.Timer")[0].key.clone();
+    voice.fire(&clock, "tick").unwrap();
+    ada.commit();
+    assert_eq!(steps(&mut voice), vec![CallStep::Join]);
+
+    let video = call(&ada, "start_video_call", vec![all]);
+    ada.commit();
+    let mut voice = ada.host.open_resource(&target(&video), None).unwrap();
+    let clock = voice.tree().of_kind("ui.Timer")[0].key.clone();
+    voice.fire(&clock, "tick").unwrap();
+    ada.commit();
+    assert_eq!(steps(&mut voice), vec![CallStep::Join, CallStep::Camera(true)]);
+}
+
+/// Call status reads the call's presence: who is in it, and whether the person looking is.
+#[test]
+fn call_status_says_who_is_in_the_call() {
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[(CHAT, CHAT_IDS)]);
+    let channel = lounge(&ada, &[member("ada", true, false)]);
+    let status = call(&ada, "call_status", vec![channel.clone()]);
+    assert!(
+        matches!(&status, Value::Text(text) if text.contains("In the call")),
+        "the person in the call reads that they are: {status:?}"
+    );
+    ada.host.runtime().set_call(
+        &tilolang_runtime::platform::call_place(&target(&channel)),
+        &[member("bo", false, true)],
+    );
+    let status = call(&ada, "call_status", vec![channel]);
+    assert!(
+        matches!(&status, Value::Text(text) if text.contains("not")),
+        "and out of it that they are not: {status:?}"
+    );
+}

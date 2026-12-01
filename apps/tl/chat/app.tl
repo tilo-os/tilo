@@ -40,6 +40,55 @@ root conversations: Conversations
 
 device root hearing: Hearing
 
+/// What a window of Chat was asked to do in a call from outside it. A call step is only ever
+/// taken from a window, so a step asked for here waits on this device until a window shows the
+/// channel its call is held on, and is taken back as it is taken. It is the device's own, as
+/// hearing is: another device of the person keeps its own.
+type Calling {
+    asks: Collection<CallAsk>
+}
+
+/// The step a window of a call is asked to take.
+enum WantedStep {
+    /// Join the call.
+    join
+    /// Join it with the camera on.
+    join_video
+    /// Leave it.
+    leave
+    /// Turn the microphone off.
+    mute
+    /// Turn it back on.
+    unmute
+    /// Hear nothing and be heard by no one.
+    deafen
+    /// Hear the call again.
+    undeafen
+    /// Show the camera.
+    camera_on
+    /// Stop showing it.
+    camera_off
+    /// Share this device's screen.
+    share_screen
+    /// Stop sharing it.
+    stop_sharing_screen
+    /// Send the microphone from another input.
+    input
+}
+
+/// One step a call's window was asked to take, and the step's own argument.
+type CallAsk {
+    /// The voice channel whose call it is, by its id.
+    channel: Text
+    /// The step.
+    step: WantedStep
+    /// What the step names besides itself: the microphone or camera an `input` step sends
+    /// from, empty for every other step.
+    value: Text = ""
+}
+
+device root calling: Calling
+
 /// A named group of channels in the sidebar.
 type Category {
     name: Text
@@ -508,6 +557,167 @@ fn voice_named(all: Conversations, key: Text) -> Option<VoiceChannel> {
 /// Whether `v` is the call a window was asked to join ([`Conversations.join_ask`]).
 fn join_asked(all: Conversations, v: VoiceChannel) -> Bool {
     all.join_ask != "" and (v.id() == all.join_ask or v.id().ends_with("/{all.join_ask}"))
+}
+
+/// Asks the window showing this voice channel to join its call: the shell's roster, a script or
+/// a palette runs this to bring this device into the call. Joining is the system's call step,
+/// which only a window takes, so the ask waits on this device ([`Calling.asks`]) until a window
+/// shows the channel, and is taken back as it is taken.
+action join(v: VoiceChannel) (icon: .phone, label: "Join call", did: "joined a call") {
+    ask_call(v, step: .join)
+}
+
+/// Asks the window showing this voice channel to leave its call.
+action leave(v: VoiceChannel) (icon: .phone_off, label: "Leave call", did: "left a call") {
+    ask_call(v, step: .leave)
+}
+
+/// Asks the window showing this voice channel to turn the microphone off.
+action mute(v: VoiceChannel) (icon: .mic_off, label: "Mute", did: "muted a call") {
+    ask_call(v, step: .mute)
+}
+
+/// Asks the window showing this voice channel to turn the microphone back on.
+action unmute(v: VoiceChannel) (icon: .mic, label: "Unmute", did: "unmuted a call") {
+    ask_call(v, step: .unmute)
+}
+
+/// Asks the window showing this voice channel to hear nothing of its call and be heard by no
+/// one, which also mutes the microphone.
+action deafen(v: VoiceChannel) (icon: .volume_x, label: "Deafen", did: "deafened a call") {
+    ask_call(v, step: .deafen)
+}
+
+/// Asks the window showing this voice channel to hear its call again.
+action undeafen(v: VoiceChannel) (icon: .headphones, label: "Undeafen", did: "undeafened a call") {
+    ask_call(v, step: .undeafen)
+}
+
+/// Asks the window showing this voice channel to show the camera in its call.
+action camera_on(v: VoiceChannel) (icon: .video, label: "Turn camera on", did: "turned a camera on") {
+    ask_call(v, step: .camera_on)
+}
+
+/// Asks the window showing this voice channel to stop showing the camera in its call.
+action camera_off(v: VoiceChannel) (icon: .video_off, label: "Turn camera off", did: "turned a camera off") {
+    ask_call(v, step: .camera_off)
+}
+
+/// Asks the window showing this voice channel to share this device's screen in its call.
+action share_screen(v: VoiceChannel) (icon: .screen_share, label: "Share screen", did: "shared a screen") {
+    ask_call(v, step: .share_screen)
+}
+
+/// Asks the window showing this voice channel to stop sharing this device's screen.
+action stop_sharing_screen(v: VoiceChannel) (icon: .screen_share, label: "Stop sharing screen", did: "stopped sharing a screen") {
+    ask_call(v, step: .stop_sharing_screen)
+}
+
+/// Sends this device's microphone in the call held on `v` from the input `input`, as the call's
+/// own chooser lists it. The window showing the channel takes it, as every call step is taken.
+action select_input(v: VoiceChannel, input: Text) (icon: .mic, label: "Select microphone") {
+    require input.trim() != "" "Say which microphone to use"
+    ask_call(v, step: .input, value: input)
+}
+
+/// What this device is doing in the call held on `v`, in a sentence: who is in it, and whether
+/// the person looking is. It reads the call's presence, as the call's tiles do, never a record.
+action call_status(v: VoiceChannel) -> Text (icon: .info, label: "Call status") {
+    let people = call_members(v)
+    if people.any(m -> m.mine) {
+        std.say("In the call with {people.len() - 1} others")
+    } else if people.is_empty() {
+        std.say("Nobody is in the call")
+    } else {
+        std.say("{people.len()} in the call, and you are not")
+    }
+}
+
+/// Starts the workspace's call: joins the first voice channel in the sidebar, making one called
+/// "Voice" when the workspace has none. A call is a voice channel's, so nothing else is made.
+action start_call(all: Conversations) -> VoiceChannel (
+    icon: .phone,
+    label: "Start a call",
+    did: "started a call",
+) {
+    let v = first_voice(all) ?? new_voice_channel(all, name: std.say("Voice"))
+    ask_call(v, step: .join)
+    v
+}
+
+/// Starts the workspace's call with the camera on: joins as [`start_call`] does, and turns the
+/// camera on as the call comes up.
+action start_video_call(all: Conversations) -> VoiceChannel (
+    icon: .video,
+    label: "Start a video call",
+    did: "started a video call",
+) {
+    let v = first_voice(all) ?? new_voice_channel(all, name: std.say("Voice"))
+    ask_call(v, step: .join_video)
+    v
+}
+
+/// The first voice channel in the sidebar, outside any category first, as [`start_call`] joins
+/// it: none when the workspace has no voice channel.
+fn first_voice(all: Conversations) -> Option<VoiceChannel> {
+    all.channels.flat_map(
+        x -> match x {
+            v: VoiceChannel => [v],
+            c: Category => c.channels.flat_map(y -> match y {
+                v: VoiceChannel => [v],
+                ch: TextChannel => [],
+            }),
+            ch: TextChannel => [],
+            d: Direct => [],
+        },
+    ).first()
+}
+
+/// Asks this device to take `step` in the call held on `v`, unless it is already asked: the
+/// window showing the channel takes it, clears it, and takes no second copy.
+action ask_call(v: VoiceChannel, step: WantedStep, value: Text = "") (
+    icon: .phone,
+    label: "Ask for a call step",
+    did: "asked for a call step",
+) {
+    let key = v.id()
+    if not calling.asks.any(a -> a.channel == key and a.step == step and a.value == value) {
+        calling.asks.insert(CallAsk(channel: key, step: step, value: value))
+    }
+}
+
+/// The step a window takes for `a`, as the system's call step it names.
+fn call_step(v: VoiceChannel, a: CallAsk) -> Action {
+    if a.step == .join {
+        join_call(v)
+    } else if a.step == .join_video {
+        join_call(v).then(camera_call(v, true))
+    } else if a.step == .leave {
+        leave_call(v)
+    } else if a.step == .mute {
+        mute_call(v, true)
+    } else if a.step == .unmute {
+        mute_call(v, false)
+    } else if a.step == .deafen {
+        deafen_call(v, true)
+    } else if a.step == .undeafen {
+        deafen_call(v, false)
+    } else if a.step == .camera_on {
+        camera_call(v, true)
+    } else if a.step == .camera_off {
+        camera_call(v, false)
+    } else if a.step == .share_screen {
+        screen_call(v, true)
+    } else if a.step == .stop_sharing_screen {
+        screen_call(v, false)
+    } else {
+        select_call_input(v, a.value)
+    }
+}
+
+/// Takes an ask back once a window has taken its step, so no second window takes it again.
+action call_asked(c: Calling, a: CallAsk) {
+    c.asks.remove(a)
 }
 
 /// Starts a skill, called `name`. What it is for and how its work is done are written on its
@@ -2673,6 +2883,12 @@ view report_row(r: Report, place: Text) {
 /// at the level this device keeps for them, and beside each person is how loud they play here.
 view voice(v: VoiceChannel) {
     let levels = hearing.people.map(h -> set_call_volume(v, h.who, played(h).to_float()))
+    // The steps this device was asked to take from outside this window — the shell's roster, a
+    // script, a palette — are taken as the window shows the channel, each once: a call step is
+    // only ever taken from a window, so the ask waited for this one.
+    for a in calling.asks.filter(x -> x.channel == v.id()) {
+        after 0s: call_asked(calling, a).then(call_step(v, a))
+    }
     std.call(v, join: .some(join_call(v).then(levels.many()))) { m ->
         hearing_menu(v, m.who)
     }
