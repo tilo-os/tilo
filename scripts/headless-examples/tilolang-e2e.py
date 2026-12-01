@@ -579,7 +579,17 @@ def check_windows(session: Session, processes: dict, session_pid: int, out: Path
     # apart while nothing happens, so an edit is the only thing left to see. The windows' chrome
     # animates as they come forward, so the captures below are not held to standing still.
     shot(None)
-    first = [window_controls(session, w) for w in windows]
+    def stable_controls() -> list[list[str]]:
+        last = [window_controls(session, w) for w in windows]
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            time.sleep(0.5)
+            now = [window_controls(session, w) for w in windows]
+            if now == last:
+                return now
+            last = now
+        raise Failed(f"{tasks}'s windows do not settle: their controls keep changing")
+    first = stable_controls()
     time.sleep(1.0)
     if [window_controls(session, w) for w in windows] != first:
         raise Failed(f"{tasks}'s windows change while nothing happens: nothing could tell an edit")
@@ -702,12 +712,14 @@ def check_record_open(session: Session, out: Path) -> dict:
             until(f"window {window['tab']} showing the page of {title!r}", shows_task, 12)
         except Failed:
             # A narrow window whose places stand behind its toggle opens the record's place and
-            # its row, and the row shows the page where it stands: pressed as the app walk
-            # presses a row.
-            try:
-                session.click_named(title)
-            except Failed:
-                pass
+            # its row, and the row shows the page where it stands: pressed where it stands, as
+            # the app walk presses a row. Its tab carries the same words in the strip above, so
+            # the press reaches the one drawn lowest — the row in the list.
+            rows = [target for target in session.targets(names=[title]) if target.get("rect")]
+            if rows:
+                x, y, w, h = max(rows, key=lambda target: target["rect"][1])["rect"]
+                focus(session, window)
+                session.control({"op": "click_at", "x": x + w / 2, "y": y + h / 2})
             try:
                 until(f"window {window['tab']} showing the page of {title!r}", shows_task, 30)
             except Failed:
