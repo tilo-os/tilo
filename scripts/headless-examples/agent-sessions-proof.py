@@ -79,6 +79,19 @@ def until(check, timeout: float = 40.0):
     return None
 
 
+def answer_of_agent(grant: dict) -> bool:
+    """Whether `grant` is a person's answer for their own agent, named as the workspace names
+    one: `agent-answer:<person>/<agent>:<scope>:<kind>`, given to that agent, by that person."""
+    named = grant.get("id", "").removeprefix("agent-answer:")
+    if named == grant.get("id") or "/" not in named:
+        return False
+    person, rest = named.split("/", 1)
+    agent = rest.split(":", 1)[0]
+    grantee, given_by = json.dumps(grant.get("grantee")), json.dumps(grant.get("granted_by"))
+    return bool(person and agent) and agent in grantee and person in grantee \
+        and person in given_by and agent not in given_by
+
+
 def open_card(shell: "Shell", name: str) -> None:
     """Open an agent's card from its face on the bar, as the person's own press does."""
     face = shell.targets().get(f"{name}, agent")
@@ -228,11 +241,14 @@ class Shell:
         tree = (self.call({"op": "state_dump"}).get("state") or {}).get("workspace_tree") or {}
         return (tree.get("workspaces") or [{}])[0]
 
+    def grant_records(self) -> list[dict]:
+        """Every grant of the workspace in front, as the workspace keeps it."""
+        policy = self.workspace().get("policy") or {}
+        return policy.get("grants") or []
+
     def grants(self) -> list[str]:
         """Every grant of the workspace in front, by its id."""
-        workspace = self.workspace()
-        policy = workspace.get("policy") or {}
-        return [grant.get("id", "") for grant in policy.get("grants") or []]
+        return [grant.get("id", "") for grant in self.grant_records()]
 
     def agents(self) -> list[dict]:
         """The agents the shell shows, as its bar lists them."""
@@ -329,9 +345,10 @@ def main() -> int:
               not any(agent.hears(1.0) for agent in agents))
 
         # Each answer admits that client alone, as an agent of its own acting
-        # for the person: what it may do is the person's grants capped at an
-        # agent's, in a run its admission starts, so the workspace's policy
-        # gains no grant of its own for it.
+        # for the person: the person picks what it may do on the card, and the
+        # workspace keeps that as the person's answers for the agent, one per
+        # kind of action on the whole workspace. What the agent does is still
+        # held to what the person may do themselves.
         print("\n[2] the person admits each agent, each as an agent of its own")
         grants_before = shell.grants()
         check("the person answers the first card", shell.answer(choice=1))
@@ -348,8 +365,18 @@ def main() -> int:
               "the server answered both")
         for agent in agents:
             agent.notify("notifications/initialized")
-        check("admitting them grants nothing beyond the person's own",
-              shell.grants() == grants_before, ", ".join(shell.grants())[:160])
+        added = [grant for grant in shell.grant_records() if grant.get("id") not in grants_before]
+        check("admitting them adds nothing but the person's answers for their agents",
+              bool(added) and all(answer_of_agent(grant) for grant in added),
+              ", ".join(grant.get("id", "") for grant in added)[:200])
+        # The preset the card's second row names (Contributor) reaches outside Tilo only by
+        # asking first: the record of that answer is the person's, on the whole workspace.
+        outside = [grant for grant in added
+                   if grant.get("id", "").endswith(":workspace:outside")]
+        check("the person's outside answer for their agent is kept as theirs",
+              bool(outside) and all(answer_of_agent(grant) and grant.get("answer") == "ask"
+                                    for grant in outside),
+              json.dumps(outside)[:200])
         sessions = {agent.get("name") for agent in shell.agents()}
         check("the shell shows both agent sessions, each as itself",
               sessions == set(CLIENTS), ", ".join(sorted(map(str, sessions))))
