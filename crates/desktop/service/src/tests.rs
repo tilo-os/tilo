@@ -460,12 +460,27 @@ fn a_reading_lists_again_only_the_service_it_landed_on() {
             .map(|resource| (resource.id.0, resource.label))
             .collect()
     };
+    // Each service's list's stamp, by its place: what a reader keeps its own rows by.
+    let stamps = |services: &Services| -> Vec<u64> {
+        let mut stamps = Vec::new();
+        services.each_listed(&mut |at, stamp, _| {
+            assert_eq!(
+                at,
+                stamps.len(),
+                "the services come in the order they were added"
+            );
+            stamps.push(stamp);
+        });
+        stamps
+    };
     let first = published(&services);
     assert_eq!(
         (busy.load(Ordering::Relaxed), still.load(Ordering::Relaxed)),
         (1, 1),
         "the first read lists each service once"
     );
+    let listed = stamps(&services);
+    assert_ne!(listed[0], listed[1], "each list has a stamp of its own");
 
     let before = services.revision();
     assert!(!services.poll(), "nothing landed");
@@ -497,6 +512,15 @@ fn a_reading_lists_again_only_the_service_it_landed_on() {
         (busy.load(Ordering::Relaxed), still.load(Ordering::Relaxed)),
         (2, 1),
         "only the service the reading landed on is listed again"
+    );
+    let relisted = stamps(&services);
+    assert_ne!(
+        relisted[0], listed[0],
+        "the busy service's list is a new one"
+    );
+    assert_eq!(
+        relisted[1], listed[1],
+        "the still service's list is the one it had"
     );
 
     services.settle();

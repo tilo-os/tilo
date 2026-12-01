@@ -75,11 +75,11 @@ impl SettingsSteps {
         changed
     }
 
-    /// Take what this provider offers out of `resources`: a provider listing what the session's
+    /// Whether this provider offers the resource `id`: a provider listing what the session's
     /// services publish publishes no section of the settings, which are offered here instead.
     /// One address has one entry.
-    pub(crate) fn leave_out(resources: &mut Vec<ResourceSpec>) {
-        resources.retain(|resource| !settings_sections::service::keeps(resource.id.as_str()));
+    pub(crate) fn offers(id: &str) -> bool {
+        settings_sections::service::keeps(id)
     }
 
     /// The rows the settings stand in now.

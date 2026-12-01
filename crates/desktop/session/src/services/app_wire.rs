@@ -511,9 +511,9 @@ pub(crate) struct ServedServices {
     /// dispatch lists and admits calls of, offered again whenever it changes. `None` until the
     /// services are offered at all ([`serve_services`]).
     offered: tokio::sync::watch::Sender<Option<tilo_actions::remote::CataloguePage>>,
-    /// Whether the page leaves the seat's own providers' resources out, and the services'
-    /// revision it was last listed at: listed again only once that moved.
-    listing: std::sync::Mutex<Option<(bool, u64)>>,
+    /// How the page was last made: listed again only once the services' revision moved, and then
+    /// only the rows of the services whose lists moved.
+    listing: std::sync::Mutex<Option<Listing>>,
 }
 
 impl ServedServices {
@@ -612,11 +612,8 @@ impl ServedServices {
         )
     }
 
-    /// Answer every call the dispatch made since the last pass, and offer what the services
-    /// publish now where it changed: a record a service publishes after the session started (an
-    /// app's records, once they load) is listed through the dispatch as the first ones were.
+    /// Answer every call the dispatch made since the last pass.
     pub(crate) fn serve(&self, services: &mut Services) {
-        self.list(services);
         let calls = std::mem::take(
             &mut *self
                 .calls
@@ -659,29 +656,30 @@ impl ServedServices {
 
     /// Offer the services' page again once what they publish moved and the page it makes is
     /// another: the services' revision moves with every reading, the page only with what it lists.
-    fn list(&self, services: &Services) {
+    /// A record a service publishes after the session started (an app's records, once they load)
+    /// is listed through the dispatch as the first ones were.
+    pub(crate) fn offer(&self, services: &Services) {
         let mut listing = self
             .listing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some((seat_served, listed)) = listing.as_mut() else {
+        let Some(listing) = listing.as_mut() else {
             return;
         };
-        if *listed == services.revision() {
+        if listing.revision == services.revision() {
             return;
         }
-        *listed = services.revision();
-        let page = services_page(services, *seat_served);
-        drop(listing);
-        self.offered.send_if_modified(|offered| {
-            let moved = offered
-                .as_ref()
-                .is_none_or(|offered| offered.revision != page.revision);
-            if moved {
-                *offered = Some(page);
-            }
-            moved
-        });
+        listing.revision = services.revision();
+        let revision = listing.parts.list(services);
+        let moved = self
+            .offered
+            .borrow()
+            .as_ref()
+            .is_none_or(|offered| offered.revision != revision);
+        if moved {
+            self.offered
+                .send_replace(Some(listing.parts.page(revision)));
+        }
     }
 
     /// Run `request` of the services, or say what the person is shown when it waits for them.
@@ -859,12 +857,16 @@ pub(crate) fn serve_services(
         served.registration_failed("this session has no runtime to reach the device's dispatch");
         return;
     };
-    let page = services_page(services, seat_served);
+    let mut parts = PageParts::new(seat_served);
+    let revision = parts.list(services);
+    let page = parts.page(revision);
     *served
         .listing
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some((seat_served, services.revision()));
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Listing {
+        revision: services.revision(),
+        parts,
+    });
     served.offered.send_replace(Some(page.clone()));
     let mut changed = served.offered.subscribe();
     changed.mark_unchanged();
@@ -908,39 +910,112 @@ pub(crate) fn serve_services(
     });
 }
 
+/// The page the services were last offered at, and what it was made of.
+struct Listing {
+    /// The services' revision it was made at.
+    revision: u64,
+    parts: PageParts,
+}
+
+/// The rows of the page the session's services offer the device's dispatch, kept by service: a
+/// reading moves the services' revision, and lists the one service it landed on again, so only
+/// that service's rows are made again and the page is the same page unless they changed.
+struct PageParts {
+    /// Whether the page leaves the seat's own providers' resources out ([`serve_services`]).
+    seat_served: bool,
+    /// Per service, in the order they were added: its list's stamp
+    /// ([`tilo_service::Services::each_listed`]), the rows made of it and their hash.
+    services: Vec<(u64, Vec<tilo_actions::remote::CatalogueRow>, blake3::Hash)>,
+}
+
+impl PageParts {
+    const fn new(seat_served: bool) -> Self {
+        Self {
+            seat_served,
+            services: Vec::new(),
+        }
+    }
+
+    /// Make again the rows of each service whose list moved since the last call, and say the
+    /// page's revision: one hash of every service's rows, so a page that lists the same is the
+    /// same page however often the services' readings moved.
+    fn list(&mut self, services: &Services) -> String {
+        let seat_served = self.seat_served;
+        let kept = &mut self.services;
+        let mut count = 0;
+        services.each_listed(&mut |at, stamp, resources| {
+            count = at + 1;
+            if kept.get(at).is_some_and(|(kept, _, _)| *kept == stamp) {
+                return;
+            }
+            let rows = service_rows(services, resources, seat_served);
+            let hash = blake3::hash(&serde_json::to_vec(&rows).unwrap_or_default());
+            match kept.get_mut(at) {
+                Some(slot) => *slot = (stamp, rows, hash),
+                None => kept.push((stamp, rows, hash)),
+            }
+        });
+        kept.truncate(count);
+        let mut revision = blake3::Hasher::new();
+        for (_, _, hash) in kept.iter() {
+            revision.update(hash.as_bytes());
+        }
+        revision.finalize().to_hex().to_string()
+    }
+
+    /// The page of every service's rows, at `revision` ([`Self::list`]).
+    fn page(&self, revision: String) -> tilo_actions::remote::CataloguePage {
+        tilo_actions::remote::CataloguePage {
+            revision,
+            rows: self
+                .services
+                .iter()
+                .flat_map(|(_, rows, _)| rows.iter().cloned())
+                .collect(),
+            exhausted: true,
+            ..tilo_actions::remote::CataloguePage::default()
+        }
+    }
+}
+
 /// What the session's services offer the device's dispatch: every action they place, each in the
 /// row of the resource it stands in, less what another provider of this device answers
-/// ([`serve_services`]). Its revision names what it lists, so a page that lists the same is the
-/// same page however often the services' readings moved.
+/// ([`serve_services`]).
 fn services_page(services: &Services, seat_served: bool) -> tilo_actions::remote::CataloguePage {
-    let mut resources = services.resources();
-    if seat_served {
-        crate::settings_steps::SettingsSteps::leave_out(&mut resources);
-        resources.retain(|resource| resource.id.as_str() != crate::activity_service::RESOURCE);
+    let mut parts = PageParts::new(seat_served);
+    let revision = parts.list(services);
+    parts.page(revision)
+}
+
+/// The rows of one service's `resources` on the services' page ([`services_page`]).
+fn service_rows(
+    services: &Services,
+    resources: &[tilo_actions::ResourceSpec],
+    seat_served: bool,
+) -> Vec<tilo_actions::remote::CatalogueRow> {
+    let offered = |resource: &&tilo_actions::ResourceSpec| {
+        let id = resource.id.as_str();
+        id != tilo_app_host::nearby_send::RESOURCE
+            && !(seat_served
+                && (crate::settings_steps::SettingsSteps::offers(id)
+                    || id == crate::activity_service::RESOURCE))
+    };
+    let mut rows = Vec::new();
+    for resource in resources.iter().filter(offered) {
+        // A record whose items its service keeps apart ([`tilo_service::Service::keeps_items`])
+        // has a level below it, which a listing reads a level at a time: told without reading
+        // the items, as these rows are made again whenever what the service publishes moves.
+        tilo_actions::api::survey_placed_each(std::slice::from_ref(resource), &mut |mut placed| {
+            placed.has_children |= services.keeps_items(&placed.action.address.resource);
+            rows.push(tilo_actions::remote::CatalogueRow::for_placed_action(
+                SERVICES_PROVIDER,
+                SERVICES_PROVIDER,
+                placed,
+            ));
+            true
+        });
     }
-    resources.retain(|resource| resource.id.as_str() != tilo_app_host::nearby_send::RESOURCE);
-    // A record whose items its service keeps apart ([`tilo_service::Service::keeps_items`]) has
-    // a level below it, which a listing reads a level at a time: told without reading the items,
-    // as this page is made again whenever what the services publish moves.
-    let rows: Vec<tilo_actions::remote::CatalogueRow> =
-        tilo_actions::api::survey_placed(&resources)
-            .into_iter()
-            .map(|mut placed| {
-                placed.has_children |= services.keeps_items(&placed.action.address.resource);
-                tilo_actions::remote::CatalogueRow::for_placed_action(
-                    SERVICES_PROVIDER,
-                    SERVICES_PROVIDER,
-                    placed,
-                )
-            })
-            .collect();
-    let offered = serde_json::to_vec(&rows).unwrap_or_default();
-    tilo_actions::remote::CataloguePage {
-        revision: blake3::hash(&offered).to_hex().to_string(),
-        rows,
-        exhausted: true,
-        ..tilo_actions::remote::CataloguePage::default()
-    }
+    rows
 }
 
 /// The page `query` asks of the level under its parent: what the device's dispatch reads a level
@@ -1055,6 +1130,133 @@ mod tests {
             notice.body.contains(refusal),
             "the notice says what the dispatch did: {}",
             notice.body
+        );
+    }
+
+    /// A service publishing one resource with one action, whose label a test changes, that
+    /// counts how often it is listed and says a reading landed on its next poll once told to.
+    struct Lamp {
+        id: &'static str,
+        label: Arc<std::sync::Mutex<&'static str>>,
+        listed: Arc<AtomicUsize>,
+        moves: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl tilo_service::Service for Lamp {
+        fn resources(&self) -> Vec<tilo_actions::ResourceSpec> {
+            self.listed.fetch_add(1, Ordering::SeqCst);
+            let label = *self
+                .label
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            vec![
+                tilo_actions::ResourceSpec::new(self.id, "test.lamp", label).with_action(
+                    tilo_actions::ActionSpec::immediate_encoded(
+                        "dim",
+                        "Dim",
+                        tilo_actions::ExecutionLocus::ClientLocal,
+                        tilo_actions::EncodedAction {
+                            type_id: "test.dim".into(),
+                            payload: Vec::new(),
+                        },
+                    ),
+                ),
+            ]
+        }
+
+        fn read(&self, _resource: &str) -> Option<serde_json::Value> {
+            None
+        }
+
+        fn invoke(
+            &mut self,
+            _resource: &str,
+            _action: &str,
+            _arguments: &serde_json::Map<String, serde_json::Value>,
+        ) -> Result<tilo_service::Started, tilo_actions::ApiError> {
+            Ok(tilo_service::Started::Done(
+                tilo_actions::ActionOutput::default(),
+            ))
+        }
+
+        fn poll(&mut self) -> bool {
+            self.moves.swap(false, Ordering::SeqCst)
+        }
+    }
+
+    /// The services' page is made again of the rows of the service a reading landed on only, and
+    /// stays the same page while what it lists stands: a reading moves the services' revision at
+    /// every pass a busy service takes one in, and every other service's rows are kept.
+    #[test]
+    fn a_reading_makes_again_only_its_services_rows_of_the_page() {
+        let (busy_listed, still_listed) =
+            (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (busy_label, moves) = (
+            Arc::new(std::sync::Mutex::new("Desk lamp")),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        let mut services = tilo_service::Services::default();
+        services.add(Box::new(Lamp {
+            id: "busy",
+            label: Arc::clone(&busy_label),
+            listed: Arc::clone(&busy_listed),
+            moves: Arc::clone(&moves),
+        }));
+        services.add(Box::new(Lamp {
+            id: "still",
+            label: Arc::new(std::sync::Mutex::new("Hall lamp")),
+            listed: Arc::clone(&still_listed),
+            moves: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }));
+        let mut parts = super::PageParts::new(false);
+        let first = parts.list(&services);
+        assert_eq!(
+            parts.page(first.clone()).rows.len(),
+            2,
+            "each lamp's action is a row"
+        );
+
+        moves.store(true, Ordering::SeqCst);
+        assert!(services.poll(), "the busy service took a reading in");
+        assert_eq!(
+            parts.list(&services),
+            first,
+            "a page that lists the same is the same page"
+        );
+        assert_eq!(
+            (
+                busy_listed.load(Ordering::SeqCst),
+                still_listed.load(Ordering::SeqCst)
+            ),
+            (2, 1),
+            "only the service the reading landed on is listed again"
+        );
+
+        *busy_label
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = "Reading lamp";
+        moves.store(true, Ordering::SeqCst);
+        assert!(services.poll());
+        let moved = parts.list(&services);
+        assert_ne!(
+            moved, first,
+            "a page that lists another resource is another page"
+        );
+        let page = parts.page(moved);
+        let fresh = super::services_page(&services, false);
+        assert_eq!(
+            page.revision, fresh.revision,
+            "the kept page is the one made afresh"
+        );
+        assert_eq!(
+            serde_json::to_value(&page.rows).ok(),
+            serde_json::to_value(&fresh.rows).ok(),
+            "and lists the same rows"
+        );
+        assert_eq!(
+            still_listed.load(Ordering::SeqCst),
+            1,
+            "the still service was never listed again"
         );
     }
 }

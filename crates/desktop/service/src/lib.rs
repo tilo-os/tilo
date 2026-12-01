@@ -474,6 +474,12 @@ pub fn reading<T: serde::Serialize>(state: &T) -> Value {
 /// the frame a person is waiting for waits on the service.
 const SLOW_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
+/// One service's resources as [`Services`] last listed them, and the stamp of that list.
+struct Listed {
+    stamp: u64,
+    resources: Vec<ResourceSpec>,
+}
+
 /// Every service the session started: one catalogue, reader and api.
 #[derive(Default)]
 pub struct Services {
@@ -493,7 +499,9 @@ pub struct Services {
     /// Per service, what it publishes as last listed, its rows' statuses applied: `None` once it
     /// may have changed. A reading that lands on one service lists that one again and no other,
     /// so a catalogue of many services costs one service's list per change, not all of theirs.
-    listed: std::cell::RefCell<Vec<Option<Vec<ResourceSpec>>>>,
+    listed: std::cell::RefCell<Vec<Option<Listed>>>,
+    /// How many lists [`Self::listed`] made: each list is stamped with the count it was made at.
+    listings: std::cell::Cell<u64>,
     /// What opens the connections the services' apps call other apps over, once the session
     /// holds the workspace ([`Service::reach_workspace`]): a service added later reaches it too.
     connect: Option<(ConnectApp, String, Wake)>,
@@ -761,7 +769,7 @@ impl Services {
     /// What every service publishes may have changed.
     fn changed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
-        self.listed.get_mut().fill(None);
+        self.listed.get_mut().fill_with(|| None);
     }
 
     /// What the service at `index` publishes may have changed, and no other's.
@@ -781,18 +789,28 @@ impl Services {
     /// Everything the services publish now.
     #[must_use]
     pub fn resources(&self) -> Vec<ResourceSpec> {
-        let mut listed = self.listed.borrow_mut();
-        listed.resize(self.started.len(), None);
         let mut all = Vec::new();
-        for (service, kept) in self.started.iter().zip(listed.iter_mut()) {
-            let resources = kept.get_or_insert_with(|| {
+        self.each_listed(&mut |_, _, resources| all.extend(resources.iter().cloned()));
+        all
+    }
+
+    /// What each service publishes now, in the order they were added, with the stamp of its
+    /// list: a stamp moves only when that service's list was made again, so a reader that keeps
+    /// what it made of each service's list makes it again for the one whose stamp moved, not for
+    /// all of them at every reading.
+    pub fn each_listed(&self, visit: &mut dyn FnMut(usize, u64, &[ResourceSpec])) {
+        let mut listed = self.listed.borrow_mut();
+        listed.resize_with(self.started.len(), || None);
+        for (at, (service, kept)) in self.started.iter().zip(listed.iter_mut()).enumerate() {
+            let listed = kept.get_or_insert_with(|| {
                 let mut resources = service.resources();
                 tilo_actions::apply_row_statuses(&mut resources, |row| service.row_status(row));
-                resources
+                let stamp = self.listings.get().wrapping_add(1);
+                self.listings.set(stamp);
+                Listed { stamp, resources }
             });
-            all.extend(resources.iter().cloned());
+            visit(at, listed.stamp, &listed.resources);
         }
-        all
     }
 
     /// The reading of `resource`, from the service publishing it.
@@ -959,7 +977,7 @@ impl Services {
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
         let listed = self.listed.get_mut();
-        listed.resize(self.started.len(), None);
+        listed.resize_with(self.started.len(), || None);
         for ((service, stirred), kept) in self
             .started
             .iter_mut()
