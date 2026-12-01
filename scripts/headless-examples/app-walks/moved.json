@@ -1,4 +1,36 @@
 {
+  "so.tilo.activity activity.window#refresh-source": {
+    "to": "so.tilo.activity workspace.activity#source",
+    "test": "crates/lang/tilolang-tilo/tests/activity.rs::a_morning_source_opens_refreshes_and_is_removed"
+  },
+  "so.tilo.activity activity.window#remove-source": {
+    "to": "so.tilo.activity workspace.activity#source",
+    "test": "crates/lang/tilolang-tilo/tests/activity.rs::a_morning_source_opens_refreshes_and_is_removed"
+  },
+  "so.tilo.agent applications.app#open": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#show-sub_agents",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/chat.rs::a_first_workspace_lists_the_workspaces_agent"
+  },
+  "so.tilo.agent tl.so.tilo.agent.Agents#ask": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#ask_for_sub_agent",
+    "test": "crates/desktop/session/tests/launcher_launch.rs::starting_a_sub_agent_follows_the_request_into_its_conversation"
+  },
+  "so.tilo.agent tl.so.tilo.agent.Agents#open": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#show-sub_agents",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/chat.rs::a_first_workspace_lists_the_workspaces_agent"
+  },
+  "so.tilo.browser browser.application#add-bookmark": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#bookmark",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_4"
+  },
+  "so.tilo.browser browser.application#bookmark-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#bookmark",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_4"
+  },
+  "so.tilo.browser browser.page#bookmark-personal-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#bookmark",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_4"
+  },
   "so.tilo.mail mail.mailbox#cancel-send": {
     "to": "so.tilo.mail tl.so.tilo.mail.Draft#undo_send",
     "test": "crates/lang/tilolang-process/tests/window/hosted/mail.rs::a_held_message_waits_is_taken_back_and_once_gone_stays_gone"
@@ -974,5 +1006,21 @@
   "so.tilo.messages tilo.messages#send-message": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#send_message",
     "test": "crates/lang/tilolang-tilo/tests/messages.rs::agents_keep_search_and_export_the_conversations_handed_to_messages"
+  },
+  "tilo.workspace workspace.permissions#add-member": {
+    "to": "so.tilo.session desktop.invite-sheet#create",
+    "test": "crates/desktop/session/tests/invitations.rs::the_shells_invitation_admits_the_person_it_names"
+  },
+  "tilo.workspace workspace.permissions#remove-member": {
+    "to": "so.tilo.session workspace.access#remove-member",
+    "test": "crates/desktop/session/tests/directory.rs::a_member_the_lounge_removes_leaves_its_roster_and_reads_nothing_more"
+  },
+  "tilo.workspace workspace.permissions#rename": {
+    "to": "so.tilo.session desktop.workspace-settings#rename",
+    "test": "crates/desktop/session/tests/session/workspace_settings.rs::workspace_settings_renames_the_workspace"
+  },
+  "tilo.workspace workspace.permissions#set-role": {
+    "to": "so.tilo.session desktop.workspace-settings#set-role",
+    "test": "crates/desktop/session/tests/session/workspace_settings.rs::workspace_settings_sets_each_members_role"
   }
 }
