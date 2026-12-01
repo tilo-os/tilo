@@ -3697,38 +3697,43 @@ fn the_readout_is_drawn_at_rest_in_both_themes_at_320_px_and_in_german() {
     until(&mut locked, |session| session.compositor().locked());
     rest(&mut locked, 300);
     let before = locked.compositor().screenshot("HEADLESS-1").unwrap();
-    // The pill holds for a moment of the wall clock after the last press, which a loaded machine
-    // spends in a few frames: the keys go on being pressed, as a person pressing them at the lock
-    // does, so what is counted is frames, not the hold.
+    // The pill holds for a moment of the clock, which a loaded machine can spend on the turn that
+    // raised it: the press and the frames that draw it are read at one reading of the clock, so
+    // what is counted is frames.
     let band = (0.0, 900.0 - 64.0 - 120.0, 1440.0, 120.0);
-    let mut frames = 0;
-    loop {
-        press_volume(&mut locked);
-        let shot = locked.compositor().screenshot("HEADLESS-1").unwrap();
-        // Only the band the pill stands in, its foot the inset above the screen's: the lock's
-        // clock turning over is no pill.
-        if changed_in(&before, &shot, band).0 > 0 {
-            break;
-        }
-        frames += 1;
-        assert!(
-            frames <= 30,
-            "osd-lock: a press shows the pill within 30 frames: {:?}",
-            locked.accessible_labels()
-        );
-    }
-    // Then it comes in whole: the frame it is drawn most in, over the next few.
-    let mut drawn: Option<(usize, tilo_compositor::Screenshot)> = None;
-    for _ in 0..8 {
-        press_volume(&mut locked);
-        let shot = locked.compositor().screenshot("HEADLESS-1").unwrap();
-        let (differs, _) = changed_in(&before, &shot, band);
-        if drawn.as_ref().is_none_or(|(most, _)| differs > *most) {
-            drawn = Some((differs, shot));
-        }
-    }
-    let (differs, shot) = drawn.expect("frames were drawn");
+    // Its spring runs on that clock too: held, the pill comes in at once, at rest.
+    let settled = tilo_ui_base::motion::testing::settled();
+    let shot = tilo_process_services::time::testing::with_monotonic_time(
+        tilo_process_services::time::now(),
+        || {
+            press_volume(&mut locked);
+            // Step until the pill is drawn and the next frame is the same: the readout at rest,
+            // not a frame of its arrival.
+            let mut drawn_at = None;
+            let mut last: Option<tilo_compositor::Screenshot> = None;
+            for frame in 0..60 {
+                locked.step(Duration::from_millis(16)).expect("step");
+                let now = locked.compositor().screenshot("HEADLESS-1").unwrap();
+                // Only the band the pill stands in: the lock's clock turning over is no pill.
+                if drawn_at.is_none() && changed_in(&before, &now, band).0 > 0 {
+                    drawn_at = Some(frame);
+                }
+                let settled = last.as_ref().is_some_and(|last| last.rgba == now.rgba);
+                last = Some(now);
+                if drawn_at.is_some() && settled {
+                    break;
+                }
+            }
+            assert!(
+                drawn_at.is_some_and(|frame| frame < 30),
+                "osd-lock: a press shows the pill within 30 frames: {drawn_at:?}"
+            );
+            last.expect("frames were drawn")
+        },
+    );
+    drop(settled);
     save(&shot, "osd-lock");
+    let (differs, _) = changed_in(&before, &shot, band);
     // The pill is some 190 by 66: a ghost of it coming or going is not it standing.
     assert!(
         differs > 2_000,

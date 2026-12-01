@@ -292,50 +292,98 @@ fn shift_on_a_brightness_key_answers_on_every_display_it_moved() {
 #[test]
 fn the_readout_stands_clear_of_a_caret_on_the_bottom_line() {
     let _settled = tilo_ui_base::motion::testing::settled();
+    let speakers = Audio::speakers(Rc::new(RefCell::new(Vec::new())));
+    {
+        let mut sound = speakers.sound.borrow_mut();
+        sound.volume = Some(0.5);
+        sound.muted = false;
+        sound.outputs = vec![tilo_audio_service::sound::Device {
+            node: 40,
+            name: "alsa_output.speakers".to_owned(),
+            label: "Speakers".to_owned(),
+            chosen: true,
+            ..tilo_audio_service::sound::Device::default()
+        }];
+    }
     let mut session = crate::common::headless(Options {
+        services: vec![Box::new(speakers)],
         collab: false,
         ..Options::default()
     });
     let mut client = mapped(&mut session, "org.example.Notes");
-    let (_, (_, wy, ww, wh)) = window(session.compositor(), "org.example.Notes").expect("window");
-    client.type_into_a_field();
-    // The caret on the window's last line, in the middle where the pill would stand.
-    let bottom = HEIGHT - wy - 40;
-    client.caret_at(ww / 2 - 1, bottom.min(wh - 20), 2, 18);
+    // A window as tall as the screen below its top: the page the person types on reaches the foot.
+    let (_, (_, top, _, _)) = window(session.compositor(), "org.example.Notes").expect("window");
+    client.show(WIDTH, HEIGHT - top, [200, 40, 40, 255]);
     pump(&mut session, &mut [&mut client], |session, _| {
-        session.compositor().text_caret().is_some()
+        window(session.compositor(), "org.example.Notes")
+            .is_some_and(|(_, (_, y, _, h))| y + h >= HEIGHT - 40)
     });
-    tap(&mut session, keys::VOLUME_UP);
-    readout_saying(&mut session, "%");
-    pump(&mut session, &mut [&mut client], |session, _| {
-        session
-            .read("session:osd")
-            .is_some_and(|osd| osd["placement"] == serde_json::json!("top"))
-    });
-    let said = readout_saying(&mut session, "%");
-    let (_, y, _, h) = session
-        .shell_text_bounds(&said)
-        .expect("the pill is laid out");
+    let (_, (wx, wy, ww, wh)) = window(session.compositor(), "org.example.Notes").expect("window");
+    // The caret on the pill's line: the middle of the screen, just above the inset the pill stands
+    // at. The field is enabled once the window has the keyboard, as a toolkit enables it on the
+    // focus it is given.
+    let (line_x, line_y) = (WIDTH / 2 - wx, HEIGHT - 64 - 30 - wy);
     assert!(
-        (y - 64.0).abs() <= 1.0,
-        "the pill stands the inset below the top ({y}, {h} tall), clear of the caret"
+        line_y + 18 < wh && line_x + 2 < ww,
+        "the window reaches the pill's line: {wx},{wy} {ww}x{wh}"
     );
-    keep_displays(&mut session, "osd-caret-bottom-line");
-    // The caret moves up the page: the pill goes back to the foot.
-    client.caret_at(ww / 2 - 1, 40, 2, 18);
-    tap(&mut session, keys::VOLUME_UP);
-    pump(&mut session, &mut [&mut client], |session, _| {
+    let deadline = tilo_test_env::hang_deadline();
+    while session.compositor().text_caret().is_none() {
+        if !session.compositor().text_entry().wants_typing {
+            client.type_into_a_field();
+        }
+        client.caret_at(line_x, line_y, 2, 18);
+        client.exchange();
         session
-            .read("session:osd")
-            .is_some_and(|osd| osd["placement"] == serde_json::json!("bottom"))
+            .step(Duration::from_millis(16))
+            .expect("a turn of the session");
+        client.exchange();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the compositor is told where the caret stands"
+        );
+    }
+    // Each press and what it is checked by are read at one reading of the clock: the pill holds
+    // for a moment of it, which a loaded machine can spend before the frames are read.
+    let start = tilo_process_services::time::now();
+    tilo_process_services::time::testing::with_monotonic_time(start, || {
+        tap(&mut session, keys::VOLUME_UP);
+        pump(&mut session, &mut [&mut client], |session, _| {
+            session
+                .read("session:osd")
+                .is_some_and(|osd| osd["placement"] == serde_json::json!("top"))
+        });
+        let said = readout_saying(&mut session, "Speakers, ");
+        let (_, y, _, h) = session
+            .shell_text_bounds(&said)
+            .expect("the pill is laid out");
+        assert!(
+            (y - 64.0).abs() <= 1.0,
+            "the pill stands the inset below the top ({y}, {h} tall), clear of the caret"
+        );
+        keep_displays(&mut session, "osd-caret-bottom-line");
     });
-    let said = readout_saying(&mut session, "%");
-    let (_, y, _, h) = session
-        .shell_text_bounds(&said)
-        .expect("the pill is laid out");
-    assert!(
-        (f64::from(HEIGHT) - (y + h) - 64.0).abs() <= 1.0,
-        "the pill stands the inset above the foot ({y}, {h} tall)"
+    // The caret moves up the page: the pill goes back to the foot.
+    client.caret_at(line_x, 40, 2, 18);
+    tilo_process_services::time::testing::with_monotonic_time(
+        start + std::time::Duration::from_secs(5),
+        || {
+            tap(&mut session, keys::VOLUME_UP);
+            pump(&mut session, &mut [&mut client], |session, _| {
+                session
+                    .read("session:osd")
+                    .is_some_and(|osd| osd["placement"] == serde_json::json!("bottom"))
+            });
+            let said = readout_saying(&mut session, "Speakers, ");
+            let (_, y, _, h) = session
+                .shell_text_bounds(&said)
+                .expect("the pill is laid out");
+            assert!(
+                (f64::from(HEIGHT) - (y + h) - 64.0).abs() <= 1.0,
+                "the pill stands the inset above the foot ({y}, {h} tall)"
+            );
+            keep_displays(&mut session, "osd-caret-moved-up");
+        },
     );
 }
 

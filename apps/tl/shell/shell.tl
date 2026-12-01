@@ -150,10 +150,10 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
         if device.overlays.here == "people" and space.compact and sheet_here() {
             people(fill)
         }
-        // The hardware keys' answer stands over all of it, at the foot of the screen (the top
-        // while the person types along the foot), for the moment after the last key, on the
-        // displays it is about. The call carries the anchor: a view call is a layer of its own, so
-        // where its foot sits is the caller's to say, not the view's root.
+        // The hardware keys' answer stands over all of it, windows included, at the foot of the
+        // screen (the top while the person types along the foot), for the moment after the last
+        // key, on the displays it is about. The call carries the anchor: a view call is a layer of
+        // its own, so where it stands is the caller's to say, not the view's root.
         if osd_here() {
             osd_readout(at: if device.osd.placement == "top" { .top } else { .bottom })
         }
