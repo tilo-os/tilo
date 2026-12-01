@@ -77,19 +77,43 @@ impl PressOutcome {
 /// argument), or on the app's package when it takes none. `None` for an action no package of
 /// `app`'s declares (the platform's own, or another app's): no press of the app's.
 pub(super) fn address(host: &Host, app: &str, aref: &ActionRef) -> Option<ActionAddress> {
-    let name = host.find_in_packages(|package| {
-        if package.meta.app != app {
+    use crate::runtime::meta::{Ty, parse_ty};
+    let package = host.loaded(app)?;
+    let meta = &package.meta;
+    let declared = meta
+        .actions
+        .iter()
+        .find(|action| action.id == aref.action)?;
+    let name = declared.name.clone();
+    // An action of a root's own type (`root workbench: Workbench`) is published on that root's
+    // document, `root-<type>`, whatever form the view gave its first argument in: the record the
+    // view passed and the document are one resource to the dispatch. An action on a record under
+    // a root keeps the record's own address.
+    let published_root = |on: &crate::runtime::value::ResourceRef| {
+        let Ty::Record(key) = parse_ty(&declared.params.first()?.ty, &meta.app).ok()? else {
+            return None;
+        };
+        if key.app != meta.app {
             return None;
         }
-        package
-            .meta
-            .actions
+        let ty = meta.type_named(&key.name)?;
+        if ty.origin.is_some() {
+            return None;
+        }
+        let root = meta
+            .named_roots
             .iter()
-            .find(|action| action.id == aref.action)
-            .map(|action| action.name.clone())
-    })?;
+            .find(|root| root.ty == ty.id && !root.device)?;
+        let document = format!("root-{}", root.ty);
+        (on.doc == document).then(|| {
+            root.published
+                .clone()
+                .unwrap_or_else(|| crate::naming::resource_id(app, &document))
+        })
+    };
     let resource = match aref.args.first() {
-        Some(Value::Ref(on)) => crate::call::address_of(app, &on.target),
+        Some(Value::Ref(on)) => published_root(&on.target)
+            .unwrap_or_else(|| crate::call::address_of(app, &on.target)),
         _ => crate::naming::package_resource_id(app),
     };
     Some(ActionAddress::new(resource, name))
@@ -279,6 +303,55 @@ pub(super) fn own_record_call(
 #[cfg(test)]
 mod tests {
     use crate::runtime::meta::{EnumMeta, Meta, VariantMeta, parse_ty};
+
+    /// A press of an action on one of the app's own roots names the root's document, whichever
+    /// form of the root the view passed the action: the dispatch publishes the action there.
+    #[test]
+    fn a_press_of_a_roots_action_names_the_roots_document() {
+        use crate::runtime::ids::MemberId;
+        use tilolang::IdsLock;
+
+        const SOURCE: &str = r#"app test.press "P"
+type Item { name: Text }
+root items: Item
+default view items for Item
+view items(i: Item) { text("Items") }
+action rename(i: Item, name: Text) { i.name = name }
+"#;
+        let host = crate::host::Host::new(
+            crate::runtime::Actor::from(MemberId::person("ada")),
+            || None,
+        )
+        .unwrap();
+        let compiled = tilolang::compile_package(SOURCE, &IdsLock::new(), &[])
+            .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"));
+        host.load_compiled(&compiled).unwrap();
+        let action = compiled
+            .meta
+            .actions
+            .iter()
+            .find(|action| action.name == "rename")
+            .unwrap()
+            .id
+            .clone();
+        let root = host.root_of("test.press").unwrap();
+        let aref = crate::runtime::ActionRef::new(action, vec![crate::runtime::Value::resource(&root)]);
+        let address = super::address(&host, "test.press", &aref).unwrap();
+        let ty = compiled
+            .meta
+            .types
+            .iter()
+            .find(|ty| ty.name == "Item")
+            .unwrap()
+            .id
+            .clone();
+        assert_eq!(
+            address.resource,
+            format!("tl:test.press:root-{ty}"),
+            "the press names the root's document, not the record the view passed"
+        );
+        assert_eq!(address.action, "rename");
+    }
 
     /// Every field a form asks for is one whose text the person's press signs, so a form's submit
     /// is the call the person saw: a form that gains a field typed out as a structured value (a
