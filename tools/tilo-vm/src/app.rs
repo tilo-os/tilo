@@ -2495,13 +2495,16 @@ impl App {
         drop(joining);
         let mut remote = None;
         let mut last_whpx_running_check = started;
+        // Why the last attempt did not get an answer: what the person reads when none comes.
+        let mut last_refusal = None;
         while started.elapsed() < Duration::from_secs(180) {
             match self.connect(&vm) {
                 Ok(connected) => {
                     remote = Some(connected);
                     break;
                 }
-                Err(CliError::Unreachable { .. }) => {
+                Err(CliError::Unreachable { detail, .. }) => {
+                    last_refusal = Some(detail);
                     if vm.entry.hypervisor == "whpx"
                         && last_whpx_running_check.elapsed() >= Duration::from_secs(2)
                     {
@@ -2525,7 +2528,10 @@ impl App {
             let said = self.guest_said(&vm).unwrap_or_default();
             return Err(CliError::Unreachable {
                 vm: vm.name.clone(),
-                detail: format!("its device did not answer within 180s of starting{said}"),
+                detail: format!(
+                    "its device did not answer within 180s of starting{}{said}",
+                    last_refusal.map_or_else(String::new, |why| format!(" (last attempt: {why})"))
+                ),
                 debug: Self::debug_commands(adapter.as_ref(), &vm.name),
             });
         };
