@@ -685,7 +685,7 @@ impl Store {
     fn open_with(disk: Disk, appetite: Appetite, limits: Limits) -> Result<Self, StoreError> {
         let root = disk.root.clone();
         let kept = frames_version(&disk)?;
-        if kept != FRAMES_VERSION {
+        if kept != FRAMES_VERSION && kept != PREVIOUS_FRAMES_VERSION {
             return Err(StoreError::Version(kept));
         }
         disk.create_dir_all(&root.join(WORKSPACES))?;
@@ -731,7 +731,7 @@ impl Store {
             sync_writers(&held)?;
             drop(held);
         }
-        if !store.disk.is_file(&root.join(FRAMES_VERSION_FILE)) {
+        if kept < FRAMES_VERSION || !store.disk.is_file(&root.join(FRAMES_VERSION_FILE)) {
             store.disk.replace(
                 &root.join(FRAMES_VERSION_FILE),
                 FRAMES_VERSION.to_string().as_bytes(),
@@ -2232,12 +2232,14 @@ const WORKSPACES: &str = "workspaces";
 /// The layout of the frames a store keeps: segments of records, each frame one
 /// [`NeighbourMsg`] whose claims carry the caller's signed call, which the claim's signature
 /// covers, and whose identity hello may name a placed device's certificate or a placement grant
-/// The layout of the frames a store keeps: segments of records, each frame one
-/// [`NeighbourMsg`] whose claims carry the caller's signed call, which the claim's signature
-/// covers, and whose identity hello may name a placed device's certificate or a placement grant
-/// ([`tilo_user_identity::DeviceCapabilities::records`]). A store of another version is refused
-/// as it opens, by its version, and left as it is.
+/// ([`tilo_user_identity::DeviceCapabilities::records`]). A store of [`PREVIOUS_FRAMES_VERSION`]
+/// reads as this build's and is relabelled as it opens; any other version is refused as it opens,
+/// by its version, and left as it is.
 pub(crate) const FRAMES_VERSION: u32 = 17;
+/// The layout version before [`FRAMES_VERSION`]: identical on disk except that
+/// [`NeighbourMsg::WriteRemakeWanted`] was appended at version 17, so every version 16 segment
+/// reads the same here and is relabelled to [`FRAMES_VERSION`] as the store opens.
+const PREVIOUS_FRAMES_VERSION: u32 = 16;
 /// Where a store records the version of the frames it keeps: no file is version 1, kept before
 /// a store recorded one.
 const FRAMES_VERSION_FILE: &str = "frames-version";
@@ -3659,6 +3661,33 @@ mod tests {
                     assert_eq!(&fs::read(pack).unwrap(), bytes, "every segment is left whole");
                 }
             }
+        }
+        phase a_store_of_the_previous_frames_version_opens_and_is_relabelled;
+        {
+            // A store of PREVIOUS_FRAMES_VERSION opens, keeps its frames, and is relabelled to
+            // FRAMES_VERSION.
+            let dir = tempfile::tempdir().unwrap();
+            let key = device(4);
+            let ws = workspace();
+            let kept_frame = frame(&key, 1, ContentRetention::Delta);
+            let store = Store::open(dir.path(), Appetite::StoreAll).unwrap();
+            store.retain(ws, &kept_frame).unwrap();
+            drop(store);
+            fs::write(
+                dir.path().join(FRAMES_VERSION_FILE),
+                PREVIOUS_FRAMES_VERSION.to_string(),
+            )
+            .unwrap();
+
+            let reopened = Store::open(dir.path(), Appetite::StoreAll)
+                .expect("a store of the previous frames version opens and is relabelled");
+            let replayed = reopened.replay(ws, &[], Budget::default()).unwrap();
+            assert_eq!(replayed.frames.len(), 1, "kept frames remain after relabelling");
+            assert_eq!(
+                fs::read_to_string(dir.path().join(FRAMES_VERSION_FILE)).unwrap(),
+                FRAMES_VERSION.to_string(),
+                "the store is relabelled to the current frames version"
+            );
         }
     }
 
