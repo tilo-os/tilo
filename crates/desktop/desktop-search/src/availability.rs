@@ -61,7 +61,12 @@ pub fn category_for(package_id: &str) -> Option<&'static str> {
 /// found to run itself (a node's app, an installed package), so it runs.
 #[must_use]
 pub fn runs_on(package_id: &str, host: &[&str]) -> bool {
-    entry_for(package_id).is_none_or(|app| app.platforms.iter().any(|p| host.contains(p)))
+    entry_for(package_id).is_none_or(|app| declares_any(app.platforms, host))
+}
+
+/// Whether an app declaring `platforms` runs on a desktop providing `host`.
+fn declares_any(platforms: &[&str], host: &[&str]) -> bool {
+    platforms.iter().any(|p| host.contains(p))
 }
 
 /// Why the app `package_id` does not open on a desktop that runs none of
@@ -74,16 +79,20 @@ pub fn runs_elsewhere(package_id: &str, here: &str) -> String {
     let Some(app) = entry_for(package_id) else {
         return format!("This app isn't part of Tilo in {here}");
     };
-    if app
-        .platforms
+    where_it_runs(app.name, app.platforms, here)
+}
+
+/// Where the app `name`, declaring `platforms`, runs instead of `here`.
+fn where_it_runs(name: &str, platforms: &[&str], here: &str) -> String {
+    if platforms
         .iter()
         .any(|platform| matches!(*platform, "linux" | "macos"))
     {
-        format!("{} runs in Tilo on a computer, not in {here}", app.name)
-    } else if app.platforms.contains(&"tilo-os") {
-        format!("{} runs on Tilo OS, not in {here}", app.name)
+        format!("{name} runs in Tilo on a computer, not in {here}")
+    } else if platforms.contains(&"tilo-os") {
+        format!("{name} runs on Tilo OS, not in {here}")
     } else {
-        format!("{} doesn't run in {here}", app.name)
+        format!("{name} doesn't run in {here}")
     }
 }
 
@@ -124,20 +133,30 @@ mod tests {
         {
             // An app whose manifest names fewer platforms than Tilo runs on: a browser tab,
             // which provides none of them, does not offer it, and a window standing in its
-            // place there says where it runs instead.
-            let narrow = catalog()
-                .iter()
-                .find(|app| !app.platforms.contains(&"web"))
-                .expect("the registry has an app that runs on no browser tab");
-            assert!(!runs_on(narrow.id, &["web"]));
-            assert!(narrow
-                .platforms
-                .iter()
-                .all(|platform| runs_on(narrow.id, &[platform])));
+            // place there says where it runs instead. Every app the registry lists runs in a
+            // browser tab today, so the apps here are described by the platforms they declare.
+            let computer: &[&str] = &["linux", "macos"];
+            assert!(!declares_any(computer, &["web"]));
+            assert!(computer.iter().all(|platform| declares_any(computer, &[platform])));
             assert_eq!(
-                runs_elsewhere(narrow.id, "the browser"),
-                format!("{} runs in Tilo on a computer, not in the browser", narrow.name)
+                where_it_runs("Bridge", computer, "the browser"),
+                "Bridge runs in Tilo on a computer, not in the browser"
             );
+            let os: &[&str] = &["tilo-os"];
+            assert!(!declares_any(os, &["web", "macos"]));
+            assert!(declares_any(os, &["tilo-os", "linux"]));
+            assert_eq!(
+                where_it_runs("Kiosk", os, "the browser"),
+                "Kiosk runs on Tilo OS, not in the browser"
+            );
+            assert_eq!(
+                where_it_runs("Kiosk", &[], "the browser"),
+                "Kiosk doesn't run in the browser"
+            );
+            // The registry's own apps are judged by the same rule.
+            for app in catalog() {
+                assert_eq!(runs_on(app.id, &["web"]), declares_any(app.platforms, &["web"]));
+            }
             assert_eq!(
                 runs_elsewhere("node-app:7", "the browser"),
                 "This app isn't part of Tilo in the browser"
