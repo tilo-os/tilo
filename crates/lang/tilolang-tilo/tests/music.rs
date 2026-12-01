@@ -450,6 +450,31 @@ mod cases {
             assert_eq!(position, Some(83.0), "and plays on from where it stopped");
         }
     }
+
+    #[test]
+    fn opening_an_audio_file_the_person_chose_plays_it_on_the_band() {
+        let shelf = Shelf::new();
+        let files = Files::default();
+        let file = Value::file(files.keeping(
+            "First Light.wav",
+            "audio/wav",
+            b"a song's bytes",
+        ));
+        shelf.call(
+            "open_audio_file",
+            vec![Value::resource(&shelf.lib), file],
+        );
+        let window = shelf.window();
+        let shown = format!("{:?}", window.tree());
+        assert!(
+            shown.contains("First Light"),
+            "the band says what plays: {shown}"
+        );
+        assert!(
+            shown.contains("Pause"),
+            "the band offers Pause while the song plays: {shown}"
+        );
+    }
 }
 
 /// What the app asks of Spotify and what it shows once Spotify answered: the person's likes,
