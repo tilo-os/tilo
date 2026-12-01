@@ -78,6 +78,13 @@ import real_apps  # noqa: E402
 from real_apps import (  # noqa: E402
     BUILD, Failed, Refused, Session, address, as_account, prepare, record, run, until)
 
+
+class NotListed(Exception):
+    """An action the step reads is not published yet: the app catches up within the step's
+    `within`, as it does with typing that commits a moment later. Past that, it is the step's
+    finding, said whole."""
+
+
 WALKS = HERE / "app-walks"
 # What a control's identity joins: the record kind it acts on, and the operation,
 # in the app's own ids (`apps/tl/<app>/app.ids`). A control that runs an app's
@@ -4159,9 +4166,10 @@ class Walk:
                 own = own_resource(self.session, app)
                 row = app_action(self.session, app, "read", own)
                 if row is None:
-                    # A read the step was told to make and the app publishes none of is the
-                    # step's finding, said whole: the family's walks go on after it.
-                    raise Failed(
+                    # A read the step was told to make and the app publishes none of, once its
+                    # `within` is spent, is the step's finding, said whole: the family's walks
+                    # go on after it.
+                    raise NotListed(
                         f"{self.v.get('id') or self.variant}, step {self.step_index} "
                         f"({self.step_id}): no read row: {app} publishes no 'read' of its "
                         f"root {own}")
@@ -4180,7 +4188,7 @@ class Walk:
                                 and names <= {p.get("name") for p in
                                               (a.get("action") or {}).get("params") or []}), None)
                 if row is None:
-                    raise Failed(f"{app} publishes no {operation!r}")
+                    raise NotListed(f"{app} publishes no {operation!r}")
                 return f"{app} {operation}", value_of(self.session.invoke_row(row, args))
             call_parts = value["do"]
             provider, resource, action = (pick(item, self.variant) for item in call_parts[:3])
@@ -4217,7 +4225,13 @@ class Walk:
             return None
 
         while True:
-            invoked, answer = call()
+            try:
+                invoked, answer = call()
+            except NotListed as not_listed:
+                if time.monotonic() >= end:
+                    raise Failed(str(not_listed)) from None
+                time.sleep(0.2)
+                continue
             problem = trouble(invoked, answer)
             if problem is None or time.monotonic() >= end:
                 break
