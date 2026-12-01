@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use tilo_render_protocol::patch::{self as ui, Level, ToUi, Words};
+use tilo_render_protocol::patch::{self as ui, Level, ToApp, ToUi, Words};
 use tilolang_runtime::store::{StoreError, VersionKind};
 
 use super::patches::Sorted;
@@ -1222,6 +1222,12 @@ impl Instance {
     /// the app's host says for it on the app's connection.
     pub fn take_window_said(&mut self) -> Vec<collab_types::presence::Said> {
         std::mem::take(&mut self.window_said)
+    }
+
+    /// What the person asked of the workspace's emoji at the window since this was last asked,
+    /// oldest first ([`ToApp::AddEmoji`], [`ToApp::RemoveEmoji`]).
+    pub fn take_emoji_asks(&mut self) -> Vec<ToApp> {
+        std::mem::take(&mut self.emoji_asks)
     }
 
     /// Whether the detail view's bound controls hold anything, and where: a draft being typed

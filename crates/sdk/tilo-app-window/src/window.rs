@@ -296,6 +296,8 @@ fn shows_a_view(message: &ToUi) -> bool {
         | ToUi::Took { .. }
         | ToUi::Undoable { .. }
         | ToUi::NotStarted(_)
+        | ToUi::Emoji { .. }
+        | ToUi::EmojiAdded(_)
         | ToUi::CloseWindow => false,
     }
 }
@@ -601,6 +603,10 @@ pub struct AppWindow {
     /// The press a control answered nothing to while the window had no catalogue: delivered when
     /// the app's actions land, or refused if they never make it answerable ([`HeldAnswer`]).
     held_answer: Option<HeldAnswer>,
+    /// The workspace's emoji as the app sent them ([`ToUi::Emoji`]), which the window's views
+    /// draw `:name:` with: none until the app sends them, as an app that reads no workspace
+    /// sends none.
+    emoji: Option<Rc<ui::sent_emoji::SentEmoji>>,
 }
 
 /// What signs one press of the person at a window: handed what was pressed ([`press_of`]), the
@@ -892,6 +898,7 @@ impl AppWindow {
             call_shown: std::collections::BTreeSet::new(),
             call_generation: 0,
             held_answer: None,
+            emoji: None,
         }
     }
 
@@ -1524,6 +1531,27 @@ impl AppWindow {
                     self.page_focus = None;
                     self.focus_request = Some(key.unwrap_or_default());
                     self.structure_dirty = true;
+                }
+                // The workspace's emoji, as the app reads them: the window's views draw them
+                // from now on, whichever of its controls lays out `:name:`.
+                ToUi::Emoji { emoji, may_add } => self
+                    .emoji
+                    .get_or_insert_with(|| {
+                        ui::sent_emoji::SentEmoji::register(
+                            &tilo_process_services::wake::WakeHandle::new(),
+                        )
+                    })
+                    .show(
+                        emoji
+                            .into_iter()
+                            .map(|emoji| (emoji.name, emoji.picture))
+                            .collect(),
+                        may_add,
+                    ),
+                ToUi::EmojiAdded(added) => {
+                    if let Some(emoji) = &self.emoji {
+                        emoji.added(added);
+                    }
                 }
                 // The app closed its window: it goes as the person closing it does.
                 ToUi::CloseWindow => {
@@ -2729,6 +2757,7 @@ impl AppWindow {
                 self.out.push(ToApp::SaveAgain);
             }
         }
+        took |= self.send_emoji_asks();
         // A file input the person clicked in the page waits on their choice: the host's picker
         // asks, in its own time, and answers the page with what they picked.
         for chooser in crate::page_runner::choosers(&self.page) {
@@ -4221,6 +4250,34 @@ impl AppWindow {
 
     pub fn answer(&self, answer: Answer) {
         self.answers.borrow_mut().push(answer);
+    }
+
+    /// Send the app what the person asked of the workspace's emoji (a picture they chose at the
+    /// picker's Add tile), which it calls the record's own actions for, under the press they were
+    /// asked with. Whether there was any.
+    fn send_emoji_asks(&mut self) -> bool {
+        let asks = self
+            .emoji
+            .as_ref()
+            .map(|emoji| emoji.take_asks())
+            .unwrap_or_default();
+        let any = !asks.is_empty();
+        if any {
+            self.tell_press();
+        }
+        self.out.extend(asks.into_iter().map(|ask| match ask {
+            ui::sent_emoji::EmojiAsk::Add {
+                name,
+                after_file,
+                picture,
+            } => ToApp::AddEmoji {
+                name,
+                after_file,
+                picture,
+            },
+            ui::sent_emoji::EmojiAsk::Remove { name } => ToApp::RemoveEmoji { name },
+        }));
+        any
     }
 
     /// Tell the app `message` with the next batch: what the embedder knows that the app does not,

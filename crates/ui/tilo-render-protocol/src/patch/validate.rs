@@ -20,8 +20,8 @@ use tilo_actions::ActionAddress;
 use tilo_ui_graph::component::{Catalogue, Description, Type, companion};
 
 use super::{
-    Binding, Event, MAX_CALL_PICTURE_BYTES, MAX_CALL_PICTURES, Node, Patch, ResourceRef, RowChange,
-    SaveStatus, ToApp, ToUi, Value, Words, rich,
+    Binding, Event, MAX_CALL_PICTURE_BYTES, MAX_CALL_PICTURES, MAX_EMOJI, MAX_EMOJI_PICTURE_BYTES,
+    Node, Patch, ResourceRef, RowChange, SaveStatus, ToApp, ToUi, Value, Words, rich,
 };
 
 /// Why a batch was refused: what was wrong, and where.
@@ -215,7 +215,19 @@ impl<'a> Validator<'a> {
             | ToUi::Took { .. }
             | ToUi::Undoable { .. }
             | ToUi::CloseWindow => Ok(()),
-            ToUi::Save(SaveStatus::Failed(why)) | ToUi::NotStarted(why) => self.string(why),
+            ToUi::Save(SaveStatus::Failed(why))
+            | ToUi::NotStarted(why)
+            | ToUi::EmojiAdded(Ok(why) | Err(why)) => self.string(why),
+            ToUi::Emoji { emoji, .. } => {
+                if emoji.len() > MAX_EMOJI {
+                    return Err(Refused::invalid("over the limit of emoji in a message"));
+                }
+                for emoji in emoji {
+                    self.key(&emoji.name)?;
+                    emoji_picture(&emoji.picture)?;
+                }
+                Ok(())
+            }
             ToUi::Focus { key } => match key {
                 Some(key) => self.key(key),
                 None => Ok(()),
@@ -762,6 +774,11 @@ impl<'a> Validator<'a> {
                 }
             }
             ToApp::FormEdit { field, .. } => self.key(field)?,
+            ToApp::AddEmoji { name, picture, .. } => {
+                self.string(name)?;
+                emoji_picture(picture)?;
+            }
+            ToApp::RemoveEmoji { name } => self.key(name)?,
             ToApp::Open { .. }
             | ToApp::OpenReference { .. }
             | ToApp::Space { .. }
@@ -963,6 +980,14 @@ pub fn fits(value: &Value, ty: &Type) -> bool {
         }
         _ => false,
     }
+}
+
+/// An emoji's picture: one, no larger than an emoji's may be.
+fn emoji_picture(picture: &[u8]) -> Result<(), Refused> {
+    if picture.is_empty() || picture.len() > MAX_EMOJI_PICTURE_BYTES {
+        return Err(Refused::invalid("an emoji's picture is not one emoji's"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

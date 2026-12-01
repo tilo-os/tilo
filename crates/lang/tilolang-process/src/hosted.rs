@@ -2048,6 +2048,9 @@ pub struct Hosted {
     /// chosen again ([`Self::speak`]) relabels the window where it stands.
     phrases: Rc<Phrases>,
     connection: Connection,
+    /// The workspace's emoji record, read on the connection for the window, which has none of
+    /// its own: `None` for an instance with no window or no broker.
+    emoji: Option<crate::workspace_emoji::FollowedEmoji>,
     /// The workspace's store, as the instance's runtime reads and writes it.
     store: ResourceStore,
     surface: SurfaceSlot,
@@ -2302,6 +2305,17 @@ impl DocumentScope {
     fn enter(&self) -> tilo_wake::WakeScopeGuard {
         self.0.enter()
     }
+}
+
+/// The workspace's emoji record, read on `connection` for the window of the instance `spec`:
+/// the window draws `:name:` with them and has no connection to read them on. `None` for an
+/// instance with no window or no broker.
+fn follow_emoji(
+    spec: &Spec,
+    connection: &Connection,
+) -> Option<crate::workspace_emoji::FollowedEmoji> {
+    (spec.shows != Shows::Nothing && !connection.is_local())
+        .then(|| crate::workspace_emoji::FollowedEmoji::new(&spec.workspace, &spec.person))
 }
 
 /// What opening a host makes before the host itself: its instance, and the parts the host keeps.
@@ -2643,7 +2657,6 @@ impl Hosted {
             &connection,
         );
         let presence = Presence::new(&spec.app, &spec.person);
-        let presence_line = kept.presence.clone();
         let calls = Calls::new(&spec.person);
         let invocations = Invocations::new(&spec.workspace);
         // The shell, shown where no session runs it (a web page of the workspace's desktop),
@@ -2668,6 +2681,7 @@ impl Hosted {
         }));
 
         Self {
+            emoji: follow_emoji(&spec, &connection),
             turn_steps: Vec::new(),
             spec,
             bundle,
@@ -2709,7 +2723,7 @@ impl Hosted {
             content: workspace_content,
             verdicts,
             presence,
-            presence_line,
+            presence_line: kept.presence.clone(),
             calls,
             page_prompts: crate::page_prompts::PagePrompts::default(),
             invocations,
@@ -3461,6 +3475,9 @@ impl Hosted {
         let mut events = std::mem::take(&mut self.early);
         events.extend(self.connection.poll());
         let mut changed = !events.is_empty();
+        if let Some(emoji) = &mut self.emoji {
+            events.retain(|event| !emoji.take(event));
+        }
         // The shell's own roots are made before its first frame reads them: a root nobody made
         // reads as its type starts, so a page would open on a bar with no part on it and a dock
         // with nothing to open, where a device's session makes them when it runs the shell.
@@ -3558,6 +3575,7 @@ impl Hosted {
             self.instance.flush();
         }
         self.say_presence();
+        changed |= self.say_emoji();
         self.keep_personal();
         changed |= self.deliver(events);
         // What the checks the project's host runs for served invocations reported, and how the
@@ -3595,6 +3613,33 @@ impl Hosted {
             .map(|(step, us)| format!("{step}={us}"))
             .collect::<Vec<_>>()
             .join(",")
+    }
+
+    /// Call what the person asked of the workspace's emoji at the window, read them on, and tell
+    /// the window what changed: the emoji, how its calls went, why one did not happen. Whether the
+    /// window was told anything.
+    fn say_emoji(&mut self) -> bool {
+        let asks = self.instance.take_emoji_asks();
+        let Some(emoji) = &mut self.emoji else {
+            return false;
+        };
+        {
+            let mut manager = self.connection.manager();
+            for asked in asks {
+                emoji.ask(asked, &mut manager);
+            }
+            emoji.say(&mut manager);
+        }
+        let (mut told, failures) = emoji.take_answers();
+        told.extend(emoji.show());
+        let changed = !told.is_empty() || !failures.is_empty();
+        for message in told {
+            self.instance.say(message);
+        }
+        for why in failures {
+            self.instance.failed(why);
+        }
+        changed
     }
 
     /// Take in who else is here, who writes and what they run from the frame's `events`, before

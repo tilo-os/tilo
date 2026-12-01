@@ -566,6 +566,10 @@ pub struct Instance {
     /// What the window said of its person since the host last said it on the app's connection
     /// ([`ToApp::Said`]): the caret in the field they type in, which only the window knows.
     window_said: Vec<collab_types::presence::Said>,
+    /// What the person asked of the workspace's emoji at the window since the host last took it
+    /// ([`ToApp::AddEmoji`], [`ToApp::RemoveEmoji`]): the host, which reads the record on the
+    /// app's connection, makes it there.
+    emoji_asks: Vec<ToApp>,
     /// The modifier keys the window last said are held: what a press's `host.Press` reads.
     held: ui::Held,
     /// How many presses the window sent (`ToApp::Fire`, `ToApp::Invoke`) the instance: the
@@ -726,6 +730,7 @@ impl Instance {
             focus: None,
             composing: false,
             window_said: Vec::new(),
+            emoji_asks: Vec::new(),
             held: ui::Held::default(),
             fired: 0,
             rich_chains: rich_chain::Chains::default(),
@@ -2441,6 +2446,9 @@ impl Instance {
                 Err(error) => tracing::warn!(%error, "the window's presence word does not read"),
             },
             ToApp::Held(held) => self.held = held,
+            asked @ (ToApp::AddEmoji { .. } | ToApp::RemoveEmoji { .. }) => {
+                self.emoji_asks.push(asked);
+            }
             // The person asked for a write the store refused to be tried again: the act that
             // made it runs once more, and a second refusal stands.
             ToApp::SaveAgain => self.try_again(),
@@ -2637,10 +2645,7 @@ impl Instance {
             }
             ToApp::FormSubmit { form } => self.form_submit(form, ran),
             ToApp::FormCancel { form } => {
-                if self.form.as_ref().is_some_and(|open| open.id == form) {
-                    self.form = None;
-                    self.out.push(ToUi::Form(None));
-                }
+                self.form_cancel(form);
                 Ok(())
             }
             told @ (ToApp::Back
@@ -2654,7 +2659,9 @@ impl Instance {
             | ToApp::SaveAgain
             | ToApp::Space { .. }
             | ToApp::Serving { .. }
-            | ToApp::Desktop { .. }) => {
+            | ToApp::Desktop { .. }
+            | ToApp::AddEmoji { .. }
+            | ToApp::RemoveEmoji { .. }) => {
                 self.window_told(told);
                 Ok(())
             }
@@ -3066,6 +3073,14 @@ impl Instance {
             from: None,
         };
         self.open_form_with(None, Rc::clone(&view), aref, meta)
+    }
+
+    /// The person cancelled the form `id`: closed, when it is the one open.
+    fn form_cancel(&mut self, id: u64) {
+        if self.form.as_ref().is_some_and(|open| open.id == id) {
+            self.form = None;
+            self.out.push(ToUi::Form(None));
+        }
     }
 
     /// The field `field` of the form `id` now holds `text`: kept, and the form shown as it

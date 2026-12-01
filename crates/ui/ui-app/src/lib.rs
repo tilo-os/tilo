@@ -145,6 +145,8 @@ pub mod launch;
 pub mod mount;
 #[cfg(feature = "model")]
 pub mod profiling;
+/// The workspace's emoji in a window that is sent them, and the picker's chooser.
+pub mod sent_emoji;
 
 #[cfg(test)]
 #[allow(

@@ -112,6 +112,9 @@ tilo-server-protocol = { path = "../../core/tilo-server-protocol" }
 # The device's preview cache: what `File.thumbnail` answers.
 tilo-thumbnail = { version = "0.1.0", path = "../../engines/thumbnail" }
 tilo-resource = { version = "0.1.0", path = "../../core/tilo-resource" }
+# The workspace's emoji record, which the host reads on the app's connection for its window.
+tilo-workspace-emoji = { version = "0.1.0", path = "../../core/tilo-workspace-emoji" }
+hex.workspace = true
 # Dates and clocks as the person set them, which the session hands over the API: the toolkit
 # writes them the same way, so a sentence here and a view there read alike.
 tilo-formats = { version = "0.1.0", path = "../../ui/tilo-formats" }

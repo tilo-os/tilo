@@ -399,6 +399,10 @@ pub struct Bus {
     /// The workspace's policy, once a test set one ([`Self::grants_changed`]): the members' reading
     /// then names only the people it gives a role and the software it admitted, as a device's does.
     policy: RefCell<Option<tilo_action_policy::WorkspacePolicy>>,
+    /// The workspace's emoji record as the device that keeps it holds it, with the revision it
+    /// stands at, and the reads of it held until it moves past what they read.
+    emoji: RefCell<Option<(Vec<u8>, u64)>>,
+    held_emoji_reads: RefCell<Vec<(Inbox, u64)>>,
 }
 
 /// An ask of what a window shows, waiting for its device to say something else: the person,
@@ -577,6 +581,177 @@ impl Bus {
                 told.push(inbox);
             }
         }
+    }
+
+    /// `person` adds the emoji `name` with `picture` at a device of their own, as the record's
+    /// action makes it there: every read held for the record is answered.
+    ///
+    /// # Errors
+    /// Why the record's action refused it.
+    pub fn emoji_added_by(&self, person: &str, name: &str, picture: &[u8]) -> Result<(), String> {
+        let mut arguments = serde_json::Map::new();
+        arguments.insert("name".into(), name.into());
+        arguments.insert(
+            "image".into(),
+            tilo_workspace_emoji::EmojiImage(picture.to_vec())
+                .to_base64()
+                .into(),
+        );
+        self.make_emoji(person, "add-emoji", &arguments)
+    }
+
+    /// Read the emoji record into `inbox`, as `read` asks: held while it stands at the revision
+    /// the reader read, when the reader waits.
+    fn read_emoji(
+        &self,
+        inbox: &Inbox,
+        correlation: u64,
+        read: &tilo_actions::remote::ResourceReadRequest,
+    ) {
+        let stands = self
+            .emoji
+            .borrow()
+            .as_ref()
+            .map_or_else(|| "0".to_owned(), |(_, revision)| revision.to_string());
+        if read.wait_ms.is_some() && read.after.as_deref() == Some(stands.as_str()) {
+            self.held_emoji_reads
+                .borrow_mut()
+                .push((Rc::clone(inbox), correlation));
+            return;
+        }
+        self.answer_emoji_read(inbox, correlation);
+    }
+
+    /// Answer the read `correlation` of the emoji record into `inbox`, whole, as it stands.
+    fn answer_emoji_read(&self, inbox: &Inbox, correlation: u64) {
+        let id = collab_types::workspace_document_id(tilo_workspace_emoji::KIND);
+        let reading = match &*self.emoji.borrow() {
+            Some((document, revision)) => serde_json::json!({
+                "revision": revision.to_string(),
+                "records": [{ "record": id, "document": hex::encode(document) }],
+            }),
+            None => serde_json::json!({
+                "revision": "0",
+                "records": [{ "record": id, "absent": true }],
+            }),
+        };
+        inbox.borrow_mut().push_back(CollabEvent::RemoteAction {
+            message: tilo_actions::remote::RemoteActionMessage::ResourceReading {
+                correlation,
+                result: Ok(reading.to_string()),
+            },
+        });
+        if let Some(wake) = &*self.answered.borrow() {
+            wake();
+        }
+    }
+
+    /// Run `request`, a call of one of the emoji record's actions by `person`'s window, as their
+    /// device does: decided at the gate by what the workspace lets them do, and made as them.
+    fn invoke_emoji(
+        &self,
+        route: &RouteSpec,
+        person: &str,
+        inbox: &Inbox,
+        request: &tilo_actions::remote::InvokeRequest,
+    ) {
+        use tilo_actions::remote::{ActionCallError, ReceiptStatus};
+        let action = request.target.address.action.as_str();
+        let asked = crate::workspace_emoji::question(action);
+        let allowed = asked.as_ref().is_some_and(|asked| {
+            self.device(route, person)
+                .decide(std::slice::from_ref(asked))
+                .iter()
+                .find(|decision| decision.action == *asked)
+                .is_some_and(|decision| {
+                    !matches!(
+                        decision.verdict,
+                        tilo_actions::shown::ActionVerdict::Refused(_)
+                    )
+                })
+        });
+        let named = serde_json::Map::new();
+        let arguments = match &request.argument {
+            tilo_actions::remote::InvokeArgument::Json(arguments) => arguments,
+            _ => &named,
+        };
+        let status = if allowed {
+            match self.make_emoji(person, action, arguments) {
+                Ok(()) => ReceiptStatus::Completed {
+                    output: tilo_actions::ActionOutput::default(),
+                },
+                Err(message) => ReceiptStatus::Failed {
+                    error: tilo_actions::ActionFailure {
+                        code: "refused".into(),
+                        message,
+                        details: None,
+                        retryable: false,
+                    },
+                },
+            }
+        } else {
+            ReceiptStatus::Rejected {
+                error: ActionCallError::NotPermitted,
+            }
+        };
+        inbox.borrow_mut().push_back(CollabEvent::RemoteAction {
+            message: tilo_actions::remote::RemoteActionMessage::Receipt(
+                tilo_actions::remote::InvocationReceipt {
+                    invocation: request.invocation,
+                    status,
+                },
+            ),
+        });
+    }
+
+    /// Make the emoji record's `action` with `arguments` as `person`, founding the record first
+    /// when the workspace holds none, as the action's handler at the device does, and answer
+    /// every read held for it.
+    fn make_emoji(
+        &self,
+        person: &str,
+        action: &str,
+        arguments: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(), String> {
+        use tilo_workspace_emoji::{WorkspaceEmoji as Record, workspace_emoji};
+        let text = |name: &str| {
+            arguments
+                .get(name)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let invoke = match action {
+            "add-emoji" => Record::ADD_EMOJI.with(workspace_emoji::AddEmoji {
+                name: text("name"),
+                image: text("image"),
+            }),
+            "remove-emoji" => {
+                Record::REMOVE_EMOJI.with(workspace_emoji::RemoveEmoji { name: text("name") })
+            }
+            "remove-any-emoji" => Record::REMOVE_ANY_EMOJI
+                .with(workspace_emoji::RemoveAnyEmoji { name: text("name") }),
+            other => return Err(format!("the emoji record has no action {other}")),
+        };
+        let mut held = self.emoji.borrow_mut();
+        let replica = match &*held {
+            Some((document, _)) => tilo_resource::Replica::<Record>::load(document)
+                .map_err(|error| error.to_string())?,
+            None => tilo_resource::Replica::<Record>::new(),
+        };
+        let mut replica = replica
+            .in_app(tilo_workspace_emoji::OWNER, "Chat")
+            .as_author(person);
+        replica.apply(invoke).map_err(|error| error.to_string())?;
+        let revision = held
+            .as_ref()
+            .map_or(1, |(_, revision)| revision.saturating_add(1));
+        *held = Some((replica.save(), revision));
+        drop(held);
+        for (inbox, correlation) in std::mem::take(&mut *self.held_emoji_reads.borrow_mut()) {
+            self.answer_emoji_read(&inbox, correlation);
+        }
+        Ok(())
     }
 
     /// The workspace's governance changes for `person`: their device decides by `access` from
@@ -1040,6 +1215,27 @@ impl PeerTransport for Broker {
                 ..
             } if read.workspace.starts_with("devices/") => {
                 self.bus.read_device_record(&self.inbox, *correlation, read);
+            }
+            CollabRequest::RemoteAction {
+                message:
+                    tilo_actions::remote::RemoteActionMessage::ResourceRead {
+                        correlation, read, ..
+                    },
+                ..
+            } if read.app == tilo_workspace_emoji::OWNER
+                && read.record
+                    == collab_types::workspace_document_id(tilo_workspace_emoji::KIND) =>
+            {
+                self.bus.read_emoji(&self.inbox, *correlation, read);
+            }
+            CollabRequest::RemoteAction {
+                message: tilo_actions::remote::RemoteActionMessage::Invoke(invoke),
+                ..
+            } if invoke.target.provider == tilo_workspace_emoji::OWNER
+                && invoke.target.address.resource == tilo_workspace_emoji::KIND =>
+            {
+                self.bus
+                    .invoke_emoji(&self.route, &self.person, &self.inbox, invoke);
             }
             CollabRequest::RemoteAction {
                 message:

@@ -43,6 +43,10 @@ mod children;
 /// A window closes: its instance leaves the app's invocations to the window that replaces it.
 #[path = "process/closed_window.rs"]
 mod closed_window;
+/// The workspace's emoji in a window whose instance a host runs: read on the app's connection,
+/// sent to the window, and changed there through the record's own actions.
+#[path = "process/emoji.rs"]
+mod emoji;
 /// A job outlives its window and its process, and its end reaches the app.
 #[path = "process/jobs.rs"]
 mod jobs;
@@ -166,6 +170,12 @@ struct Window {
     /// Whether the instance says the window's Undo and Redo would take back or bring back a step
     /// of the person's, as it last said.
     undoable: Option<(bool, bool)>,
+    /// The workspace's emoji as the instance last sent them.
+    emoji: Option<Vec<patch::ShownEmoji>>,
+    /// Whether the instance last said the person may add an emoji.
+    may_add_emoji: Option<bool>,
+    /// How each add of an emoji went, as the instance answered it.
+    emoji_added: Vec<Result<String, String>>,
 }
 
 impl Window {
@@ -188,6 +198,9 @@ impl Window {
             patched: 0,
             notices: Vec::new(),
             undoable: None,
+            emoji: None,
+            may_add_emoji: None,
+            emoji_added: Vec::new(),
         }
     }
 
@@ -300,6 +313,11 @@ impl Window {
                     ToUi::Took { fired } => self.took = fired,
                     ToUi::Notice { words, .. } => self.notices.push(words),
                     ToUi::Undoable { undo, redo } => self.undoable = Some((undo, redo)),
+                    ToUi::Emoji { emoji, may_add } => {
+                        self.emoji = Some(emoji);
+                        self.may_add_emoji = Some(may_add);
+                    }
+                    ToUi::EmojiAdded(added) => self.emoji_added.push(added),
                     _ => {}
                 }
             }

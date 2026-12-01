@@ -23,6 +23,7 @@ use tilo_workspace_emoji::{OWNER, WorkspaceEmoji as Record, workspace_emoji as a
 use ui_app::automerge::ChangeHash;
 use ui_app::resource::StoredResource;
 use ui_app::resource::workspace::WorkspaceResources;
+use ui_app::sent_emoji::{Chosen, EmojiChooser, stem};
 
 type State = <Record as Resource>::State;
 
@@ -31,9 +32,6 @@ const _: () = assert!(
     tilo_workspace_emoji::MAX_IMAGE_BYTES == tilo_ui_base::workspace_emoji::MAX_IMAGE_BYTES
 );
 const _: () = assert!(tilo_workspace_emoji::MAX_EMOJI == tilo_ui_base::workspace_emoji::MAX_EMOJI);
-
-/// The most a chosen file may be before it is made small.
-const MAX_CHOSEN_BYTES: usize = 8 * 1024 * 1024;
 
 /// What the window read of the record last: at which heads, as which state
 /// and emoji, and how many reads that changed came before.
@@ -68,7 +66,7 @@ pub(crate) struct WindowEmoji {
     read: RefCell<Option<Read>>,
     waiting: RefCell<Vec<Waiting>>,
     /// Pictures the person chose, waiting for the chooser's answer.
-    choosing: RefCell<Vec<tilo_process_services::portal::OpenFileChannel>>,
+    choosing: EmojiChooser,
     /// What became of the last picture chosen, and how many were settled.
     added: RefCell<(u64, Option<Adding>)>,
 }
@@ -286,42 +284,18 @@ impl WindowEmoji {
             *self.waiting.borrow_mut() = left;
             self.wake.wake();
         }
-        if self.choosing.borrow().is_empty() {
-            return;
-        }
-        let mut chosen = Vec::new();
-        self.choosing
-            .borrow_mut()
-            .retain(|channel| match channel.try_recv() {
-                Ok(tilo_process_services::portal::OpenFileOutcome::Opened(opened)) => {
-                    let name = opened.display_name().to_owned();
-                    let mut file = opened.into_file();
-                    let mut bytes = Vec::new();
-                    match std::io::Read::read_to_end(&mut file, &mut bytes) {
-                        Ok(_) if bytes.len() <= MAX_CHOSEN_BYTES => chosen.push((name, bytes)),
-                        Ok(_) => {
-                            tracing::warn!(%name, "the picture is larger than an emoji may be");
-                        }
-                        Err(error) => {
-                            tracing::warn!(%name, %error, "the chosen picture could not be read");
-                        }
-                    }
-                    false
-                }
-                Ok(tilo_process_services::portal::OpenFileOutcome::Failed(error)) => {
-                    tracing::warn!(%error, "no picture was chosen for an emoji");
+        for chosen in self.choosing.take() {
+            let (chosen_name, bytes) = match chosen {
+                Chosen::Picture { file, bytes } => (file, bytes),
+                Chosen::Failed(error) => {
                     self.settled(Adding::Failed(error));
-                    false
+                    continue;
                 }
-                Ok(tilo_process_services::portal::OpenFileOutcome::Cancelled)
-                | Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
-                Err(std::sync::mpsc::TryRecvError::Empty) => true,
-            });
-        for (chosen_name, bytes) in chosen {
-            let stem = chosen_name
-                .rsplit_once('.')
-                .map_or(chosen_name.as_str(), |(stem, _)| stem);
-            let Some(name) = self.current().and_then(|read| read.state.free_name(stem)) else {
+            };
+            let Some(name) = self
+                .current()
+                .and_then(|read| read.state.free_name(stem(&chosen_name)))
+            else {
                 self.failed(&chosen_name, unavailable());
                 continue;
             };
@@ -416,30 +390,9 @@ impl EmojiSource for WindowEmoji {
     }
 
     fn choose_and_add(&self) {
-        if !self.can_manage() {
-            return;
+        if self.can_manage() {
+            self.choosing.ask(&self.wake);
         }
-        let lookup = tilo_ui_base::i18n::widget_text;
-        let request = tilo_process_services::portal::PickRequest::open(
-            &lookup("workspace-emoji-choose-title"),
-            &lookup("workspace-emoji-choose-accept"),
-        )
-        .filter(
-            tilo_process_services::portal::FileFilter::new(&lookup("workspace-emoji-image-files"))
-                .glob("*.png")
-                .glob("*.jpg")
-                .glob("*.jpeg")
-                .glob("*.webp")
-                .mimetype("image/png")
-                .mimetype("image/jpeg")
-                .mimetype("image/webp"),
-        )
-        .max_contents_bytes(MAX_CHOSEN_BYTES)
-        .thread_name("workspace-emoji-choose");
-        // The chooser wakes the window it was asked in when it answers:
-        // this one, whichever window's code the press ran in.
-        let _window = self.wake.enter_if_open().ok();
-        self.choosing.borrow_mut().push(request.send_open_handle());
     }
 
     fn last_added(&self) -> (u64, Option<Adding>) {
@@ -479,7 +432,7 @@ pub(crate) fn register(
         record: RefCell::default(),
         read: RefCell::default(),
         waiting: RefCell::default(),
-        choosing: RefCell::default(),
+        choosing: EmojiChooser::default(),
         added: RefCell::default(),
     });
     tilo_ui_base::workspace_emoji::register(
@@ -621,5 +574,62 @@ mod tests {
             "the picture is the emoji :dot:"
         );
         assert_eq!(source.last_added().1, Some(Adding::Added("dot".into())));
+    }
+
+    /// A window that is sent the workspace's emoji draws what it was sent last and offers adding
+    /// one only where the person's device lets them; the picture the person chooses at its Add
+    /// tile goes back to be added, named after its file, and the answer says what it was added
+    /// as.
+    #[test]
+    fn a_window_sent_the_emoji_draws_them_and_sends_back_the_picture_chosen() {
+        let (services, chooser) = tilo_process_services::process::ProcessServices::recording();
+        let _process = tilo_process_services::process::enter(&services);
+        chooser.respond_to_open_file(tilo_process_services::portal::OpenFileOutcome::Opened(
+            tilo_process_services::portal::OpenedFile::from_bytes(
+                RED_SQUARE.to_vec(),
+                "dot.png",
+                std::path::PathBuf::from("dot.png"),
+            ),
+        ));
+        let window = tilo_process_services::wake::WakeScope::new();
+        let _in_window = window.enter();
+        let source = ui_app::sent_emoji::SentEmoji::register(&window.handle());
+        let drawn = tilo_ui_base::workspace_emoji::current().expect("the window draws emoji");
+        assert!(drawn.emoji().is_empty(), "nothing was sent yet");
+        assert!(
+            !drawn.can_manage(),
+            "nothing says the person may add one yet"
+        );
+        drawn.choose_and_add();
+        assert!(
+            source.take_asks().is_empty(),
+            "no chooser opens for an add the gate refuses"
+        );
+
+        source.show(Vec::new(), true);
+        assert!(drawn.can_manage(), "the device lets the person add one");
+        drawn.choose_and_add();
+        let asks = source.take_asks();
+        let [
+            ui_app::sent_emoji::EmojiAsk::Add {
+                name,
+                after_file: true,
+                picture,
+            },
+        ] = asks.as_slice()
+        else {
+            panic!("the picture chosen goes back to be added: {asks:?}");
+        };
+        assert_eq!(name, "dot");
+        source.added(Ok("dot".into()));
+        source.show(vec![("dot".into(), picture.clone())], true);
+
+        assert_eq!(drawn.last_added().1, Some(Adding::Added("dot".into())));
+        let shown = drawn.emoji();
+        assert_eq!(
+            shown.get("dot").map(|dot| &*dot.image),
+            Some(picture.as_slice()),
+            "`:dot:` draws the picture sent"
+        );
     }
 }

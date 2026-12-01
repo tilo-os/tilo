@@ -84,6 +84,8 @@ pub mod wait;
 pub mod web;
 #[cfg(feature = "app-launch")]
 pub mod window;
+/// The workspace's emoji, read on an instance's connection for its window.
+mod workspace_emoji;
 
 /// The shared toolkit and `libstd`: a thin build links both dynamically so the window's process
 /// can map a new build of this crate.

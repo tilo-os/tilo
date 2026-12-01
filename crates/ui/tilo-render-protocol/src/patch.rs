@@ -740,7 +740,35 @@ pub enum ToUi {
     /// The instance did not start, and why, as the session that refused it said: the window
     /// shows that in place of the view it waited for, and nothing more arrives on its connection.
     NotStarted(String),
+    /// The workspace's own emoji as the app's connection reads them, sent whenever they or what
+    /// the person may do with them change: a window with no connection of its own draws `:name:`
+    /// with them and offers them in its emoji picker, as a window that reads the record itself
+    /// does. `may_add` is what the person's device says of adding one: the picker offers it only
+    /// then.
+    Emoji {
+        emoji: Vec<ShownEmoji>,
+        may_add: bool,
+    },
+    /// How the person's last add of an emoji ([`ToApp::AddEmoji`]) went: added under the name it
+    /// was given, or why not, in the person's words.
+    EmojiAdded(Result<String, String>),
 }
+
+/// One of the workspace's emoji as a window is sent it ([`ToUi::Emoji`]): its name, without
+/// colons, and its picture, a PNG or WebP the size of an emoji.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownEmoji {
+    pub name: String,
+    #[serde(with = "serde_bytes")]
+    pub picture: Vec<u8>,
+}
+
+/// The most emoji one [`ToUi::Emoji`] carries: what a workspace keeps
+/// (`tilo_workspace_emoji::MAX_EMOJI`).
+pub const MAX_EMOJI: usize = 250;
+
+/// The largest an emoji's picture is (`tilo_workspace_emoji::MAX_IMAGE_BYTES`).
+pub const MAX_EMOJI_PICTURE_BYTES: usize = 12_000;
 
 /// How a save of the person's changes stands ([`ToUi::Save`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1029,6 +1057,21 @@ pub enum ToApp {
         accepted: bool,
         /// As [`ToApp::EditRich`]'s `gesture`.
         gesture: Option<String>,
+    },
+    /// The person added `picture`, made the size of an emoji, as one of the workspace's emoji: the
+    /// app calls the record's own action for them, and answers how it went
+    /// ([`ToUi::EmojiAdded`]). It is named `name`; with `after_file`, `name` is the name of the
+    /// file the picture came from, and the emoji takes a free name made from it.
+    AddEmoji {
+        name: String,
+        after_file: bool,
+        #[serde(with = "serde_bytes")]
+        picture: Vec<u8>,
+    },
+    /// The person removed the workspace's emoji `name`: their own, or anyone's where the
+    /// workspace lets them moderate.
+    RemoveEmoji {
+        name: String,
     },
 }
 
