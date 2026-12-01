@@ -76,6 +76,17 @@ fn typing_into_a_new_files_code_reaches_the_file_the_app_keeps() {
         "",
         "the file stands nowhere on the device yet"
     );
+    // The window says so: the file's head offers the change as unsaved, drawn beside its name.
+    let said: Vec<String> = session
+        .window
+        .a11y()
+        .iter()
+        .filter_map(|(_, node)| node.label().map(|label| label.trim().to_owned()))
+        .collect();
+    assert!(
+        said.iter().any(|said| said == "Unsaved"),
+        "the file's head says it has unsaved changes: {said:?}"
+    );
 }
 
 /// Code typed key by key, a frame after each key as a person's typing comes, reaches the file the

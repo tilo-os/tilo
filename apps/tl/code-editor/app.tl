@@ -2593,10 +2593,16 @@ template view status_line(p: Project, e: Entry) {
 /// A file of the project on its own, as a place shows it: the code at the window's measure.
 view file_view(e: Entry) {
     let p = project
+    // The panel under the code and the line the go-to row holds, as the project's own page keeps
+    // them: a file shown as a page of its own is the page the project shows beside its tree.
+    state panel: Text = "problems"
+    state goto: Text = ""
     ui.NavShell(content_kind: .page, title: e.name) {
         content: {
             ui.Scroll(fill_height: true) {
-                file_code(p, e)
+                page {
+                    file_page(p, e, panel, goto)
+                }
             }
         }
     }
