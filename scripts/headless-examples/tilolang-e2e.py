@@ -508,6 +508,17 @@ def search_beside(session: Session, title: str, beside: bool = True) -> None:
     session.control({"op": "key", "key": "Space"})
     session.control({"op": "key_up", "key": "Super"})
     session.control({"op": "type", "text": title})
+    # The palette opens with the person's last query in its field, so the name typed after the
+    # chord lands behind it. The field reports every change to the search: the search is asked
+    # for this name exactly, as the field's last change would ask.
+    def landed():
+        answer = session.control({"op": "search_rows"})["answer"]
+        if answer["query"] == title or answer["query"].endswith(title):
+            return answer
+        return None
+    answer = until(f"the search's field to hold {title!r}", landed, 30)
+    if answer["query"] != title:
+        session.invoke("so.tilo.session", SHELL_RESOURCE, "search", {"query": title})
     seen = {}
     def settled():
         answer = session.control({"op": "search_rows"})["answer"]
@@ -948,7 +959,18 @@ def check_today(session: Session, out: Path, before: bytes) -> dict:
         if note in shown or not any(title in shown for title in held):
             return "answered"
         return "consent" if any(words in shown for words in asking) else None
-    how = until("Today's cleanup to run", ran, 30)
+    try:
+        how = until("Today's cleanup to run", ran, 30)
+    except Failed:
+        shown = named(session)
+        # What the window offers now: the cleanup's control and the tasks it should clear say
+        # whether the press missed the action or the action refused, and the consent words
+        # whether it asked without the sheet being read.
+        raise Failed(
+            f"Today's cleanup did not run: the window names "
+            f"{[name for name in shown if name in held or 'Morning' in name]}, the consent "
+            f"words {[words for words in asking if words in shown]}, and {len(shown)} controls"
+        ) from None
     denied = 0
     if how == "consent":
         # Each question the cleanup asks is denied, as a person who gives no leave answers it.
