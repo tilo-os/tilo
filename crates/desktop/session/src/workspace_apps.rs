@@ -8,7 +8,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
 
 use tilo_actions::remote::{
     APPLICATION_OPEN_ACTION, ActionProvider, Caller, CataloguePage, CatalogueQuery,
@@ -44,18 +43,7 @@ type AskedFor = (u64, Vec<(String, Option<String>)>);
 struct Answer {
     asked_for: Option<AskedFor>,
     apps: Option<BTreeSet<String>>,
-    /// When it was asked and told nothing it could take, or `None` once an answer was taken: the
-    /// workspace is asked again once the pause is over, so one that cannot answer is not asked on
-    /// every pass the session reads its lists on.
-    waiting: Option<Instant>,
 }
-
-/// How long after a page that was not the whole answer the workspace is asked again.
-const ASK_AGAIN_AFTER: Duration = Duration::from_secs(2);
-
-/// The most pages one answer takes. A page is bounded by the catalogue's own limits; a listing
-/// longer than this is no answer rather than a part of one, and the workspace is asked again.
-const MAX_PAGES: usize = 8;
 
 pub(crate) fn lend(view: Arc<WorkspaceView>) {
     let _ = VIEW.set(view);
@@ -106,22 +94,15 @@ fn answered(workspace: &str, apps: &[(String, Option<String>)]) -> Option<BTreeS
     // away is asked about again too.
     let packages = crate::app_icons::app_lists_snapshot().map_or(0, |(generation, _)| generation);
     let asking = Some((packages, apps.to_vec()));
-    let now = Instant::now();
-    let (stale, answered, due) = OPENABLE
+    let (stale, answered) = OPENABLE
         .lock_recover()
         .get(workspace)
-        .map_or((true, None, true), |answer| {
-            (
-                answer.asked_for != asking,
-                answer.apps.clone(),
-                answer.waiting.is_none_or(|waiting| {
-                    now.saturating_duration_since(waiting) >= ASK_AGAIN_AFTER
-                }),
-            )
+        .map_or((true, None), |answer| {
+            (answer.asked_for != asking, answer.apps.clone())
         });
-    if stale && due {
+    if stale {
         // Noted before it is asked, so its answer finds where it goes; asked again on the next
-        // read when there is no one to ask yet.
+        // read when there is no one to ask yet, or when the last answer was not one.
         let noted = |asked_for: Option<AskedFor>| {
             OPENABLE
                 .lock_recover()
@@ -129,7 +110,6 @@ fn answered(workspace: &str, apps: &[(String, Option<String>)]) -> Option<BTreeS
                 .or_insert(Answer {
                     asked_for: None,
                     apps: None,
-                    waiting: None,
                 })
                 .asked_for = asked_for;
         };
@@ -142,57 +122,67 @@ fn answered(workspace: &str, apps: &[(String, Option<String>)]) -> Option<BTreeS
 }
 
 /// What the pages of a workspace's answer amount to, as they arrive: the apps each page offers to
-/// open, the cursor the next one is asked at, and the revision it belongs to.
+/// open, and what to ask next.
 #[derive(Default)]
 struct Listing {
     apps: BTreeSet<String>,
-    revision: Option<String>,
-    cursor: Vec<u8>,
 }
 
-/// What one page of a listing is.
-enum Page {
+/// What the listing asks next.
+enum Next {
+    /// The cursor belonged to another revision: ask the first page again.
+    First,
+    /// More follows, at this cursor in this revision.
+    More { cursor: Vec<u8>, revision: String },
     /// The listing ended, and its [`Listing`] holds every app it named.
     Ended,
-    /// More follows, at this cursor.
-    More(Vec<u8>),
-    /// The cursor belonged to another revision: the listing starts again.
-    Restart,
     /// The page is not an answer: it was cut at a work limit, names an app it could not list, or
-    /// ended with neither a cursor nor the end of the listing.
+    /// went on by a cursor that did not move. What it held is nobody's answer.
     NoAnswer,
 }
 
 impl Listing {
-    /// Take `page`. A page that is not the whole answer is no answer at all: taking it would list
-    /// the person only the apps that page happened to hold, and keep them listed.
-    fn take(&mut self, page: CataloguePage) -> Page {
+    /// The first page of a workspace's answer: which apps its person may open.
+    fn first() -> CatalogueQuery {
+        Self::page(Vec::new(), None)
+    }
+
+    /// The page after the one answered at `cursor`, in `revision`.
+    fn page(cursor: Vec<u8>, revision: Option<String>) -> CatalogueQuery {
+        CatalogueQuery {
+            action: Some(APPLICATION_OPEN_ACTION.to_owned()),
+            max_results: u32::MAX,
+            cursor,
+            revision,
+            ..CatalogueQuery::default()
+        }
+    }
+
+    /// Take `page`, the answer to the query `asked` made. A page that is not the whole answer is no
+    /// answer at all: taking it would list the person only the apps that page happened to hold,
+    /// and keep them listed.
+    fn take(&mut self, page: CataloguePage, asked: &CatalogueQuery) -> Next {
         if page.unavailable.is_some() || page.budget_exhausted {
-            return Page::NoAnswer;
+            return Next::NoAnswer;
         }
         if page.stale_cursor {
             *self = Self::default();
-            return Page::Restart;
+            return Next::First;
         }
         self.apps
             .extend(page.apps_to_open().into_iter().map(|(app, _)| app));
-        self.revision = Some(page.revision.clone());
         if page.exhausted {
-            return Page::Ended;
+            return Next::Ended;
         }
-        if page.next_cursor.is_empty() {
-            return Page::NoAnswer;
+        // A listing that names neither a cursor nor its end, or the cursor it was asked with,
+        // does not move on: reading it again would answer the same page forever.
+        if page.next_cursor.is_empty() || page.next_cursor == asked.cursor {
+            return Next::NoAnswer;
         }
-        Page::More(page.next_cursor)
-    }
-}
-
-/// Note that `workspace` was asked and told nothing it could take: what it last answered stands,
-/// and it is asked again once [`ASK_AGAIN_AFTER`] has passed.
-fn unasked(workspace: &str) {
-    if let Some(answer) = OPENABLE.lock_recover().get_mut(workspace) {
-        answer.asked_for = None;
-        answer.waiting = Some(Instant::now());
+        Next::More {
+            cursor: page.next_cursor,
+            revision: page.revision,
+        }
     }
 }
 
@@ -208,16 +198,10 @@ fn ask(workspace: &str) -> bool {
     let workspace = workspace.to_owned();
     tasks.spawn(async move {
         let mut listing = Listing::default();
+        let mut query = Listing::first();
         let mut ended = false;
-        for _ in 0..MAX_PAGES {
-            let query = CatalogueQuery {
-                action: Some(APPLICATION_OPEN_ACTION.to_owned()),
-                max_results: u32::MAX,
-                cursor: listing.cursor.clone(),
-                revision: listing.revision.clone(),
-                ..CatalogueQuery::default()
-            };
-            let page = match dispatch.query(&caller, query).await {
+        loop {
+            let page = match dispatch.query(&caller, query.clone()).await {
                 Some(Ok(page)) => page,
                 Some(Err(error)) => {
                     tracing::warn!(
@@ -229,29 +213,32 @@ fn ask(workspace: &str) -> bool {
                 }
                 None => break,
             };
-            match listing.take(page) {
-                Page::Ended => {
+            match listing.take(page, &query) {
+                Next::First => query = Listing::first(),
+                Next::More { cursor, revision } => {
+                    query = Listing::page(cursor, Some(revision));
+                }
+                Next::Ended => {
                     ended = true;
                     break;
                 }
-                Page::More(cursor) => listing.cursor = cursor,
-                Page::Restart => {}
-                Page::NoAnswer => break,
+                Next::NoAnswer => break,
             }
         }
         if !ended {
+            // What it last answered stands, and the question is asked again at the next read
+            // ([`answered`] finds it unasked).
             tracing::warn!(%workspace, "the apps a person may open came back as part of an answer");
-            unasked(&workspace);
+            if let Some(answer) = OPENABLE.lock_recover().get_mut(&workspace) {
+                answer.asked_for = None;
+            }
             return;
         }
         let apps = std::mem::take(&mut listing.apps);
         let moved = OPENABLE
             .lock_recover()
             .get_mut(&workspace)
-            .is_some_and(|answer| {
-                answer.waiting = None;
-                answer.apps.replace(apps.clone()).as_ref() != Some(&apps)
-            });
+            .is_some_and(|answer| answer.apps.replace(apps.clone()).as_ref() != Some(&apps));
         if moved {
             MOVED.fetch_add(1, Ordering::AcqRel);
             crate::app_icons::wake_loop();
@@ -308,6 +295,12 @@ mod tests {
         }
     }
 
+    /// Take `page` as the answer to `asked`, for the tests that do not read the query.
+    fn next(listing: &mut Listing, page: CataloguePage) -> Next {
+        let asked = Listing::first();
+        listing.take(page, &asked)
+    }
+
     /// A workspace that names apps answers them a page at a time: the first page is not the
     /// answer, and the apps it names are the person's only once the listing ends.
     #[test]
@@ -317,18 +310,64 @@ mod tests {
         first.exhausted = false;
         first.next_cursor = b"more".to_vec();
         first.revision = "one".into();
-        let Page::More(cursor) = listing.take(first) else {
+        let Next::More { cursor, revision } = next(&mut listing, first) else {
             panic!("a page with a cursor ends the listing");
         };
         assert_eq!(cursor, b"more".to_vec());
-        assert_eq!(listing.revision.as_deref(), Some("one"));
+        assert_eq!(revision, "one");
+        let asked = Listing::page(cursor, Some(revision));
         let mut second = page(vec![open_row("so.tilo.tasks")]);
         second.revision = "two".into();
-        assert!(matches!(listing.take(second), Page::Ended));
+        assert!(matches!(listing.take(second, &asked), Next::Ended));
         assert_eq!(
             listing.apps.iter().cloned().collect::<Vec<_>>(),
             ["so.tilo.notes", "so.tilo.tasks"]
         );
+    }
+
+    /// A listing of any length comes back whole: a workspace that pages on and on for its apps is
+    /// read to its end, never cut at a page count of the session's own.
+    #[test]
+    fn a_listing_of_any_length_comes_back_whole() {
+        let mut listing = Listing::default();
+        let mut asked = Listing::first();
+        let pages = 40;
+        for index in 0..pages {
+            let app = format!("so.tilo.app{index}");
+            let mut page = page(vec![open_row(&app)]);
+            page.revision = "rev".into();
+            page.exhausted = index + 1 == pages;
+            page.next_cursor = format!("cursor{index}").into_bytes();
+            match listing.take(page, &asked) {
+                Next::More { cursor, revision } => {
+                    asked = Listing::page(cursor, Some(revision));
+                }
+                Next::First => panic!("page {index} was told to start over"),
+                Next::Ended => {
+                    assert_eq!(index + 1, pages, "the listing ended before its last page");
+                }
+                Next::NoAnswer => panic!("page {index} was not an answer"),
+            }
+        }
+        assert_eq!(listing.apps.len(), pages);
+    }
+
+    /// A cursor that does not move on is no answer: reading it again would answer the same page
+    /// forever, so the listing ends there rather than being read on.
+    #[test]
+    fn a_cursor_that_did_not_advance_ends_the_listing() {
+        let mut listing = Listing::default();
+        let mut first = page(vec![open_row("so.tilo.notes")]);
+        first.exhausted = false;
+        first.next_cursor = b"same".to_vec();
+        let Next::More { cursor, revision } = next(&mut listing, first) else {
+            panic!("a page with a cursor goes on");
+        };
+        let asked = Listing::page(cursor, Some(revision));
+        let mut again = page(vec![open_row("so.tilo.tasks")]);
+        again.exhausted = false;
+        again.next_cursor = asked.cursor.clone();
+        assert!(matches!(listing.take(again, &asked), Next::NoAnswer));
     }
 
     /// A page that is not the whole answer is no answer at all: one cut at a work limit, one
@@ -339,8 +378,8 @@ mod tests {
     fn a_page_that_is_not_the_whole_answer_is_not_the_persons() {
         let mut listing = Listing::default();
         assert!(matches!(
-            listing.take(page(vec![open_row("so.tilo.notes")])),
-            Page::Ended
+            next(&mut listing, page(vec![open_row("so.tilo.notes")])),
+            Next::Ended
         ));
         // A page cut at a work limit still carries rows and a cursor to go on by: taken, they
         // are the person's, and the apps the pages it never asked about hold are lost.
@@ -350,27 +389,27 @@ mod tests {
             budget_exhausted: true,
             ..CataloguePage::default()
         };
-        assert!(matches!(listing.take(cut_short), Page::NoAnswer));
+        assert!(matches!(next(&mut listing, cut_short), Next::NoAnswer));
         assert!(!listing.apps.contains("so.tilo.tasks"));
         let unavailable = CataloguePage {
             rows: vec![open_row("so.tilo.photos")],
             unavailable: Some("the app keeps no records here".into()),
             ..CataloguePage::default()
         };
-        assert!(matches!(listing.take(unavailable), Page::NoAnswer));
+        assert!(matches!(next(&mut listing, unavailable), Next::NoAnswer));
         assert!(!listing.apps.contains("so.tilo.photos"));
         let no_cursor = CataloguePage {
             rows: vec![open_row("so.tilo.calendar")],
             ..CataloguePage::default()
         };
-        assert!(matches!(listing.take(no_cursor), Page::NoAnswer));
+        assert!(matches!(next(&mut listing, no_cursor), Next::NoAnswer));
         // A cursor of another revision starts the listing again, and what it had is not the
         // answer either.
         let stale = CataloguePage {
             stale_cursor: true,
             ..CataloguePage::default()
         };
-        assert!(matches!(listing.take(stale), Page::Restart));
+        assert!(matches!(next(&mut listing, stale), Next::First));
         assert!(listing.apps.is_empty());
     }
 }
