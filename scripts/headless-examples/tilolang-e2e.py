@@ -870,6 +870,9 @@ def check_today(session: Session, out: Path, before: bytes) -> dict:
     finished = 2
     note = app_word("today", "morning_cleanup@todo.Tasks", "w-morning-done", n=finished)
     allow, deny = (say("crates/desktop/session", key) for key in ("portal-allow-once", "portal-deny"))
+    # The sheet the session puts up names what the app asks to do, and offers Allow, whose
+    # answer may be for once, for the session or always: the check looks for any of them.
+    asking = [allow, say("crates/desktop/session", "portal-allow")]
     named_before = named(session)
     # The cleanup, pressed on Today's window: the app runs it, which either files its note in
     # Notes and clears the tasks done, or asks the person's leave for the two apps it changes.
@@ -879,14 +882,14 @@ def check_today(session: Session, out: Path, before: bytes) -> dict:
         shown = named(session)
         if note in shown:
             return "answered"
-        return "consent" if allow in shown else None
+        return "consent" if any(words in shown for words in asking) else None
     how = until("Today's cleanup to run", ran, 30)
     denied = 0
     if how == "consent":
         # Each question the cleanup asks is denied, as a person who gives no leave answers it.
         quiet = time.monotonic() + 3
         while time.monotonic() < quiet:
-            if allow in named(session):
+            if any(words in named(session) for words in asking):
                 session.click_named(deny)
                 denied += 1
                 quiet = time.monotonic() + 3
