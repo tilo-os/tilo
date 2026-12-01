@@ -521,7 +521,7 @@ def search_beside(session: Session, title: str, beside: bool = True) -> None:
     # The row is chosen the way an agent chooses one: the search's own row resource is invoked,
     # so no timing of a key's movement decides which row opens.
     session.invoke("so.tilo.session", f"desktop:search:row:{index}", "choose-search-row",
-                   {"way": "here" if not beside else "beside"})
+                   {} if not beside else {"way": "beside"})
 
 
 def check_windows(session: Session, processes: dict, session_pid: int, out: Path) -> dict:
