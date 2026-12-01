@@ -1,1 +1,1 @@
-{"format":2,"resources":[{"kind":"test.page","label":"Page","version":1}]}
+{"format":2,"resources":[{"fields":[{"path":"issues","stored":"collection","type":{"collection":"text"},"unit":true}],"kind":"tasks.issues","label":"Issues","version":1}]}
