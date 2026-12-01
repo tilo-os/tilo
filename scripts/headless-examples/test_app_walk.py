@@ -2103,6 +2103,39 @@ class AnOpensAnswerWaitsForTheAppItNamed(unittest.TestCase):
                          "the window waited for is the app the op named")
 
 
+class AnOpenOfAShownAppRaisesIt(unittest.TestCase):
+    """A walk's `open` of an app the shell already shows asks the app to open again: what a
+    person's press raises, and the window the step presses in afterwards."""
+
+    class Session:
+        opened_took = {}
+
+        def __init__(self):
+            self.raised = []
+
+        def launch(self, ident, deadline=120.0):
+            # The app already shows its window: the launcher answers with it, no ask made.
+            return {"app_id": ident, "shown_ms": 3, "title": "Chat"}
+
+        def open(self, ident, deadline=120.0):
+            self.raised.append(ident)
+            return {}
+
+        def answering(self, app, deadline):
+            return {}
+
+    def test_a_shown_app_is_raised_by_the_open(self):
+        import tempfile
+        out = Path(tempfile.mkdtemp(prefix="app-walk-open-"))
+        session = self.Session()
+        walked = walk.Walk({"tl": {"session_args": []}, "steps": []}, "tl", out, out / "state",
+                           session=session)
+        found = walked.op_open({"app": "so.tilo.chat", "deadline": 0.3})
+        self.assertEqual(found["opened"], "so.tilo.chat")
+        self.assertEqual(session.raised, ["so.tilo.chat"],
+                         "the shown app is asked to open again, raising its window")
+
+
 class HoldingEachOpenToTheBar(unittest.TestCase):
     """Every open in a walk that starts its app, read from the session's launch timings and held
     to the open bar: the session's log is all a walk's verdict reads, so the log here is one a

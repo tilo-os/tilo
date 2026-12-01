@@ -391,6 +391,100 @@ fn a_hosted_windows_control_pressed_by_what_it_does_reaches_the_app() {
     );
 }
 
+/// Opening an app whose window the shell already shows raises that window, and the window keeps
+/// the controls it drew. It is what a person gets pressing the app's row again in the launcher,
+/// and what a walk's second open of an app must find on screen to press.
+#[test]
+fn opening_an_app_again_raises_its_window_with_its_own_controls() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut home = tilo_test_env::TestHome::new().unwrap();
+    installed_windowed(&mut home);
+    let told = home.home().join("told");
+    let launcher = launcher_as_spares(&home, &told);
+    let _collaboration = collaboration_socket();
+    let apps = apps_at(&home, launcher.path().to_owned());
+    let started: Arc<Launches> = Arc::new(Launches::default());
+    let mut session = session_on(apps.clone(), Arc::clone(&started));
+
+    apps.open(&Launch::Package {
+        app: APP.to_owned(),
+        open: None,
+    })
+    .expect("the app is opened");
+    let (pid, instance) = bound(&mut session, &told, APP, 0);
+    let workspace = front(&session);
+    session.desktop().with_policy(|policy| {
+        policy
+            .map(a_bound_window(1, pid, APP, &workspace, instance))
+            .unwrap();
+    });
+    crate::common::until(
+        &mut session,
+        "the app's window is on the shell",
+        |session| tabs_of(session, APP).contains(&instance),
+    );
+
+    // The window's own shell-ui connection says what its content shows, as the app does as it
+    // draws.
+    let identity = format!("{APP}:item{}done", '\u{1f}');
+    let mut connection: UnixStream = ServiceLinks::new(Arc::clone(&started))
+        .shell_ui(APP, instance, Some(pid))
+        .expect("the window's shell-ui connection")
+        .into();
+    let targets = FloatingSurfaceClientMessage::WindowTargets {
+        targets: vec![WindowTarget {
+            role: "Button".to_owned(),
+            name: "Done".to_owned(),
+            identity: Some(identity.clone()),
+            rect: [4.0, 6.0, 44.0, 24.0],
+            actions: vec![TargetAction::Activate],
+            level: None,
+            selected: false,
+        }],
+        instance: None,
+    };
+    for frame in [
+        FloatingSurfaceClientMessage::Hello {
+            version: FLOATING_SURFACE_PROTOCOL_VERSION,
+        },
+        targets,
+    ] {
+        let mut bytes = serde_json::to_vec(&frame).unwrap();
+        bytes.push(b'\n');
+        connection.write_all(&bytes).unwrap();
+    }
+    connection.flush().unwrap();
+    crate::common::until(
+        &mut session,
+        "the window's control is listed by what it does",
+        |session| {
+            session
+                .controls()
+                .iter()
+                .any(|control| control.identity.as_deref() == Some(identity.as_str()))
+        },
+    );
+
+    // The person opens the app again: the window it shows is raised, never a second one made,
+    // and it still draws the control it had — the window a walk presses in is the same one.
+    apps.open(&Launch::Package {
+        app: APP.to_owned(),
+        open: None,
+    })
+    .expect("the app is opened again");
+    crate::common::until(
+        &mut session,
+        "the raised window still draws its own controls",
+        |session| {
+            tabs_of(session, APP) == vec![instance]
+                && session
+                    .controls()
+                    .iter()
+                    .any(|control| control.identity.as_deref() == Some(identity.as_str()))
+        },
+    );
+}
+
 /// A hosted window's accessibility tree reaches the session's export — its window's name, its
 /// nodes' roles, the focus — and an action a client of the export takes on one of its nodes goes
 /// back to the window that drew it, as the window's own assistive client's action would.

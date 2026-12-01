@@ -3537,6 +3537,12 @@ class Walk:
                       "asked_ms": round((time.monotonic() - began) * 1000)}
         else:
             opened = self.session.launch(ident, deadline)
+            if "shown_ms" in opened:
+                # The app already shows its window: a person opening it again raises that window,
+                # which is the one the step presses in afterwards. The ask is made as the app's
+                # row offers it, so a window the strip has scrolled away from comes into view.
+                self.asking()
+                self.session.open(ident, deadline)
         found = {"opened": ident, "waited_ms": round((time.monotonic() - began) * 1000)}
         # Where the open's time went: the ask (the action listed, then invoked) and the
         # window after it, as `Session.launch` timed them.
