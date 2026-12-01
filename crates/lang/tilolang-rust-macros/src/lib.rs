@@ -338,7 +338,11 @@ const ROLES: [&str; 7] = [
     "closed",
 ];
 
-fn action(attr: &Attribute, item: &ItemFn) -> syn::Result<Action> {
+/// An action's `name = value` options, each value written as tilolang.
+type Options = Vec<(String, String)>;
+
+/// An action attribute's role word and its options.
+fn action_args(attr: &Attribute) -> syn::Result<(Option<String>, Options)> {
     let mut role = None;
     let mut opts = Vec::new();
     for arg in attr_args(attr)? {
@@ -377,6 +381,11 @@ fn action(attr: &Attribute, item: &ItemFn) -> syn::Result<Action> {
             }
         }
     }
+    Ok((role, opts))
+}
+
+fn action(attr: &Attribute, item: &ItemFn) -> syn::Result<Action> {
+    let (role, opts) = action_args(attr)?;
     let sig = &item.sig;
     if !sig.generics.params.is_empty() || sig.asyncness.is_some() {
         return Err(syn::Error::new(
