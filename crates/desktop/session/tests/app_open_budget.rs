@@ -96,12 +96,15 @@ fn system_store(device: &Device) -> PathBuf {
 
 /// Install every seeded tilolang app this test opens the way a device that carries them holds
 /// them: signed packages from the run's build, in the system store its image ships them in
-/// (`/usr/share/tilo-apps` on a device, and where the development session holds them). An app
-/// the image ships starts at once; one the person installed first asks them what it may reach
-/// (Mail declares its mail servers), and their answer is no part of what an open costs.
+/// (`/usr/share/tilo-apps` on a device, and where the development session holds them), with the
+/// build's publisher listed as the system's, as an image lists the key it signs its apps with, so
+/// Settings holds what only the system's Settings may. An app the image ships starts at once; one
+/// the person installed first asks them what it may reach (Mail declares its mail servers), and
+/// their answer is no part of what an open costs.
 fn install_tl(device: &mut Device) {
     let system = system_store(device);
     let installed = crate::common::dev_apps::install_named(&system, &TL_APPS);
+    crate::common::dev_apps::list_as_the_systems_publisher(&system);
     device.env(package_store::layout::SYSTEM_DIR_ENV, system);
     assert_eq!(
         installed.len(),

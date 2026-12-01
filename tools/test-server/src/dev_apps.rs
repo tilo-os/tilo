@@ -493,6 +493,23 @@ pub fn package(app: &str) -> Vec<u8> {
     std::fs::read(&package.tapp).expect("the built .tapp reads")
 }
 
+/// List the run's publisher ([`publisher`]) as the publisher of the apps the system ships, in the
+/// system store `store`: what the image build writes beside the apps it ships. Settings, which
+/// asks to change every setting, holds that capability only when its publisher is listed there, so
+/// a store a test fills with the run's build ships its Settings as an image's does.
+///
+/// # Panics
+/// The list cannot be written.
+pub fn list_as_the_systems_publisher(store: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::create_dir_all(store).expect("the system store's directory");
+    let list = store.join(package_store::system_settings::SYSTEM_APP_PUBLISHERS_FILE);
+    let key = hex::encode(publisher().public_key_bytes());
+    std::fs::write(&list, format!("{key}\n")).expect("the system's app publishers");
+    std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o644))
+        .expect("the system's app publishers are the store's own");
+}
+
 /// Install the apps `apps` names, by package id, from the run's build ([`built`]): what a
 /// session's tests install when they open some of the apps and not all. The packages they were
 /// built with (Tasks names Contacts) are installed first, as a store installs nothing whose
