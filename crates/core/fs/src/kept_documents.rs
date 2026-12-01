@@ -2,7 +2,8 @@
 //!
 //! Each document of the tree (its own document, chunk 0, and each chunk) is kept in a file of its
 //! own, `<chunk>.automerge`, saved whole now and then ([`KeptDocuments::keep`]): saving walks the
-//! document, so it is not done on every change of a tree of thousands of files. Between two saves
+//! document, so it is not done on every change of a tree of thousands of files, but once its
+//! journal holds as many bytes as its save. Between two saves
 //! each change is added to the document's journal, `<chunk>.changes`, as the namespace makes it
 //! ([`KeptDocuments::journal`], what a mount hands every change to before it answers the request
 //! that made it). Opening reads each document's save and then its journal, so a process killed at
@@ -453,9 +454,9 @@ impl KeptDocuments {
         Ok(())
     }
 
-    /// Save each document of `namespace` that changed since its last save, whole, and let go of
-    /// the journal that save covers. The namespace is locked while the documents are saved to
-    /// memory, not while they are written.
+    /// Save each document of `namespace` whose journal outgrew its save, whole, and let go of
+    /// the journal that save covers ([`save_due`]). The namespace is locked while the documents
+    /// are saved to memory, not while they are written.
     ///
     /// # Errors
     /// A document could not be written; it is saved again next time, and its journal stays.
@@ -474,7 +475,7 @@ impl KeptDocuments {
             let frames = Self::pending(&mut namespace, &kept);
             self.append(&mut kept, frames)?;
             for (chunk, heads) in namespace.document_heads() {
-                if kept.saved.get(&chunk) == Some(&heads) {
+                if kept.saved.get(&chunk) == Some(&heads) || !save_due(&self.dir, chunk)? {
                     continue;
                 }
                 let Some(bytes) = namespace.save_document(chunk) else {
@@ -535,6 +536,26 @@ impl KeptDocuments {
         }
         failed.map_or(Ok(()), Err)
     }
+}
+
+/// Whether document `chunk` is saved whole again: it has no save yet, or its journal holds at
+/// least as many bytes as its save. Saving walks the whole document, so a document saved every
+/// time it changed would cost a large tree its whole size again for every few files written; once
+/// the journal must outgrow the save, each change is saved a bounded number of times however
+/// large the document grows, and opening reads no more journal than save.
+fn save_due(dir: &Path, chunk: TreeChunk) -> io::Result<bool> {
+    let length = |kind: &str| match std::fs::metadata(file(dir, chunk, kind)) {
+        Ok(metadata) => Ok(Some(metadata.len())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    };
+    let Some(saved) = length(SAVED)? else {
+        return Ok(true);
+    };
+    let journaled = length(JOURNAL)?
+        .unwrap_or(0)
+        .saturating_add(length(SET_ASIDE)?.unwrap_or(0));
+    Ok(journaled >= saved)
 }
 
 fn file(dir: &Path, chunk: TreeChunk, kind: &str) -> PathBuf {
@@ -1035,6 +1056,82 @@ mod tests {
         assert_eq!(
             again.readdir(folder).map(|entries| entries.len()),
             Some(302)
+        );
+    }
+
+    /// A document is saved whole again only once its journal outgrew its save: a file written
+    /// into a large folder adds a frame, not a walk of the folder, and every file journaled
+    /// meanwhile is there after a restart.
+    #[test]
+    fn a_document_is_saved_again_once_its_journal_outgrew_its_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, mut namespace) = open(dir.path());
+        let folder = namespace.create_dir(ROOT_INO, "in", 1).unwrap();
+        for n in 0..300 {
+            namespace
+                .create_file(folder, format!("f{n:07}"), None, 1, 1)
+                .unwrap();
+        }
+        let shared = Mutex::new(namespace);
+        kept.keep(&shared).unwrap();
+        let saves = |dir: &Path| -> BTreeMap<TreeChunk, u64> {
+            std::fs::read_dir(dir)
+                .unwrap()
+                .filter_map(|entry| {
+                    let path = entry.unwrap().path();
+                    let chunk = path.file_name()?.to_str()?.strip_suffix(".automerge")?;
+                    Some((chunk.parse().ok()?, std::fs::metadata(&path).ok()?.len()))
+                })
+                .collect()
+        };
+        let first = saves(dir.path());
+        assert!(!first.is_empty());
+
+        // One more file: journaled, and no document is saved again for it.
+        shared
+            .lock_recover()
+            .create_file(folder, "one-more", None, 1, 1)
+            .unwrap();
+        kept.keep(&shared).unwrap();
+        assert_eq!(saves(dir.path()), first, "one file saves no document whole");
+        let journaled: Vec<TreeChunk> = first
+            .keys()
+            .copied()
+            .filter(|chunk| file(dir.path(), *chunk, JOURNAL).exists())
+            .collect();
+        assert!(!journaled.is_empty(), "the file is in a journal");
+
+        // Files enough that a journal outgrows its save: that document is saved, and its
+        // journal goes.
+        let mut n = 0;
+        while journaled.iter().all(|chunk| {
+            std::fs::metadata(file(dir.path(), *chunk, JOURNAL))
+                .is_ok_and(|journal| journal.len() < first[chunk])
+        }) {
+            shared
+                .lock_recover()
+                .create_file(folder, format!("g{n:07}"), None, 1, 1)
+                .unwrap();
+            kept.journal(&shared).unwrap();
+            n += 1;
+        }
+        kept.keep(&shared).unwrap();
+        assert!(
+            journaled
+                .iter()
+                .any(|chunk| !file(dir.path(), *chunk, JOURNAL).exists()
+                    && saves(dir.path())[chunk] > first[chunk]),
+            "the document whose journal outgrew its save is saved again"
+        );
+        let heads = shared.lock_recover().document_heads();
+        drop((kept, shared));
+
+        let (_, mut again) = open(dir.path());
+        assert_eq!(again.document_heads(), heads);
+        let folder = again.lookup(ROOT_INO, "in").unwrap().ino.0;
+        assert_eq!(
+            again.readdir(folder).map(|entries| entries.len()),
+            Some(300 + 1 + n + 2)
         );
     }
 
