@@ -189,6 +189,14 @@ impl Drop for NamespaceGuard<'_> {
 /// ([`QuickFS::with_written_content`]).
 pub type WrittenContent = dyn Fn(u64, Hash) + Send + Sync;
 
+/// What a commit of a stage read of its file as it began, under the hold of the namespace that
+/// found the file still there: the version it replaces, whose chunk tier the new one keeps, and
+/// where the file is.
+struct Committing<'a> {
+    previous: Option<Hash>,
+    path: Option<&'a str>,
+}
+
 /// Commit bookkeeping for one in-memory write buffer. `generation` counts mutations of
 /// the buffer; a buffer whose latest generation is committed is clean and may be
 /// dropped when its last handle closes.
@@ -955,15 +963,23 @@ impl QuickFS {
         if settled(&self.buffer_states().get(&ino).copied().unwrap_or_default()) {
             return Ok(());
         }
-        if self.ns().getattr(ino).is_none() {
-            return Ok(());
-        }
-        let workspace = self.inode_workspace(ino);
+        // Whether the file is still there, where it is and the version it holds, read under one
+        // hold of the namespace: the commit's own steps take it once more, to install.
+        let (path, previous) = {
+            let ns = self.ns_read();
+            if ns.getattr(ino).is_none() {
+                return Ok(());
+            }
+            (ns.path_for(ino), ns.hash_for(ino))
+        };
+        let workspace = path.as_deref().and_then(|path| self.scoped_workspace(path));
         if staged.lock().workspace() != workspace {
             return Err(libc::EXDEV);
         }
-        if workspace.is_some() {
-            self.check_access(ino, Access::Write)?;
+        if workspace.is_some()
+            && let Some(path) = &path
+        {
+            self.check_path(path, Access::Write)?;
         }
         if let Err(error) = self.fill_stage(&staged) {
             self.buffer_states().entry(ino).or_default().failure = Some(EIO);
@@ -996,9 +1012,12 @@ impl QuickFS {
                 }
             };
         }
-        match self.commit_buffer(ino, &mut guard, adopt) {
-            Ok(()) => {
-                let committed_hash = self.ns().hash_for(ino);
+        let base = Committing {
+            previous,
+            path: path.as_deref(),
+        };
+        match self.commit_buffer(ino, &mut guard, adopt, &base) {
+            Ok(committed_hash) => {
                 if let Some(current) = self.buffer_states().get_mut(&ino) {
                     current.committed = Some(state.generation);
                     current.staged = None;
@@ -1414,18 +1433,36 @@ impl QuickFS {
     }
 
     /// Create the file `name` in `parent` with `mode` as a FUSE `create` does, open for
-    /// writing with an empty stage. Returns its inode.
-    fn create_for_write(&self, parent: u64, name: &[u8], mode: u32) -> Result<u64, i32> {
-        // The file is the open file's until it is closed: kept with its close.
-        let ino = self
-            .ns_held()
-            .create_file(parent, name, None, 0, now_ms())
-            .ok_or(ENOENT)?;
-        self.set_mode(ino, mode)?;
-        let stage = self
-            .empty_stage()
-            .with_workspace(self.inode_workspace(ino))
-            .shared();
+    /// writing with an empty stage. Returns its inode, its attributes and its path: the file is
+    /// made, given its mode and read back under one hold of the namespace, which every other
+    /// request of the mount waits on.
+    fn create_for_write(
+        &self,
+        parent: u64,
+        name: &[u8],
+        mode: u32,
+    ) -> Result<(u64, FileAttr, Option<String>), i32> {
+        let (ino, attr, path) = {
+            // The file is the open file's until it is closed: kept with its close.
+            let mut ns = self.ns_held();
+            let ino = ns
+                .create_file(parent, name, None, 0, now_ms())
+                .ok_or(ENOENT)?;
+            let record = ns.document_id_for(ino).ok_or(EIO)?;
+            let attrs = crate::namespace::PosixAttrs::of_local(mode, false, false);
+            if ns
+                .posix_attrs(record)
+                .unwrap_or_else(|| crate::namespace::PosixAttrs::default_for(false))
+                != attrs
+                && !ns.put_posix_attrs(record, &attrs)
+            {
+                return Err(EIO);
+            }
+            let attr = ns.getattr(ino).ok_or(EIO)?;
+            (ino, attr, ns.path_for(ino))
+        };
+        let workspace = path.as_deref().and_then(|path| self.scoped_workspace(path));
+        let stage = self.empty_stage().with_workspace(workspace).shared();
         self.buffers().insert(ino, stage);
         self.buffer_states().insert(
             ino,
@@ -1434,7 +1471,7 @@ impl QuickFS {
                 ..BufferState::default()
             },
         );
-        Ok(ino)
+        Ok((ino, attr, path))
     }
 
     /// What a FUSE `getattr` answers for `ino` (through kernel handle `fh`, when it has
@@ -1704,20 +1741,24 @@ impl QuickFS {
     /// Commit a complete stage: ingest it as chunked content (a file-backed stage straight
     /// from its file). With `adopt`, a stage file becomes the content entry itself and the
     /// stage is retired: reads still answer from it, writes open a stage of their own.
-    /// Returns the errno the writer should see when the bytes did not become the file's
-    /// committed content.
-    fn commit_buffer(&self, ino: u64, stage: &mut WriteStage, adopt: bool) -> Result<(), i32> {
+    /// `base` is what the caller read of the file as the commit began. Answers the version
+    /// now committed, or the errno the writer should see when the bytes did not become the
+    /// file's committed content.
+    fn commit_buffer(
+        &self,
+        ino: u64,
+        stage: &mut WriteStage,
+        adopt: bool,
+        base: &Committing<'_>,
+    ) -> Result<Option<Hash>, i32> {
         let tracing = crate::hydration::tracing_writes();
         let began = std::time::Instant::now();
         let workspace = stage.workspace();
-        let previous = self
-            .version_base(ino, workspace)
-            .map_err(|error| commit_errno(&error))?;
         let source = stage
             .source(adopt && stage.is_file_backed())
             .map_err(|error| commit_errno(&error))?;
         let (stored, adopted) = self
-            .store_version_blocking(source, previous, workspace)
+            .store_version_blocking(source, base.previous, workspace)
             .map_err(|error| {
                 eprintln!("storing a version of inode {ino} failed: {error}");
                 commit_errno(&error)
@@ -1726,63 +1767,38 @@ impl QuickFS {
         if adopted {
             stage.retire();
         }
-        // The bytes are stored once; only the namespace step is retried when a revision moved
-        // under it, since the stage's file has belonged to the store since it was moved.
-        Self::commit_retrying(ino, || {
-            self.install_version(ino, stored, now_ms(), None, workspace)
-        })?;
+        self.install_version(ino, stored, now_ms(), None, workspace)
+            .map_err(|error| {
+                eprintln!("commit of inode {ino} failed: {error}");
+                commit_errno(&error)
+            })?;
         if tracing {
             eprintln!(
                 "commit of inode {ino}: its bytes in {stored_at:?}, its name in {:?}",
                 began.elapsed().saturating_sub(stored_at)
             );
         }
-        self.remember_staged_metadata(ino, stage);
-        Ok(())
-    }
-
-    /// Run `commit` until it succeeds or fails for good. `EBUSY` means the committed revision
-    /// moved under the commit (a remote replay or a concurrent local commit); the bytes
-    /// still have to land, so it is tried again against the new revision.
-    fn commit_retrying(ino: u64, mut commit: impl FnMut() -> io::Result<()>) -> Result<(), i32> {
-        let mut attempts = 0_u8;
-        loop {
-            match commit() {
-                Ok(()) => return Ok(()),
-                Err(error) if commit_errno(&error) == EBUSY && attempts < 3 => {
-                    attempts = attempts.saturating_add(1);
-                }
-                Err(error) => {
-                    eprintln!("commit of inode {ino} failed: {error}");
-                    return Err(commit_errno(&error));
-                }
-            }
+        let committed = stored.map(|(hash, _)| hash);
+        if let (Some(path), Some(hash)) = (base.path, committed) {
+            self.remember_staged_metadata(ino, path, hash, stage);
         }
+        Ok(committed)
     }
 
-    fn remember_staged_metadata(&self, ino: u64, stage: &WriteStage) {
-        let (document_id, name, hash) = {
-            let ns = self.ns();
-            let Some(document_id) = ns.document_id_for(ino) else {
-                return;
-            };
-            let Some(path) = ns.path_for(ino) else {
-                return;
-            };
-            let Some(hash) = ns.hash_for(ino) else {
-                return;
-            };
-            drop(ns);
-            let name = path.rsplit('/').next().unwrap_or_default().to_owned();
-            (document_id, name, hash)
-        };
-        if !crate::rich_metadata::recognizes(&name) {
+    /// Keep what `stage`, just committed to `ino` at `path` as `hash`, says of itself, when its
+    /// name is of a kind whose properties are read.
+    fn remember_staged_metadata(&self, ino: u64, path: &str, hash: Hash, stage: &WriteStage) {
+        let name = path.rsplit('/').next().unwrap_or_default();
+        if !crate::rich_metadata::recognizes(name) {
             return;
         }
+        let Some(document_id) = self.ns_read().document_id_for(ino) else {
+            return;
+        };
         let Ok(prefix) = stage.prefix(crate::rich_metadata::MAX_METADATA_SCAN_BYTES as u64) else {
             return;
         };
-        if let Some(properties) = crate::rich_metadata::extract(&name, &prefix) {
+        if let Some(properties) = crate::rich_metadata::extract(name, &prefix) {
             self.rich_metadata.lock_recover().insert(
                 document_id,
                 (fs_protocol::ContentHash(*hash.as_bytes()), properties),
@@ -2137,13 +2153,14 @@ impl QuickFS {
         .ok()
     }
 
-    /// Tell the availability record of `ino`, when this mount keeps one, that its content is
-    /// now `hash`.
-    fn note_current_content(&self, ino: u64, hash: Option<Hash>) {
-        let Some(registry) = &self.availability else {
-            return;
-        };
-        let Some(document_id) = self.ns().document_id_for(ino) else {
+    /// Tell the availability record of the file `document_id`, when this mount keeps one, that
+    /// its content is now `hash`.
+    fn note_current_content(
+        &self,
+        document_id: Option<fs_protocol::FileDocumentId>,
+        hash: Option<Hash>,
+    ) {
+        let (Some(registry), Some(document_id)) = (&self.availability, document_id) else {
             return;
         };
         registry.lock_recover().update_current_content(
@@ -3369,7 +3386,8 @@ impl QuickFS {
     }
 
     /// Make the stored version `stored` the content of `ino`, published in one change with the
-    /// node's size and mtime. `EBUSY` when the committed revision moved under it.
+    /// node's size and mtime, under one hold of the namespace: whatever another commit or a
+    /// remote replay made the file's version before it, this one is the file's after it.
     #[allow(
         clippy::significant_drop_tightening,
         reason = "content publication and namespace replacement must preserve the previous committed revision on failure"
@@ -3396,12 +3414,11 @@ impl QuickFS {
             self.check_access(ino, Access::Write)
                 .map_err(crate::errno::error)?;
         }
-        let (expected_hash, expected_len, stamp) = {
-            let ns = self.ns();
+        let document_id = {
+            let mut ns = self.ns();
             self.check_version_scope(&ns, ino, workspace)?;
-            let expected_hash = ns.hash_for(ino);
             let attr = ns.getattr(ino).ok_or_else(|| crate::errno::error(ENOENT))?;
-            if expected_hash == hash && attr.size == byte_len {
+            if ns.hash_for(ino) == hash && attr.size == byte_len {
                 return Ok(());
             }
             // Signed metadata times never go backwards: a file given an older mtime than its
@@ -3410,28 +3427,19 @@ impl QuickFS {
                 .mtime
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-            (expected_hash, attr.size, mtime_ms.max(current_ms))
-        };
-        {
-            let mut ns = self.ns();
-            self.check_version_scope(&ns, ino, workspace)?;
-            let current_len = ns.getattr(ino).map(|attr| attr.size);
-            let installed = ns.hash_for(ino) == hash && current_len == Some(byte_len);
-            if !installed
-                && (ns.hash_for(ino) != expected_hash || current_len != Some(expected_len))
-            {
-                return Err(crate::errno::error(EBUSY));
-            }
+            let stamp = mtime_ms.max(current_ms);
+            let document_id = ns.document_id_for(ino);
             if let Some(fence) = fence
-                && let Some(record) = ns.document_id_for(ino)
+                && let Some(record) = document_id
                 && !ns.put_version_fence(record, hash.map(|h| *h.as_bytes()), byte_len, fence)
             {
                 return Err(io::Error::other("could not tag the version with its lease"));
             }
             ns.set_content(ino, hash.as_ref(), byte_len, stamp);
-        }
+            document_id
+        };
         self.wrote_content(ino, hash);
-        self.note_current_content(ino, hash);
+        self.note_current_content(document_id, hash);
         self.publish();
         Ok(())
     }

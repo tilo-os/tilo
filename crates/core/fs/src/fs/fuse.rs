@@ -1032,12 +1032,10 @@ impl QuickFS {
         };
         let writer = self.admit_writer(pid, None, fs_protocol::file_action::verbs::NEW_FILE)?;
         self.check_new_name(parent, name)?;
-        let ino = self.create_for_write(parent, name, mode)?;
-        let attr = self.ns().getattr(ino).ok_or(EIO)?;
+        let (_, attr, opened_path) = self.create_for_write(parent, name, mode)?;
         self.publish();
         drop(writer);
         let handle = self.next_file_handle.fetch_add(1, Ordering::Relaxed);
-        let opened_path = self.ns().path_for(attr.ino.0);
         if let Some(opened_path) = opened_path {
             self.open_file_handles.lock_recover().insert(
                 handle,

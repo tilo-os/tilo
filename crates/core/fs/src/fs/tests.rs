@@ -1957,7 +1957,8 @@ mod write_stage_tests {
                     let name = format!("{what}.{ext}");
                     let ino = fs
                         .create_for_write(ROOT_INO, name.as_bytes(), 0o644)
-                        .unwrap();
+                        .unwrap()
+                        .0;
                     if !bytes.is_empty() {
                         assert_eq!(
                             fs.write_buffer(ino, 0, bytes),
