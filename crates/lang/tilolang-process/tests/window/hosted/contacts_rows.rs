@@ -106,4 +106,27 @@ fn an_added_mailbox_takes_the_keyboard_and_what_is_typed_next() {
         !shown.iter().any(|(_, value)| value.contains("Lovelaceada")),
         "no letter of the address went into the name: {shown:?}"
     );
+
+    // The person goes on to the next field, as the walk does: the keyboard follows their click,
+    // and the new mailbox keeps only its address.
+    press_drawn(
+        &mut session,
+        "Organization",
+        Some(ui::accesskit::Role::TextInput),
+    );
+    session.window.type_text("Analytical Engines");
+    session.settle();
+    let (shown, focused) = fields(&mut session);
+    assert!(
+        shown
+            .iter()
+            .any(|(name, value)| name == MAILBOX && value == "ada@example.org"),
+        "the mailbox keeps only its address once the person clicked on: {shown:?} ({focused:?})"
+    );
+    assert!(
+        shown
+            .iter()
+            .any(|(name, value)| name != MAILBOX && value == "Analytical Engines"),
+        "what is typed after the click is the field clicked: {shown:?} ({focused:?})"
+    );
 }
