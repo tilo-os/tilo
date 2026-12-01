@@ -93,7 +93,10 @@ impl AppBrokerState {
             .unwrap_or_default();
         for offload in queued {
             let state = Arc::clone(self);
-            tokio::task::spawn_local(async move { state.run_offload(offload).await });
+            tokio::task::spawn_local(super::load::named(
+                super::load::Running::Offload,
+                async move { state.run_offload(offload).await },
+            ));
         }
     }
 

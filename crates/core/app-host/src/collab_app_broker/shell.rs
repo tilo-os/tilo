@@ -177,7 +177,10 @@ pub(super) async fn serve(
             }
             _ => None,
         };
-        let answered = answering.spawn_local(answer_frame(shell.clone(), frame, done));
+        let answered = answering.spawn_local(super::load::named(
+            super::load::Running::ShellCall,
+            answer_frame(shell.clone(), frame, done),
+        ));
         if let Some(invocation) = own {
             shell.running.borrow_mut().insert(invocation, answered);
         }
@@ -627,14 +630,17 @@ fn vouch_for(
     let app = handed
         .as_ref()
         .map_or_else(String::new, |handed| handed.launch.app.clone());
-    tokio::task::spawn_local(async move {
-        if let Err(error) =
-            super::session::drive_connection(stream, state, directories, peer_id, None, handed)
-                .await
-        {
-            tracing::warn!(%app, "collaboration broker: peer-{peer_id} disconnected: {error}");
-        }
-    });
+    tokio::task::spawn_local(super::load::named(
+        super::load::Running::Connection,
+        async move {
+            if let Err(error) =
+                super::session::drive_connection(stream, state, directories, peer_id, None, handed)
+                    .await
+            {
+                tracing::warn!(%app, "collaboration broker: peer-{peer_id} disconnected: {error}");
+            }
+        },
+    ));
     Ok(ShellReply::Vouched)
 }
 

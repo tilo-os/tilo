@@ -232,7 +232,10 @@ impl BusySince {
                     if busy.since().is_some_and(|since| {
                         tilo_clock::now().saturating_duration_since(since) >= Self::STALLED
                     }) {
-                        crate::shell::dumped_stall("the broker's local set has not moved");
+                        crate::shell::dumped_stall(&format!(
+                            "the broker's local set has not moved; it is running {}",
+                            super::load::running()
+                        ));
                     }
                 }
             });
@@ -278,30 +281,33 @@ fn serve_admitted_workers(
         let state = Arc::clone(state);
         let directories = Rc::clone(directories);
         let peer_id = state.next_peer_id();
-        tokio::task::spawn_local(async move {
-            let result = async {
-                let stream =
-                    tilo_socket::tokio::from_std(worker.stream).map_err(BrokerError::from)?;
-                drive_connection(
-                    stream,
-                    state,
-                    directories,
-                    peer_id,
-                    Some(worker.binding),
-                    None,
-                )
-                .await
-            }
-            .await;
-            if let Err(error) = result {
-                tracing::warn!(
-                    peer_id,
-                    phase = "local_worker_rpc",
-                    error_class = error.kind.as_str(),
-                    "collaboration broker: local worker disconnected"
-                );
-            }
-        });
+        tokio::task::spawn_local(super::load::named(
+            super::load::Running::Worker,
+            async move {
+                let result = async {
+                    let stream =
+                        tilo_socket::tokio::from_std(worker.stream).map_err(BrokerError::from)?;
+                    drive_connection(
+                        stream,
+                        state,
+                        directories,
+                        peer_id,
+                        Some(worker.binding),
+                        None,
+                    )
+                    .await
+                }
+                .await;
+                if let Err(error) = result {
+                    tracing::warn!(
+                        peer_id,
+                        phase = "local_worker_rpc",
+                        error_class = error.kind.as_str(),
+                        "collaboration broker: local worker disconnected"
+                    );
+                }
+            },
+        ));
     }
 }
 
@@ -342,6 +348,7 @@ pub(super) async fn serve_broker_thread(
     // and whether what it read includes an input nothing announces.
     let mut checking: Option<tokio::task::JoinHandle<(std::time::Instant, u64, bool)>> = None;
     loop {
+        super::load::noting(super::load::Running::Turn);
         let now = tilo_clock::now();
         let epoch = tilo_identity::policy_change::epoch();
         if checking.is_none() && policy.due(now, epoch).is_some_and(|due| due <= now) {
@@ -385,6 +392,7 @@ pub(super) async fn serve_broker_thread(
             recheck = Some(now);
         }
         let deadline = broker_turn_deadline(recheck, state.next_invocation_deadline());
+        super::load::noting(super::load::Running::Select);
         let stream = tokio::select! {
             biased;
             checked = async {
@@ -424,12 +432,16 @@ pub(super) async fn serve_broker_thread(
         let state = Arc::clone(&state);
         let directories = Rc::clone(&directories);
         let peer_id = state.next_peer_id();
-        tokio::task::spawn_local(async move {
-            if let Err(e) = drive_connection(stream, state, directories, peer_id, None, None).await
-            {
-                tracing::warn!("collaboration broker: peer-{peer_id} disconnected: {e}");
-            }
-        });
+        tokio::task::spawn_local(super::load::named(
+            super::load::Running::Connection,
+            async move {
+                if let Err(e) =
+                    drive_connection(stream, state, directories, peer_id, None, None).await
+                {
+                    tracing::warn!("collaboration broker: peer-{peer_id} disconnected: {e}");
+                }
+            },
+        ));
     }
 }
 

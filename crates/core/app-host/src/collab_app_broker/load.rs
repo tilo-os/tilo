@@ -142,7 +142,7 @@ pub(super) fn counted<R>(kind: &str, work: impl FnOnce() -> R) -> R {
 /// held this thread, beside `before`, the time taken to start it.
 #[expect(
     clippy::future_not_send,
-    reason = "a connection's answers run on the broker's LocalSet, which counts them"
+    reason = "a connection's answers run on the broker's `LocalSet`, which counts them"
 )]
 pub(super) async fn timed<T>(
     kind: String,
@@ -267,5 +267,101 @@ mod tests {
         assert_eq!(store_command(br#" "RecordSealed""#), "RecordSealed");
         assert_eq!(store_command(br#"{"a b":1}"#), "?");
         assert_eq!(store_command(b"[]"), "?");
+    }
+}
+
+/// What the broker's `LocalSet` is doing, for a stall dump: which task it is polling, or the
+/// turn itself. A set that does not park for seconds says here where it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum Running {
+    /// The turn: ranking workers, taking its work, draining offloads.
+    Turn = 1,
+    /// Waiting in the turn's select for the next wake.
+    Select = 2,
+    /// Answering one connection's frames.
+    Connection = 3,
+    /// Writing a connection's frames to its endpoint.
+    Wire = 4,
+    /// Following a subscription's feed.
+    Pump = 5,
+    /// Answering one of a shell's calls.
+    ShellCall = 6,
+    /// Answering an ask of an application's action directory.
+    DirectoryAsk = 7,
+    /// Running an invocation an app offloaded to another device.
+    Offload = 8,
+    /// Serving a worker the host admitted.
+    Worker = 9,
+}
+
+impl Running {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Turn => "the turn",
+            Self::Select => "the turn's select",
+            Self::Connection => "a connection",
+            Self::Wire => "a connection's frames",
+            Self::Pump => "a subscription's feed",
+            Self::ShellCall => "a shell's call",
+            Self::DirectoryAsk => "an action directory ask",
+            Self::Offload => "an offloaded invocation",
+            Self::Worker => "an admitted worker",
+        }
+    }
+
+    fn of(value: u8) -> &'static str {
+        match value {
+            1 => Self::Turn.name(),
+            2 => Self::Select.name(),
+            3 => Self::Connection.name(),
+            4 => Self::Wire.name(),
+            5 => Self::Pump.name(),
+            6 => Self::ShellCall.name(),
+            7 => Self::DirectoryAsk.name(),
+            8 => Self::Offload.name(),
+            9 => Self::Worker.name(),
+            _ => "nowhere it knows",
+        }
+    }
+}
+
+/// What the broker's `LocalSet` last polled, on its own thread.
+static RUNNING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Say that the broker's `LocalSet` is running `running` from now.
+pub(super) fn noting(running: Running) {
+    RUNNING.store(running as u8, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What the broker's `LocalSet` is running now, as a stall dump reads it.
+pub(super) fn running() -> &'static str {
+    Running::of(RUNNING.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// [`running`]'s future: polls `inner`, saying so each time.
+pub(super) struct Named<F> {
+    running: Running,
+    inner: Pin<Box<F>>,
+}
+
+impl<F: Future> Future for Named<F> {
+    type Output = F::Output;
+
+    fn poll(
+        self: Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<F::Output> {
+        let this = self.get_mut();
+        noting(this.running);
+        this.inner.as_mut().poll(context)
+    }
+}
+
+/// `inner`, polled as `running`.
+pub(super) fn named<F: Future>(running: Running, inner: F) -> Named<F> {
+    Named {
+        running,
+        inner: Box::pin(inner),
     }
 }

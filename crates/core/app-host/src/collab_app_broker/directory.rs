@@ -1045,7 +1045,9 @@ impl AppBrokerState {
             };
             let state = Arc::clone(self);
             let directories = Rc::clone(directories);
-            tokio::task::spawn_local(async move {
+            tokio::task::spawn_local(super::load::named(
+                super::load::Running::DirectoryAsk,
+                async move {
                 match request {
                     // Admission waits for its journal write, and an app's open for the
                     // launcher: both block, so they run beside this loop, which goes on
@@ -1114,7 +1116,8 @@ impl AppBrokerState {
                         reply.send(response);
                     }
                 }
-            });
+            },
+            ));
         }
     }
     /// Shell-local counterpart to the wire `queryActionDirectory` method.

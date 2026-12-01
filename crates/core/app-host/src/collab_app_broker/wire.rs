@@ -5,7 +5,7 @@
 
 #![allow(
     clippy::future_not_send,
-    reason = "connections, channels and their calls live on the broker's LocalSet and never cross a thread"
+    reason = "connections, channels and their calls live on the broker's `LocalSet` and never cross a thread"
 )]
 #![allow(
     clippy::wildcard_imports,
@@ -1709,7 +1709,7 @@ impl WireConnection {
             return self.answer(call);
         };
         let connection = Rc::clone(self);
-        tokio::task::spawn_local(async move {
+        tokio::task::spawn_local(super::load::named(super::load::Running::Wire, async move {
             match opened
                 .get_or_try_init(|| connection.open_record(record))
                 .await
@@ -1722,7 +1722,7 @@ impl WireConnection {
                     });
                 }
             }
-        });
+        }));
     }
 
     /// Answer one call on what this connection holds. A reply, and the events a subscription it
@@ -1856,7 +1856,7 @@ impl WireConnection {
         };
         let frames = self.frames.clone();
         let before = tilo_clock::now().saturating_duration_since(started);
-        tokio::task::spawn_local(async move {
+        tokio::task::spawn_local(super::load::named(super::load::Running::Wire, async move {
             let began = tilo_clock::now();
             let result = super::load::timed(kind, before, answer).await;
             let took = tilo_clock::now().saturating_duration_since(began);
@@ -1872,7 +1872,7 @@ impl WireConnection {
             if frames.send(HostFrame::Reply { id, result }).is_err() {
                 tracing::warn!(id, "a call's answer found its connection gone");
             }
-        });
+        }));
     }
 
     #[expect(
@@ -1955,28 +1955,35 @@ impl WireConnection {
                 let task = match topic {
                     Topic::Context => {
                         let feed = session.context_feed().map_err(failed)?;
-                        tokio::task::spawn_local(pump(feed, id, frames, |update| {
-                            Some(Event::Context(update))
-                        }))
+                        tokio::task::spawn_local(super::load::named(
+                            super::load::Running::Pump,
+                            pump(feed, id, frames, |update| Some(Event::Context(update))),
+                        ))
                     }
                     Topic::Invocations { stable_ids } => {
                         let (stream, end) = session.invocation_feed(stable_ids).map_err(failed)?;
                         self.invocation_ends.borrow_mut().insert(id, end);
-                        tokio::task::spawn_local(pump_pulled(stream, id, frames, Event::Invocation))
+                        tokio::task::spawn_local(super::load::named(
+                            super::load::Running::Pump,
+                            pump_pulled(stream, id, frames, Event::Invocation),
+                        ))
                     }
                     Topic::Content => {
                         let feed = session.subscribe_content().map_err(failed)?;
-                        tokio::task::spawn_local(pump(
-                            feed,
-                            id,
-                            frames,
-                            |news: tilo_workspace_service::content::ContentNews| {
-                                Some(Event::Content {
-                                    hash: news.hash,
-                                    state: news.state,
-                                    bytes: news.bytes,
-                                })
-                            },
+                        tokio::task::spawn_local(super::load::named(
+                            super::load::Running::Pump,
+                            pump(
+                                feed,
+                                id,
+                                frames,
+                                |news: tilo_workspace_service::content::ContentNews| {
+                                    Some(Event::Content {
+                                        hash: news.hash,
+                                        state: news.state,
+                                        bytes: news.bytes,
+                                    })
+                                },
+                            ),
                         ))
                     }
                 };
