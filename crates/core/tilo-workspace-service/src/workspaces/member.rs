@@ -2731,7 +2731,7 @@ impl Workspaces {
     /// Sync the member copy `state` holds with the device serving it, as `device`:
     /// take in what that device sends, and answer it as a member answers. Asked
     /// again for a copy already synced, the copy's new enrollment alone syncs it.
-    #[expect(
+    #[allow(
         clippy::too_many_lines,
         reason = "the copy's link, writes, redials and sync are brought up together"
     )]
@@ -2761,7 +2761,11 @@ impl Workspaces {
         self.recall_member_resources(&mut hosted, Some(&link))
             .await?;
         drop(hosted);
-        self.inner.member.links.lock_recover().insert(workspace_id, link.clone());
+        self.inner
+            .member
+            .links
+            .lock_recover()
+            .insert(workspace_id, link.clone());
         let following = self.follow_member(&name, &link);
         self.keep_member_state(&name, &link);
         let up = tokio::sync::watch::channel(false).0;
@@ -2796,7 +2800,7 @@ impl Workspaces {
                         };
                         reached.member_link_reached(workspace_id);
                         drop(reached);
-                        let made = std::time::Instant::now();
+                        let made = tilo_clock::now();
                         let ended = dialed.run(&link).await;
                         up.send_replace(false);
                         match ended {
