@@ -17,6 +17,7 @@ mod activity;
 mod asking_effects;
 mod canvas;
 mod chat_calls;
+mod chat_owed;
 mod common;
 mod composer;
 mod discord;

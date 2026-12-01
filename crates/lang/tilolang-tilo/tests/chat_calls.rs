@@ -383,7 +383,11 @@ fn each_call_verb_asks_the_window_and_the_window_takes_it_once() {
         ada.commit();
         let mut voice = ada.host.open_resource(&target(&channel), None).unwrap();
         let timers = voice.tree().of_kind("ui.Timer");
-        assert_eq!(timers.len(), 1, "{verb} waits for the window showing the channel");
+        assert_eq!(
+            timers.len(),
+            1,
+            "{verb} waits for the window showing the channel"
+        );
         let clock = timers[0].key.clone();
         voice.fire(&clock, "tick").unwrap();
         ada.commit();
@@ -410,7 +414,11 @@ fn joining_and_a_video_call_and_a_microphone_are_the_windows_steps() {
     ada.commit();
     assert_eq!(steps(&mut voice), vec![CallStep::Join]);
 
-    call(&ada, "select_input", vec![channel.clone(), Value::text("mic-2")]);
+    call(
+        &ada,
+        "select_input",
+        vec![channel.clone(), Value::text("mic-2")],
+    );
     ada.commit();
     voice.poll_patches().unwrap();
     let clock = voice.tree().of_kind("ui.Timer")[0].key.clone();
@@ -433,7 +441,10 @@ fn starting_a_call_makes_the_voice_channel_it_needs() {
     let made = call(&ada, "start_call", vec![all.clone()]);
     ada.commit();
     let made = target(&made);
-    assert!(made.item.is_some(), "the start answers the channel it joined");
+    assert!(
+        made.item.is_some(),
+        "the start answers the channel it joined"
+    );
     let mut voice = ada.host.open_resource(&made, None).unwrap();
     let clock = voice.tree().of_kind("ui.Timer")[0].key.clone();
     voice.fire(&clock, "tick").unwrap();
@@ -446,7 +457,10 @@ fn starting_a_call_makes_the_voice_channel_it_needs() {
     let clock = voice.tree().of_kind("ui.Timer")[0].key.clone();
     voice.fire(&clock, "tick").unwrap();
     ada.commit();
-    assert_eq!(steps(&mut voice), vec![CallStep::Join, CallStep::Camera(true)]);
+    assert_eq!(
+        steps(&mut voice),
+        vec![CallStep::Join, CallStep::Camera(true)]
+    );
 }
 
 /// Call status reads the call's presence: who is in it, and whether the person looking is.

@@ -1453,3 +1453,16 @@ d-jc6hh3vx = Ton an
 d-l7tvnhr2 = Stummschaltung aufheben
     .doc = Bittet das Fenster, das diesen Sprachkanal zeigt, das Mikrofon wieder einzuschalten.
     .did = hob die Stummschaltung eines Anrufs auf
+
+d-tadxjd6q = Die Ansicht erneut schreiben
+    .doc = Schreibt eine Ansicht erneut: ersetzt die Ansicht, die eine deiner Nachrichten trägt, durch eine neue Fassung, sodass dieselbe Nachricht allen Lesenden die neue Ansicht zeigt und die frühere Fassung in der Geschichte der Nachricht bleibt.
+    .did = schrieb eine Ansicht erneut
+    .w-only-whoever-sent-a-view-writes = Nur wer eine Ansicht gesendet hat, schreibt sie erneut
+    .w-the-message-carries-no-view = Die Nachricht trägt keine Ansicht
+    .w-the-view-is-empty = Die Ansicht ist leer
+
+d-tadxjd6q-title = Titel
+
+d-tadxjd6q-definition = Definition
+
+d-qmfgphgo = Ansicht erneut schreiben~present

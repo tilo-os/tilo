@@ -594,22 +594,38 @@ action undeafen(v: VoiceChannel) (icon: .headphones, label: "Undeafen", did: "un
 }
 
 /// Asks the window showing this voice channel to show the camera in its call.
-action camera_on(v: VoiceChannel) (icon: .video, label: "Turn camera on", did: "turned a camera on") {
+action camera_on(v: VoiceChannel) (
+    icon: .video,
+    label: "Turn camera on",
+    did: "turned a camera on",
+) {
     ask_call(v, step: .camera_on)
 }
 
 /// Asks the window showing this voice channel to stop showing the camera in its call.
-action camera_off(v: VoiceChannel) (icon: .video_off, label: "Turn camera off", did: "turned a camera off") {
+action camera_off(v: VoiceChannel) (
+    icon: .video_off,
+    label: "Turn camera off",
+    did: "turned a camera off",
+) {
     ask_call(v, step: .camera_off)
 }
 
 /// Asks the window showing this voice channel to share this device's screen in its call.
-action share_screen(v: VoiceChannel) (icon: .screen_share, label: "Share screen", did: "shared a screen") {
+action share_screen(v: VoiceChannel) (
+    icon: .screen_share,
+    label: "Share screen",
+    did: "shared a screen",
+) {
     ask_call(v, step: .share_screen)
 }
 
 /// Asks the window showing this voice channel to stop sharing this device's screen.
-action stop_sharing_screen(v: VoiceChannel) (icon: .screen_share, label: "Stop sharing screen", did: "stopped sharing a screen") {
+action stop_sharing_screen(v: VoiceChannel) (
+    icon: .screen_share,
+    label: "Stop sharing screen",
+    did: "stopped sharing a screen",
+) {
     ask_call(v, step: .stop_sharing_screen)
 }
 
@@ -660,17 +676,21 @@ action start_video_call(all: Conversations) -> VoiceChannel (
 /// The first voice channel in the sidebar, outside any category first, as [`start_call`] joins
 /// it: none when the workspace has no voice channel.
 fn first_voice(all: Conversations) -> Option<VoiceChannel> {
-    all.channels.flat_map(
-        x -> match x {
-            v: VoiceChannel => [v],
-            c: Category => c.channels.flat_map(y -> match y {
+    all.channels
+        .flat_map(
+            x -> match x {
                 v: VoiceChannel => [v],
+                c: Category => c.channels.flat_map(
+                    y -> match y {
+                        v: VoiceChannel => [v],
+                        ch: TextChannel => [],
+                    },
+                ),
                 ch: TextChannel => [],
-            }),
-            ch: TextChannel => [],
-            d: Direct => [],
-        },
-    ).first()
+                d: Direct => [],
+            },
+        )
+        .first()
 }
 
 /// Asks this device to take `step` in the call held on `v`, unless it is already asked: the
@@ -710,9 +730,7 @@ fn call_step(v: VoiceChannel, a: CallAsk) -> Action {
         screen_call(v, true)
     } else if a.step == .stop_sharing_screen {
         screen_call(v, false)
-    } else {
-        select_call_input(v, a.value)
-    }
+    } else { select_call_input(v, a.value) }
 }
 
 /// Takes an ask back once a window has taken its step, so no second window takes it again.
@@ -1221,6 +1239,21 @@ action send_view(to: TextChannel | Thread | Direct, title: Text, definition: Tex
         t: Thread => t.messages.insert(m),
         d: Direct => d.messages.insert(m),
     }
+}
+
+/// Writes a view again: replaces the view a message of yours carries with a new writing of it,
+/// so the same message shows the new view to everyone who reads it, and the form before stays
+/// with the message's history. Only the message's author writes its view again.
+action rewrite_view(m: Message, title: Text = m.body.excerpt, definition: Text) (
+    icon: .eye,
+    label: "Write the view again",
+    did: "wrote a view again",
+) {
+    require created(m)?.owner == invoker "Only whoever sent a view writes it again"
+    require m.sent_view != "" "The message carries no view"
+    require definition != "" "The view is empty"
+    m.body = RichText(title)
+    m.sent_view = definition
 }
 
 /// Shares one of the person's windows live into a conversation: the shell shares the window with
