@@ -2616,6 +2616,40 @@ tilo_test_env::scenario! {
         assert!(small(None).is_empty());
     }
 
+    phase keys_that_tile_their_pad_take_the_pointers_minimum_across;
+    // A keyboard's keys stand edge to edge, so a finger that lands off one key lands on the next:
+    // ten 32-wide keys across a 320 pad are each a target, held to the pointer's 32 along the row
+    // and a finger's 48 down it. The same keys with room between them, or one key alone, are
+    // held to a finger's 48 both ways.
+    {
+        let pad = |gap: f64, count: usize, height: f64| {
+            let keys: Vec<AccessNode> = (0..count)
+                .map(|at| {
+                    #[expect(clippy::cast_precision_loss, reason = "ten keys")]
+                    let x = at as f64 * (32.0 + gap);
+                    AccessNode::new(Role::Button).with_bounds(Rect::new(
+                        x,
+                        300.0,
+                        x + 32.0,
+                        300.0 + height,
+                    ))
+                })
+                .collect();
+            let mut pad = node("KeyPad", "pad", [0.0, 300.0, 320.0, height], None);
+            pad.semantics = Some(AccessNode::new(Role::Group).with_children(keys));
+            let mut root = node("Column", "root", [0.0, 0.0, 320.0, 568.0], None);
+            root.children = vec![pad];
+            inspect(&root, (320, 568), Some(48.0), 1.0)
+                .into_iter()
+                .filter(|p| p.kind == Kind::SmallHitTarget)
+                .count()
+        };
+        assert_eq!(pad(0.0, 10, 56.0), 0, "tiled keys are targets");
+        assert!(pad(0.0, 10, 40.0) > 0, "a key shorter than a finger down the pad is caught");
+        assert!(pad(4.0, 9, 56.0) > 0, "keys with room between them are caught");
+        assert!(pad(0.0, 1, 56.0) > 0, "one key alone is caught");
+    }
+
     phase an_edge_between_device_pixels_is_found_at_the_outermost_box_it_moves;
     {
         // 20.5 is a device pixel at 2x but not at 1x; 20 + 2/3 is one at 1.5x only.

@@ -599,6 +599,27 @@ fn is_control(node: &InspectionNode) -> bool {
     }
 }
 
+/// Whether the part at `bounds` stands tiled among `parts`, across and down: along that axis
+/// another part meets it edge to edge, and each of its two sides meets one or stands on the edge
+/// of the widget `own` that draws them. A press beside such a part lands on its neighbour, never
+/// on nothing between them.
+fn tiled(bounds: Rect, parts: &[Rect], own: Rect) -> (bool, bool) {
+    let near = |a: f64, b: f64| (a - b).abs() <= 0.5;
+    let beside = |other: &Rect| other.y0 < bounds.y1 - 0.5 && other.y1 > bounds.y0 + 0.5;
+    let above = |other: &Rect| other.x0 < bounds.x1 - 0.5 && other.x1 > bounds.x0 + 0.5;
+    let meets = |side: &dyn Fn(&Rect) -> bool| {
+        parts.iter().any(|other| *other != bounds && side(other))
+    };
+    let left = meets(&|other| beside(other) && near(other.x1, bounds.x0));
+    let right = meets(&|other| beside(other) && near(other.x0, bounds.x1));
+    let top = meets(&|other| above(other) && near(other.y1, bounds.y0));
+    let bottom = meets(&|other| above(other) && near(other.y0, bounds.y1));
+    // A neighbour on one side, and on the other a neighbour or the widget's own edge.
+    let across = (left && (right || near(bounds.x1, own.x1))) || (right && near(bounds.x0, own.x0));
+    let down = (top && (bottom || near(bounds.y1, own.y1))) || (bottom && near(bounds.y0, own.y0));
+    (across, down)
+}
+
 fn interactive(role: tilo_ui_base::a11y::Role) -> bool {
     use tilo_ui_base::a11y::Role;
     matches!(
@@ -1885,22 +1906,29 @@ impl Walk<'_> {
                 .map_or(own, |bounds| own.union(bounds.to_rect()));
             self.small(node, keys, hit, min, &format!("{:?}", semantics.role));
         }
-        // The parts a widget draws itself (a chip's remove button), each with its own bounds. A
-        // part the layout gives no room (a choice a strip holds for its overflow menu) is no
-        // target: nothing can be pressed there.
-        for part in &semantics.children {
-            if interactive(part.role)
-                && !part.state.disabled
-                && let Some(bounds) = part.bounds
-                && has_area(bounds.to_rect())
-            {
-                self.small(
-                    node,
-                    keys,
-                    bounds.to_rect(),
-                    min,
-                    &format!("its {:?}", part.role),
-                );
+        // The parts a widget draws itself (a chip's remove button, a keyboard's keys), each with
+        // its own bounds. A part the layout gives no room (a choice a strip holds for its overflow
+        // menu) is no target: nothing can be pressed there.
+        let parts: Vec<(_, Rect)> = semantics
+            .children
+            .iter()
+            .filter(|part| interactive(part.role) && !part.state.disabled)
+            .filter_map(|part| part.bounds.map(|bounds| (part, bounds.to_rect())))
+            .filter(|(_, bounds)| has_area(*bounds))
+            .collect();
+        let cells: Vec<Rect> = parts.iter().map(|(_, bounds)| *bounds).collect();
+        // Along a side its neighbours meet, a finger that lands off the part lands on the next
+        // one rather than on nothing: the part needs the pointer's minimum there, the HIG's
+        // `min_pointer_target`, as a phone keyboard's ten columns are laid.
+        let floor =
+            f64::from(tilo_ui_base::interaction::InteractionEnvironment::POINTER.minimum_target())
+                .min(min);
+        for (part, bounds) in &parts {
+            let (across, down) = tiled(*bounds, &cells, own);
+            let wide = if across { floor } else { min };
+            let tall = if down { floor } else { min };
+            if bounds.width() < wide - 0.5 || bounds.height() < tall - 0.5 {
+                self.small(node, keys, *bounds, min, &format!("its {:?}", part.role));
             }
         }
     }
