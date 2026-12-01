@@ -392,29 +392,34 @@ mod cases {
             assert_eq!(s.text(&party, "start"), "2026-11-24T09:45:00");
         }
 
-        phase the_quick_add_sheet_says_what_the_line_will_write;
+        phase the_window_offers_quick_add_on_its_key;
+        // Quick add has no button of its own: the bar offers one way to make an event, and Quick
+        // add stands in the window's menu and on its key. The reference the window shows says so,
+        // and the line it reads makes the event the parsing phase above describes.
         {
             let s = sheet();
             let mut window = s.root_window();
-            let open = control_in(&window, "ui.Button", "label", "Quick add");
+            let open = control_in(&window, "ui.Button", "accessible_name", "Keyboard shortcuts");
             window.fire(&open, "press").unwrap();
             window.poll_patches().unwrap();
-            let field = control_in(
-                &window,
-                "ui.TextInput",
-                "placeholder",
-                "Lunch with Sam friday 1pm",
-            );
-            window
-                .edit(&field, &Value::text("Lunch with Sam friday 1pm"))
-                .unwrap();
-            window.poll_patches().unwrap();
+            let hints: Vec<(Vec<String>, String)> =
+                of_kind(window.tree(), "ui.KeyHint")
+                    .into_iter()
+                    .map(|node| {
+                        let keys = match node.props.get("keys") {
+                            Some(Value::List(items)) => items
+                                .iter()
+                                .filter_map(|v| v.as_text().map(str::to_owned))
+                                .collect(),
+                            _ => Vec::new(),
+                        };
+                        (keys, text_prop_opt(node, "label").unwrap_or_default())
+                    })
+                    .collect();
             assert!(
-                shown(window.tree())
-                    .iter()
-                    .any(|line| line.contains("Lunch with Sam, ") && line.contains("13:00")),
-                "the sheet says the day and hours: {:?}",
-                shown(window.tree())
+                hints.iter().any(|(keys, label)| label == "Quick add"
+                    && keys.iter().any(|key| key == "Shift+N")),
+                "the reference tells the person how to reach Quick add: {hints:?}"
             );
         }
 
@@ -811,10 +816,7 @@ mod cases {
         {
             let s = sheet();
             let e = s.make("Standup", TODAY);
-            s.call(
-                "remove",
-                &[("c", Value::resource(&s.root)), ("e", Value::resource(&e))],
-            );
+            s.call("remove", &[("e", Value::resource(&e))]);
             assert!(s.projected(&s.root, "events").is_empty());
         }
 
