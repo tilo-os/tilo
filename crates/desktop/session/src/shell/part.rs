@@ -394,6 +394,7 @@ impl SessionLink {
             .borrow_mut()
             .push_back((ask, tilo_session_core::surface::handled_press()));
         self.handed.set(self.handed.get().wrapping_add(1));
+        tilo_startup_metrics::launch_present_phase("the shell asked");
     }
 
     /// Whether the shell asked something the session has not run yet.
@@ -409,6 +410,7 @@ impl SessionLink {
     pub fn own_call(&self, call: (ActionAddress, serde_json::Map<String, serde_json::Value>)) {
         self.own_calls.borrow_mut().push(call);
         self.handed.set(self.handed.get().wrapping_add(1));
+        tilo_startup_metrics::launch_present_phase("the shell's own call");
     }
 
     /// The person's changes of the shell's own records since the session last took them.
