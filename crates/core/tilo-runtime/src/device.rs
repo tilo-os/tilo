@@ -189,7 +189,8 @@ pub(crate) mod unlock;
 // A vault item released to the app process whose connection asks for it.
 pub(crate) mod store_lane;
 pub(crate) mod vault_release;
-pub(crate) mod version_notice;
+#[doc(hidden)]
+pub mod version_notice;
 #[cfg(target_os = "linux")]
 pub(crate) mod vm_environment;
 pub mod wake;

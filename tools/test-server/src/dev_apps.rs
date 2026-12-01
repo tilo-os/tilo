@@ -26,8 +26,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
+use tilo_app_builder::tilolang_package::{self as package, BuildOptions};
 use tilo_app_package::pack::SigningIdentity;
-use tilolang_cli::package::{self, BuildOptions};
 
 /// The tilolang packages a development session installs, by the directory under `apps/tl` : the
 /// package ids the session's `seeded_apps::APPS` names are these, and the shell is the first:
@@ -81,10 +81,11 @@ const KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 /// The publisher key every package of the run is built and signed with: the test run's own, kept
 /// in a directory named for the program that signs with it, so every build of the run is signed
 /// by one publisher whatever packages it makes. The key file is the one
-/// [`tilolang_cli::identity_at`] writes; each build reads it again, since `SigningIdentity` is
+/// [`tilo_app_builder::tilolang_package::identity_at`] writes; each build reads it again, since `SigningIdentity` is
 /// not `Clone`.
 fn publisher() -> SigningIdentity {
-    tilolang_cli::identity_at(&publisher_dir().join(PUBLISHER)).expect("a publisher key")
+    tilo_app_builder::tilolang_package::identity_at(&publisher_dir().join(PUBLISHER))
+        .expect("a publisher key")
 }
 
 /// Where the run's publisher key stands: the program that signs with it is the run, so a build
@@ -326,8 +327,11 @@ fn revision(apps: &[&str]) -> String {
     // (the same resolution it copies to its scratch directory).
     let mut files = Vec::new();
     for app in apps {
-        let dirs = tilolang_cli::package_dirs(&packages.join(app), std::slice::from_ref(&packages))
-            .unwrap_or_else(|error| panic!("{app}'s packages resolve: {error}"));
+        let dirs = tilo_app_builder::tilolang_package::package_dirs(
+            &packages.join(app),
+            std::slice::from_ref(&packages),
+        )
+        .unwrap_or_else(|error| panic!("{app}'s packages resolve: {error}"));
         for dir in dirs {
             files_below(&dir, &mut files);
         }
@@ -392,8 +396,9 @@ fn build_into(dir: &Path, apps: &[&str]) {
     for app in apps {
         // A build writes the package's ids lock and source catalogue, so the tree's own copy is
         // never built: a scratch copy of the package and of the packages it uses.
-        let dirs = tilolang_cli::package_dirs(&packages().join(app), &[packages()])
-            .unwrap_or_else(|error| panic!("{app}'s packages resolve: {error}"));
+        let dirs =
+            tilo_app_builder::tilolang_package::package_dirs(&packages().join(app), &[packages()])
+                .unwrap_or_else(|error| panic!("{app}'s packages resolve: {error}"));
         for dir in &dirs {
             let name = dir.file_name().expect("a package directory is named");
             let target = source.join(name);

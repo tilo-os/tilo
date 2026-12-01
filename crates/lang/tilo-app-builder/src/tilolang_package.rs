@@ -19,6 +19,39 @@ use tilolang::{OsEntropy, PackageMeta};
 use tilolang_tilo::bundle::{Bundle, ICON_FILE};
 
 pub const RUNTIME_BIN: &str = "bin/tilolang-process";
+
+/// The package directories [`tilolang_tilo::platform::compile`] reads for `dir`: the ones to watch.
+pub fn package_dirs(dir: &Path, search: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let published =
+        tilolang_tilo::platform::published_packages(&tilolang::source::search_of(dir, search))?;
+    tilolang::source::dependency_order_with(dir, search, &tilolang::source::apps_of(&published))
+}
+
+/// The signing identity in the publisher key file at `path` ([`registry_types::key_file`]).
+pub fn load_identity(path: &Path) -> Result<SigningIdentity, String> {
+    SigningIdentity::from_key_file(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The identity at `path`, made the first time it is asked
+/// for: a development publisher key kept by its owner only.
+pub fn identity_at(path: &Path) -> Result<SigningIdentity, String> {
+    if path.exists() {
+        return load_identity(path);
+    }
+    let mut seed = [0_u8; 32];
+    getrandom::fill(&mut seed).map_err(|e| format!("no randomness for a key: {e}"))?;
+    let text = registry_types::key_file::encode(&ed25519_dalek::SigningKey::from_bytes(&seed));
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("{}: a key file has a directory", path.display()))?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    match tilo_files::native::atomic::create_private(path, text.as_bytes()) {
+        Ok(()) => Ok(SigningIdentity::from_seed(&seed)),
+        // Another command made the key first: it is whole, as it was published whole.
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => load_identity(path),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
 /// The tilolang runtime a build names its apps run on: the build this tool's own tilolang side
 /// is ([`tilolang_tilo::runtime`]), keyed by the standard library it compiles with, so what it
 /// builds and what a host carries are one id.
@@ -1036,13 +1069,13 @@ schemes = [{providers_schemes}]
 /// Where an app's link-opening action is offered: the root's published resource, the root's kind,
 /// and the system action and parameter a shell names. `None` when the package declares no
 /// `open_link` on a root with the link as its one text argument.
-pub(crate) struct LinkOffer {
+pub struct LinkOffer {
     pub resource: String,
     pub kind: String,
 }
 
 /// [`LinkOffer`] for `meta`, if it declares one.
-pub(crate) fn link_offer(meta: &PackageMeta) -> Option<LinkOffer> {
+pub fn link_offer(meta: &PackageMeta) -> Option<LinkOffer> {
     use tilolang_tilo::meta::MetaExt as _;
     let root = tilolang_tilo::meta::open_link_root(meta)?;
     Some(LinkOffer {
@@ -1208,13 +1241,12 @@ pub fn carried_apps(
     identity: Option<&Path>,
     out: &Path,
 ) -> Result<Vec<PathBuf>, String> {
-    let dirs =
-        tilo_app_builder::android::tilolang_apps(app_dir).map_err(|error| format!("{error:#}"))?;
+    let dirs = crate::android::tilolang_apps(app_dir).map_err(|error| format!("{error:#}"))?;
     if dirs.is_empty() {
         return Ok(Vec::new());
     }
     let publisher = match identity {
-        Some(path) => crate::identity_at(path)?,
+        Some(path) => identity_at(path)?,
         None => match app_registry::publisher::key::discover(
             &app_registry::publisher::key::machine_store(),
         )
@@ -1512,7 +1544,7 @@ fn compiled(
     options: &BuildOptions,
     compile_as: &[(String, String)],
 ) -> Result<Vec<tilolang::source::BuiltPackage>, String> {
-    let (built, _) = crate::compile_for(
+    let (built, _) = tilolang_tilo::platform::compile_for(
         &options.dir,
         &options.search,
         compile_as,

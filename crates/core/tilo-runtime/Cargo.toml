@@ -369,7 +369,6 @@ tilo-web-search = { path = "../../integrations/tilo-web-search", features = ["fi
 tilo-automerge = { workspace = true, features = ["heap-probe"] }
 tilo-files = { path = "../../platform/tilo-files", features = ["test-support"] }
 tilo-clock = { path = "../../platform/tilo-clock", features = ["test-support"] }
-ui = { package = "tilo-ui", path = "../../ui/ui-core", features = ["test-support", "model", "host"] }
 tilo-mcp = { path = "../tilo-mcp", features = ["test-support"] }
 # The action provider the workspace tests answer with.
 tilo-actions = { path = "../actions", features = ["test-support"] }
@@ -392,11 +391,10 @@ tilo-test-env = { path = "../../../tools/test-env" }
 tilo-environment = { path = "../environment" }
 # The Thunderbird profile a migration test's home holds.
 tilo-migrate = { path = "../../import/migrate", features = ["fixture"] }
-# Builds the tilolang apps a test's device has installed, and the runtime bundles they run on.
-tilolang-cli = { path = "../../lang/tilolang-cli", default-features = false }
 runtime-bundle = { package = "tilo-runtime-bundle", path = "../runtime-bundle" }
-# A server on this machine's loopback, which is what a test's devices relay through.
-test-server = { path = "../../../tools/test-server" }
+# A server on this machine's loopback, which is what a test's devices relay through, and the
+# headless tilolang app packager (`apps`) the tests install fixtures with.
+test-server = { path = "../../../tools/test-server", features = ["apps"] }
 # The integration tests start hosts that keep more on their own endpoints, as test-server does.
 tilo-runtime = { path = ".", features = ["test-support"] }
 # Paused time drives the watch lease's expiry.

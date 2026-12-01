@@ -29,6 +29,8 @@ pub mod server;
 #[cfg(feature = "apps")]
 pub use daemon::ServerDaemon;
 pub use server::Server;
+#[cfg(feature = "apps")]
+pub use tilo_app_builder::tilolang_package;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier, OnceLock, mpsc};

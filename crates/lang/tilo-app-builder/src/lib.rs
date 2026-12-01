@@ -35,6 +35,7 @@ pub mod sources;
 pub mod standalone;
 pub mod targets;
 pub mod tilo;
+pub mod tilolang_package;
 
 const TL_STARTER_APP: &str = include_str!("../templates/tl/starter/app.tl");
 /// The tilolang package that carries its own Rust crate (`tilolang new --rust`).

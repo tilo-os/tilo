@@ -117,11 +117,8 @@ core = [
     "tilo-runtime -> tilo-rollback",
     "tilo-runtime -> tilo-settings-store",
     "tilo-runtime -> tilo-thumbnail",
-    "tilo-runtime -> tilo-ui",
     "tilo-runtime -> tilo-ui-base",  # the core and the UI library are the base layer: the daemon draws its own notice and words
-    "tilo-runtime -> tilo-ui-model",
     "tilo-runtime -> tilo-web-search",
-    "tilo-runtime -> tilolang-cli",
     "tilo-runtime -> ush",
     "tilo-runtime-collab -> tilo-settings-store",
     "tilo-runtime-portal -> tilo-formats",

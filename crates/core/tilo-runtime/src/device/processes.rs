@@ -5046,7 +5046,8 @@ int main(void) {
         ] {
             assert!(command.unwrap().success());
         }
-        let identity = tilolang_cli::identity_at(&root.join("publisher.json")).unwrap();
+        let identity =
+            test_server::tilolang_package::identity_at(&root.join("publisher.json")).unwrap();
         let manifest = format!(
             r#"[package]
 id = "so.tilo.runtime.tilolang"

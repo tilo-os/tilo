@@ -30,7 +30,13 @@ tilo-os-release = { version = "0.1.0", path = "../../platform/os-release" }
 tilo-sandbox-core = { version = "0.1.0", path = "../../platform/sandbox-core" }
 # The Android APK packs the app's tilolang packages, compiled and bundled as a tilolang host
 # reads them.
+tilolang = { version = "0.1.0", path = "../tilolang" }
 tilolang-tilo = { version = "0.1.0", path = "../tilolang-tilo" }
+collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../../core/collab-types" }
+runtime-interface = { package = "tilo-runtime-interface", version = "0.1.0", path = "../../core/runtime-interface" }
+tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
+ed25519-dalek.workspace = true
+getrandom.workspace = true
 runtime-bundle = { version = "0.1.0", package = "tilo-runtime-bundle", path = "../../core/runtime-bundle" }
 blake3.workspace = true
 tilo-caps = { version = "0.1.0", path = "../../sdk/tilo-caps" }

@@ -21,9 +21,9 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use tilo_app_builder::tilolang_package::{self as package, BuildOptions};
 #[cfg(target_os = "macos")]
 use tilo_test_env::SpawnUnderEnvLock as _;
-use tilolang_cli::package::{self, BuildOptions};
 
 use crate::dev_apps;
 
@@ -84,7 +84,7 @@ pub fn install(root: &Path, data: &Path, apps: &[&str]) -> Vec<(&'static str, Os
         serde_json::to_vec_pretty(&serde_json::Value::Object(tapps)).unwrap(),
     )
     .unwrap();
-    let _ = tilolang_cli::identity_at(&root.join("publisher.json")).unwrap();
+    let _ = tilo_app_builder::tilolang_package::identity_at(&root.join("publisher.json")).unwrap();
     // Installing compiles the machine code each app runs, into the device's own cache: what a
     // computer that installs an app does, so its first open does not compile it. The cache is the
     // run's, so a module one test's device compiled is not compiled again by the next.
@@ -110,7 +110,8 @@ pub fn install_source(name: &str, source: &str) -> PathBuf {
         .parent()
         .expect("the store is in the test's root")
         .to_owned();
-    let publisher = tilolang_cli::identity_at(&root.join("publisher.json")).unwrap();
+    let publisher =
+        tilo_app_builder::tilolang_package::identity_at(&root.join("publisher.json")).unwrap();
     let dir = root.join("written").join(name);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("app.ids"), "").unwrap();
@@ -221,7 +222,9 @@ fn runtime_package(root: &Path, store: &Path) {
         assert!(status.success(), "{} is signed", file.display());
     }
     package::write_std(&payload.join("lib")).unwrap();
-    let identity = tilolang_cli::identity_at(&root.join("runtime-publisher.json")).unwrap();
+    let identity =
+        tilo_app_builder::tilolang_package::identity_at(&root.join("runtime-publisher.json"))
+            .unwrap();
     let tilolang = package::default_tilolang_runtime();
     let version = tilolang.split_once('/').unwrap().1;
     let manifest = format!(

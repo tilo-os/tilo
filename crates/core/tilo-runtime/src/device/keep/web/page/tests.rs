@@ -296,7 +296,7 @@ type AnsweredNotice = ([u8; 32], [u8; 32], String);
 struct Echo {
     closed: Mutex<Vec<u64>>,
     /// The call steps its view asks for, and what the browser answered.
-    calls: Mutex<Vec<(u64, ui::native_media::Request)>>,
+    calls: Mutex<Vec<(u64, tilo_ui_base::native_media::Request)>>,
     answered: Mutex<Vec<(u64, u64, tilo_server_protocol::page::CallAnswer)>>,
     /// Wakes the page's stream when a step is queued.
     waker: std::sync::Arc<tokio::sync::Notify>,
@@ -311,7 +311,7 @@ struct Echo {
 
 impl Echo {
     /// The view asks the browser for `request`, as a press in a call view does.
-    fn ask_for_a_call(&self, request_id: u64, request: ui::native_media::Request) {
+    fn ask_for_a_call(&self, request_id: u64, request: tilo_ui_base::native_media::Request) {
         self.calls.lock().unwrap().push((request_id, request));
         self.waker.notify_waiters();
         self.waker.notify_one();
@@ -387,7 +387,11 @@ impl AppPages for Echo {
         self.closed.lock().unwrap().push(page);
     }
 
-    fn take_calls(&self, _: WorkspaceId, _: u64) -> Vec<(u64, ui::native_media::Request)> {
+    fn take_calls(
+        &self,
+        _: WorkspaceId,
+        _: u64,
+    ) -> Vec<(u64, tilo_ui_base::native_media::Request)> {
         std::mem::take(&mut *self.calls.lock().unwrap())
     }
 
@@ -579,7 +583,7 @@ async fn a_workspace_only_stored_here_is_refused_and_opens_nothing() {
 #[tokio::test]
 async fn a_pages_view_asks_the_browser_for_a_call_step_and_hears_its_answer() {
     use tilo_server_protocol::page::{CallAnswer, PageCall};
-    use ui::native_media::{Command, Request, Snapshot, State};
+    use tilo_ui_base::native_media::{Command, Request, Snapshot, State};
 
     let pages = Echo::default();
     let person = Caller::authenticated([1; 32], [2; 32]);
@@ -748,7 +752,7 @@ async fn a_page_asks_its_browser_to_sign_a_call_on_its_persons_own_desktop() {
 
 #[test]
 fn every_face_the_page_stylesheet_names_is_served_from_the_page_s_own_origin() {
-    let css = ui::composition::page::PAGE_CSS;
+    let css = tilo_ui_base::page_css::PAGE_CSS;
     let named: Vec<&str> = css
         .split("url(\"")
         .skip(1)

@@ -51,7 +51,7 @@ iroh.workspace = true
 # The tilolang apps a test's device installs, built from the tree's sources, and the signed
 # runtimes they run on ([`apps`]): what the daemon tests' devices and the flows' server run apps
 # with.
-tilolang-cli = { path = "../../crates/lang/tilolang-cli", default-features = false, optional = true }
+tilo-app-builder = { path = "../../crates/lang/tilo-app-builder", optional = true }
 package-store = { package = "tilo-package-store", path = "../../crates/core/package-store", optional = true }
 runtime-bundle = { package = "tilo-runtime-bundle", path = "../../crates/core/runtime-bundle", optional = true }
 launcher = { path = "../../crates/core/launcher", optional = true }
@@ -62,7 +62,7 @@ tilo-advisory-lock = { version = "0.1.0", path = "../../crates/platform/advisory
 [features]
 # Install apps into a test's device ([`apps`]), and run them on the flows' server.
 apps = [
-    "dep:tilolang-cli",
+    "dep:tilo-app-builder",
     "dep:package-store",
     "dep:runtime-bundle",
     "dep:launcher",

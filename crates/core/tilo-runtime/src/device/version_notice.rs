@@ -20,8 +20,9 @@ use tilo_workspace_service::workspaces::person_workspace::devices::{
 use super::workspaces::ServiceWorkspaces;
 
 /// What the notice says: its title and its body, `device` named when the person's record holds it.
+#[doc(hidden)]
 #[must_use]
-pub(crate) fn text(theirs: u32, device: Option<&str>) -> (String, String) {
+pub fn text(theirs: u32, device: Option<&str>) -> (String, String) {
     let behind = tilo_server_protocol::auth::this_device_is_behind(theirs);
     match (behind, device) {
         (true, Some(device)) => (
@@ -204,54 +205,6 @@ mod tests {
                     && !body.contains(&hex::encode([0x11; 32])),
                 "an endpoint key is not the person's language"
             );
-        }
-    }
-
-    /// The banner a person reads: the title names the device on one line and the body says what
-    /// happens here in one sentence. The shell's banner, the toolkit's own, paints both whole at a
-    /// banner's width, never cut with an ellipsis.
-    #[test]
-    fn a_version_notice_reads_whole_on_its_banner() {
-        let ours = neighbour_wire::PEER_PROTOCOL_VERSION;
-        for theirs in [ours.wrapping_add(2), ours.wrapping_sub(2)] {
-            for device in [Some("Framework 16"), None] {
-                let (title, body) = text(theirs, device);
-                let content =
-                    ui::widget::BannerContent::new(ui::widget::BannerKind::Warning, &title)
-                        .with_message(Some(body.clone()))
-                        .with_source(Some("Updates"));
-                // A banner card is 360 points wide; at 2000 points nothing needs eliding or
-                // clamping. A line break may drop the space that ended it, so the banner may paint
-                // exactly one glyph fewer per extra line and not one more.
-                let painted = |width: f64| {
-                    let theme = tilo_ui_base::Theme::dark();
-                    let mut text = tilo_ui_base::TextRenderer::new();
-                    let height = ui::widget::Banner::height(&content, width, &mut text, &theme);
-                    let rect = tilo_ui_base::vello::kurbo::Rect::new(0.0, 0.0, width, height);
-                    let mut scene = tilo_ui_base::vello::Scene::new();
-                    ui::widget::Banner::paint(
-                        &mut tilo_ui_base::paint::PaintCtx::new(
-                            &mut scene,
-                            tilo_ui_base::vello::kurbo::Affine::IDENTITY,
-                            &mut text,
-                            &theme,
-                        ),
-                        rect,
-                        &content,
-                        tilo_ui_base::vello::kurbo::Point::new(-1.0, -1.0),
-                    );
-                    let runs = &scene.encoding().resources.glyph_runs;
-                    let glyphs = runs.iter().map(|run| run.glyphs.len()).sum::<usize>();
-                    (glyphs, runs.len())
-                };
-                let (banner_glyphs, banner_lines) = painted(360.0);
-                let (whole_glyphs, whole_lines) = painted(2000.0);
-                assert_eq!(
-                    banner_glyphs + (banner_lines - whole_lines),
-                    whole_glyphs,
-                    "the banner cut the notice: {title} / {body}"
-                );
-            }
         }
     }
 }

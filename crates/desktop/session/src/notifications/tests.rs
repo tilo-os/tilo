@@ -2052,3 +2052,47 @@ fn a_refused_read_of_the_log_pauses_longer_each_time_and_an_answer_ends_the_paus
         "an answer ended the long pause"
     );
 }
+
+/// The banner a person reads for a peer protocol version notice: the title names the device on one
+/// line and the body says what happens here in one sentence. The shell's banner, the toolkit's own,
+/// paints both whole at a banner's width, never cut with an ellipsis.
+#[test]
+fn a_version_notice_reads_whole_on_its_banner() {
+    let ours = neighbour_wire::PEER_PROTOCOL_VERSION;
+    for theirs in [ours.wrapping_add(2), ours.wrapping_sub(2)] {
+        for device in [Some("Framework 16"), None] {
+            let (title, body) = tilo_runtime::device::version_notice::text(theirs, device);
+            let content = ui::widget::BannerContent::new(ui::widget::BannerKind::Warning, &title)
+                .with_message(Some(body.clone()))
+                .with_source(Some("Updates"));
+            let painted = |width: f64| {
+                let theme = tilo_ui_base::Theme::dark();
+                let mut text = tilo_ui_base::TextRenderer::new();
+                let height = ui::widget::Banner::height(&content, width, &mut text, &theme);
+                let rect = tilo_ui_base::vello::kurbo::Rect::new(0.0, 0.0, width, height);
+                let mut scene = tilo_ui_base::vello::Scene::new();
+                ui::widget::Banner::paint(
+                    &mut tilo_ui_base::paint::PaintCtx::new(
+                        &mut scene,
+                        tilo_ui_base::vello::kurbo::Affine::IDENTITY,
+                        &mut text,
+                        &theme,
+                    ),
+                    rect,
+                    &content,
+                    tilo_ui_base::vello::kurbo::Point::new(-1.0, -1.0),
+                );
+                let runs = &scene.encoding().resources.glyph_runs;
+                let glyphs = runs.iter().map(|run| run.glyphs.len()).sum::<usize>();
+                (glyphs, runs.len())
+            };
+            let (banner_glyphs, banner_lines) = painted(360.0);
+            let (whole_glyphs, whole_lines) = painted(2000.0);
+            assert_eq!(
+                banner_glyphs + (banner_lines - whole_lines),
+                whole_glyphs,
+                "the banner cut the notice: {title} / {body}"
+            );
+        }
+    }
+}

@@ -1156,17 +1156,17 @@ view value(v: Value) {
         )
         .unwrap();
         let dev_id = tilo_app_package::dev_app_id(of, &device.public_key_bytes());
-        let options = tilolang_cli::package::BuildOptions {
+        let options = test_server::tilolang_package::BuildOptions {
             dir: source,
             search: Vec::new(),
             out: root.join("stage"),
-            tilo_runtime: tilolang_cli::package::DEFAULT_TILO_RUNTIME.to_owned(),
-            tilolang_runtime: tilolang_cli::package::default_tilolang_runtime(),
+            tilo_runtime: test_server::tilolang_package::DEFAULT_TILO_RUNTIME.to_owned(),
+            tilolang_runtime: test_server::tilolang_package::default_tilolang_runtime(),
             version: "0.1.0".to_owned(),
             locked: false,
         };
         let staged =
-            tilolang_cli::package::stage_dev(&options, &[(of.to_owned(), dev_id.clone())])
+            test_server::tilolang_package::stage_dev(&options, &[(of.to_owned(), dev_id.clone())])
             .unwrap()
             .pop()
             .expect("the app is staged");
@@ -1187,8 +1187,8 @@ view value(v: Value) {
         environment.set("WAYLAND_DISPLAY", &display);
         let runtimes = root.join("runtimes");
         for package in [
-            tilolang_cli::package::DEFAULT_TILO_RUNTIME.to_owned(),
-            tilolang_cli::package::default_tilolang_runtime(),
+            test_server::tilolang_package::DEFAULT_TILO_RUNTIME.to_owned(),
+            test_server::tilolang_package::default_tilolang_runtime(),
         ] {
             let version = package.split_once('/').unwrap().1;
             std::fs::create_dir_all(runtimes.join(version)).unwrap();

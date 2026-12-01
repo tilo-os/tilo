@@ -642,7 +642,7 @@ fn a_package_carrying_another_surface_than_its_release_names_installs_nothing() 
 /// against: what a phone's own signed manifest names.
 const HOST_TILO_RUNTIME: &str = "tilo-runtime/2026.07+native.0123456789abcdef0123456789abcdef";
 fn host_tilolang_runtime() -> String {
-    tilolang_cli::package::default_tilolang_runtime()
+    test_server::tilolang_package::default_tilolang_runtime()
 }
 
 /// Declare the runtimes this test binary's host carries in itself, once for the binary, as the
