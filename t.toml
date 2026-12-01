@@ -1165,16 +1165,25 @@ default = false
 # A gate of main beside `check` (`gate`): an entry the committed files no longer match refuses
 # every push that reaches the apps reading it, so a head that left one stale is told to its pusher
 # at once.
+# The headless `tilolang` binary `app-surfaces` runs, built once without UI/window deps so edits to
+# apps/*.tl or fleet.json reuse it from cache in seconds instead of running `cargo` on every push.
+[[check]]
+name = "app-surfaces-tool"
+requires = ["arch=x86_64"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "build --locked -p tilolang-cli --no-default-features --bin tilolang"
+run = "cargo build --locked -p tilolang-cli --no-default-features --bin tilolang"
+outputs = ["/target/debug/tilolang"]
+env = { CARGO_PROFILE_DEV_DEBUG = "0" }
+default = false
+
 [[check]]
 name = "app-surfaces"
 requires = ["arch=x86_64"]
-egress = { to = ["code.tilo.so:443"], pinned = true }
-isolation = "nested"
+needs = ["app-surfaces-tool"]
 gate = true
-cargo = "build --locked -p tilolang-cli --no-default-features --bin tilolang"
-run = "cargo run --locked --quiet -p tilolang-cli --no-default-features --bin tilolang -- describe --fleet --check\npython3 -I tools/apps/generate_default_apps.py --check\n"
-fix = "cargo run --locked --quiet -p tilolang-cli --no-default-features --bin tilolang -- describe --fleet --write\npython3 -I tools/apps/generate_default_apps.py\n"
-env = { CARGO_PROFILE_DEV_DEBUG = "0" }
+run = "/target/debug/tilolang describe --fleet --check\npython3 -I tools/apps/generate_default_apps.py --check\n"
+fix = "/target/debug/tilolang describe --fleet --write\npython3 -I tools/apps/generate_default_apps.py\n"
 
 # The device's published surface, crates/desktop/device-surfaces/device-surface.json, against
 # what the device publishes: the settings app and every package reading the device's resources are
