@@ -14,7 +14,9 @@ FAKE_T = r"""#!/bin/bash
 printf '%s\n' "$*" >> "$T_CALLS"
 written=()
 w() { mkdir -p "$(dirname "$1")"; printf '%s\n' "$2" > "$1"; written+=("$1"); }
-if [[ $1 == outputs && $3 == --to ]]; then
+# The build asks for t's listing as text (`--human`), whatever T_OUTPUT says.
+if [[ $1 == outputs && $2 == --human && $4 == --to ]]; then
+    set -- outputs "$3" --to "$5"
     to=$4
     case $2 in
         tilolang-runtime)
@@ -216,7 +218,7 @@ class NestedSessionBuildTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(sorted(p.name for p in to.iterdir()),
-                             ["fake-power", "icloud-double", "mail-stand-in"])
+                             ["fake-power", "icloud-double", "mail-stand-in", "speed-double"])
             ran = calls.read_text().split()
             self.assertEqual(ran[:4], ["build", "--locked", "--profile", "lounge-local"])
 
@@ -286,7 +288,7 @@ class NestedSessionBuildTests(unittest.TestCase):
                           "session-examples", "tilolang-runtime",
                           f"env-runtime-dev-{os.uname().machine}", "chromium-engine",
                           "nested-session-fonts"):
-                self.assertTrue(any(line.startswith(f"outputs {check} --to") for line in asked),
+                self.assertTrue(any(line.startswith(f"outputs --human {check} --to") for line in asked),
                                 asked)
             self.assertFalse([line for line in asked if line.startswith("cargo")], asked)
             self.assertEqual((out / "bin" / "tilo-session").read_text(), "from session-host\n")

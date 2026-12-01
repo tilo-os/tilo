@@ -342,7 +342,8 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         for profile in ("default", "ci"):
             rules = [rule for rule in config["profile"][profile]["scripts"]
                      if "install-siblings" in setups(rule)]
-            expected = ([("package(tilo-daemon)", {"host": 'cfg(target_os = "linux")'})]
+            # Only its test binaries start the installer; its unit tests never do.
+            expected = ([("package(tilo-daemon) and kind(test)", {"host": 'cfg(target_os = "linux")'})]
                         if profile == "default" else [])
             self.assertEqual(
                 [(rule["filter"], rule["platform"]) for rule in rules],
