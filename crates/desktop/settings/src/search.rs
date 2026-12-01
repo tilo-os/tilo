@@ -19,8 +19,8 @@
 use std::borrow::Cow;
 
 use fleet_catalogue::parameters::settings::{open_pane, show_setting};
+use tilo_resource::search_index::{FOUND_SETTINGS, Found};
 use tilo_search::{FieldWeight, ListIndex, MAX_PROVIDER_SCORE, MatchTier, provider_score};
-use tilo_workspace_records::search::{FOUND_SETTINGS, Found};
 
 use crate::index;
 

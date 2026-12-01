@@ -113,14 +113,6 @@ pub enum TransportCommand {
     /// Report the remote end's decision about the latest primary `Hello`,
     /// ordered behind every command submitted before it.
     ConfirmPrimaryRoute,
-    /// Install an already-provisioned MLS endpoint for `route`. From then on
-    /// the content its record references is sealed under the group's keys.
-    /// Exactly one result must be sent on `reply`.
-    InstallDocumentEncryption {
-        route: RouteSpec,
-        group: Box<key_group::KeyGroup>,
-        reply: mpsc::SyncSender<Result<(), String>>,
-    },
     /// Register this application's pull action directory on the primary
     /// route. Queries arrive through
     /// [`CollabTransport::take_action_directory_requests`].

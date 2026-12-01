@@ -179,11 +179,10 @@ toolkit_reaches = [
     "tilo-fs-protocol",                 # crates/core/fs-protocol
     "tilo-headless-schema",             # crates/platform/headless-schema
     "tilo-highlight-grammars",          # crates/ui/highlight-grammars
-    "tilo-history",                     # crates/sdk/tilo-history
+    "tilo-history",                     # crates/core/tilo-history
     "tilo-identity-client",             # crates/core/tilo-identity-client
     "tilo-image-codec",                 # crates/platform/image-codec
     "tilo-image-info",                  # crates/platform/image-info
-    "tilo-key-group",                   # crates/core/key-group
     "tilo-local-identity",              # crates/platform/local-identity
     "tilo-local-time",                  # crates/platform/local-time
     "tilo-lock",                        # crates/platform/tilo-lock

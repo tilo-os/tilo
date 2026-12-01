@@ -45,7 +45,7 @@ uuid.workspace = true
 [dev-dependencies]
 # A window's state is sealed to its readers' key group, and the test mints real
 # group keys for it.
-key-group = { package = "tilo-key-group", version = "0.1.0", path = "../../core/key-group" }
+key-group = { package = "tilo-key-group", path = "../../core/key-group" }
 # A window's state round-trips as the tilolang runtime's typed values.
 tilolang-runtime = { path = "../../lang/tilolang-runtime" }
 # Tests take a peer's changes in the way production does (clippy.toml).

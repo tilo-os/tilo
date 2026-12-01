@@ -115,7 +115,7 @@ pub struct ContentLink {
     secret: Mutex<Option<tilo_seal::SymmetricKey>>,
     /// Keys held only for routes that require their own group. The key history opens stored
     /// field values written before a membership change.
-    document_keys: Mutex<Option<key_group::ContentKeys>>,
+    document_keys: Mutex<Option<collab_types::ContentKeys>>,
     /// The record's own content link ([`Self::of`]), for a window's content link: the
     /// secret is the record's, whichever window stores.
     record: OnceLock<Arc<ContentLink>>,
@@ -260,7 +260,7 @@ impl ContentLink {
     pub(crate) fn hold_document_keys(
         &self,
         spec: &crate::RouteSpec,
-        keys: Option<key_group::ContentKeys>,
+        keys: Option<collab_types::ContentKeys>,
     ) {
         let document = spec.document.as_deref().unwrap_or_default();
         let workspace = collab_types::WorkspaceId::from_u128(spec.cluster_id.as_u128());
@@ -302,7 +302,7 @@ impl ContentLink {
 
     fn with_document_keys<T>(
         &self,
-        use_keys: impl FnOnce(&key_group::ContentKeys) -> Result<T, String>,
+        use_keys: impl FnOnce(&collab_types::ContentKeys) -> Result<T, String>,
     ) -> Result<T, String> {
         let link = self.record.get().map_or(self, Arc::as_ref);
         let held = link.document_keys.lock_recover();

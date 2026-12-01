@@ -12,7 +12,7 @@
 //! (`groupKeysChanged`); see `broker::key_schedule::KeySchedule`.
 //!
 //! Only an endpoint with no identity service at all (an explicit test
-//! harness) holds none, and only until a group is installed on it.
+//! harness) holds none.
 
 use super::KeyAccessState;
 
@@ -21,11 +21,9 @@ pub(super) enum Keys {
     Plain,
     /// Channel keys requested and not held.
     Pending(KeyAccessState),
-    /// A group installed explicitly on this endpoint.
-    Group(Box<key_group::KeyGroup>),
     /// Content keys from the identity service, at a service generation.
     Content {
-        keys: key_group::ContentKeys,
+        keys: collab_types::ContentKeys,
         generation: u64,
     },
 }
@@ -100,26 +98,24 @@ impl RouteKeys {
         match &self.keys {
             Keys::Plain => KeyAccessState::Unencrypted,
             Keys::Pending(state) => *state,
-            Keys::Group(_) | Keys::Content { .. } => KeyAccessState::Encrypted,
+            Keys::Content { .. } => KeyAccessState::Encrypted,
         }
     }
 
     /// The content secret of the members these keys belong to
-    /// ([`key_group::ContentKeys::document_content_secret`]), while
+    /// ([`collab_types::ContentKeys::document_content_secret`]), while
     /// the current epoch's key is held.
     pub(super) fn content_secret(&self) -> Option<tilo_seal::SymmetricKey> {
         match &self.keys {
             Keys::Content { keys, .. } => keys.document_content_secret().ok(),
-            Keys::Group(group) => group.content_keys().ok()?.document_content_secret().ok(),
             Keys::Plain | Keys::Pending(_) => None,
         }
     }
 
     /// Keys retained for fields whose plaintext must stay out of the local document store.
-    pub(super) fn document_keys(&self) -> Option<key_group::ContentKeys> {
+    pub(super) fn document_keys(&self) -> Option<collab_types::ContentKeys> {
         match &self.keys {
             Keys::Content { keys, .. } => Some(keys.clone()),
-            Keys::Group(group) => group.content_keys().ok(),
             Keys::Plain | Keys::Pending(_) => None,
         }
     }
@@ -133,11 +129,6 @@ impl RouteKeys {
         })
     }
 
-    /// Install an explicitly provisioned group.
-    pub(super) fn install_group(&mut self, group: key_group::KeyGroup) {
-        self.keys = Keys::Group(Box::new(group));
-    }
-
     /// Apply what the identity service answered.
     pub(super) fn update(
         &mut self,
@@ -149,7 +140,7 @@ impl RouteKeys {
         match access {
             Wire::Ready => {
                 if let Some(encoded) = encoded {
-                    match key_group::ContentKeys::from_bytes(encoded) {
+                    match collab_types::ContentKeys::from_bytes(encoded) {
                         Ok(keys) => self.keys = Keys::Content { keys, generation },
                         Err(error) => {
                             tracing::warn!(%error, "collab: identity service sent malformed channel keys");

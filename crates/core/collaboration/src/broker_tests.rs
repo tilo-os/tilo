@@ -1998,18 +1998,18 @@ tilo_test_env::scenario! {
     }
 }
 
-/// Keys for a fresh channel group, as a ready identity service answers.
+/// Keys of a fresh channel at its first epoch, as a ready identity service answers.
 #[cfg(unix)]
 fn ready_channel_keys() -> tilo_identity_client::wire::ChannelKeysReply {
-    let group = key_group::KeyGroup::create(
-        collab_types::WorkspaceId::new(),
-        key_group::MemberKey::generate("device").unwrap(),
-    )
-    .unwrap();
+    let mut keyring = collab_types::ContentKeyring::new();
+    keyring
+        .insert(0, tilo_seal::SymmetricKey::generate().unwrap())
+        .unwrap();
+    let keys = collab_types::ContentKeys::new(collab_types::WorkspaceId::new(), 0, keyring);
     tilo_identity_client::wire::ChannelKeysReply {
         access: tilo_identity_client::wire::KeyAccess::Ready,
         generation: 1,
-        keys: Some(group.content_keys().unwrap().to_bytes().unwrap().to_vec()),
+        keys: Some(keys.to_bytes().unwrap().to_vec()),
     }
 }
 
@@ -3508,8 +3508,6 @@ enum SlowRequest {
     RemoteAction,
     /// A barrier behind a document the store is slow to write.
     Barrier,
-    /// A key group for a record whose route is slow to join.
-    KeyGroup,
     /// A `Hello` announcing a record whose route is slow to join.
     Announcement,
 }
@@ -3533,7 +3531,6 @@ fn a_store_command_is_answered_while_the_workspace_is_slow_over_any_other_reques
             SlowRequest::ServiceSession,
             SlowRequest::RemoteAction,
             SlowRequest::Barrier,
-            SlowRequest::KeyGroup,
             SlowRequest::Announcement,
         ] {
             store_command_answered_while_slow_over(request);
@@ -3642,28 +3639,15 @@ fn store_command_answered_while_slow_over(request: SlowRequest) {
                     .expect("the store waits for the test's word");
             })
         }
-        SlowRequest::KeyGroup | SlowRequest::Announcement => {
+        SlowRequest::Announcement => {
             let (release, open) = tokio::sync::oneshot::channel();
             captures.lock().unwrap().join_holds.push_back(open);
             let record = RouteSpec::document(SLOW_APP, workspace, "record-1");
-            if matches!(request, SlowRequest::KeyGroup) {
-                let group = key_group::KeyGroup::create(
-                    collab_types::WorkspaceId::new(),
-                    key_group::MemberKey::generate("device").unwrap(),
-                )
-                .unwrap();
-                send(SdkCommand::InstallEncryption {
-                    spec: record.clone(),
-                    group: Box::new(group),
-                    reply: mpsc::sync_channel(1).0,
-                });
-            } else {
-                send(SdkCommand::Hello(PrimaryHello {
-                    route: record.clone(),
-                    resource_type: None,
-                    handle: None,
-                }));
-            }
+            send(SdkCommand::Hello(PrimaryHello {
+                route: record.clone(),
+                resource_type: None,
+                handle: None,
+            }));
             let key = record.channel_id();
             eventually("the slow route's join to reach the workspace", || {
                 captures.lock().unwrap().joined.contains(&key)
@@ -3867,17 +3851,6 @@ tilo_test_env::scenario! {
         assert!(!mgr.is_connected());
         assert!(mgr.primary_route().is_none());
         assert_eq!(mgr.requested_primary_route(), Some(&route));
-        let channel = collab_types::WorkspaceId::parse(&route.cluster_id.to_string()).unwrap();
-        let group = key_group::KeyGroup::create(
-            channel,
-            key_group::MemberKey::generate("owner").unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            mgr.install_document_encryption(route.clone(), group),
-            Err("collaboration is still connecting".into()),
-            "no call may wait on a worker that is still connecting"
-        );
         // The frame loop keeps calling these while connecting. With no
         // acknowledged route nothing is queued behind the connection.
         assert!(!mgr.send(CollabRequest::document_snapshot(b"while connecting".to_vec())));

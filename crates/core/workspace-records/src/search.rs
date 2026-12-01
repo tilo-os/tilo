@@ -23,7 +23,10 @@ use tilo_actions::{ActionAddress, ActionOutput};
 use tilo_resource::Effect as _;
 /// The kinds and the weights a search entry is written with, and what a hit answers about it,
 /// read here so a caller of the search reads one path to them.
-pub use tilo_resource::search_index::{IndexKind, IndexPerson, IndexWeight};
+pub use tilo_resource::search_index::{
+    FOUND_APP, FOUND_FILE, FOUND_HOME_FILE, FOUND_HOME_FOLDER, FOUND_SETTINGS, FOUND_WINDOW, Found,
+    IndexKind, IndexPerson, IndexWeight,
+};
 
 /// The provider the workspace's search is asked under.
 pub const PROVIDER: &str = <SearchAction as tilo_resource::Effect>::OPERATION;
@@ -69,119 +72,6 @@ pub struct Word {
     /// What a match in it counts.
     pub weight: IndexWeight,
 }
-
-/// One resource a search found, as every caller of the one search reads a result: the resource it
-/// is about, what it is, and what it reads as. It crosses the wire as a provider's answer to a
-/// search asked over its API (`tilo.search#find`).
-#[derive(
-    Clone,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    tilo_resource::JsonSchema,
-)]
-pub struct Found {
-    /// The resource's published id: what a caller addresses it by.
-    pub resource: String,
-    /// Its kind (`tl.so.tilo.notes.Notebook`), as its app publishes it.
-    pub kind: String,
-    /// Its label, as the person reads it.
-    pub label: String,
-    /// The action a caller runs to open it, when the result is one a caller
-    /// opens: the resource's own (`open` for one that opens itself, a page's
-    /// `open-pane`); `None` for a result that is not a resource of an app
-    /// (a setting, a file, a command) or one reached another way.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub open: Option<String>,
-    /// The arguments that open it, by parameter name.
-    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
-    pub arguments: serde_json::Map<String, serde_json::Value>,
-    /// The resource it shows, where that is not the one its action runs on: a page of Settings
-    /// shows a section of the person's settings (`settings/appearance`), and its action opens
-    /// Settings at it. A caller that lists resources names the result by this one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shows: Option<String>,
-    /// The app publishing it, when one does: what a caller names it as.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub app: Option<String>,
-    /// The record of its app it is in, where the app keeps many records: two PDFs publish
-    /// their documents under the same id, and only this says which record a result is of.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub record: Option<String>,
-    /// When it was said or happened, in seconds since the Unix epoch, where what its app tells
-    /// search says so (a message: when it was written).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub when: Option<i64>,
-    /// The workspace it is in, where the search spans every workspace its caller sees (a
-    /// person's own search); `None` where it is the caller's one workspace.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<String>,
-    /// The search's own name for the result: where its app published it from and its key
-    /// there, the same for the same result across searches.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
-    /// The line under its label, as its app says it (an entry's subtitle, else the group it
-    /// lists it under).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<String>,
-    /// What it is, where its app keeps something more than a record: an agent, a conversation,
-    /// a message, a person.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub about: Option<IndexKind>,
-    /// Who it shows, the one in front first (a message's sender, a conversation's people), each
-    /// by what the workspace calls them now; empty where the caller may read no name for them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub people: Vec<IndexPerson>,
-    /// Where it is, by what that is called now: the conversation a message sits in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub place: Option<String>,
-    /// The named icon its app gave it (a lucide kebab name).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
-    /// How well it matched, on the ranking's own scale: higher is better.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rank: Option<i32>,
-    /// Whether it opens as the item its app keeps, which the app draws as its own list draws it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub item: bool,
-    /// Whether it is a secret its app keeps locked: nothing of it shows but its app, opened to
-    /// unlock it ([`Found::app`]).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub locked: bool,
-    /// The app that publishes the action choosing it runs, where it is not the app that published
-    /// the result: a system record's row opens the app that shows the record (Settings for a
-    /// device), which is not the app that keeps it. `None` for the result's own app.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub opener: Option<String>,
-}
-
-/// The kind of a result that is a file of the workspace's folder: its [`Found::resource`] is the
-/// file's path there (`legal/contract.txt`), which a computer that logged in has below the
-/// workspace's folder.
-pub const FOUND_FILE: &str = "file";
-
-/// The kind of a result that is a file in the home folder of the computer the device's person
-/// sits at: its [`Found::resource`] is the file's `file://` address there, which opens where the
-/// host opens files. Only the session that runs as that person reads the folder
-/// ([`HomeFind`]).
-pub const FOUND_HOME_FILE: &str = "home-file";
-
-/// [`FOUND_HOME_FILE`] for a folder.
-pub const FOUND_HOME_FOLDER: &str = "home-folder";
-
-/// The kind of a result that is a window on a workspace's layout: it opens by the layout's
-/// `activate`, told the window.
-pub const FOUND_WINDOW: &str = "window";
-
-/// The kind of a result that is an app the device has installed: it opens by the app's own
-/// `open`. A locked app's unlock result is of this kind too ([`Found::locked`]).
-pub const FOUND_APP: &str = "app";
-
-/// The kind of a result that is a page of Settings, or a setting on one.
-pub const FOUND_SETTINGS: &str = "settings";
 
 /// What the device's search asks the session serving its seat of the person's home folder: the
 /// words, and the part of the folder the caller's grant reaches. The session runs as the person

@@ -44,13 +44,6 @@ pub trait PeerTransport {
     fn take_action_directory_requests(&mut self) -> Vec<ActionDirectoryRequest> {
         vec![]
     }
-    fn install_document_encryption(
-        &mut self,
-        _: RouteSpec,
-        _: key_group::KeyGroup,
-    ) -> Result<(), String> {
-        Err("document encryption unavailable".into())
-    }
     /// Install the callback that schedules this owner's next frame, as
     /// [`super::CollabTransport::set_wake`] does for a host-supplied
     /// transport: a peer answered on a thread of its own calls it, so what
@@ -205,15 +198,6 @@ impl super::CollabTransport for PeerTransportAdapter {
             // The adapter reports the real acknowledgement of the latest Hello
             // through `take_primary_route_result`; there is nothing to enqueue.
             TransportCommand::ConfirmPrimaryRoute => Ok(()),
-            TransportCommand::InstallDocumentEncryption {
-                route,
-                group,
-                reply,
-            } => {
-                let installed = self.peer.install_document_encryption(route, *group);
-                let _ = reply.send(installed);
-                Ok(())
-            }
             // A peer that serves no directory still carries the connection's
             // documents: the directory is an offer, not traffic it lost.
             TransportCommand::PublishActionDirectory { app_id } => {

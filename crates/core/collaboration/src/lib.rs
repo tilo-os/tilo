@@ -196,8 +196,6 @@ pub use runtime_collab::{file_clipboard, recall};
 pub use collab_types::MemberId;
 pub use collab_types::presence::{Member, Person, PersonId, PresencePayload};
 
-use std::sync::mpsc;
-
 /// What a watch of one of the session's published resources last answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PublishedReading {
@@ -1188,45 +1186,6 @@ impl CollaborationManager {
         resource_type: collab_types::document::ResourceType,
     ) {
         let _ = self.submit(TransportCommand::Join(route, resource_type));
-    }
-
-    /// Install an already-provisioned MLS endpoint for `route`.
-    ///
-    /// From this point the content the route's record references is sealed
-    /// under the group's keys.  The group must be the route's workspace's.  Group
-    /// provisioning and durable secret storage intentionally remain outside
-    /// the UI process; callers should obtain the group from the workspace
-    /// identity service and must reinstall it after a process restart.
-    pub fn install_document_encryption(
-        &mut self,
-        route: RouteSpec,
-        group: key_group::KeyGroup,
-    ) -> Result<(), String> {
-        if group.workspace().to_string() != route.cluster_id.to_string() {
-            return Err("MLS group does not belong to the requested document route".into());
-        }
-        if self.awaiting_primary {
-            // The worker answers only after connecting; waiting here would
-            // stall the owner thread for as long as the connection takes.
-            return Err("collaboration is still connecting".into());
-        }
-        let Backend::Transport(transport) = &mut self.backend else {
-            return Err("collaboration broker is unavailable".into());
-        };
-        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        if transport
-            .submit(TransportCommand::InstallDocumentEncryption {
-                route,
-                group: Box::new(group),
-                reply: reply_tx,
-            })
-            .is_err()
-        {
-            return Err("collaboration worker is unavailable or overloaded".to_string());
-        }
-        reply_rx
-            .recv()
-            .map_err(|_| "collaboration worker stopped".to_string())?
     }
 
     /// Publish on an explicitly named additional route. The route is joined

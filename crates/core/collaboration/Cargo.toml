@@ -30,7 +30,6 @@ test-support = ["dep:tilo-test-env", "dep:tracing-subscriber", "runtime-collab/s
 tilo-action-types.workspace = true
 tilo-member-types.workspace = true
 collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../collab-types" }
-key-group = { package = "tilo-key-group", version = "0.1.0", path = "../key-group" }
 # The members' content secret a record's content is sealed under.
 tilo-seal = { version = "0.1.0", path = "../tilo-seal" }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
@@ -85,6 +84,8 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# Content keys of a fresh group, as the workspace's identity service hands a route.
+key-group = { package = "tilo-key-group", path = "../key-group" }
 tempfile.workspace = true
 libc.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -209,19 +209,6 @@ pub(super) fn command_bytes(command: &SdkCommand) -> Option<usize> {
         | SdkCommand::ResumeInvocations => Some(std::mem::size_of::<SdkCommand>()),
         #[cfg(test)]
         SdkCommand::KeyScheduleProbe(_) => Some(std::mem::size_of::<SdkCommand>()),
-        // The group was allocated by the caller before entering the bridge,
-        // and installation is synchronous under `&mut self`, so at most one
-        // is ever queued. Only the command itself is counted: reserving the
-        // whole budget would fail closed whenever any other command was still
-        // queued, or its reservation not yet released after the reply.
-        SdkCommand::InstallEncryption { spec, .. } => {
-            let mut meter = ByteMeter(Some(std::mem::size_of::<SdkCommand>()));
-            meter.string_capacity(&spec.app_id);
-            if let Some(record) = &spec.document {
-                meter.string_capacity(record);
-            }
-            meter.finish()
-        }
         SdkCommand::PublishActionDirectory { app_id, .. } => {
             std::mem::size_of::<SdkCommand>().checked_add(app_id.capacity())
         }

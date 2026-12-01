@@ -15,7 +15,7 @@ use super::{
     ActionDirectoryRequest, Backend, CollabEvent, CollabRequest, CollabTransport,
     CollaborationManager, DocumentMutation, DocumentPublicationError, DocumentPublicationReceipt,
     PresencePayload, PrimaryRouteState, RouteSpec, TransportCommand, TransportError,
-    TransportStatus, Uuid, auto_hello_env, mpsc,
+    TransportStatus, Uuid, auto_hello_env,
 };
 
 #[path = "broker_bytes.rs"]
@@ -64,6 +64,7 @@ use crate::time::Duration;
 use runtime_portal::RawFd;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::thread;
 use tilo_lock::MutexRecover as _;
 use tokio::sync::mpsc as tokio_mpsc;
@@ -629,15 +630,6 @@ impl CollabTransport for BrokerTransport {
                 self.pending_primary = Some(pending);
                 return Ok(());
             }
-            TransportCommand::InstallDocumentEncryption {
-                route,
-                group,
-                reply,
-            } => SdkCommand::InstallEncryption {
-                spec: route,
-                group,
-                reply,
-            },
             TransportCommand::PublishActionDirectory { app_id } => {
                 SdkCommand::PublishActionDirectory {
                     app_id,
@@ -912,11 +904,6 @@ enum SdkCommand {
     /// Answered once every document mutation queued before it has been
     /// handed to the broker, with the first one that was not.
     PublicationBarrier(Arc<BarrierReplies>),
-    InstallEncryption {
-        spec: RouteSpec,
-        group: Box<key_group::KeyGroup>,
-        reply: mpsc::SyncSender<Result<(), String>>,
-    },
     PublishActionDirectory {
         app_id: String,
         requests: mpsc::SyncSender<ActionDirectoryRequest>,
@@ -3655,23 +3642,6 @@ async fn drive_shovel(
                     },
                 );
             }
-            SdkCommand::InstallEncryption { spec, group, reply } => {
-                // A command for a route not joined waited for its join above.
-                // The group is installed in its place among the documents:
-                // those asked before it are sealed as they were asked, and
-                // those asked after it under the new group.
-                let keys = routes
-                    .get(&spec.channel_id())
-                    .map(|route| (route.spec.clone(), route.encryption.clone()));
-                queue.then(move || {
-                    let result = keys
-                        .ok_or_else(|| "joined MLS route disappeared".to_owned())
-                        .and_then(|(spec, keys)| install_route_encryption(&spec, &keys, *group));
-                    if reply.send(result).is_err() {
-                        tracing::debug!("collab: the owner stopped waiting for a key group");
-                    }
-                });
-            }
             SdkCommand::PublishActionDirectory { requests, .. } => {
                 // The directory rides the primary route. One published before
                 // the route joined (or while a later Hello's join is still
@@ -3887,20 +3857,6 @@ fn for_own_route(command: &SdkCommand) -> bool {
             | SdkCommand::FlushSettings
             | SdkCommand::FlushLiveActivity
     )
-}
-
-/// Install `group` as the keys of `spec`'s route, whose content is then sealed under it.
-fn install_route_encryption(
-    spec: &RouteSpec,
-    keys: &SharedRouteKeys,
-    group: key_group::KeyGroup,
-) -> Result<(), String> {
-    let mut keys = keys
-        .lock()
-        .map_err(|_| "MLS endpoint state is unavailable after a poisoned lock".to_string())?;
-    keys.install_group(group);
-    key_fetch::hold_content_secret(spec, &keys);
-    Ok(())
 }
 
 /// The announcements of `key`'s route made while it was joining, as commands
