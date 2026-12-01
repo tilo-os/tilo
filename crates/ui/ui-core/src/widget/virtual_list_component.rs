@@ -119,6 +119,9 @@ pub struct ListItemProps {
     /// How the group's heading and its count read: left to the platform, it reads the tone the
     /// date the heading holds asks for (a day gone by is overdue), unless the view names one.
     pub group_tone: Option<Tone>,
+    /// The day the group's heading stands for, as a stored date (`2026-06-29`): a list grouped
+    /// by days marks the day a person is on in the accent, as the timeline marks today.
+    pub group_date: Option<String>,
     /// The row is one of the items done with: they stand after every group, under the list's
     /// tail title, closed until the person opens them.
     pub tail: bool,
@@ -722,6 +725,7 @@ fn reusable(item: &ListItemProps) -> Option<ListItemProps> {
         group: item.group.clone(),
         group_done: item.group_done,
         group_tone: item.group_tone,
+        group_date: item.group_date.clone(),
         tail: item.tail,
         done: item.done,
         above: item.above.clone(),
@@ -843,12 +847,14 @@ impl ListModel for DescribedRows {
                 self.ungrouped.clone().map(|text| super::RowGroup::Heading {
                     text,
                     tone: Tone::Neutral,
+                    date: None,
                 })
             };
             match item.group.as_deref().filter(|heading| !heading.is_empty()) {
                 Some(heading) => Some(super::RowGroup::Heading {
                     text: heading.to_owned(),
                     tone: item.group_tone.unwrap_or(Tone::Neutral),
+                    date: item.group_date.clone(),
                 }),
                 None => ungrouped(),
             }

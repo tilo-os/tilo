@@ -148,8 +148,9 @@ fn words_of(tree: &tilolang_runtime::UiNode, kind: &str, prop: &str) -> Vec<Stri
 }
 
 /// A phone's week is the days it holds, one after another: a list reads where seven columns
-/// leave a chip nothing of its title, and the period's controls stand on the one line the window
-/// keeps for them.
+/// leave a chip nothing of its title. Every day keeps its band, the band reads as the day it is
+/// and not as a stored date, the day a person is on reads in the accent, and a day that holds
+/// nothing says so.
 #[test]
 fn a_phones_week_reads_as_the_days_it_holds() {
     let tree = a_weeks_tree((390, 844));
@@ -157,13 +158,28 @@ fn a_phones_week_reads_as_the_days_it_holds() {
         tree.of_kind("ui.Timeline").is_empty(),
         "a phone's week is no grid of seven columns"
     );
-    let said = words_of(&tree, "ui.EmptyState", "title");
+    let groups = words_of(&tree, "ui.ListItem", "group");
+    assert_eq!(groups.len(), 7, "every day of the week stands: {groups:?}");
     assert!(
-        said.iter().any(|words| words == "Nothing scheduled this week"),
-        "the week reads as its days, and says a day holds nothing: {said:?}"
+        groups.iter().all(|day| !day.starts_with("20")),
+        "a band reads as the day a person knows: {groups:?}"
     );
+    let dates = words_of(&tree, "ui.ListItem", "group_date");
+    assert_eq!(
+        dates.len(),
+        7,
+        "each band names the day it stands for, so today is found among them: {dates:?}"
+    );
+    // Nothing is scheduled in the test's workspace: every day says so, quietly.
+    let quiet = words_of(&tree, "ui.Text", "value")
+        .into_iter()
+        .filter(|words| words == "Nothing planned")
+        .count();
+    assert_eq!(quiet, 7, "each day says it holds nothing");
     assert!(
-        !words_of(&tree, "ui.MenuButton", "label").iter().any(|words| words == "Jump"),
+        !words_of(&tree, "ui.MenuButton", "label")
+            .iter()
+            .any(|words| words == "Jump"),
         "the period's two commands are the arrows already, so the phone's line holds"
     );
 }
@@ -177,7 +193,9 @@ fn a_windows_week_keeps_the_hours_of_its_days() {
         "a window's week is the timeline of its hours"
     );
     assert!(
-        words_of(&tree, "ui.MenuButton", "label").iter().any(|words| words == "Jump"),
+        words_of(&tree, "ui.MenuButton", "label")
+            .iter()
+            .any(|words| words == "Jump"),
         "the window keeps its ways through the weeks"
     );
 }

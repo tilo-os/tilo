@@ -306,6 +306,9 @@ pub struct SectionHeaderFace<'a> {
     /// How a group's heading and its count read, when it reads in a tone: a day gone by is
     /// overdue in the danger tone. The neutral tone is the quiet heading every group has.
     tone: Option<Tone>,
+    /// The heading reads in the theme's accent: the thing the view leads with, a day a person is
+    /// on, as the timeline marks today.
+    accent: bool,
 }
 
 impl<'a> SectionHeaderFace<'a> {
@@ -319,7 +322,15 @@ impl<'a> SectionHeaderFace<'a> {
             action: None,
             disclosure: None,
             tone: None,
+            accent: false,
         }
+    }
+
+    /// The heading reads in the theme's accent: what the view leads with, the day a person is on.
+    #[must_use]
+    pub fn accent(mut self, accent: bool) -> Self {
+        self.accent = accent;
+        self
     }
 
     /// A group inside a section, titled in `Subheading`.
@@ -470,10 +481,14 @@ impl<'a> SectionHeaderFace<'a> {
                 self.tone.map_or(theme.text_dim, |tone| tone.colour(theme)),
             );
         }
-        let ink = match (self.level, self.tone) {
-            (_, Some(tone)) => tone.colour(theme),
-            (Level::Group, None) => theme.text_dim,
-            (Level::Section, None) => theme.text_primary,
+        let ink = if self.accent {
+            theme.tokens.colors.intent.accent
+        } else {
+            match (self.level, self.tone) {
+                (_, Some(tone)) => tone.colour(theme),
+                (Level::Group, None) => theme.text_dim,
+                (Level::Section, None) => theme.text_primary,
+            }
         };
         ctx.text(
             self.title,
@@ -495,7 +510,11 @@ impl<'a> SectionHeaderFace<'a> {
             ctx.text(
                 &label,
                 &m.count,
-                self.tone.map_or(theme.text_dim, |tone| tone.colour(theme)),
+                if self.accent {
+                    theme.tokens.colors.intent.accent
+                } else {
+                    self.tone.map_or(theme.text_dim, |tone| tone.colour(theme))
+                },
                 Point::new(x, cy - f64::from(h) / 2.0),
                 None,
             );

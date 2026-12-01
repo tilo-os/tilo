@@ -1009,6 +1009,7 @@ d-qfoc7u6b = Take invitation~present
 d-54cnby6r = Kalenderkonten
 
 d-nd2mftjh = Window
+    .w-the-account-was-not-added = Das Konto wurde nicht hinzugefügt
     .w-calendar-accounts = Kalenderkonten
     .w-nobody-holds-this-connection = Niemand hält diese Verbindung
     .w-reconnect = Erneut verbinden
@@ -1176,7 +1177,6 @@ d-nd2mftjh = Window
     .w-syncing-2 = Synchronisiere { $who } …
     .w-is-no-longer-kept = { $name } wird nicht mehr geführt
     .w-its-account-is-not-configured-any = Ihr Konto ist nicht mehr eingerichtet. Richte es in den Einstellungen wieder ein, sonst bleiben die Termine, wie sie sind.
-    .w-nothing-scheduled-this-week = Diese Woche ist nichts geplant
     .w-nothing-scheduled-in-the-next-three = In den nächsten drei Wochen ist nichts geplant
     .w-what-is-coming = Was kommt
     .w-previous-day = Vorheriger Tag
@@ -1506,6 +1506,9 @@ d-kvxh6hdw = Aufgabe
 d-xx34klu7 = Um
     .doc = Der Zeitpunkt, an dem die Zeile eines Termins steht; Mitternacht des Tages für eine Aufgabe.
 
+d-dd226j3c = Leer
+    .doc = Der Tag hält nichts: seine eine Zeile sagt es leise.
+
 d-t4ua5zqk-filter-day = Tag
 
 d-t4ua5zqk-filter-event = Termin
@@ -1513,6 +1516,8 @@ d-t4ua5zqk-filter-event = Termin
 d-t4ua5zqk-filter-task = Aufgabe
 
 d-t4ua5zqk-filter-at = Um
+
+d-t4ua5zqk-filter-empty = Leer
 
 
 d-po3e54mi = Termin der Agenda
@@ -1545,3 +1550,5 @@ d-46lj23vu = Entfernen~present
 d-ihrhmwdi = What the zone is called where a person picks it: the local time it keeps, or the zone's own name.
     .w-local-time = Ortszeit
 
+d-qeg4563j = Agenda nichts
+    .w-nothing-planned = Nichts geplant

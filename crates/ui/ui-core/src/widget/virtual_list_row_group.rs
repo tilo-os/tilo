@@ -4,7 +4,13 @@ use tilo_ui_base::widget::Tone;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowGroup {
-    Heading { text: String, tone: Tone },
+    Heading {
+        text: String,
+        tone: Tone,
+        /// The day the heading stands for, as a stored date, where it is a day: the list marks
+        /// it in the accent, as the timeline marks today.
+        date: Option<String>,
+    },
     Tail,
 }
 
@@ -14,6 +20,7 @@ impl RowGroup {
         Self::Heading {
             text: text.into(),
             tone: Tone::Neutral,
+            date: None,
         }
     }
 }

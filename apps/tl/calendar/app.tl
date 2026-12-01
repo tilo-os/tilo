@@ -656,7 +656,11 @@ action set_calendar_color(k: Calendar, color: Color) (icon: .palette, label: "Co
 }
 
 /// Sets the categories an event is filed under in its person's words.
-action set_categories(e: Event, categories: List<Text>) (group: "Change", label: "Categories", icon: .tag) {
+action set_categories(e: Event, categories: List<Text>) (
+    group: "Change",
+    label: "Categories",
+    icon: .tag,
+) {
     require files_for(e, invoker) "Its person invites others to that entry, so its person files it: filing rewrites it on the server, which would write to them"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     for old in e.categories.map(c -> c) {
@@ -669,7 +673,11 @@ action set_categories(e: Event, categories: List<Text>) (group: "Change", label:
 
 /// Sets the zone an event's wall times are read in: `Europe/Berlin`, `UTC`, or `floating` for
 /// the same time of day everywhere.
-action set_zone(e: Event, zone: Text) uses time (group: "Change", icon: .globe, label: "Time zone") {
+action set_zone(e: Event, zone: Text) uses time (
+    group: "Change",
+    icon: .globe,
+    label: "Time zone",
+) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require zone.trim() != "" "A zone is floating, UTC, or a name such as Europe/Berlin"
@@ -678,7 +686,11 @@ action set_zone(e: Event, zone: Text) uses time (group: "Change", icon: .globe, 
 }
 
 /// Files an event under one more category.
-action add_category(e: Event, category: Text) (group: "Change", icon: .tag, label: "Add a category") {
+action add_category(e: Event, category: Text) (
+    group: "Change",
+    icon: .tag,
+    label: "Add a category",
+) {
     require files_for(e, invoker) "Its person invites others to that entry, so its person files it: filing rewrites it on the server, which would write to them"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require category.trim() != "" "A category is a few words"
@@ -686,14 +698,19 @@ action add_category(e: Event, category: Text) (group: "Change", icon: .tag, labe
 }
 
 /// Takes a category off an event.
-action remove_category(e: Event, category: Text) (group: "Change", icon: .x, label: "Remove a category") {
+action remove_category(e: Event, category: Text) (
+    group: "Change",
+    icon: .x,
+    label: "Remove a category",
+) {
     require files_for(e, invoker) "Its person invites others to that entry, so its person files it: filing rewrites it on the server, which would write to them"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     e.categories.remove(category)
 }
 
 /// Makes someone the organiser of an event.
-action organize(e: Event, who: Text) (group: "Change",
+action organize(e: Event, who: Text) (
+    group: "Change",
     label: "Organiser",
     icon: .user,
     shows: [e.title, (who, .addresses), (guests(e), .addresses)],
@@ -759,7 +776,11 @@ action repeat_rule(
 }
 
 /// Repeats an event on chosen days of the week from the day it stands on.
-action repeat_weekdays(e: Event, days: List<Text>) (group: "Repeat", icon: .repeat, label: "Every week on") {
+action repeat_weekdays(e: Event, days: List<Text>) (
+    group: "Repeat",
+    icon: .repeat,
+    label: "Every week on",
+) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require not days.is_empty() "Choose the days it repeats on"
@@ -768,7 +789,11 @@ action repeat_weekdays(e: Event, days: List<Text>) (group: "Repeat", icon: .repe
 
 /// Adds a weekday to a weekly repeat, or takes it off: the days chosen are the rule's days,
 /// and the repeat keeps the day it ends on, if it ends on one.
-action toggle_weekday(e: Event, day: Text) (group: "Repeat", icon: .repeat, label: "Repeat on this day") {
+action toggle_weekday(e: Event, day: Text) (
+    group: "Repeat",
+    icon: .repeat,
+    label: "Repeat on this day",
+) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require not e.recurrence_weekdays.contains(day) or e.recurrence_weekdays.len() > 1 "An event repeats on at least one day"
@@ -802,7 +827,11 @@ action skip_date(e: Event, day: Date) (group: "Repeat", icon: .calendar, label: 
 }
 
 /// Gives a skipped date of a repeating event back.
-action restore_date(e: Event, day: Date) (group: "Repeat", icon: .calendar, label: "Restore this date") {
+action restore_date(e: Event, day: Date) (
+    group: "Repeat",
+    icon: .calendar,
+    label: "Restore this date",
+) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     e.exdates.remove(day.iso())
@@ -935,7 +964,8 @@ fn apart(e: Event, at: Time) -> Option<Event> {
 
 /// Moves one date of a repeating event: an event of its own stands in its place and the series
 /// keeps every other date.
-action move_occurrence(e: Event, at: Time, start: Time, end: Time) uses time (group: "Repeat",
+action move_occurrence(e: Event, at: Time, start: Time, end: Time) uses time (
+    group: "Repeat",
     icon: .calendar,
     label: "Only this event",
 ) {
@@ -978,7 +1008,11 @@ action move_occurrence(e: Event, at: Time, start: Time, end: Time) uses time (gr
 }
 
 /// Cancels one date of a repeating event.
-action cancel_occurrence(e: Event, at: Time) uses time (group: "Repeat", icon: .x, label: "Cancel this date") {
+action cancel_occurrence(e: Event, at: Time) uses time (
+    group: "Repeat",
+    icon: .x,
+    label: "Cancel this date",
+) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require e.recurrence != "" "It does not repeat"
@@ -1006,7 +1040,8 @@ action cancel_occurrence(e: Event, at: Time) uses time (group: "Repeat", icon: .
 }
 
 /// Gives a cancelled or moved date of a series back.
-destructive action restore_occurrence(e: Event, at: Time) (group: "Repeat",
+destructive action restore_occurrence(e: Event, at: Time) (
+    group: "Repeat",
     icon: .undo_2,
     label: "Restore this date",
 ) {
@@ -1017,7 +1052,8 @@ destructive action restore_occurrence(e: Event, at: Time) (group: "Repeat",
 
 /// Moves a repeating event from one date on: the series ends the day before, and a new one
 /// begins where it was moved to, with every date after it.
-action move_following(e: Event, at: Time, start: Time, end: Time) uses time (group: "Repeat",
+action move_following(e: Event, at: Time, start: Time, end: Time) uses time (
+    group: "Repeat",
     icon: .arrow_right,
     label: "This and following events",
 ) {
@@ -1063,7 +1099,12 @@ action move_following(e: Event, at: Time, start: Time, end: Time) uses time (gro
 
 /// Repeats an event every day, week, month or year from the day it stands on, on the days
 /// chosen of a week, and no longer on the days it named before.
-action repeat(e: Event, how: Repeat) (group: "Repeat", icon: .repeat, label: "Repeat", settles: e.repeat) {
+action repeat(e: Event, how: Repeat) (
+    group: "Repeat",
+    icon: .repeat,
+    label: "Repeat",
+    settles: e.repeat,
+) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     repeat_rule(e, how)
@@ -1078,7 +1119,8 @@ action repeat_every(e: Event, every: Int) (group: "Repeat", icon: .repeat, label
 }
 
 /// The last day it repeats by, or none for a series that does not end.
-action repeat_until(e: Event, until: Option<Date>) (group: "Repeat",
+action repeat_until(e: Event, until: Option<Date>) (
+    group: "Repeat",
     icon: .calendar,
     label: "Repeat until",
     settles: e.recurrence_until,
@@ -1089,7 +1131,11 @@ action repeat_until(e: Event, until: Option<Date>) (group: "Repeat",
 }
 
 /// The last day it repeats by, as the day a moment names.
-action repeat_until_at(e: Event, at: Time) uses time (group: "Repeat", icon: .calendar, label: "Repeat until") {
+action repeat_until_at(e: Event, at: Time) uses time (
+    group: "Repeat",
+    icon: .calendar,
+    label: "Repeat until",
+) {
     repeat_until(e, .some(at.day()))
 }
 
@@ -1107,7 +1153,11 @@ action repeat_count_text(e: Event, typed: Text) (group: "Repeat", icon: .hash, l
 }
 
 /// Repeats an event how often the person typed, in the unit it repeats in: 2 for every other.
-action repeat_every_text(e: Event, typed: Text) (group: "Repeat", icon: .repeat, label: "How often") {
+action repeat_every_text(e: Event, typed: Text) (
+    group: "Repeat",
+    icon: .repeat,
+    label: "How often",
+) {
     require typed.trim().to_int() != .none "How often it repeats is a number: 2 for every other"
     repeat_every(e, typed.trim().to_int() ?? 1)
 }
@@ -1138,7 +1188,8 @@ action show_today(c: Calendars) uses time (
 }
 
 /// Renames an event: what a person types in its title, and what an agent calls to write it.
-action rename_event(e: Event, title: Text) (group: "Edit",
+action rename_event(e: Event, title: Text) (
+    group: "Edit",
     icon: .pencil,
     label: "Rename",
     did: "renamed an event",
@@ -1150,7 +1201,8 @@ action rename_event(e: Event, title: Text) (group: "Edit",
 }
 
 /// Changes where an event happens.
-action relocate(e: Event, location: Text) (group: "Edit",
+action relocate(e: Event, location: Text) (
+    group: "Edit",
     icon: .map_pin,
     label: "Change place",
     did: "changed where an event is",
@@ -1163,7 +1215,8 @@ action relocate(e: Event, location: Text) (group: "Edit",
 /// Makes an event take whole days rather than hours: it runs from the midnight of its first day
 /// to the midnight after its last. What the All day switch on its page does, and what an agent
 /// calls to do the same.
-action make_all_day(e: Event) uses time (group: "Edit",
+action make_all_day(e: Event) uses time (
+    group: "Edit",
     icon: .sun,
     label: "Make it all day",
     did: "made an event all day",
@@ -1184,7 +1237,8 @@ action make_all_day(e: Event) uses time (group: "Edit",
 
 /// Gives an all-day event its hours back: it starts at nine and ends at ten on its first day,
 /// where the person sets them again.
-action give_hours(e: Event) uses time (group: "Edit",
+action give_hours(e: Event) uses time (
+    group: "Edit",
     icon: .clock,
     label: "Give it its hours",
     did: "gave an event its times",
@@ -1320,9 +1374,9 @@ destructive action discard_draft(c: Calendars, e: Event) (
 ) {
     // Only an event nothing was written in has a draft to let go: one with words is the
     // person's work, and deleting it is Delete event.
-    applies pristine(e) "The event has something in it"
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require pristine(e) "The event has something in it"
+    applies pristine(e) "The event has something in it"
     c.events.remove(e)
 }
 
@@ -1426,7 +1480,8 @@ action file_in(e: Event, k: Calendar) (group: "Calendar", label: "Calendar", ico
 }
 
 /// Invites someone to an event, by the name and address the person gives.
-action invite(e: Event, name: Text, email: Text) -> Attendee (group: "Guests",
+action invite(e: Event, name: Text, email: Text) -> Attendee (
+    group: "Guests",
     icon: .user_plus,
     label: "Invite",
     did: "invited {name}",
@@ -1440,7 +1495,11 @@ action invite(e: Event, name: Text, email: Text) -> Attendee (group: "Guests",
 }
 
 /// Records someone's answer to an invitation: `accepted`, `declined` or `tentative`.
-action answer(e: Event, g: Attendee, status: Text) (group: "Guests", icon: .check, label: "Answer") {
+action answer(e: Event, g: Attendee, status: Text) (
+    group: "Guests",
+    icon: .check,
+    label: "Answer",
+) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require status == "accepted" or status == "declined" or status == "tentative" "An answer is accepted, declined or maybe"
@@ -1449,7 +1508,8 @@ action answer(e: Event, g: Attendee, status: Text) (group: "Guests", icon: .chec
 
 /// Answers the person's own invitation to an account's event, telling the organiser through the
 /// account's server: what settles the reply the invitation asked for.
-action answer_and_tell(e: Event, g: Attendee, said: Text) (group: "Guests",
+action answer_and_tell(e: Event, g: Attendee, said: Text) (
+    group: "Guests",
     icon: .check,
     label: "Answer the invitation",
 ) {
@@ -1471,7 +1531,11 @@ action uninvite(e: Event, g: Attendee) (group: "Guests", icon: .x, label: "Remov
 
 /// Starts a message inviting a guest, the event's calendar invitation carried beside it: what Mail
 /// shows the person, to read and send. Nothing is sent by this.
-action invite_by_mail(e: Event, g: Attendee) (group: "Guests", icon: .mail, label: "Invite by mail") {
+action invite_by_mail(e: Event, g: Attendee) (
+    group: "Guests",
+    icon: .mail,
+    label: "Invite by mail",
+) {
     // Mail prepares the invitation, and a workspace with no mailbox to send it from says so
     // here rather than leaving the press with nothing of its own to show.
     require not mail.mail.accounts.is_empty() "Add a mail account in Settings first"
@@ -1512,7 +1576,11 @@ action remind_now(e: Event) uses notify, time (group: "Notify") {
 /// its hours or that it takes the whole day, and where it is. The workspace's members are told
 /// by a notification; a guest is an address, so the connected mail account sends them each a
 /// short note. With no mail account connected the event itself says they were not told.
-action tell(e: Event, at: Time) uses notify, time (group: "Notify", icon: .bell, label: "Tell the people coming") {
+action tell(e: Event, at: Time) uses notify, time (
+    group: "Notify",
+    icon: .bell,
+    label: "Tell the people coming",
+) {
     let when = if e.all_day {
         std.say("All day")
     } else {
@@ -1582,7 +1650,12 @@ action go_to(e: Event) uses time (icon: .calendar, label: "Show in calendar") {
 
 /// Deletes an event. Its calendar is the window's, so the action is offered on the event itself:
 /// its page's "…" holds it beside everything else done to the event.
-destructive action remove(e: Event) (group: "Delete", icon: .trash, label: "Delete event", key: "Delete") {
+destructive action remove(e: Event) (
+    group: "Delete",
+    icon: .trash,
+    label: "Delete event",
+    key: "Delete",
+) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     calendar.events.remove(e)
@@ -3096,9 +3169,9 @@ template view period_bar(c: Calendars, place: State<Text>, picked: State<Option<
             }
         }
         // Weeks by the keyboard, from whichever view the window shows: Up and Down answer
-        // while the menu is shut, as a control's offered commands do. A phone's line holds
-        // one line of them: the arrows stand for the two commands.
-        if not space.compact {
+        // while the menu is shut, as a control's offered commands do. A phone's week holds its
+        // line with the arrows alone, which are the two commands.
+        if not (space.compact and place == "week") {
             ui.MenuButton(std.say("Jump"), icon: .arrow_up_down) {
                 ui.MenuItem(std.say("Previous week"), key: "ArrowUp") {
                     on choose: previous_week(c)
@@ -3283,7 +3356,9 @@ template view timeline_occurrence(
     ui.TimelineItem(
         e,
         title: e.title,
-        start: if e.all_day { midnight(day_of(e, at), calendar.anchor_at) } else { at },
+        start: if e.all_day {
+            midnight(day_of(e, at), calendar.anchor_at)
+        } else { at },
         end: if e.all_day {
             midnight(day_of(e, at + (ends(e) - starts(e)) - 1h), calendar.anchor_at)
         } else { at + (ends(e) - starts(e)) },
@@ -3344,11 +3419,7 @@ view agenda(
 ) {
     // The next three weeks, from the day the window stands on; the week a phone shows is the
     // seven days it holds.
-    let from = if place == "week" {
-        c.anchor_at.day().start_of_week()
-    } else {
-        c.anchor_at.day()
-    }
+    let from = if place == "week" { c.anchor_at.day().start_of_week() } else { c.anchor_at.day() }
     let to = if place == "week" { from + 6d } else { from + 20d }
     let coming = if let k = chosen {
         c.events.matching(Event.coming, Event.calendar(k)).filter(e -> kept(e, hidden))
@@ -3365,8 +3436,11 @@ view agenda(
         t -> t.parent == .none and task_in(t, from, to) and task_named(t, searched),
     )
     // One row after another, each under the day it stands on: the shared list draws the day's
-    // band and holds the rows to the room the window leaves them.
-    let rows = agenda_rows(from, to, shown, due)
+    // band and holds the rows to the room the window leaves them. A phone's week names every day
+    // it holds, with a quiet word for the ones nothing stands on, so the seven days read as one
+    // week and not as a list of what happens to be there.
+    let week = place == "week"
+    let rows = agenda_rows(from, to, shown, due, week: week)
     // What each account's server says of itself stands over the days, and the list takes the
     // rest of the column, the entry at its foot: the shared list holds the rows to the room the
     // window leaves, however many days they fill.
@@ -3379,14 +3453,7 @@ view agenda(
                 }
             }
             if rows.is_empty() {
-                ui.EmptyState(
-                    if place == "week" {
-                        std.say("Nothing scheduled this week")
-                    } else {
-                        std.say("Nothing scheduled in the next three weeks")
-                    },
-                    icon: .calendar,
-                )
+                ui.EmptyState(std.say("Nothing scheduled in the next three weeks"), icon: .calendar)
             } else {
                 stack(fill: 1.0, padding: .section) {
                     ui.VirtualList(
@@ -3401,7 +3468,8 @@ view agenda(
                             if let e = r.event {
                                 ui.ListItem(
                                     item: e,
-                                    group: r.day.iso(),
+                                    group: group_words(r.day),
+                                    group_date: r.day.iso(),
                                     presence: lenses(e).find(l -> not l.mine)?.who,
                                 ) {
                                     agenda_event(e, r.at)
@@ -3409,11 +3477,18 @@ view agenda(
                             } else if let t = r.task {
                                 ui.ListItem(
                                     item: t,
-                                    group: r.day.iso(),
+                                    group: group_words(r.day),
+                                    group_date: r.day.iso(),
                                     done: t.done,
                                     presence: lenses(t).find(l -> not l.mine)?.who,
                                 ) {
                                     agenda_task(t)
+                                }
+                            } else {
+                                // The day holds nothing: it keeps its band, with one quiet row,
+                                // so the week reads as its seven days.
+                                ui.ListItem(group: group_words(r.day), group_date: r.day.iso()) {
+                                    agenda_nothing()
                                 }
                             }
                         }
@@ -3425,17 +3500,38 @@ view agenda(
 }
 
 /// What is coming, day by day: each day's events at their moments, then the tasks due on it.
-fn agenda_rows(from: Date, to: Date, shown: List<Moment>, due: List<Task>) -> List<AgendaRow> {
+/// `week` names every day of the range: a day nothing stands on keeps its band with one quiet
+/// row, so the days read as the days they are.
+fn agenda_rows(
+    from: Date,
+    to: Date,
+    shown: List<Moment>,
+    due: List<Task>,
+    week: Bool,
+) -> List<AgendaRow> {
     let rows: List<AgendaRow> = []
     for day in days_between(from, to) {
+        let day_rows: List<AgendaRow> = []
         for r in shown.filter(x -> x.day == day).sort_by(.at) {
-            rows = rows + [AgendaRow(day: day, event: .some(r.event), at: r.at)]
+            day_rows = day_rows + [AgendaRow(day: day, event: .some(r.event), at: r.at)]
         }
         for t in due.filter(x -> x.due == .some(day)).sort_by(.title) {
-            rows = rows + [AgendaRow(day: day, task: .some(t))]
+            day_rows = day_rows + [AgendaRow(day: day, task: .some(t))]
+        }
+        if day_rows.is_empty() {
+            if week {
+                rows = rows + [AgendaRow(day: day, empty: true)]
+            }
+        } else {
+            rows = rows + day_rows
         }
     }
     rows
+}
+
+/// A day's band as a person reads it: the day in their own date style, never the stored ISO.
+fn group_words(day: Date) -> Text {
+    "{day}"
 }
 
 /// One row of what is coming, under the day it stands on.
@@ -3448,6 +3544,15 @@ type AgendaRow {
     task: Option<Task> = .none
     /// The moment an event's row stands at; the day's midnight for a task.
     at: Time = Time("1970-01-01T00:00:00Z")
+    /// The day holds nothing: its one row says so, quietly.
+    empty: Bool = false
+}
+
+/// A day that holds nothing: one quiet row, so its band still stands in the week.
+view agenda_nothing() {
+    row {
+        ui.Text(std.say("Nothing planned"), role: .caption, secondary: true)
+    }
 }
 
 /// An event's own row: its name, its place and the moment it stands at.

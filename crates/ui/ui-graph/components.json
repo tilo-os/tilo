@@ -12808,6 +12808,13 @@
           }
         },
         {
+          "name": "group_date",
+          "doc": "The day the group's heading stands for, as a stored date (`2026-06-29`): a list grouped by days marks the day a person is on in the accent, as the timeline marks today.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "tail",
           "doc": "The row is one of the items done with: they stand after every group, under the list's tail title, closed until the person opens them.",
           "type": "bool"

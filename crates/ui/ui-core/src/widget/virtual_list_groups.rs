@@ -20,6 +20,8 @@ pub(super) struct Group {
     pub heading: String,
     pub tail: bool,
     pub tone: Tone,
+    /// The day the heading stands for, where it is one.
+    pub date: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +33,8 @@ pub(super) struct Band {
     pub closed: bool,
     pub tail: bool,
     pub tone: Tone,
+    /// The day the heading stands for, where it is one.
+    pub date: Option<String>,
 }
 
 #[derive(Default)]
@@ -45,17 +49,34 @@ pub(super) struct Groups {
 
 pub(super) fn group_of(model: &dyn AnyModel, index: usize, tail: Option<&str>) -> Option<Group> {
     Some(match model.group_at(index)? {
-        super::RowGroup::Heading { text, tone } => Group {
+        super::RowGroup::Heading { text, tone, date } => Group {
             heading: text,
             tail: false,
             tone,
+            date,
         },
         super::RowGroup::Tail => Group {
             heading: tail?.to_owned(),
             tail: true,
             tone: Tone::Neutral,
+            date: None,
         },
     })
+}
+
+/// Whether `date` is the day a person is on: the heading of that day reads in the accent, as the
+/// timeline marks today.
+fn on_today(date: Option<&str>) -> bool {
+    let Some(date) = date.map(str::trim).filter(|date| date.len() == 10) else {
+        return false;
+    };
+    let today = tilo_ui_base::clock::today();
+    format!(
+        "{:04}-{:02}-{:02}",
+        today.year(),
+        today.month(),
+        today.day()
+    ) == date
 }
 
 impl Groups {
@@ -142,6 +163,7 @@ impl Groups {
             closed,
             tail: index_group.tail,
             tone: index_group.tone,
+            date: index_group.date.clone(),
         });
     }
 
@@ -170,6 +192,7 @@ impl Groups {
                         closed,
                         tail: group.tail,
                         tone: group.tone,
+                        date: group.date.clone(),
                     },
                 );
             }
@@ -485,6 +508,7 @@ impl VirtualRows {
             let count = self.shown_heading_count(band);
             SectionHeaderFace::group(&band.heading)
                 .tone(band.tone)
+                .accent(on_today(band.date.as_deref()))
                 .disclosure(!band.closed)
                 .trailing_count(count)
                 .paint(
