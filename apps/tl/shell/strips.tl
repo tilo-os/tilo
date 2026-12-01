@@ -1178,7 +1178,12 @@ view bar_search(w: device.Window) {
         // A window whose app offers nothing to search in place keeps the field it always had:
         // what it asks reaches the system search, never a second search here.
         row(gap: .tight, align: .center) {
-            ui.TextInput(bind: query, autofocus: true, placeholder: "Search this window") {
+            ui.TextInput(
+                bind: query,
+                autofocus: true,
+                placeholder: "Search this window",
+                name: "Search",
+            ) {
                 on changed(text): session.search(query: text, scope: "app", app: w.app_key)
                 on cancel: session.search(query: query, scope: "app", app: w.app_key)
             }

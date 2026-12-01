@@ -35,7 +35,10 @@ view workspace_settings_sheet() {
                 stack(gap: .section) {
                     // The tab showing is the session's: a press asks for another, and the
                     // strip shows it once the session does, with its page.
-                    ui.ViewTabs(label: s.title, selected: s.tabs.map(t -> t.tab).index_of(s.tab) ?? 0) {
+                    ui.ViewTabs(
+                        label: s.title,
+                        selected: s.tabs.map(t -> t.tab).index_of(s.tab) ?? 0,
+                    ) {
                         for t in s.tabs {
                             ui.Segment(t.label)
                         }

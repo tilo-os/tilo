@@ -730,3 +730,25 @@ fn a_fields_message_stands_on_its_inset_and_moves_nothing() {
         "a field that says nothing under it keeps no line"
     );
 }
+
+/// A field named by what it is, where its hint says what it searches: a window's search is
+/// `Search` to a reader, an agent and a walk, and still shows the words that say its reach.
+#[test]
+fn a_field_carries_the_name_it_is_given_beside_its_hint() {
+    use tilo_ui_base::component::Described as _;
+    let field = TextInput::from_props(
+        "query",
+        TextInputProps {
+            placeholder: Some("Search this window".to_owned()),
+            name: Some("Search".to_owned()),
+            ..TextInputProps::default()
+        },
+    );
+    let node = Widget::accessibility(&field).expect("the field is read");
+    assert_eq!(node.name.as_deref(), Some("Search"), "the name it is given");
+    assert_eq!(
+        node.description.as_deref(),
+        Some("Search this window"),
+        "the hint keeps the words a person reads"
+    );
+}

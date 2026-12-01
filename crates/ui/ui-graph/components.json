@@ -5842,6 +5842,13 @@
           }
         },
         {
+          "name": "name",
+          "doc": "What a reader hears the field is, where its hint is not its name: a window's search says what it searches in the hint, and is `Search` to a reader, an agent and a walk.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "lines",
           "doc": "Area for this many lines: the field wraps and grows with what is typed.",
           "type": {

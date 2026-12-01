@@ -25,6 +25,9 @@ pub struct TextInputProps {
     pub read_only: bool,
     /// What to type, shown while it is empty.
     pub placeholder: Option<String>,
+    /// What a reader hears the field is, where its hint is not its name: a window's search says
+    /// what it searches in the hint, and is `Search` to a reader, an agent and a walk.
+    pub name: Option<String>,
     /// Area for this many lines: the field wraps and grows with what is typed.
     pub lines: Option<i64>,
     /// The title of the document the window is for, edited in place as its large title.
@@ -117,6 +120,7 @@ impl Default for TextInputProps {
             text: None,
             read_only: false,
             placeholder: None,
+            name: None,
             lines: None,
             title: false,
             enabled: true,
@@ -193,6 +197,7 @@ impl Described for TextInput {
             text,
             read_only,
             placeholder,
+            name: named,
             lines,
             title,
             enabled,
@@ -226,10 +231,10 @@ impl Described for TextInput {
         let placeholder = placeholder.unwrap_or_default();
         // A name the field found for itself — the word of the field it edits, else the words it
         // shows to type — which a caption the view places beside it (`ui.Labelled`) names over.
-        let name = if value.name.is_empty() {
-            placeholder.clone()
-        } else {
-            value.name.clone()
+        let name = match named {
+            Some(name) => name,
+            None if value.name.is_empty() => placeholder.clone(),
+            None => value.name.clone(),
         };
         let edits = value.clone();
         let mut input = Self::from_state(&value.state)
@@ -304,6 +309,7 @@ impl Described for TextInput {
             text,
             read_only,
             placeholder,
+            name: named,
             lines,
             title,
             enabled,
@@ -346,10 +352,10 @@ impl Described for TextInput {
         let placeholder = placeholder.unwrap_or_default();
         // A name the field found for itself — the word of the field it edits, else the words it
         // shows to type — which a caption the view places beside it (`ui.Labelled`) names over.
-        let name = if value.name.is_empty() {
-            placeholder.clone()
-        } else {
-            value.name.clone()
+        let name = match named {
+            Some(name) => name,
+            None if value.name.is_empty() => placeholder.clone(),
+            None => value.name.clone(),
         };
         self.set_found_accessible_name(name);
         self.set_placeholder(&placeholder);

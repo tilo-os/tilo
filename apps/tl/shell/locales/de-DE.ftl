@@ -2123,6 +2123,7 @@ d-j5z7brtk = Leistenort
 d-xfexkr2v = Leistensuche
     .w-search-this-window-and-replace = Dieses Fenster durchsuchen und ersetzen
     .w-search-this-window = Dieses Fenster durchsuchen
+    .w-search = Suche
     .w-close-the-search = Suche schließen
 
 d-6zyejo5v = Fensterleisten-Aktionen
