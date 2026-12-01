@@ -11,6 +11,8 @@ exclude = [
     "crates/lang/tilolang-tilo/bench/imagefilter",
     # The empty workspace-hack of the greeter's initramfs build (os/image/compile.sh).
     "os/initrd/workspace-hack",
+    # The empty workspace-hack of the standalone Rust example (examples/rust-tally/rust).
+    "examples/rust-tally/rust/workspace-hack",
     "vendor/vello",
     "vendor/vello_encoding",
     "vendor/vello_shaders",
@@ -1710,6 +1712,8 @@ codegen-units = 16
 # `lounge-check`, whose crates the compiler cache stores.
 [profile.lounge-local]
 inherits = "lounge-check"
+opt-level = 1
+strip = "symbols"
 incremental = true
 codegen-units = 32
 lto = "off"
