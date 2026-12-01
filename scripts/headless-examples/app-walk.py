@@ -4358,16 +4358,26 @@ class Walk:
             if "app" in value:
                 app, operation = value["app"], value["operation"]
                 args = value.get("args")
-                row = app_action(self.session, app, operation)
-                if row is None and args:
-                    # Several rows of one operation (a pane's `open-pane`): the one
-                    # whose parameters take the arguments named.
-                    names = set(args)
-                    row = next((a for a in self.session.actions(operation, app=app)
-                                if a.get("app_id") == app and address(a)
-                                and address(a)[1] == operation
-                                and names <= {p.get("name") for p in
-                                              (a.get("action") or {}).get("params") or []}), None)
+
+                def row_now():
+                    row = app_action(self.session, app, operation)
+                    if row is None and args:
+                        # Several rows of one operation (a pane's `open-pane`): the one
+                        # whose parameters take the arguments named.
+                        names = set(args)
+                        row = next((a for a in self.session.actions(operation, app=app)
+                                    if a.get("app_id") == app and address(a)
+                                    and address(a)[1] == operation
+                                    and names <= {p.get("name") for p in
+                                                  (a.get("action") or {}).get("params") or []}), None)
+                    return row
+
+                # The rows an app publishes are read while it republishes them: an app that
+                # just acted lists them a moment later, as a person's own press waits for it.
+                try:
+                    row = until_value(f"{app}'s {operation!r}", row_now, patience(10))
+                except Failed:
+                    row = None
                 if row is None:
                     raise NotListed(f"{app} publishes no {operation!r}")
                 return f"{app} {operation}", value_of(self.session.invoke_row(row, args))
