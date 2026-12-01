@@ -58,31 +58,49 @@ impl GaugeInk {
     }
 }
 
-/// The inks a [`GaugeReading`] draws its two lines in: the label over the track, and the value at
-/// its end.
+/// How a [`GaugeReading`] sets its two lines, the label over the track and the value at its end:
+/// the ink each takes, and whether the value leads.
 ///
-/// The default is a gauge standing on its own page: a label in the primary ink and a value dimmed
-/// at the track's end. A reading composed under something that already names it says so instead,
-/// as the hardware keys' readout does with its label dim and its value the line that leads.
+/// The default is a gauge standing on its own page: a label in the primary ink, a caption-sized
+/// value dimmed at the track's end, and a bare trough. A reading composed under something that
+/// already names it says so instead, as the hardware keys' readout does: its label dim and its
+/// value the line that leads ([`GaugeLook::READOUT`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GaugeInks {
+pub struct GaugeLook {
     pub label: GaugeInk,
     pub value: GaugeInk,
+    /// The value is drawn at the label's size in a column of its own, which a long label elides a
+    /// gap short of, over a trough whose edge is drawn so its extent reads on any ground.
+    pub value_leads: bool,
 }
 
-impl GaugeInks {
+impl GaugeLook {
+    pub const PAGE: Self = Self {
+        label: GaugeInk::Primary,
+        value: GaugeInk::Dim,
+        value_leads: false,
+    };
+
     pub const READOUT: Self = Self {
         label: GaugeInk::Dim,
         value: GaugeInk::Primary,
+        value_leads: true,
     };
+
+    /// The style the value is drawn in: the label's size where it leads, else a caption.
+    fn value_style(self, theme: &Theme) -> TextStyle {
+        let role = if self.value_leads {
+            TextRole::Label
+        } else {
+            TextRole::Caption
+        };
+        theme.text(role).numeric()
+    }
 }
 
-impl Default for GaugeInks {
+impl Default for GaugeLook {
     fn default() -> Self {
-        Self {
-            label: GaugeInk::Primary,
-            value: GaugeInk::Dim,
-        }
+        Self::PAGE
     }
 }
 
@@ -95,8 +113,8 @@ pub struct GaugeReading<'a> {
     pub color: Color,
     pub label: &'a str,
     pub value: &'a str,
-    /// The inks the label and the value take.
-    pub inks: GaugeInks,
+    /// How the label and the value are set.
+    pub look: GaugeLook,
 }
 
 impl Default for GaugeReading<'_> {
@@ -106,7 +124,7 @@ impl Default for GaugeReading<'_> {
             color: Color::TRANSPARENT,
             label: "",
             value: "",
-            inks: GaugeInks::default(),
+            look: GaugeLook::PAGE,
         }
     }
 }
@@ -167,6 +185,7 @@ enum Fillcolor {
     Threshold(GaugeThresholds),
     Fixed(Color),
     Neutral,
+    Ink,
 }
 
 /// How large a [`ProgressRing`] is.
@@ -706,14 +725,16 @@ impl Widget for ProgressRing {
 /// label and a right-aligned value readout.
 pub struct BarGauge {
     frac: f32,
-    /// Where the fill is drawn: it follows `frac` on the motion a reading settles on, so a
-    /// reading that steps eases there instead of jumping, and a reversal turns from where it is.
+    /// Where the fill is drawn: with `eases`, it follows `frac` on the motion a reading settles
+    /// on, so a reading that steps eases there instead of jumping, and a reversal turns from
+    /// where it is; otherwise it stands at `frac`.
     drawn: tilo_ui_base::motion::MotionValue<f64>,
+    eases: bool,
     fill: Fillcolor,
     label: String,
     value: String,
-    /// The inks the label and the value take.
-    inks: GaugeInks,
+    /// How the label and the value are set.
+    look: GaugeLook,
     /// The widest value the reading ever shows: the column the bar keeps for it, so a reading
     /// gaining a digit never changes the bar's width.
     widest: String,
@@ -737,10 +758,11 @@ impl BarGauge {
             dirty: true,
             frac: at,
             drawn: tilo_ui_base::motion::MotionValue::new(f64::from(at)),
+            eases: false,
             fill: Fillcolor::Threshold(GaugeThresholds::default()),
             label: String::new(),
             value: String::new(),
-            inks: GaugeInks::default(),
+            look: GaugeLook::PAGE,
             widest: String::new(),
             fit_width: false,
             layout_theme: Theme::dark(),
@@ -770,17 +792,17 @@ impl BarGauge {
         }
     }
 
-    /// The inks the label and the value take: see [`GaugeInks`].
-    pub fn set_inks(&mut self, inks: GaugeInks) {
-        if inks != self.inks {
-            self.inks = inks;
+    /// How the label and the value are set: see [`GaugeLook`].
+    pub fn set_look(&mut self, look: GaugeLook) {
+        if look != self.look {
+            self.look = look;
             self.dirty = true;
         }
     }
 
     #[must_use]
-    pub fn with_inks(mut self, inks: GaugeInks) -> Self {
-        self.inks = inks;
+    pub fn with_look(mut self, look: GaugeLook) -> Self {
+        self.look = look;
         self
     }
 
@@ -798,6 +820,13 @@ impl BarGauge {
         }
     }
 
+    /// A level that steps eases to the next reading rather than jumping, as a readout's does.
+    #[must_use]
+    pub fn with_easing(mut self) -> Self {
+        self.eases = true;
+        self
+    }
+
     #[must_use]
     pub fn with_fit(mut self) -> Self {
         self.fit_width = true;
@@ -807,7 +836,7 @@ impl BarGauge {
     fn fitted_width(&self, text: &mut TextRenderer) -> f64 {
         let theme = &self.layout_theme;
         let label_style = theme.text(TextRole::Label);
-        let value_style = theme.text(TextRole::Label).numeric();
+        let value_style = self.look.value_style(theme);
         let (label, _) = text.measure_style(&self.label, None, &label_style);
         let mut value = 0.0_f64;
         for widest in [&self.value, &self.widest] {
@@ -854,6 +883,14 @@ impl BarGauge {
         self
     }
 
+    /// A level that is the reading itself, as a readout's is: filled in the ground's primary
+    /// ink, never a status colour or the person's own.
+    #[must_use]
+    pub fn inked(mut self) -> Self {
+        self.fill = Fillcolor::Ink;
+        self
+    }
+
     /// Bypasses the threshold bands.
     #[must_use]
     pub fn with_color(mut self, color: Color) -> Self {
@@ -877,16 +914,17 @@ impl BarGauge {
         match self.fill {
             Fillcolor::Threshold(t) => t.color(theme, self.frac),
             Fillcolor::Fixed(c) => c,
-            Fillcolor::Neutral => theme.tokens.colors.intent.accent,
+            Fillcolor::Neutral => theme.tokens.colors.intent.value_fill,
+            Fillcolor::Ink => theme.tokens.colors.text_primary,
         }
     }
 
     /// Paint `reading.label` top-left and `reading.value` top-right of `rect`, over a track
     /// along its bottom filled to `reading.frac`.
     ///
-    /// The value keeps its own column at the end of the label's line: the label is elided a gap
-    /// short of it, so a long label ends in an ellipsis rather than running into the reading.
-    /// Each line takes its [`GaugeInks`].
+    /// Each line takes its ink from the reading's [`GaugeLook`]; where the value leads, it keeps
+    /// its own column at the end of the label's line and the label is elided a gap short of it,
+    /// so a long label ends in an ellipsis rather than running into the reading.
     pub fn draw_at(ctx: &mut PaintCtx<'_>, rect: Rect, reading: &GaugeReading<'_>) {
         if rect.width() <= 0.0 {
             return;
@@ -902,16 +940,16 @@ impl BarGauge {
             color,
             label,
             value,
-            inks,
+            look,
         } = *reading;
         let label_style = theme.text(TextRole::Label);
-        let value_style = theme.text(TextRole::Label).numeric();
+        let value_style = look.value_style(theme);
         let lines = Self::lines_of(
             rect,
             theme,
             text_renderer,
-            label,
-            value,
+            (label, value),
+            look.value_leads,
             &label_style,
             &value_style,
         );
@@ -919,7 +957,7 @@ impl BarGauge {
             text_renderer.draw_style(
                 scene,
                 shown.as_ref(),
-                inks.label.colour(theme),
+                look.label.colour(theme),
                 transform.pre_translate(Vec2::new(line.x0, line.y0)),
                 None,
                 &label_style,
@@ -929,7 +967,7 @@ impl BarGauge {
             text_renderer.draw_style(
                 scene,
                 shown.as_ref(),
-                inks.value.colour(theme),
+                look.value.colour(theme),
                 transform.pre_translate(Vec2::new(line.x0, line.y0)),
                 None,
                 &value_style,
@@ -945,17 +983,18 @@ impl BarGauge {
             None,
             &RoundedRect::from_rect(track, radius),
         );
-        // The trough's extent reads by its edge: the wash alone stands too near the ground it
-        // is painted on to be seen (a solid trough at the non-text floor would put every status
-        // fill — a warning, a quota over its line — under that same floor on it), so the edge
-        // carries the floor and the fill stands on the wash.
-        scene.stroke(
-            &vello::kurbo::Stroke::new(1.0),
-            transform,
-            theme.tokens.colors.text_tertiary,
-            None,
-            &RoundedRect::from_rect(track.inset(0.5), radius),
-        );
+        // A leading reading's trough reads by its edge: the wash alone stands too near the
+        // panel it floats on to be seen, so the edge carries the non-text floor and the fill
+        // stands on the wash.
+        if look.value_leads {
+            scene.stroke(
+                &vello::kurbo::Stroke::new(1.0),
+                transform,
+                theme.tokens.colors.text_tertiary,
+                None,
+                &RoundedRect::from_rect(track.inset(0.5), radius),
+            );
+        }
 
         let frac = f64::from(frac.clamp(0.0, 1.0));
         if frac > 0.0 {
@@ -980,14 +1019,15 @@ impl BarGauge {
         Rect::new(rect.x0, rect.y1 - BAR_TRACK_H, rect.x1, rect.y1)
     }
 
-    /// The label and the value where a gauge draws them in `rect`, elided and placed: the label
-    /// at the line's start, and the value right-aligned at its end with its own column.
+    /// The label and the value where a gauge draws them in `rect`: the label at the line's start,
+    /// and the value right-aligned at its end; with `kept`, the value keeps its own column and the
+    /// label is elided short of it.
     fn lines_of<'a>(
         rect: Rect,
         theme: &Theme,
         text: &mut TextRenderer,
-        label: &'a str,
-        value: &'a str,
+        (label, value): (&'a str, &'a str),
+        kept: bool,
         label_style: &TextStyle,
         value_style: &TextStyle,
     ) -> GaugeLines<'a> {
@@ -1009,7 +1049,7 @@ impl BarGauge {
                 rect.width()
             };
             let (lw, lh) = text.measure_style(label, None, label_style);
-            let (shown, w) = if f64::from(lw) > room {
+            let (shown, w) = if kept && f64::from(lw) > room {
                 let shown = text.elide_to_width_style(
                     label,
                     tilo_ui_base::num::f32_of_f64(room),
@@ -1086,10 +1126,10 @@ impl BarGauge {
             self.rect,
             theme,
             text,
-            &self.label,
-            &self.value,
+            (&self.label, &self.value),
+            self.look.value_leads,
             &theme.text(TextRole::Label),
-            &theme.text(TextRole::Label).numeric(),
+            &self.look.value_style(theme),
         );
         BarParts {
             label: lines.label.map_or(Rect::ZERO, |(_, line)| line),
@@ -1133,13 +1173,10 @@ impl Widget for BarGauge {
         available: Size<taffy::AvailableSpace>,
         text: &mut TextRenderer,
     ) -> Size<f32> {
-        let height = known.height.unwrap_or(self.height);
         if !self.fit_width {
-            return Size {
-                width: known.width.unwrap_or(0.0),
-                height,
-            };
+            return Size::ZERO;
         }
+        let height = known.height.unwrap_or(self.height);
         let fitted = tilo_ui_base::num::f32_of_f64(self.fitted_width(text));
         let least = self.layout_theme.tokens.metrics.icon_lg * MIN_BAR_GLYPHS;
         let width = known.width.unwrap_or(match available.width {
@@ -1165,7 +1202,9 @@ impl Widget for BarGauge {
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         // A reading that stepped eases to where it is going, so a bar that lands a level a key
         // pressed moves between them as a reading does rather than jumping.
-        if !self.drawn.target().total_cmp(&f64::from(self.frac)).is_eq() {
+        if !self.eases {
+            self.drawn = tilo_ui_base::motion::MotionValue::new(f64::from(self.frac));
+        } else if !self.drawn.target().total_cmp(&f64::from(self.frac)).is_eq() {
             self.drawn.set(
                 f64::from(self.frac),
                 tilo_ui_base::motion::Follow::READING.timing(
@@ -1183,7 +1222,7 @@ impl Widget for BarGauge {
             color: self.resolve_color(theme),
             label: &self.label,
             value: &self.value,
-            inks: self.inks,
+            look: self.look,
         };
         BarGauge::draw_at(
             &mut PaintCtx::new(scene, transform, text_renderer, theme),
@@ -1407,7 +1446,7 @@ mod tests {
                     .expect("in range")
             }
             let theme = Theme::dark();
-            let mut bar = BarGauge::new(0.2);
+            let mut bar = BarGauge::new(0.2).with_easing();
             tilo_ui_base::widget::layout::lay_out_detached(
                 &mut bar,
                 Rect::new(0.0, 0.0, 300.0, 40.0),
@@ -1451,7 +1490,35 @@ mod tests {
             }
         }
 
-        phase the_gauge_inks_name_the_ink_each_line_takes;
+        phase a_page_gauge_stands_at_its_reading;
+        {
+            // A gauge on a page shows the reading it is given at once: only a readout asks its
+            // level to ease.
+            let theme = Theme::dark();
+            let mut bar = BarGauge::new(0.2);
+            tilo_ui_base::widget::layout::lay_out_detached(
+                &mut bar,
+                Rect::new(0.0, 0.0, 300.0, 40.0),
+                &theme,
+                &mut TextRenderer::new(),
+            )
+            .expect("the bar lays out");
+            bar.set(0.8, "Storage", "80%");
+            let mut scene = Scene::new();
+            let mut text = TextRenderer::new();
+            bar.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+                &mut scene,
+                Affine::IDENTITY,
+                &mut text,
+                &theme,
+                tilo_ui_base::draw::DrawEnv::default(),
+            ));
+            let now = tilo_ui_base::motion::frame_now();
+            assert!((bar.filled_at(now) - 0.8).abs() < 1e-6);
+            assert!(!bar.needs_animation_frame());
+        }
+
+        phase the_gauge_looks_name_the_ink_each_line_takes;
         {
             let theme = Theme::dark();
             for (ink, colour) in [
@@ -1460,21 +1527,59 @@ mod tests {
             ] {
                 assert_eq!(ink.colour(&theme), colour);
             }
-            for (inks, label, value) in [
-                (GaugeInks::default(), GaugeInk::Primary, GaugeInk::Dim),
-                (GaugeInks::READOUT, GaugeInk::Dim, GaugeInk::Primary),
+            for (look, label, value, leads) in [
+                (GaugeLook::default(), GaugeInk::Primary, GaugeInk::Dim, false),
+                (GaugeLook::READOUT, GaugeInk::Dim, GaugeInk::Primary, true),
             ] {
-                assert_eq!((inks.label, inks.value), (label, value));
+                assert_eq!(
+                    (look.label, look.value, look.value_leads),
+                    (label, value, leads)
+                );
             }
-            // A share with no status (a level, a quota) fills with the inverted intent, the
-            // primary fill a filled track takes, never a status colour; the colours a panel is
-            // drawn with read on each other: the fill against the trough it sits in.
+            // A share with no status (storage by kind, a quota) keeps the value fill every page
+            // gauge has.
+            assert_eq!(
+                BarGauge::new(0.5).neutral().resolve_color(&theme),
+                theme.tokens.colors.intent.value_fill
+            );
+        }
+
+        phase an_inked_level_fills_in_the_panels_ink_under_every_emphasis;
+        {
+            // The readout's level is the reading itself: it fills in the panel's primary ink, with
+            // no hue of its own, whether the person's emphasis is their own colour or a tint,
+            // and it reads on the trough it sits in.
             use tilo_ui_base::a11y::contrast_ratio;
-            for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
+            use tilo_ui_base::color::Oklch;
+            use tilo_ui_base::theme::{Preset, PresetDesign as _};
+            let tinted = |preset: Preset, hue: f32| {
+                let mut document = preset.document();
+                document.emphasis = tilo_ui_base::tokens::palette::Emphasis::Tinted { hue };
+                Theme::from_document(&document).expect("the tinted theme builds")
+            };
+            for theme in [
+                Theme::dark(),
+                Theme::light(),
+                tinted(Preset::Dark, 150.0),
+                tinted(Preset::Light, 30.0),
+                Theme::preset(Preset::MossDark),
+                Theme::preset(Preset::PaperLight),
+            ] {
                 let panel = tilo_ui_base::chrome::shell::on_panel(&theme);
+                assert!(
+                    Oklch::from_color(panel.tokens.colors.intent.accent).c > 0.03,
+                    "{}: the emphasis this theme is tested under has a hue",
+                    theme.name
+                );
                 for level in [0.1_f32, 0.7, 0.95] {
-                    let fill = BarGauge::new(level).neutral().resolve_color(&panel);
-                    assert_eq!(fill, panel.tokens.colors.intent.accent);
+                    let fill = BarGauge::new(level).inked().resolve_color(&panel);
+                    assert_eq!(fill, panel.tokens.colors.text_primary);
+                    let chroma = Oklch::from_color(fill).c;
+                    assert!(
+                        chroma < 0.03,
+                        "{}: the level's fill carries a hue (chroma {chroma:.3})",
+                        theme.name
+                    );
                     let ratio = contrast_ratio(fill, panel.tokens.colors.intent.value_track);
                     assert!(
                         ratio >= tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
@@ -1489,10 +1594,12 @@ mod tests {
         {
             let theme = Theme::dark();
             let mut text = TextRenderer::new();
-            let mut bar = BarGauge::new(0.5).with_label(
-                "Studio monitoring headphones over there on the shelf beside the desk",
-                "65%",
-            );
+            let mut bar = BarGauge::new(0.5)
+                .with_label(
+                    "Studio monitoring headphones over there on the shelf beside the desk",
+                    "65%",
+                )
+                .with_look(GaugeLook::READOUT);
             tilo_ui_base::widget::layout::lay_out_detached(
                 &mut bar,
                 Rect::new(0.0, 0.0, 180.0, 40.0),

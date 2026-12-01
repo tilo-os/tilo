@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
+use taffy::{Dimension, NodeId, Style, TaffyTree};
 use tilo_ui_base::a11y::{AccessNode, Politeness, Role};
 use tilo_ui_base::component::Described as _;
 use tilo_ui_base::icons::{Icon, LUCIDE_DEFAULT_STROKE_PX};
@@ -23,7 +23,7 @@ use vello::peniko::{BlendMode, Fill};
 use crate::widget::InputHint;
 use crate::widget::icon::{IconProps, IconSize, IconWidget};
 use tilo_ui_controls::widget::text::{Text, TextProps};
-use tilo_ui_controls::widget::{BarGauge, GaugeInk, GaugeInks, Row};
+use tilo_ui_controls::widget::{BarGauge, GaugeInk, GaugeLook, Row};
 
 #[path = "readout_component.rs"]
 mod component;
@@ -191,9 +191,10 @@ impl Readout {
                 )
                 .with_widest(self.props.value_widest.as_deref().unwrap_or(""))
                 .with_fit()
+                .with_easing()
                 .with_height(tilo_ui_base::num::f32_of_f64(height))
-                .neutral()
-                .with_inks(inks(self.props.value_dim));
+                .inked()
+                .with_look(look(self.props.value_dim));
             row = row.push(Box::new(bar));
         } else {
             row = row.push(Box::new(words(self.props.name.as_str())));
@@ -215,7 +216,7 @@ impl Readout {
             )
         });
         let widest = props.value_widest.clone().unwrap_or_default();
-        let inks = inks(props.value_dim);
+        let look = look(props.value_dim);
         let chord = props
             .chord
             .as_ref()
@@ -236,7 +237,7 @@ impl Readout {
         {
             bar.set(*frac, label, value);
             bar.set_widest(widest);
-            bar.set_inks(inks);
+            bar.set_look(look);
         }
         if let Some(words) = &words
             && let Some(text) = row.child_mut::<Text>()
@@ -328,16 +329,16 @@ impl Readout {
     }
 }
 
-/// The inks the readout's bar draws its two lines in: its value leads, dimmed where what it reads
-/// stands for nothing.
-fn inks(value_dim: bool) -> GaugeInks {
-    GaugeInks {
+/// How the readout's bar sets its two lines: its value leads, dimmed where what it reads stands
+/// for nothing.
+fn look(value_dim: bool) -> GaugeLook {
+    GaugeLook {
         value: if value_dim {
             GaugeInk::Dim
         } else {
             GaugeInk::Primary
         },
-        ..GaugeInks::READOUT
+        ..GaugeLook::READOUT
     }
 }
 
@@ -422,7 +423,20 @@ impl Widget for Readout {
         }
         let metrics = self.metrics.unwrap_or_else(|| Metrics::of(theme));
         let cap = 2.0 * metrics.pad + metrics.icon + metrics.gap + metrics.cap();
+        // The pill stands its inset clear of the screen edge it rests at, whichever edge that is,
+        // and a gutter clear of the sides: the layer that holds it is the screen's edge, so a
+        // dock or a bar along it stays in sight and a narrow screen keeps its gutters.
+        let (stand, gutter) = (
+            taffy::LengthPercentageAuto::length(theme.tokens.spacing.s16),
+            taffy::LengthPercentageAuto::length(theme.tokens.spacing.s4),
+        );
         let style = Style {
+            margin: taffy::Rect {
+                left: gutter,
+                right: gutter,
+                top: stand,
+                bottom: stand,
+            },
             display: taffy::Display::Flex,
             flex_direction: taffy::FlexDirection::Row,
             align_items: Some(taffy::AlignItems::Stretch),
@@ -437,33 +451,6 @@ impl Widget for Readout {
         };
         let child = child.build_layout(taffy, theme, node_map);
         taffy.widget_node(style, &[child], node_map, self)
-    }
-
-    fn measure(
-        &mut self,
-        known: Size<Option<f32>>,
-        available: Size<taffy::AvailableSpace>,
-        text: &mut TextRenderer,
-    ) -> Size<f32> {
-        // A readout that has nothing to say takes no room: a layout that holds it (a column
-        // beside a dock, a page) keeps its own size between presses, and only the overlay that
-        // draws the pill sees it.
-        if !self.props.visible {
-            return Size::ZERO;
-        }
-        let Some(row) = self.child.as_mut() else {
-            return Size::ZERO;
-        };
-        let size = row.measure(known, available, text);
-        // No wider than the room it is given: a pill over a narrow screen keeps its gutters.
-        let width = known.width.unwrap_or_else(|| match available.width {
-            taffy::AvailableSpace::Definite(room) => size.width.min(room),
-            _ => size.width,
-        });
-        Size {
-            width,
-            height: known.height.unwrap_or(size.height),
-        }
     }
 
     fn get_rect(&self) -> Rect {

@@ -27,7 +27,8 @@ tilo_ui_base::choice!(GlyphInk, "GlyphInk", {
 /// A transient pill that answers something that just changed: the level a key set, the mode a
 /// chord switched, the track a transport key moved. It leads with a glyph and shows an amount as a
 /// bar with its value in a column of its own. It takes no focus and no pointer, comes in and goes
-/// on one spring, and tells its line politely while it stands.
+/// on one spring, and tells its line politely while it stands. It stands the `s16` inset clear of
+/// the edge its layer rests at, above or below, and the `s4` gutter clear of the sides.
 #[derive(Component, Default, Clone, Debug, PartialEq)]
 #[component(name = "Readout", role = "Label", label = "name")]
 pub struct ReadoutProps {

@@ -92,7 +92,7 @@ pub mod emoji_glyph;
 pub use {badge::Badge, badge::BadgeContent, badge::BadgeFace, badge::BadgeProps};
 pub mod gauge;
 pub use {
-    gauge::BarGauge, gauge::BarGaugeProps, gauge::GaugeInk, gauge::GaugeInks, gauge::GaugeReading,
+    gauge::BarGauge, gauge::BarGaugeProps, gauge::GaugeInk, gauge::GaugeLook, gauge::GaugeReading,
     gauge::GaugeStyle, gauge::GaugeThresholds, gauge::ProgressRing, gauge::ProgressRingFace,
     gauge::ProgressRingProps, gauge::ProgressRingSize, gauge::RingReading,
 };

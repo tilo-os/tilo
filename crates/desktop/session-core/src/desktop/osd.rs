@@ -14,7 +14,6 @@
 use serde::{Deserialize, Serialize};
 use tilo_actions::ResourceSpec;
 use tilo_resource::{offer, typed_resource};
-use ui::time::Duration;
 use ui::vello::kurbo::Rect;
 
 use crate::desktop::i18n::{t, t_args};
@@ -114,10 +113,6 @@ impl OsdShow {
     }
 }
 
-/// How long the readout stays up after the last change, fade included: long enough to read after
-/// one tap, short enough that a burst of presses does not leave it hanging around.
-pub const OSD_HOLD: Duration = Duration::from_millis(1_500);
-
 /// The hint pill's height: its glyph's square and the gap above and below it. Unscaled `BASE`
 /// values because a host sizes the surface from this before any theme is in hand.
 pub const OSD_ROW_HEIGHT: f32 =
@@ -134,16 +129,9 @@ pub const OSD_MARGIN: f32 = tilo_ui_base::tokens::Spacing::BASE.s8;
 
 /// How far the pill's edge stands above the output's bottom edge (or below its top, when it moves
 /// up): the same inset the readouts have always rested at, where a glance finds them and no bar or
-/// dock sits.
+/// dock sits. `ui.Readout` keeps it as its own margin (the `s16` step), so the pill stands here
+/// over the desktop and over the lock alike.
 pub const OSD_INSET: f32 = tilo_ui_base::tokens::Spacing::BASE.s16;
-
-/// The pill's content is at least this wide: a short word still leaves a bar long enough to read as
-/// a level rather than a dash.
-pub const OSD_BAR: f32 = tilo_ui_base::tokens::Metrics::BASE.icon_lg * 5.0;
-
-/// How wide the pill's content grows, in glyphs, before it stops and cuts the device's name with an
-/// ellipsis instead: a long device name widens the pill to a point, never across the display.
-pub const OSD_WIDEST: f32 = 12.0;
 
 /// Where a readout stands on its display.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -178,25 +166,24 @@ pub fn surface_height() -> i32 {
     height
 }
 
-/// Where the readout's surface goes on the output `(x, y, w, h)` : a band across the output, its
-/// pill centred in it, [`OSD_INSET`] in from the edge `placement` names. The pill is as wide as
-/// what it reads, so the band is as wide as the output and the pill centres itself in it.
+/// Where the readout's surface goes on the output `(x, y, w, h)` : a band along the edge
+/// `placement` names, as wide as the output and tall enough for the pill, its shadow and its
+/// inset on either side. The pill keeps [`OSD_INSET`] from that edge itself and is as wide as what
+/// it reads, so the band only gives it room and it centres itself in it.
 #[must_use]
 pub fn place(output: (i32, i32, i32, i32), placement: Placement) -> (i32, i32, i32, i32) {
     #[allow(
         clippy::cast_possible_truncation,
-        reason = "insets of a few dozen logical pixels"
+        reason = "an inset of a few dozen logical pixels"
     )]
-    let (inset, margin) = (OSD_INSET.round() as i32, OSD_MARGIN.round() as i32);
+    let inset = OSD_INSET.round() as i32;
     let (x, y, w, h) = output;
-    let height = surface_height();
+    let height = surface_height()
+        .saturating_add(inset.saturating_mul(2))
+        .min(h.max(1));
     let top = match placement {
-        Placement::Bottom => y
-            .saturating_add(h)
-            .saturating_sub(inset)
-            .saturating_add(margin)
-            .saturating_sub(height),
-        Placement::Top => y.saturating_add(inset).saturating_sub(margin),
+        Placement::Bottom => y.saturating_add(h).saturating_sub(height),
+        Placement::Top => y,
     };
     (x, top, w.max(1), height)
 }
@@ -847,10 +834,17 @@ mod tests {
         // line being typed.
         let caret = Rect::new(620.0, 700.0, 628.0, 720.0);
         assert_eq!(clear_of_caret(Some(caret), output), Placement::Top);
-        let (x, y, w, _) = place(output, Placement::Top);
-        assert_eq!(x, 0);
-        assert_eq!(y, (OSD_INSET - OSD_MARGIN) as i32);
-        assert_eq!(w, 1280);
+        // The band runs along the top edge and holds the pill, its shadow and its inset: the pill
+        // keeps that inset inside it.
+        let (x, y, w, h) = place(output, Placement::Top);
+        assert_eq!((x, y, w), (0, 0, 1280));
+        assert!(h >= (OSD_LEVEL_HEIGHT + 2.0 * OSD_INSET) as i32);
+        let (_, foot, _, foot_h) = place(output, Placement::Bottom);
+        assert_eq!(
+            foot + foot_h,
+            800,
+            "the foot's band ends at the output's edge"
+        );
         // A caret far from the middle is no concern: the pill stays where a glance finds it.
         let far = Rect::new(40.0, 700.0, 48.0, 720.0);
         assert_eq!(clear_of_caret(Some(far), output), Placement::Bottom);
