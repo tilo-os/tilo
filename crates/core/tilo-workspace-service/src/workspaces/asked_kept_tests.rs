@@ -70,12 +70,15 @@ async fn a_mark_the_root_writes_reaches_the_device_that_asked() {
         Arc::clone(&root_keys),
     )
     .await;
+    // The group lets the root's device in before it holds the workspace, as the person's key
+    // service does: a device that started holding it first would found a genesis of the group's
+    // own, which the asker's keys never learn of, and nothing either wrote would open for the other.
+    root_keys.hand_every_member_of(&asking_keys, &workspace);
     let kept = root.workspaces().hold_as_members([(id, vec![at])]).await;
     assert!(
         kept.is_empty(),
         "the root's device keeps the workspace: {kept:?}"
     );
-    root_keys.hand_every_member_of(&asking_keys, &workspace);
     root.workspaces()
         .serve_at_root(Arc::new(RootIn(persons_root())))
         .expect("the root's device runs what waits for it");
@@ -158,8 +161,9 @@ async fn marks_written_at_once_by_the_asker_and_the_root_are_both_read() {
         Arc::clone(&root_keys),
     )
     .await;
-    root.workspaces().hold_as_members([(id, vec![at])]).await;
+    // Let in before it holds the workspace, as above.
     root_keys.hand_every_member_of(&asking_keys, &workspace);
+    root.workspaces().hold_as_members([(id, vec![at])]).await;
     root.workspaces()
         .serve_at_root(Arc::new(RootIn(persons_root())))
         .expect("the root's device runs what waits for it");
