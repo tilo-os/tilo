@@ -52,7 +52,10 @@ pub(crate) mod presses;
 /// The device's chosen files as the chooser's table keeps them, over the record a session's
 /// chooser writes: what an embedder's test grants a pick through
 /// ([`crate::device::services::Daemon::keep_chosen_folder`]).
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(all(
+    feature = "test-support",
+    any(target_os = "linux", target_os = "macos")
+))]
 pub(crate) use instances::chosen_store;
 #[cfg(target_os = "linux")]
 mod linux;

@@ -356,7 +356,10 @@ impl tilo_dialogs::chosen::Store for ChosenRecords {
 
 /// The device's chosen files as the chooser's table keeps them, over the record a session's
 /// chooser writes: what an embedder's test grants a pick through.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(all(
+    feature = "test-support",
+    any(target_os = "linux", target_os = "macos")
+))]
 pub(crate) fn chosen_store(
     records: Arc<crate::device::records::DeviceRecords>,
 ) -> Arc<dyn tilo_dialogs::chosen::Store> {
