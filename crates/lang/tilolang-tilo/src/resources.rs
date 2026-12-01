@@ -4191,7 +4191,6 @@ impl ResourceStore {
         let indexed = entry.as_ref().is_some_and(|entry| self.indexed(entry));
         let mut held = self.held_at(at)?;
         let mut put = false;
-        let mut edits = Vec::new();
         // The words the text this change writes reads before it writes it, as this store has
         // them: what a person types onto, and what their burst of typing is judged against.
         let read_text = self.read_text_of(m, &field_id, &name, indexed, &mut held, &id)?;
@@ -4199,11 +4198,51 @@ impl ResourceStore {
         if let Mutation::SetText { text, .. } = m {
             self.note_text_written(at, &field_id, &name, indexed, &mut held, text)?;
         }
+        let (changed_row, edits) =
+            self.field_change(m, &name, entry.as_ref(), indexed, &mut held)?;
+        put |= changed_row;
+        if !edits.is_empty() {
+            self.content(&mut held, &id)?;
+            if let Some(content) = held.content.as_mut() {
+                for edit in &edits {
+                    apply_edit(content, edit);
+                }
+            }
+        }
+        self.write(txn, &id, Some(held), |dirty| {
+            dirty.put |= put;
+            dirty.edits.extend(edits);
+            dirty.read_text = read_text;
+        })?;
+        // The item's field, and nothing of the collection it is in: an edit neither adds, removes
+        // nor moves an item, and the views that filter or order the collection by this field
+        // read it again from the field itself (`Live::reach_item`). Naming the collection too
+        // would read its whole listing again, for every view that saw it, at every keystroke.
+        self.touch(txn, at, &field_id, false)?;
+        Ok(Applied::Done)
+    }
+
+    /// What `m` writes to the field `name` of the record `held` holds: whether it changed the
+    /// indexed row in place, and the edits it makes to the record's content.
+    ///
+    /// # Errors
+    /// When a rich text cannot be written as the store keeps it.
+    fn field_change(
+        &self,
+        m: &Mutation,
+        name: &str,
+        entry: Option<&kinds::FieldEntry>,
+        indexed: bool,
+        held: &mut Held,
+    ) -> Result<(bool, Vec<Edit>), StoreError> {
+        let name = name.to_owned();
+        let mut row = false;
+        let mut edits = Vec::new();
         match m {
             Mutation::SetRegister { value, .. } if indexed => {
-                let ty = entry.as_ref().map_or(Ty::Unit, |entry| entry.ty.clone());
+                let ty = entry.map_or(Ty::Unit, |entry| entry.ty.clone());
                 let encoded = self.inner.kinds.borrow().encode(&ty, value);
-                put = true;
+                row = true;
                 if let Some(value) = encoded {
                     held.fields.insert(name.clone(), Cell::One(value));
                 } else {
@@ -4217,7 +4256,7 @@ impl ResourceStore {
             Mutation::SetText { text, .. } if indexed => {
                 held.fields
                     .insert(name.clone(), Cell::One(Value::Text(text.clone())));
-                put = true;
+                row = true;
             }
             Mutation::SetRegister { value, .. } => edits.push(Edit::Set {
                 field: name.clone(),
@@ -4255,7 +4294,7 @@ impl ResourceStore {
                     members.remove(&Kinds::member(key));
                 }
                 held.fields.insert(name.clone(), Cell::Set(members));
-                put = true;
+                row = true;
             }
             Mutation::MapPut { key, value, .. } => edits.push(Edit::MapPut {
                 field: name.clone(),
@@ -4268,25 +4307,7 @@ impl ResourceStore {
             }),
             _ => {}
         }
-        if !edits.is_empty() {
-            self.content(&mut held, &id)?;
-            if let Some(content) = held.content.as_mut() {
-                for edit in &edits {
-                    apply_edit(content, edit);
-                }
-            }
-        }
-        self.write(txn, &id, Some(held), |dirty| {
-            dirty.put |= put;
-            dirty.edits.extend(edits);
-            dirty.read_text = read_text;
-        })?;
-        // The item's field, and nothing of the collection it is in: an edit neither adds, removes
-        // nor moves an item, and the views that filter or order the collection by this field
-        // read it again from the field itself (`Live::reach_item`). Naming the collection too
-        // would read its whole listing again, for every view that saw it, at every keystroke.
-        self.touch(txn, at, &field_id, false)?;
-        Ok(Applied::Done)
+        Ok((row, edits))
     }
 
     /// The effect entries the store holds that hold to `filters`, by id.
