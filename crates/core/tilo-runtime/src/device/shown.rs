@@ -72,6 +72,9 @@ impl Shown {
 /// them.
 fn actor_for(caller: &Caller, device_person: &str) -> BrokerActor {
     if caller.acting().is_agent() {
+        // `is_agent` holds only for an actor that is a member agent (`MemberId::Agent`), which
+        // carries its own id and the person it works for: `for_caller` always has an agent to
+        // decide for, so there is no case here where the agent could not be established.
         return BrokerActor::for_caller(caller).capped(caller.is_foreign_device());
     }
     let person = caller
