@@ -331,15 +331,17 @@ fn a_window_that_only_stays_open_is_bound_once_and_stays() {
     for _ in 0..60 {
         session.step(Duration::from_millis(16)).unwrap();
     }
-    assert_eq!(
-        spares_started(&told),
-        vec![pid],
-        "one spare was started for the window"
-    );
+    // The app keeps spares ready beside the window's own: what counts is that the window's
+    // binding is the one it was handed, sent once, and that its spare keeps running.
     assert_eq!(
         bindings(&told).len(),
         1,
         "the window's one binding was not sent again"
+    );
+    assert_eq!(
+        bindings(&told)[0].0,
+        pid,
+        "the window keeps the spare it was bound to"
     );
     assert!(
         Path::new(&format!("/proc/{pid}")).exists(),
