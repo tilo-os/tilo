@@ -225,7 +225,13 @@ impl QuickFS {
             return Err(code(EISDIR));
         };
         let workspace = self.hydrator.native_workspace(rel);
-        let existing = self.ino_at(&components);
+        // Where the path's folders all stand, the folder and the name in it are found in one
+        // look; otherwise they are made below, as a capture of the path makes them.
+        let resolved = self.resolve_in_folders(parents, name);
+        let existing = match resolved {
+            Some((_, found)) => found.map(|(ino, _)| ino),
+            None => self.ino_at(&components),
+        };
         self.admit_as(
             None,
             existing,
@@ -236,8 +242,13 @@ impl QuickFS {
             },
         )
         .map_err(code)?;
-        let parent = self.ensure_dir_components(parents).map_err(code)?;
-        let ino = match self.lookup_kind(parent, name) {
+        let (parent, found) = if let Some(resolved) = resolved {
+            resolved
+        } else {
+            let parent = self.ensure_dir_components(parents).map_err(code)?;
+            (parent, self.lookup_kind(parent, name))
+        };
+        let ino = match found {
             Some((ino, FileType::RegularFile)) => ino,
             Some((_, FileType::Directory)) => {
                 self.remove_subtree(parent, name).map_err(code)?;
@@ -281,6 +292,11 @@ impl QuickFS {
             .create_file_stamped(parent, name, mtime_ms, hash, byte_len)
             .map_err(code)?;
         self.publish();
+        // A record made now has no attributes of its own yet, so it stands at the default ones:
+        // only other attributes are written.
+        if attrs == PosixAttrs::default_for(false) {
+            return Ok(());
+        }
         self.set_posix(ino, attrs, false).map_err(code)
     }
 
@@ -539,6 +555,26 @@ impl QuickFS {
 
     pub fn record_clock_ms() -> u64 {
         now_ms()
+    }
+
+    /// The folder at `parents` and what `name` in it is, looked up under one hold of the
+    /// namespace; `None` when one of `parents` is missing or not a folder.
+    fn resolve_in_folders(
+        &self,
+        parents: &[Vec<u8>],
+        name: &[u8],
+    ) -> Option<(u64, Option<(u64, FileType)>)> {
+        let mut ns = self.ns();
+        let mut parent = ROOT_INO;
+        for folder in parents {
+            match ns.lookup_kind(parent, folder)? {
+                (ino, FileType::Directory) => parent = ino,
+                _ => return None,
+            }
+        }
+        let found = ns.lookup_kind(parent, name);
+        drop(ns);
+        Some((parent, found))
     }
 
     fn ino_at(&self, components: &[Vec<u8>]) -> Option<u64> {
