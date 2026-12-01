@@ -53,6 +53,7 @@ use crate::admit::{Admit, Proposal, Received, Refusal, Stamp};
 use crate::index::{Change, Commit, CommitHook as _, Index};
 use crate::schema::{MIGRATE_VERB, Schema};
 use tilo_actions::remote::argument_parts::Held as Kept;
+use tilo_automerge::read::ReadTyped as _;
 
 mod layered;
 mod named;
@@ -2853,7 +2854,7 @@ impl Store {
             .flatten()
             .filter(|doc_id| doc_id.as_str() != now)
             .filter_map(|doc_id| Some((doc_id.as_str(), &**self.docs.get(doc_id)?)))
-            .filter(|(_, doc)| may_read(&text_at(*doc, &ROOT, READERS).unwrap_or_default()))
+            .filter(|(_, doc)| may_read(&doc.str_at(&ROOT, READERS).unwrap_or_default()))
             .collect()
     }
 
@@ -4084,7 +4085,7 @@ impl Store {
             return Err(StoreError::StaysOnDevice(doc_id.to_owned()));
         }
         let doc = Automerge::load(bytes)?;
-        let readers = text_at(&doc, &ROOT, READERS).unwrap_or_default();
+        let readers = doc.str_at(&ROOT, READERS).unwrap_or_default();
         // Every change is walked once, for its stamp here and for the history it makes below.
         let changes = doc.get_changes(&[]);
         for change in &changes {
@@ -4351,7 +4352,7 @@ impl Store {
         }
         if let Some(back) = back {
             let readers = readers
-                .or_else(|| text_at(&back, &ROOT, READERS))
+                .or_else(|| back.str_at(&ROOT, READERS))
                 .unwrap_or_default();
             self.docs.insert(doc.to_owned(), Arc::new(back));
             self.index_resources(doc, &readers, None)?;
@@ -4458,16 +4459,6 @@ fn map_in(
     match tx.get(obj, key)? {
         Some((AmValue::Object(ObjType::Map), map)) => Ok(map),
         _ => tx.put_object(obj, key, ObjType::Map),
-    }
-}
-
-fn text_at(doc: &impl ReadDoc, obj: &ObjId, key: &str) -> Option<String> {
-    match doc.get(obj, key).ok()?? {
-        (AmValue::Scalar(scalar), _) => match scalar.as_ref() {
-            ScalarValue::Str(text) => Some(text.to_string()),
-            _ => None,
-        },
-        _ => None,
     }
 }
 
@@ -4704,18 +4695,18 @@ fn put_fields(
         doc.set_actor(actor.clone());
     }
     let mut tx = doc.transaction();
-    if text_at(&tx, &ROOT, READERS).as_deref() != Some(resource.readers.as_str()) {
+    if tx.str_at(&ROOT, READERS).as_deref() != Some(resource.readers.as_str()) {
         tx.put(ROOT, READERS, resource.readers.as_str())?;
     }
     // Field by field, so two devices changing different fields of one resource both keep
     // their change.
     let map = map_in(&mut tx, &ROOT, &held_key(id))?;
-    if text_at(&tx, &map, KIND).as_deref() != Some(kind) {
+    if tx.str_at(&map, KIND).as_deref() != Some(kind) {
         tx.put(&map, KIND, kind)?;
     }
     for (key, value) in [(PARENT, &resource.parent), (ORDER, &resource.order)] {
         match value {
-            Some(value) if text_at(&tx, &map, key).as_ref() != Some(value) => {
+            Some(value) if tx.str_at(&map, key).as_ref() != Some(value) => {
                 tx.put(&map, key, value.as_str())?;
             }
             None if tx.get(&map, key)?.is_some() => tx.delete(&map, key)?,

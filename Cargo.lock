@@ -20018,6 +20018,7 @@ dependencies = [
  "serde_json",
  "tilo-action-types",
  "tilo-actions",
+ "tilo-automerge",
  "tilo-automerge-fork",
  "tilo-collab-types",
  "uuid",

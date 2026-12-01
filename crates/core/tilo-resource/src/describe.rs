@@ -5,6 +5,7 @@
 
 use automerge::{ObjId, ObjType, ROOT, ReadDoc, ScalarValue, Value};
 use tilo_actions::{ActionKey, Described, Did, FieldEdit, PathStep, Scalar};
+use tilo_automerge::read::map_at;
 use tilo_sort::CompactSort as _;
 
 use crate::model::Doc;
@@ -29,13 +30,6 @@ fn get(doc: &Doc, obj: &ObjId, key: &str) -> Option<(Value<'static>, ObjId)> {
         .ok()
         .flatten()
         .map(|(value, id)| (value.to_owned(), id))
-}
-
-fn map_at(doc: &Doc, obj: &ObjId, key: &str) -> Option<ObjId> {
-    match get(doc, obj, key)? {
-        (Value::Object(ObjType::Map), id) => Some(id),
-        _ => None,
-    }
 }
 
 /// The label of the record of shape `shape` stored in the map `obj`: the

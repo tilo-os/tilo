@@ -16,6 +16,7 @@ use automerge::{AutoCommit, ObjId, ObjType, ROOT, ReadDoc, ScalarValue, Value};
 use collab_types::signer::DeviceSigner;
 use neighbour_wire::{RefusalReason, WriteRefusal};
 use std::collections::BTreeSet;
+use tilo_automerge::read::map_at;
 use tilo_desktop_model::projection::WORKSPACE_WRITE_REFUSALS_KEY;
 
 /// A change a device refuses before it goes, as its author's session is told it: the document the
@@ -135,13 +136,6 @@ fn refusal_in_row(
     postcard::from_bytes::<WriteRefusal>(bytes)
         .map(Some)
         .map_err(|_| "a held refusal does not read back".to_owned())
-}
-
-fn map_at(doc: &AutoCommit, parent: &ObjId, key: &str) -> Option<ObjId> {
-    match doc.get(parent, key).ok()? {
-        Some((Value::Object(ObjType::Map), id)) => Some(id),
-        _ => None,
-    }
 }
 
 /// The map `key` names under `parent`, made when it is not there yet: the row

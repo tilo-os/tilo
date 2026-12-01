@@ -17,6 +17,8 @@ collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../co
 tilo-actions = { version = "0.1.0", path = "../actions" }
 # A committed document, read in the stored layout its surface declares.
 automerge.workspace = true
+# Typed reads of a document's map entries and scalars.
+tilo-automerge.workspace = true
 # The index's snapshot of a document, which a start reads instead of the document.
 serde.workspace = true
 postcard = { workspace = true, features = ["alloc"] }
