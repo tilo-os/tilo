@@ -206,8 +206,8 @@ type TreeAsk {
     content: Option<Text> = .none
 }
 
-/// One entry a verb of the workspace's tree touched: where it stood, and where it is now — none
-/// where it was made, or where it went to the trash.
+/// One entry a verb of the workspace's tree touched: where it stood, and where it is now. It has
+/// no place where it was made, or where it went to the trash.
 type TreeEntry {
     from: Option<Text> = .none
     to: Option<Text> = .none

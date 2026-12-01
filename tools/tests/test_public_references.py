@@ -36,6 +36,7 @@ class PublicReferenceTests(unittest.TestCase):
             "linear interpolation",
             "STILL-4",
             "slack.com is a chat service",
+            "connect https://mcp.linear" + ".app/mcp",
         ):
             with self.subTest(text=text):
                 self.assertIsNone(contract.internal_reference(text))

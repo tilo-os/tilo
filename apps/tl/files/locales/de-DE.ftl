@@ -1302,7 +1302,7 @@ d-g46tepgk-filter-size = Größe
 d-rb1nrssu-filter-cloud = Cloud
 
 d-n6dhjvru = Eintrag eines Laufs
-    .doc = Ein Eintrag, den ein Lauf des Baums berührt hat: wo er stand und wo er jetzt steht — nichts, wo er gemacht wurde oder in den Papierkorb ging.
+    .doc = Ein Eintrag, den ein Lauf des Baums berührt hat: wo er stand und wo er jetzt steht. Er hat keinen Ort, wo er gemacht wurde oder in den Papierkorb ging.
     .noun = { $count ->
         [one] Eintrag
        *[other] Einträge
