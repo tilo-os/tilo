@@ -1228,9 +1228,6 @@ d-lpwr6szi = Ungelesen-Zeile
     .w-1-unread = 1 ungelesen
     .w-unread = { $waiting } ungelesen
 
-
-
-
 d-6t5hb2z7 = Anfrageansicht
     .w-retry = Erneut versuchen
     .w-nothing-matched = Nichts passt zu { $text }
@@ -2869,5 +2866,3 @@ d-o7vjltts = Schrittfrage
 d-kk4alxga = Vorwärts
 
 d-3lu6wcs3 = Fenster
-d-sk4wbmfi = OSD-Anzeige
-

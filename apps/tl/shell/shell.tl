@@ -82,8 +82,7 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
             }
             if dock_takes_room {
                 // The dock's own height, under the band: `fill` here would share the shell's
-                // height between the dock and the windows. The readout is a layer over all of
-                // it (below), so it takes no room from this column between presses.
+                // height between the dock and the windows.
                 row(
                     align: .center,
                     distribute: .center,
@@ -106,16 +105,14 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
             and not dock_takes_room
             and (not side_takes_room or s.dock_edge == .bottom or s.dock_edge == .top) {
             if s.dock_edge == .bottom {
-                stack(at: .bottom, fill) {
-                    row(
-                        at: .bottom,
-                        fill,
-                        align: .center,
-                        distribute: .center,
-                        padding: if s.dock_fit == .floating { .related } else { .none },
-                    ) {
-                        dock_ground(s, .bottom)
-                    }
+                row(
+                    at: .bottom,
+                    fill,
+                    align: .center,
+                    distribute: .center,
+                    padding: if s.dock_fit == .floating { .related } else { .none },
+                ) {
+                    dock_ground(s, .bottom)
                 }
             } else if s.dock_edge == .top {
                 row(
@@ -153,10 +150,10 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
         if device.overlays.here == "people" and space.compact and sheet_here() {
             people(fill)
         }
-        // The hardware keys' answer stands over all of it, at the foot of the screen, or at the
-        // top while the person types where it would stand. It is a layer over the shell, never a
-        // column beside a dock, so it takes no room from anything; a reading answers only on the
-        // display whose key changed it.
+        // The hardware keys' answer stands over all of it, at the foot of the screen (the top
+        // while the person types along the foot), for the moment after the last key, on the
+        // displays it is about. The call carries the anchor: a view call is a layer of its own, so
+        // where its foot sits is the caller's to say, not the view's root.
         if osd_here() {
             osd_readout(at: if device.osd.placement == "top" { .top } else { .bottom })
         }

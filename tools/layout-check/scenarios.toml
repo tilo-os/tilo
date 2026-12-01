@@ -879,12 +879,6 @@ file = "apps/tl/shell/0031-the-bar-s-work.scenario.tl"
 title = "the bar's work"
 
 [[scenario]]
-name = "shell/the-readout-a-long-name"
-app = "shell"
-file = "apps/tl/shell/0031-the-readout-a-long-name.scenario.tl"
-title = "the readout, a long name"
-
-[[scenario]]
 name = "shell/something-live-on-the-bar"
 app = "shell"
 file = "apps/tl/shell/0032-something-live-on-the-bar.scenario.tl"
@@ -1447,6 +1441,18 @@ name = "shell/your-devices-not-reachable"
 app = "shell"
 file = "apps/tl/shell/0125-your-devices-not-reachable.scenario.tl"
 title = "your devices not reachable"
+
+[[scenario]]
+name = "shell/the-readout-a-long-name"
+app = "shell"
+file = "apps/tl/shell/0126-the-readout-a-long-name.scenario.tl"
+title = "the readout, a long name"
+
+[[scenario]]
+name = "shell/the-readout-typing-at-the-foot"
+app = "shell"
+file = "apps/tl/shell/0127-the-readout-typing-at-the-foot.scenario.tl"
+title = "the readout, typing at the foot"
 
 [[scenario]]
 name = "shell/three-strips-of-places"

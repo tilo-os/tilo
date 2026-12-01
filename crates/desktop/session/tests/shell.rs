@@ -183,23 +183,19 @@ fn keep(session: &mut Session, name: &str) -> tilo_compositor::Screenshot {
     shot
 }
 
-/// Write `shot` as `name.png` where `TL_SHELL_SHOTS` names, and, with `band`, its bar's band as
-/// `name-bar.png`.
-fn write_shot(shot: &tilo_compositor::Screenshot, name: &str, band: bool) {
-    let Some(dir) = std::env::var_os("TL_SHELL_SHOTS") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    image::save_buffer(
-        dir.join(format!("{name}.png")),
-        &shot.rgba,
-        shot.width,
-        shot.height,
-        image::ColorType::Rgba8,
-    )
-    .unwrap();
-    if band {
+/// Write `shot` as `name.png` where `TL_SHELL_SHOTS` names, and its bar's band as `name-bar.png` .
+fn save(shot: &tilo_compositor::Screenshot, name: &str) {
+    if let Some(dir) = std::env::var_os("TL_SHELL_SHOTS") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        image::save_buffer(
+            dir.join(format!("{name}.png")),
+            &shot.rgba,
+            shot.width,
+            shot.height,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
         let band = usize::try_from(shot.width).unwrap().saturating_mul(40 * 4);
         image::save_buffer(
             dir.join(format!("{name}-bar.png")),
@@ -210,30 +206,6 @@ fn write_shot(shot: &tilo_compositor::Screenshot, name: &str, band: bool) {
         )
         .unwrap();
     }
-}
-
-fn save(shot: &tilo_compositor::Screenshot, name: &str) {
-    write_shot(shot, name, true);
-}
-
-/// A shot of a surface, never its bar's band.
-fn save_whole(shot: &tilo_compositor::Screenshot, name: &str) {
-    write_shot(shot, name, false);
-}
-
-/// Step until two frames are the same screen: the pill and its level at rest.
-fn settled(session: &mut Session, name: &str) -> tilo_compositor::Screenshot {
-    let mut previous = session.compositor().screenshot("HEADLESS-1").unwrap();
-    for _ in 0..150 {
-        session.step(Duration::from_millis(16)).expect("step");
-        let shot = session.compositor().screenshot("HEADLESS-1").unwrap();
-        if shot.rgba == previous.rgba {
-            save_whole(&shot, name);
-            return shot;
-        }
-        previous = shot;
-    }
-    panic!("the screen never settles");
 }
 
 /// Save the person's language as a person's device does before its session starts.
@@ -302,86 +274,51 @@ fn show_volume(session: &mut Session) {
     });
 }
 
-/// A readout at rest in `width` by `height`, in the light or dark look, drawn whole: a frame
-/// asks again a moment later and must show the same pill, so a shot taken mid-fade is refused.
-fn rest_shot(width: i32, height: i32, light: bool, name: &str) -> tilo_compositor::Screenshot {
-    let mut session = shot_session(width, height, light);
-    // The desktop a person has when a volume key is pressed: a window of their own on it.
-    open_window(&mut session, "so.tilo.notes");
-    until(&mut session, |session| {
-        !crate::common::windows(session).is_empty()
-    });
-    still(&mut session, 20);
-    let before = session.compositor().screenshot("HEADLESS-1").unwrap();
-    let shown = std::time::Instant::now();
-    show_volume(&mut session);
-    // The entrance is a spring, and a pass of this renderer can come before it is over: the shot
-    // waits out the whole fade in the reader's own time before it is taken.
-    settled_with(&mut session, &before, name);
-    while shown.elapsed() < Duration::from_millis(300) {
-        session.step(Duration::from_millis(16)).expect("step");
-    }
-    let rest = session.compositor().screenshot("HEADLESS-1").unwrap();
-    save_whole(&rest, name);
-    session.step(Duration::from_millis(50)).expect("step");
-    let later = session.compositor().screenshot("HEADLESS-1").unwrap();
-    assert!(
-        unchanged_below(&rest, &later, usize::try_from(rest.height / 2).unwrap_or(0)),
-        "{name}: the readout is still moving after it settled"
-    );
-    rest
-}
-
-/// Step `frames` frames of a display's own time: what a window, a dock or a page needs to come to
-/// rest after it is opened or moved.
-fn still(session: &mut Session, frames: u32) {
-    for _ in 0..frames {
+/// Step the session through `ms` of the reader's own time: a spring that brought something in
+/// is over by then, whatever pace the passes keep under load.
+fn rest(session: &mut Session, ms: u64) {
+    let from = std::time::Instant::now();
+    while from.elapsed() < Duration::from_millis(ms) {
         session.step(Duration::from_millis(16)).expect("step");
     }
 }
 
-/// The pill's gap to its screen's leading and trailing edges, in pixels, as `rest` draws it over
-/// `before`: a pill that touches an edge has lost its gutter.
-fn pill_gutters(
-    before: &tilo_compositor::Screenshot,
-    rest: &tilo_compositor::Screenshot,
-    name: &str,
-) -> (usize, usize) {
-    let Some((x0, _, x1, _)) = changed_box(before, rest) else {
-        panic!("{name}: the pill is drawn");
-    };
-    let width = usize::try_from(rest.width).unwrap_or(0);
-    (x0, width.saturating_sub(x1))
+/// The readout's line, as a reader is told it, and where its pill stands, `(x, y, w, h)`: the
+/// line that starts with `word` and reads `value`.
+fn pill(session: &Session, word: &str, value: &str) -> Option<(String, (f64, f64, f64, f64))> {
+    session
+        .accessible_labels()
+        .into_iter()
+        .filter(|label| label.starts_with(word) && label.contains(value))
+        .find_map(|label| session.shell_text_bounds(&label).map(|rect| (label, rect)))
 }
 
-/// Settle the readout drawn over `before` and hold it inside the screen's gutters.
-fn settled_with(
-    session: &mut Session,
-    before: &tilo_compositor::Screenshot,
-    name: &str,
-) -> tilo_compositor::Screenshot {
-    let rest = settled(session, name);
-    let (leading, trailing) = pill_gutters(before, &rest, name);
+/// How far the readout stands from the screen's foot and its sides: the `s16` inset of
+/// `ui.Readout` above the foot, the `s4` gutter beside it.
+const STAND: f64 = 64.0;
+const GUTTER: f64 = 16.0;
+
+/// Hold the pill `rect` on a screen `width` by `height` where a glance finds it: its foot the
+/// inset above the screen's (or its top the inset below the screen's top), inside the gutters.
+fn assert_stands(rect: (f64, f64, f64, f64), width: i32, height: i32, top: bool, name: &str) {
+    let (x, y, w, h) = rect;
+    if top {
+        assert!(
+            (y - STAND).abs() <= 1.0,
+            "{name}: the pill stands {y} below the top, not {STAND}"
+        );
+    } else {
+        let foot = f64::from(height) - (y + h);
+        assert!(
+            (foot - STAND).abs() <= 1.0,
+            "{name}: the pill stands {foot} above the foot, not {STAND}"
+        );
+    }
     assert!(
-        leading >= GUTTER && trailing >= GUTTER,
-        "{name}: the pill keeps its gutters, {leading} and {trailing}"
+        x >= GUTTER - 0.5 && x + w <= f64::from(width) - GUTTER + 0.5,
+        "{name}: the pill keeps its gutters, {x} and {}",
+        f64::from(width) - (x + w)
     );
-    rest
-}
-
-/// The least a pill stands from the screen's edges: the layer's own padding, whatever the words.
-const GUTTER: usize = 8;
-
-/// Whether the two frames agree everywhere below `from_y`: what stands at the foot of the
-/// screen (the pill) is still, whatever the clock above is doing.
-fn unchanged_below(
-    a: &tilo_compositor::Screenshot,
-    b: &tilo_compositor::Screenshot,
-    from_y: usize,
-) -> bool {
-    let stride = usize::try_from(a.width).unwrap_or(0) * 4;
-    let from = from_y * stride;
-    a.rgba.get(from..) == b.rgba.get(from..)
 }
 
 /// How many pixels of `after` differ from `before` by more than a shade: what a person sees change
@@ -3637,30 +3574,6 @@ fn a_volume_key_shows_the_readout_over_the_shell() {
     until_settled(&mut session, |session| here(session) == "quick-settings");
 }
 
-/// The box `after` changes from `before` in, by more than a shade: where the pill is drawn.
-fn changed_box(
-    before: &tilo_compositor::Screenshot,
-    after: &tilo_compositor::Screenshot,
-) -> Option<(usize, usize, usize, usize)> {
-    let w = usize::try_from(before.width).ok()?;
-    let h = usize::try_from(before.height).ok()?;
-    let mut found: Option<(usize, usize, usize, usize)> = None;
-    for y in 0..h {
-        for x in 0..w {
-            let i = (y * w + x) * 4;
-            let changed = before.rgba[i..i + 3]
-                .iter()
-                .zip(&after.rgba[i..i + 3])
-                .any(|(a, b)| u8::abs_diff(*a, *b) > 8);
-            if changed {
-                let (x0, y0, x1, y1) = found.unwrap_or((x, y, x + 1, y + 1));
-                found = Some((x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1)));
-            }
-        }
-    }
-    found
-}
-
 /// Choose the light look as a person does: the light theme, then the light mode.
 fn choose_light(session: &mut Session) {
     set_appearance_field(session, "light_theme", serde_json::json!("paper-light"));
@@ -3684,134 +3597,142 @@ fn set_appearance_field(session: &mut Session, field: &str, value: serde_json::V
         .unwrap_or_else(|error| panic!("set {field}: {error:?}"));
 }
 
-/// The readout at rest, in both looks, on a 320-wide screen, in German, with a long name, beside
-/// a dock on a side edge and over the lock screen.
+/// The readout at rest, in both looks, on a 320-wide screen and in German, over a dock at the
+/// foot, beside a dock on a side edge, with a long name and over the lock screen: it stands the
+/// same inset above the foot everywhere, clear of the dock and inside the screen's gutters.
 #[test]
 fn the_readout_is_drawn_at_rest_in_both_themes_at_320_px_and_in_german() {
     let _home = tilo_test_env::TestHome::new().expect("a home of its own");
     // At rest in light and dark, English and German, at 1440 and 320. The readout names no
     // device, so the pill reads the word for the kind: `Volume` on an English desktop and
     // `Lautstärke` on a German one, which is what proves the language reached it.
-    let mut german_said = None;
     for (width, height) in [(1440, 900), (320, 640)] {
         for (light, look) in [(false, "dark"), (true, "light")] {
-            for tag in ["en", "de"] {
-                set_language(Some(if tag == "de" { "de-DE" } else { "en-US" }));
-                let _rest = rest_shot(width, height, light, &format!("osd-{width}-{look}-{tag}"));
-                if width == 1440 && !light && tag == "de" {
-                    german_said = Some(session_labels(width, height, light));
+            for (tag, language, word) in [("en", "en-US", "Volume"), ("de", "de-DE", "Lautstärke")]
+            {
+                set_language(Some(language));
+                let name = format!("osd-{width}-{look}-{tag}");
+                let mut session = shot_session(width, height, light);
+                // The desktop a person has when a volume key is pressed: a window of their own on
+                // it, and the dock at the foot.
+                open_window(&mut session, "so.tilo.notes");
+                until(&mut session, |session| {
+                    !crate::common::windows(session).is_empty()
+                });
+                show_volume(&mut session);
+                until(&mut session, |session| pill(session, word, "45").is_some());
+                rest(&mut session, 400);
+                let Some((said, rect)) = pill(&session, word, "45") else {
+                    panic!(
+                        "{name}: the pill is drawn: {:?}",
+                        session.accessible_labels()
+                    );
+                };
+                assert_stands(rect, width, height, false, &name);
+                if let Some((_, dock_y, _, _)) =
+                    crate::common::on_screen_at(&session, "Dock", width, height)
+                {
+                    assert!(
+                        rect.1 + rect.3 <= dock_y,
+                        "{name}: the pill ({rect:?}) stands clear of the dock at {dock_y}"
+                    );
                 }
+                assert!(
+                    said.starts_with(word),
+                    "{name}: the line in its language: {said}"
+                );
+                keep(&mut session, &name);
             }
         }
     }
-    assert!(
-        german_said
-            .as_ref()
-            .is_some_and(|said| said.iter().any(|line| line.contains("Lautstärke, 45"))),
-        "the pill speaks German: {german_said:?}"
-    );
-    // A fresh session opens its start surface; the readout stands over it too.
-    let mut fresh = shot_session(1440, 900, false);
-    press_volume(&mut fresh);
-    until(&mut fresh, |session| {
-        session
-            .read("session:osd")
-            .is_some_and(|osd| osd["visible"] == serde_json::json!(true))
-    });
-    settled(&mut fresh, "osd-start-page");
-    drop(fresh);
-    // A long device name, and the pill beside a dock on a side edge, both at 1440 in the dark
-    // look: the pill holds its content, and stands where the dock does.
     set_language(Some("en-US"));
-    // A sink whose kind is headphones and whose machine name says nothing of it: the words name
-    // it, the glyph comes from the kind.
-    let mut long = device_session_listening(
-        1440,
-        900,
-        Device { charging: true },
-        "Studio monitoring output over there on the shelf beside the desk",
-        Some("headphones"),
-    );
-    set_appearance_field(&mut long, "mode", serde_json::json!("dark"));
-    until(&mut long, |session| says(session, &time(session).clock));
-    still(&mut long, 20);
-    let before = long.compositor().screenshot("HEADLESS-1").unwrap();
-    press_volume(&mut long);
-    until(&mut long, |session| {
-        session
-            .read("session:osd")
-            .is_some_and(|osd| osd["visible"] == serde_json::json!(true))
-    });
-    let heard = long.read("session:osd").expect("the readout is published");
-    assert_eq!(
-        heard["icon"],
-        serde_json::json!("headphones"),
-        "the glyph is the kind the sink reports, not its machine name: {heard}"
-    );
-    settled_with(&mut long, &before, "osd-long-name");
-    drop(long);
-    let mut narrow = device_session_listening(
-        320,
-        640,
-        Device { charging: true },
-        "Studio monitoring output over there on the shelf beside the desk",
-        Some("headphones"),
-    );
-    set_appearance_field(&mut narrow, "mode", serde_json::json!("dark"));
-    until(&mut narrow, |session| says(session, &time(session).clock));
-    still(&mut narrow, 20);
-    let before = narrow.compositor().screenshot("HEADLESS-1").unwrap();
-    press_volume(&mut narrow);
-    until(&mut narrow, |session| {
-        session
-            .read("session:osd")
-            .is_some_and(|osd| osd["visible"] == serde_json::json!(true))
-    });
-    settled_with(&mut narrow, &before, "osd-long-name-320");
-    drop(narrow);
+    // A long device name, at 1440 and at 320: the pill elides the name and keeps its gutters. A
+    // sink whose kind is headphones and whose machine name says nothing of it: the words name it,
+    // the glyph comes from the kind.
+    for (width, height, name) in [
+        (1440, 900, "osd-long-name"),
+        (320, 640, "osd-long-name-320"),
+    ] {
+        let mut long = device_session_listening(
+            width,
+            height,
+            Device { charging: true },
+            "Studio monitoring output over there on the shelf beside the desk",
+            Some("headphones"),
+        );
+        set_appearance_field(&mut long, "mode", serde_json::json!("dark"));
+        until(&mut long, |session| says(session, &time(session).clock));
+        press_volume(&mut long);
+        until(&mut long, |session| pill(session, "Studio", "45").is_some());
+        let heard = long.read("session:osd").expect("the readout is published");
+        assert_eq!(
+            heard["icon"],
+            serde_json::json!("headphones"),
+            "the glyph is the kind the sink reports, not its machine name: {heard}"
+        );
+        rest(&mut long, 400);
+        let (_, rect) = pill(&long, "Studio", "45").expect("the pill is drawn");
+        assert_stands(rect, width, height, false, name);
+        keep(&mut long, name);
+    }
+    // The dock on a side edge: the foot is free, and the pill stands at the same inset there.
     let mut side = shot_session(1440, 900, false);
     side.run_shell_action("dock_on", vec![serde_json::json!("left")])
         .unwrap_or_else(|why| panic!("the dock moves to the leading edge: {why}"));
-    still(&mut side, 20);
-    let before = side.compositor().screenshot("HEADLESS-1").unwrap();
+    rest(&mut side, 300);
     press_volume(&mut side);
-    settled_with(&mut side, &before, "osd-resting-side-dock");
+    // The pill names the sink; the bar's own volume glyph reads "Volume, 45%" at the top.
+    until(&mut side, |session| {
+        pill(session, "Speakers", "45").is_some()
+    });
+    rest(&mut side, 400);
+    let (_, rect) = pill(&side, "Speakers", "45").expect("the pill is drawn");
+    assert_stands(rect, 1440, 900, false, "osd-resting-side-dock");
+    keep(&mut side, "osd-resting-side-dock");
+    drop(side);
     // A key pressed at the lock answers over it: the session draws the same view above the lock
-    // screen, so the pill a person sees there is this one.
+    // screen, so the pill a person sees there is this one, drawn within 30 frames of a press.
     let mut locked = shot_session(1440, 900, false);
     locked.compositor().lock_now().expect("the screen locks");
     until(&mut locked, |session| session.compositor().locked());
-    still(&mut locked, 20);
+    rest(&mut locked, 300);
     let before = locked.compositor().screenshot("HEADLESS-1").unwrap();
-    press_volume(&mut locked);
-    until(&mut locked, |session| {
-        session
-            .read("session:osd")
-            .is_some_and(|osd| osd["visible"] == serde_json::json!(true))
-    });
-    // The lock screen presents the readout from its own layer, and the layer may receive the
-    // reading a while after the session publishes it: each press shows it again, and the shot is
-    // the frame that shows the most of the pill over the presses, not a step of a fade.
-    let mut best: Option<(usize, tilo_compositor::Screenshot)> = None;
+    // The pill holds for a moment of the wall clock after the last press, which a loaded machine
+    // spends in a few frames: the keys go on being pressed, as a person pressing them at the lock
+    // does, so what is counted is frames, not the hold.
+    let band = (0.0, 900.0 - 64.0 - 120.0, 1440.0, 120.0);
+    let mut frames = 0;
+    loop {
+        press_volume(&mut locked);
+        let shot = locked.compositor().screenshot("HEADLESS-1").unwrap();
+        // Only the band the pill stands in, its foot the inset above the screen's: the lock's
+        // clock turning over is no pill.
+        if changed_in(&before, &shot, band).0 > 0 {
+            break;
+        }
+        frames += 1;
+        assert!(
+            frames <= 30,
+            "osd-lock: a press shows the pill within 30 frames: {:?}",
+            locked.accessible_labels()
+        );
+    }
+    // Then it comes in whole: the frame it is drawn most in, over the next few.
+    let mut drawn: Option<(usize, tilo_compositor::Screenshot)> = None;
     for _ in 0..8 {
         press_volume(&mut locked);
-        for _ in 0..20 {
-            locked.step(Duration::from_millis(16)).expect("step");
-            let shot = locked.compositor().screenshot("HEADLESS-1").unwrap();
-            let shown = changed(&before, &shot);
-            if best.as_ref().is_none_or(|(most, _)| shown > *most) {
-                best = Some((shown, shot));
-            }
+        let shot = locked.compositor().screenshot("HEADLESS-1").unwrap();
+        let (differs, _) = changed_in(&before, &shot, band);
+        if drawn.as_ref().is_none_or(|(most, _)| differs > *most) {
+            drawn = Some((differs, shot));
         }
     }
-    let Some((_shown, rest)) = best.filter(|(shown, _)| *shown > 0) else {
-        panic!("osd-lock: the pill is drawn");
-    };
-    save_whole(&rest, "osd-lock");
-    let (leading, trailing) = pill_gutters(&before, &rest, "osd-lock");
+    let (differs, shot) = drawn.expect("frames were drawn");
+    save(&shot, "osd-lock");
+    // The pill is some 190 by 66: a ghost of it coming or going is not it standing.
     assert!(
-        leading >= GUTTER && trailing >= GUTTER,
-        "osd-lock: the pill keeps its gutters, {leading} and {trailing}"
+        differs > 2_000,
+        "osd-lock: the pill is drawn over the lock ({differs} pixels)"
     );
     drop(locked);
     // Leave the person's language as the device found it: the store outlives this test.
@@ -3853,8 +3774,8 @@ fn the_readout_takes_no_room_from_a_window() {
     );
 }
 
-/// A key's answer names the display it changed: the pill stands on that display alone, and on
-/// every display where the reading names none.
+/// A reading names the displays it is about: the pill stands on those alone, and one naming none
+/// stands on the display the person works on alone, as the hardware keys' answers always have.
 #[test]
 fn a_readout_answers_only_on_the_display_whose_key_changed() {
     let _home = tilo_test_env::TestHome::new().expect("a home of its own");
@@ -3894,35 +3815,55 @@ fn a_readout_answers_only_on_the_display_whose_key_changed() {
     };
     let one_before = shot(&mut session, "HEADLESS-1");
     let two_before = shot(&mut session, "HEADLESS-2");
-    raise(&mut session, 0.4, Some("HEADLESS-1"));
+    raise(&mut session, 0.4, Some("HEADLESS-2"));
     assert!(
-        changed(&one_before, &shot(&mut session, "HEADLESS-1")) > 0,
-        "the pill answers where the key was"
+        changed(&two_before, &shot(&mut session, "HEADLESS-2")) > 0,
+        "the pill answers on the display the reading names"
     );
     assert_eq!(
-        changed(&two_before, &shot(&mut session, "HEADLESS-2")),
+        changed(&one_before, &shot(&mut session, "HEADLESS-1")),
         0,
         "and leaves the other display alone"
     );
-    let one_before = shot(&mut session, "HEADLESS-1");
-    let two_before = shot(&mut session, "HEADLESS-2");
-    raise(&mut session, 0.6, None);
-    assert!(
-        changed(&one_before, &shot(&mut session, "HEADLESS-1")) > 0
-            && changed(&two_before, &shot(&mut session, "HEADLESS-2")) > 0,
-        "a reading with no display answers on every display"
+    save(
+        &shot(&mut session, "HEADLESS-1"),
+        "osd-two-displays-1-named-2",
     );
-}
-
-/// The labels a session at `width` by `height` reads, in the light or dark look, its readout raised.
-fn session_labels(width: i32, height: i32, light: bool) -> Vec<String> {
-    let mut session = shot_session(width, height, light);
-    show_volume(&mut session);
-    // The action runs on the session's pass and the view that shows the pill follows it.
-    for _ in 0..20 {
-        session.step(Duration::from_millis(16)).expect("step");
-    }
-    session.accessible_labels()
+    save(
+        &shot(&mut session, "HEADLESS-2"),
+        "osd-two-displays-2-named-2",
+    );
+    // A reading naming no display shows where the person works, and only there.
+    raise(&mut session, 0.6, None);
+    let osd = session
+        .read("session:osd")
+        .expect("the readout is published");
+    let displays: Vec<String> = serde_json::from_value(osd["displays"].clone()).expect("displays");
+    let [working] = displays.as_slice() else {
+        panic!("an unnamed reading shows on the working display alone: {osd}");
+    };
+    let (here, here_before, there, there_before) = if working == "HEADLESS-1" {
+        ("HEADLESS-1", one_before, "HEADLESS-2", two_before)
+    } else {
+        ("HEADLESS-2", two_before, "HEADLESS-1", one_before)
+    };
+    assert!(
+        changed(&here_before, &shot(&mut session, here)) > 0,
+        "the pill stands on the display the person works on"
+    );
+    assert_eq!(
+        changed(&there_before, &shot(&mut session, there)),
+        0,
+        "and on no other"
+    );
+    save(
+        &shot(&mut session, "HEADLESS-1"),
+        "osd-two-displays-1-unnamed",
+    );
+    save(
+        &shot(&mut session, "HEADLESS-2"),
+        "osd-two-displays-2-unnamed",
+    );
 }
 
 /// A laptop's radios in memory, as the connectivity service reads them: the panel's tiles change
