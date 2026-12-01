@@ -2955,7 +2955,6 @@ view files(f: Files) {
 /// The places down the side: this person's, the system's folders, this computer's top, the trash,
 /// the places the person marked, and the devices a file can be handed to.
 view places(f: Files, s: Session) {
-    let nearby = device.nearby_send.devices.filter(d -> d.reachable)
     ui.NavList(selected: s.here) {
         ui.NavSection("Places") {
             for place in f.places.filter(x -> x.group == "Places").sort_by(x -> x.order) {
@@ -3116,9 +3115,9 @@ view places(f: Files, s: Session) {
                 }
             }
         }
-        if not nearby.is_empty() {
+        if not f.devices.is_empty() {
             ui.NavSection("Nearby") {
-                for d in nearby {
+                for d in f.devices {
                     ui.NavItem(d.handle, d.name, icon: .laptop) {
                         on select: send_nearby(f, d.handle)
                     }
@@ -3820,15 +3819,14 @@ view nearby_row(f: Files, t: NearbyTransfer) {
         )
         if t.state == "offered" and t.incoming {
             row(gap: .related, align: .center, wrap: true) {
-                if not f.destinations.is_empty() {
-                    ui.MenuButton("Save", icon: .arrow_down_to_line, role: .primary) {
-                        for d in f.destinations {
-                            ui.MenuItem("Save to {d.name}") {
-                                on choose: accept_nearby(t, d)
-                            }
-                        }
+                // The folders it may land in, each a choice of its own: saving it takes the
+                // folder the person picks.
+                for d in f.destinations {
+                    ui.Button("Save to {d.name}", icon: .arrow_down_to_line, role: .primary) {
+                        on press: accept_nearby(t, d)
                     }
-                } else {
+                }
+                if f.destinations.is_empty() {
                     text(
                         "No folder on this device can take it yet.",
                         role: .caption,

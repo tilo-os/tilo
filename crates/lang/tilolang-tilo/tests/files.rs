@@ -2959,13 +2959,13 @@ fn an_incoming_offer_is_saved_where_the_person_chooses() {
     let window = app.window();
     let save = window
         .tree()
-        .of_kind("ui.MenuItem")
+        .of_kind("ui.Button")
         .into_iter()
         .find(|item| item.props.get("label") == Some(&Value::text("Save to Downloads")))
         .unwrap_or_else(|| panic!("the offer offers the folder: {:?}", window.tree()))
         .key
         .clone();
-    window.fire(&save, "choose").expect("saving it runs");
+    window.fire(&save, "press").expect("saving it runs");
     let calls = app.sent.calls();
     assert!(
         calls.iter().any(|(name, args)| name == "accept"

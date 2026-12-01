@@ -1412,7 +1412,6 @@ d-vjxstool = Zeile in der Nähe
     .w-waiting-for-to-save-it = Wartet, bis { $peer } es speichert
     .w-of-the-way-to = { $progress } % des Wegs zu { $peer }
     .w-couldn-t-move-it-to-or = Konnte es nicht zu { $peer } oder von dort bewegen
-    .w-save = Speichern
     .w-decline = Ablehnen
     .w-stop = Stoppen
     .w-try-again = Erneut versuchen
