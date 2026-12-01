@@ -622,6 +622,7 @@ decorator_trait! {
         ) -> bool;
         fn apply_layout(taffy: &TaffyTree<()>, node: NodeId, origin: vello::kurbo::Point);
         fn observe_physical_input(input: ::tilo_ui_base::widget::PhysicalInput);
+        fn window_focus_changed(focused: bool);
         fn handle_event(event: &WindowEvent, ctx: &mut EventCtx<'_>);
         fn children_mut() -> Vec<&mut (dyn Widget + '_)>;
         fn reveal_descendant(target: *const dyn Widget, rect: vello::kurbo::Rect) -> bool;
