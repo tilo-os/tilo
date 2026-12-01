@@ -24,6 +24,10 @@ pub const NOT_RUNNING: &str = "not-running";
 pub const REFUSED: &str = "refused";
 /// The code of a refusal that the daemon took the request and stopped answering.
 pub const UNANSWERED: &str = "unanswered";
+/// The code of a request whose connection the daemon closed before answering it: a daemon, or its
+/// person's part, starting again closes every connection it took, once each call it took is
+/// answered, so the request was not taken and is asked again.
+const CLOSED: &str = "closed";
 
 /// Where the system unit keeps the daemon's sockets on Tilo OS.
 const SYSTEM_SOCKETS: &str = tilo_machine::DAEMON_SOCKETS;
@@ -37,6 +41,8 @@ const SOCKET_PATH_MAX: usize = 103;
 /// [`ANSWERING_WITHIN`], so a stage that lasts longer than one answer is waited for (a person's
 /// part that takes a while to start) is still answered, as pending, before the caller's deadline.
 const FOLLOW_WAIT_MS: u64 = 5_000;
+/// How long a call waits before it is asked again of a daemon that is starting again.
+const RESTART_STEP: Duration = Duration::from_millis(100);
 
 /// How long a call's answer is waited for, and how long a followed call may go without a report
 /// before the caller is told the daemon took it and did not answer. A daemon whose person's part
@@ -466,9 +472,25 @@ impl DeviceActions {
         // The stage the daemon last said the call is in, in words that follow "it last
         // reported that": what a caller is told when it stops reporting.
         let mut stage: Option<String> = None;
+        // Since when the daemon has been starting again under the call, if it is.
+        let mut restarting: Option<std::time::Instant> = None;
         loop {
             let (typed, text, failed) = match self.call(action, &args, following.as_deref(), true) {
                 Ok(answer) => answer,
+                // The daemon closed the connection with the call unanswered, or went from its
+                // socket while it was following one: it, or its person's part, is starting again.
+                // The call is asked again once it is back, within the time one answer has.
+                Err(refusal)
+                    if (refusal.code == CLOSED
+                        || (refusal.code == NOT_RUNNING && following.is_some()))
+                        && restarting
+                            .get_or_insert_with(std::time::Instant::now)
+                            .elapsed()
+                            < ANSWERING_WITHIN =>
+                {
+                    std::thread::sleep(RESTART_STEP);
+                    continue;
+                }
                 Err(refusal) if refusal.code == UNANSWERED => {
                     return Err(DeviceRefusal {
                         code: refusal.code,
@@ -491,6 +513,7 @@ impl DeviceActions {
                 }
                 Err(refusal) => return Err(refusal),
             };
+            restarting = None;
             if let Some(reported) = typed.get("waiting_for").and_then(Value::as_str) {
                 stage = Some(format!("it is {}", reported.trim_end_matches('.')));
             }
@@ -580,9 +603,12 @@ impl DeviceActions {
     ) -> Result<(Value, String, bool), DeviceRefusal> {
         let native = self.asked(tool, arguments)?;
         let mut answer = String::new();
-        std::io::BufReader::new(native)
+        let read = std::io::BufReader::new(native)
             .read_line(&mut answer)
             .map_err(|error| read_failed(&error))?;
+        if read == 0 {
+            return Err(closed());
+        }
         parse_answer(&answer)
     }
 
@@ -613,15 +639,18 @@ impl DeviceActions {
             "params": {"name": tool, "arguments": arguments,
                 "_meta": {"so.tilo.mcp": {"structured": true}}},
         });
-        writeln!(native, "{line}").map_err(|error| DeviceRefusal::said(error.to_string()))?;
+        writeln!(native, "{line}").map_err(|error| read_failed(&error))?;
         Ok(native)
     }
 }
 
 /// Why the daemon's answer could not be read: a daemon that took the request and never answered
-/// is told as one.
+/// is told as one, and one that closed the connection as it went as [`closed`].
 fn read_failed(error: &std::io::Error) -> DeviceRefusal {
     match error.kind() {
+        std::io::ErrorKind::ConnectionReset
+        | std::io::ErrorKind::BrokenPipe
+        | std::io::ErrorKind::UnexpectedEof => closed(),
         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => DeviceRefusal {
             code: UNANSWERED.to_owned(),
             message: format!(
@@ -630,6 +659,16 @@ fn read_failed(error: &std::io::Error) -> DeviceRefusal {
             ),
         },
         _ => DeviceRefusal::said(error.to_string()),
+    }
+}
+
+/// What a request is told when the daemon closed its connection without answering it.
+fn closed() -> DeviceRefusal {
+    DeviceRefusal {
+        code: CLOSED.to_owned(),
+        message: "Tilo's daemon closed the connection without answering: it is starting again, \
+                  so try again in a moment"
+            .to_owned(),
     }
 }
 
@@ -689,6 +728,52 @@ fn answered(typed: &Value, text: &str, failed: bool) -> Result<Value, DeviceRefu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A followed call rides out its daemon starting again under it: the connection the daemon
+    /// closes unanswered as it stops, and the socket gone until the new daemon listens, are the
+    /// start under way, and the call is followed on to its answer from the daemon that comes back.
+    #[cfg(unix)]
+    #[test]
+    fn a_followed_call_is_answered_by_the_daemon_that_starts_again_under_it() {
+        use std::io::BufRead as _;
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("native.sock");
+        let answer = |stream: &mut std::os::unix::net::UnixStream, typed: &str| {
+            let mut asked = String::new();
+            std::io::BufReader::new(&*stream).read_line(&mut asked).unwrap();
+            assert!(asked.contains("devices#found"), "{asked}");
+            writeln!(
+                stream,
+                r#"{{"jsonrpc":"2.0","id":1,"result":{{"structuredContent":{typed},"content":[{{"type":"text","text":""}}]}}}}"#
+            )
+            .unwrap();
+        };
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let daemon = {
+            let socket = socket.clone();
+            std::thread::spawn(move || {
+                // The founding is taken, and answered as under way.
+                let (mut first, _) = listener.accept().unwrap();
+                answer(&mut first, r#"{"status":"pending","invocation_id":"founding-1"}"#);
+                // The daemon stops: the follow it took is closed unanswered, and its socket goes.
+                drop(listener.accept().unwrap());
+                drop(listener);
+                std::fs::remove_file(&socket).unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+                // The daemon that starts next answers the follow.
+                let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+                let (mut next, _) = listener.accept().unwrap();
+                answer(&mut next, r#"{"status":"ok","result":{"person":"founded"}}"#);
+            })
+        };
+        let answered = DeviceActions::at(&socket).ask_followed("found", serde_json::json!({}));
+        daemon.join().unwrap();
+        assert_eq!(
+            answered,
+            Ok(serde_json::json!({"person": "founded"})),
+            "the founding is answered by the daemon that came back"
+        );
+    }
 
     /// The computer's daemon serves its profile, owned by root or the device daemon's account, and
     /// listens where every client finds it, whether the unit says so or the profile is named; a
