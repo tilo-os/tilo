@@ -1171,9 +1171,9 @@ requires = ["arch=x86_64"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 isolation = "nested"
 gate = true
-cargo = "build --locked -p tilolang-cli --bin tilolang"
-run = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- describe --fleet --check\npython3 -I tools/apps/generate_default_apps.py --check\n"
-fix = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- describe --fleet --write\npython3 -I tools/apps/generate_default_apps.py\n"
+cargo = "build --locked -p tilolang-cli --no-default-features --bin tilolang"
+run = "cargo run --locked --quiet -p tilolang-cli --no-default-features --bin tilolang -- describe --fleet --check\npython3 -I tools/apps/generate_default_apps.py --check\n"
+fix = "cargo run --locked --quiet -p tilolang-cli --no-default-features --bin tilolang -- describe --fleet --write\npython3 -I tools/apps/generate_default_apps.py\n"
 env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 
 # The device's published surface, crates/desktop/device-surfaces/device-surface.json, against

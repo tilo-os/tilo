@@ -1368,7 +1368,7 @@ doc = false
 "tilo-x11-transfer" = { path = "../../crates/desktop/x11-transfer", default-features = false, features = [] }
 "tilolang" = { path = "../../crates/lang/tilolang", default-features = false, features = [] }
 "tilolang-calendar" = { path = "../../crates/integrations/tilolang-calendar", default-features = false, features = ["default", "engine", "test-support"] }
-"tilolang-cli" = { path = "../../crates/lang/tilolang-cli", default-features = false, features = ["layout-check-clock"] }
+"tilolang-cli" = { path = "../../crates/lang/tilolang-cli", default-features = false, features = ["default", "layout-check-clock", "window"] }
 "tilolang-engine" = { path = "../../crates/lang/tilolang-engine", default-features = false, features = [] }
 "tilolang-grayjay" = { path = "../../crates/integrations/tilolang-grayjay", default-features = false, features = ["default", "testing"] }
 "tilolang-lex" = { path = "../../crates/lang/tilolang-lex", default-features = false, features = [] }

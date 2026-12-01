@@ -19,6 +19,7 @@ use std::process::ExitCode;
 
 use tilolang_cli::dev::{self, DevOptions};
 use tilolang_cli::package::{self, BuildOptions};
+#[cfg(feature = "window")]
 use tilolang_cli::profile::{self, ProfileOptions};
 use tilolang_cli::repl::{self, ReplOptions};
 use tilolang_cli::run::{self, RunOptions};
@@ -479,6 +480,12 @@ fn value(args: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<String, 
         .ok_or_else(|| format!("{flag} needs a value"))
 }
 
+#[cfg(not(feature = "window"))]
+fn profile_command(_args: &[String]) -> Result<(), String> {
+    Err("`tilolang profile` requires the `window` feature".to_owned())
+}
+
+#[cfg(feature = "window")]
 fn profile_command(args: &[String]) -> Result<(), String> {
     let mut dir = PathBuf::from(".");
     let mut options = ProfileOptions {
@@ -536,6 +543,12 @@ fn profile_command(args: &[String]) -> Result<(), String> {
 
 /// `tilolang shot` of a package: the layout check's pictures of each of its scenarios' windows at
 /// the sizes asked for, in light and dark, and nothing else of the check.
+#[cfg(not(feature = "window"))]
+fn shot_command(_args: &[String]) -> Result<(), String> {
+    Err("`tilolang shot` requires the `window` feature".to_owned())
+}
+
+#[cfg(feature = "window")]
 fn shot_command(args: &[String]) -> Result<(), String> {
     use tilolang_cli::layout_check::{self, Dump, SIZES};
     let mut dir = PathBuf::from(".");

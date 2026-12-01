@@ -389,7 +389,7 @@ tilo-environment = { path = "../environment" }
 # The Thunderbird profile a migration test's home holds.
 tilo-migrate = { path = "../../import/migrate", features = ["fixture"] }
 # Builds the tilolang apps a test's device has installed, and the runtime bundles they run on.
-tilolang-cli = { path = "../../lang/tilolang-cli" }
+tilolang-cli = { path = "../../lang/tilolang-cli", default-features = false }
 runtime-bundle = { package = "tilo-runtime-bundle", path = "../runtime-bundle" }
 # A server on this machine's loopback, which is what a test's devices relay through.
 test-server = { path = "../../../tools/test-server" }

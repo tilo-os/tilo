@@ -1,14 +1,16 @@
 //! The tilolang tool: what `tilolang build`, `tilolang run` and `tilolang dev` do. Every other
 //! command is the compiler's ([`tilolang::cli`]).
 
-#[cfg(test)]
+#[cfg(all(test, feature = "window"))]
 mod action_routes;
 pub mod describe;
 pub mod dev;
 pub mod examples;
 pub mod fonts;
+#[cfg(feature = "window")]
 pub mod layout_check;
 pub mod package;
+#[cfg(feature = "window")]
 pub mod profile;
 pub mod repl;
 pub mod run;
