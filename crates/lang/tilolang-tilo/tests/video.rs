@@ -84,7 +84,7 @@ mod cases {
         }
 
         fn meta(&self) -> Meta {
-            self.host.package(APP).expect("the app").meta.clone()
+            self.host.package(APP).expect("the app").meta
         }
 
         /// Runs `action`, playing through the session where it asks to: the player's own actions
@@ -161,7 +161,7 @@ mod cases {
         }
 
         /// The file a person chose: its bytes kept where the device keeps content.
-        fn chosen(&self, name: &str) -> Value {
+        fn chosen(name: &str) -> Value {
             let files = Files::default();
             Value::file(files.keeping(name, "video/mp4", b"a video's bytes"))
         }
@@ -172,7 +172,7 @@ mod cases {
         let shelf = Shelf::new();
         let opened = shelf.call(
             "open_video",
-            vec![Value::resource(&shelf.lib), shelf.chosen("Sunset Timelapse.mp4")],
+            vec![Value::resource(&shelf.lib), Shelf::chosen("Sunset Timelapse.mp4")],
         );
         assert!(
             matches!(opened, InvokeOutcome::Done(_)),
@@ -207,7 +207,7 @@ mod cases {
         }
 
         // Its page is the player the person watches, playing it.
-        let mut page = shelf
+        let page = shelf
             .host
             .runtime()
             .open_view(&ada(), &shelf.view("video"), vec![Value::resource(clip)])
@@ -311,7 +311,7 @@ mod cases {
         let host = instance.host().expect("the window opened");
         let dispatch = Dispatch::new();
         host.runtime().set_foreign_invoker(dispatch.clone());
-        let meta = host.package(APP).expect("the app").meta.clone();
+        let meta = host.package(APP).expect("the app").meta;
         let lib = host.root_of(APP).expect("the library");
         let files = Files::default();
         let file = Value::file(files.keeping(
