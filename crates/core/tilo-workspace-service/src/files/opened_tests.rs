@@ -1358,3 +1358,35 @@ fn a_read_reports_progress_and_stops_between_chunks() {
         "the stop ended the wait on the missing chunk at once"
     );
 }
+
+/// A folder made and a file moved into it leaves every other file of the folder it came from
+/// where it was: the next trash of one of them finds it, by the path the listing answered.
+#[tokio::test]
+async fn a_move_leaves_the_files_beside_it_trashable() {
+    let put = fixture().await;
+    for name in ["Report.pdf", "Budget.csv"] {
+        put.change(
+            "write-file",
+            &json!({"folder": "", "name": name, "text": format!("{name}\n")}),
+        )
+        .unwrap();
+    }
+    put.change("new-folder", &json!({"parent": "", "name": "Plans"}))
+        .unwrap();
+    let moved = put
+        .change(
+            "move",
+            &json!({"from": "", "entries": ["Report.pdf"], "to": "Plans"}),
+        )
+        .unwrap();
+    assert_eq!(moved["entries"][0]["to"], "Plans/Report.pdf", "{moved}");
+    let listed = |folder: &str| names(&read(&put, tree::LIST, &json!({"folder": folder})).unwrap());
+    assert_eq!(listed(""), ["Budget.csv", "Plans"]);
+
+    let gone = put
+        .change("trash", &json!({"folder": "", "entries": ["Budget.csv"]}))
+        .unwrap();
+    assert_eq!(gone["entries"][0]["from"], "Budget.csv", "{gone}");
+    assert_eq!(listed(""), ["Plans"]);
+    assert_eq!(listed("Plans"), ["Report.pdf"]);
+}

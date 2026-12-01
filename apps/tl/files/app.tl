@@ -206,6 +206,19 @@ type TreeAsk {
     content: Option<Text> = .none
 }
 
+/// One entry a verb of the workspace's tree touched: where it stood, and where it is now — none
+/// where it was made, or where it went to the trash.
+type TreeEntry {
+    from: Option<Text> = .none
+    to: Option<Text> = .none
+}
+
+/// What a verb of the workspace's tree answered: each entry it touched, where it stood and where
+/// it is now.
+type TreeAnswer {
+    entries: List<TreeEntry>
+}
+
 /// How far a transfer has got, as the device records it.
 type TransferState {
     done: Int
@@ -903,6 +916,15 @@ action transfer_ended(f: Files, t: Transfer, j: host.Job) uses files, time {
             if not t.placed.is_empty() {
                 s.undo = .some(UndoStep(what: "transfer", pasted: t.placed, moving: t.moving))
             }
+            if t.moving {
+                s.chosen = moved_paths(s.chosen, t.placed)
+                if s.selected != "" {
+                    s.selected = moved_path(s.selected, t.placed)
+                }
+                if s.previewed != "" {
+                    s.previewed = moved_path(s.previewed, t.placed)
+                }
+            }
             s.transfers.remove(t)
         }
         read_listing(f, s.here)
@@ -1518,10 +1540,48 @@ action change_tree(f: Files, verb: Text, ask: TreeAsk) -> Text {
     match json.parse(json.encode(ask)) {
         .err(why) => why,
         .ok(arguments) => match try_call("files", verb, arguments) {
-            .ok(_) => "",
+            .ok(answer) => {
+                if verb == "move" or verb == "rename" or verb == "trash" {
+                    match json.decode<TreeAnswer>(json.encode(answer)) {
+                        .err(_) => {}
+                        .ok(touched) => {
+                            let moved = touched.entries.map(
+                                e -> Placed(from: e.from ?? "", to: e.to ?? ""),
+                            )
+                            let s = f.sessions.first() ?? f.sessions.insert(Session())
+                            s.chosen = moved_paths(s.chosen, moved)
+                            if s.selected != "" {
+                                s.selected = moved_path(s.selected, moved)
+                            }
+                            if s.previewed != "" {
+                                s.previewed = moved_path(s.previewed, moved)
+                            }
+                        }
+                    }
+                }
+                ""
+            }
             .err(why) => why,
         },
     }
+}
+
+/// Where `path` stands after `moved` touched it: where the entry it named is now, or empty when
+/// the entry went to the trash. `path` itself when none of `moved` names it.
+fn moved_path(path: Text, moved: List<Placed>) -> Text {
+    for entry in moved {
+        if path == entry.from {
+            return entry.to
+        }
+    }
+    path
+}
+
+/// The paths `paths` stand at after `moved` touched them: each entry it named follows where it is
+/// now, and one that went to the trash is dropped. A choice that still named the path an entry
+/// left would make the next press act on nothing.
+fn moved_paths(paths: List<Text>, moved: List<Placed>) -> List<Text> {
+    paths.map(path -> moved_path(path, moved)).filter(path -> path != "")
 }
 
 /// The entry at `path`, or none when nothing is there: what the disk says of a path on this
@@ -2086,16 +2146,19 @@ fn workspace_place(place: Text) -> Bool {
 /// path of its tree; with several mounted here and none named, nothing says which this window
 /// shows. Empty where no mounted workspace holds `path`.
 fn workspace_mount(path: Text) -> Text {
-    let mounted = device.folders.folders
-        .filter(f -> f.path != "" and below(f.path, path) != path)
+    let mounted = device.folders.folders.filter(f -> f.path != "" and below(f.path, path) != path)
     let key = workspace_key()
     if key != "" {
-        if let folder = mounted.find(f -> f.workspace == key) { return folder.path }
+        if let folder = mounted.find(f -> f.workspace == key) {
+            return folder.path
+        }
         return ""
     }
     let workspaces = device.folders.folders.filter(f -> f.path != "").len()
     if workspaces == 1 {
-        if let folder = mounted.first() { return folder.path }
+        if let folder = mounted.first() {
+            return folder.path
+        }
     }
     ""
 }

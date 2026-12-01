@@ -1721,6 +1721,28 @@ fn entries_dragged_onto_a_folders_row_move_into_it() {
     assert!(home.join("Downloads/Archive/photo.jpg").exists());
     assert!(home.join("Downloads/Archive/notes.md").exists());
 
+    // The device reports the move done: the window's choice follows the entries it moved, so a
+    // press of Move to Trash names where they are, not the folder they left.
+    app.transfer_n_moves(
+        1,
+        "done",
+        serde_json::json!({
+            "done": 2, "total": 2, "current": "", "visible": false,
+            "placed": [
+                {"from": "~/Downloads/photo.jpg", "to": "~/Downloads/Archive/photo.jpg"},
+                {"from": "~/Downloads/notes.md", "to": "~/Downloads/Archive/notes.md"},
+            ],
+        }),
+    );
+    assert_eq!(
+        chosen_in(&mut app.window()),
+        [
+            "~/Downloads/Archive/photo.jpg",
+            "~/Downloads/Archive/notes.md"
+        ],
+        "the choice follows the entries the device moved",
+    );
+
     // A folder let go on its own row moves nowhere.
     drop_on_folder(&app, "Archive", &["~/Downloads/Archive"]);
     assert!(
@@ -2585,5 +2607,189 @@ fn a_file_is_offered_the_saved_shortcuts_that_run_on_it_and_one_runs_on_it() {
         std::fs::read_to_string(home.join("Notes/locked.txt")).expect("the file"),
         "kept\n",
         "a refused run changes nothing"
+    );
+}
+
+/// The workspace's folder as its tree service answers for it: the paths it holds, and the verbs
+/// that move an entry into a folder or put it in the trash, answered the way the service answers
+/// by path — a path it no longer holds is refused in its words.
+struct TreeAnswers {
+    /// The paths the workspace's own folder holds.
+    held: Rc<RefCell<Vec<String>>>,
+    /// Every call made to it, by its address and arguments.
+    calls: Rc<RefCell<Vec<(String, serde_json::Value)>>>,
+}
+
+impl TreeAnswers {
+    fn entries(arguments: &serde_json::Value) -> Vec<String> {
+        arguments
+            .get("entries")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+impl Invoker for TreeAnswers {
+    fn invoke(&self, _invocation: &Invocation) -> Invoked {
+        Invoked::Done(Value::Unit)
+    }
+
+    fn call(
+        &self,
+        address: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        self.calls
+            .borrow_mut()
+            .push((address.to_owned(), arguments.clone()));
+        let Some(verb) = address.strip_prefix("files#") else {
+            return Ok(serde_json::Value::Null);
+        };
+        let entries = Self::entries(arguments);
+        let mut held = self.held.borrow_mut();
+        let mut touched = Vec::new();
+        match verb {
+            "move" => {
+                let to = arguments
+                    .get("to")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                for entry in &entries {
+                    if !held.contains(entry) {
+                        return Err(format!("the workspace has no {entry:?}"));
+                    }
+                    let leaf = entry.rsplit('/').next().unwrap_or(entry);
+                    let landed = if to.is_empty() {
+                        leaf.to_owned()
+                    } else {
+                        format!("{to}/{leaf}")
+                    };
+                    for path in held.iter_mut() {
+                        if path == entry {
+                            path.clone_from(&landed);
+                        }
+                    }
+                    touched.push(serde_json::json!({
+                        "id": "node", "from": entry, "to": landed, "folder": false,
+                    }));
+                }
+            }
+            "trash" => {
+                for entry in &entries {
+                    if !held.contains(entry) {
+                        return Err(format!("the workspace has no {entry:?}"));
+                    }
+                    held.retain(|path| path != entry);
+                    touched.push(serde_json::json!({
+                        "id": "node", "from": entry, "to": null, "folder": false,
+                    }));
+                }
+            }
+            _ => {}
+        }
+        Ok(serde_json::json!({
+            "action": verb, "entries": touched, "made": [], "invocation": "",
+        }))
+    }
+}
+
+/// The path the window's list holds chosen, if any.
+fn chosen_in(window: &mut ViewInstance) -> Vec<String> {
+    nodes_of(window, "ui.VirtualList")
+        .into_iter()
+        .find_map(|node| match node.props.get("chosen_values") {
+            Some(Value::List(values)) => Some(
+                values
+                    .iter()
+                    .filter_map(|value| match value {
+                        Value::Text(path) => Some(path.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .expect("the window's folder holds a list with its choice")
+}
+
+/// A file moved into a folder leaves the window's choice with it: the actions menu's Move to
+/// Trash then names a path the workspace's folder holds, so the file that is there goes to the
+/// trash instead of being refused as one that is not.
+#[test]
+fn a_file_moved_into_a_folder_leaves_the_windows_choice_where_it_moved() {
+    let app = Files::new();
+    app.host
+        .runtime()
+        .set_reading(&reading("access"), &workspace_access().to_string())
+        .expect("the access reading is set");
+    set_workspace_folder(
+        &app,
+        "",
+        r#"{"id": "n-plans", "name": "Plans", "path": "Plans", "kind": "folder",
+            "size": null, "changed": "2026-01-01T00:00:00Z"},
+        {"id": "n-budget", "name": "Budget.csv", "path": "Budget.csv", "kind": "file",
+            "size": 2, "changed": "2026-01-01T00:00:00Z"},
+        {"id": "n-report", "name": "Report.pdf", "path": "Report.pdf", "kind": "file",
+            "size": 2, "changed": "2026-01-01T00:00:00Z"}"#,
+    );
+    let held = Rc::new(RefCell::new(vec![
+        "Plans".to_owned(),
+        "Budget.csv".to_owned(),
+        "Report.pdf".to_owned(),
+    ]));
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let app = app.answering(TreeAnswers {
+        held: Rc::clone(&held),
+        calls: Rc::clone(&calls),
+    });
+    app.call("arrive", vec![app.root_value()]);
+
+    // A press picks the file up, as a drag begins; let go on the folder's row, it moves in.
+    app.call(
+        "choose",
+        vec![
+            app.root_value(),
+            Value::List(vec![Files::text("Report.pdf")]),
+        ],
+    );
+    drop_on_folder(&app, "Plans", &["Report.pdf"]);
+    assert!(
+        held.borrow().iter().any(|path| path == "Plans/Report.pdf"),
+        "the tree moved the file: {:?}",
+        held.borrow()
+    );
+
+    // The window's choice is the path the file has now, and the actions menu's Move to Trash
+    // takes it from where it stands.
+    let mut window = app.window();
+    let chosen = chosen_in(&mut window);
+    assert_eq!(
+        chosen,
+        ["Plans/Report.pdf"],
+        "the choice follows the file it moved",
+    );
+    app.call(
+        "trash_entries",
+        vec![
+            app.root_value(),
+            Value::List(chosen.into_iter().map(Value::text).collect()),
+        ],
+    );
+    let words = shown(&mut app.window());
+    assert!(
+        !words.iter().any(|word| word.starts_with("Couldn’t")),
+        "the file that is there goes to the trash: {words:?}",
+    );
+    let trashed = calls.borrow().iter().any(|(address, arguments)| {
+        address == "files#trash" && TreeAnswers::entries(arguments) == ["Plans/Report.pdf"]
+    });
+    assert!(
+        trashed,
+        "the trash named where the file is: {:?}",
+        calls.borrow()
     );
 }
