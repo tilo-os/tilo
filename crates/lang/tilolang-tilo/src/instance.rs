@@ -3414,11 +3414,11 @@ impl Instance {
             }
             outcome?;
             self.send_open(level, None);
-            // The edit is in the store now, as any write is: the next frame reads again what the
-            // host publishes of it (a note's label, while its title has none, is what its body
-            // says) and what the rest of the window shows of it, which reads the record this
-            // edit changed.
-            self.store_moved();
+            // The edit's own write told the store, and its watchers, which document it
+            // changed: the next frame reads again what the host publishes of it (a note's
+            // label, while its title has none, is what its body says). Nothing else of the
+            // workspace moved, so no other document's tree is rebuilt for a key.
+            self.moved = true;
             return Ok(());
         }
         let view = place.into_view();
@@ -3436,9 +3436,10 @@ impl Instance {
             }
             self.shown_by_window(level, key);
         }
-        // Every edit is a write of the store: what the window shows of the record it changed —
-        // a head's "unsaved", a list's line — reads it again on the next frame.
-        self.store_moved();
+        // Every edit is a write of the store, and its watch named the document: what the
+        // window shows of that record — a head's "unsaved", a list's line — reads it again on
+        // the next frame, and no other document's tree is rebuilt for it.
+        self.moved = true;
         Ok(())
     }
 
