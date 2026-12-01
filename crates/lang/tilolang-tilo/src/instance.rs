@@ -572,6 +572,12 @@ pub struct Instance {
     /// Why the app's root did not open, until the host that opened it takes it: a window with no
     /// root view stands empty, and shows why it does instead.
     open_failed: Option<String>,
+    /// The app's root was on its way when the window opened (the workspace's store had not
+    /// answered for it yet): the root opens when the store answers, never as a failure.
+    root_on_its_way: bool,
+    /// The root's `opened action` ran: a root opened again once its store answered does not run
+    /// it a second time.
+    opened_ran: bool,
     /// The view states a window opens with (`--state place=Task.today`), seeded before its root
     /// view is made: the window stands in them from its first frame, never sliding into them
     /// after it has shown.
@@ -752,6 +758,8 @@ impl Instance {
             story: false,
             stage_failed: None,
             open_failed: None,
+            root_on_its_way: false,
+            opened_ran: false,
             seeded_states: Vec::new(),
             started: false,
             rootless: false,
@@ -3641,9 +3649,15 @@ impl Instance {
 
     /// The store answered a read a view drew its waiting state for: the views that waited run
     /// again on this frame, and read what the store says, rather than the window waiting on it.
+    /// A root that was on its way when the window opened opens now.
     pub fn store_answered(&mut self) {
-        if let Some(host) = self.host() {
-            host.runtime().store_answered();
+        let Some(host) = self.host() else {
+            return;
+        };
+        host.runtime().store_answered();
+        if std::mem::take(&mut self.root_on_its_way) && self.root.is_none() {
+            self.open_root(&host);
+            self.recheck_undoable();
         }
     }
 

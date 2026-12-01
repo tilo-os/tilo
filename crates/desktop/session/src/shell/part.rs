@@ -1908,9 +1908,7 @@ impl ShellPart {
     /// waiting state for it run again, and the part draws what the store answered. An action
     /// pressed while its root was on its way runs now, on the record the answer brought.
     pub(crate) fn store_answered(&mut self) {
-        if let Some(host) = self.instance.host() {
-            host.runtime().store_answered();
-        }
+        self.instance.store_answered();
         self.again = true;
         self.origin.borrow().link.store_answered();
         self.run_waiting_actions();

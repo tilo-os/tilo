@@ -107,9 +107,11 @@ impl Instance {
         // same root rather than asking the store for it again.
         let resolved = host.root_of_layer(&self.app, &self.root_view);
         if !self.windowless
+            && !self.opened_ran
             && self.mode == Mode::Live
             && let Ok(target) = &resolved
         {
+            self.opened_ran = true;
             self.run_opened(target, 0);
             self.commit_planned();
         }
@@ -126,6 +128,11 @@ impl Instance {
                     self.out.push(ToUi::Close);
                 }
                 self.send_open(Level::Root, None);
+            }
+            Err(error) if tilolang_runtime::store::not_answered(&error.to_string()) => {
+                // The store has not answered for the root yet: it opens when it does
+                // ([`Self::store_answered`]), and the window waits rather than failing.
+                self.root_on_its_way = true;
             }
             Err(error) => {
                 tracing::warn!(app = self.app, %error, "the app did not open");
