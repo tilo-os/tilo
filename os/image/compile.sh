@@ -121,6 +121,7 @@ if [[ ${1:-} == --dev ]]; then
     bash tools/ci/measure.sh "dev cargo" -- cargo build --release $dev_cargo_args
   if [ "$TILO_CARGO_FRESHNESS" = content ]; then sh os/scripts/cargo-freshness.sh --built "$dev_built_sources"; fi
   for b in $dev_bins; do cp "$CARGO_TARGET_DIR/release/$b" "$out/"; done
+  os/scripts/trim-symbols.sh "$out"
   os/scripts/verify-elf-hardening.sh "$out"
   exit 0
 fi
@@ -609,6 +610,14 @@ python3 -I tools/apps/language_packs.py build . "$out/language-packs"
 if [[ $TILO_PREBUILT_APPS != 1 ]]; then
   python3 -I tools/font-catalog.py prepare crates/ui/ui-core/assets/fonts "$out/fonts" --scope product
 fi
+
+# Every shipped program's symbol table keeps its functions, which a crash log names frames
+# from, and loses the local data and label symbols no frame is in: a fifth of the programs' bytes.
+build_phase symbols
+os/scripts/trim-symbols.sh "$out" \
+    && { [ "${TILO_PREBUILT_APPS}" = 1 ] || [ ! -d "$out"/thin-apps ] \
+         || os/scripts/trim-symbols.sh "$out"/thin-apps; } \
+    || exit
 
 build_phase elf-hardening
 os/scripts/verify-elf-hardening.sh "$out" \

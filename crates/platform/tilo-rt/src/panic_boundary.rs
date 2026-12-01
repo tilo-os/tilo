@@ -168,6 +168,50 @@ mod tests {
         println!("process survived");
     }
 
+    /// The fixture run as `scenario` from the test binary `exe`.
+    fn run_fixture(exe: &std::path::Path, scenario: &str) -> std::process::Output {
+        std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "panic_boundary::tests::panic_boundary_fixture",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(FIXTURE, scenario)
+            .env_remove("RUST_BACKTRACE")
+            .env_remove("RUST_LIB_BACKTRACE")
+            .output_locked()
+            .expect("fixture child")
+    }
+
+    /// An image ships its programs with the symbols no frame is in trimmed away
+    /// (os/scripts/trim-symbols.sh, which the image's compile runs over every program). A crash
+    /// in one still names the function it happened in: the trim keeps every function's symbol.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_trimmed_program_still_names_the_function_a_crash_was_in() {
+        let dir = std::env::temp_dir().join(format!("tilo-rt-trimmed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        let trimmed = dir.join("trimmed");
+        let whole = std::fs::copy(std::env::current_exe().expect("test binary"), &trimmed)
+            .expect("copy of the test binary");
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../os/scripts/trim-symbols.sh");
+        let trim = std::process::Command::new("bash")
+            .arg(&script)
+            .arg(&trimmed)
+            .output_locked()
+            .expect("trim-symbols.sh");
+        assert!(trim.status.success(), "{trim:?}");
+        let left = std::fs::metadata(&trimmed).expect("the trimmed binary").len();
+        assert!(left < whole, "the trim took nothing: {left} of {whole} bytes");
+        let outside = run_fixture(&trimmed, "outside");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!outside.status.success(), "{outside:?}");
+        let said = String::from_utf8_lossy(&outside.stderr);
+        assert!(said.contains("a_step_that_ends_the_process"), "{said}");
+    }
+
     #[test]
     fn only_a_panic_inside_a_boundary_leaves_the_process_running() {
         let run = |scenario: &str| {
