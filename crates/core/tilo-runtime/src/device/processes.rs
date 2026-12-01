@@ -832,6 +832,7 @@ impl Processes {
         uses_packages: bool,
         uses: &[String],
     ) -> std::io::Result<SealedBeside> {
+        let began = std::time::Instant::now();
         let installed = if uses_packages {
             // The tests name the apps installed here in place of the app store's catalogue.
             #[cfg(test)]
@@ -846,11 +847,16 @@ impl Processes {
         } else {
             std::collections::BTreeMap::new()
         };
+        let listed_us = began.elapsed().as_micros();
         let (verdicts_len, verdicts) = self.launch_verdicts(instance, &installed)?;
         let (installed_len, installed) = seal_installed(&installed)?;
+        let decided_us = began.elapsed().as_micros();
         let (content_len, workspace_content) = self.content(&instance.workspace)?;
+        let content_us = began.elapsed().as_micros();
         let (provided_len, provided) = self.provided(uses)?;
+        let provided_us = began.elapsed().as_micros();
         Ok(SealedBeside {
+            steps_us: [listed_us, decided_us, content_us, provided_us],
             verdicts_len,
             verdicts,
             installed_len,
@@ -1219,6 +1225,7 @@ impl Processes {
             |what: String| std::io::Error::new(std::io::ErrorKind::PermissionDenied, what);
         let began = std::time::Instant::now();
         let revoked = self.revoked(&instance.workspace);
+        let trusted_us = began.elapsed().as_micros();
         let verified =
             (self.verifies)(&instance.workspace, &instance.app, &revoked).map_err(refused)?;
         let verified_us = began.elapsed().as_micros();
@@ -1311,20 +1318,12 @@ impl Processes {
                 .handle()
                 .spawn(async move { processes.content_changed(&workspace).await });
         }
-        tracing::info!(
-            target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
-            package_id = %instance.app,
-            instance = instance.instance,
-            handed_us = began.elapsed().as_micros(),
-            // Where the hand-over went, each after it began: the package verified, the module
-            // read, its machine code found, the request sealed.
-            steps_us = %format_args!(
-                "verified={verified_us},read={read_us},compiled={compiled_us},sealed={sealed_us}"
-            ),
-            parts,
-            cached,
-            host_started = started,
-            "tilolang instance handed over"
+        handed_over(
+            (&instance.app, instance.instance),
+            began,
+            [trusted_us, verified_us, read_us, compiled_us, sealed_us],
+            sealed.steps_us,
+            (parts, cached, started),
         );
         Ok(started)
     }
@@ -2698,6 +2697,42 @@ fn seal_installed(
     Ok((installed.len() as u64, Some(sealed)))
 }
 
+/// Log that the instance `instance` of `app` was handed over, `began` when the hand-over did: where it went (`steps` and
+/// `sealing`, as [`handover_steps`] names them), how many parts its machine code has and how many
+/// were cached, and whether its host started for it.
+fn handed_over(
+    (app, instance): (&str, u64),
+    began: std::time::Instant,
+    steps: [u128; 5],
+    sealing: [u128; 4],
+    (parts, cached, started): (usize, usize, bool),
+) {
+    tracing::info!(
+        target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
+        package_id = %app,
+        instance,
+        handed_us = began.elapsed().as_micros(),
+        steps_us = %handover_steps(steps, sealing),
+        parts,
+        cached,
+        host_started = started,
+        "tilolang instance handed over"
+    );
+}
+
+/// Where a hand-over went, each step after it began: the workspace's trust read, the package
+/// verified, the module read, its machine code found and the request sealed (`steps`); and where
+/// the sealing went, each after the sealing began: the installed apps listed, the verdicts
+/// decided, the content read and what the app's packages provide read (`sealing`).
+fn handover_steps(steps: [u128; 5], sealing: [u128; 4]) -> String {
+    let [trusted, verified, read, compiled, sealed] = steps;
+    let [listed, decided, content, provided] = sealing;
+    format!(
+        "trusted={trusted},verified={verified},read={read},compiled={compiled},sealed={sealed}\
+         [listed={listed},decided={decided},content={content},provided={provided}]"
+    )
+}
+
 /// What an instance is handed beside its request, sealed, with how long each is: the device's
 /// verdicts for its app, the apps installed here, the workspace's content and the providers'
 /// packages its app uses. Each grows with the workspace or the device's apps, so each travels
@@ -2711,6 +2746,9 @@ struct SealedBeside {
     workspace_content: Option<Descriptor>,
     provided_len: u64,
     provided: Option<Descriptor>,
+    /// Where the sealing went, each after it began: the installed apps listed, the verdicts
+    /// decided, the content read and what the app's packages provide read.
+    steps_us: [u128; 4],
 }
 
 /// A process's error output, read on a thread of its own: its last lines once it has ended.
