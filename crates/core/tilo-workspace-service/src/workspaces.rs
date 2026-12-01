@@ -4302,7 +4302,11 @@ impl Workspaces {
     /// workspace has settled, and watchers (a persistent workspace's operator)
     /// are told after, nobody listening being fine.
     fn governance_moved(&self, workspace: &HostedWorkspace) {
-        let name = workspace.workspace().to_owned();
+        self.governance_moved_as(workspace.workspace(), workspace.peer().clone());
+    }
+
+    /// [`Self::governance_moved`] for `workspace`, whose governance stands as `peer` holds it.
+    fn governance_moved_as(&self, workspace: &str, peer: StatePeer) {
         if let Some(sink) = self
             .inner
             .host
@@ -4310,9 +4314,9 @@ impl Workspaces {
             .as_ref()
             .and_then(|channels| channels.sink.as_ref())
         {
-            sink.settled(&name, workspace.peer().clone());
+            sink.settled(workspace, peer);
         }
-        let _ = self.inner.changes.send(name);
+        let _ = self.inner.changes.send(workspace.to_owned());
     }
 
     /// The revocations this host holds from its people's roots, as they stand now.

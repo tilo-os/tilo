@@ -175,6 +175,66 @@ async fn a_member_copy_reads_the_governance_the_serving_device_publishes() {
     .await;
 }
 
+/// A group's commit the serving device publishes reaches the member copy while something holds
+/// the copy: the commit that lets this device into the group never waits behind whatever holds
+/// it, which may itself be waiting for the keys the commit brings.
+#[tokio::test]
+async fn a_member_copy_takes_group_governance_while_it_is_held() {
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Held", 41).await;
+    let member = member_service(member_state.path(), device).await;
+    let copies = member.workspaces().clone();
+    let workspace_id = copies
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    catching_up(&copies, workspace_id).await;
+    let workspace = created.workspace.clone();
+    let state = copies
+        .workspace(&workspace)
+        .await
+        .expect("the member holds its copy");
+    let held = state.lock().await;
+    let mut moved = copies.governance_changes();
+    // Signed by a device of the group other than the member, which is sent what others sign.
+    let signer = SigningKey::from_bytes(&[42; 32]);
+    let frame = collab_types::MlsGovernanceFrame::signed(
+        collab_types::WorkspaceId::parse(&workspace).expect("a workspace id"),
+        [0; 32],
+        1,
+        collab_types::MlsGovernanceAction::Genesis,
+        &signer,
+    )
+    .expect("a governance frame is signed");
+    serving
+        .workspaces()
+        .publish_governance(
+            &workspace,
+            vec![NeighbourMsg::MlsGovernance {
+                workspace: workspace.clone(),
+                frame: Box::new(frame),
+                delivery: 0,
+            }],
+        )
+        .await
+        .expect("the serving device publishes the commit");
+    let told = workspace.clone();
+    tilo_test_env::within("the held copy takes the group's commit", async move {
+        loop {
+            match moved.recv().await {
+                Ok(moved) if moved == told => return,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    panic!("the member's workspaces stopped")
+                }
+            }
+        }
+    })
+    .await;
+    drop(held);
+}
+
 /// A governance frame the device serving a workspace sends its member copy is that copy's
 /// governance moving: its followers are told, so the reading every surface draws from — the
 /// member list, whose each device is, what its calls allow — is read again rather than standing

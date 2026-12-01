@@ -3184,9 +3184,14 @@ impl Workspaces {
         let intake = self.content_intake(&name);
         let asks = self.content_asks(workspace, link);
         self.keep_pushing(workspace, link);
+        let governance = self.follow_member_governance(workspace, link);
         let mut reader = link.reader();
-        tokio::spawn(async move {
+        let writes = async move {
             while let Some(frame) = reader.recv().await {
+                // Group governance went to the key service as the link brought it.
+                if frame.message.governance_workspace().is_some() {
+                    continue;
+                }
                 let Some(workspaces) = workspaces.upgrade() else {
                     return;
                 };
@@ -3218,13 +3223,8 @@ impl Workspaces {
                 let Ok(body) = postcard::to_allocvec(&frame.message) else {
                     continue;
                 };
-                // A group is settled between the workspace's key holders,
-                // never in its state: a group frame is no workspace write,
-                // keeps no admission report, and is taken in every time it
-                // comes, so a member copy hears the group it was let into as
-                // it is founded and after.
-                let governance = frame.message.governance_workspace().is_some();
-                if (governance || (frame.fresh && frame.report.is_ok()))
+                if frame.fresh
+                    && frame.report.is_ok()
                     && let Err(error) = workspaces
                         .keep_member_write(
                             &name,
@@ -3262,8 +3262,71 @@ impl Workspaces {
                     return;
                 }
             }
+        };
+        tokio::spawn(async move {
+            tokio::join!(writes, governance);
         })
         .abort_handle()
+    }
+
+    /// Hand the group governance `link` brings the member copy `workspace` to this device's key
+    /// service as it comes, apart from the copy's writes. A group is settled between the
+    /// workspace's key holders, never in its state: a group frame is no workspace write, keeps no
+    /// admission report, and is taken in every time it comes, so a member copy hears the group it
+    /// was let into as it is founded and after. Taken behind the copy's writes, a commit that
+    /// lets this device in waited for whatever held the copy meanwhile, and what held it may
+    /// itself have been waiting for those keys: the device asked for keys that sat in its own
+    /// queue.
+    fn follow_member_governance(
+        &self,
+        workspace: &str,
+        link: &DirectSync,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let name = workspace.to_owned();
+        let workspaces = self.downgrade();
+        let mut heard = link.heard();
+        async move {
+            loop {
+                let frame = match heard.recv().await {
+                    Ok(frame) => frame,
+                    // The key service asks again for what it still lacks.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                        tracing::warn!(%name, missed, "a member copy's group governance fell behind its link");
+                        continue;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                };
+                if frame.message.governance_workspace().is_none() {
+                    continue;
+                }
+                let Some(workspaces) = workspaces.upgrade() else {
+                    return;
+                };
+                workspaces.take_member_governance(&name, &frame.message);
+            }
+        }
+    }
+
+    /// Take `message`, group governance the device serving the member copy `workspace` sent, into
+    /// this device's key service, and tell whoever reads how the workspace stands that it moved.
+    /// Never waits for the copy's lock ([`Self::follow_member_governance`]).
+    fn take_member_governance(&self, workspace: &str, message: &NeighbourMsg) {
+        if let Some(sink) = self
+            .inner
+            .host
+            .channels
+            .as_ref()
+            .and_then(|channels| channels.sink.clone())
+        {
+            sink.take(vec![message.clone()]);
+        }
+        // The copy's governance moved, as a host's does when its own settles: whoever reads
+        // how the workspace stands here — its member list, whose each device is, what its
+        // calls allow — reads it again, and reads the device the workspace admitted. A
+        // member copy has no settle of its own to tell them, so it tells them here.
+        if let Some((_, peer)) = self.read_now(workspace, StatePeer::clone) {
+            self.governance_moved_as(workspace, peer);
+        }
     }
 
     /// Take `message`, `author`'s frame the serving device sent this member
@@ -3283,23 +3346,7 @@ impl Workspaces {
         landed: bool,
     ) -> Result<(), String> {
         if message.governance_workspace().is_some() {
-            if let Some(sink) = self
-                .inner
-                .host
-                .channels
-                .as_ref()
-                .and_then(|channels| channels.sink.clone())
-            {
-                sink.take(vec![message.clone()]);
-            }
-            // The copy's governance moved, as a host's does when its own settles: whoever reads
-            // how the workspace stands here — its member list, whose each device is, what its
-            // calls allow — reads it again, and reads the device the workspace admitted. A
-            // member copy has no settle of its own to tell them, so it tells them here.
-            if let Ok(state) = self.workspace(workspace).await {
-                let hosted = state.lock().await;
-                self.governance_moved(&hosted);
-            }
+            self.take_member_governance(workspace, message);
             return Ok(());
         }
         let NeighbourMsg::AppDocument {
