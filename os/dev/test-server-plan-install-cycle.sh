@@ -764,8 +764,9 @@ mark_step 09-first-unlock ok
 # What the owner's device knows of the machine: its name, its device key and
 # the recovery key the install handed over with the enrolment.
 await_server_status() {
-  local before_opened=${1:-} i output="" opened
-  for i in $(seq 1 "${TILO_SERVER_CYCLE_STATUS_SECONDS:-1800}"); do
+  local before_opened=${1:-} output="" opened
+  local deadline=$((SECONDS + ${TILO_SERVER_CYCLE_STATUS_SECONDS:-600}))
+  while [ "$SECONDS" -lt "$deadline" ]; do
     output="$(owner_cmd tilo server status "$server_name" 2>&1 || true)"
     printf '%s\n' "$output" > "$out/server-status-latest.txt"
     opened="$(sed -n 's/^  opened: *//p' <<<"$output" | head -n 1)"
@@ -779,6 +780,10 @@ await_server_status() {
     sleep 1
   done
   printf '%s\n' "$output" >&2
+  # What the owner's device knows of its servers, and what the machine itself last said.
+  owner_cmd tilo server list 2>&1 | tee "$out/server-list-${2:-09-status}.txt" >&2 || true
+  [ ! -f "$server_dir/serial.log" ] \
+    || tr -d '\000' < "$server_dir/serial.log" | grep -viE 'recovery[ _-]?key' | tail -n 80 >&2 || true
   return 1
 }
 await_server_status '' 09-status || die 'the installed machine never came up unlocked'
