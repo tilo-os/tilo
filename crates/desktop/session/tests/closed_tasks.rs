@@ -110,8 +110,10 @@ fn listed_tasks(rows: &[(String, CatalogueRow)]) -> String {
 fn wait_for_the_task(device: &Device) {
     let deadline = tilo_test_env::hang_deadline();
     let mut pause = std::time::Duration::from_millis(10);
+    let mut last: Vec<(String, CatalogueRow)> = Vec::new();
     loop {
-        // A look the device never answers fails with what it said of content too.
+        // A look the device never answers fails with what it listed last and what it said of
+        // content and of Tasks' records too.
         let rows = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tasks_rows(device)))
             .unwrap_or_else(|failed| {
                 let why = failed
@@ -120,8 +122,11 @@ fn wait_for_the_task(device: &Device) {
                     .or_else(|| failed.downcast_ref::<&str>().map(|why| (*why).to_owned()))
                     .unwrap_or_default();
                 panic!(
-                    "{why}\nwhat {} said of surfaces and content asked for:\n{}",
+                    "{why}\n{} read {:?} last; of Tasks it listed:\n{}\n\
+                     what it said of surfaces, content asked for and Tasks' records:\n{}",
                     device.label,
+                    titles_of(&last),
+                    listed_tasks(&last),
                     said_of_content(device)
                 )
             });
@@ -132,12 +137,13 @@ fn wait_for_the_task(device: &Device) {
         assert!(
             Instant::now() < deadline,
             "{} reads {read:?} instead of a task titled {TITLE:?}; of Tasks it lists:\n{}\n\
-             what it said of surfaces and content asked for:\n{}\n{}",
+             what it said of surfaces, content asked for and Tasks' records:\n{}\n{}",
             device.label,
             listed_tasks(&rows),
             said_of_content(device),
             device.diagnostic()
         );
+        last = rows;
         std::thread::sleep(pause.min(deadline.saturating_duration_since(Instant::now())));
         pause = pause
             .saturating_mul(2)
@@ -145,17 +151,23 @@ fn wait_for_the_task(device: &Device) {
     }
 }
 
-/// What `device` logged of app surfaces and of content asked of it: a task the workspace's host
-/// holds until a member hands it the surface the task was written with reaches no other device
-/// until then, and these lines say where that stopped.
+/// What `device` logged of app surfaces, of content asked of it and of Tasks' records: a task the
+/// workspace's host holds until a member hands it the surface the task was written with reaches
+/// no other device until then, and a record that came is held, landed or refused, and these lines
+/// say where that stopped.
 fn said_of_content(device: &Device) -> String {
     device
         .log()
         .lines()
         .filter(|line| {
-            line.contains("surface")
+            line.contains("tilo_workspace_service::workspaces::content")
+                || line.contains("tilo_workspace_service::workspaces::surfaces")
+                || line.contains("tilo_workspace_service::workspaces::resources")
                 || line.contains("content asked")
                 || line.contains("ask for content")
+                || line.contains(KINDS)
+                || line.contains("held message")
+                || line.contains("may not send")
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -218,7 +230,7 @@ fn an_agents_step_makes_a_task_with_tasks_closed_and_the_persons_devices_read_it
         "info,tilo_peer_state::direct=debug,tilo_peer_state::join_transport=debug,\
          tilo_workspace_service::workspaces::content=debug,\
          tilo_workspace_service::workspaces::surfaces=debug,\
-         tilo_workspace_service::workspaces::resources=debug",
+         tilo_workspace_service::workspaces::resources=debug,tilo_peer_state::state::held=debug",
     );
     let ada = Person::new("Ada");
     let site = Site::start(&ada, "Studio");
