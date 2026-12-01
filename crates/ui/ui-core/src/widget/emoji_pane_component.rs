@@ -44,6 +44,9 @@ pub struct EmojiPane {
     picker: EmojiPicker,
     open: bool,
     rect: Rect,
+    /// The theme the card is measured in, kept from the last layout pass: the card's height
+    /// follows the text it sets, so a pass that has no room to give asks the picker for it.
+    theme: Option<Theme>,
     pick: Event,
     dismiss: Event,
 }
@@ -63,6 +66,7 @@ impl EmojiPane {
             picker,
             open,
             rect: Rect::ZERO,
+            theme: None,
             pick,
             dismiss,
         }
@@ -121,20 +125,53 @@ impl Widget for EmojiPane {
     fn build_layout(
         &mut self,
         taffy: &mut TaffyTree<()>,
-        _theme: &Theme,
+        theme: &Theme,
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
-        // The card sizes itself; the slot it stands in is the room it may take, so the card is
-        // centred inside it as the chrome places the same picker. The slot fills the parent, so
-        // the percentage resolves against the display the shell stands on.
-        let style = Style {
-            size: taffy::Size {
-                width: taffy::style_helpers::percent(1.0_f32),
-                height: taffy::style_helpers::percent(1.0_f32),
-            },
-            ..Style::default()
+        // The card sizes itself: its height is the picker's own, measured from the text it sets,
+        // so a parent that lays its children out by what they hold — a view's stack — gives it
+        // that room. Asking the parent for the whole of it instead made a component in a stack
+        // that sizes to its children ask for a hundredth of nothing: the pane stood nowhere and
+        // the bar beside it took the room the person meant to type in.
+        self.theme = Some(theme.clone());
+        taffy.widget_leaf(Style::default(), node_map, self)
+    }
+
+    /// The picker's card, fitted into the room the solver offers: its own width and height when
+    /// that room is unbounded (a stack laying its children by what they hold).
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a card's size is a small logical-pixel count, far inside f32's range"
+    )]
+    fn measure(
+        &mut self,
+        _known: taffy::Size<Option<f32>>,
+        available: taffy::Size<taffy::AvailableSpace>,
+        _text_renderer: &mut tilo_ui_base::text_render::TextRenderer,
+    ) -> taffy::Size<f32> {
+        let Some(theme) = self.theme.clone() else {
+            return taffy::Size::ZERO;
         };
-        taffy.widget_leaf(style, node_map, self)
+        let extent = |space: taffy::AvailableSpace| match space {
+            taffy::AvailableSpace::Definite(room) => f64::from(room).max(0.0),
+            taffy::AvailableSpace::MinContent | taffy::AvailableSpace::MaxContent => f64::MAX,
+        };
+        let viewport = Rect::new(
+            0.0,
+            0.0,
+            extent(available.width),
+            extent(available.height),
+        );
+        self.picker.place_at(None, viewport, &theme);
+        let (width, height) = self.picker.size(&theme);
+        let fit = |wanted: f64, space: taffy::AvailableSpace| match space {
+            taffy::AvailableSpace::Definite(room) => wanted.min(f64::from(room)).max(0.0),
+            taffy::AvailableSpace::MinContent | taffy::AvailableSpace::MaxContent => wanted,
+        };
+        taffy::Size {
+            width: fit(width, available.width) as f32,
+            height: fit(height, available.height) as f32,
+        }
     }
 
     /// Its slot's size is its style's alone, and the card is placed inside it as it draws: it
