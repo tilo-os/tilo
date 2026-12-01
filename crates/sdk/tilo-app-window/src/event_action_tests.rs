@@ -279,3 +279,114 @@ fn an_event_runs_its_action_as_a_button_press_does() {
         "the same invocation, whichever control ran it"
     );
 }
+
+/// A list of `len` rows the app renders as the window asks, every row a plain one but the
+/// `hinted`th, which holds a key hint bound to `rebind`.
+fn long_list(len: usize, hinted: usize) -> Vec<ToUi> {
+    let part = |name: &str, children: Vec<UiNode>| {
+        let mut node = UiNode::empty(PART, &format!("shell#{name}"));
+        node.props.insert("name".to_owned(), Value::text(name));
+        node.children = children;
+        node
+    };
+    // The list docked in the overview, as a list a window holds is, scrolls itself and builds
+    // the rows it shows.
+    let mut list = UiNode::empty(&kind("VirtualList"), "list");
+    list.props.insert("in_column".to_owned(), Value::Bool(true));
+    let mut docked = UiNode::empty(&kind("Docked"), "docked");
+    docked.children.push(list);
+    let mut shell = UiNode::empty(&kind("NavShell"), "shell");
+    shell.children.push(part("overview", vec![docked]));
+    let mut keys = Vec::new();
+    let mut rows = Vec::new();
+    for at in 0..len {
+        let key = format!("rows/{at}");
+        let mut item = UiNode::empty(&kind("ListItem"), &key);
+        if at == hinted {
+            let mut line = UiNode::empty("stack", &format!("{key}#line"));
+            let mut held = hint("Change shortcut", "rebind");
+            held.key = format!("{key}#hint");
+            line.children.push(held);
+            item.children.push(line);
+        } else {
+            let mut row = UiNode::empty(&kind("ListRow"), &format!("{key}#row"));
+            row.props
+                .insert("title".to_owned(), Value::text(format!("Row {at}")));
+            item.children.push(row);
+        }
+        keys.push(key);
+        rows.push(item);
+    }
+    vec![
+        ToUi::Open {
+            level: Level::Root,
+            target: ResourceRef {
+                id: ON.to_owned(),
+                ty: "test.tasks".to_owned(),
+            },
+            tree: shell,
+            front: None,
+            capture_protected: false,
+        },
+        ToUi::Rows {
+            level: Level::Root,
+            list: "list".to_owned(),
+            len: u32::try_from(len).expect("a list's length"),
+            start: 0,
+            keys,
+            rows,
+        },
+        ToUi::Actions(catalogue(&[("rebind", "Rebind")])),
+    ]
+}
+
+/// A row a list builds only once it scrolls into view runs the action bound in it, and is
+/// listed once, as a control built with the window is.
+#[test]
+fn a_row_scrolled_into_view_runs_the_action_bound_in_it() {
+    let (mut app, mut harness) = shown(&long_list(400, 300));
+    assert_eq!(
+        listed(&mut harness, "rebind"),
+        0,
+        "the row stands far below what the window shows, so nothing built it yet"
+    );
+    // Each turn of the wheel glides the list to its place over the frames after it: the hint is
+    // clicked once the list stands still with the hint in view, as a person clicks it.
+    let hint = |harness: &ui::headless::Driver| harness.targets().get("rows/300#hint").copied();
+    let still = |harness: &mut ui::headless::Driver| {
+        let mut was = None;
+        for _ in 0..1000 {
+            harness.idle();
+            let now = hint(harness);
+            if now == was {
+                return now;
+            }
+            was = now;
+        }
+        panic!("the list stands still after a turn of the wheel");
+    };
+    harness.send(&tilo_ui_base::synthetic_input::cursor_moved(640.0, 400.0));
+    let mut stands = None;
+    for _ in 0..400 {
+        stands = still(&mut harness).filter(|at| at.y0 >= 0.0 && at.y1 <= 800.0);
+        if stands.is_some() {
+            break;
+        }
+        harness.scroll(0.0, -1.0);
+    }
+    assert!(stands.is_some(), "the row scrolls into view");
+    assert_eq!(
+        listed(&mut harness, "rebind"),
+        1,
+        "the row's action is listed once"
+    );
+    harness
+        .click_named("rows/300#hint")
+        .expect("the hint stands in its row");
+    drawn_window(&mut harness).flush();
+    let told = sent(&mut app);
+    assert!(
+        ran(&told, "rebind"),
+        "the row's hint runs its action: {told:?}"
+    );
+}
