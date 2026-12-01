@@ -103,9 +103,13 @@ fn listed_tasks(rows: &[(String, CatalogueRow)]) -> String {
     lines.join("\n")
 }
 
-/// Wait until `device` reads a task titled [`TITLE`].
+/// Wait until `device` reads a task titled [`TITLE`]. Each look lists every Tasks resource the
+/// device offers, a level at a time, and every row of it is decided as the person's: the looks
+/// are spaced further apart the longer the task takes, as the suite's other waits are, so they
+/// never keep the device's broker from taking the task in.
 fn wait_for_the_task(device: &Device) {
     let deadline = tilo_test_env::hang_deadline();
+    let mut pause = std::time::Duration::from_millis(10);
     loop {
         let rows = tasks_rows(device);
         let read = titles_of(&rows);
@@ -119,7 +123,10 @@ fn wait_for_the_task(device: &Device) {
             listed_tasks(&rows),
             device.diagnostic()
         );
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(pause.min(deadline.saturating_duration_since(Instant::now())));
+        pause = pause
+            .saturating_mul(2)
+            .min(std::time::Duration::from_millis(500));
     }
 }
 
