@@ -41,6 +41,14 @@ pub fn output_node(id: &str) -> Option<u32> {
 /// How far a step of the volume moves it.
 pub const VOLUME_STEP: f32 = 0.05;
 
+/// The volume a step from `volume` lands on, up or down: what the volume keys and their actions
+/// set, and what a readout of them shows before the sound answers.
+#[must_use]
+pub fn stepped_volume(volume: Option<f32>, up: bool) -> f32 {
+    let step = if up { VOLUME_STEP } else { -VOLUME_STEP };
+    (volume.unwrap_or(0.0) + step).clamp(0.0, 1.0)
+}
+
 /// Where the sound can go, as what plays names it: one destination per
 /// output, the one playing marked.
 #[must_use]

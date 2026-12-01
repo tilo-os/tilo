@@ -63,6 +63,8 @@ pub(crate) struct PendingReadout {
     /// What the readout showed when the key ran.
     pub(crate) before: Osd,
     pub(crate) at: Instant,
+    /// The key moved every display that can be dimmed (Shift on a brightness key).
+    pub(crate) all: bool,
 }
 
 /// When the readouts a device has not answered yet stop waiting for what it answers: after that,
@@ -585,10 +587,15 @@ impl Shared {
             match outcome {
                 Ok(started) => {
                     if let Some(kind) = invocation.readout {
+                        let all = invocation
+                            .arguments
+                            .get("all")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false);
                         // The press answers on this pass: the pill shows the level the step lands
                         // on, which the key knows, not the one it left behind.
                         let now = self.predicted(kind, invocation.address.action.as_str());
-                        self.show_readout(&now);
+                        self.show_readout_on(&now, all);
                         if started == ResourceOperationStart::Accepted {
                             // The device has not answered yet: where its answer differs from what
                             // the step lands on, the readout settles to it.
@@ -596,6 +603,7 @@ impl Shared {
                                 kind,
                                 before: now,
                                 at: Instant::now(),
+                                all,
                             });
                         }
                     }
@@ -637,25 +645,19 @@ impl Shared {
         };
         match kind {
             OsdKind::Volume => match action {
-                "volume-up" => {
-                    level.level = (level.level + tilo_audio_service::sound::VOLUME_STEP).min(1.0);
-                    level.on = true;
-                }
-                "volume-down" => {
-                    level.level = (level.level - tilo_audio_service::sound::VOLUME_STEP).max(0.0);
+                "volume-up" | "volume-down" => {
+                    let up = action == "volume-up";
+                    level.level = tilo_audio_service::sound::stepped_volume(Some(level.level), up);
+                    level.on |= up;
                 }
                 "toggle-muted" => level.on = !level.on,
                 _ => {}
             },
-            OsdKind::Brightness => match action {
-                "brightness-up" => {
-                    level.level = (level.level + displays::BRIGHTNESS_STEP).min(1.0);
+            OsdKind::Brightness => {
+                if let "brightness-up" | "brightness-down" = action {
+                    level.level = displays::stepped(level.level, action == "brightness-up");
                 }
-                "brightness-down" => {
-                    level.level = (level.level - displays::BRIGHTNESS_STEP).max(0.0);
-                }
-                _ => {}
-            },
+            }
             OsdKind::KeyboardBacklight => {
                 let now = self
                     .published::<tilo_system_service::model::KeyboardLight>(KEYBOARD_BACKLIGHT)
@@ -804,7 +806,7 @@ impl Shared {
         for pending in waiting {
             let answered = self.reading(pending.kind);
             if answered != pending.before {
-                self.show_readout(&answered);
+                self.show_readout_on(&answered, pending.all);
             } else if now.saturating_duration_since(pending.at) < READOUT_SETTLE {
                 unanswered.push(pending);
             }
@@ -845,7 +847,14 @@ impl Shared {
     /// Show `osd` through the readout's published action, on the display the person works on: the
     /// readout answers there, over whatever that display shows, including the lock.
     pub(crate) fn show_readout(&self, osd: &Osd) {
-        let display = self
+        self.show_readout_on(osd, false);
+    }
+
+    /// Show `osd` on the displays it is about and on the one the person works on: a brightness
+    /// key's readout shows on the display it dimmed, or with `all` (Shift) on every display it
+    /// moved.
+    fn show_readout_on(&self, osd: &Osd, all: bool) {
+        let displays = self
             .services
             .borrow()
             .read(displays::RESOURCE)
@@ -856,18 +865,37 @@ impl Shared {
                     })
                     .ok()
             })
-            .and_then(|reading| {
-                // A brightness key dims the display it is about; every other readout answers on the
-                // display the person works on.
-                if osd.kind() == OsdKind::Brightness {
-                    Self::dimmable(&reading).map(|display| display.connector.clone())
-                } else {
-                    reading.focused
-                }
+            .map_or_else(Vec::new, |reading| {
+                Self::answering(osd.kind(), all, &reading)
             });
         // The shell draws the readout from its own resource.
         self.osd
             .borrow_mut()
-            .show(crate::shell::osd::readout_of(osd, display.as_deref()));
+            .show(crate::shell::osd::readout_of(osd, displays));
+    }
+
+    /// The displays a readout of `kind` shows on, by connector: those whose brightness the key
+    /// moved (every one that can be dimmed, with `all`), then the one the person works on.
+    fn answering(kind: OsdKind, all: bool, reading: &displays::Reading) -> Vec<String> {
+        let mut on: Vec<String> = Vec::new();
+        if kind == OsdKind::Brightness {
+            if all {
+                on.extend(
+                    reading
+                        .displays
+                        .iter()
+                        .filter(|display| display.brightness.is_some())
+                        .map(|display| display.connector.clone()),
+                );
+            } else if let Some(display) = Self::dimmable(reading) {
+                on.push(display.connector.clone());
+            }
+        }
+        if let Some(focused) = &reading.focused
+            && !on.contains(focused)
+        {
+            on.push(focused.clone());
+        }
+        on
     }
 }

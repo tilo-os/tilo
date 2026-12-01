@@ -2773,10 +2773,7 @@ impl Session {
         let locked = self.compositor.locked();
         let placed = crate::displays::placed(&self.compositor.outputs());
         let readout = self.shared.osd.borrow().now();
-        let caret = self.caret.get();
-        self.readout
-            .borrow_mut()
-            .follow(locked, &readout, &placed, caret);
+        self.readout.borrow_mut().follow(locked, &readout, &placed);
     }
 
     /// Keep the readout's facts current: where the person types, and a mode change waiting for the

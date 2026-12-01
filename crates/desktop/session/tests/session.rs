@@ -171,6 +171,14 @@ impl TestClient {
         self.connection.flush().expect("flush");
     }
 
+    /// Say where the field's caret stands in the window, as a toolkit does after it draws it.
+    fn caret_at(&self, x: i32, y: i32, width: i32, height: i32) {
+        let field = self.seen.text_input.as_ref().expect("a text field");
+        field.set_cursor_rectangle(x, y, width, height);
+        field.commit();
+        self.connection.flush().expect("flush");
+    }
+
     /// Say what the field takes, as a toolkit does for a field of a kind: a password's, a
     /// terminal's, a number's.
     fn field_takes(

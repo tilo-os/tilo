@@ -11,7 +11,7 @@ use tilo_service::{Jobs, Service, Started, Wake, Worker, decode, reading};
 
 use super::{
     Card, Device, Profile, SOUND, Sound, SoundAction, SoundTheme, Stream, TestSide, Use, UseKind,
-    VOLUME_STEP, resource,
+    resource, stepped_volume,
 };
 
 impl From<&AudioDevice> for Device {
@@ -422,8 +422,8 @@ impl SoundService {
     }
 
     /// The level a step from the reading lands on.
-    fn stepped(&self, step: f32) -> f32 {
-        (self.sound.volume.unwrap_or(0.0) + step).clamp(0.0, 1.0)
+    fn stepped(&self, up: bool) -> f32 {
+        stepped_volume(self.sound.volume, up)
     }
 }
 
@@ -491,11 +491,11 @@ impl Service for SoundService {
                 }
             }
             SoundAction::VolumeUp => Change::Volume {
-                level: self.stepped(VOLUME_STEP),
+                level: self.stepped(true),
                 unmute: true,
             },
             SoundAction::VolumeDown => Change::Volume {
-                level: self.stepped(-VOLUME_STEP),
+                level: self.stepped(false),
                 unmute: false,
             },
             SoundAction::SetMuted { muted } => Change::Mute(muted),

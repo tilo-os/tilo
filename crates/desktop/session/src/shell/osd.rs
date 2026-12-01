@@ -39,8 +39,8 @@ pub(crate) struct OsdRoot;
 
 pub(crate) use tilo_device_surfaces::osd::Readout;
 
-/// The readout `osd` says, on the display `display` whose key changed it.
-pub(crate) fn readout_of(osd: &Osd, display: Option<&str>) -> Readout {
+/// The readout `osd` says, on the displays `displays` (by connector; none names no display yet).
+pub(crate) fn readout_of(osd: &Osd, displays: Vec<String>) -> Readout {
     let kind = serde_json::to_value(osd.kind())
         .ok()
         .and_then(|kind| kind.as_str().map(str::to_owned))
@@ -49,7 +49,7 @@ pub(crate) fn readout_of(osd: &Osd, display: Option<&str>) -> Readout {
         visible: true,
         kind,
         placement: Placement::Bottom.name().to_owned(),
-        display: display.map(str::to_owned),
+        displays,
         ..Readout::default()
     };
     let spoken = osd.caption();
@@ -124,23 +124,34 @@ impl Shown {
         self.hide_at.filter(|hide_at| Instant::now() < *hide_at)
     }
 
-    pub(crate) fn follow_caret(&mut self, caret: Option<Rect>, outputs: &[OutputPlace]) {
+    /// Follow where the person works: a readout that names no display shows on `working`, the
+    /// display the person works on, and the pill moves to the top while `caret` stands at the foot
+    /// of a display it shows on.
+    pub(crate) fn follow_caret(
+        &mut self,
+        caret: Option<Rect>,
+        outputs: &[OutputPlace],
+        working: Option<&str>,
+    ) {
         let Some(readout) = self.readout.as_mut() else {
             return;
         };
-        let enabled = || {
+        if readout.displays.is_empty()
+            && let Some(working) = working
+        {
+            readout.displays.push(working.to_owned());
+        }
+        let typed_on = caret.and_then(|caret| {
             outputs
                 .iter()
                 .filter_map(|(name, rect)| rect.map(|rect| (name.as_str(), rect)))
-        };
-        let output = enabled()
-            .find(|(name, _)| Some(*name) == readout.display.as_deref())
-            .or_else(|| {
-                let caret = caret?;
-                enabled().find(|(_, rect)| under(caret, *rect))
+                .find(|(_, rect)| under(caret, *rect))
+        });
+        let placement = typed_on
+            .filter(|(name, _)| {
+                readout.displays.is_empty() || readout.displays.iter().any(|shown| shown == name)
             })
-            .map(|(_, rect)| rect);
-        let placement = output.map_or(Placement::Bottom, |rect| clear_of_caret(caret, rect));
+            .map_or(Placement::Bottom, |(_, rect)| clear_of_caret(caret, rect));
         placement.name().clone_into(&mut readout.placement);
     }
 }
@@ -201,11 +212,17 @@ impl Service for Served {
         let show = OsdShow::from_payload(&encoded.payload)
             .map_err(|error| ApiError::Failed(error.to_string()))?;
         // The action's caller names the display it shows on; a key's press has the session say
-        // which one changed, and both land in the same reading the shell draws.
-        let display = arguments.get("display").and_then(Value::as_str);
+        // which ones changed, and both land in the same reading the shell draws. One naming none
+        // shows on the display the person works on, which the session fills in as it follows.
+        let displays = arguments
+            .get("display")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
         self.shown
             .borrow_mut()
-            .show(readout_of(&show.osd(), display));
+            .show(readout_of(&show.osd(), displays));
         Ok(Started::Done(tilo_actions::ActionOutput::default()))
     }
 

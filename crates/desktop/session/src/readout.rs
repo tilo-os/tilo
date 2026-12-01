@@ -109,16 +109,10 @@ impl ReadoutLayer {
         self.part.set_theme(theme);
     }
 
-    /// Show `readout` over the lock while the session is `locked` and it answers, on the display
-    /// it names (else the first `placed` shows), where a glance finds it and clear of the line the
-    /// person types on; take it down once it stops answering or the lock lifts.
-    pub(crate) fn follow(
-        &mut self,
-        locked: bool,
-        readout: &Readout,
-        placed: &[Placed],
-        caret: Option<ui::kurbo::Rect>,
-    ) {
+    /// Show `readout` over the lock while the session is `locked` and it answers, on the first
+    /// display it names (else the first `placed` shows), at the edge the session placed it, clear
+    /// of the line the person types on; take it down once it stops answering or the lock lifts.
+    pub(crate) fn follow(&mut self, locked: bool, readout: &Readout, placed: &[Placed]) {
         if !locked {
             if self.prepared() {
                 self.part.close();
@@ -132,15 +126,21 @@ impl ReadoutLayer {
         // instance's start is paid on the lock's own frames, never on the key's.
         self.standing = readout.visible;
         let Some(display) = readout
-            .display
-            .as_deref()
-            .and_then(|connector| placed.iter().find(|shown| shown.connector == connector))
+            .displays
+            .iter()
+            .find_map(|connector| placed.iter().find(|shown| &shown.connector == connector))
             .or_else(|| placed.first())
         else {
             return;
         };
-        let (x, y, across, height) =
-            osd::place(display.rect, osd::clear_of_caret(caret, display.rect));
+        // The band is the edge the session placed the pill at, the same the shell's view aligns
+        // it to, so one reading stands at one height over the desktop and over the lock.
+        let placement = if readout.placement == osd::Placement::Top.name() {
+            osd::Placement::Top
+        } else {
+            osd::Placement::Bottom
+        };
+        let (x, y, across, height) = osd::place(display.rect, placement);
         // The readout's words stop at the pill's own width, and the view fills the surface it is
         // given: the band is that width about the middle of the display, never the display's.
         #[allow(
@@ -337,7 +337,13 @@ mod tests {
             rect: (0, 0, 1280, 800),
             scale: 1.0,
         }]);
-        part.dock(Some((0, 640, 1280, 128)));
+        let (x, y, w, h) = osd::place((0, 0, 1280, 800), osd::Placement::Bottom);
+        part.dock(Some((
+            x,
+            y,
+            u32::try_from(w).unwrap_or(1),
+            u32::try_from(h).unwrap_or(1),
+        )));
         part.open(spec, "ada", std::sync::Arc::new(|| {}), &reading)
             .expect("the readout's view opens");
         let labels = Published::accessible_labels(&mut part);

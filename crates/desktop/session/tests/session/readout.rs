@@ -30,6 +30,34 @@ pub(super) fn readout_saying(session: &mut Session, words: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Keep every display the session shows as `<name>-<display>.png` where `TL_SHELL_SHOTS` names,
+/// once what came in is at rest.
+fn keep_displays(session: &mut Session, name: &str) {
+    let Some(dir) = std::env::var_os("TL_SHELL_SHOTS") else {
+        return;
+    };
+    let from = Instant::now();
+    while from.elapsed() < Duration::from_millis(400) {
+        session.step(Duration::from_millis(16)).expect("step");
+    }
+    std::fs::create_dir_all(&dir).expect("the shots' directory");
+    for output in session.compositor().outputs() {
+        let shot = session
+            .compositor()
+            .screenshot(&output.name)
+            .expect("screenshot");
+        let path = std::path::Path::new(&dir).join(format!("{name}-{}.png", output.name));
+        image::save_buffer(
+            path,
+            &shot.rgba,
+            shot.width,
+            shot.height,
+            image::ColorType::Rgba8,
+        )
+        .expect("the shot is written");
+    }
+}
+
 tilo_test_env::scenario! {
     fn a_key_is_answered_by_the_readout;
 
@@ -140,6 +168,174 @@ fn a_brightness_key_answers_on_the_display_it_changed() {
             .rgba,
         second,
         "the other display is left alone, with no readout of its own"
+    );
+}
+
+/// A brightness key on a laptop whose screen cannot be dimmed but whose external monitor can: the
+/// monitor dims, and the readout shows on it and on the display the person works on.
+#[test]
+fn a_brightness_key_answers_on_the_monitor_it_dimmed_and_where_the_person_works() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let dials = Dials::with(&[("HEADLESS-2", 0.5)]);
+    let mut session = crate::common::headless_on(
+        &[
+            OutputConfig::new("eDP-1", WIDTH, HEIGHT),
+            OutputConfig::new("HEADLESS-2", WIDTH, HEIGHT),
+        ],
+        Options {
+            backlights: Some(Box::new(dials.clone())),
+            collab: false,
+            ..Options::default()
+        },
+    );
+    pump(&mut session, &mut [], |_, _| true);
+    let shot = |session: &mut Session, output: &str| {
+        session
+            .compositor()
+            .screenshot(output)
+            .expect("screenshot")
+            .rgba
+    };
+    let (first, second) = (
+        shot(&mut session, "eDP-1"),
+        shot(&mut session, "HEADLESS-2"),
+    );
+    tap(&mut session, keys::BRIGHTNESS_DOWN);
+    readout_saying(&mut session, "40%");
+    assert_eq!(
+        dials.asked("HEADLESS-2"),
+        [40.0],
+        "the monitor that dims is dimmed"
+    );
+    let osd = session
+        .read("session:osd")
+        .expect("the readout is published");
+    assert_eq!(
+        osd["displays"],
+        serde_json::json!(["HEADLESS-2", "eDP-1"]),
+        "the monitor it dimmed, then the display the person works on: {osd}"
+    );
+    pump(&mut session, &mut [], |_, _| true);
+    assert_ne!(
+        shot(&mut session, "HEADLESS-2"),
+        second,
+        "the monitor shows its readout"
+    );
+    assert_ne!(
+        shot(&mut session, "eDP-1"),
+        first,
+        "and so does the working display"
+    );
+    keep_displays(&mut session, "osd-external-monitor");
+}
+
+/// Shift on a brightness key moves every display that can be dimmed, and the readout shows on
+/// each of them.
+#[test]
+fn shift_on_a_brightness_key_answers_on_every_display_it_moved() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let dials = Dials::with(&[("eDP-1", 0.5), ("HEADLESS-2", 0.5)]);
+    let mut session = crate::common::headless_on(
+        &[
+            OutputConfig::new("eDP-1", WIDTH, HEIGHT),
+            OutputConfig::new("HEADLESS-2", WIDTH, HEIGHT),
+        ],
+        Options {
+            backlights: Some(Box::new(dials.clone())),
+            collab: false,
+            ..Options::default()
+        },
+    );
+    pump(&mut session, &mut [], |_, _| true);
+    let shot = |session: &mut Session, output: &str| {
+        session
+            .compositor()
+            .screenshot(output)
+            .expect("screenshot")
+            .rgba
+    };
+    let (first, second) = (
+        shot(&mut session, "eDP-1"),
+        shot(&mut session, "HEADLESS-2"),
+    );
+    key(&mut session, keys::LEFT_SHIFT, true);
+    tap(&mut session, keys::BRIGHTNESS_DOWN);
+    key(&mut session, keys::LEFT_SHIFT, false);
+    readout_saying(&mut session, "40%");
+    assert_eq!(dials.asked("eDP-1"), [40.0], "the built-in display moves");
+    assert_eq!(dials.asked("HEADLESS-2"), [40.0], "and so does the monitor");
+    let osd = session
+        .read("session:osd")
+        .expect("the readout is published");
+    assert_eq!(
+        osd["displays"],
+        serde_json::json!(["eDP-1", "HEADLESS-2"]),
+        "every display it moved: {osd}"
+    );
+    pump(&mut session, &mut [], |_, _| true);
+    assert_ne!(
+        shot(&mut session, "eDP-1"),
+        first,
+        "the built-in display shows it"
+    );
+    assert_ne!(
+        shot(&mut session, "HEADLESS-2"),
+        second,
+        "and so does the monitor"
+    );
+    keep_displays(&mut session, "osd-shift-every-display");
+}
+
+/// Typing along the foot of the screen moves the readout to the top, the same inset below it as it
+/// stands above the foot, so it covers no line the person types; a caret high on the screen leaves
+/// it where a glance finds it.
+#[test]
+fn the_readout_stands_clear_of_a_caret_on_the_bottom_line() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = crate::common::headless(Options {
+        collab: false,
+        ..Options::default()
+    });
+    let mut client = mapped(&mut session, "org.example.Notes");
+    let (_, (_, wy, ww, wh)) = window(session.compositor(), "org.example.Notes").expect("window");
+    client.type_into_a_field();
+    // The caret on the window's last line, in the middle where the pill would stand.
+    let bottom = HEIGHT - wy - 40;
+    client.caret_at(ww / 2 - 1, bottom.min(wh - 20), 2, 18);
+    pump(&mut session, &mut [&mut client], |session, _| {
+        session.compositor().text_caret().is_some()
+    });
+    tap(&mut session, keys::VOLUME_UP);
+    readout_saying(&mut session, "%");
+    pump(&mut session, &mut [&mut client], |session, _| {
+        session
+            .read("session:osd")
+            .is_some_and(|osd| osd["placement"] == serde_json::json!("top"))
+    });
+    let said = readout_saying(&mut session, "%");
+    let (_, y, _, h) = session
+        .shell_text_bounds(&said)
+        .expect("the pill is laid out");
+    assert!(
+        (y - 64.0).abs() <= 1.0,
+        "the pill stands the inset below the top ({y}, {h} tall), clear of the caret"
+    );
+    keep_displays(&mut session, "osd-caret-bottom-line");
+    // The caret moves up the page: the pill goes back to the foot.
+    client.caret_at(ww / 2 - 1, 40, 2, 18);
+    tap(&mut session, keys::VOLUME_UP);
+    pump(&mut session, &mut [&mut client], |session, _| {
+        session
+            .read("session:osd")
+            .is_some_and(|osd| osd["placement"] == serde_json::json!("bottom"))
+    });
+    let said = readout_saying(&mut session, "%");
+    let (_, y, _, h) = session
+        .shell_text_bounds(&said)
+        .expect("the pill is laid out");
+    assert!(
+        (f64::from(HEIGHT) - (y + h) - 64.0).abs() <= 1.0,
+        "the pill stands the inset above the foot ({y}, {h} tall)"
     );
 }
 

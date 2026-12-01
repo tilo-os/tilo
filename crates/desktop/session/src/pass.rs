@@ -873,8 +873,8 @@ impl Session {
         self.follow_readout_place();
     }
 
-    /// Stand the readout clear of the line the person types on: its foot, or its top while the
-    /// caret stands where it would be.
+    /// Stand the readout on the display the person works on where it names none, and clear of the
+    /// line the person types on: its foot, or its top while the caret stands where it would be.
     fn follow_readout_place(&self) {
         if !self.shared.osd.borrow().is_standing() {
             return;
@@ -894,7 +894,11 @@ impl Session {
             .filter(|output| output.enabled)
             .map(|output| (output.name, output.rect))
             .collect();
-        self.shared.osd.borrow_mut().follow_caret(caret, &outputs);
+        let working = self.working_output().map(|output| output.name);
+        self.shared
+            .osd
+            .borrow_mut()
+            .follow_caret(caret, &outputs, working.as_deref());
     }
 
     /// A logout asked through the login wrapper's channel, by the power menu or by a service of

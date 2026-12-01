@@ -39,8 +39,10 @@ pub struct Readout {
     /// Where the readout stands on its display: `bottom`, where a glance finds it, or `top` when
     /// the person is typing along the bottom edge and the pill would cover the line.
     pub placement: String,
-    /// The display whose key changed it, by connector.
-    pub display: Option<String>,
+    /// The displays it shows on, by connector: those whose state it reports (every display a
+    /// Shift-brightness key moved) and the one the person works on. Empty where the session knows
+    /// no display, and then it shows on every one.
+    pub displays: Vec<String>,
     /// What the pill calls it, in the person's language: the device's name, or the kind's own
     /// word where no device is named.
     pub label: String,

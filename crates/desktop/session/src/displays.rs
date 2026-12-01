@@ -325,6 +325,18 @@ pub const KIND: &str = <DisplaysRoot as tilo_resource::words::RowType>::KIND;
 /// How far a brightness key moves a display, as a share of full brightness.
 pub const BRIGHTNESS_STEP: f32 = 0.1;
 
+/// The brightness a step from `level` lands on, up or down: what a brightness key sets one display
+/// to, and what its readout shows before the display answers.
+#[must_use]
+pub fn stepped(level: f32, up: bool) -> f32 {
+    let step = if up {
+        BRIGHTNESS_STEP
+    } else {
+        -BRIGHTNESS_STEP
+    };
+    (level + step).clamp(0.0, 1.0)
+}
+
 /// The machine's brightness controls, as this service reaches them: the OS brightness service in a
 /// session on a machine, a stand-in in a test.
 pub trait Backlights {
@@ -926,7 +938,7 @@ impl Displays {
             .and_then(|focused| levels.iter().find(|level| &level.connector == focused))
             .or_else(|| levels.first())
             .ok_or_else(nothing_dimmable)?;
-        let next = (target.level + delta).clamp(0.0, 1.0);
+        let next = stepped(target.level, delta > 0.0);
         if backlights.set(&target.connector, next * 100.0) {
             Ok(())
         } else {
