@@ -224,16 +224,17 @@ impl Raster {
         // The Gaussian's spread: a deviation of `sigma` over a half-turn.
         let spread = sigma * std::f64::consts::SQRT_2;
         let inset = radius + 1.5;
-        let skip_x0 = u32_from((left + inset).ceil()).min(texels.0);
-        let skip_x1 = u32_from((left + width - inset).floor()).min(texels.0);
-        let skip_y0 = u32_from((top + inset).ceil()).min(texels.1);
-        let skip_y1 = u32_from((top + height - inset).floor()).min(texels.1);
+        let interior_left = u32_from((left + inset).ceil()).min(texels.0);
+        let interior_right = u32_from((left + width - inset).floor()).min(texels.0);
+        let interior_top = u32_from((top + inset).ceil()).min(texels.1);
+        let interior_bottom = u32_from((top + height - inset).floor()).min(texels.1);
         for row in 0..texels.1 {
-            let skip_interior = row >= skip_y0 && row < skip_y1 && skip_x0 < skip_x1;
+            let skip_interior =
+                row >= interior_top && row < interior_bottom && interior_left < interior_right;
             let mut next_col = 0_u32;
             while next_col < texels.0 {
-                if skip_interior && next_col == skip_x0 {
-                    next_col = skip_x1;
+                if skip_interior && next_col == interior_left {
+                    next_col = interior_right;
                     continue;
                 }
                 let column = next_col;
@@ -274,28 +275,13 @@ impl Raster {
                 if shadow_alpha <= 0.0 && edge_alpha <= 0.0 {
                     continue;
                 }
-                // Premultiplied: the edge over the shadow, both over nothing.
-                let mut out = [0.0_f64; 3];
-                if let Some(colour) = shadow_colour {
-                    for (channel, value) in out.iter_mut().zip(colour) {
-                        *channel = value * shadow_alpha;
-                    }
-                }
-                if let Some(colour) = edge_colour {
-                    for (channel, value) in out.iter_mut().zip(colour) {
-                        *channel = value * edge_alpha + *channel * (1.0 - edge_alpha);
-                    }
-                }
-                let alpha = edge_alpha + shadow_alpha * (1.0 - edge_alpha);
                 let at = ((row * texels.0 + column) * 4) as usize;
-                let Some(pixel) = rgba.get_mut(at..at + 4) else {
-                    continue;
-                };
-                for (slot, value) in pixel.iter_mut().zip(out) {
-                    *slot = u8_from(value.clamp(0.0, 1.0) * 255.0);
-                }
-                if let Some(slot) = pixel.get_mut(3) {
-                    *slot = u8_from(alpha.clamp(0.0, 1.0) * 255.0);
+                if let Some(pixel) = rgba.get_mut(at..at + 4) {
+                    paint(
+                        pixel,
+                        (shadow_colour, shadow_alpha),
+                        (edge_colour, edge_alpha),
+                    );
                 }
             }
         }
@@ -306,6 +292,31 @@ impl Raster {
             origin: (-left, -top),
             size: (f64::from(texels.0), f64::from(texels.1)),
         })
+    }
+}
+
+/// Write into `pixel` the edge over the shadow, both over nothing, premultiplied: each a colour
+/// and how much of the pixel it covers.
+fn paint(pixel: &mut [u8], shadow: (Option<[f64; 4]>, f64), edge: (Option<[f64; 4]>, f64)) {
+    let (shadow_colour, shadow_alpha) = shadow;
+    let (edge_colour, edge_alpha) = edge;
+    let mut out = [0.0_f64; 3];
+    if let Some(colour) = shadow_colour {
+        for (channel, value) in out.iter_mut().zip(colour) {
+            *channel = value * shadow_alpha;
+        }
+    }
+    if let Some(colour) = edge_colour {
+        for (channel, value) in out.iter_mut().zip(colour) {
+            *channel = value * edge_alpha + *channel * (1.0 - edge_alpha);
+        }
+    }
+    let alpha = edge_alpha + shadow_alpha * (1.0 - edge_alpha);
+    for (slot, value) in pixel.iter_mut().zip(out) {
+        *slot = u8_from(value.clamp(0.0, 1.0) * 255.0);
+    }
+    if let Some(slot) = pixel.get_mut(3) {
+        *slot = u8_from(alpha.clamp(0.0, 1.0) * 255.0);
     }
 }
 

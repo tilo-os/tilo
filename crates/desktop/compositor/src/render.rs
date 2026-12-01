@@ -424,6 +424,14 @@ fn drawable_area(
     }
 }
 
+/// A window lifted over the ones behind it: where it stands, the frames it draws, and the part
+/// of the output it may draw on.
+type Lift<'a> = (
+    Rectangle<f64, Logical>,
+    &'a [crate::WindowFrame],
+    Option<Rectangle<i32, Physical>>,
+);
+
 fn window_elements<R>(
     renderer: &mut R,
     state: &State,
@@ -449,11 +457,7 @@ where
     // What the shells draw over the windows: the card a window in front of another stands on lies
     // over it, so everything behind is drawn around the card and under the shadows it casts.
     let mut covers: Vec<Rectangle<i32, Physical>> = Vec::new();
-    let mut lifts: Vec<(
-        Rectangle<f64, Logical>,
-        &[crate::WindowFrame],
-        Option<Rectangle<i32, Physical>>,
-    )> = Vec::new();
+    let mut lifts: Vec<Lift<'_>> = Vec::new();
     for (front, window) in stack.into_iter().enumerate() {
         let window = &window;
         for gone in closing.get(front).into_iter().flatten() {

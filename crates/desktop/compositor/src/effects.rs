@@ -596,7 +596,7 @@ pub(crate) fn frame_bounds(
 ) -> Option<Rectangle<i32, Physical>> {
     let shadow = frame.shadow.filter(|s| s.rgba[3] > 0);
     let edge = frame.edge.filter(|e| e.rgba[3] > 0 && e.width > 0.0);
-    let (w, h) = (card.size.w * output_scale, card.size.h * output_scale);
+    let (wide, tall) = (card.size.w * output_scale, card.size.h * output_scale);
     let ok = [
         card.loc.x,
         card.loc.y,
@@ -611,8 +611,8 @@ pub(crate) fn frame_bounds(
         || card.size.w <= 0.0
         || card.size.h <= 0.0
         || output_scale <= 0.0
-        || w < 0.5
-        || h < 0.5
+        || wide < 0.5
+        || tall < 0.5
     {
         return None;
     }
@@ -625,15 +625,15 @@ pub(crate) fn frame_bounds(
     let slack = output_scale.ceil().max(1.0);
     let at: Point<i32, Physical> = card.loc.to_physical_precise_round(output_scale);
     let px = window_frame::pixels;
-    let (l, t, r, b) = (
+    let (left, top, right, bottom) = (
         px(reach + 1.0),
         px(reach + (-offset).max(0.0) + 1.0),
         px(reach + slack + 1.0),
         px(reach + offset.max(0.0) + slack + 1.0),
     );
     Some(Rectangle::new(
-        Point::from((at.x.saturating_sub(l), at.y.saturating_sub(t))),
-        Size::from((px(w) + l + r, px(h) + t + b)),
+        Point::from((at.x.saturating_sub(left), at.y.saturating_sub(top))),
+        Size::from((px(wide) + left + right, px(tall) + top + bottom)),
     ))
 }
 
