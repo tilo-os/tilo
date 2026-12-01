@@ -3783,7 +3783,9 @@ impl ServiceWorkspaceActions {
         workspaces.mcp_keeper(caller, certificate)?;
         let invocation = request.invocation;
         let mut log = self.log();
-        if log.reserve(caller, request)? == tilo_action_calls::Reservation::Admitted {
+        if log.reserve_keeping(caller, request, |state| !state.is_terminal())?
+            == tilo_action_calls::Reservation::Admitted
+        {
             return log
                 .get(caller, &invocation)
                 .map(InvocationState::receipt)
@@ -4018,11 +4020,13 @@ struct InWorkspace {
 /// runs, and the caller follows it. A burst of slow operations (a backend making hundreds of
 /// workspaces at once) is answered as each finishes, never left unanswered past the caller's
 /// deadline while it still runs.
-fn caller_wait(request: &InvokeRequest) -> Option<std::time::Duration> {
-    request.wait_ms.map(|wait_ms| {
-        std::time::Duration::from_millis(u64::from(wait_ms))
-            .min(tilo_actions::remote::MAX_REMOTE_WAIT)
-    })
+fn caller_wait(request: &InvokeRequest) -> std::time::Duration {
+    request
+        .wait_ms
+        .map_or(tilo_actions::remote::MAX_REMOTE_WAIT, |wait_ms| {
+            std::time::Duration::from_millis(u64::from(wait_ms))
+                .min(tilo_actions::remote::MAX_REMOTE_WAIT)
+        })
 }
 
 impl ActionProvider for InWorkspace {
@@ -4357,7 +4361,10 @@ impl InWorkspace {
                     })
                 });
         }
-        let reservation = self.server.log().reserve(caller, &request);
+        let reservation = self
+            .server
+            .log()
+            .reserve_keeping(caller, &request, |state| !state.is_terminal());
         self.run(workspaces, caller, request, reservation)
     }
     /// Run `request` for `caller` as `reservation` admitted it, answering its receipt.
@@ -4408,7 +4415,7 @@ impl InWorkspace {
                 ))
                 .await
             });
-            let answered = match answered_within(&mut work, wait).await {
+            let answered = match answered_within(&mut work, Some(wait)).await {
                 Some(ran) => ended(&host, &call, ran).await,
                 None => Ok(still_running(&host, call, work)),
             };

@@ -2235,6 +2235,20 @@ impl Store {
         Ok(self.docs.get(&doc_id).cloned())
     }
 
+    /// Saved Automerge bytes of the content document of `(kind, id)`, reading directly from the
+    /// backing source when the document is not already resident in memory so read-only scans (such
+    /// as search indexing) do not parse and pin every evicted document in RAM.
+    ///
+    /// # Errors
+    /// As [`Self::content_document`].
+    pub fn content_bytes(&mut self, kind: &str, id: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        let (doc_id, _) = self.content_of(kind, id)?;
+        if let Some(doc) = self.docs.get(&doc_id) {
+            return Ok(Some(doc.save()));
+        }
+        Ok(self.source.as_mut().and_then(|source| source(&doc_id)))
+    }
+
     /// `changes`, made to the content of the resource `id` of `kind` by the process that shows
     /// it, as the writes that keep them, in order: each is judged and applied as any write is,
     /// and keeps its hash, so the process's copy and the store hold the same changes.
@@ -4296,6 +4310,13 @@ impl Store {
     pub fn evict(&mut self, doc: &str) -> Option<Vec<u8>> {
         self.written(doc);
         self.docs.remove(doc).map(|doc| doc.save())
+    }
+
+    /// Lets the document `doc`, already saved on disk, go from memory without serializing it
+    /// again; its resources stay indexed, and it is read again from disk when needed.
+    pub fn drop_cached(&mut self, doc: &str) {
+        self.written(doc);
+        self.docs.remove(doc);
     }
 
     /// Takes back what `doc` took since `before`, the heads it stood at: a write its writer

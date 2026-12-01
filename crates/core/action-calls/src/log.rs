@@ -117,6 +117,20 @@ impl<T> InvocationLog<T> {
         caller: &Caller,
         request: &InvokeRequest,
     ) -> Result<Reservation, ActionCallError> {
+        self.reserve_keeping(caller, request, |_| false)
+    }
+
+    /// [`Self::reserve`], also keeping any entry whose completed handle `keep` says is still
+    /// running (such as an accepted long-running action).
+    ///
+    /// # Errors
+    /// As [`Self::reserve`].
+    pub fn reserve_keeping(
+        &mut self,
+        caller: &Caller,
+        request: &InvokeRequest,
+        keep: impl Fn(&T) -> bool,
+    ) -> Result<Reservation, ActionCallError> {
         let id = request.invocation;
         if let Some(entry) = self.entries.get_mut(&id) {
             if !caller.continues(&entry.caller) || !entry.request.same_invocation(request) {
@@ -138,7 +152,7 @@ impl<T> InvocationLog<T> {
             let oldest_completed = self.order.iter().position(|candidate| {
                 self.entries
                     .get(candidate)
-                    .is_some_and(|entry| entry.handle.is_some())
+                    .is_some_and(|entry| entry.handle.as_ref().is_some_and(|h| !keep(h)))
             });
             let Some(index) = oldest_completed else {
                 return Err(ActionCallError::Unavailable {

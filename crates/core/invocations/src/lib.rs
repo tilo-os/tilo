@@ -561,7 +561,14 @@ impl Invocations {
         kept.by_id.insert(id, recorded);
         kept.order.push_back(id);
         while kept.order.len() > KEPT {
-            if let Some(oldest) = kept.order.pop_front() {
+            let Some(pos) = kept.order.iter().position(|candidate| {
+                kept.by_id
+                    .get(candidate)
+                    .is_none_or(|entry| entry.ended_ms.is_some())
+            }) else {
+                break;
+            };
+            if let Some(oldest) = kept.order.remove(pos) {
                 kept.by_id.remove(&oldest);
             }
         }

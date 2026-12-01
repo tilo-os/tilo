@@ -541,25 +541,32 @@ impl Workspaces {
         self.inner.content.pushes.moved.notified()
     }
 
-    /// Wait, at most `within`, until the host of `workspace` keeps everything
-    /// this device pushed to it: what leaving the workspace or removing the
-    /// device waits for. How many contents are still going when it stops.
+    /// Wait until the host of `workspace` keeps everything this device pushed to it, giving up
+    /// if no file is confirmed for `within`: what leaving the workspace or handing it over waits
+    /// for. How many contents are still going when it stops.
     pub async fn content_delivered(&self, workspace: &str, within: Duration) -> usize {
-        let delivered = tokio::time::timeout(within, async {
-            loop {
-                let moved = self.inner.content.pushes.moved.notified();
-                let going = self.content_going(workspace);
-                if going == 0 {
-                    return;
-                }
-                tracing::info!(%workspace, going, "files are still going to the workspace's server");
-                moved.await;
+        let mut last = self.content_going(workspace);
+        let mut last_progress = tilo_clock::now();
+        loop {
+            if last == 0 {
+                return 0;
             }
-        })
-        .await;
-        match delivered {
-            Ok(()) => 0,
-            Err(_) => self.content_going(workspace),
+            let moved = self.inner.content.pushes.moved.notified();
+            let going = self.content_going(workspace);
+            if going == 0 {
+                return 0;
+            }
+            if going < last {
+                last = going;
+                last_progress = tilo_clock::now();
+            }
+            let Some(remaining) = within.checked_sub(last_progress.elapsed()) else {
+                return going;
+            };
+            tracing::info!(%workspace, going, "files are still going to the workspace's server");
+            if tokio::time::timeout(remaining, moved).await.is_err() {
+                return self.content_going(workspace);
+            }
         }
     }
 

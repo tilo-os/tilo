@@ -368,11 +368,11 @@ where
     let Some(spec) = declared.rows else {
         return Ok(Some(Vec::new()));
     };
-    let shared = store()
-        .content_shared(kind, record)
+    let bytes = store()
+        .content_bytes(kind, record)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| format!("{record} holds nothing here"))?;
-    let doc = tilo_resource::Doc::load(&shared.save()).map_err(|error| error.to_string())?;
+    let doc = tilo_resource::Doc::load(&bytes).map_err(|error| error.to_string())?;
     let state = (declared.kind)()
         .read(&doc)
         .map_err(|error| error.to_string())?;
@@ -399,26 +399,29 @@ where
     G: std::ops::DerefMut<Target = tilo_resource_store::Store>,
 {
     use fs_protocol::tree::{TreeChunks, file_resource, folder_resource, live_files};
-    use tilo_resource::search_index::{IndexAction, index_entry};
+    use tilo_resource::search_index::{IndexAction, MAX_ENTRIES, index_entry};
     use tilo_resource::{SearchEntry, SearchWeight};
     let kind = (declared.kind)().kind();
     let held: Vec<String> = store().ids_of(kind).map(str::to_owned).collect();
     let mut chunks = TreeChunks::default();
     // A chunk at a time: the store is held to take each chunk and let go before it is read.
     for id in held {
-        let shared = store()
-            .content_shared(kind, &id)
+        let bytes = store()
+            .content_bytes(kind, &id)
             .map_err(|error| error.to_string())?;
-        let Some(shared) = shared else {
+        let Some(bytes) = bytes else {
             continue;
         };
         chunks
-            .read_resource(&id, &shared.save())
+            .read_resource(&id, &bytes)
             .map_err(|error| error.to_string())?;
     }
     let tree = chunks.tree();
     let mut found = Vec::new();
     for live in live_files(&tree) {
+        if found.len() >= MAX_ENTRIES {
+            break;
+        }
         if live.name.trim().is_empty() {
             continue;
         }

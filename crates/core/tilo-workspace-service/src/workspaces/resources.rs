@@ -54,6 +54,10 @@ const DOCS: &str = "docs";
 const INDEX: &str = "index";
 /// How long a document nobody wrote stays in memory.
 const IDLE: Duration = Duration::from_secs(300);
+/// Clean documents kept in memory at most; older clean ones leave memory after compaction so
+/// bulk ingest (handing a large workspace over) stays bounded in RAM instead of pinning every
+/// document for [`IDLE`].
+const MAX_RESIDENT_DOCS: usize = 16;
 
 /// The longest name a file system gives one entry, less room for a partial write's suffix.
 const NAME: usize = 240;
@@ -864,17 +868,19 @@ impl Resources {
             self.filed.remove(&doc);
         }
         let now = tilo_clock::now();
-        let clean: Vec<String> = self
+        let mut clean: Vec<(Instant, String)> = self
             .used
             .iter()
-            .filter(|(doc, used)| {
-                !self.unsnapshotted.contains(*doc) && now.saturating_duration_since(**used) >= IDLE
-            })
-            .map(|(doc, _)| doc.clone())
+            .filter(|(doc, _)| !self.unsnapshotted.contains(*doc))
+            .map(|(doc, used)| (*used, doc.clone()))
             .collect();
-        for doc in clean {
-            self.used.remove(&doc);
-            self.evict(&doc);
+        clean.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let overflow = clean.len().saturating_sub(MAX_RESIDENT_DOCS);
+        for (index, (used, doc)) in clean.into_iter().enumerate() {
+            if index < overflow || now.saturating_duration_since(used) >= IDLE {
+                self.used.remove(&doc);
+                self.evict(&doc);
+            }
         }
     }
 
@@ -889,7 +895,7 @@ impl Resources {
             .held(doc)
             .map(|(_, record)| record.to_owned())
             .collect();
-        drop(self.store_mut().evict(doc));
+        self.store_mut().drop_cached(doc);
         self.logged_heads.remove(doc);
         for record in records {
             tilo_resource::action::forget_record(&record);

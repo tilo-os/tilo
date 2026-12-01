@@ -154,6 +154,7 @@ impl RecordIndex {
             .name("tilo-record-index".into())
             .spawn(move || {
                 while woken.recv().is_ok() {
+                    while woken.try_recv().is_ok() {}
                     let Some(index) = Weak::upgrade(&worker) else {
                         break;
                     };

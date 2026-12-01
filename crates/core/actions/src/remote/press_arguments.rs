@@ -380,7 +380,11 @@ mod tests {
         ));
         let bare = PressArguments::given(address.clone(), &InvokeArgument::None).unwrap();
         assert!(
-            bare.makes(&texts(&[]), &address, &InvokeArgument::Json(serde_json::Map::new())),
+            bare.makes(
+                &texts(&[]),
+                &address,
+                &InvokeArgument::Json(serde_json::Map::new())
+            ),
             "no arguments and an empty set of them are one call"
         );
         assert!(PressArguments::given(address, &InvokeArgument::Text("x".to_owned())).is_none());

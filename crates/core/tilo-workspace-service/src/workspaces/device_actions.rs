@@ -439,7 +439,10 @@ impl DeviceWork {
         let Some(workspace) = workspaces.asked_workspace(workspace_id, caller).await else {
             return Err(waits_unkept(super::asking::NO_WORKSPACE_KEEPS_IT));
         };
-        let reserved = self.log.lock_recover().reserve(caller, &request)?;
+        let reserved = self
+            .log
+            .lock_recover()
+            .reserve_keeping(caller, &request, |state| !state.is_terminal())?;
         if reserved == Reservation::Admitted {
             // Asked again: it answers how it stands.
             return self
@@ -593,7 +596,7 @@ impl DeviceWork {
         // is never run a second time.
         {
             let mut log = self.log.lock_recover();
-            match log.reserve(caller, request) {
+            match log.reserve_keeping(caller, request, |state| !state.is_terminal()) {
                 Err(error) => return Pending::ready(Err(error)),
                 Ok(Reservation::Admitted) => {
                     return Pending::ready(
@@ -808,7 +811,10 @@ impl tilo_actions::remote::asked::AskedDispatch for DeviceWork {
             // One kept from before this device started again is admitted as a call of its own
             // under its id, which the record's approve admits once.
             if !log.readmit(caller, &request, |state| state.is_none_or(waits_asked))
-                && !matches!(log.reserve(caller, &request), Ok(Reservation::Reserved))
+                && !matches!(
+                    log.reserve_keeping(caller, &request, |state| !state.is_terminal()),
+                    Ok(Reservation::Reserved)
+                )
             {
                 return Err(not_waiting());
             }

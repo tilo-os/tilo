@@ -2254,10 +2254,8 @@ impl RemoteActionMessage {
             Self::Observe {
                 wait_ms: Some(_),
                 ..
-            } | Self::Invoke(InvokeRequest {
-                wait_ms: Some(_),
-                ..
-            }) | Self::ChangedRequest { .. }
+            } | Self::Invoke(_)
+                | Self::ChangedRequest { .. }
                 | Self::ResourceRead {
                     read: ResourceReadRequest {
                         wait_ms: Some(_),
