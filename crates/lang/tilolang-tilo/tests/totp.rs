@@ -229,6 +229,9 @@ mod cases {
         fn new() -> Self {
             let authority = TestAuthority::new();
             let rt = Runtime::new(ResourceStore::in_memory(), authority.clone()).unwrap();
+            // A moment the person is at, so an action that keeps when an account's codes changed
+            // writes it: until one is set, `now` is the epoch its record already starts from.
+            rt.set_clock(|| "2026-11-30T12:00:00Z".to_owned());
             let device = Files::default();
             let selection = Clipboard::default();
             rt.set_blobs(device.clone());
@@ -1210,9 +1213,13 @@ mod cases {
             };
             assert_eq!(swatches, 8, "the palette is the eight slots the cards paint");
             press(&s, "Back");
-            // A person recolours the account: only the colour changes, and history says that.
-            let history = s.rt.history(&s.root.doc).expect("the root's history reads");
-            let before = history.len();
+            // A person recolours the account: only the colour changes, and the account's history
+            // says that.
+            let before = s
+                .rt
+                .versions(&a)
+                .expect("the account's history reads")
+                .len();
             let saved = s.call(
                 "save_account",
                 vec![
@@ -1234,11 +1241,13 @@ mod cases {
             let window = s.window();
             let avatar = find(window.tree(), "ui.Avatar").expect("the card wears it");
             assert_eq!(avatar.props.get("colour"), Some(&Value::text("#b0568f")));
-            let history = s.rt.history(&s.root.doc).expect("the root's history reads");
-            let since: Vec<String> = history
-                .iter()
+            let since: Vec<String> = s
+                .rt
+                .versions(&a)
+                .expect("the account's history reads")
+                .into_iter()
                 .skip(before)
-                .map(|note| note.action.clone())
+                .map(|version| version.action)
                 .collect();
             assert!(
                 since.contains(&s.app.action("recolor_account").as_str().to_owned()),
@@ -1256,11 +1265,14 @@ mod cases {
         {
             let s = Desk::new();
             let a = s.add("GitHub", "", VECTOR);
-            // Each save changes one part of the account, and the change history names is the
+            // Each save changes one part of the account, and the account's history names the
             // action for that part: a person reads what changed, not that something did.
             let edit = |issuer: &str, label: &str, digits: i64| -> Vec<String> {
-                let history = s.rt.history(&s.root.doc).expect("the root's history reads");
-                let before = history.len();
+                let before = s
+                    .rt
+                    .versions(&a)
+                    .expect("the account's history reads")
+                    .len();
                 let saved = s.call(
                     "save_account",
                     vec![
@@ -1276,11 +1288,11 @@ mod cases {
                     ],
                 );
                 assert!(matches!(saved, InvokeOutcome::Done(Value::Bool(true))), "{saved:?}");
-                let history = s.rt.history(&s.root.doc).expect("the root's history reads");
-                history
-                    .iter()
+                s.rt.versions(&a)
+                    .expect("the account's history reads")
+                    .into_iter()
                     .skip(before)
-                    .map(|note| note.action.clone())
+                    .map(|version| version.action)
                     .collect()
             };
             let renamed = edit("GitHub Corp", "", 6);
