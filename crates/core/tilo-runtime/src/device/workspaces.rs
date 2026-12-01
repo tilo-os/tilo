@@ -542,35 +542,24 @@ impl ServiceWorkspaces {
     /// Wait until this device keeps `workspace`, up to `within`: the wait a call that arrives as
     /// this computer enters the workspace is owed ([`Here::keep`](tilo_api::session::Here::keep)),
     /// rather than being told the workspace is not here for the moment before it is.
+    ///
+    /// The wait is on the workspace being held at all: the entry that brings it here takes it in
+    /// as a member copy or, where the device's own person hands it over, as one this device
+    /// keeps. Waiting on member copies alone would miss a hand-over's arrival for the whole
+    /// wait, and a call that came while the login entered would be answered late.
     pub(crate) async fn kept_within(
         &self,
         workspace: WorkspaceId,
         within: std::time::Duration,
     ) -> bool {
-        let kept = self.entered();
-        let deadline = std::time::Instant::now()
-            .checked_add(within)
-            .unwrap_or_else(std::time::Instant::now);
-        loop {
-            let heard = kept.notified();
-            tokio::pin!(heard);
-            heard.as_mut().enable();
-            // What the service holds, as the call that opens the workspace reads it, never a
-            // reading that can outlive the copy it read.
-            if self
-                .copies()
-                .workspace(&workspace.to_string())
-                .await
-                .is_ok()
-            {
-                return true;
-            }
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() {
-                return false;
-            }
-            let _ = tokio::time::timeout(left, heard).await;
-        }
+        matches!(
+            tokio::time::timeout(
+                within,
+                self.copies().workspace_kept(&workspace.to_string()),
+            )
+            .await,
+            Ok(Ok(()))
+        )
     }
 
     /// Whether this profile holds `workspace` as a member copy.
