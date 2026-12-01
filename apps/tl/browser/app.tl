@@ -2669,12 +2669,28 @@ fn bookmarks_in(entries: json.Value, under: Text) -> List<Bookmark> {
 /// The value at `key` of a JSON object, and nothing for anything else.
 fn json_field(value: json.Value, key: Text) -> Option<json.Value> {
     match value {
-        .object(fields) => fields.get(key),
+        .object(fields) => match fields.get(key) {
+            .some(held) => held_value(held),
+            .none => .none,
+        },
         .array(items) => .none,
         .string(text) => .none,
         .number(number) => .none,
         .bool(flag) => .none,
         .null => .none,
+    }
+}
+
+/// What a field holds: nothing when it holds JSON's null, as the engine writes a question the page
+/// is not asking, so no empty dialog or menu is read from it.
+fn held_value(value: json.Value) -> Option<json.Value> {
+    match value {
+        .null => .none,
+        .object(fields) => .some(value),
+        .array(items) => .some(value),
+        .string(text) => .some(value),
+        .number(number) => .some(value),
+        .bool(flag) => .some(value),
     }
 }
 
