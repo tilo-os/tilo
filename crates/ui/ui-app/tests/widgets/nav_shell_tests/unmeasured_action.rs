@@ -6,17 +6,25 @@ use super::*;
 use taffy::Style;
 use tilo_ui_app::widget::Button;
 
-/// A header action that measures nothing, as one laid out before its label's metrics are read
-/// does: it stands for a button, so the row treats it as one that folds, never as a control the
-/// row keeps at any cost.
+/// A header action whose face arrives late: measured at nothing until `width` says the label's
+/// metrics are read, as one laid out before its face is known. It stands for a button, so the row
+/// treats it as one that folds, never as a control the row keeps at any cost.
 struct Unmeasured {
     button: Button,
+    width: SharedRc<Cell<f32>>,
+    rect: Rect,
+    /// The last measure found no face at all: a later pass that finds one asks for the layout
+    /// again, as a button whose label's metrics arrive does.
+    measured_nothing: bool,
 }
 
 impl Unmeasured {
-    fn new() -> Self {
+    fn new(width: SharedRc<Cell<f32>>) -> Self {
         Self {
             button: Button::new("file", "File"),
+            width,
+            rect: Rect::ZERO,
+            measured_nothing: false,
         }
     }
 }
@@ -37,8 +45,46 @@ impl Widget for Unmeasured {
         _available: taffy::Size<taffy::AvailableSpace>,
         _text: &mut tilo_ui_base::text_render::TextRenderer,
     ) -> taffy::Size<f32> {
-        taffy::Size::ZERO
+        let width = self.width.get();
+        if width > 0.0 {
+            if self.measured_nothing {
+                self.measured_nothing = false;
+                tilo_ui_base::widget::note_layout_moved();
+            }
+        } else {
+            self.measured_nothing = true;
+        }
+        taffy::Size {
+            width,
+            height: if width > 0.0 { 32.0 } else { 0.0 },
+        }
     }
+
+    /// The face's width, carried on the node each solve once its label's metrics are read: the
+    /// row's measure then reads the face it has come to, not the square it stood at.
+    fn adjust_layout_style(
+        &mut self,
+        taffy: &mut TaffyTree<()>,
+        node: NodeId,
+        _text: &mut tilo_ui_base::text_render::TextRenderer,
+    ) -> bool {
+        let width = self.width.get();
+        if width <= 0.0 {
+            return false;
+        }
+        let Ok(style) = taffy.style(node) else {
+            return false;
+        };
+        let mut style = style.clone();
+        let dimension = taffy::Dimension::length(width);
+        if style.size.width == dimension {
+            return false;
+        }
+        style.size.width = dimension;
+        taffy.set_style(node, style).is_ok()
+    }
+
+    tilo_ui_base::rect_geometry!();
 
     fn children(&self) -> Vec<&dyn Widget> {
         vec![&self.button]
@@ -57,40 +103,40 @@ impl Widget for Unmeasured {
     }
 }
 
-/// Whether the window draws a control reading `name` with room on the row.
-fn drawn(harness: &Driver, name: &str) -> bool {
-    harness.a11y_nodes().into_iter().any(|(_, node)| {
-        node.label() == Some(name)
-            && node
-                .bounds()
-                .is_some_and(|bounds| bounds.x1 - bounds.x0 > 0.5 && bounds.y1 - bounds.y0 > 0.5)
-    })
+/// The room the sidebar's header row gives its first action.
+fn room(harness: &Driver) -> f64 {
+    harness
+        .root::<NavShell>()
+        .test_part(Part::Action(Column::Sidebar, 0))
+        .map_or(0.0, |action| action.get_rect().width())
 }
 
-fn shell() -> NavShell {
+fn shell(width: SharedRc<Cell<f32>>) -> NavShell {
     NavShell::new()
         .content(TestLeaf::fill("content").boxed().0)
         .sidebar(TestLeaf::fill("sidebar").boxed().0)
-        .sidebar_header("Notes", vec![Box::new(Unmeasured::new())])
+        .sidebar_header("Notes", vec![Box::new(Unmeasured::new(width))])
 }
 
 #[test]
 fn a_header_action_measured_at_nothing_stands_or_names_itself_in_the_overflow() {
-    let (width, height) = (629, 636);
-    let mut harness = harness(shell(), width, height, Theme::light());
-    settle(&mut harness, width, height);
+    let (w, h) = (629, 636);
+    let width = SharedRc::new(Cell::new(0.0));
+    let mut harness = harness(shell(SharedRc::clone(&width)), w, h, Theme::light());
+    settle(&mut harness, w, h);
     assert!(
-        drawn(&harness, "File") || drawn(&harness, "More actions"),
-        "the row's action stands, or its overflow names it: the window reads {:?}",
-        harness
-            .a11y_nodes()
-            .into_iter()
-            .filter_map(|(_, node)| node.label().map(|label| {
-                let room = node.bounds().map_or("nowhere".to_owned(), |bounds| {
-                    format!("{}x{}", bounds.x1 - bounds.x0, bounds.y1 - bounds.y0)
-                });
-                format!("{label:?} {room}")
-            }))
-            .collect::<Vec<_>>()
+        room(&harness) > 0.5,
+        "the row's action stands where its face is measured at nothing: {} wide",
+        room(&harness)
+    );
+
+    // The label's metrics arrive: what stood at the row's own square asks for the width its face
+    // comes to, and the row lays it out there rather than keeping it bare.
+    width.set(96.0);
+    settle(&mut harness, w, h);
+    assert!(
+        room(&harness) >= 90.0,
+        "the action stands at the width its face came to, not the square it stood at: {}",
+        room(&harness)
     );
 }

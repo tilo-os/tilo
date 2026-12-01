@@ -1300,3 +1300,23 @@ d-g46tepgk-filter-folder = Ordner
 d-g46tepgk-filter-size = Größe
 
 d-rb1nrssu-filter-cloud = Cloud
+
+d-n6dhjvru = Eintrag eines Laufs
+    .doc = Ein Eintrag, den ein Lauf des Baums berührt hat: wo er stand und wo er jetzt steht — nichts, wo er gemacht wurde oder in den Papierkorb ging.
+    .noun = { $count ->
+        [one] Eintrag
+       *[other] Einträge
+    }
+
+d-ylz5z2ta = Wo er stand, bevor der Lauf ihn berührte; nichts, wo er gemacht wurde.
+
+d-wa657tbn = Wo er jetzt steht; nichts, wo er in den Papierkorb ging.
+
+d-5fgmnwzp = Was ein Lauf geantwortet hat
+    .doc = Was ein Lauf des Baums geantwortet hat: jeden Eintrag, den er berührte, wo er stand und wo er jetzt steht.
+    .noun = { $count ->
+        [one] Antwort
+       *[other] Antworten
+    }
+
+d-vepwykue = Jeder Eintrag, den der Lauf berührte, mit dem Ort, an dem er stand, und dem, an dem er jetzt steht.
