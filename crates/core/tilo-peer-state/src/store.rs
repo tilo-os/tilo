@@ -276,11 +276,58 @@ struct Workspace {
     /// Records of retired frames still in their segments, by segment and
     /// offset: the retirement records naming them are kept until they go.
     retired: BTreeSet<(u32, u64)>,
-    /// The newest channel governance frame of each route.
-    channels: BTreeMap<[u8; 32], Channel>,
+    /// The newest channel governance frame of each route (metadata only; bytes stay on disk).
+    channels: BTreeMap<[u8; 32], ChannelMeta>,
+    /// BLAKE3 digests of individual Automerge governance changes already stored in `SyncResp`
+    /// channel files for this workspace, so cumulative sync dumps never store duplicate changes.
+    seen_workspace_changes: BTreeSet<[u8; 32]>,
+    /// Highest governance compaction base generation (`workspace::base::generation`) kept among
+    /// this workspace's `SyncResp` channel files; any `SyncResp` older than that base is
+    /// superseded and retired.
+    base_generation: u64,
     /// The sealed compactions whose writes are kept until every device with their record's keys
     /// checked them.
     unchecked: Vec<Unchecked>,
+}
+
+/// Metadata of a kept channel governance frame held in memory; the frame's bytes stay on disk
+/// and are read when served ([`Store::channels`]).
+#[derive(Clone, Copy)]
+struct ChannelMeta {
+    order: u64,
+    author: [u8; 32],
+    digest: [u8; 32],
+    /// Whether this channel file is a `NeighbourMsg::SyncResp` workspace governance change
+    /// (as opposed to MLS channel governance).
+    workspace_change: bool,
+}
+
+/// The highest compaction base generation (`> 0`) carried by any root change in `changes`, or
+/// `None` when `changes` carries no governance compaction base.
+fn sync_resp_base_generation(changes: &[Vec<u8>]) -> Option<u64> {
+    use tilo_automerge::ApplyIncoming as _;
+    const AUTOMERGE_MAGIC: [u8; 4] = [0x85, 0x6f, 0x4a, 0x83];
+    let mut best: Option<u64> = None;
+    for raw in changes {
+        if !raw.starts_with(&AUTOMERGE_MAGIC) {
+            continue;
+        }
+        let Ok(change) = automerge::Change::try_from(raw.as_slice()) else {
+            continue;
+        };
+        if !change.deps().is_empty() {
+            continue;
+        }
+        let mut doc = automerge::AutoCommit::new();
+        if doc.load_incoming(raw).is_err() {
+            continue;
+        }
+        let generation = crate::workspace::base::generation(&doc);
+        if generation > 0 {
+            best = Some(best.map_or(generation, |cur| cur.max(generation)));
+        }
+    }
+    best
 }
 
 /// A channel governance frame a store keeps, as its file holds it.
@@ -704,18 +751,10 @@ impl Store {
             sequences: std::sync::Mutex::new(BTreeMap::new()),
         };
         let holders = store.stored_holders()?;
-        let channels = store.stored_channels()?;
         {
             let mut held = store.held.lock_recover();
             store.read_segments(&mut held)?;
-            for (workspace, route, channel) in channels {
-                held.channel_order = held.channel_order.max(channel.order);
-                held.workspaces
-                    .entry(workspace)
-                    .or_default()
-                    .channels
-                    .insert(route, channel);
-            }
+            store.open_channels(&mut held)?;
             for (workspace, device, cursors) in holders {
                 held.workspaces
                     .entry(workspace)
@@ -1622,15 +1661,18 @@ impl Store {
             return Ok(false);
         };
         let bytes = postcard::to_allocvec(message)?;
-        self.keep_at(workspace, route, author, bytes)
+        self.keep_at(workspace, route, author, bytes, false)
     }
 
     /// Keep `message`, `author`'s change to `workspace`'s own state, as a
     /// channel frame of a route of its own: each change keeps one, so none
     /// replaces the change before it, and a device that links later is
     /// replayed them in the order they were made, before the records they
-    /// govern. Returns whether the store holds anything new; a message that
-    /// is no change to `workspace`'s own state is not kept.
+    /// govern. When `message` carries a newer governance compaction base
+    /// (`workspace::base::generation`), superseded `SyncResp` files from
+    /// earlier generations are retired. Returns whether the store holds
+    /// anything new; a message that is no change to `workspace`'s own state
+    /// is not kept.
     ///
     /// # Errors
     ///
@@ -1642,11 +1684,92 @@ impl Store {
         author: [u8; 32],
         message: &NeighbourMsg,
     ) -> Result<bool, StoreError> {
-        let Some(route) = workspace_change_route(workspace, message)? else {
+        let NeighbourMsg::SyncResp {
+            workspace: named,
+            changes,
+        } = message
+        else {
             return Ok(false);
         };
-        let bytes = postcard::to_allocvec(message)?;
-        self.keep_at(workspace, route, author, bytes)
+        if changes.is_empty() || WorkspaceId::parse(named) != Some(workspace) {
+            return Ok(false);
+        }
+        let incoming_base = sync_resp_base_generation(changes);
+        let mut unseen = Vec::new();
+        let mut new_hashes = Vec::new();
+        let mut supersedes = false;
+        {
+            let held = self.held.lock_recover();
+            let current_base = held
+                .workspaces
+                .get(&workspace)
+                .map_or(0, |stored| stored.base_generation);
+            if let Some(generation) = incoming_base {
+                if generation < current_base {
+                    return Ok(false);
+                }
+                if generation > current_base {
+                    supersedes = true;
+                }
+            }
+            let already = if supersedes {
+                None
+            } else {
+                held.workspaces
+                    .get(&workspace)
+                    .map(|stored| &stored.seen_workspace_changes)
+            };
+            let mut batch_seen = BTreeSet::new();
+            for change in changes {
+                let hash = *blake3::hash(change).as_bytes();
+                if already.is_some_and(|set| set.contains(&hash)) || !batch_seen.insert(hash) {
+                    continue;
+                }
+                new_hashes.push(hash);
+                unseen.push(change.clone());
+            }
+        }
+        if unseen.is_empty() {
+            return Ok(false);
+        }
+        let trimmed = NeighbourMsg::SyncResp {
+            workspace: named.clone(),
+            changes: unseen,
+        };
+        let Some(route) = workspace_change_route(workspace, &trimmed)? else {
+            return Ok(false);
+        };
+        let bytes = postcard::to_allocvec(&trimmed)?;
+        let kept = self.keep_at(workspace, route, author, bytes, true)?;
+        if kept {
+            let mut obsolete_routes = Vec::new();
+            {
+                let mut held = self.held.lock_recover();
+                let stored = held.workspaces.entry(workspace).or_default();
+                if supersedes && let Some(generation) = incoming_base {
+                    stored.base_generation = generation;
+                    stored.seen_workspace_changes.clear();
+                    stored.channels.retain(|&kept_route, meta| {
+                        if meta.workspace_change && kept_route != route {
+                            obsolete_routes.push(kept_route);
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                }
+                stored.seen_workspace_changes.extend(new_hashes);
+                drop(held);
+            }
+            let dir = channels_dir(&self.disk.root, workspace);
+            for old_route in obsolete_routes {
+                let path = dir.join(hex::encode(old_route));
+                if let Err(error) = self.disk.remove(&path) {
+                    tracing::warn!(path = %path.display(), %error, "superseded workspace change file could not be removed");
+                }
+            }
+        }
+        Ok(kept)
     }
 
     /// Keep `bytes`, `author`'s channel frame of `route`, replacing a frame
@@ -1657,30 +1780,41 @@ impl Store {
         route: [u8; 32],
         author: [u8; 32],
         bytes: Vec<u8>,
+        workspace_change: bool,
     ) -> Result<bool, StoreError> {
+        let digest = *blake3::hash(&bytes).as_bytes();
         let mut held = self.held.lock_recover();
         if held
             .workspaces
             .get(&workspace)
             .and_then(|stored| stored.channels.get(&route))
-            .is_some_and(|kept| kept.author == author && kept.bytes == bytes)
+            .is_some_and(|kept| kept.author == author && kept.digest == digest)
         {
             return Ok(false);
         }
+        let order = held.channel_order.saturating_add(1);
         let channel = Channel {
-            order: held.channel_order.saturating_add(1),
+            order,
             author,
             bytes,
         };
         let path = channels_dir(&self.disk.root, workspace).join(hex::encode(route));
         self.disk
             .replace(&path, &postcard::to_allocvec(&channel)?)?;
-        held.channel_order = channel.order;
+        held.channel_order = order;
         held.workspaces
             .entry(workspace)
             .or_default()
             .channels
-            .insert(route, channel);
+            .insert(
+                route,
+                ChannelMeta {
+                    order,
+                    author,
+                    digest,
+                    workspace_change,
+                },
+            );
         drop(held);
         Ok(true)
     }
@@ -1733,20 +1867,44 @@ impl Store {
     /// order the store kept them ([`Self::keep_channel`]).
     #[must_use]
     pub fn channels(&self, workspace: WorkspaceId) -> Vec<([u8; 32], NeighbourMsg)> {
-        let mut kept: Vec<Channel> = self
+        let mut kept: Vec<([u8; 32], u64)> = self
             .held
             .lock_recover()
             .workspaces
             .get(&workspace)
-            .map(|stored| stored.channels.values().cloned().collect())
+            .map(|stored| {
+                stored
+                    .channels
+                    .iter()
+                    .map(|(route, meta)| (*route, meta.order))
+                    .collect()
+            })
             .unwrap_or_default();
-        kept.sort_by_key(|channel| channel.order);
+        kept.sort_by_key(|(_, order)| *order);
+        let dir = channels_dir(&self.disk.root, workspace);
         kept.into_iter()
-            .filter_map(|channel| match NeighbourMsg::decode(&channel.bytes) {
-                Ok(message) => Some((channel.author, message)),
-                Err(error) => {
-                    tracing::warn!(%error, "a kept channel frame does not decode; it is not served");
-                    None
+            .filter_map(|(route, _)| {
+                let path = dir.join(hex::encode(route));
+                let raw = match self.disk.read(&path) {
+                    Ok(raw) => raw,
+                    Err(error) => {
+                        tracing::warn!(path = %path.display(), %error, "a kept channel frame could not be read; it is not served");
+                        return None;
+                    }
+                };
+                let channel = match postcard::from_bytes::<Channel>(&raw) {
+                    Ok(channel) => channel,
+                    Err(error) => {
+                        tracing::warn!(path = %path.display(), %error, "a kept channel frame does not decode; it is not served");
+                        return None;
+                    }
+                };
+                match NeighbourMsg::decode(&channel.bytes) {
+                    Ok(message) => Some((channel.author, message)),
+                    Err(error) => {
+                        tracing::warn!(%error, "a kept channel frame does not decode; it is not served");
+                        None
+                    }
                 }
             })
             .collect()
@@ -1849,32 +2007,168 @@ impl Store {
         Ok(found)
     }
 
-    /// Every workspace's channel frames, as [`Store::open`] reads them. A file
-    /// that is not one is skipped, as a stray segment is.
-    fn stored_channels(&self) -> Result<Vec<(WorkspaceId, [u8; 32], Channel)>, StoreError> {
-        let mut found = Vec::new();
-        for workspace in self.disk.directories(&self.disk.root.join(CHANNELS))? {
-            let Some(id) = workspace
+    /// Index every workspace's channel frames in `held`, keeping only metadata in memory and
+    /// deduplicating redundant `SyncResp` governance changes on disk so cumulative sync dumps
+    /// do not grow quadratically or pin gigabytes in RAM.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "two-pass scan to retire superseded governance bases without holding bytes in memory"
+    )]
+    fn open_channels(&self, held: &mut Held) -> Result<(), StoreError> {
+        for workspace_dir in self.disk.directories(&self.disk.root.join(CHANNELS))? {
+            let Some(id) = workspace_dir
                 .file_name()
                 .and_then(|name| name.to_str())
                 .and_then(WorkspaceId::parse)
             else {
                 continue;
             };
-            for file in self.disk.files(&workspace)? {
+            let mut entries: Vec<([u8; 32], u64, PathBuf)> = Vec::new();
+            for file in self.disk.files(&workspace_dir)? {
                 let route = file
                     .file_name()
                     .and_then(|name| name.to_str())
                     .map(<[u8; 32] as hex::FromHex>::from_hex);
                 let channel = postcard::from_bytes::<Channel>(&self.disk.read(&file)?);
                 if let (Some(Ok(route)), Ok(channel)) = (route, channel) {
-                    found.push((id, route, channel));
+                    entries.push((route, channel.order, file));
                 } else {
                     tracing::warn!(path = %file.display(), "not a channel frame; skipped");
                 }
             }
+            entries.sort_by_key(|(_, order, _)| *order);
+            // Scan backwards to find the newest governance compaction base, if any.
+            // Every `SyncResp` file ordered before that base is superseded by it and retired
+            // without decoding Automerge history.
+            let mut newest_base: Option<(u64, u64)> = None; // (order, generation)
+            for (_route, order, path) in entries.iter().rev() {
+                let raw = match self.disk.read(path) {
+                    Ok(raw) => raw,
+                    Err(error) => {
+                        tracing::warn!(path = %path.display(), %error, "a channel frame could not be read while scanning for a base");
+                        continue;
+                    }
+                };
+                let channel = match postcard::from_bytes::<Channel>(&raw) {
+                    Ok(channel) => channel,
+                    Err(error) => {
+                        tracing::warn!(path = %path.display(), %error, "a channel frame did not decode while scanning for a base");
+                        continue;
+                    }
+                };
+                match NeighbourMsg::decode(&channel.bytes) {
+                    Ok(NeighbourMsg::SyncResp {
+                        workspace: named,
+                        changes,
+                    }) => {
+                        if WorkspaceId::parse(&named) == Some(id)
+                            && let Some(generation) = sync_resp_base_generation(&changes)
+                        {
+                            newest_base = Some((*order, generation));
+                            break;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(path = %path.display(), %error, "a channel frame body did not decode while scanning for a base");
+                    }
+                }
+            }
+            let mut removed = 0usize;
+            let mut trimmed = 0usize;
+            for (route, order, path) in entries {
+                let raw = match self.disk.read(&path) {
+                    Ok(raw) => raw,
+                    Err(error) => {
+                        tracing::warn!(path = %path.display(), %error, "a channel frame could not be read on open");
+                        continue;
+                    }
+                };
+                let mut channel = match postcard::from_bytes::<Channel>(&raw) {
+                    Ok(channel) => channel,
+                    Err(error) => {
+                        tracing::warn!(path = %path.display(), %error, "a channel frame did not decode on open");
+                        continue;
+                    }
+                };
+                held.channel_order = held.channel_order.max(channel.order);
+                let stored = held.workspaces.entry(id).or_default();
+                let mut workspace_change = false;
+                let decoded = match NeighbourMsg::decode(&channel.bytes) {
+                    Ok(message) => Some(message),
+                    Err(error) => {
+                        tracing::warn!(path = %path.display(), %error, "a channel frame body did not decode on open");
+                        None
+                    }
+                };
+                if let Some(NeighbourMsg::SyncResp {
+                    workspace: named,
+                    changes,
+                }) = decoded
+                    && WorkspaceId::parse(&named) == Some(id)
+                {
+                    workspace_change = true;
+                    if let Some((base_order, base_gen)) = newest_base {
+                        if order < base_order {
+                            if let Err(error) = self.disk.remove(&path) {
+                                tracing::warn!(path = %path.display(), %error, "superseded workspace change file could not be removed");
+                            } else {
+                                removed = removed.saturating_add(1);
+                            }
+                            continue;
+                        }
+                        if order == base_order {
+                            stored.base_generation = stored.base_generation.max(base_gen);
+                        }
+                    }
+                    let orig_len = changes.len();
+                    let mut unseen = Vec::new();
+                    for change in changes {
+                        let hash = *blake3::hash(&change).as_bytes();
+                        if stored.seen_workspace_changes.insert(hash) {
+                            unseen.push(change);
+                        }
+                    }
+                    if unseen.is_empty() {
+                        if let Err(error) = self.disk.remove(&path) {
+                            tracing::warn!(path = %path.display(), %error, "duplicate workspace change file could not be removed");
+                        } else {
+                            removed = removed.saturating_add(1);
+                        }
+                        continue;
+                    }
+                    if unseen.len() < orig_len {
+                        let deduped = NeighbourMsg::SyncResp {
+                            workspace: named,
+                            changes: unseen,
+                        };
+                        channel.bytes = postcard::to_allocvec(&deduped)?;
+                        self.disk
+                            .replace(&path, &postcard::to_allocvec(&channel)?)?;
+                        trimmed = trimmed.saturating_add(1);
+                    }
+                }
+                let digest = *blake3::hash(&channel.bytes).as_bytes();
+                stored.channels.insert(
+                    route,
+                    ChannelMeta {
+                        order: channel.order,
+                        author: channel.author,
+                        digest,
+                        workspace_change,
+                    },
+                );
+            }
+            if removed > 0 || trimmed > 0 {
+                tracing::info!(
+                    workspace = %id,
+                    removed,
+                    trimmed,
+                    "deduplicated stored workspace governance changes on open"
+                );
+            }
         }
-        Ok(found)
+        Ok(())
     }
 
     /// Index every workspace's segments, as [`Store::open`] reads them.
@@ -3864,6 +4158,64 @@ mod tests {
             2,
             "a restart serves them still"
         );
+    }
+
+    #[test]
+    fn cumulative_workspace_changes_are_deduplicated_on_write_and_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = workspace();
+        let store = Store::open(dir.path(), Appetite::StoreAll).unwrap();
+        let first = NeighbourMsg::SyncResp {
+            changes: vec![b"change-1".to_vec()],
+            workspace: ws.to_string(),
+        };
+        let cumulative = NeighbourMsg::SyncResp {
+            changes: vec![b"change-1".to_vec(), b"change-2".to_vec()],
+            workspace: ws.to_string(),
+        };
+        assert!(store.keep_workspace_change(ws, [1; 32], &first).unwrap());
+        assert!(
+            store
+                .keep_workspace_change(ws, [1; 32], &cumulative)
+                .unwrap()
+        );
+        assert!(
+            !store
+                .keep_workspace_change(ws, [1; 32], &cumulative)
+                .unwrap(),
+            "repeating seen changes writes no new file"
+        );
+        let kept: Vec<Vec<Vec<u8>>> = store
+            .channels(ws)
+            .into_iter()
+            .map(|(_, msg)| match msg {
+                NeighbourMsg::SyncResp { changes, .. } => changes,
+                other => panic!("unexpected channel message: {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            kept,
+            vec![vec![b"change-1".to_vec()], vec![b"change-2".to_vec()]],
+            "only the unseen change is stored from a cumulative SyncResp"
+        );
+        drop(store);
+
+        // Simulate an already-kept store with a redundant cumulative file on disk.
+        let redundant = Channel {
+            order: 99,
+            author: [1; 32],
+            bytes: postcard::to_allocvec(&cumulative).unwrap(),
+        };
+        let redundant_path = channels_dir(dir.path(), ws).join(hex::encode([0xaa; 32]));
+        fs::write(&redundant_path, postcard::to_allocvec(&redundant).unwrap()).unwrap();
+        assert!(redundant_path.exists());
+
+        let reopened = Store::open(dir.path(), Appetite::StoreAll).unwrap();
+        assert!(
+            !redundant_path.exists(),
+            "redundant cumulative SyncResp file is removed on open"
+        );
+        assert_eq!(reopened.channels(ws).len(), 2);
     }
 
     /// Two frames with other bytes at one author's sequence number are both
