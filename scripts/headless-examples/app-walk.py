@@ -1649,12 +1649,21 @@ WINDOW_DRAWN_PERCENT = 2.0
 
 def window_pixels(path: Path, rect: list) -> dict | None:
     """What the window at `rect` in the screenshot at `path` shows under its bar: how much of it,
-    in percent, is drawn on its most common colour (`drawn_percent`), and whether that colour is a
-    dark one (`ground_dark`); `None` for a rect the shot holds none of."""
+    in percent, is drawn on its most common colour (`drawn_percent`), whether that colour is a
+    dark one (`ground_dark`), and whether the band the app's own header stands in is
+    (`chrome_dark`); `None` for a rect the shot holds none of."""
     width, height, channels, rows = png_rows(path)
     x, y, w, h = (int(v) for v in rect)
     x0, y0 = max(x + 8, 0), max(y + 48, 0)
     x1, y1 = min(x + w - 8, width), min(y + h - 8, height)
+
+    def most(colours: dict[bytes, int]) -> tuple[bytes, int]:
+        ground, count = max(colours.items(), key=lambda item: item[1])
+        return ground, count
+
+    def dark(pixel: bytes) -> bool:
+        return (0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2]) / 255 < 0.5
+
     counts: dict[bytes, int] = {}
     for row in rows[y0:y1:2]:
         for at in range(x0 * channels, x1 * channels, 2 * channels):
@@ -1663,10 +1672,27 @@ def window_pixels(path: Path, rect: list) -> dict | None:
     total = sum(counts.values())
     if total == 0:
         return None
-    ground, most = max(counts.items(), key=lambda item: item[1])
-    luminance = (0.2126 * ground[0] + 0.7152 * ground[1] + 0.0722 * ground[2]) / 255
-    return {"drawn_percent": round(100 * (total - most) / total, 2),
-            "ground": ground.hex(), "ground_dark": luminance < 0.5}
+    ground, most_shown = most(counts)
+    # The window's own chrome: the band under the shell's bar, where the app's header and
+    # toolbar stand in the theme it wears. A window whose content keeps a ground of its own — a
+    # web page's paper, an ebook's page — shows that in its most common colour, so the appearance
+    # it drew is read here too: a frame from the appearance before is the other one in both.
+    chrome_band: dict[bytes, int] = {}
+    for row in rows[y0:min(y0 + 24, y1):2]:
+        for at in range(x0 * channels, x1 * channels, 2 * channels):
+            pixel = row[at:at + 3]
+            chrome_band[pixel] = chrome_band.get(pixel, 0) + 1
+    chrome = most(chrome_band)[0] if chrome_band else ground
+    return {"drawn_percent": round(100 * (total - most_shown) / total, 2),
+            "ground": ground.hex(), "ground_dark": dark(ground),
+            "chrome": chrome.hex(), "chrome_dark": dark(chrome)}
+
+
+def theme_shown(shown: dict, said: bool) -> bool:
+    """Whether the window whose pixels are `shown` is in the appearance `said`: its own ground
+    where the app fills the window with it, or the chrome its header stands in where the content
+    keeps a ground of its own."""
+    return said == shown["ground_dark"] or said == shown["chrome_dark"]
 
 
 def row_of(session: Session, window: dict | None, name: str) -> dict | None:
@@ -2405,7 +2431,7 @@ class Walk:
                 shown = window_pixels(path, window["rect"])
             said = (window or {}).get("app_draws_dark")
             said = shell_draws_dark if said is None else said
-            if shown is not None and said is not None and said != shown["ground_dark"]:
+            if shown is not None and said is not None and not theme_shown(shown, said):
                 # The display holds the frame the window presented last: an app that took a new
                 # appearance draws it on its next frame, and a shot taken before that frame holds
                 # the appearance before. Wait for that frame — the window's commit, then the
@@ -2931,8 +2957,12 @@ class Walk:
             # One line, or the first and last of a passage crossing several.
             first, last = (lines, lines) if not isinstance(lines, list) else (lines[0], lines[-1])
             left = x + side + 24.0
-            start = [left, y + 132.0 + float(first) * 26.0]
-            end = [left + min(360.0, w - side - 80.0), y + 132.0 + float(last) * 26.0]
+            # The reading page keeps the content gutter around its column (`padding: .group`,
+            # 24 px), so its first line stands a gutter under the window's header rather than at
+            # the header's foot. The reading's own nodes carry no bounds in the window's tree,
+            # so its lines are read from the page's layout, not from a control.
+            start = [left, y + 156.0 + float(first) * 26.0]
+            end = [left + min(360.0, w - side - 80.0), y + 156.0 + float(last) * 26.0]
         elif isinstance(value, list):
             # A stroke through the window's points, `[[x, y], [x, y], ...]`, as a brush moves.
             start, end = value[0], value[-1]
@@ -4789,13 +4819,14 @@ class Walk:
                 # (one the shell draws) by the shell's.
                 said = held.get("app_draws_dark")
                 said = held.get("shell_draws_dark") if said is None else said
-                if said is not None and said != shown["ground_dark"]:
+                if said is not None and not theme_shown(shown, said):
                     raise Failed(
                         f"shot {held['shot']}: the window of {self.v.get('id')} draws "
                         f"{'dark' if said else 'light'} (its app says "
                         f"{held.get('app_draws_dark')}, the shell {held.get('shell_draws_dark')}), "
-                        f"and the display shows it on #{shown['ground']}: a frame from the "
-                        f"appearance before; the compositor holds {json.dumps(surface)}")
+                        f"and the display shows it on #{shown['ground']} and its chrome on "
+                        f"#{shown['chrome']}: a frame from the appearance before; the "
+                        f"compositor holds {json.dumps(surface)}")
             record["shots_spent"] = shots_spent
             record["theme_wait_ms"] = self.theme_waited_ms - theme_waited_before
             budget = step.get("budget_ms")

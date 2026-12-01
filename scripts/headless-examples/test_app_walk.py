@@ -2264,5 +2264,49 @@ class FailingFastAfterAFailedStep(unittest.TestCase):
             walk.patience_cut_by = None
 
 
+class TheAppearanceAWindowShows(unittest.TestCase):
+    """A window the app fills with a page whose ground is its own: the theme it wears is read
+    from its chrome, never from the content's colour."""
+
+    @staticmethod
+    def shot(path, band, content):
+        """A 200 x 200 shot: `content` over the window, `band` in the rows the app's header
+        stands in under the shell's bar."""
+        import struct
+        import zlib
+        width = height = 200
+        rows = []
+        for y in range(height):
+            pixel = band if 48 <= y < 72 else content
+            rows.append(b"\x00" + bytes(pixel) * width)
+        def chunk(kind, body):
+            return (struct.pack(">I", len(body)) + kind + body
+                    + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF))
+        data = (b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(b"".join(rows)))
+                + chunk(b"IEND", b""))
+        path.write_bytes(data)
+        return path
+
+    def test_a_dark_theme_is_read_from_the_chrome_of_a_window_whose_page_is_light(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as where:
+            path = self.shot(Path(where) / "page.png", (21, 27, 34), (255, 255, 255))
+            shown = walk.window_pixels(path, [0, 0, 200, 200])
+        self.assertFalse(shown["ground_dark"], "the page it shows is light")
+        self.assertTrue(shown["chrome_dark"], "the header it draws is dark")
+        self.assertTrue(walk.theme_shown(shown, True),
+                        "the window drew the dark theme it says it did")
+
+    def test_a_frame_from_the_appearance_before_is_refused(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as where:
+            path = self.shot(Path(where) / "stale.png", (253, 253, 253), (255, 255, 255))
+            shown = walk.window_pixels(path, [0, 0, 200, 200])
+        self.assertFalse(walk.theme_shown(shown, True),
+                         "a window still light in its chrome is the appearance before")
+
+
 if __name__ == "__main__":
     unittest.main()
