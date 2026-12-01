@@ -135,9 +135,10 @@ impl Link {
         self.act("read", &Value::Null).map(Record)
     }
 
-    /// The revision of the package's record `record` once it moved past `after` (at once without
-    /// one): the device holds the ask until the record is written, so a follower hears each
-    /// change as it lands, whoever made it, and waits on nothing else.
+    /// The revision of the package's record `record` (`""` for its primary document) once it
+    /// moved past `after` (at once without one): the device holds the ask until the record is
+    /// written, so a follower hears each change as it lands, whoever made it, and waits on
+    /// nothing else.
     fn changed(&self, record: &str, after: Option<&str>) -> Result<String, String> {
         let read = ResourceReadRequest {
             workspace: self.workspace.clone(),
@@ -329,25 +330,43 @@ enum Followed {
 }
 
 /// Follow the package's record on a thread of its own, handing each new state to the window's
-/// loop. Each read is held by the device until the record changes, so nothing is asked on a
+/// loop. Each read is held by the device until the record is written, so nothing is asked on a
 /// timer: a change made anywhere reaches the part as it lands.
 fn follow(link: Arc<Link>, proxy: EventLoopProxy<Followed>) {
     std::thread::spawn(move || {
-        // The record's revision is taken before each read of it, so a write between the two is
-        // read on the next turn rather than missed.
-        let record = link.read().and_then(|first| {
-            first
+        let first = read_when_served(&link).and_then(|first| {
+            let id = first
                 .id()
                 .map(str::to_owned)
-                .ok_or_else(|| format!("the package's record names no id: {}", first.0))
+                .ok_or_else(|| format!("the package's record names no id: {}", first.0))?;
+            Ok((first, id))
         });
+        let (first, id) = match first {
+            Ok(first) => first,
+            Err(why) => {
+                let _ = proxy.send_event(Followed::Lost(why));
+                return;
+            }
+        };
+        let mut shown = first.0.clone();
+        if proxy.send_event(Followed::Record(first)).is_err() {
+            return;
+        }
+        // The record's revision is taken before each read of it, so a write between the two is
+        // read on the next turn rather than missed; the window hears only of a record that
+        // changed.
         let mut after: Option<String> = None;
         loop {
-            let followed = record.clone().and_then(|record| {
-                let revision = link.changed(&record, after.as_deref())?;
+            let followed = link.changed(&id, after.as_deref()).and_then(|revision| {
                 let moved = after.as_ref() != Some(&revision);
                 after = Some(revision);
-                moved.then(|| link.read()).transpose()
+                if !moved {
+                    return Ok(None);
+                }
+                let record = link.read()?;
+                let changed = record.0 != shown;
+                shown = record.0.clone();
+                Ok(changed.then_some(record))
             });
             let told = match followed {
                 Ok(Some(record)) => proxy.send_event(Followed::Record(record)),
@@ -362,6 +381,21 @@ fn follow(link: Arc<Link>, proxy: EventLoopProxy<Followed>) {
             }
         }
     });
+}
+
+/// The package's record, once the device runs the package: a part started beside the package's
+/// first window can ask before the package's process answers on the device, and then waits for
+/// the package to publish its primary document, held by the device rather than asked on a timer.
+fn read_when_served(link: &Link) -> Result<Record, String> {
+    loop {
+        let published = link.changed("", None)?;
+        match link.read() {
+            Err(why) if why.starts_with("unknown_app") => {
+                link.changed("", Some(&published))?;
+            }
+            read => return read,
+        }
+    }
 }
 
 /// The part's window and the GPU surface it draws on.
