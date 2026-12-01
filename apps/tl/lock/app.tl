@@ -181,12 +181,10 @@ template view prompt(
                     gap: if compact { .tight } else { .section },
                     padding: if compact { .section } else { .group },
                 ) {
-                    if compact or keyboard {
+                    if compact {
                         // A phone's prompt takes what the status line leaves and scrolls when the
                         // words and what plays outgrow it, never drawing over the device's line,
-                        // with its group centred in the room it has. A monitor's prompt does the
-                        // same while the keys are up: the clock's lead would push the field under
-                        // the device's line, out of sight of what the keys type.
+                        // with its group centred in the room it has.
                         scroll(fill, centre: true) {
                             row(align: .center, distribute: .center) {
                                 prompt_content(l, typed, caps, keyboard, compact, width)
@@ -194,10 +192,14 @@ template view prompt(
                         }
                     } else {
                         // A monitor's prompt starts at the clock's own line and scrolls when what
-                        // plays under it outgrows the room above the device's line.
-                        scroll(fill) {
+                        // plays under it outgrows the room above the device's line. While the keys
+                        // are up it centres in what they leave, as a phone's does: the clock's lead
+                        // would push the field under the device's line, out of sight of what the
+                        // keys type. It stays this one prompt either way, so the field keeps what
+                        // it holds and the keyboard's focus as the keys come and go.
+                        scroll(fill, centre: keyboard) {
                             stack {
-                                stack(height: lead * 1dp) {
+                                stack(height: (if keyboard { 0.0 } else { lead }) * 1dp) {
                                 }
                                 row(align: .center, distribute: .center) {
                                     prompt_content(l, typed, caps, keyboard, compact, width)
