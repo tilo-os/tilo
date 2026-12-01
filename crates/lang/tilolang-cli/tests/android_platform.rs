@@ -146,6 +146,10 @@ while read -r name; do echo "entry:$name" >> "$archive"; done
         "checkout/crates/sdk/tilo-app/Cargo.toml",
         "[package]\nname = \"tilo-app\"\nversion = \"0.1.0\"\n",
     ),
+    (
+        "checkout/crates/lang/tilolang-process/Cargo.toml",
+        "[package]\nname = \"tilolang-process\"\nversion = \"0.1.0\"\n",
+    ),
 ];
 
 /// A small native app, shaped like `crates/desktop/phone`: a library whose `android_main!`
@@ -176,38 +180,57 @@ thin = ["dep:runtime-dylib"]
 
 [dependencies]
 ui = { package = "tilo-app", path = "../checkout/crates/sdk/tilo-app" }
+tilolang-process = { path = "../checkout/crates/lang/tilolang-process" }
 runtime-dylib = { path = "../checkout/crates/sdk/runtime-dylib", optional = true }
 "#;
 
 const APP_LIB: &str = r#"use ui::prelude::*;
 
-#[derive(Model, Default, Debug, Clone, PartialEq)]
-pub struct Notes {
-    pub text: String,
-}
-
-#[resource(kind = "local.dev.notes.greeting")]
-impl Notes {
-    #[action]
-    pub fn clear(&mut self) {
-        self.text.clear();
-    }
-}
-
+/// The Notes window: the app's package publishes the resources and actions it offers, and this
+/// window hosts them, as `crates/desktop/phone` hosts the shell's views.
 pub struct App;
 
-impl ResourceApp for App {
-    type Resource = Notes;
-    const ID: &'static str = "local.dev.notes";
-    const TITLE: &'static str = "Notes";
+impl ui::mount::Mounted for App {
+    fn app_id(&self) -> &'static str {
+        "local.dev.notes"
+    }
 
-    fn view(cx: &mut ViewCx<Notes>) -> Element {
-        let text = cx.text(|state| state.text.clone()).with_id("text");
-        Box::new(text)
+    fn title(&self) -> &'static str {
+        "Notes"
+    }
+
+    fn icon(&self) -> Option<&'static str> {
+        Some("notes")
+    }
+
+    fn kind(&self) -> &'static str {
+        tilolang_process::window::RESOURCE_TYPE
+    }
+
+    fn label(&self) -> &'static str {
+        "Notes"
+    }
+
+    fn build_root(&self, cx: &ui::mount::MountCx<'_>) -> Box<dyn ui::widget::AppWidget> {
+        ui::framework::launch_root(cx, Box::new(ui::widget::Text::new("Notes")))
+    }
+
+    fn prepare(
+        &self,
+        args: &ui::launch::LaunchArgs,
+    ) -> Result<ui::mount::PreparedMount, ui::launch::LaunchError> {
+        ui::framework::prepare_mount(mount(), args)
     }
 }
 
-ui::android_main!(|| {});
+fn mount() -> &'static dyn ui::mount::Mounted {
+    static NOTES: App = App;
+    &NOTES
+}
+
+ui::android_main!(|| {
+    ui::launch::run_or_exit(&ui::mount::spec(mount()));
+});
 "#;
 
 const APP_TILO_MANIFEST: &str = r#"[package]
