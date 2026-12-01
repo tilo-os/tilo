@@ -60,73 +60,7 @@ impl Session {
             // acted in.
             app_wire.carets.narrate(sync.take_narrated());
             tilo_startup_metrics::launch_present_phase("carets");
-            // The people of the workspace in front, as its governance names them, those it
-            // removed among them, and whoever is here named and coloured as the bar and People
-            // draw them: the workspace's history names them the same way.
-            if let Some((workspace, _)) = sync.front_members() {
-                let listed = self
-                    .shared
-                    .view
-                    .as_ref()
-                    .and_then(|view| view.members(&workspace).ok())
-                    .unwrap_or_default();
-                let mut people: Vec<collab_types::Member> = listed.members;
-                for (id, name, (r, g, b)) in sync.here().borrow().persons() {
-                    let person = collab_types::Person::new(id, name);
-                    let colour = tilo_ui_base::tokens::PresenceHue::nearest_to_srgb(r, g, b)
-                        .unwrap_or(person.colour);
-                    let here = collab_types::Member::of_person(&person.wearing(colour), None);
-                    match people.iter_mut().find(|member| member.id == here.id) {
-                        Some(member) => {
-                            if !here.name.trim().is_empty() {
-                                member.name = here.name;
-                            }
-                            member.colour = here.colour;
-                        }
-                        None => people.push(here),
-                    }
-                }
-                // History names the same people, the workspace's agents as its record of them
-                // names them, and a change a person's device signed (the workspace's own
-                // governance) as that person's: under the device key, or the actor a host writes
-                // as.
-                let mut members = people.clone();
-                {
-                    use tilo_broker_core::services::AgentRoster as _;
-                    members.extend(
-                        self.shared
-                            .agents
-                            .roster()
-                            .listed(&workspace)
-                            .into_iter()
-                            .map(|listed| {
-                                collab_types::Member::of_software(
-                                    collab_types::MemberId::agent(listed.id, listed.acts_for),
-                                    listed.name,
-                                )
-                            }),
-                    );
-                }
-                let writers = listed
-                    .devices
-                    .into_iter()
-                    .map(|(member, devices)| {
-                        let writers = devices
-                            .iter()
-                            .flat_map(|device| {
-                                [
-                                    hex::encode(device),
-                                    tilo_peer_state::workspace_host_actor(device).to_hex_string(),
-                                ]
-                            })
-                            .collect();
-                        (member, writers)
-                    })
-                    .collect();
-                self.shared
-                    .activity
-                    .set_people(&workspace, crate::activity::Members { members, writers });
-            }
+            self.name_who_is_here(sync);
             tilo_startup_metrics::launch_present_phase("members");
         }
         // Whose view this device follows: their window here comes forward each time the place they
@@ -146,6 +80,76 @@ impl Session {
         tilo_startup_metrics::launch_present_phase("where I am");
         // The agents the person admitted at this device are here with them.
         self.say_agents_here(sync);
+    }
+
+    /// The people of the workspace in front, as its governance names them, those it removed among
+    /// them, and whoever is here named and coloured as the bar and People draw them: the
+    /// workspace's history names them the same way.
+    fn name_who_is_here(&self, sync: &crate::sync::Client) {
+        if let Some((workspace, _)) = sync.front_members() {
+            let listed = self
+                .shared
+                .view
+                .as_ref()
+                .and_then(|view| view.members(&workspace).ok())
+                .unwrap_or_default();
+            let mut people: Vec<collab_types::Member> = listed.members;
+            for (id, name, (r, g, b)) in sync.here().borrow().persons() {
+                let person = collab_types::Person::new(id, name);
+                let colour = tilo_ui_base::tokens::PresenceHue::nearest_to_srgb(r, g, b)
+                    .unwrap_or(person.colour);
+                let here = collab_types::Member::of_person(&person.wearing(colour), None);
+                match people.iter_mut().find(|member| member.id == here.id) {
+                    Some(member) => {
+                        if !here.name.trim().is_empty() {
+                            member.name = here.name;
+                        }
+                        member.colour = here.colour;
+                    }
+                    None => people.push(here),
+                }
+            }
+            // History names the same people, the workspace's agents as its record of them
+            // names them, and a change a person's device signed (the workspace's own
+            // governance) as that person's: under the device key, or the actor a host writes
+            // as.
+            let mut members = people.clone();
+            {
+                use tilo_broker_core::services::AgentRoster as _;
+                members.extend(
+                    self.shared
+                        .agents
+                        .roster()
+                        .listed(&workspace)
+                        .into_iter()
+                        .map(|listed| {
+                            collab_types::Member::of_software(
+                                collab_types::MemberId::agent(listed.id, listed.acts_for),
+                                listed.name,
+                            )
+                        }),
+                );
+            }
+            let writers = listed
+                .devices
+                .into_iter()
+                .map(|(member, devices)| {
+                    let writers = devices
+                        .iter()
+                        .flat_map(|device| {
+                            [
+                                hex::encode(device),
+                                tilo_peer_state::workspace_host_actor(device).to_hex_string(),
+                            ]
+                        })
+                        .collect();
+                    (member, writers)
+                })
+                .collect();
+            self.shared
+                .activity
+                .set_people(&workspace, crate::activity::Members { members, writers });
+        }
     }
 
     /// Say where this person is on this session, in the workspace in front: the pointer over the tile
