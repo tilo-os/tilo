@@ -29,10 +29,12 @@ from two_people import joined  # noqa: E402
 
 sys.path.insert(0, str(REPO / "tools"))
 from atspi_external_client import (  # noqa: E402
-    APP_TREE_NODE_LIMIT, ROOT_PATH, AtspiClient, CheckError, bus_pids, command,
+    APP_TREE_NODE_LIMIT, PATH_RE, AtspiClient, CheckError, bus_pids, command,
 )
 
 CHAT = "so.tilo.chat"
+# The AT-SPI role a window answers with (AtspiRole::Frame, which AccessKit's Role::Window is).
+ROLE_FRAME = 23
 CHANNEL = "new-channel"
 MESSAGE = "hello Bo"
 TYPING = "Ada is typing…"
@@ -76,31 +78,65 @@ def accessibility_bus(session: Session) -> str:
     return match.group(1)
 
 
-def chat_says(address: str, seen: dict) -> list[str]:
-    """Every name the tilolang windows on the AT-SPI bus `address` export, as a screen reader
-    reads them: one list for all of them, each walked whole. `seen` gets each window's names."""
+def window_tree(client: AtspiClient, window: str,
+                limit: int = APP_TREE_NODE_LIMIT) -> dict[str, str]:
+    """The tree `window` draws, walked from its own node down: what it shows, never the desktop
+    its window stands on."""
+    pending, seen, result = [window], set(), {}
+    while pending and len(seen) < limit:
+        path = pending.pop(0)
+        if path in seen:
+            continue
+        seen.add(path)
+        result[path] = client.property(path, "Name")
+        children = client.call(path, "org.a11y.atspi.Accessible.GetChildren")
+        for child in PATH_RE.findall(children):
+            if child not in seen:
+                pending.append(child)
+    return result
+
+
+def chat_says(session: Session, address: str, seen: dict) -> list[str]:
+    """Every name Chat's windows on the AT-SPI bus `address` export, as a screen reader reads
+    them: one list for all of them, each window walked from its own node. `seen` gets each
+    window's names. The session exports every window on its one connection, so a window is
+    found by the app it draws and its frame's role, never by the process the export runs in:
+    Chat's windows are the frames (role 23) named after the titles the session gives them."""
+    # A window's frame names the page it shows; the shell names its tab after the page and the
+    # app too ("Channels — Chat"), so either form finds it.
+    titles = set()
+    for window in session.windows():
+        if window.get("app_id") != CHAT or not window.get("title"):
+            continue
+        titles.add(window["title"])
+        titles.add(window["title"].rsplit(" — ", 1)[0])
     said: list[str] = []
     seen.clear()
     for name, pid in bus_pids(address).items():
         client = AtspiClient(address, name)
         try:
-            # Only a tilolang app's window is walked: the shell's own tree is the session's. An
-            # application node is named after the executable, and a tilolang app's window is its
-            # process's (`tilolang-process`), never the runtime's.
-            if "tilolang" not in client.property(ROOT_PATH, "Name"):
-                continue
-            tree = client.tree(APP_TREE_NODE_LIMIT)
+            whole = client.tree(APP_TREE_NODE_LIMIT)
         except CheckError:
             # Not an exporting application, or a subtree replaced while it was walked: the next
             # read walks it again.
             continue
-        names = []
-        for value in tree.values():
-            match = re.search(r"'((?:[^'\\]|\\.)*)'", value)
-            if match and match.group(1).strip():
-                names.append(match.group(1))
-        seen[f"{name} {pid}"] = names
-        said += names
+        windows = [path for path, value in whole.items()
+                   if client.role(path) == ROLE_FRAME
+                   and (match := re.search(r"'((?:[^'\\]|\\.)*)'", value))
+                   and match.group(1) in titles]
+        names: list[str] = []
+        for window in windows:
+            try:
+                tree = window_tree(client, window)
+            except CheckError:
+                continue
+            for value in tree.values():
+                match = re.search(r"'((?:[^'\\]|\\.)*)'", value)
+                if match and match.group(1).strip():
+                    names.append(match.group(1))
+        if windows:
+            seen[f"{name} {pid}"] = names
+            said += names
     return said
 
 
@@ -145,7 +181,7 @@ def main() -> int:
         def bo_reads(step: str, wanted, deadline: float = 60.0) -> list[str]:
             """What Bo's window says once `wanted` holds of it, written down as `step`."""
             def read():
-                said = chat_says(reads, last)
+                said = chat_says(bo, reads, last)
                 return said if wanted(said) else None
             try:
                 return until(f"Bo's window to read {step}", read, deadline, 0.1)
@@ -181,7 +217,7 @@ def main() -> int:
             raise Failed(f"Bo's window does not name Ada as the author: {said}")
         # Her own window names her too, by the name she gave, never as a guest.
         hers = until("Ada's window to name her as the author",
-                     lambda: (mine if MESSAGE in (mine := chat_says(her_reads, {}))
+                     lambda: (mine if MESSAGE in (mine := chat_says(ada, her_reads, {}))
                               and "Ada" in mine else None), 60, 0.1)
         if GUEST in hers or UNNAMED in hers:
             raise Failed(f"Ada's window does not name her: {hers}")
