@@ -110,15 +110,9 @@
           }
         },
         {
-          "use": {
-            "resource": "settings/display-person",
-            "action": "place-display",
-            "args": {
-              "device": "{phone}",
-              "output": "{phone_output}",
-              "x": 4480,
-              "y": 0
-            }
+          "place_beside": {
+            "device": "{laptop}",
+            "output": "{phone_output}"
           }
         }
       ],

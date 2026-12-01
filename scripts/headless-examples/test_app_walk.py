@@ -287,6 +287,35 @@ class TheFramesTheDriverSends(unittest.TestCase):
         self.assertEqual(real_apps.FRAME_VERSION, int(version.group(1)))
 
 
+class ThePlacementAWalkDerives(unittest.TestCase):
+    """A screen is placed beside another device's from the layout the session publishes: the
+    right edge of that device's screens, never a constant that a changed screen count would leave
+    in empty canvas."""
+
+    def test_a_screen_stands_at_another_devices_right_edge(self):
+        displays = [
+            {"device": "laptop", "rect": [0, 0, 1920, 1080], "local": False},
+            {"device": "laptop", "rect": [1920, 0, 1280, 720], "local": False},
+            {"device": "phone", "rect": [0, 0, 1280, 800], "local": True},
+        ]
+        self.assertEqual(walk.place_beside(displays, "laptop"), (3200, 0))
+        self.assertIsNone(walk.place_beside(displays, "tablet"),
+                          "a device with no screen placed here has no edge")
+
+    def test_the_walk_places_the_phone_beside_the_laptop(self):
+        steps = walk.load_walk("displays-across-devices")[1]["steps"]
+        placing = next(step for step in steps if step["id"] == "phone-places-itself")
+        self.assertTrue(
+            any("place_beside" in op for op in placing["ops"]),
+            "the phone's screen is placed at the laptop's own edge",
+        )
+        self.assertFalse(
+            any("use" in op and op["use"].get("action") == "place-display"
+                for op in placing["ops"]),
+            "no constant x places the phone away from the laptop's edge",
+        )
+
+
 class TheSessionAWalkStartsIn(unittest.TestCase):
     """Every walk's own session starts from the environment app-walk.py gives it, a walk of
     one device included: that one has no device environment, and its start crashed on it."""

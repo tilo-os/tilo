@@ -1329,6 +1329,17 @@ def value_of(answer: dict | str):
         raise Failed(f"an answer without a value: {json.dumps(answer)[:2000]}") from None
 
 
+def place_beside(displays: list[dict], other: str) -> tuple[float, float] | None:
+    """The canvas point a screen of another device sits at to stand right of `other`'s screens:
+    their top, and their rightmost edge. `None` until `other` has screens in the layout."""
+    theirs = [display for display in displays if display.get("device") == other]
+    if not theirs:
+        return None
+    top = min(display["rect"][1] for display in theirs)
+    right = max(display["rect"][0] + display["rect"][2] for display in theirs)
+    return right, top
+
+
 def read_back(session: Session, app: str) -> dict:
     """The app's own read — the one on the resource its "Show this window" stands
     on — as this person reads it."""
@@ -3975,6 +3986,37 @@ class Walk:
             raise Failed(f"no {name} with the bytes sent on this device"
                          + (f"; with other bytes at {seen}" if seen else "")) from None
         return {"has_file": str(path.relative_to(root))}
+
+    def op_place_beside(self, value) -> dict:
+        """Place the screen of the device this step runs on right of `device`'s screens, at the
+        edge their placement gives them: what a person does in Settings, derived from the layout
+        the session publishes, never a constant that a changed screen count would leave in empty
+        canvas."""
+        other = value.get("device")
+        output = value.get("output")
+        if not other or not output:
+            raise Failed("place_beside names the device to stand beside and the screen to place")
+
+        def shared() -> dict:
+            return (self.session.state_dump() or {}).get("shared_input") or {}
+
+        def arranged():
+            shown = shared().get("displays") or []
+            here = next((display for display in shown if display.get("local")), None)
+            beside = place_beside(shown, other)
+            return (beside, here) if here is not None and beside is not None else None
+
+        (x, y), here = until_value(f"the layout to place this screen beside {other}",
+                                   arranged, 20)
+        row = until_value(
+            "settings/display-person#place-display to be published",
+            lambda: self.published_row({"resource": "settings/display-person",
+                                        "action": "place-display"}),
+            30,
+        )
+        self.session.invoke_row(row, {"device": here["device"], "output": output,
+                                      "x": x, "y": y})
+        return {"placed": here["device"], "output": output, "x": x, "y": y}
 
     def op_push_edge(self, value) -> dict:
         """Push the pointer past this device's screen edge toward the screen of another device
