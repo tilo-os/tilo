@@ -125,12 +125,27 @@ fn the_root_takes_a_key_under_the_modifier_state_it_is_given() {
     );
     let modifiers = Modifiers::from(ModifiersState::CONTROL | ModifiersState::SHIFT);
     assert!(driver.dispatch_to_root_with(&key, &modifiers));
-    assert!(!driver.root::<NavShell>().is_sidebar_open());
+    assert!(
+        !driver.root::<NavShell>().is_sidebar_open(),
+        "the first key closes it"
+    );
     // The first key changed what the window shows: the next waits for the frame that draws it,
-    // and is taken then under the modifiers it was pressed with.
+    // which that change asks for itself, and is taken then under the modifiers it was pressed
+    // with. Nothing more from the person is needed for it to run.
     assert!(driver.dispatch_to_root_with(&key, &modifiers));
+    assert!(
+        !driver.root::<NavShell>().is_sidebar_open(),
+        "the second key waits for the first one's frame"
+    );
+    assert!(
+        driver.frame_schedule().needs_redraw,
+        "the first key's change asks for the frame the second waits for"
+    );
     driver.settle();
-    assert!(driver.root::<NavShell>().is_sidebar_open());
+    assert!(
+        driver.root::<NavShell>().is_sidebar_open(),
+        "on that frame the second key opens it again"
+    );
 }
 
 /// A question names the action in its headline and on the answer that carries it out, and its
