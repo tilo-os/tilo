@@ -1817,6 +1817,7 @@ on = ["dispatch"]
 name = "device-vpn-namespaces-build"
 on = ["idle", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "test --no-run --locked -p tilo-device-vpn --features test-support --test netns_tunnel --test netns_profile_block"
 run = "set -eu\nmkdir -p \"$CARGO_TARGET_DIR/vm\"\n# Read every message before selecting: closing cargo's pipe early makes it\n# fail with a broken pipe while it is still writing build messages.\ncargo test --locked -p tilo-device-vpn --features test-support --test netns_tunnel --test netns_profile_block --no-run --message-format json | python3 -c '\nimport json, os, shutil, sys\nmessages = list(map(json.loads, sys.stdin))\nbuilt = {m[\"target\"][\"name\"]: m[\"executable\"] for m in messages if m.get(\"reason\") == \"compiler-artifact\" and m.get(\"executable\")}\ntarget = os.environ[\"CARGO_TARGET_DIR\"]\nshutil.copy(built[\"netns_tunnel\"], target + \"/vm/device-vpn-netns-tunnel\")\nshutil.copy(built[\"netns_profile_block\"], target + \"/vm/device-vpn-netns-profile-block\")\n'\n"
 requires = ["arch=x86_64"]
 outputs = ["/target/vm/device-vpn-netns-tunnel", "/target/vm/device-vpn-netns-profile-block"]
@@ -1929,6 +1930,7 @@ secrets = ["TILO_LIVE_WEBDAV_URL", "TILO_LIVE_WEBDAV_USER", "TILO_LIVE_WEBDAV_PA
 name = "sandbox-host-ids-build"
 on = ["idle", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "test --no-run --locked -p tilo-runtime-bundle --lib -p tilo-runtime-portal --lib -p tilo-install-helpers --test it -p env-tools --test it"
 run = "set -eu\nmkdir -p \"$CARGO_TARGET_DIR/vm\"\nbinary_target() {\n  package=$1\n  target=$2\n  name=$3\n  # Read every message before selecting: closing cargo's pipe early makes it\n  # fail with a broken pipe while it is still writing build messages.\n  executable=$(cargo test --locked -p \"$package\" --test \"$target\" --no-run --message-format json | python3 -c 'import json, sys; messages = list(map(json.loads, sys.stdin)); print(next(m[\"executable\"] for m in messages if m.get(\"reason\") == \"compiler-artifact\" and m.get(\"executable\") and m[\"target\"][\"name\"] == sys.argv[1]))' \"$target\")\n  cp \"$executable\" \"$CARGO_TARGET_DIR/vm/$name\"\n}\nbinary_lib() {\n  package=$1\n  lib=$2\n  name=$3\n  shift 3\n  executable=$(cargo test --locked -p \"$package\" --lib --no-run \"$@\" --message-format json | python3 -c 'import json, sys; messages = list(map(json.loads, sys.stdin)); print(next(m[\"executable\"] for m in messages if m.get(\"reason\") == \"compiler-artifact\" and m.get(\"executable\") and m[\"target\"][\"name\"] == sys.argv[1]))' \"$lib\")\n  cp \"$executable\" \"$CARGO_TARGET_DIR/vm/$name\"\n}\nbinary_lib tilo-runtime-bundle runtime_bundle runtime-bundle-lib\nbinary_lib tilo-runtime-portal runtime_portal runtime-portal-lib\nbinary_target tilo-install-helpers it tilo-install-helpers-native-python\nbinary_target env-tools it env-tools-it\n"
 requires = ["arch=x86_64"]
 outputs = ["/target/vm/runtime-bundle-lib", "/target/vm/runtime-portal-lib", "/target/vm/tilo-install-helpers-native-python", "/target/vm/env-tools-it", "/target/debug/tilo-firstboot-home-seeds", "/target/debug/install-test-firstboot-files"]
@@ -1948,6 +1950,7 @@ heavy = true
 name = "identity-accounts-build"
 on = ["idle", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "test --no-run --locked -p tilo-device-identity --lib -p tilo-files --test parent_provision --lib -p windows-vm --lib -p tilo-secrets --lib --features tilo-secrets/host-keyring -p tilo-runtime-portal --lib -p linux-vm --lib -p tilo-identity --lib -p launcher --lib"
 run = "set -eu\nmkdir -p \"$CARGO_TARGET_DIR/vm\"\nbinary_target() {\n  package=$1\n  target=$2\n  name=$3\n  # Read every message before selecting: closing cargo's pipe early makes it\n  # fail with a broken pipe while it is still writing build messages.\n  executable=$(cargo test --locked -p \"$package\" --test \"$target\" --no-run --message-format json | python3 -c 'import json, sys; messages = list(map(json.loads, sys.stdin)); print(next(m[\"executable\"] for m in messages if m.get(\"reason\") == \"compiler-artifact\" and m.get(\"executable\") and m[\"target\"][\"name\"] == sys.argv[1]))' \"$target\")\n  cp \"$executable\" \"$CARGO_TARGET_DIR/vm/$name\"\n}\nbinary_lib() {\n  package=$1\n  lib=$2\n  name=$3\n  shift 3\n  executable=$(cargo test --locked -p \"$package\" --lib --no-run \"$@\" --message-format json | python3 -c 'import json, sys; messages = list(map(json.loads, sys.stdin)); print(next(m[\"executable\"] for m in messages if m.get(\"reason\") == \"compiler-artifact\" and m.get(\"executable\") and m[\"target\"][\"name\"] == sys.argv[1]))' \"$lib\")\n  cp \"$executable\" \"$CARGO_TARGET_DIR/vm/$name\"\n}\nbinary_lib tilo-device-identity tilo_device_identity identity-device-identity\nbinary_target tilo-files parent_provision identity-files\nbinary_lib tilo-files tilo_files identity-files-lib\nbinary_lib windows-vm windows_vm identity-windows-vm\nbinary_lib tilo-secrets tilo_secrets identity-secrets --features host-keyring\nbinary_lib tilo-runtime-portal runtime_portal identity-runtime-portal\nbinary_lib linux-vm linux_vm identity-linux-vm\nbinary_lib tilo-identity tilo_identity identity-tilo-identity\nbinary_lib launcher launcher identity-launcher\n"
 requires = ["arch=x86_64"]
 outputs = ["/target/vm/identity-device-identity", "/target/vm/identity-files", "/target/vm/identity-files-lib", "/target/vm/identity-windows-vm", "/target/vm/identity-secrets", "/target/vm/identity-runtime-portal", "/target/vm/identity-linux-vm", "/target/vm/identity-tilo-identity", "/target/vm/identity-launcher"]
@@ -2006,6 +2009,7 @@ heavy = true
 [[check]]
 name = "tilo-auth-keyring-build"
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "test --no-run --locked -p tilo-auth --all-features --test daemon --test mechanism"
 run = "set -eu\nmkdir -p \"$CARGO_TARGET_DIR/vm\"\n# Read every message before selecting: closing cargo's pipe early makes it\n# fail with a broken pipe while it is still writing build messages.\ntest_binary() {\n  python3 -c 'import json, sys; messages = list(map(json.loads, sys.stdin)); print(next(m[\"executable\"] for m in messages if m.get(\"reason\") == \"compiler-artifact\" and m.get(\"executable\") and m[\"target\"][\"name\"] == sys.argv[1] and m[\"profile\"][\"test\"]))' \"$1\"\n}\nfor test in daemon mechanism; do\n  cp \"$(cargo test --locked -p tilo-auth --all-features --test \"$test\" --no-run --message-format json | test_binary \"$test\")\" \\\n    \"$CARGO_TARGET_DIR/vm/tilo-auth-$test\"\ndone\n"
 requires = ["arch=x86_64"]
 outputs = ["/target/vm/tilo-auth-daemon", "/target/vm/tilo-auth-mechanism"]
@@ -2026,6 +2030,7 @@ heavy = true
 name = "launcher-root-build"
 on = ["idle", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "test --no-run --locked -p launcher --test it"
 run = "set -eu\nmkdir -p \"$CARGO_TARGET_DIR/vm\"\n# Read every message before selecting: closing cargo's pipe early makes it\n# fail with a broken pipe while it is still writing build messages.\nselect_executable() {\n  python3 -c 'import json, sys; messages = list(map(json.loads, sys.stdin)); print(next(m[\"executable\"] for m in messages if m.get(\"reason\") == \"compiler-artifact\" and m.get(\"executable\") and m[\"target\"][\"name\"] == sys.argv[1]))' \"$1\"\n}\n# The integration tests copy the launcher binary from the path they were compiled with.\ncp \"$(cargo test --locked -p launcher --test it --no-run --message-format json | select_executable it)\" \"$CARGO_TARGET_DIR/vm/launcher-it\"\n"
 requires = ["arch=x86_64"]
 outputs = ["/target/vm/launcher-it", "/target/debug/tilo-launcher"]
