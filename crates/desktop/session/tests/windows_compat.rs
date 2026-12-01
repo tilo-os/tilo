@@ -1426,8 +1426,9 @@ fn a_windows_program_stays_open_through_an_in_place_restart() {
         (!alive(pid)).then_some(())
     });
 
-    // A program that ends while no desktop is there is reported to the next desktop with its code,
-    // and the tab it left closes rather than starting it again.
+    // A program that fails while no desktop is there is reported to the next desktop with its
+    // code, and the tab it left says it stopped working, with Reopen, rather than starting it
+    // again: the person sees what became of it where they left it.
     let answers = second.manage(&rig, "third", &["launch"]);
     assert_eq!(answers[0]["result"], "launched", "{answers:?}");
     second.shown();
@@ -1465,7 +1466,7 @@ fn a_windows_program_stays_open_through_an_in_place_restart() {
         answers[0]["ended"][0]["said"], "err:module:import_dll Library MSVCP140.dll not found",
         "what it said while no desktop was there comes with its end: {answers:?}"
     );
-    closed_and_not_started(&rig, &mut third, tab, 2);
+    told_stopped_and_not_started(&rig, &mut third, tab, 2);
 
     // A logout ends a program and its keeper.
     let answers = third.manage(&rig, "fifth", &["launch"]);
@@ -2078,6 +2079,46 @@ fn closed_and_not_started(rig: &KeptRig, desktop: &mut KeptDesktop, tab: u64, st
         rig.starts().len(),
         starts,
         "the ended program is not started again"
+    );
+}
+
+/// The tab `tab` of a program that failed while no desktop was there stays, and says the program
+/// stopped working, with Reopen; the program is not started again: `starts` stays the number of
+/// its starts.
+fn told_stopped_and_not_started(
+    rig: &KeptRig,
+    desktop: &mut KeptDesktop,
+    tab: u64,
+    starts: usize,
+) {
+    let tells = |session: &tilo_session::Session| {
+        let labels = session.accessible_labels();
+        labels.iter().any(|label| label.ends_with(" stopped working"))
+            && labels.iter().any(|label| label == "Reopen")
+            && crate::layout::tabs(session)
+                .iter()
+                .any(|(other, _)| *other == tab)
+    };
+    crate::layout::until(
+        &mut desktop.session,
+        "the failed program's tab says it stopped",
+        tells,
+    );
+    for _ in 0..200 {
+        desktop
+            .session
+            .step(Duration::from_millis(1))
+            .expect("step");
+    }
+    assert!(
+        tells(&desktop.session),
+        "the notice stays in the program's tab: {:?}",
+        desktop.session.accessible_labels()
+    );
+    assert_eq!(
+        rig.starts().len(),
+        starts,
+        "the failed program is not started again"
     );
 }
 
