@@ -493,3 +493,50 @@ fn a_slow_call_holds_up_no_call_after_it() {
         !parked.cancelled.lock_recover().is_empty()
     });
 }
+
+/// A call or an answer too large for a frame fails that call alone, with why, in either
+/// direction: the link carries the calls after it as before.
+#[test]
+fn a_frame_too_large_fails_its_call_and_keeps_the_link() {
+    let large = "x".repeat(tilo_actions::remote::MAX_REMOTE_ACTION_FRAME_BYTES + 1);
+    let (daemon, session) = UnixStream::pair().unwrap();
+    let answered_large = large.clone();
+    let session_provider = Arc::new(TestProvider::new().completing(move |request| {
+        ActionOutput {
+            value: Some(if request.target.address.action == "large" {
+                json!(answered_large)
+            } else {
+                json!({ "end": "session", "asked": request.target.address.action })
+            }),
+            resources: Vec::new(),
+        }
+    }));
+    let daemon = end(daemon, named("daemon"), Caller::local_person("ada"));
+    let session = end(session, session_provider, Caller::local_system());
+
+    let asked = block_on(session.call(None, ask("shell", "launch", json!({ "with": large }))));
+    let Err(ActionCallError::Unavailable { reason }) = asked else {
+        panic!("a call too large for a frame is refused: {asked:?}");
+    };
+    assert!(reason.contains("was not sent"), "{reason}");
+    let answered = block_on(daemon.call(None, ask("session.windows", "large", json!({}))));
+    let Err(ActionCallError::Unavailable { reason }) = answered else {
+        panic!("an answer too large for a frame refuses its call: {answered:?}");
+    };
+    assert!(reason.contains("larger than a frame"), "{reason}");
+
+    assert_eq!(
+        block_on(daemon.call(None, ask("session.windows", "move", json!({}))))
+            .unwrap()
+            .value,
+        Some(json!({ "end": "session", "asked": "move" })),
+        "the daemon's calls go on after both"
+    );
+    assert_eq!(
+        block_on(session.call(None, ask("shell", "launch", json!({}))))
+            .unwrap()
+            .value,
+        Some(json!({ "end": "daemon", "asked": "launch" })),
+        "the session's calls go on after both"
+    );
+}

@@ -276,9 +276,17 @@ impl Link {
                     }
                 };
                 let outbound = Arc::clone(&outbound);
+                // An answer too large for a frame refuses its own request: a bare refusal line
+                // would read at the other end as the link refused, ending every ask on it.
+                let too_large = tilo_actions::remote::refuse(
+                    &frame.message,
+                    ActionCallError::Unavailable {
+                        reason: "the answer is larger than a frame of the link carries".to_owned(),
+                    },
+                );
                 answers(frame).then(move |answer| {
                     if let Some(answer) = answer {
-                        write_answer(&outbound, tilo_action_line::frame_line(answer));
+                        write_answer(&outbound, answer_line(answer, too_large));
                     }
                 });
             }
@@ -656,6 +664,20 @@ impl Write for Writer {
 }
 
 /// Write `line`, an answer, whole on the link, with the descriptors handed before it.
+/// The line that carries `answer`, or `too_large` (the refusal of its request) when it does not
+/// fit a frame.
+fn answer_line(answer: RemoteActionMessage, too_large: Option<RemoteActionMessage>) -> String {
+    match RemoteActionFrame::new(answer).encode() {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(error) => {
+            let refused = too_large.map(tilo_action_line::frame_line);
+            refused.unwrap_or_else(|| {
+                tilo_action_line::line_refusal("unavailable", &error.to_string())
+            })
+        }
+    }
+}
+
 fn write_answer(outbound: &Arc<Outbound>, line: String) {
     let mut writer = Writer::new(Arc::clone(outbound));
     let mut line = line.into_bytes();

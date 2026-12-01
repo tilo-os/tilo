@@ -287,6 +287,26 @@ impl LineClient {
         body: &[u8],
     ) -> Pending<Answered<RemoteActionMessage>> {
         let (asked, answer) = pending();
+        // A frame too large for the connection fails its own ask here. Written as a refusal it
+        // would read at the other end as the connection refused, ending every ask on it.
+        let line = match frame.encode() {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(error) => {
+                let what = match &frame.message {
+                    RemoteActionMessage::Invoke(request) => format!(
+                        "the call of {}#{} at {}",
+                        request.target.address.resource,
+                        request.target.address.action,
+                        request.target.provider
+                    ),
+                    _ => "a request".to_owned(),
+                };
+                asked.complete(Err(ActionCallError::Unavailable {
+                    reason: format!("{what} was not sent: {error}"),
+                }));
+                return answer;
+            }
+        };
         {
             let mut waiting = self.0.waiting.lock_recover();
             if let Some(ended) = &waiting.ended {
@@ -305,10 +325,6 @@ impl LineClient {
                 }
             }
         }
-        let line = match frame.encode() {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(error) => super::line_refusal("unavailable", &error.to_string()),
-        };
         let sent = {
             let mut writer = self.0.writer.lock_recover();
             writeln!(writer, "{line}")
