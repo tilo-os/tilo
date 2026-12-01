@@ -518,6 +518,39 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_press_on_a_row_wrapped_in_its_drag_source_is_its_choice;
+    // Files lifts each row as the file it is: the wrapper forwards the press without travelling,
+    // so the release still chooses the row the person pressed.
+    {
+        let mut list = VirtualList::from_items(
+            vec![0_u32, 1, 2],
+            40.0,
+            |item| *item,
+            |item, _, _| {
+                let row = Box::new(tilo_ui_controls::widget::Text::new(&format!(
+                    "row {item}"
+                ))) as Element;
+                Box::new(crate::widget::DragSource::new(
+                    format!("row-{item}"),
+                    row,
+                    "",
+                    format!("row {item}"),
+                )) as Element
+            },
+        )
+        .unwrap()
+        .with_viewport_height(200.0);
+        let (taffy, node) = lay_out(&mut list, 300.0);
+        let at = list.row_rect(&1).expect("the row is placed").center();
+        dispatch(&mut list, &cursor(at.y), &taffy, node);
+        dispatch(&mut list, &left(ElementState::Pressed), &taffy, node);
+        dispatch(&mut list, &left(ElementState::Released), &taffy, node);
+        assert!(
+            list.selection().is_selected(&1),
+            "the pressed row is the list's choice, not the drag source's"
+        );
+    }
+
     phase a_press_above_the_list_reaches_no_row_scrolled_out_of_view;
     // A row scrolled past the list's viewport is painted nowhere, so it takes no press either: a
     // press above the list reaches what stands there, never a row the list keeps out of sight.
