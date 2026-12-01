@@ -118,4 +118,32 @@ tilo_test_env::scenario! {
         assert_eq!(host.take_ended(), vec![2]);
         assert_eq!(wakeups(&host, 100), 0);
     }
+
+    phase an_idle_host_takes_no_round_over_a_moment;
+    {
+        // The host's loop as it runs: a frame, then the wait it rests in. A host with nothing to
+        // do owes no frame, and the wait ends only when something arrives.
+        let (mut host, mut window, _sent, _inbox, _route) = running("ada");
+        settle(&mut host, &mut window);
+        let wake = tilolang_process::wait::Wake::new().unwrap();
+        let window_time = std::time::Duration::from_millis(250);
+        let step = 50;
+        let began = std::time::Instant::now();
+        let mut rounds: Vec<String> = Vec::new();
+        while began.elapsed() < window_time {
+            if host.turn() {
+                rounds.push(format!("a frame, owing {:?}", host.owed()));
+            }
+            let ready = tilolang_process::wait::wait(None, &wake, None, &host, step)
+                .expect("the wait runs");
+            if ready.any() {
+                rounds.push(format!("a wait that ended: {ready:?}"));
+            }
+        }
+        assert_eq!(
+            rounds,
+            Vec::<String>::new(),
+            "an idle host took rounds over {window_time:?}, and nothing reached it"
+        );
+    }
 }
