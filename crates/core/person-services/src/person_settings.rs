@@ -74,9 +74,8 @@ impl crate::PersonServices {
         }
         let (anywhere, tester) = (self.inner.models.private_addresses(), self.account_tester());
         tokio::task::spawn_blocking(move || {
-            let allowed = move |name: &str| {
-                anywhere || tilo_account_probe::imap::Reach::public().takes(name)
-            };
+            let allowed =
+                move |name: &str| anywhere || tilo_account_probe::imap::Reach::public().takes(name);
             let f = tester.find_mail_servers(&of, &allowed)?;
             let found = match f.found {
                 tilo_account_probe::mail_servers::Found::Known => "known provider",

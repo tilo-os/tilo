@@ -165,7 +165,9 @@ impl<S: Clone + Default + Serialize + DeserializeOwned> PersonJsonCache<S> {
         if changed {
             write_json_bounded(path, &current, max_bytes, err_too_large)?;
         }
-        self.entries.write_recover().insert(*person, current.clone());
+        self.entries
+            .write_recover()
+            .insert(*person, current.clone());
         drop(_w);
         if changed {
             self.notify();

@@ -405,7 +405,10 @@ mod tests {
         let mut reloaded: Kept = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
         assert!(
             reloaded.drops.len() == 1
-                && reloaded.drops.format_backstop_digest(400).contains("Scratch")
+                && reloaded
+                    .drops
+                    .format_backstop_digest(400)
+                    .contains("Scratch")
         );
         assert_eq!(reloaded.drops.drain_since(10_000), vec![entry]);
         assert!(reloaded.drops.is_empty());

@@ -454,11 +454,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         self.agent_ls_one(args, structured).await
     }
 
-    async fn agent_ls_one(
-        &self,
-        args: LsArgs,
-        structured: bool,
-    ) -> Result<Reply, Failure> {
+    async fn agent_ls_one(&self, args: LsArgs, structured: bool) -> Result<Reply, Failure> {
         let ask = LsAsk {
             path: args.path.as_deref(),
             cursor: args.cursor.as_deref(),
@@ -641,9 +637,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         {
             let _ = write!(text, "  {id}");
         }
-        if show_actions
-            && let Some(note) = actions_note(row, declared)
-        {
+        if show_actions && let Some(note) = actions_note(row, declared) {
             let _ = write!(text, "  {note}");
         }
     }
@@ -870,11 +864,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                     let (step_path, reply, refusal, step_output) =
                         match chain::expand_step(index, &step.path, step.args, &outputs) {
                             Ok((step_path, step_args)) => match Box::pin(self.do_one_tracked(
-                                &step_path,
-                                step_args,
-                                invocation,
-                                wait_ms,
-                                structured,
+                                &step_path, step_args, invocation, wait_ms, structured,
                             ))
                             .await
                             {

@@ -1732,8 +1732,7 @@ impl Checker<'_> {
                                 check_removed_args(name, args, diags);
                             }
                         }
-                        ExprKind::Field { base, name }
-                            if matches!(&base.kind, ExprKind::Ident(pkg) if pkg == "ui") =>
+                        ExprKind::Field { base, name } if matches!(&base.kind, ExprKind::Ident(pkg) if pkg == "ui") =>
                         {
                             check_removed_args(&name.name, args, diags);
                         }

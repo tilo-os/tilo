@@ -63,7 +63,8 @@ impl DestinationPolicy {
         match self {
             Self::Any => true,
             Self::NoneOutsideServer => {
-                EndpointLocation::of_endpoint(&profile.endpoint) == Some(EndpointLocation::ThisDevice)
+                EndpointLocation::of_endpoint(&profile.endpoint)
+                    == Some(EndpointLocation::ThisDevice)
             }
             Self::Only(allowed) => allowed.iter().any(|r| r.matches(profile)),
         }
@@ -117,7 +118,11 @@ pub(super) fn sanitize_destination(endpoint: &str) -> String {
         }
         Err(error) => tracing::warn!(%error, "provider endpoint is not a valid URL"),
     }
-    trimmed.split(['?', '#']).next().unwrap_or_default().to_owned()
+    trimmed
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn push_unique(items: &mut Vec<String>, cand: String) {
@@ -211,8 +216,8 @@ impl Store {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(DestinationPolicy::Any),
             Err(e) => return Err(e),
         };
-        let policy: DestinationPolicy =
-            serde_json::from_slice(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let policy: DestinationPolicy = serde_json::from_slice(&bytes)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         self.policies.write_recover().insert(*ws, policy.clone());
         Ok(policy)
     }

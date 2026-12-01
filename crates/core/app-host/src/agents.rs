@@ -393,12 +393,14 @@ impl ActionProvider for WorkspaceActionProvider {
         if let Some(own) = self.own.iter().find(|own| own.takes(&request.target))
             && let Some(ended) = &self.ended
         {
-            return ended.carry_out(Arc::clone(own), caller, request).map(move |res| {
-                if let (Some(trace), Ok(receipt)) = (&trace, &res) {
-                    trace.on_receipt(receipt);
-                }
-                res
-            });
+            return ended
+                .carry_out(Arc::clone(own), caller, request)
+                .map(move |res| {
+                    if let (Some(trace), Ok(receipt)) = (&trace, &res) {
+                        trace.on_receipt(receipt);
+                    }
+                    res
+                });
         }
         self.serve(caller, RemoteActionMessage::Invoke(request))
             .map(move |answer| match answer {
@@ -1090,7 +1092,8 @@ impl ServerAgents {
                 return;
             }
         };
-        self.maybe_distill_device_contexts_in(workspace, &agents).await;
+        self.maybe_distill_device_contexts_in(workspace, &agents)
+            .await;
     }
 
     /// Ask with a ticket `tickets` serves to run each agent of another person's this device may
@@ -1756,7 +1759,8 @@ impl ServerAgents {
                 // is their own keeper's conversation with the agent, plus personal/workspace
                 // skills and any sub-agent supervision brief.
                 let mut told_parts = Vec::new();
-                if let Some(known) = learned::learned_for(&self.workspaces, workspace, &turn).await {
+                if let Some(known) = learned::learned_for(&self.workspaces, workspace, &turn).await
+                {
                     let s = learned::told(&known);
                     if !s.is_empty() {
                         told_parts.push(s);
@@ -1772,11 +1776,8 @@ impl ServerAgents {
                 if !skill_text.is_empty() {
                     told_parts.push(skill_text);
                 }
-                let sup_text = sub_agents::supervision_prompt(
-                    &turn,
-                    self.supervision.as_deref(),
-                    workspace,
-                );
+                let sup_text =
+                    sub_agents::supervision_prompt(&turn, self.supervision.as_deref(), workspace);
                 if !sup_text.is_empty() {
                     told_parts.push(sup_text);
                 }
@@ -3335,7 +3336,8 @@ impl tilo_agent_turn::Doing<offered::Offered<WorkspaceActionProvider>> for Answe
     /// say the answer follows below, and the turn goes on as the newest of it, inside that ask.
     async fn went_on(
         &self,
-    ) -> Result<Option<tilo_agent_turn::WentOn<offered::Offered<WorkspaceActionProvider>>>, String> {
+    ) -> Result<Option<tilo_agent_turn::WentOn<offered::Offered<WorkspaceActionProvider>>>, String>
+    {
         let came = self.going.take();
         let Some((newest, passed)) = came.split_last() else {
             return Ok(None);

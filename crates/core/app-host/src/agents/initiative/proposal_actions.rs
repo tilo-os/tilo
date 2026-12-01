@@ -27,8 +27,10 @@ impl Initiative {
                     Asker::Assistant,
                     "a proposal is the assistant's to make: its person gives it a task in the tracker",
                 )?;
-                let wanted: Propose =
-                    argument(request, "a proposal names its kind, a title and one line of why")?;
+                let wanted: Propose = argument(
+                    request,
+                    "a proposal names its kind, a title and one line of why",
+                )?;
                 return said(&self.propose(&asked, wanted).await?);
             }
             person_initiative::ACCEPT => {
@@ -80,7 +82,8 @@ impl Initiative {
             return;
         }
         if let Err(error) = self.change(owner, |k| {
-            k.book.reconcile(|i| tracker::in_tracker(&issues, i), now_ms)
+            k.book
+                .reconcile(|i| tracker::in_tracker(&issues, i), now_ms)
         }) {
             tracing::warn!(workspace = %owner.0, %error, "what a person decided in the tracker is not kept");
         }
@@ -143,7 +146,11 @@ impl Initiative {
         count
     }
 
-    async fn propose(&self, asked: &Asked<'_>, wanted: Propose) -> Result<Proposal, ActionCallError> {
+    async fn propose(
+        &self,
+        asked: &Asked<'_>,
+        wanted: Propose,
+    ) -> Result<Proposal, ActionCallError> {
         let wanted = proposals::checked(wanted).map_err(refused)?;
         self.reconcile(&asked.owner).await;
         let (id, now_ms) = (

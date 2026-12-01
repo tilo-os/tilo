@@ -619,10 +619,11 @@ impl Preset {
         if trimmed.is_empty() {
             return None;
         }
-        if let Some(exact) = Self::ALL
-            .iter()
-            .find(|p| p.endpoint.trim_end_matches('/').eq_ignore_ascii_case(trimmed))
-        {
+        if let Some(exact) = Self::ALL.iter().find(|p| {
+            p.endpoint
+                .trim_end_matches('/')
+                .eq_ignore_ascii_case(trimmed)
+        }) {
             return Some(exact);
         }
         let parsed = url::Url::parse(trimmed).ok()?;
@@ -957,7 +958,10 @@ fn preset_tiers(slug: Option<&str>) -> &'static [Tier] {
         ],
         Some("openrouter") => &[
             &[("anthropic/claude-sonnet", &[]), ("anthropic/claude", &[])],
-            &[("openai/gpt-5", &["mini", "nano"]), ("openai/gpt-4", &["mini"])],
+            &[
+                ("openai/gpt-5", &["mini", "nano"]),
+                ("openai/gpt-4", &["mini"]),
+            ],
             &[("google/gemini", &["lite"])],
         ],
         Some("mistral") => &[

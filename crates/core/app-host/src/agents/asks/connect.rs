@@ -108,7 +108,9 @@ pub fn connected_calendar(calendars: &[String]) -> ConnectOutcome {
     let names = names_of(calendars, "none yet");
     ConnectOutcome {
         status: "done",
-        told: Some(format!("Connected for reading only. Its calendars: {names}.")),
+        told: Some(format!(
+            "Connected for reading only. Its calendars: {names}."
+        )),
         answered: TYPED,
         came: format!(
             "The account is connected for reading only: nothing is ever written to \
@@ -170,7 +172,9 @@ mod tests {
             names_of(&["Work".into(), "Personal".into()], "none"),
             "\"Work\", \"Personal\""
         );
-        let long: Vec<String> = (0..30).map(|i| format!("Calendar number {i:02} with long name")).collect();
+        let long: Vec<String> = (0..30)
+            .map(|i| format!("Calendar number {i:02} with long name"))
+            .collect();
         let bounded = names_of(&long, "none");
         assert!(bounded.contains("and") && bounded.contains("more"));
 

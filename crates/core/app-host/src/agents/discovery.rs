@@ -70,7 +70,10 @@ pub async fn woke<T: Clone + Send>(
     match tokio::time::timeout(remaining, writes.recv()).await {
         Ok(Ok(w)) => Woke::Write(w),
         Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped))) => {
-            tracing::warn!(skipped, "discovery write receiver lagged; triggering full sweep");
+            tracing::warn!(
+                skipped,
+                "discovery write receiver lagged; triggering full sweep"
+            );
             Woke::Whole
         }
         Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => Woke::Closed,

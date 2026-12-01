@@ -387,5 +387,9 @@ fn parse_link(rest: &str) -> Option<(&str, &str, usize)> {
     if url.contains(char::is_whitespace) {
         return None;
     }
-    Some((label, url, close_b.saturating_add(close_p).saturating_add(4)))
+    Some((
+        label,
+        url,
+        close_b.saturating_add(close_p).saturating_add(4),
+    ))
 }

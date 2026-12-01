@@ -123,11 +123,11 @@ pub mod workspace_grants;
 pub mod workspace_io;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod workspaces;
+pub use tilo_automation;
 /// Whether the endpoint a server serves its workspaces on names where it is
 /// reached, which says whether opening it waits for that name.
 #[cfg(not(target_arch = "wasm32"))]
 pub use tilo_endpoint_reachability::Reaching;
-pub use tilo_automation;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 tilo_automerge_isolate::test_worker!();

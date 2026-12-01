@@ -474,9 +474,7 @@ fn overlaps(left: &[Segment], right: &[Segment]) -> bool {
                 (Some(Level::Resource), Some(Level::Kind)) => {
                     cur.get(j + 1).copied().unwrap_or(false)
                 }
-                (Some(Level::Kind), Some(Level::Resource)) => {
-                    next.get(j).copied().unwrap_or(false)
-                }
+                (Some(Level::Kind), Some(Level::Resource)) => next.get(j).copied().unwrap_or(false),
                 _ => match (first, second) {
                     (Segment::Rest, _) | (_, Segment::Rest) => {
                         next.get(j).copied().unwrap_or(false)

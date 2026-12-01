@@ -158,9 +158,8 @@ fn partition_known(s: &IntroSnapshot) -> (Vec<String>, Vec<String>) {
         known.push(format!("Quiet hours: {} window(s)", s.day.quiet.len()));
     }
     if s.day.focus.is_empty() {
-        unknown.push(
-            "Focus blocks (`assistant/assistant.day#add-window`, kind `focus`)".to_owned(),
-        );
+        unknown
+            .push("Focus blocks (`assistant/assistant.day#add-window`, kind `focus`)".to_owned());
     } else {
         known.push(format!("Focus blocks: {} window(s)", s.day.focus.len()));
     }
@@ -214,20 +213,27 @@ impl IntroPhase {
     #[must_use]
     pub const fn guidance(self) -> &'static str {
         match self {
-            Self::Welcome => "Do NOT open with a question. When synced Mac & backup context is attached, \
+            Self::Welcome => {
+                "Do NOT open with a question. When synced Mac & backup context is attached, \
                  directly share what you already know about your person under four crisp headings \
                  (Who you are, What you do, How you work, What your goals are) plus any sharpest \
                  open calls to action spotted, and end with a calm statement inviting corrections \
                  or jumping straight in. If no device context is attached yet, warmly outline what \
-                 you can take off their plate without interrogating them.",
-            Self::RoleAndPriorities => "Learn what they do, their main projects or priorities, and what they want taken \
-                 off their plate first; save it immediately with `learn`.",
-            Self::ToolsAndConnectors => "Suggest concrete tools that fit their work — email/calendar by address only \
+                 you can take off their plate without interrogating them."
+            }
+            Self::RoleAndPriorities => {
+                "Learn what they do, their main projects or priorities, and what they want taken \
+                 off their plate first; save it immediately with `learn`."
+            }
+            Self::ToolsAndConnectors => {
+                "Suggest concrete tools that fit their work — email/calendar by address only \
                  (`mail/mail.accounts#connect`, `calendar/calendar.accounts#connect`; the server \
                  collects passwords in a protected card) and external apps like Linear, GitHub, \
                  Notion, or Figma via `connections` (look up official connector addresses yourself \
-                 instead of asking for URLs). Prefer a 1-click choice card, and respect skipping for now.",
-            Self::WorkingStyleAndSchedule => "Offer concrete autonomy presets via a 1-click choice card \
+                 instead of asking for URLs). Prefer a 1-click choice card, and respect skipping for now."
+            }
+            Self::WorkingStyleAndSchedule => {
+                "Offer concrete autonomy presets via a 1-click choice card \
                  rather than an abstract question: \"Ask before acting\" (stay quiet unless \
                  asked or urgent; confirm changes), \"Draft & confirm\" (prepare drafts and a \
                  calm morning brief; ask before external sends), \"Act on routine things\" \
@@ -237,7 +243,8 @@ impl IntroPhase {
                  (`assistant/assistant.day#set-hours`, `assistant/assistant.day#add-window`), and \
                  optional recurring briefs (`tilo.events/events#set-up`; offer concrete defaults \
                  like 9-6 or a 2-minute morning brief to react to), then call \
-                 `assistant/assistant.day#finish-intro`.",
+                 `assistant/assistant.day#finish-intro`."
+            }
         }
     }
 }
@@ -444,7 +451,12 @@ impl IntroObservation {
     }
 
     #[must_use]
-    pub fn thread_state(&self, conversation_id: &str, person_hex: &str, key: &str) -> MainThreadState {
+    pub fn thread_state(
+        &self,
+        conversation_id: &str,
+        person_hex: &str,
+        key: &str,
+    ) -> MainThreadState {
         if self.intro_keys.contains(key) {
             MainThreadState::IntroPosted
         } else if self
@@ -522,8 +534,16 @@ pub async fn apply_intro_mark(
     now_ms: i64,
 ) -> bool {
     let result = match mark {
-        IntroMark::Offered => services.mark_intro_offered_in(&keeper, Some(workspace), now_ms).await,
-        IntroMark::Reoffered => services.mark_intro_reoffered_in(&keeper, Some(workspace)).await,
+        IntroMark::Offered => {
+            services
+                .mark_intro_offered_in(&keeper, Some(workspace), now_ms)
+                .await
+        }
+        IntroMark::Reoffered => {
+            services
+                .mark_intro_reoffered_in(&keeper, Some(workspace))
+                .await
+        }
         IntroMark::None | IntroMark::OfferFollowup => return true,
     };
     match result {
@@ -606,7 +626,8 @@ mod tests {
             assert_eq!(s, Skip);
         }
 
-        let berlin = tilo_person_services::person_day::resolve_zone("Europe/Berlin", &TimeZone::UTC);
+        let berlin =
+            tilo_person_services::person_day::resolve_zone("Europe/Berlin", &TimeZone::UTC);
         let (day1, day1_later, day2) = (
             ms("2026-11-17T10:00:00Z"),
             ms("2026-11-17T18:00:00Z"),

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use tilo_actions::remote::person_imessage::{
-    BEGIN_LINK, BeginLink, CANCEL_LINK, CONFIRM_CLAIM, ClaimPreview, ClaimToken,
-    DISCONNECT, IMessageStatus, INSPECT_CLAIM, MAX_CLAIM_TOKEN_BYTES, PROVIDER, RESOURCE, STATUS,
+    BEGIN_LINK, BeginLink, CANCEL_LINK, CONFIRM_CLAIM, ClaimPreview, ClaimToken, DISCONNECT,
+    IMessageStatus, INSPECT_CLAIM, MAX_CLAIM_TOKEN_BYTES, PROVIDER, RESOURCE, STATUS,
 };
 use tilo_actions::remote::{ActionCallError, Caller, CatalogueRow, InvokeRequest};
 use tilo_lock::RwLockRecover as _;
@@ -18,7 +18,8 @@ use crate::person_caller::{CallerAuth, PersonCaller, argument_or_default};
 use crate::person_settings::{answer, argument};
 
 pub trait IMessagePort: Send + Sync {
-    fn status(&self, person: [u8; 32]) -> Pin<Box<dyn Future<Output = IMessageStatus> + Send + '_>>;
+    fn status(&self, person: [u8; 32])
+    -> Pin<Box<dyn Future<Output = IMessageStatus> + Send + '_>>;
     fn begin_link(
         &self,
         person: [u8; 32],
@@ -72,10 +73,7 @@ impl PersonServices {
         if self.imessage().is_none() {
             return Vec::new();
         }
-        let Ok(resolved) = self
-            .resolve_person_caller(workspace_id, caller, auth)
-            .await
-        else {
+        let Ok(resolved) = self.resolve_person_caller(workspace_id, caller, auth).await else {
             return Vec::new();
         };
         let Some(own) = resolved.caller.agent_own() else {
@@ -159,7 +157,11 @@ impl PersonServices {
             STATUS => answer(&Ok::<_, String>(port.status(person).await)),
             BEGIN_LINK => {
                 let arg: BeginLink = argument_or_default(request, "an optional workspace")?;
-                answer(&port.begin_link(person, target_ws(arg.workspace.as_deref())?).await)
+                answer(
+                    &port
+                        .begin_link(person, target_ws(arg.workspace.as_deref())?)
+                        .await,
+                )
             }
             CANCEL_LINK => answer(&Ok::<_, String>(port.cancel_pairing(person))),
             INSPECT_CLAIM => answer(&port.inspect_claim(claim_arg()?.token.trim())),

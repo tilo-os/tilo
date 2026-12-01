@@ -74,7 +74,8 @@ impl WorkspaceSkills {
         let path = self.path_for(workspace);
         let mut book = Self::read_book(&path);
         let now_ms = tilo_clock::unix_now_ms_i64();
-        let outcome = person_skills::apply_skill_verb(&mut book, (action, given), (by, now_ms), |_| Ok(()))?;
+        let outcome =
+            person_skills::apply_skill_verb(&mut book, (action, given), (by, now_ms), |_| Ok(()))?;
         let bytes = serde_json::to_vec_pretty(&DiskSkills {
             skills: book.skills,
         })

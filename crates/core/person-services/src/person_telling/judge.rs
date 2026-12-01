@@ -455,7 +455,15 @@ mod tests {
             settled(&during_quiet, &news(Some(&ev)), None).map(|m| (m.why.code, m.why.value)),
             Some((WhyCode::NothingHolds, "quiet".into()))
         );
-        assert!(current_time(&with_time_fact(&r, &Day::default(), MON_WORK, &TimeZone::UTC)).is_none());
+        assert!(
+            current_time(&with_time_fact(
+                &r,
+                &Day::default(),
+                MON_WORK,
+                &TimeZone::UTC
+            ))
+            .is_none()
+        );
         assert_eq!(
             current_time(&with_time_fact(
                 &work_rule,

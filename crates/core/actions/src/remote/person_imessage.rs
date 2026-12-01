@@ -35,7 +35,10 @@ mod tests {
 
     #[test]
     fn targets_and_wire_shapes_follow_assistant_contract() {
-        assert_eq!(target(STATUS).address, ActionAddress::new("assistant.imessage", "status"));
+        assert_eq!(
+            target(STATUS).address,
+            ActionAddress::new("assistant.imessage", "status")
+        );
         let sample = IMessageStatus {
             available: true,
             assistant_number: Some("+16282900092".into()),
@@ -50,6 +53,9 @@ mod tests {
         let encoded = serde_json::to_value(&sample).unwrap();
         assert_eq!(encoded["assistantNumber"], "+16282900092");
         assert!(encoded.get("connectedPhone").is_none());
-        assert_eq!(serde_json::from_value::<IMessageStatus>(encoded).unwrap(), sample);
+        assert_eq!(
+            serde_json::from_value::<IMessageStatus>(encoded).unwrap(),
+            sample
+        );
     }
 }

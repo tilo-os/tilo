@@ -370,7 +370,8 @@ impl ParsedSurfaces {
                 break;
             };
             self.entries.remove(&oldest);
-            self.judged.retain(|(entry_hash, _), _| *entry_hash != oldest);
+            self.judged
+                .retain(|(entry_hash, _), _| *entry_hash != oldest);
         }
         self.entries.insert(hash, file);
         self.order.push_back(hash);
@@ -445,7 +446,10 @@ impl SurfaceSource for ContentSurfaces {
             None => file.own_resource()?.clone(),
         };
         let judged = Arc::new(KindSurface(Arc::new(surface)));
-        self.parsed.lock_recover().judged.insert(key, Arc::clone(&judged));
+        self.parsed
+            .lock_recover()
+            .judged
+            .insert(key, Arc::clone(&judged));
         Some(judged)
     }
 }

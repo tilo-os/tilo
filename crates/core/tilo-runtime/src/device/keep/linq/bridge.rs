@@ -15,8 +15,7 @@ use serde_json::{Map, Value, json};
 use tilo_actions::contract::ActionKind;
 use tilo_actions::params::{ActionParam, ParamType};
 use tilo_actions::remote::person_imessage::{
-    self, BeginLink, ClaimPreview, ClaimToken, IMessageStatus, MAX_CLAIM_TOKEN_BYTES,
-    PendingLink,
+    self, BeginLink, ClaimPreview, ClaimToken, IMessageStatus, MAX_CLAIM_TOKEN_BYTES, PendingLink,
 };
 use tilo_actions::remote::{
     ActionCallError, Caller, CatalogueProvider, CatalogueQuery, CatalogueRow, InvokeArgument,
@@ -345,9 +344,9 @@ impl PersistedState {
     ) {
         self.bindings
             .retain(|b| b.person_hex != person_hex && b.phone_number != phone_number);
-        self.pending_links
-            .retain(|p| p.person_hex != person_hex);
-        self.pending_claims.retain(|c| c.phone_number != phone_number);
+        self.pending_links.retain(|p| p.person_hex != person_hex);
+        self.pending_claims
+            .retain(|c| c.phone_number != phone_number);
         self.bindings.push(PersonBinding {
             person_hex,
             workspace,
@@ -562,7 +561,9 @@ impl LinqBridge {
                 message: "linq webhook signing secret not configured",
             };
         };
-        let now_secs = tilo_clock::unix_now_ms_i64().checked_div(1_000).unwrap_or(0);
+        let now_secs = tilo_clock::unix_now_ms_i64()
+            .checked_div(1_000)
+            .unwrap_or(0);
         let verified = match verifier.verify(headers, raw_body, now_secs) {
             Ok(v) => v,
             Err(error) => {
@@ -935,14 +936,10 @@ impl LinqBridge {
                 self.inner.client.set_typing(chat_id, false).await
             );
         }
-        let reply_to = msg.parent.as_deref().and_then(|p| {
-            self.inner
-                .state
-                .lock_recover()
-                .tilo_to_linq
-                .get(p)
-                .cloned()
-        });
+        let reply_to = msg
+            .parent
+            .as_deref()
+            .and_then(|p| self.inner.state.lock_recover().tilo_to_linq.get(p).cloned());
         if let Some(q) = &msg.question
             && q.is_secret
         {
@@ -1012,14 +1009,8 @@ impl LinqBridge {
                 .iter()
                 .filter_map(|opt| Some((opt.label.clone(), StoredAction::from_option(opt)?)))
                 .collect();
-            self.deliver_action_controls(
-                binding,
-                workspace,
-                &msg.id,
-                last_id.as_deref(),
-                &choices,
-            )
-            .await;
+            self.deliver_action_controls(binding, workspace, &msg.id, last_id.as_deref(), &choices)
+                .await;
         }
     }
 
@@ -1059,7 +1050,12 @@ impl LinqBridge {
         };
         let labels: Vec<String> = choices.iter().map(|(label, _)| label.clone()).collect();
         let idem = format!("tilo-q-{workspace}-{msg_id}");
-        match self.inner.client.send_poll(&chat_id, &labels, Some(&idem)).await {
+        match self
+            .inner
+            .client
+            .send_poll(&chat_id, &labels, Some(&idem))
+            .await
+        {
             Ok(created) if !created.message_id.is_empty() => {
                 let (mut opt_map, mut text_map) = (BTreeMap::new(), BTreeMap::new());
                 for (idx, (label, action)) in choices.iter().enumerate() {
@@ -1158,7 +1154,12 @@ impl LinqBridge {
             match self
                 .inner
                 .client
-                .update_experience_card(&card.linq_message_id, experience.clone(), layout, Some(title))
+                .update_experience_card(
+                    &card.linq_message_id,
+                    experience.clone(),
+                    layout,
+                    Some(title),
+                )
                 .await
             {
                 Ok(()) => return,
@@ -1168,7 +1169,11 @@ impl LinqBridge {
             }
         }
         match self
-            .send_content(binding, MessageContent::experience(experience), force_notify)
+            .send_content(
+                binding,
+                MessageContent::experience(experience),
+                force_notify,
+            )
             .await
         {
             Ok(sent) if !sent.message_id.is_empty() && !sent.chat_id.is_empty() => {
@@ -1576,7 +1581,12 @@ impl LinqBridge {
             };
             let rec = s.pending_links.remove(idx);
             let cid = (!msg.chat_id.is_empty()).then_some(msg.chat_id.clone());
-            s.upsert_binding(rec.person_hex, rec.workspace, msg.sender_handle.clone(), cid);
+            s.upsert_binding(
+                rec.person_hex,
+                rec.workspace,
+                msg.sender_handle.clone(),
+                cid,
+            );
             (true, true)
         });
         if !matched {
@@ -1674,7 +1684,10 @@ impl LinqBridge {
 
     async fn send_plain_reply(&self, phone_number: &str, chat_id: &str, content: MessageContent) {
         let res = if !chat_id.is_empty() {
-            self.inner.client.send_to_chat(chat_id, content, false).await
+            self.inner
+                .client
+                .send_to_chat(chat_id, content, false)
+                .await
         } else {
             let from = self.resolve_assistant_number().await;
             self.inner
@@ -1737,7 +1750,11 @@ fn imessage_inspect_params() -> Vec<ActionParam> {
 
 fn imessage_confirm_params() -> Vec<ActionParam> {
     vec![
-        ActionParam::required("token", ParamType::Text, "Single-use iMessage claim link token."),
+        ActionParam::required(
+            "token",
+            ParamType::Text,
+            "Single-use iMessage claim link token.",
+        ),
         ActionParam::optional(
             "workspace",
             ParamType::Text,
@@ -1813,7 +1830,10 @@ fn argument_or_default<T: serde::de::DeserializeOwned + Default>(
 }
 
 impl IMessagePort for LinqBridge {
-    fn status(&self, person: [u8; 32]) -> Pin<Box<dyn Future<Output = IMessageStatus> + Send + '_>> {
+    fn status(
+        &self,
+        person: [u8; 32],
+    ) -> Pin<Box<dyn Future<Output = IMessageStatus> + Send + '_>> {
         Box::pin(Self::status(self, person))
     }
 
@@ -2089,7 +2109,11 @@ fn generate_link_code() -> Result<(String, String), String> {
             }
         }
         if raw.bytes().any(|b| b.is_ascii_uppercase()) && raw.bytes().any(|b| b.is_ascii_digit()) {
-            let display = format!("{}-{}", raw.get(..4).unwrap_or(""), raw.get(4..).unwrap_or(""));
+            let display = format!(
+                "{}-{}",
+                raw.get(..4).unwrap_or(""),
+                raw.get(4..).unwrap_or("")
+            );
             return Ok((raw, display));
         }
     }
@@ -2131,10 +2155,7 @@ fn extract_chat_artifact(
     fields: &Map<String, Value>,
 ) -> Option<OutboundArtifact> {
     if let Some(share) = fields.get("live_share").and_then(Value::as_object)
-        && !share
-            .get("ended")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
+        && !share.get("ended").and_then(Value::as_bool).unwrap_or(false)
         && let Some(window) = share
             .get("window")
             .and_then(Value::as_str)

@@ -33,7 +33,10 @@ impl ActionLabels {
                 continue;
             }
             let act_key = action.address.action.to_ascii_lowercase();
-            map.insert((row.provider.to_ascii_lowercase(), act_key.clone()), label.to_owned());
+            map.insert(
+                (row.provider.to_ascii_lowercase(), act_key.clone()),
+                label.to_owned(),
+            );
             if let Some(short) = row.provider.rsplit('.').next() {
                 map.insert((short.to_ascii_lowercase(), act_key), label.to_owned());
             }
@@ -277,7 +280,10 @@ mod tests {
         assert_eq!(humanize_app("so.tilo.word-processor"), "Word Processor");
         assert_eq!(humanize_target("so.tilo.notes/Roadmap"), "Notes · Roadmap");
         let n1 = describe_step_with(
-            &call("tilo_do", json!({"path": "terminal#run", "args": {"command": "cargo test"}})),
+            &call(
+                "tilo_do",
+                json!({"path": "terminal#run", "args": {"command": "cargo test"}}),
+            ),
             None,
         );
         assert_eq!(n1.label, "Running terminal command");

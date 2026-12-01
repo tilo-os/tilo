@@ -138,7 +138,9 @@ impl Writes {
         F: FnMut(String) -> Fut + Send,
         Fut: std::future::Future<Output = ()> + Send,
     {
-        let mut last_flush = tilo_clock::now().checked_sub(self.pace).unwrap_or_else(tilo_clock::now);
+        let mut last_flush = tilo_clock::now()
+            .checked_sub(self.pace)
+            .unwrap_or_else(tilo_clock::now);
         let mut last_sent = String::new();
         while let Some(events) = hearing.next().await {
             let maybe_text = {

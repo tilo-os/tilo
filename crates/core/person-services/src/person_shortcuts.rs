@@ -228,8 +228,15 @@ mod tests {
         let cleaned = sanitize_personal_shortcut(s.clone()).expect("passes");
         assert!(cleaned.saved_by.is_none() && cleaned.saved_proof.is_none());
         s.triggers.push(TriggerSpec::Once { at_ms: 1_000 });
-        assert!(sanitize_personal_shortcut(s).unwrap_err().contains("triggers"));
-        assert_eq!(slugify_shortcut_id("Quick Reply Draft!"), "quick-reply-draft");
+        assert!(
+            sanitize_personal_shortcut(s)
+                .unwrap_err()
+                .contains("triggers")
+        );
+        assert_eq!(
+            slugify_shortcut_id("Quick Reply Draft!"),
+            "quick-reply-draft"
+        );
         assert!(is_valid_shortcut_id(&slugify_shortcut_id("  123 / Foo  ")));
         assert!(!is_valid_shortcut_id("../escape") && !is_valid_shortcut_id("Upper"));
     }

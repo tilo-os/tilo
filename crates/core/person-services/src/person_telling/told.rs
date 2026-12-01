@@ -852,8 +852,10 @@ impl crate::PersonServices {
         let reach = wire_telling::Reach::of(kind, mark.important);
         let reaches = reach.is_some();
         let through_quiet = reach.is_some_and(|r| rule.lets_through(r));
-        let outside =
-            !words_stay && workspace.as_deref().is_none_or(|ws| rule.carries_outside(ws));
+        let outside = !words_stay
+            && workspace
+                .as_deref()
+                .is_none_or(|ws| rule.carries_outside(ws));
         let local_telling = ToTell {
             id,
             kind: kind_from_wire(kind),
@@ -918,7 +920,10 @@ fn is_push_held_for_day(
     if !reaches
         || through_quiet
         || !day.has_schedule()
-        || matches!(kind, wire_telling::Kind::Brief | wire_telling::Kind::Reminder)
+        || matches!(
+            kind,
+            wire_telling::Kind::Brief | wire_telling::Kind::Reminder
+        )
     {
         return false;
     }

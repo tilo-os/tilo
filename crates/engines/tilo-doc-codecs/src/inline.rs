@@ -259,23 +259,24 @@ pub fn render_with(
         for d in close_at.get(point.offset).into_iter().flatten() {
             out.push_str(d);
         }
-        let (span, span_gen) = point
-            .segment
-            .as_ref()
-            .filter(|_| style.extras)
-            .map_or((None, None), |seg| {
-                let g = (
-                    seg.marks.generation("color"),
-                    seg.marks.generation("highlight"),
-                    seg.marks.generation("fontSize"),
-                    seg.marks.generation("fontFamily"),
-                );
-                if last_gen != Some(g) {
-                    cached_span = span_style(seg.marks);
-                    last_gen = Some(g);
-                }
-                (cached_span.as_deref(), Some(g))
-            });
+        let (span, span_gen) =
+            point
+                .segment
+                .as_ref()
+                .filter(|_| style.extras)
+                .map_or((None, None), |seg| {
+                    let g = (
+                        seg.marks.generation("color"),
+                        seg.marks.generation("highlight"),
+                        seg.marks.generation("fontSize"),
+                        seg.marks.generation("fontFamily"),
+                    );
+                    if last_gen != Some(g) {
+                        cached_span = span_style(seg.marks);
+                        last_gen = Some(g);
+                    }
+                    (cached_span.as_deref(), Some(g))
+                });
         let wrap = point
             .segment
             .as_ref()

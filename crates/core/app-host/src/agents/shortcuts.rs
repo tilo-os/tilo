@@ -19,10 +19,10 @@ use tilo_actions::{
     ActionFailure, ActionKey, ActionOutput, ExecutionLocus, InvocationId, InvocationUpdate,
 };
 use tilo_automation::{
-    ActionCatalog, AskRequest, AutomationInvocationId, Binding,
-    InvocationHooks, InvocationMode, InvocationOutcome, InvocationReport, InvocationTrigger,
-    SHORTCUT_RESOURCE_KIND, SHORTCUT_RUN_ACTION, SHORTCUTS_APP_ID, Selector, Shortcut,
-    ShortcutResolver, Step, StepKind, check, grant, shortcut_id_of, shortcut_resource_id,
+    ActionCatalog, AskRequest, AutomationInvocationId, Binding, InvocationHooks, InvocationMode,
+    InvocationOutcome, InvocationReport, InvocationTrigger, SHORTCUT_RESOURCE_KIND,
+    SHORTCUT_RUN_ACTION, SHORTCUTS_APP_ID, Selector, Shortcut, ShortcutResolver, Step, StepKind,
+    check, grant, shortcut_id_of, shortcut_resource_id,
 };
 use tilo_lock::MutexRecover as _;
 use tilo_person_services::PersonServices;
@@ -234,7 +234,10 @@ impl TurnShortcuts {
     pub async fn visible_shortcuts(&self) -> Vec<(&'static str, Shortcut)> {
         let workspace_list = workspace_shortcuts(&self.workspaces, &self.workspace).await;
         let mut seen: BTreeSet<String> = workspace_list.iter().map(|s| s.id.clone()).collect();
-        let mut out: Vec<_> = workspace_list.into_iter().map(|s| ("workspace", s)).collect();
+        let mut out: Vec<_> = workspace_list
+            .into_iter()
+            .map(|s| ("workspace", s))
+            .collect();
         if let Some(keeper) = self.keeper {
             let svc = PersonServices::of(&self.workspaces);
             for s in svc.person_shortcuts(&keeper, &self.workspace) {
@@ -335,7 +338,10 @@ impl TurnShortcuts {
             obj.remove(field);
         }
         if arg_str(&obj, "id").is_none() {
-            let name = obj.get("name").and_then(Value::as_str).unwrap_or("shortcut");
+            let name = obj
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("shortcut");
             obj.insert("id".into(), Value::String(slugify_shortcut_id(name)));
         }
         let shortcut: Shortcut = match serde_json::from_value(Value::Object(obj)) {
@@ -346,7 +352,11 @@ impl TurnShortcuts {
             .await
     }
 
-    async fn invoke_save_replay(&self, caller: &Caller, request: &InvokeRequest) -> InvocationUpdate {
+    async fn invoke_save_replay(
+        &self,
+        caller: &Caller,
+        request: &InvokeRequest,
+    ) -> InvocationUpdate {
         let invocation = request.invocation;
         let keeper = match self.require_owner(invocation, "saved") {
             Ok(k) => k,
@@ -365,8 +375,8 @@ impl TurnShortcuts {
         let Some(name) = arg_str(args, "name") else {
             return invalid(invocation, "`name` is required");
         };
-        let id = arg_str(args, "id")
-            .map_or_else(|| slugify_shortcut_id(name), str::to_ascii_lowercase);
+        let id =
+            arg_str(args, "id").map_or_else(|| slugify_shortcut_id(name), str::to_ascii_lowercase);
         let overwrite = args
             .get("overwrite")
             .and_then(Value::as_bool)
@@ -455,7 +465,10 @@ impl TurnShortcuts {
     ) -> InvocationUpdate {
         shortcut.id = shortcut.id.trim().to_ascii_lowercase();
         if !is_valid_shortcut_id(&shortcut.id) {
-            return invalid(invocation, format!("shortcut id `{}` is invalid", shortcut.id));
+            return invalid(
+                invocation,
+                format!("shortcut id `{}` is invalid", shortcut.id),
+            );
         }
         let mut all_saved = workspace_shortcuts(&self.workspaces, &self.workspace).await;
         if all_saved.iter().any(|s| s.id == shortcut.id) {
@@ -564,7 +577,12 @@ impl TurnProvider for TurnShortcuts {
         let this = self.clone();
         runtime.spawn(async move {
             let mut rows = library_rows(this.can_manage);
-            rows.extend(this.visible_shortcuts().await.iter().map(|(_, s)| run_row(s)));
+            rows.extend(
+                this.visible_shortcuts()
+                    .await
+                    .iter()
+                    .map(|(_, s)| run_row(s)),
+            );
             completer.complete(Ok(rows));
         });
         Some(answer)
@@ -959,8 +977,12 @@ async fn collect_app_rows(
     caller: &Caller,
     app_id: &str,
 ) -> Vec<CatalogueRow> {
-    let (mut out, mut queue, mut seen_parents, mut pages) =
-        (Vec::new(), VecDeque::from([None::<String>]), BTreeSet::new(), 0usize);
+    let (mut out, mut queue, mut seen_parents, mut pages) = (
+        Vec::new(),
+        VecDeque::from([None::<String>]),
+        BTreeSet::new(),
+        0usize,
+    );
     while let Some(parent) = queue.pop_front() {
         let mut cursor = Vec::new();
         loop {
@@ -1039,11 +1061,13 @@ fn parse_replay_inputs(value: Option<&Value>) -> Result<Vec<ActionParam>, String
                 .get("description")
                 .and_then(Value::as_str)
                 .unwrap_or(name);
-            Ok(if obj.get("required").and_then(Value::as_bool).unwrap_or(true) {
-                ActionParam::required_owned(name.to_owned(), ty, desc.to_owned())
-            } else {
-                ActionParam::optional_owned(name.to_owned(), ty, desc.to_owned())
-            })
+            Ok(
+                if obj.get("required").and_then(Value::as_bool).unwrap_or(true) {
+                    ActionParam::required_owned(name.to_owned(), ty, desc.to_owned())
+                } else {
+                    ActionParam::optional_owned(name.to_owned(), ty, desc.to_owned())
+                },
+            )
         })
         .collect()
 }
@@ -1219,7 +1243,8 @@ async fn build_explicit_replay_steps(
         let obj = raw
             .as_object()
             .ok_or_else(|| format!("step {} must be a JSON object", idx + 1))?;
-        let (app_hint, resource, action) = if let Some(p) = obj.get("path").and_then(Value::as_str) {
+        let (app_hint, resource, action) = if let Some(p) = obj.get("path").and_then(Value::as_str)
+        {
             parse_step_path(p)?
         } else {
             let app = obj
@@ -1243,7 +1268,13 @@ async fn build_explicit_replay_steps(
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        parsed.push((arg_str(obj, "id").map(str::to_owned), app_id, resource, action, args));
+        parsed.push((
+            arg_str(obj, "id").map(str::to_owned),
+            app_id,
+            resource,
+            action,
+            args,
+        ));
     }
     let catalog = collect_catalog(provider, caller, &apps).await;
     let (mut steps, mut step_ids) = (
@@ -1311,7 +1342,12 @@ fn find_action_row<'a>(
     let candidates: Vec<&'a CatalogueRow> = catalog
         .rows()
         .iter()
-        .filter(|r| r.app_id == app_id && r.action.as_ref().is_some_and(|d| d.address.action == action))
+        .filter(|r| {
+            r.app_id == app_id
+                && r.action
+                    .as_ref()
+                    .is_some_and(|d| d.address.action == action)
+        })
         .collect();
     if !resource.is_empty()
         && let Some(exact) = candidates.iter().copied().find(|r| {
@@ -1467,7 +1503,8 @@ mod tests {
             ("bo@example.test".into(), "to".into()),
             ("Friday works!".into(), "body".into()),
         ]);
-        let produced = BTreeMap::from([("send-id-999".into(), ("begin-send".into(), "/send".into()))]);
+        let produced =
+            BTreeMap::from([("send-id-999".into(), ("begin-send".into(), "/send".into()))]);
         let Binding::Object(m) = value_to_trace_binding(
             &json!({"to": "bo@example.test", "body": "Hi: Friday works!", "send": "send-id-999"}),
             &replace,
@@ -1543,7 +1580,10 @@ mod tests {
         );
         assert!(
             !redacted.contains_key("password")
-                && !redacted["nested"].as_object().unwrap().contains_key("token")
+                && !redacted["nested"]
+                    .as_object()
+                    .unwrap()
+                    .contains_key("token")
                 && redacted["nested"]["x"] == 1
         );
     }

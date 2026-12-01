@@ -18,11 +18,12 @@ mod vault;
 
 use std::sync::Arc;
 
+use tilo_action_services::workspace_activity;
 use tilo_actions::ActionParam;
 use tilo_actions::remote::{
     ActionCallError, CatalogueProvider, CatalogueQuery, CatalogueRow, InvokeRequest,
     RemoteActionTarget, asking, person_day, person_device_context, person_imessage,
-    person_profiles, person_telling as assistant_telling, workspace_activity,
+    person_profiles, person_telling as assistant_telling,
 };
 use tilo_workspace_records::models as model_providers;
 use tilo_workspace_service::workspaces::actions::LEARNED;
@@ -268,7 +269,9 @@ impl WorkspaceAnswers for Provided {
             let auth = CallerAuth::Device(certificate);
             if self.provider == tilo_app_id::apps::ASSISTANT {
                 let mut offered = Vec::new();
-                let day_rows = services.day_catalogue_rows(call.workspace, caller, auth).await;
+                let day_rows = services
+                    .day_catalogue_rows(call.workspace, caller, auth)
+                    .await;
                 if !day_rows.is_empty() {
                     offered.push((day::DAY.entry(""), day_rows));
                 }
@@ -467,16 +470,12 @@ impl PersonServices {
                 Self::connections_invoke(self, asked, request).await
             }
             (tilo_app_id::apps::ASSISTANT, _) => match address.resource.as_str() {
-                person_day::RESOURCE => {
-                    self.day_invoke(workspace, caller, auth, request).await
-                }
+                person_day::RESOURCE => self.day_invoke(workspace, caller, auth, request).await,
                 person_profiles::RESOURCE => {
                     self.person_profiles_invoke(workspace, caller, certificate, request)
                         .await
                 }
-                asking::PERMISSIONS => {
-                    self.asking_invoke(workspace, caller, certificate, request)
-                }
+                asking::PERMISSIONS => self.asking_invoke(workspace, caller, certificate, request),
                 person_device_context::RESOURCE => {
                     self.device_context_invoke(workspace, caller, auth, request)
                         .await
@@ -659,8 +658,11 @@ impl PersonServices {
             .await?;
         let person = *resolved.caller.person();
         let mut changes = self.importance_changes();
-        let first = serde_json::to_value(self.importance_of(&person))
-            .map_err(|e| ActionCallError::Refused { reason: e.to_string() })?;
+        let first = serde_json::to_value(self.importance_of(&person)).map_err(|e| {
+            ActionCallError::Refused {
+                reason: e.to_string(),
+            }
+        })?;
         let (live, follows) = tokio::sync::watch::channel(Live::Item(first));
         let services = self.downgrade();
         tokio::spawn(async move {

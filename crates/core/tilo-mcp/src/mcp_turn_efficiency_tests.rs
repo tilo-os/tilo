@@ -57,7 +57,10 @@ fn call_resp(calls: Vec<(&str, Value)>) -> ModelResponse {
 }
 
 fn text_resp(text: &str) -> ModelResponse {
-    resp(vec![Content::Text { text: text.into() }], StopReason::EndTurn)
+    resp(
+        vec![Content::Text { text: text.into() }],
+        StopReason::EndTurn,
+    )
 }
 
 struct TurnDoing {
@@ -213,11 +216,7 @@ impl ActionProvider for EfficiencyProvider {
         self.notes.query(caller, query).map(move |res| {
             res.map(|mut page| {
                 for row in &mut page.rows {
-                    if let Some(a) = row
-                        .action
-                        .as_mut()
-                        .filter(|a| a.address.action == "read")
-                    {
+                    if let Some(a) = row.action.as_mut().filter(|a| a.address.action == "read") {
                         a.contract.tags.push(tilo_actions::DOCUMENT_READ_TAG.into());
                     }
                     if let Some(offered) = row.offered.as_mut() {
@@ -369,9 +368,12 @@ async fn mcp_turn_efficiency_benchmark_achieves_at_least_3x_fewer_rounds() {
             vec!["#fetch(", "#begin-send(", "#save-draft("],
         ),
     ] {
-        let (out, reqs) =
-            run_workflow(&server, vec![call_resp(vec![(tool, input)]), text_resp(reply)], None)
-                .await;
+        let (out, reqs) = run_workflow(
+            &server,
+            vec![call_resp(vec![(tool, input)]), text_resp(reply)],
+            None,
+        )
+        .await;
         assert_eq!((out, reqs.len()), (Outcome::Answered(reply.into()), 2));
         let res = tool_output_text(&reqs[1]);
         for needle in needles {

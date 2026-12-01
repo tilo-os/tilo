@@ -93,14 +93,38 @@ fn insist_params() -> Vec<ActionParam> {
 /// The `so.tilo.assistant` importance & told rows offered to an agent.
 pub(crate) fn assistant_agent_rows(own: bool) -> Vec<CatalogueRow> {
     let mut rows = vec![
-        verb(assistant_telling::READ, "Read importance rule", Read, Vec::new)
-            .row(ASSISTANT_TELLING, assistant_telling::IMPORTANCE, "Importance"),
+        verb(
+            assistant_telling::READ,
+            "Read importance rule",
+            Read,
+            Vec::new,
+        )
+        .row(
+            ASSISTANT_TELLING,
+            assistant_telling::IMPORTANCE,
+            "Importance",
+        ),
     ];
     if own {
         for spec in [
-            verb(assistant_telling::SAY, "Add an importance line", Outside, say_params),
-            verb(assistant_telling::UNSAY, "Remove an importance line", Outside, unsay_params),
-            verb(assistant_telling::SET_FACT, "Set a situation", Outside, set_fact_params),
+            verb(
+                assistant_telling::SAY,
+                "Add an importance line",
+                Outside,
+                say_params,
+            ),
+            verb(
+                assistant_telling::UNSAY,
+                "Remove an importance line",
+                Outside,
+                unsay_params,
+            ),
+            verb(
+                assistant_telling::SET_FACT,
+                "Set a situation",
+                Outside,
+                set_fact_params,
+            ),
             verb(
                 assistant_telling::FORGET_FACT,
                 "Forget a situation",
@@ -120,8 +144,18 @@ pub(crate) fn assistant_agent_rows(own: bool) -> Vec<CatalogueRow> {
         kind: assistant_telling::TOLD,
     };
     for spec in [
-        verb(assistant_telling::TELL, "Tell the person", Outside, tell_params),
-        verb(assistant_telling::INSIST, "Toggle insistence", Outside, insist_params),
+        verb(
+            assistant_telling::TELL,
+            "Tell the person",
+            Outside,
+            tell_params,
+        ),
+        verb(
+            assistant_telling::INSIST,
+            "Toggle insistence",
+            Outside,
+            insist_params,
+        ),
     ] {
         rows.push(spec.row(told_pub, assistant_telling::TOLD, "Told"));
     }

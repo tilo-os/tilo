@@ -14,6 +14,7 @@ use tilo_person_services::PersonServices;
 use tilo_workspace_agent::Agent;
 use tilo_workspace_service::workspaces::Workspaces;
 
+use super::Turn;
 use super::device_context::{
     self, DISTILL_ATTEMPT_TTL, DistillAttemptKey, MAX_DISTILL_ATTEMPT_ENTRIES,
 };
@@ -21,7 +22,6 @@ use super::intro::{
     INTRO_ATTEMPT_TTL, IntroAttemptKey, MAX_INTRO_ATTEMPT_ENTRIES, MAX_NO_MODEL_ENTRIES,
     NO_MODEL_RECHECK, NoModelKey, OFFER_FOLLOWUP_TTL,
 };
-use super::Turn;
 
 pub const MAIL_TOLD: &str = " Your person's mail accounts live on this host under \
      `mail/mail.accounts` (connected account IDs are listed in `Live connections right now`; \
@@ -229,7 +229,9 @@ pub fn format_time_line(day: &Day, zone: &TimeZone, now_ms: i64) -> Option<Strin
         .to_zoned(zone.clone());
     let (h, m, wd) = (zoned.hour(), zoned.minute(), weekday_name(zoned.weekday()));
     if !day.has_schedule() {
-        return Some(format!("It is {h:02}:{m:02} {wd} for your person ({zone_name})."));
+        return Some(format!(
+            "It is {h:02}:{m:02} {wd} for your person ({zone_name})."
+        ));
     }
     let phase = match day.time_at_in(now_ms, zone) {
         DayTime::Work => "in their work hours",
@@ -733,7 +735,15 @@ mod tests {
             "Hi\n\nT\n\nG"
         );
         assert_eq!(
-            attach_live_context_with_device(true, Some("T"), None, Some("S"), None, Some("G"), "Hi"),
+            attach_live_context_with_device(
+                true,
+                Some("T"),
+                None,
+                Some("S"),
+                None,
+                Some("G"),
+                "Hi"
+            ),
             "Hi\n\nT"
         );
         assert!(

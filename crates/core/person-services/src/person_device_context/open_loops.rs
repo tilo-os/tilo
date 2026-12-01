@@ -360,12 +360,7 @@ impl OpenLoopsBook {
                 };
                 Some(StrategicPlanItem {
                     id: ex.map_or_else(
-                        || {
-                            format!(
-                                "plan-{}",
-                                stable_loop_id(&fp).trim_start_matches("loop-")
-                            )
-                        },
+                        || format!("plan-{}", stable_loop_id(&fp).trim_start_matches("loop-")),
                         |e| e.id.clone(),
                     ),
                     fingerprint: fp,
@@ -409,12 +404,7 @@ impl OpenLoopsBook {
                 };
                 Some(OperationalBlockerItem {
                     id: ex.map_or_else(
-                        || {
-                            format!(
-                                "blk-{}",
-                                stable_loop_id(&fp).trim_start_matches("loop-")
-                            )
-                        },
+                        || format!("blk-{}", stable_loop_id(&fp).trim_start_matches("loop-")),
                         |e| e.id.clone(),
                     ),
                     fingerprint: fp,
@@ -438,7 +428,12 @@ impl OpenLoopsBook {
         let count_u32 = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         let snap = WeeklyPulseSnapshot {
             captured_at_ms: now_ms,
-            active_plans: count_u32(self.plans.iter().filter(|p| p.status != "completed").count()),
+            active_plans: count_u32(
+                self.plans
+                    .iter()
+                    .filter(|p| p.status != "completed")
+                    .count(),
+            ),
             active_blockers: count_u32(
                 self.blockers.iter().filter(|b| b.kind == "current").count(),
             ),
@@ -487,10 +482,7 @@ impl OpenLoopsBook {
             a if a.is_empty() => "Personal".to_owned(),
             a => a,
         };
-        let (sub_area, source) = (
-            clean_line(&cand.sub_area, 48),
-            clean_line(&cand.source, 80),
-        );
+        let (sub_area, source) = (clean_line(&cand.sub_area, 48), clean_line(&cand.source, 80));
         let (opened_evidence, watch_for) = (
             clean_line(&cand.opened_evidence, 240),
             clean_line(&cand.watch_for, 160),
@@ -506,8 +498,7 @@ impl OpenLoopsBook {
             .find(|it| it.fingerprint == fp || titles_match(&it.title, &title))
         {
             matched.insert(ex.id.clone());
-            if ex.state == OpenLoopState::Snoozed
-                && ex.snoozed_until_ms.is_some_and(|u| now_ms < u)
+            if ex.state == OpenLoopState::Snoozed && ex.snoozed_until_ms.is_some_and(|u| now_ms < u)
             {
                 ex.last_verified_at_ms = now_ms;
                 return;
@@ -677,11 +668,7 @@ impl OpenLoopsBook {
             close_item(ex, target_state, now_ms, actor, &evidence, &default_ev);
             ex.clone()
         } else {
-            let fp = if ref_fp.is_empty() {
-                ref_lower
-            } else {
-                ref_fp
-            };
+            let fp = if ref_fp.is_empty() { ref_lower } else { ref_fp };
             let created = OpenLoopItem {
                 id: stable_loop_id(&fp),
                 fingerprint: fp,
@@ -822,10 +809,9 @@ pub fn clean_summary_for_turn(summary: &str, book: &OpenLoopsBook) -> String {
 
 #[must_use]
 pub fn format_open_loops_for_turn(book: &OpenLoopsBook, now_ms: i64) -> String {
-    let (mut sections, age_days) = (
-        Vec::new(),
-        |ms: i64| now_ms.saturating_sub(ms).max(0) / 86_400_000,
-    );
+    let (mut sections, age_days) = (Vec::new(), |ms: i64| {
+        now_ms.saturating_sub(ms).max(0) / 86_400_000
+    });
     let plan_lines: Vec<String> = book
         .plans
         .iter()
@@ -1120,7 +1106,11 @@ mod tests {
             )
             .expect("fuzzy");
         assert_eq!(
-            (res.item.id, res.item.state, res.linked_proposal_id.as_deref()),
+            (
+                res.item.id,
+                res.item.state,
+                res.linked_proposal_id.as_deref()
+            ),
             (id, OpenLoopState::Resolved, Some("prop-1"))
         );
         assert!(
@@ -1176,7 +1166,9 @@ mod tests {
             )
             .unwrap();
         let prompt = format_open_loops_for_distillation(&book, t1 + 32 * 86_400_000 + 2_000);
-        assert!(prompt.contains("Learned Dismissal Rules") && prompt.contains("Personal / Promotions"));
+        assert!(
+            prompt.contains("Learned Dismissal Rules") && prompt.contains("Personal / Promotions")
+        );
 
         let mut legacy = OpenLoopsBook::default();
         let _ = legacy
@@ -1219,8 +1211,16 @@ mod tests {
             blind_spots: "Slack not connected".into(),
             preventive_action: "Ping auditor today".into(),
         };
-        book.reconcile_operational_intel(&[plan.clone()], &[blocker.clone()], "Top risk: audit queue", t1);
-        assert_eq!((book.plans.len(), book.blockers.len(), book.pulses.len()), (1, 1, 1));
+        book.reconcile_operational_intel(
+            &[plan.clone()],
+            &[blocker.clone()],
+            "Top risk: audit queue",
+            t1,
+        );
+        assert_eq!(
+            (book.plans.len(), book.blockers.len(), book.pulses.len()),
+            (1, 1, 1)
+        );
         let first_plan_seen = book.plans[0].first_seen_at_ms;
         let first_blk_seen = book.blockers[0].first_seen_at_ms;
 

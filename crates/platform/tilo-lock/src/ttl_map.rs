@@ -243,11 +243,7 @@ mod tests {
         drop(g);
         assert!(set.contains_at(&"k2", Tick(15_000)));
         assert!(!set.contains_at(&"k2", Tick(35_000)));
-        let stale = ClaimGuard::new(
-            &set,
-            "k3",
-            set.try_claim_at("k3", (), Tick(1_000)).unwrap(),
-        );
+        let stale = ClaimGuard::new(&set, "k3", set.try_claim_at("k3", (), Tick(1_000)).unwrap());
         let fresh = set.try_claim_at("k3", (), Tick(35_000)).unwrap();
         drop(stale);
         assert!(set.contains_at(&"k3", Tick(35_000)) && set.release_if(&"k3", fresh));

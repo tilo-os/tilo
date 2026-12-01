@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use tilo_action_policy::Role;
 use serde_json::{Map, Value, json};
+use tilo_action_policy::Role;
 use tilo_actions::contract::{Audience, DOCUMENT_READ_TAG};
 use tilo_actions::remote::ActionCallError as NotTaken;
 use tilo_actions::remote::{
@@ -18,7 +18,9 @@ use tilo_actions::{
 };
 use tilo_person_services::PersonServices;
 use tilo_person_services::person_learned::published;
-use tilo_person_services::person_skills::{self, HandedSkill, NotChanged, Skill, SkillView, Skills};
+use tilo_person_services::person_skills::{
+    self, HandedSkill, NotChanged, Skill, SkillView, Skills,
+};
 use tilo_workspace_agent::Agent;
 use tilo_workspace_service::workspaces::Workspaces;
 
@@ -134,9 +136,10 @@ pub fn skill_fits(skill: &Skill, request: &str) -> bool {
             continue;
         }
         let stem = t.trim_end_matches("ing").trim_end_matches('s');
-        if req_words.iter().any(|w| {
-            *w == t || (stem.len() >= 4 && w.starts_with(stem))
-        }) {
+        if req_words
+            .iter()
+            .any(|w| *w == t || (stem.len() >= 4 && w.starts_with(stem)))
+        {
             matches = matches.saturating_add(1);
             if matches >= 2 {
                 return true;
@@ -149,8 +152,23 @@ pub fn skill_fits(skill: &Skill, request: &str) -> bool {
 fn is_stop_word(word: &str) -> bool {
     matches!(
         word,
-        "this" | "that" | "with" | "from" | "when" | "what" | "they" | "them" | "their"
-            | "have" | "work" | "kind" | "person" | "about" | "into" | "your" | "done"
+        "this"
+            | "that"
+            | "with"
+            | "from"
+            | "when"
+            | "what"
+            | "they"
+            | "them"
+            | "their"
+            | "have"
+            | "work"
+            | "kind"
+            | "person"
+            | "about"
+            | "into"
+            | "your"
+            | "done"
     )
 }
 
@@ -170,7 +188,11 @@ pub fn format_skill_full(skill: &Skill, max_bytes: usize) -> String {
     if !skill.examples.is_empty() {
         out.push_str("\nExamples:");
         for ex in skill.examples.iter().rev().take(6) {
-            let label = if ex.accepted { "More like this" } else { "Less like this" };
+            let label = if ex.accepted {
+                "More like this"
+            } else {
+                "Less like this"
+            };
             let note = if ex.note.trim().is_empty() {
                 String::new()
             } else {
@@ -257,11 +279,7 @@ pub fn keeps(turn: &Turn) -> Option<[u8; 32]> {
 
 #[must_use]
 pub fn told_how(turn: &Turn) -> &'static str {
-    if keeps(turn).is_some() {
-        TOLD_HOW
-    } else {
-        ""
-    }
+    if keeps(turn).is_some() { TOLD_HOW } else { "" }
 }
 
 /// Build the skills prompt block (personal + handed sub-agent + workspace shared) for `turn`.
@@ -301,7 +319,10 @@ pub async fn told_turn_additions(
         .flatten();
         if let Some(handed) = handed
             && let Some(kept) = services.skills_of(&keeper, workspace).await
-            && let Some((_, skill)) = kept.skills.iter().find(|(id, _)| id.as_str() == handed.skill)
+            && let Some((_, skill)) = kept
+                .skills
+                .iter()
+                .find(|(id, _)| id.as_str() == handed.skill)
         {
             let _ = write!(
                 out,
@@ -634,7 +655,12 @@ impl TurnSkills {
             return Ok(read_view(SkillScope::Person, &kept, given));
         }
         match svc
-            .skills_action(&keeper, &self.workspace, Some(&self.agent.id.0), (action, given))
+            .skills_action(
+                &keeper,
+                &self.workspace,
+                Some(&self.agent.id.0),
+                (action, given),
+            )
             .await
         {
             Ok(Some(id)) => {
@@ -659,7 +685,9 @@ impl TurnSkills {
         given: &Map<String, Value>,
     ) -> Result<Result<Value, String>, NotTaken> {
         let Some(sup) = &self.supervision else {
-            return Ok(Err("Workspace skills are not enabled on this server.".to_owned()));
+            return Ok(Err(
+                "Workspace skills are not enabled on this server.".to_owned()
+            ));
         };
         if action == person_skills::READ {
             let kept = sup.workspace_skills().list(&self.workspace);
@@ -676,10 +704,11 @@ impl TurnSkills {
         }
         let mut clean = given.clone();
         clean.remove("model");
-        match sup
-            .workspace_skills()
-            .apply(&self.workspace, Some(&self.agent.id.0), (action, &clean))
-        {
+        match sup.workspace_skills().apply(
+            &self.workspace,
+            Some(&self.agent.id.0),
+            (action, &clean),
+        ) {
             Ok(Some(id)) => {
                 let kept = sup.workspace_skills().list(&self.workspace);
                 Ok(read_view(
@@ -730,7 +759,11 @@ pub fn map_not_changed(not: NotChanged) -> Result<Result<Value, String>, NotTake
     }
 }
 
-pub fn read_view(scope: SkillScope, kept: &Skills, given: &Map<String, Value>) -> Result<Value, String> {
+pub fn read_view(
+    scope: SkillScope,
+    kept: &Skills,
+    given: &Map<String, Value>,
+) -> Result<Value, String> {
     let meta = scope.meta();
     if let Some(named) = arg_str(given, "skill") {
         return kept
@@ -801,8 +834,14 @@ fn scope_param(include_personal: bool) -> ActionParam {
 pub fn rows(include_personal: bool) -> Vec<CatalogueRow> {
     let mut write_params = vec![
         needed("name", "What it is called, in a few words."),
-        needed("work", "The kind of work it is for, in a sentence or two: when it applies."),
-        needed("how", "How that work is done here, step by step where that helps."),
+        needed(
+            "work",
+            "The kind of work it is for, in a sentence or two: when it applies.",
+        ),
+        needed(
+            "how",
+            "How that work is done here, step by step where that helps.",
+        ),
         words("form", "The form the result takes."),
     ];
     let mut correct_params = vec![
@@ -837,12 +876,20 @@ pub fn rows(include_personal: bool) -> Vec<CatalogueRow> {
             write_params,
         ),
         row(
-            (person_skills::CORRECT, "Correct skill", ActionKind::Undoable),
+            (
+                person_skills::CORRECT,
+                "Correct skill",
+                ActionKind::Undoable,
+            ),
             "Correct a skill (personal by default, or workspace-shared with `scope: \"workspace\"`): only what you name changes, and an empty form or model takes it away.",
             correct_params,
         ),
         row(
-            (person_skills::KEEP_EXAMPLE, "Keep example", ActionKind::Undoable),
+            (
+                person_skills::KEEP_EXAMPLE,
+                "Keep example",
+                ActionKind::Undoable,
+            ),
             "Keep an accepted or rejected result as an example on the skill that made it. The newest examples stay.",
             vec![
                 named_param(),
@@ -857,7 +904,11 @@ pub fn rows(include_personal: bool) -> Vec<CatalogueRow> {
             ],
         ),
         row(
-            (person_skills::DROP_EXAMPLE, "Take example out", ActionKind::Undoable),
+            (
+                person_skills::DROP_EXAMPLE,
+                "Take example out",
+                ActionKind::Undoable,
+            ),
             "Take an example out of a skill.",
             vec![
                 named_param(),
@@ -934,8 +985,13 @@ mod tests {
                 .as_object()
                 .cloned()
                 .unwrap();
-            person_skills::apply_skill_verb(&mut book, (person_skills::WRITE, &args), (Some("ada"), at), |_| Ok(()))
-                .unwrap();
+            person_skills::apply_skill_verb(
+                &mut book,
+                (person_skills::WRITE, &args),
+                (Some("ada"), at),
+                |_| Ok(()),
+            )
+            .unwrap();
         }
         book
     }
@@ -950,10 +1006,14 @@ mod tests {
             "Please do a market analysis for bikes.",
             |_| true,
         );
-        assert!(rendered.contains(&format!("{TOLD}{names}{TOLD_IN_FULL}")), "{rendered}");
+        assert!(
+            rendered.contains(&format!("{TOLD}{names}{TOLD_IN_FULL}")),
+            "{rendered}"
+        );
         assert!(rendered.contains("One row per company."), "{rendered}");
 
-        let with_ctx = "Book a table.\n\nWhat you learned about this person:\n- Likes weekly report";
+        let with_ctx =
+            "Book a table.\n\nWhat you learned about this person:\n- Likes weekly report";
         assert_eq!(
             format_for_request(SkillScope::Person, &kept, with_ctx, |_| true),
             format!("{TOLD}{names}")
@@ -968,11 +1028,21 @@ mod tests {
         let mut m2 = Some("Google/g".to_owned());
         handed.apply_model(&mut m1);
         handed.apply_model(&mut m2);
-        assert_eq!((m1.as_deref(), m2.as_deref()), (Some("Anthropic/c"), Some("Google/g")));
+        assert_eq!(
+            (m1.as_deref(), m2.as_deref()),
+            (Some("Anthropic/c"), Some("Google/g"))
+        );
 
         let offered = rows(true);
         assert_eq!(offered.len(), 6);
-        assert!(offered[0].action.as_ref().unwrap().contract.reads_document());
+        assert!(
+            offered[0]
+                .action
+                .as_ref()
+                .unwrap()
+                .contract
+                .reads_document()
+        );
         assert_eq!(
             read_view(SkillScope::Person, &kept, &Map::new()).unwrap()["skills"]
                 .as_array()

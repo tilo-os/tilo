@@ -41,9 +41,9 @@ mod application;
 pub mod asked;
 /// An app's sound output on the device, on the connection its launcher handed it.
 pub mod audio_output;
+pub mod calendar;
 /// An outside service's call carried into a workspace's call, on an app's connection.
 pub mod call;
-pub mod calendar;
 mod caller;
 pub mod mail;
 /// An app's own place in a workspace's call, on the connection its launcher handed it.
@@ -55,6 +55,7 @@ pub mod argument_parts;
 pub mod launch_attestation;
 pub mod signed_invocation;
 pub use signed_invocation::{CallAllowed, SignedCall, SignedInvocation};
+pub mod asking;
 mod catalogue;
 mod changes;
 mod confirmation;
@@ -63,7 +64,6 @@ mod content_link;
 mod content_put;
 mod handed_on;
 mod pending;
-pub mod asking;
 pub mod person_day;
 pub mod person_device_context;
 pub mod person_events;

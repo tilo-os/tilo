@@ -187,14 +187,19 @@ pub struct Fact {
     /// When, in milliseconds since the epoch.
     #[serde(default)]
     pub at_ms: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")] pub source: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] pub expires_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<u64>,
 }
 
 impl Fact {
     #[must_use]
     pub const fn is_active_at(&self, now_ms: u64) -> bool {
-        match self.expires_at_ms { Some(expires) => now_ms < expires, None => true }
+        match self.expires_at_ms {
+            Some(expires) => now_ms < expires,
+            None => true,
+        }
     }
 }
 
@@ -300,11 +305,20 @@ impl Reach {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum DeliveryTier { HoldInLog, BatchAtWindowEnd, BreakthroughNow }
+pub enum DeliveryTier {
+    HoldInLog,
+    BatchAtWindowEnd,
+    BreakthroughNow,
+}
 
 impl DeliveryTier {
     #[must_use]
-    pub fn for_telling(kind: Kind, important: bool, in_quiet: bool, importance: &Importance) -> Self {
+    pub fn for_telling(
+        kind: Kind,
+        important: bool,
+        in_quiet: bool,
+        importance: &Importance,
+    ) -> Self {
         match Reach::of(kind, important) {
             None => Self::HoldInLog,
             Some(r) if !in_quiet || importance.lets_through(r) => Self::BreakthroughNow,
@@ -342,12 +356,17 @@ impl Importance {
 
     #[must_use]
     pub fn fact_at(&self, name: &str, now_ms: u64) -> Option<&Fact> {
-        self.facts.iter().find(|f| same(&f.name, name) && f.is_active_at(now_ms))
+        self.facts
+            .iter()
+            .find(|f| same(&f.name, name) && f.is_active_at(now_ms))
     }
 
     #[must_use]
     pub fn active_facts_at(&self, now_ms: u64) -> Vec<&Fact> {
-        self.facts.iter().filter(|f| f.is_active_at(now_ms)).collect()
+        self.facts
+            .iter()
+            .filter(|f| f.is_active_at(now_ms))
+            .collect()
     }
 
     /// Whether `line` counts now: it waits on nothing, or the situation it
@@ -362,24 +381,47 @@ impl Importance {
 
     #[must_use]
     pub fn holds_at(&self, line: &Line, now_ms: u64) -> bool {
-        line.only_while.as_ref().is_none_or(|h| self.fact_at(&h.fact, now_ms).is_some_and(|f| same(&f.value, &h.is)))
+        line.only_while.as_ref().is_none_or(|h| {
+            self.fact_at(&h.fact, now_ms)
+                .is_some_and(|f| same(&f.value, &h.is))
+        })
     }
 
     /// What the rule says before anybody is asked: nothing at all, nothing
     /// while the situations stand as they do, or that it takes judgement.
     #[must_use]
-    pub fn decided(&self) -> Decided<'_> { self.decided_with(|l| self.holds(l), |n| self.fact(n)) }
+    pub fn decided(&self) -> Decided<'_> {
+        self.decided_with(|l| self.holds(l), |n| self.fact(n))
+    }
 
     #[must_use]
-    pub fn decided_at(&self, now_ms: u64) -> Decided<'_> { self.decided_with(|l| self.holds_at(l, now_ms), |n| self.fact_at(n, now_ms)) }
+    pub fn decided_at(&self, now_ms: u64) -> Decided<'_> {
+        self.decided_with(|l| self.holds_at(l, now_ms), |n| self.fact_at(n, now_ms))
+    }
 
-    fn decided_with<'a>(&'a self, holds: impl Fn(&Line) -> bool, lookup: impl Fn(&str) -> Option<&'a Fact>) -> Decided<'a> {
-        if self.lines.is_empty() { return Decided::NoRule; }
+    fn decided_with<'a>(
+        &'a self,
+        holds: impl Fn(&Line) -> bool,
+        lookup: impl Fn(&str) -> Option<&'a Fact>,
+    ) -> Decided<'a> {
+        if self.lines.is_empty() {
+            return Decided::NoRule;
+        }
         let holding: Vec<&Line> = self.lines.iter().filter(|l| holds(l)).collect();
-        if !holding.is_empty() { return Decided::Judge(holding); }
-        let mut waited = self.lines.iter().filter_map(|l| l.only_while.as_ref()).map(|h| h.fact.as_str());
+        if !holding.is_empty() {
+            return Decided::Judge(holding);
+        }
+        let mut waited = self
+            .lines
+            .iter()
+            .filter_map(|l| l.only_while.as_ref())
+            .map(|h| h.fact.as_str());
         let first = waited.next();
-        Decided::NothingHolds(first.filter(|f| waited.all(|n| same(n, f))).map(|n| lookup(n).map_or((n, ""), |f| (f.name.as_str(), f.value.as_str()))))
+        Decided::NothingHolds(
+            first
+                .filter(|f| waited.all(|n| same(n, f)))
+                .map(|n| lookup(n).map_or((n, ""), |f| (f.name.as_str(), f.value.as_str()))),
+        )
     }
 
     /// Whether a thing that reaches its person by `reach` may break
@@ -641,7 +683,9 @@ pub fn is_notice_only(by: &str) -> bool {
 
 impl Acknowledged {
     #[must_use]
-    pub fn is_notice_only(&self) -> bool { is_notice_only(&self.by) }
+    pub fn is_notice_only(&self) -> bool {
+        is_notice_only(&self.by)
+    }
 }
 
 /// One time a host told a thing outside Tilo.
@@ -720,16 +764,45 @@ pub struct Told {
 }
 
 impl Told {
-    #[must_use] pub const fn is_decision(&self) -> bool { matches!(self.kind, Kind::Question) }
-    #[must_use] pub fn is_resolved(&self) -> bool { self.resolved.is_some() || self.acknowledged.as_ref().is_some_and(|a| !a.is_notice_only()) }
-    #[must_use] pub fn is_settled(&self) -> bool { self.withdrawn_at_ms.is_some() || if self.is_decision() { self.is_resolved() } else { self.acknowledged.is_some() } }
-    #[must_use] pub fn is_pending_decision(&self) -> bool { self.is_decision() && !self.is_resolved() && self.withdrawn_at_ms.is_none() }
-    #[must_use] pub fn waits(&self) -> bool { self.reaches && !self.is_settled() }
+    #[must_use]
+    pub const fn is_decision(&self) -> bool {
+        matches!(self.kind, Kind::Question)
+    }
+    #[must_use]
+    pub fn is_resolved(&self) -> bool {
+        self.resolved.is_some()
+            || self
+                .acknowledged
+                .as_ref()
+                .is_some_and(|a| !a.is_notice_only())
+    }
+    #[must_use]
+    pub fn is_settled(&self) -> bool {
+        self.withdrawn_at_ms.is_some()
+            || if self.is_decision() {
+                self.is_resolved()
+            } else {
+                self.acknowledged.is_some()
+            }
+    }
+    #[must_use]
+    pub fn is_pending_decision(&self) -> bool {
+        self.is_decision() && !self.is_resolved() && self.withdrawn_at_ms.is_none()
+    }
+    #[must_use]
+    pub fn waits(&self) -> bool {
+        self.reaches && !self.is_settled()
+    }
 
     #[must_use]
     pub fn settled_at_ms(&self) -> Option<u64> {
         let answered = if self.is_decision() {
-            self.resolved.as_ref().map(|a| a.at_ms).or_else(|| self.acknowledged.as_ref().filter(|a| !a.is_notice_only()).map(|a| a.at_ms))
+            self.resolved.as_ref().map(|a| a.at_ms).or_else(|| {
+                self.acknowledged
+                    .as_ref()
+                    .filter(|a| !a.is_notice_only())
+                    .map(|a| a.at_ms)
+            })
         } else {
             self.acknowledged.as_ref().map(|a| a.at_ms)
         };
@@ -983,27 +1056,71 @@ mod tests {
 
     #[test]
     fn decisions_settlement_temp_facts_and_delivery_tier() {
-        let ack = |at_ms, by: &str| Acknowledged { at_ms, device: "phone".into(), by: by.into() };
-        let mut q = Told { id: "q1".into(), kind: Kind::Question, reaches: true, ..Told::default() };
+        let ack = |at_ms, by: &str| Acknowledged {
+            at_ms,
+            device: "phone".into(),
+            by: by.into(),
+        };
+        let mut q = Told {
+            id: "q1".into(),
+            kind: Kind::Question,
+            reaches: true,
+            ..Told::default()
+        };
         for by in [BY_OPENED, BY_DISMISSED, "", "  Opened  ", "DISMISSED"] {
             q.acknowledged = Some(ack(100, by));
-            assert!(q.waits() && q.is_pending_decision() && !q.is_resolved() && q.settled_at_ms().is_none() && q.waited_at(100));
+            assert!(
+                q.waits()
+                    && q.is_pending_decision()
+                    && !q.is_resolved()
+                    && q.settled_at_ms().is_none()
+                    && q.waited_at(100)
+            );
         }
         q.resolved = Some(ack(250, BY_ANSWERED));
-        assert!(!q.waits() && q.is_resolved() && q.settled_at_ms() == Some(250) && q.waited_at(250) && !q.waited_at(251));
+        assert!(
+            !q.waits()
+                && q.is_resolved()
+                && q.settled_at_ms() == Some(250)
+                && q.waited_at(250)
+                && !q.waited_at(251)
+        );
         for (w, want) in [(Some(180), 180), (Some(400), 250)] {
-            let item = Told { withdrawn_at_ms: w, ..q.clone() };
+            let item = Told {
+                withdrawn_at_ms: w,
+                ..q.clone()
+            };
             assert_eq!(item.settled_at_ms(), Some(want));
         }
-        let legacy = Told { kind: Kind::Question, reaches: true, acknowledged: Some(ack(300, "approve")), ..Told::default() };
+        let legacy = Told {
+            kind: Kind::Question,
+            reaches: true,
+            acknowledged: Some(ack(300, "approve")),
+            ..Told::default()
+        };
         assert!(!legacy.waits() && legacy.is_resolved() && legacy.settled_at_ms() == Some(300));
-        let acks = [None, Some(ack(100, "")), Some(ack(100, BY_OPENED)), Some(ack(100, BY_DISMISSED)), Some(ack(100, BY_ANSWERED))];
+        let acks = [
+            None,
+            Some(ack(100, "")),
+            Some(ack(100, BY_OPENED)),
+            Some(ack(100, BY_DISMISSED)),
+            Some(ack(100, BY_ANSWERED)),
+        ];
         for kind in [Kind::Question, Kind::Reminder, Kind::News, Kind::Brief] {
             for a in &acks {
                 for r in [None, Some(ack(150, BY_ANSWERED))] {
                     for w in [None, Some(120)] {
                         for reaches in [false, true] {
-                            let t = Told { id: "c".into(), kind, at_ms: 50, reaches, acknowledged: a.clone(), resolved: r.clone(), withdrawn_at_ms: w, ..Told::default() };
+                            let t = Told {
+                                id: "c".into(),
+                                kind,
+                                at_ms: 50,
+                                reaches,
+                                acknowledged: a.clone(),
+                                resolved: r.clone(),
+                                withdrawn_at_ms: w,
+                                ..Told::default()
+                            };
                             assert_eq!(t.settled_at_ms().is_some(), t.is_settled());
                             assert_eq!(t.waited_at(u64::MAX), t.waits());
                         }
@@ -1012,23 +1129,65 @@ mod tests {
             }
         }
         assert!(Insisting::default().checked().is_ok());
-        assert!(Insisting { every_secs: 5, times: 3 }.checked().is_err());
-        assert!(Insisting { every_secs: 600, times: 1000 }.checked().is_err());
+        assert!(
+            Insisting {
+                every_secs: 5,
+                times: 3
+            }
+            .checked()
+            .is_err()
+        );
+        assert!(
+            Insisting {
+                every_secs: 600,
+                times: 1000
+            }
+            .checked()
+            .is_err()
+        );
 
-        let temp = Fact { name: "energy".into(), value: "fried".into(), source: Some("inferred".into()), expires_at_ms: Some(10_000), ..Fact::default() };
+        let temp = Fact {
+            name: "energy".into(),
+            value: "fried".into(),
+            source: Some("inferred".into()),
+            expires_at_ms: Some(10_000),
+            ..Fact::default()
+        };
         assert!(temp.is_active_at(9_999) && !temp.is_active_at(10_000));
-        let rule = Importance { lines: vec![line("Urgent", Some(("energy", "fried")))], facts: vec![temp], ..Importance::default() };
+        let rule = Importance {
+            lines: vec![line("Urgent", Some(("energy", "fried")))],
+            facts: vec![temp],
+            ..Importance::default()
+        };
         assert!(matches!(rule.decided_at(5_000), Decided::Judge(_)));
-        assert_eq!(rule.decided_at(10_000), Decided::NothingHolds(Some(("energy", ""))));
+        assert_eq!(
+            rule.decided_at(10_000),
+            Decided::NothingHolds(Some(("energy", "")))
+        );
 
         use DeliveryTier::{BatchAtWindowEnd, BreakthroughNow, HoldInLog};
         assert!(HoldInLog < BatchAtWindowEnd && BatchAtWindowEnd < BreakthroughNow);
         let mut imp = Importance::default();
-        assert_eq!(DeliveryTier::for_telling(Kind::News, false, false, &imp), HoldInLog);
-        assert_eq!(DeliveryTier::for_telling(Kind::News, true, false, &imp), BreakthroughNow);
-        assert_eq!(DeliveryTier::for_telling(Kind::News, true, true, &imp), BatchAtWindowEnd);
+        assert_eq!(
+            DeliveryTier::for_telling(Kind::News, false, false, &imp),
+            HoldInLog
+        );
+        assert_eq!(
+            DeliveryTier::for_telling(Kind::News, true, false, &imp),
+            BreakthroughNow
+        );
+        assert_eq!(
+            DeliveryTier::for_telling(Kind::News, true, true, &imp),
+            BatchAtWindowEnd
+        );
         imp.through_quiet.push(Reach::Reminder);
-        assert_eq!(DeliveryTier::for_telling(Kind::Reminder, false, true, &imp), BreakthroughNow);
-        assert_eq!(DeliveryTier::for_telling(Kind::Question, false, true, &imp), BatchAtWindowEnd);
+        assert_eq!(
+            DeliveryTier::for_telling(Kind::Reminder, false, true, &imp),
+            BreakthroughNow
+        );
+        assert_eq!(
+            DeliveryTier::for_telling(Kind::Question, false, true, &imp),
+            BatchAtWindowEnd
+        );
     }
 }

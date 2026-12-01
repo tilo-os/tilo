@@ -5,7 +5,11 @@ use tilo_person_services::model_answers::protocol::{ModelError, Usage};
 use super::*;
 
 fn asked(body: &Value) -> Asked {
-    match wanted("POST", "/v1/messages?beta=true", body.to_string().as_bytes()) {
+    match wanted(
+        "POST",
+        "/v1/messages?beta=true",
+        body.to_string().as_bytes(),
+    ) {
         Ok(Wanted::Message(a)) => *a,
         other => panic!("expected message, got {other:?}"),
     }
@@ -139,8 +143,20 @@ fn anthropic_request_translation_defaults_errors_and_count() {
     );
 
     for (m, p, b, st, kind) in [
-        ("POST", "/v1/messages", &b"not json"[..], 400, "invalid_request_error"),
-        ("POST", "/v1/messages", &b"{\"model\":\"m\"}"[..], 400, "invalid_request_error"),
+        (
+            "POST",
+            "/v1/messages",
+            &b"not json"[..],
+            400,
+            "invalid_request_error",
+        ),
+        (
+            "POST",
+            "/v1/messages",
+            &b"{\"model\":\"m\"}"[..],
+            400,
+            "invalid_request_error",
+        ),
         (
             "POST",
             "/v1/messages",
@@ -209,7 +225,10 @@ fn anthropic_response_streaming_and_refusals() {
     );
     assert_eq!(said["stop_reason"], "tool_use");
     let w = whole(&said);
-    assert_eq!((w.status, w.content_type()), (200, Some("application/json")));
+    assert_eq!(
+        (w.status, w.content_type()),
+        (200, Some("application/json"))
+    );
 
     let evs = stream(&events(&said));
     assert_eq!(
@@ -333,7 +352,10 @@ fn anthropic_response_streaming_and_refusals() {
         let (s, kind, w) = refused(&r, None);
         assert_eq!((s, kind, w.is_empty()), (es, ek, false), "{r:?}");
     }
-    assert_eq!(stream(&failure_event("billing_error", &words))[0].0, "error");
+    assert_eq!(
+        stream(&failure_event("billing_error", &words))[0].0,
+        "error"
+    );
     assert_eq!(
         (stream(PING)[0].0.as_str(), stream_begins()),
         ("ping", (200, "text/event-stream"))

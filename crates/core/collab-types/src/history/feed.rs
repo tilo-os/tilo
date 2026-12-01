@@ -106,7 +106,11 @@ impl ChangeLog {
             let Some(now) = revision(route) else {
                 continue;
             };
-            if self.seen.get(route).is_some_and(|seen| seen.revision == now) {
+            if self
+                .seen
+                .get(route)
+                .is_some_and(|seen| seen.revision == now)
+            {
                 continue;
             }
             let previous = self.seen.remove(route);

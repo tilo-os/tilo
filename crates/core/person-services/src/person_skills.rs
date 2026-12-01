@@ -246,7 +246,10 @@ struct Forget {
 
 #[must_use]
 pub fn is_verb(action: &str) -> bool {
-    matches!(action, WRITE | CORRECT | KEEP_EXAMPLE | DROP_EXAMPLE | FORGET)
+    matches!(
+        action,
+        WRITE | CORRECT | KEEP_EXAMPLE | DROP_EXAMPLE | FORGET
+    )
 }
 
 pub fn apply_skill_verb(
@@ -296,10 +299,7 @@ pub fn apply_skill_verb(
             let id = named_in(book, &a.skill)?;
             if let Some(new_name) = a.name.as_deref() {
                 let checked = said(new_name, "a skill has a name")?;
-                if book
-                    .named(&checked)
-                    .is_some_and(|(other, _)| other != id)
-                {
+                if book.named(&checked).is_some_and(|(other, _)| other != id) {
                     return Err(NotChanged::Refused(format!(
                         "a skill named {checked:?} is already kept"
                     )));
@@ -554,13 +554,16 @@ mod tests {
     #[test]
     fn skill_verbs_round_trip_and_validate() {
         let mut book = Skills::default();
-        let write = json!({"name": "Release Notes", "work": "Draft release notes", "how": "Short bullets"})
-            .as_object()
-            .cloned()
-            .unwrap();
-        let id = apply_skill_verb(&mut book, (WRITE, &write), (Some("assistant"), 100), |_| Ok(()))
-            .unwrap()
-            .unwrap();
+        let write =
+            json!({"name": "Release Notes", "work": "Draft release notes", "how": "Short bullets"})
+                .as_object()
+                .cloned()
+                .unwrap();
+        let id = apply_skill_verb(&mut book, (WRITE, &write), (Some("assistant"), 100), |_| {
+            Ok(())
+        })
+        .unwrap()
+        .unwrap();
         assert_eq!(book.len(), 1);
         let ex = json!({"skill": "release notes", "text": "- Shipped X", "accepted": true, "note": "Crisp"})
             .as_object()
@@ -575,7 +578,10 @@ mod tests {
             .unwrap();
         apply_skill_verb(&mut book, (DROP_EXAMPLE, &drop_ex), (None, 300), |_| Ok(())).unwrap();
         assert!(book.get(&id).unwrap().examples.is_empty());
-        let forget = json!({"skill": "Release Notes"}).as_object().cloned().unwrap();
+        let forget = json!({"skill": "Release Notes"})
+            .as_object()
+            .cloned()
+            .unwrap();
         apply_skill_verb(&mut book, (FORGET, &forget), (None, 400), |_| Ok(())).unwrap();
         assert!(book.is_empty());
     }

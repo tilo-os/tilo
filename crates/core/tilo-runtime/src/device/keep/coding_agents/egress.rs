@@ -326,10 +326,13 @@ fn handle_dev_auth(
     let broker = &cfg.broker;
     let is_get = asked.method.eq_ignore_ascii_case("GET");
     let ans = match path {
-        "/v1/ssh/identities" if is_get => {
-            EndpointAnswer::json(200, &json!({ "identities": broker.ssh_identities(&caller) }))
+        "/v1/ssh/identities" if is_get => EndpointAnswer::json(
+            200,
+            &json!({ "identities": broker.ssh_identities(&caller) }),
+        ),
+        "/v1/dev-auth" if is_get => {
+            EndpointAnswer::json(200, &json!(broker.dev_auth_summary(&caller)))
         }
-        "/v1/dev-auth" if is_get => EndpointAnswer::json(200, &json!(broker.dev_auth_summary(&caller))),
         "/v1/dev-auth/gitconfig" if is_get => {
             let base = asked
                 .headers
@@ -673,10 +676,12 @@ mod tests {
             &live,
         );
         assert_eq!(proxied.status, 200);
-        assert!(proxied
-            .headers
-            .iter()
-            .any(|(k, v)| k == "x-tilo-truncated" && v == "true"));
+        assert!(
+            proxied
+                .headers
+                .iter()
+                .any(|(k, v)| k == "x-tilo-truncated" && v == "true")
+        );
         assert_eq!(
             String::from_utf8(proxied.body).unwrap(),
             "ok https://api.github.com/repos/tilo/big?page=2"
@@ -730,9 +735,11 @@ mod tests {
             &live,
         );
         assert_eq!(gitcfg.status, 200);
-        assert!(String::from_utf8(gitcfg.body)
-            .unwrap()
-            .contains("http://127.0.0.1:9999/v1/proxy/gh-token/github.com/"));
+        assert!(
+            String::from_utf8(gitcfg.body)
+                .unwrap()
+                .contains("http://127.0.0.1:9999/v1/proxy/gh-token/github.com/")
+        );
 
         let sign_ok = h(
             &EndpointRequest {
@@ -740,7 +747,12 @@ mod tests {
                 path: "/v1/ssh/sign".into(),
                 headers: vec![],
             },
-            &serde_json::to_vec(&SshSignRequest { item_id: "ssh-1".into(), host: "github.com".into(), data_base64: "aGk=".into() }).unwrap(),
+            &serde_json::to_vec(&SshSignRequest {
+                item_id: "ssh-1".into(),
+                host: "github.com".into(),
+                data_base64: "aGk=".into(),
+            })
+            .unwrap(),
             &live,
         );
         assert_eq!(sign_ok.status, 200);
@@ -751,7 +763,12 @@ mod tests {
                 path: "/v1/ssh/sign".into(),
                 headers: vec![],
             },
-            &serde_json::to_vec(&SshSignRequest { item_id: "ssh-1".into(), host: "prod.example".into(), data_base64: "aGk=".into() }).unwrap(),
+            &serde_json::to_vec(&SshSignRequest {
+                item_id: "ssh-1".into(),
+                host: "prod.example".into(),
+                data_base64: "aGk=".into(),
+            })
+            .unwrap(),
             &live,
         );
         assert_eq!(sign_need.status, 403);

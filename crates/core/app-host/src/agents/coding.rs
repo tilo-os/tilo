@@ -18,8 +18,7 @@ use super::supervision::drift::{DriftSignal, DriftWatch};
 pub const EGRESS_WAY: &str = "egress";
 pub const CODING_PROVIDER: &str = "tilo.coding";
 pub const CODING_START: &str = "start";
-pub const NO_TURN: &str =
-    "This agent has no turn going: it acts only while it answers a message.";
+pub const NO_TURN: &str = "This agent has no turn going: it acts only while it answers a message.";
 
 pub const DEV_AUTH_EGRESS_INSTRUCTION: &str = "\
 Server-brokered developer credentials are available through $TILO_EGRESS_URL without exposing raw \
@@ -100,7 +99,12 @@ pub trait CodingHost: Send + Sync {
     fn start_session(&self, request: CodingStartRequest) -> Result<String, String>;
     fn stop_session(&self, workspace: &str, agent_id: &str) -> Result<(), String>;
     fn spent_micros(&self, workspace: &str, agent_id: &str) -> Option<u64>;
-    fn cleanup_worktree(&self, workspace: &str, repository: &str, directory: &str) -> Result<(), String>;
+    fn cleanup_worktree(
+        &self,
+        workspace: &str,
+        repository: &str,
+        directory: &str,
+    ) -> Result<(), String>;
 }
 
 /// JSON-RPC error payload returned when a coding harness invokes Tilo tools outside an active turn.

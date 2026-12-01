@@ -161,8 +161,7 @@ impl PersonServices {
             }
         }
 
-        let (mut seen, mut mcp_ready, mut mcp_pending) =
-            (BTreeSet::new(), Vec::new(), Vec::new());
+        let (mut seen, mut mcp_ready, mut mcp_pending) = (BTreeSet::new(), Vec::new(), Vec::new());
         if let Some(ws) = workspace {
             collect_mcp_connections(
                 &self.workspace_root(ws),
@@ -404,7 +403,9 @@ fn safe_distill_mcp_arguments(
     if !read_only || !TOKENS.iter().any(|tok| lower.contains(tok)) {
         return None;
     }
-    let props = schema.get("properties").and_then(serde_json::Value::as_object);
+    let props = schema
+        .get("properties")
+        .and_then(serde_json::Value::as_object);
     let required: Vec<&str> = schema
         .get("required")
         .and_then(serde_json::Value::as_array)
@@ -430,7 +431,8 @@ fn safe_distill_mcp_arguments(
             serde_json::json!(15)
         } else if ["state", "status"].contains(&key.as_str()) && ty != Some("integer") {
             serde_json::json!("open")
-        } else if ["include_archived", "archived"].contains(&key.as_str()) && ty == Some("boolean") {
+        } else if ["include_archived", "archived"].contains(&key.as_str()) && ty == Some("boolean")
+        {
             serde_json::json!(false)
         } else {
             return None;
@@ -642,9 +644,7 @@ mod tests {
             mcp_command_priority("list_overdue_blockers")
                 < mcp_command_priority("list_pull_requests")
         );
-        assert!(
-            mcp_command_priority("list_pull_requests") < mcp_command_priority("list_projects")
-        );
+        assert!(mcp_command_priority("list_pull_requests") < mcp_command_priority("list_projects"));
         assert_eq!(
             normalize_mail_thread_subject("Re: AW: Fwd: Contract Q4"),
             "contract q4"

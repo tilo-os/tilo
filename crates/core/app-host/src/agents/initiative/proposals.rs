@@ -197,7 +197,12 @@ impl Book {
             .ok_or_else(|| "you keep no such proposal here".into())
     }
 
-    pub(super) fn accept(&mut self, id: &str, always: bool, now_ms: i64) -> Result<Proposal, String> {
+    pub(super) fn accept(
+        &mut self,
+        id: &str,
+        always: bool,
+        now_ms: i64,
+    ) -> Result<Proposal, String> {
         let p = self.get_mut(id)?;
         match p.state {
             State::Declined => {
@@ -414,13 +419,22 @@ mod tests {
         b2.decline("a", 3).unwrap();
         assert!(b2.listed().kinds[0].declined == 1 && b2.accept("a", false, 4).is_err());
         prop(&mut b2, "tidy", "Files", "b").unwrap();
-        assert_eq!(b2.accept("b", false, 5).map(|p| p.state), Ok(State::Accepted));
-        assert_eq!(b2.accept("b", false, 6).map(|p| p.decided_at_ms), Ok(Some(5)));
+        assert_eq!(
+            b2.accept("b", false, 5).map(|p| p.state),
+            Ok(State::Accepted)
+        );
+        assert_eq!(
+            b2.accept("b", false, 6).map(|p| p.decided_at_ms),
+            Ok(Some(5))
+        );
         assert!(b2.decline("b", 7).is_err() && b2.decline("nobody", 8).is_err());
         b2.set_up_as("b", "ev".into());
         b2.waits_again("b");
         assert_eq!(
-            (b2.get("b").unwrap().state, b2.get("b").unwrap().set_up.clone()),
+            (
+                b2.get("b").unwrap().state,
+                b2.get("b").unwrap().set_up.clone()
+            ),
             (State::Proposed, None)
         );
         b2.waits_again("a");
@@ -443,7 +457,10 @@ mod tests {
             ..wanted("file-receipts", "Ev")
         })
         .unwrap();
-        assert_eq!(b3.propose(ev_p, "c".into(), None, 3).unwrap().state, State::Proposed);
+        assert_eq!(
+            b3.propose(ev_p, "c".into(), None, 3).unwrap().state,
+            State::Proposed
+        );
         b3.ask_first("file-receipts");
         assert_eq!(
             prop(&mut b3, "file-receipts", "May", "d").unwrap().state,
@@ -452,7 +469,10 @@ mod tests {
 
         let mut b4 = Book::default();
         let first = prop(&mut b4, "tidy", "Tidy the notes", "a").unwrap();
-        assert_eq!(prop(&mut b4, "tidy", "  Tidy   the notes ", "b").unwrap(), first);
+        assert_eq!(
+            prop(&mut b4, "tidy", "  Tidy   the notes ", "b").unwrap(),
+            first
+        );
         for n in 1..pi::MAX_WAITING {
             prop(&mut b4, "tidy", &format!("T {n}"), &n.to_string()).unwrap();
         }
@@ -490,7 +510,12 @@ mod tests {
                 b5.get("c").unwrap().state,
                 b5.get("e").unwrap().state
             ),
-            (State::Accepted, State::Declined, State::Proposed, State::Proposed)
+            (
+                State::Accepted,
+                State::Declined,
+                State::Proposed,
+                State::Proposed
+            )
         );
         assert!(!b5.reconcile(
             |i| if i == "issues/b" {
@@ -508,8 +533,22 @@ mod tests {
             event: None,
         };
         assert_eq!(checked(base()).unwrap().why, "A B");
-        assert!(checked(Propose { kind: " - ".into(), ..base() }).unwrap_err().contains("short word"));
-        assert!(checked(Propose { title: " ".into(), ..base() }).unwrap_err().contains("title"));
+        assert!(
+            checked(Propose {
+                kind: " - ".into(),
+                ..base()
+            })
+            .unwrap_err()
+            .contains("short word")
+        );
+        assert!(
+            checked(Propose {
+                title: " ".into(),
+                ..base()
+            })
+            .unwrap_err()
+            .contains("title")
+        );
         assert!(
             checked(Propose {
                 why: "x".repeat(pi::MAX_WHY_CHARS.saturating_add(1)),

@@ -26,18 +26,12 @@ const OPENAI_SPEC: ParseSpec = ParseSpec {
 
 #[must_use]
 pub fn failure(status: u16, kind: &str, words: &str) -> Answer {
-    json_reply(
-        status,
-        &json!({"error": {"message": words, "type": kind}}),
-    )
+    json_reply(status, &json!({"error": {"message": words, "type": kind}}))
 }
 
 #[must_use]
 pub fn failure_event(kind: &str, words: &str) -> Vec<u8> {
-    sse_data_frames(
-        &[&json!({"error": {"message": words, "type": kind}})],
-        true,
-    )
+    sse_data_frames(&[&json!({"error": {"message": words, "type": kind}})], true)
 }
 
 #[must_use]
@@ -280,10 +274,7 @@ pub fn events(completion: &Value) -> Vec<u8> {
     let finish = choice.and_then(|c| c.get("finish_reason")).unwrap_or(&stop);
     let mut delta = Map::new();
     delta.insert("role".into(), json!("assistant"));
-    if let Some(c) = msg
-        .and_then(|m| m.get("content"))
-        .filter(|c| !c.is_null())
-    {
+    if let Some(c) = msg.and_then(|m| m.get("content")).filter(|c| !c.is_null()) {
         delta.insert("content".into(), c.clone());
     }
     if let Some(calls) = msg
@@ -437,7 +428,10 @@ mod tests {
             &ModelRefusal::Provider(ModelError::new(ErrorKind::TimedOut)),
             None,
         );
-        assert_eq!((st, kind, PING), (503, "server_error", b": ping\n\n".as_slice()));
+        assert_eq!(
+            (st, kind, PING),
+            (503, "server_error", b": ping\n\n".as_slice())
+        );
         let (st_offline, kind_offline, _) = refused(
             &ModelRefusal::DeviceOffline {
                 device: "Studio".into(),

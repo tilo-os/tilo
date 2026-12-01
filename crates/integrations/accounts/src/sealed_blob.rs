@@ -143,8 +143,7 @@ mod tests {
         );
         std::fs::remove_file(dir.join(secret_vault::KEY_FILE)).unwrap();
         assert!(
-            read(&dir, "mac-1", 1024 * 1024).is_err()
-                && write(&dir, "mac-2", b"{}", 1024).is_err()
+            read(&dir, "mac-1", 1024 * 1024).is_err() && write(&dir, "mac-2", b"{}", 1024).is_err()
         );
         remove(&dir, "missing").unwrap();
         remove_all(&dir).unwrap();

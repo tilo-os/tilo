@@ -127,7 +127,11 @@ impl TurnLoopState {
             .note_hint(reply_if_ok, reply_if_asked);
     }
 
-    pub fn note_tool_outcome(&self, call: &ToolCall, answer: &Answer) -> Option<(DriftSignal, u32)> {
+    pub fn note_tool_outcome(
+        &self,
+        call: &ToolCall,
+        answer: &Answer,
+    ) -> Option<(DriftSignal, u32)> {
         self.finish.lock_recover().note_outcome(answer);
         let signal = self.drift.lock_recover().observe(call, answer)?;
         let mut count = self.drift_alerts.lock_recover();
@@ -187,10 +191,7 @@ mod tests {
             "tilo_do",
             json!({"path": "mail/inbox#list-messages"})
         )));
-        assert!(!state.can_run_in_parallel(&call(
-            "tilo_do",
-            json!({"path": "mail/inbox#send"})
-        )));
+        assert!(!state.can_run_in_parallel(&call("tilo_do", json!({"path": "mail/inbox#send"}))));
 
         state.on_round_calls_start();
         state.note_hint(Some("Done in 1 round.".into()), None);

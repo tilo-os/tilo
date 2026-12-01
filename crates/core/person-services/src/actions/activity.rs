@@ -1,8 +1,9 @@
 //! Catalogue rows for `tilo.activity / workspace.activity`.
 
+use tilo_action_services::workspace_activity;
 use tilo_actions::ActionKind::Read;
 use tilo_actions::ParamType::{Boolean, Integer};
-use tilo_actions::remote::{Caller, CatalogueRow, workspace_activity};
+use tilo_actions::remote::{Caller, CatalogueRow};
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_service::workspaces::actions::Publisher;
 
@@ -88,10 +89,7 @@ impl PersonServices {
         caller: &Caller,
         auth: CallerAuth<'_>,
     ) -> Vec<CatalogueRow> {
-        let Ok(resolved) = self
-            .resolve_person_caller(workspace_id, caller, auth)
-            .await
-        else {
+        let Ok(resolved) = self.resolve_person_caller(workspace_id, caller, auth).await else {
             return Vec::new();
         };
         Self::filter_hosted_rows(auth, resolved.caller.workspace(), agent_rows(), |_| true)

@@ -46,7 +46,10 @@ impl EndpointAnswer {
     pub fn plain(status: u16, text: &str) -> Self {
         Self {
             status,
-            headers: vec![("content-type".to_owned(), "text/plain; charset=utf-8".to_owned())],
+            headers: vec![(
+                "content-type".to_owned(),
+                "text/plain; charset=utf-8".to_owned(),
+            )],
             body: text.as_bytes().to_vec(),
         }
     }

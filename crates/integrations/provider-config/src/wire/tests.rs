@@ -605,16 +605,16 @@ fn a_chat_call_that_carries_no_arguments_is_a_call_with_none() {
             chunk(&json!({"tool_calls":[frag]}), &Value::Null),
             chunk(&json!({}), &json!("tool_calls")),
         ];
-        let ans = read(Api::Chat, &sse(&events, false), 7, &turns()).0.unwrap();
+        let ans = read(Api::Chat, &sse(&events, false), 7, &turns())
+            .0
+            .unwrap();
         let calls = ans.tool_calls().unwrap();
         assert_eq!(
             (calls[0].name.as_str(), &calls[0].input),
             ("lookup", &json!({}))
         );
     }
-    let whole = |args: &str| {
-        json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"lookup","arguments":args}}]}}]})
-    };
+    let whole = |args: &str| json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"lookup","arguments":args}}]}}]});
     assert_eq!(
         chat::response(&whole(""), false)
             .unwrap()
@@ -690,7 +690,9 @@ fn chat_calls_that_share_one_number_are_told_apart_by_their_ids() {
         ),
         chunk(&json!({}), &json!("tool_calls")),
     ];
-    let ans = read(Api::Chat, &sse(&split, false), 11, &turns()).0.unwrap();
+    let ans = read(Api::Chat, &sse(&split, false), 11, &turns())
+        .0
+        .unwrap();
     let calls = ans.tool_calls().unwrap();
     assert_eq!((calls.len(), &calls[1].input), (2, &json!({"count": 3})));
     let folded = json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"lookup","arguments":"{\"count\":1}{\"count\":2}"}}]}}]});

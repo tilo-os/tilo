@@ -289,7 +289,9 @@ impl crate::PersonServices {
                 call_arguments,
             } => {
                 let call = call_made(connection, command, call_arguments)?;
-                said(connections::call_with_pace((&root, vault), &reach, paces, calling, call).await)
+                said(
+                    connections::call_with_pace((&root, vault), &reach, paces, calling, call).await,
+                )
             }
             ConnectionsAction::Refresh { connection } => said(
                 connections::refresh_with_pace((&root, vault), &reach, paces, &connection, calling)
@@ -411,7 +413,10 @@ impl crate::PersonServices {
             vault,
             &reach,
             (&self.inner.connection_paces, &self.inner.sign_in_begun),
-            (&origin, connections::sign_in::SuppliedClient::new(client_id, None)),
+            (
+                &origin,
+                connections::sign_in::SuppliedClient::new(client_id, None),
+            ),
         )
         .await
     }

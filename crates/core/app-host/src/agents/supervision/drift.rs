@@ -48,9 +48,9 @@ impl DriftSignal {
             } => format!(
                 "Stopped after repeating `{tool}` ({target}) {count} times without progress."
             ),
-            Self::SustainedErrors { count } => format!(
-                "Stopped after {count} consecutive tool errors without making progress."
-            ),
+            Self::SustainedErrors { count } => {
+                format!("Stopped after {count} consecutive tool errors without making progress.")
+            }
         }
     }
 }
@@ -179,8 +179,14 @@ mod tests {
             pictures: Vec::new(),
             is_error: false,
         };
-        assert!(w.observe(&call("tilo_read", "notes/missing"), &err).is_none());
-        assert!(w.observe(&call("tilo_read", "notes/missing"), &err).is_none());
+        assert!(
+            w.observe(&call("tilo_read", "notes/missing"), &err)
+                .is_none()
+        );
+        assert!(
+            w.observe(&call("tilo_read", "notes/missing"), &err)
+                .is_none()
+        );
         assert!(matches!(
             w.observe(&call("tilo_read", "notes/missing"), &err),
             Some(DriftSignal::RepeatedFailure { count: 3, .. })

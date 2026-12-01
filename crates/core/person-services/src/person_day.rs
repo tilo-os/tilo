@@ -64,10 +64,7 @@ pub(crate) struct DayStore {
 
 impl DayStore {
     fn day_for(&self, profile_id: &str) -> Day {
-        self.profiles
-            .get(profile_id)
-            .cloned()
-            .unwrap_or_default()
+        self.profiles.get(profile_id).cloned().unwrap_or_default()
     }
 
     fn day_mut(&mut self, profile_id: &str) -> &mut Day {
@@ -233,12 +230,10 @@ impl PersonServices {
     }
 
     fn day_profile_id(&self, person: &[u8; 32], workspace: Option<&str>) -> String {
-        workspace
-            .filter(|ws| !ws.is_empty())
-            .map_or_else(
-                || DEFAULT_PROFILE_ID.to_owned(),
-                |ws| self.profile_id_for_workspace(person, ws),
-            )
+        workspace.filter(|ws| !ws.is_empty()).map_or_else(
+            || DEFAULT_PROFILE_ID.to_owned(),
+            |ws| self.profile_id_for_workspace(person, ws),
+        )
     }
 
     fn load_day_for_profile(&self, person: &[u8; 32], profile_id: &str) -> (Day, Option<TimeZone>) {
@@ -445,11 +440,7 @@ impl PersonServices {
             .map(|(d, _)| d)
     }
 
-    pub async fn mark_intro_offered(
-        &self,
-        person: &[u8; 32],
-        now_ms: i64,
-    ) -> Result<bool, String> {
+    pub async fn mark_intro_offered(&self, person: &[u8; 32], now_ms: i64) -> Result<bool, String> {
         self.mark_intro_offered_in(person, None, now_ms).await
     }
 
@@ -478,7 +469,15 @@ impl PersonServices {
             workspace,
             true,
             tilo_clock::unix_now_ms_i64(),
-            |i| matches!(i, Intro::Paused { reoffered: false, .. }),
+            |i| {
+                matches!(
+                    i,
+                    Intro::Paused {
+                        reoffered: false,
+                        ..
+                    }
+                )
+            },
         )
     }
 
@@ -601,10 +600,7 @@ impl PersonServices {
         caller: &Caller,
         auth: CallerAuth<'_>,
     ) -> Vec<CatalogueRow> {
-        let Ok(resolved) = self
-            .resolve_person_caller(workspace_id, caller, auth)
-            .await
-        else {
+        let Ok(resolved) = self.resolve_person_caller(workspace_id, caller, auth).await else {
             return Vec::new();
         };
         let Some(own) = resolved.caller.agent_own() else {
@@ -645,17 +641,35 @@ mod tests {
 
         let mut day = Day::default();
         assert!(apply_set_zone(&mut day, "america/new_york", Origin::Device).unwrap());
-        assert_eq!((day.zone.as_str(), day.zone_by), ("America/New_York", Origin::Device));
+        assert_eq!(
+            (day.zone.as_str(), day.zone_by),
+            ("America/New_York", Origin::Device)
+        );
         assert!(apply_set_zone(&mut day, "europe/berlin", Origin::Person).unwrap());
         assert!(!apply_set_zone(&mut day, "Asia/Tokyo", Origin::Device).unwrap());
         assert_eq!(day.zone, "Europe/Berlin");
         assert!(apply_set_zone(&mut day, "Asia/Tokyo", Origin::Agent).unwrap());
-        assert_eq!((day.zone.as_str(), day.zone_by), ("Asia/Tokyo", Origin::Agent));
+        assert_eq!(
+            (day.zone.as_str(), day.zone_by),
+            ("Asia/Tokyo", Origin::Agent)
+        );
 
         assert!(apply_pause_intro(&mut day, false, 1_000).unwrap());
-        assert_eq!(day.intro, Intro::Paused { at_ms: 1_000, reoffered: false });
+        assert_eq!(
+            day.intro,
+            Intro::Paused {
+                at_ms: 1_000,
+                reoffered: false
+            }
+        );
         assert!(apply_pause_intro(&mut day, true, 2_000).unwrap());
-        assert_eq!(day.intro, Intro::Paused { at_ms: 1_000, reoffered: true });
+        assert_eq!(
+            day.intro,
+            Intro::Paused {
+                at_ms: 1_000,
+                reoffered: true
+            }
+        );
         assert!(apply_start_intro(&mut day, 3_000).unwrap());
         assert!(apply_finish_intro(&mut day, 4_000).unwrap());
         assert!(apply_pause_intro(&mut day, false, 5_000).is_err());

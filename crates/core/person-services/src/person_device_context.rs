@@ -232,7 +232,9 @@ fn parse_iso_utc_epoch_ms(raw: &str) -> Option<i64> {
                 tz.get(4..6).unwrap_or("").parse::<i64>(),
             )
         {
-            let offset = oh.saturating_mul(3_600).saturating_add(om.saturating_mul(60));
+            let offset = oh
+                .saturating_mul(3_600)
+                .saturating_add(om.saturating_mul(60));
             secs = if sign == '+' {
                 secs.saturating_sub(offset)
             } else {
@@ -463,7 +465,9 @@ impl PersonServices {
         _workspace: Option<&str>,
     ) -> DeviceContextStatus {
         let mut status = self.load_device_context_store(person).status();
-        self.inner.device_context_runtime.overlay(person, &mut status);
+        self.inner
+            .device_context_runtime
+            .overlay(person, &mut status);
         status
     }
 
@@ -582,7 +586,10 @@ impl PersonServices {
         explicit_resolved: &[DistilledResolution],
     ) -> Result<ReconciledOpenLoops, String> {
         self.mutate_open_loops(person, true, |b, now| {
-            Ok((b.reconcile_distillation(incoming, explicit_resolved, now), true))
+            Ok((
+                b.reconcile_distillation(incoming, explicit_resolved, now),
+                true,
+            ))
         })
         .await
     }
@@ -656,7 +663,9 @@ impl PersonServices {
     ) -> Option<PendingDeviceDistillation> {
         let state = self.load_device_context_store(person);
         let chosen = state.devices.values().max_by_key(|d| d.updated_at_ms)?;
-        let live = self.person_live_connections_summary(person, workspace).await;
+        let live = self
+            .person_live_connections_summary(person, workspace)
+            .await;
         if chosen.distillation_pending
             || (live.mail_accounts.is_empty()
                 && live.calendar_accounts.is_empty()
@@ -665,7 +674,11 @@ impl PersonServices {
             return None;
         }
         let now_ms = DeviceContextRuntime::now_ms();
-        let has_active = !self.read_device_open_loops(person).view(false, now_ms).active.is_empty();
+        let has_active = !self
+            .read_device_open_loops(person)
+            .view(false, now_ms)
+            .active
+            .is_empty();
         let gap = if has_active {
             min_interval_ms
         } else {
@@ -804,7 +817,8 @@ impl PersonServices {
                 };
                 let mut line = format!("- [{}] {} ({timing})", ev.start_iso, ev.title.trim());
                 if !ev.attendees.is_empty() {
-                    let people: Vec<&str> = ev.attendees.iter().take(6).map(String::as_str).collect();
+                    let people: Vec<&str> =
+                        ev.attendees.iter().take(6).map(String::as_str).collect();
                     let _ = write!(line, " with {}", people.join(", "));
                 }
                 if !ev.location.trim().is_empty() {
@@ -862,7 +876,9 @@ impl PersonServices {
             },
         )?;
         let mut status = store.status();
-        self.inner.device_context_runtime.overlay(person, &mut status);
+        self.inner
+            .device_context_runtime
+            .overlay(person, &mut status);
         Ok(status)
     }
 
@@ -898,7 +914,9 @@ impl PersonServices {
             .map(|(id, summary)| {
                 let sections = match filter_source {
                     None => DeviceContextSections::default(),
-                    Some(None) => bounded_all_sections_overview(&self.read_sealed_sections(person, id)),
+                    Some(None) => {
+                        bounded_all_sections_overview(&self.read_sealed_sections(person, id))
+                    }
                     Some(Some(src)) => self.read_sealed_sections(person, id).filtered(Some(src)),
                 };
                 DeviceContextView {
@@ -995,7 +1013,8 @@ impl PersonServices {
             ("device-context", ERR_META_TOO_LARGE),
             |store| {
                 let device_id = args.device_id.clone();
-                if !store.devices.contains_key(&device_id) && store.devices.len() >= MAX_DEVICES
+                if !store.devices.contains_key(&device_id)
+                    && store.devices.len() >= MAX_DEVICES
                     && let Some(oldest) = store
                         .devices
                         .iter()
@@ -1005,10 +1024,16 @@ impl PersonServices {
                     store.devices.remove(&oldest);
                 }
                 let prev = store.devices.get(&device_id).cloned();
-                let distilled_hash = prev.as_ref().map(|d| d.distilled_hash.clone()).unwrap_or_default();
+                let distilled_hash = prev
+                    .as_ref()
+                    .map(|d| d.distilled_hash.clone())
+                    .unwrap_or_default();
                 let distilled_at_ms = prev.as_ref().map_or(0, |d| d.distilled_at_ms);
                 let distilled_facts_count = prev.as_ref().map_or(0, |d| d.distilled_facts_count);
-                let prev_summary = prev.as_ref().map(|d| d.life_summary.clone()).unwrap_or_default();
+                let prev_summary = prev
+                    .as_ref()
+                    .map(|d| d.life_summary.clone())
+                    .unwrap_or_default();
                 let life_summary = if prev_summary.trim().is_empty() || distilled_at_ms == 0 {
                     fallback_summary
                 } else {
@@ -1047,12 +1072,16 @@ impl PersonServices {
             );
         }
         if let Some(zone) = maybe_zone
-            && let Err(error) = self.set_device_zone_if_unset(person, workspace, &zone).await
+            && let Err(error) = self
+                .set_device_zone_if_unset(person, workspace, &zone)
+                .await
         {
             tracing::warn!(%error, "device context sync could not record device time zone");
         }
         let mut status = store.status();
-        self.inner.device_context_runtime.overlay(person, &mut status);
+        self.inner
+            .device_context_runtime
+            .overlay(person, &mut status);
         Ok(status)
     }
 
@@ -1070,8 +1099,10 @@ impl PersonServices {
         let guard = lock.lock().await;
         let current = self.load_device_context_store(person);
         let dir = self.device_context_blob_dir(person);
-        let mut updated_sections: BTreeMap<String, (Vec<ContextSource>, BTreeMap<String, u32>, String)> =
-            BTreeMap::new();
+        let mut updated_sections: BTreeMap<
+            String,
+            (Vec<ContextSource>, BTreeMap<String, u32>, String),
+        > = BTreeMap::new();
         if let Some(src) = args.source {
             let ids: Vec<String> = match args.device_id.as_deref() {
                 Some(id) => vec![id.to_owned()],
@@ -1124,7 +1155,9 @@ impl PersonServices {
         )?;
         drop(guard);
         let mut status = store.status();
-        self.inner.device_context_runtime.overlay(person, &mut status);
+        self.inner
+            .device_context_runtime
+            .overlay(person, &mut status);
         Ok(status)
     }
 
@@ -1140,13 +1173,17 @@ impl PersonServices {
             request.target.address.action.as_str(),
         );
         match act {
-            person_device_context::STATUS => {
-                answer(&Ok::<_, String>(self.person_device_context_status(person, workspace)))
-            }
+            person_device_context::STATUS => answer(&Ok::<_, String>(
+                self.person_device_context_status(person, workspace),
+            )),
             person_device_context::READ => {
                 let args: ReadDeviceContext =
                     argument_or_default(request, "optional device id and section")?;
-                answer(&self.read_sections_view(person, &self.load_device_context_store(person), &args))
+                answer(&self.read_sections_view(
+                    person,
+                    &self.load_device_context_store(person),
+                    &args,
+                ))
             }
             person_device_context::SEARCH => {
                 let args: SearchDeviceContext = argument(request, "a search query")?;
@@ -1176,7 +1213,9 @@ impl PersonServices {
                 } else {
                     self.inner.device_context.notify();
                 }
-                answer(&Ok::<_, String>(self.person_device_context_status(person, workspace)))
+                answer(&Ok::<_, String>(
+                    self.person_device_context_status(person, workspace),
+                ))
             }
             person_device_context::OPEN_LOOPS => {
                 let args: OpenLoopsQuery =
@@ -1190,7 +1229,10 @@ impl PersonServices {
                 &self
                     .resolve_device_open_loop(
                         person,
-                        &argument(request, "loopRef (id or title), status, and optional evidence")?,
+                        &argument(
+                            request,
+                            "loopRef (id or title), status, and optional evidence",
+                        )?,
                         by.unwrap_or("person"),
                     )
                     .await,
@@ -1212,12 +1254,19 @@ impl PersonServices {
                 caller,
                 auth,
                 request,
-                (person_device_context::PROVIDER, person_device_context::RESOURCE),
+                (
+                    person_device_context::PROVIDER,
+                    person_device_context::RESOURCE,
+                ),
                 |r, a| caller_may_device_context(&r.caller, a),
             )
             .await?;
-        self.invoke_device_context_action(&resolved.caller, Some(resolved.caller.workspace()), request)
-            .await
+        self.invoke_device_context_action(
+            &resolved.caller,
+            Some(resolved.caller.workspace()),
+            request,
+        )
+        .await
     }
 
     pub(crate) async fn device_context_catalogue_rows(
@@ -1226,10 +1275,7 @@ impl PersonServices {
         caller: &Caller,
         auth: CallerAuth<'_>,
     ) -> Vec<CatalogueRow> {
-        let Ok(resolved) = self
-            .resolve_person_caller(workspace_id, caller, auth)
-            .await
-        else {
+        let Ok(resolved) = self.resolve_person_caller(workspace_id, caller, auth).await else {
             return Vec::new();
         };
         if resolved.caller.agent_own() != Some(true) {

@@ -31,51 +31,102 @@ pub const MAX_SEARCH_HITS: usize = 60;
 pub const MAX_QUERY_BYTES: usize = 200;
 pub const PARTIAL_UPLOAD_HASH: &str = "uploading";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(rename_all = "kebab-case")]
-pub enum ContextSource { #[default] Profile, Contacts, Calendar, Reminders, Messages, Notes, Mail, Browsing, Apps, Files }
+pub enum ContextSource {
+    #[default]
+    Profile,
+    Contacts,
+    Calendar,
+    Reminders,
+    Messages,
+    Notes,
+    Mail,
+    Browsing,
+    Apps,
+    Files,
+}
 
 impl ContextSource {
     pub const ALL: [Self; 10] = [
-        Self::Profile, Self::Contacts, Self::Calendar, Self::Reminders, Self::Messages,
-        Self::Notes, Self::Mail, Self::Browsing, Self::Apps, Self::Files,
+        Self::Profile,
+        Self::Contacts,
+        Self::Calendar,
+        Self::Reminders,
+        Self::Messages,
+        Self::Notes,
+        Self::Mail,
+        Self::Browsing,
+        Self::Apps,
+        Self::Files,
     ];
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Profile => "profile", Self::Contacts => "contacts", Self::Calendar => "calendar",
-            Self::Reminders => "reminders", Self::Messages => "messages", Self::Notes => "notes",
-            Self::Mail => "mail", Self::Browsing => "browsing", Self::Apps => "apps", Self::Files => "files",
+            Self::Profile => "profile",
+            Self::Contacts => "contacts",
+            Self::Calendar => "calendar",
+            Self::Reminders => "reminders",
+            Self::Messages => "messages",
+            Self::Notes => "notes",
+            Self::Mail => "mail",
+            Self::Browsing => "browsing",
+            Self::Apps => "apps",
+            Self::Files => "files",
         }
     }
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
         let t = raw.trim();
-        Self::ALL.into_iter().find(|s| t.eq_ignore_ascii_case(s.as_str()))
+        Self::ALL
+            .into_iter()
+            .find(|s| t.eq_ignore_ascii_case(s.as_str()))
     }
 }
 impl fmt::Display for ContextSource {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(self.as_str()) }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 #[must_use]
 pub fn is_valid_device_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= MAX_DEVICE_ID_BYTES && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    !id.is_empty()
+        && id.len() <= MAX_DEVICE_ID_BYTES
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
 #[must_use]
-pub fn truncate_utf8(text: &str, max_bytes: usize) -> String { crate::text::clip_bytes(text, max_bytes).to_owned() }
+pub fn truncate_utf8(text: &str, max_bytes: usize) -> String {
+    crate::text::clip_bytes(text, max_bytes).to_owned()
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum OpenLoopState { #[default] Open, WaitingOnOther, NeedsVerification, Resolved, Dismissed, Snoozed }
+pub enum OpenLoopState {
+    #[default]
+    Open,
+    WaitingOnOther,
+    NeedsVerification,
+    Resolved,
+    Dismissed,
+    Snoozed,
+}
 
 impl OpenLoopState {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Open => "open", Self::WaitingOnOther => "waiting-on-other", Self::NeedsVerification => "needs-verification",
-            Self::Resolved => "resolved", Self::Dismissed => "dismissed", Self::Snoozed => "snoozed",
+            Self::Open => "open",
+            Self::WaitingOnOther => "waiting-on-other",
+            Self::NeedsVerification => "needs-verification",
+            Self::Resolved => "resolved",
+            Self::Dismissed => "dismissed",
+            Self::Snoozed => "snoozed",
         }
     }
     #[must_use]
@@ -91,9 +142,16 @@ impl OpenLoopState {
         }
     }
     #[must_use]
-    pub const fn is_active(self) -> bool { matches!(self, Self::Open | Self::WaitingOnOther | Self::NeedsVerification) }
+    pub const fn is_active(self) -> bool {
+        matches!(
+            self,
+            Self::Open | Self::WaitingOnOther | Self::NeedsVerification
+        )
+    }
     #[must_use]
-    pub const fn is_closed(self) -> bool { matches!(self, Self::Resolved | Self::Dismissed) }
+    pub const fn is_closed(self) -> bool {
+        matches!(self, Self::Resolved | Self::Dismissed)
+    }
 }
 
 wire_structs! {
@@ -191,23 +249,54 @@ wire_structs! {
     camel ResolveLoopResult { item: OpenLoopItem, @opt linked_proposal_id: Option<String> }
 }
 
-fn push_line(lines: &mut Vec<String>, label: &str, sep: &str, items: impl IntoIterator<Item = String>) {
+fn push_line(
+    lines: &mut Vec<String>,
+    label: &str,
+    sep: &str,
+    items: impl IntoIterator<Item = String>,
+) {
     let vals: Vec<String> = items.into_iter().filter(|s| !s.is_empty()).collect();
-    if !vals.is_empty() { lines.push(format!("{label}: {}.", vals.join(sep))); }
+    if !vals.is_empty() {
+        lines.push(format!("{label}: {}.", vals.join(sep)));
+    }
 }
-fn first_non_empty<'a>(a: &'a str, b: &'a str) -> &'a str { let a = a.trim(); if a.is_empty() { b.trim() } else { a } }
+fn first_non_empty<'a>(a: &'a str, b: &'a str) -> &'a str {
+    let a = a.trim();
+    if a.is_empty() { b.trim() } else { a }
+}
 
-struct SearchSink<'a> { device: &'a str, terms: Vec<String>, filter: Option<ContextSource>, cap: usize, hits: Vec<SearchHit>, total: u32 }
+struct SearchSink<'a> {
+    device: &'a str,
+    terms: Vec<String>,
+    filter: Option<ContextSource>,
+    cap: usize,
+    hits: Vec<SearchHit>,
+    total: u32,
+}
 impl SearchSink<'_> {
-    fn allows(&self, src: ContextSource) -> bool { self.filter.is_none_or(|w| w == src) }
-    fn check(&mut self, source: ContextSource, haystack: &str, title: &str, detail: String, date_iso: &str) {
+    fn allows(&self, src: ContextSource) -> bool {
+        self.filter.is_none_or(|w| w == src)
+    }
+    fn check(
+        &mut self,
+        source: ContextSource,
+        haystack: &str,
+        title: &str,
+        detail: String,
+        date_iso: &str,
+    ) {
         let lower = haystack.to_ascii_lowercase();
-        if !self.terms.iter().all(|term| lower.contains(term)) { return; }
+        if !self.terms.iter().all(|term| lower.contains(term)) {
+            return;
+        }
         self.total = self.total.saturating_add(1);
         if self.hits.len() < self.cap {
             self.hits.push(SearchHit {
-                device_name: self.device.to_owned(), source,
-                title: truncate_utf8(title, 180), detail: truncate_utf8(&detail, 360), date_iso: date_iso.to_owned(),
+                device_name: self.device.to_owned(),
+                source,
+                title: truncate_utf8(title, 180),
+                detail: truncate_utf8(&detail, 360),
+                date_iso: date_iso.to_owned(),
             });
         }
     }
@@ -218,49 +307,154 @@ impl DeviceContextSections {
     pub fn present_sources(&self) -> Vec<ContextSource> {
         [
             (ContextSource::Profile, self.profile.is_some()),
-            (ContextSource::Contacts, self.contacts.as_ref().is_some_and(|v| !v.is_empty())),
-            (ContextSource::Calendar, self.calendar.as_ref().is_some_and(|c| !c.calendars.is_empty() || !c.events.is_empty() || !c.recurring_routines.is_empty() || c.inferred_workdays.is_some())),
-            (ContextSource::Reminders, self.reminders.as_ref().is_some_and(|v| !v.is_empty())),
-            (ContextSource::Messages, self.messages.as_ref().is_some_and(|v| !v.is_empty())),
-            (ContextSource::Notes, self.notes.as_ref().is_some_and(|v| !v.is_empty())),
-            (ContextSource::Mail, self.mail.as_ref().is_some_and(|v| !v.is_empty())),
-            (ContextSource::Browsing, self.browsing.as_ref().is_some_and(|b| !b.top_domains.is_empty() || !b.recent_pages.is_empty() || !b.bookmarks.is_empty())),
-            (ContextSource::Apps, self.apps.as_ref().is_some_and(|a| !a.apps.is_empty())),
-            (ContextSource::Files, self.files.as_ref().is_some_and(|v| !v.is_empty())),
-        ].into_iter().filter_map(|(src, ok)| ok.then_some(src)).collect()
+            (
+                ContextSource::Contacts,
+                self.contacts.as_ref().is_some_and(|v| !v.is_empty()),
+            ),
+            (
+                ContextSource::Calendar,
+                self.calendar.as_ref().is_some_and(|c| {
+                    !c.calendars.is_empty()
+                        || !c.events.is_empty()
+                        || !c.recurring_routines.is_empty()
+                        || c.inferred_workdays.is_some()
+                }),
+            ),
+            (
+                ContextSource::Reminders,
+                self.reminders.as_ref().is_some_and(|v| !v.is_empty()),
+            ),
+            (
+                ContextSource::Messages,
+                self.messages.as_ref().is_some_and(|v| !v.is_empty()),
+            ),
+            (
+                ContextSource::Notes,
+                self.notes.as_ref().is_some_and(|v| !v.is_empty()),
+            ),
+            (
+                ContextSource::Mail,
+                self.mail.as_ref().is_some_and(|v| !v.is_empty()),
+            ),
+            (
+                ContextSource::Browsing,
+                self.browsing.as_ref().is_some_and(|b| {
+                    !b.top_domains.is_empty()
+                        || !b.recent_pages.is_empty()
+                        || !b.bookmarks.is_empty()
+                }),
+            ),
+            (
+                ContextSource::Apps,
+                self.apps.as_ref().is_some_and(|a| !a.apps.is_empty()),
+            ),
+            (
+                ContextSource::Files,
+                self.files.as_ref().is_some_and(|v| !v.is_empty()),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(src, ok)| ok.then_some(src))
+        .collect()
     }
 
     #[must_use]
     pub fn item_counts(&self) -> BTreeMap<String, u32> {
         [
             (ContextSource::Profile, usize::from(self.profile.is_some())),
-            (ContextSource::Contacts, self.contacts.as_ref().map_or(0, Vec::len)),
-            (ContextSource::Calendar, self.calendar.as_ref().map_or(0, |c| c.events.len().max(c.calendars.len()))),
-            (ContextSource::Reminders, self.reminders.as_ref().map_or(0, Vec::len)),
-            (ContextSource::Messages, self.messages.as_ref().map_or(0, Vec::len)),
-            (ContextSource::Notes, self.notes.as_ref().map_or(0, Vec::len)),
+            (
+                ContextSource::Contacts,
+                self.contacts.as_ref().map_or(0, Vec::len),
+            ),
+            (
+                ContextSource::Calendar,
+                self.calendar
+                    .as_ref()
+                    .map_or(0, |c| c.events.len().max(c.calendars.len())),
+            ),
+            (
+                ContextSource::Reminders,
+                self.reminders.as_ref().map_or(0, Vec::len),
+            ),
+            (
+                ContextSource::Messages,
+                self.messages.as_ref().map_or(0, Vec::len),
+            ),
+            (
+                ContextSource::Notes,
+                self.notes.as_ref().map_or(0, Vec::len),
+            ),
             (ContextSource::Mail, self.mail.as_ref().map_or(0, Vec::len)),
-            (ContextSource::Browsing, self.browsing.as_ref().map_or(0, |b| b.top_domains.len().saturating_add(b.bookmarks.len()))),
-            (ContextSource::Apps, self.apps.as_ref().map_or(0, |a| a.apps.len())),
-            (ContextSource::Files, self.files.as_ref().map_or(0, Vec::len)),
-        ].into_iter().filter(|(_, n)| *n > 0)
-            .map(|(src, n)| (src.as_str().to_owned(), u32::try_from(n).unwrap_or(u32::MAX))).collect()
+            (
+                ContextSource::Browsing,
+                self.browsing
+                    .as_ref()
+                    .map_or(0, |b| b.top_domains.len().saturating_add(b.bookmarks.len())),
+            ),
+            (
+                ContextSource::Apps,
+                self.apps.as_ref().map_or(0, |a| a.apps.len()),
+            ),
+            (
+                ContextSource::Files,
+                self.files.as_ref().map_or(0, Vec::len),
+            ),
+        ]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(src, n)| {
+            (
+                src.as_str().to_owned(),
+                u32::try_from(n).unwrap_or(u32::MAX),
+            )
+        })
+        .collect()
     }
 
     #[must_use]
     pub fn filtered(&self, source: Option<ContextSource>) -> Self {
         match source {
             None => self.clone(),
-            Some(ContextSource::Profile) => Self { profile: self.profile.clone(), ..Self::default() },
-            Some(ContextSource::Contacts) => Self { contacts: self.contacts.clone(), ..Self::default() },
-            Some(ContextSource::Calendar) => Self { calendar: self.calendar.clone(), ..Self::default() },
-            Some(ContextSource::Reminders) => Self { reminders: self.reminders.clone(), ..Self::default() },
-            Some(ContextSource::Messages) => Self { messages: self.messages.clone(), ..Self::default() },
-            Some(ContextSource::Notes) => Self { notes: self.notes.clone(), ..Self::default() },
-            Some(ContextSource::Mail) => Self { mail: self.mail.clone(), ..Self::default() },
-            Some(ContextSource::Browsing) => Self { browsing: self.browsing.clone(), ..Self::default() },
-            Some(ContextSource::Apps) => Self { apps: self.apps.clone(), ..Self::default() },
-            Some(ContextSource::Files) => Self { files: self.files.clone(), ..Self::default() },
+            Some(ContextSource::Profile) => Self {
+                profile: self.profile.clone(),
+                ..Self::default()
+            },
+            Some(ContextSource::Contacts) => Self {
+                contacts: self.contacts.clone(),
+                ..Self::default()
+            },
+            Some(ContextSource::Calendar) => Self {
+                calendar: self.calendar.clone(),
+                ..Self::default()
+            },
+            Some(ContextSource::Reminders) => Self {
+                reminders: self.reminders.clone(),
+                ..Self::default()
+            },
+            Some(ContextSource::Messages) => Self {
+                messages: self.messages.clone(),
+                ..Self::default()
+            },
+            Some(ContextSource::Notes) => Self {
+                notes: self.notes.clone(),
+                ..Self::default()
+            },
+            Some(ContextSource::Mail) => Self {
+                mail: self.mail.clone(),
+                ..Self::default()
+            },
+            Some(ContextSource::Browsing) => Self {
+                browsing: self.browsing.clone(),
+                ..Self::default()
+            },
+            Some(ContextSource::Apps) => Self {
+                apps: self.apps.clone(),
+                ..Self::default()
+            },
+            Some(ContextSource::Files) => Self {
+                files: self.files.clone(),
+                ..Self::default()
+            },
         }
     }
 
@@ -270,112 +464,429 @@ impl DeviceContextSections {
         if let Some(p) = &self.profile {
             let mut id = Vec::new();
             let name = first_non_empty(&p.full_name, &p.git_name);
-            if !name.is_empty() { id.push(name.to_owned()); }
+            if !name.is_empty() {
+                id.push(name.to_owned());
+            }
             match (p.job_title.trim(), p.organization.trim()) {
                 (j, o) if !j.is_empty() && !o.is_empty() => id.push(format!("{j} at {o}")),
                 ("", o) if !o.is_empty() => id.push(o.to_owned()),
                 (j, "") if !j.is_empty() => id.push(j.to_owned()),
                 _ => {}
             }
-            if !p.timezone.trim().is_empty() { id.push(format!("timezone {}", p.timezone.trim())); }
-            if !p.languages.is_empty() { id.push(format!("languages: {}", p.languages.iter().take(3).map(String::as_str).collect::<Vec<_>>().join(", "))); }
+            if !p.timezone.trim().is_empty() {
+                id.push(format!("timezone {}", p.timezone.trim()));
+            }
+            if !p.languages.is_empty() {
+                id.push(format!(
+                    "languages: {}",
+                    p.languages
+                        .iter()
+                        .take(3)
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
             push_line(&mut lines, "Identity & locale", "; ", id);
         }
-        if let Some(a) = &self.apps { push_line(&mut lines, "Primary Mac apps & tools", ", ", a.apps.iter().take(10).map(|x| x.name.clone())); }
-        if let Some(f) = &self.files { push_line(&mut lines, "Active local projects & folders", ", ", f.iter().filter(|x| x.kind == "git-repo" || x.kind == "folder").take(8).map(|x| x.name.clone())); }
+        if let Some(a) = &self.apps {
+            push_line(
+                &mut lines,
+                "Primary Mac apps & tools",
+                ", ",
+                a.apps.iter().take(10).map(|x| x.name.clone()),
+            );
+        }
+        if let Some(f) = &self.files {
+            push_line(
+                &mut lines,
+                "Active local projects & folders",
+                ", ",
+                f.iter()
+                    .filter(|x| x.kind == "git-repo" || x.kind == "folder")
+                    .take(8)
+                    .map(|x| x.name.clone()),
+            );
+        }
         if let Some(c) = &self.calendar {
-            let parts = [("calendars", &c.calendars), ("recurring", &c.recurring_routines), ("frequent meeting collaborators", &c.frequent_collaborators)]
-                .into_iter().filter(|(_, xs)| !xs.is_empty())
-                .map(|(lbl, xs)| format!("{lbl}: {}", xs.iter().take(6).map(String::as_str).collect::<Vec<_>>().join(", ")));
+            let parts = [
+                ("calendars", &c.calendars),
+                ("recurring", &c.recurring_routines),
+                ("frequent meeting collaborators", &c.frequent_collaborators),
+            ]
+            .into_iter()
+            .filter(|(_, xs)| !xs.is_empty())
+            .map(|(lbl, xs)| {
+                format!(
+                    "{lbl}: {}",
+                    xs.iter()
+                        .take(6)
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            });
             push_line(&mut lines, "Calendar signals", "; ", parts);
         }
-        if let Some(r) = &self.reminders { push_line(&mut lines, "Open reminders", "; ", r.iter().filter(|x| !x.completed).map(|x| x.title.trim().to_owned()).filter(|s| !s.is_empty()).take(6)); }
-        if let Some(m) = &self.messages { push_line(&mut lines, "Frequent recent Messages contacts", ", ", m.iter().take(8).map(|x| first_non_empty(&x.contact_name, &x.handle).to_owned())); }
-        if let Some(c) = &self.contacts {
-            push_line(&mut lines, "Key contacts", ", ", c.iter().filter(|x| !x.is_me && !x.name.trim().is_empty() && (!x.relationships.is_empty() || !x.organization.is_empty())).take(8).map(|x| {
-                let tag = if x.relationships.is_empty() { x.organization.trim().to_owned() } else { x.relationships.join("/") };
-                format!("{} ({tag})", x.name.trim())
-            }));
+        if let Some(r) = &self.reminders {
+            push_line(
+                &mut lines,
+                "Open reminders",
+                "; ",
+                r.iter()
+                    .filter(|x| !x.completed)
+                    .map(|x| x.title.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .take(6),
+            );
         }
-        if let Some(n) = &self.notes { push_line(&mut lines, "Recent Apple Notes", "; ", n.iter().take(8).map(|x| x.title.trim().to_owned())); }
-        if let Some(m) = &self.mail { push_line(&mut lines, "Recent Apple Mail correspondents", ", ", m.iter().take(6).map(|x| first_non_empty(&x.sender, &x.sender_address).to_owned())); }
-        if let Some(b) = &self.browsing { push_line(&mut lines, "Frequent web domains", ", ", b.top_domains.iter().take(10).map(|x| x.domain.clone())); }
+        if let Some(m) = &self.messages {
+            push_line(
+                &mut lines,
+                "Frequent recent Messages contacts",
+                ", ",
+                m.iter()
+                    .take(8)
+                    .map(|x| first_non_empty(&x.contact_name, &x.handle).to_owned()),
+            );
+        }
+        if let Some(c) = &self.contacts {
+            push_line(
+                &mut lines,
+                "Key contacts",
+                ", ",
+                c.iter()
+                    .filter(|x| {
+                        !x.is_me
+                            && !x.name.trim().is_empty()
+                            && (!x.relationships.is_empty() || !x.organization.is_empty())
+                    })
+                    .take(8)
+                    .map(|x| {
+                        let tag = if x.relationships.is_empty() {
+                            x.organization.trim().to_owned()
+                        } else {
+                            x.relationships.join("/")
+                        };
+                        format!("{} ({tag})", x.name.trim())
+                    }),
+            );
+        }
+        if let Some(n) = &self.notes {
+            push_line(
+                &mut lines,
+                "Recent Apple Notes",
+                "; ",
+                n.iter().take(8).map(|x| x.title.trim().to_owned()),
+            );
+        }
+        if let Some(m) = &self.mail {
+            push_line(
+                &mut lines,
+                "Recent Apple Mail correspondents",
+                ", ",
+                m.iter()
+                    .take(6)
+                    .map(|x| first_non_empty(&x.sender, &x.sender_address).to_owned()),
+            );
+        }
+        if let Some(b) = &self.browsing {
+            push_line(
+                &mut lines,
+                "Frequent web domains",
+                ", ",
+                b.top_domains.iter().take(10).map(|x| x.domain.clone()),
+            );
+        }
         truncate_utf8(&lines.join("\n"), MAX_SUMMARY_BYTES)
     }
 
     #[must_use]
-    pub fn search(&self, device_name: &str, query: &str, source_filter: Option<ContextSource>, limit: usize) -> (Vec<SearchHit>, u32) {
-        let terms: Vec<String> = query.split_whitespace().map(str::to_ascii_lowercase).filter(|t| !t.is_empty()).collect();
-        if terms.is_empty() { return (Vec::new(), 0); }
-        let mut sink = SearchSink { device: device_name, terms, filter: source_filter, cap: limit.clamp(1, MAX_SEARCH_HITS), hits: Vec::new(), total: 0 };
+    pub fn search(
+        &self,
+        device_name: &str,
+        query: &str,
+        source_filter: Option<ContextSource>,
+        limit: usize,
+    ) -> (Vec<SearchHit>, u32) {
+        let terms: Vec<String> = query
+            .split_whitespace()
+            .map(str::to_ascii_lowercase)
+            .filter(|t| !t.is_empty())
+            .collect();
+        if terms.is_empty() {
+            return (Vec::new(), 0);
+        }
+        let mut sink = SearchSink {
+            device: device_name,
+            terms,
+            filter: source_filter,
+            cap: limit.clamp(1, MAX_SEARCH_HITS),
+            hits: Vec::new(),
+            total: 0,
+        };
         self.search_personal(&mut sink);
         self.search_activity(&mut sink);
         (sink.hits, sink.total)
     }
 
     fn search_personal(&self, sink: &mut SearchSink<'_>) {
-        if sink.allows(ContextSource::Profile) && let Some(p) = &self.profile {
-            let hay = format!("{} {} {} {} {} {} {} {}", p.full_name, p.nickname, p.organization, p.job_title, p.emails.join(" "), p.timezone, p.computer_name, p.wallet_signals.join(" "));
-            sink.check(ContextSource::Profile, &hay, if p.full_name.is_empty() { &p.computer_name } else { &p.full_name }, format!("{} · {} · {}", p.job_title, p.organization, p.timezone), "");
-            for sig in &p.wallet_signals { sink.check(ContextSource::Profile, sig, "Apple Pay & Wallet", sig.clone(), ""); }
+        if sink.allows(ContextSource::Profile)
+            && let Some(p) = &self.profile
+        {
+            let hay = format!(
+                "{} {} {} {} {} {} {} {}",
+                p.full_name,
+                p.nickname,
+                p.organization,
+                p.job_title,
+                p.emails.join(" "),
+                p.timezone,
+                p.computer_name,
+                p.wallet_signals.join(" ")
+            );
+            sink.check(
+                ContextSource::Profile,
+                &hay,
+                if p.full_name.is_empty() {
+                    &p.computer_name
+                } else {
+                    &p.full_name
+                },
+                format!("{} · {} · {}", p.job_title, p.organization, p.timezone),
+                "",
+            );
+            for sig in &p.wallet_signals {
+                sink.check(
+                    ContextSource::Profile,
+                    sig,
+                    "Apple Pay & Wallet",
+                    sig.clone(),
+                    "",
+                );
+            }
         }
-        if sink.allows(ContextSource::Contacts) && let Some(xs) = &self.contacts {
+        if sink.allows(ContextSource::Contacts)
+            && let Some(xs) = &self.contacts
+        {
             for x in xs {
-                let hay = format!("{} {} {} {} {} {} {} {}", x.name, x.nickname, x.organization, x.job_title, x.emails.join(" "), x.phones.join(" "), x.relationships.join(" "), x.groups.join(" "));
-                let detail = [x.job_title.as_str(), x.organization.as_str(), &x.relationships.join(", "), &x.emails.join(", ")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+                let hay = format!(
+                    "{} {} {} {} {} {} {} {}",
+                    x.name,
+                    x.nickname,
+                    x.organization,
+                    x.job_title,
+                    x.emails.join(" "),
+                    x.phones.join(" "),
+                    x.relationships.join(" "),
+                    x.groups.join(" ")
+                );
+                let detail = [
+                    x.job_title.as_str(),
+                    x.organization.as_str(),
+                    &x.relationships.join(", "),
+                    &x.emails.join(", "),
+                ]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
                 sink.check(ContextSource::Contacts, &hay, &x.name, detail, &x.birthday);
             }
         }
-        if sink.allows(ContextSource::Calendar) && let Some(cal) = &self.calendar {
+        if sink.allows(ContextSource::Calendar)
+            && let Some(cal) = &self.calendar
+        {
             for ev in &cal.events {
-                let hay = format!("{} {} {} {} {}", ev.title, ev.calendar, ev.location, ev.attendees.join(" "), ev.notes_excerpt);
-                let with = if ev.attendees.is_empty() { String::new() } else { format!(" · with {}", ev.attendees.join(", ")) };
-                let notes = if ev.notes_excerpt.is_empty() { String::new() } else { format!(" · {}", ev.notes_excerpt) };
-                sink.check(ContextSource::Calendar, &hay, &ev.title, format!("{}{with}{notes}", ev.calendar), &ev.start_iso);
+                let hay = format!(
+                    "{} {} {} {} {}",
+                    ev.title,
+                    ev.calendar,
+                    ev.location,
+                    ev.attendees.join(" "),
+                    ev.notes_excerpt
+                );
+                let with = if ev.attendees.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · with {}", ev.attendees.join(", "))
+                };
+                let notes = if ev.notes_excerpt.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", ev.notes_excerpt)
+                };
+                sink.check(
+                    ContextSource::Calendar,
+                    &hay,
+                    &ev.title,
+                    format!("{}{with}{notes}", ev.calendar),
+                    &ev.start_iso,
+                );
             }
         }
-        if sink.allows(ContextSource::Reminders) && let Some(xs) = &self.reminders {
+        if sink.allows(ContextSource::Reminders)
+            && let Some(xs) = &self.reminders
+        {
             for x in xs {
                 let done = if x.completed { " (completed)" } else { "" };
-                let notes = if x.notes_excerpt.is_empty() { String::new() } else { format!(" · {}", x.notes_excerpt) };
-                sink.check(ContextSource::Reminders, &format!("{} {} {}", x.title, x.list, x.notes_excerpt), &x.title, format!("{}{done}{notes}", x.list), &x.due_iso);
+                let notes = if x.notes_excerpt.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", x.notes_excerpt)
+                };
+                sink.check(
+                    ContextSource::Reminders,
+                    &format!("{} {} {}", x.title, x.list, x.notes_excerpt),
+                    &x.title,
+                    format!("{}{done}{notes}", x.list),
+                    &x.due_iso,
+                );
             }
         }
-        if sink.allows(ContextSource::Messages) && let Some(xs) = &self.messages {
+        if sink.allows(ContextSource::Messages)
+            && let Some(xs) = &self.messages
+        {
             for x in xs {
-                sink.check(ContextSource::Messages, &format!("{} {} {}", x.contact_name, x.handle, x.recent_snippets.join(" ")), if x.contact_name.is_empty() { &x.handle } else { &x.contact_name }, x.recent_snippets.join(" | "), &x.last_message_iso);
+                sink.check(
+                    ContextSource::Messages,
+                    &format!(
+                        "{} {} {}",
+                        x.contact_name,
+                        x.handle,
+                        x.recent_snippets.join(" ")
+                    ),
+                    if x.contact_name.is_empty() {
+                        &x.handle
+                    } else {
+                        &x.contact_name
+                    },
+                    x.recent_snippets.join(" | "),
+                    &x.last_message_iso,
+                );
             }
         }
     }
 
     fn search_activity(&self, sink: &mut SearchSink<'_>) {
-        if sink.allows(ContextSource::Notes) && let Some(xs) = &self.notes {
+        if sink.allows(ContextSource::Notes)
+            && let Some(xs) = &self.notes
+        {
             for x in xs {
-                let detail = if x.folder.is_empty() { x.excerpt.clone() } else { format!("{} · {}", x.folder, x.excerpt) };
-                sink.check(ContextSource::Notes, &format!("{} {} {}", x.title, x.folder, x.excerpt), &x.title, detail, &x.modified_iso);
+                let detail = if x.folder.is_empty() {
+                    x.excerpt.clone()
+                } else {
+                    format!("{} · {}", x.folder, x.excerpt)
+                };
+                sink.check(
+                    ContextSource::Notes,
+                    &format!("{} {} {}", x.title, x.folder, x.excerpt),
+                    &x.title,
+                    detail,
+                    &x.modified_iso,
+                );
             }
         }
-        if sink.allows(ContextSource::Mail) && let Some(xs) = &self.mail {
+        if sink.allows(ContextSource::Mail)
+            && let Some(xs) = &self.mail
+        {
             for x in xs {
-                let tail = if x.snippet.is_empty() { String::new() } else { format!(" · {}", x.snippet) };
-                sink.check(ContextSource::Mail, &format!("{} {} {} {} {}", x.sender, x.sender_address, x.subject, x.mailbox, x.snippet), &x.subject, format!("From {} ({}) in {}{tail}", x.sender, x.sender_address, x.mailbox), &x.date_iso);
+                let tail = if x.snippet.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", x.snippet)
+                };
+                sink.check(
+                    ContextSource::Mail,
+                    &format!(
+                        "{} {} {} {} {}",
+                        x.sender, x.sender_address, x.subject, x.mailbox, x.snippet
+                    ),
+                    &x.subject,
+                    format!(
+                        "From {} ({}) in {}{tail}",
+                        x.sender, x.sender_address, x.mailbox
+                    ),
+                    &x.date_iso,
+                );
             }
         }
-        if sink.allows(ContextSource::Browsing) && let Some(b) = &self.browsing {
-            for p in &b.recent_pages { sink.check(ContextSource::Browsing, &format!("{} {} {}", p.title, p.domain, p.path), &p.title, format!("{}{}", p.domain, p.path), &p.visited_iso); }
-            for bm in &b.bookmarks { sink.check(ContextSource::Browsing, &format!("{} {} {}", bm.title, bm.domain, bm.folder), &bm.title, format!("Bookmark ({}) · {}", bm.folder, bm.domain), ""); }
-            for d in &b.top_domains { sink.check(ContextSource::Browsing, &d.domain, &d.domain, format!("{} visits ({})", d.visit_count, d.browser), ""); }
+        if sink.allows(ContextSource::Browsing)
+            && let Some(b) = &self.browsing
+        {
+            for p in &b.recent_pages {
+                sink.check(
+                    ContextSource::Browsing,
+                    &format!("{} {} {}", p.title, p.domain, p.path),
+                    &p.title,
+                    format!("{}{}", p.domain, p.path),
+                    &p.visited_iso,
+                );
+            }
+            for bm in &b.bookmarks {
+                sink.check(
+                    ContextSource::Browsing,
+                    &format!("{} {} {}", bm.title, bm.domain, bm.folder),
+                    &bm.title,
+                    format!("Bookmark ({}) · {}", bm.folder, bm.domain),
+                    "",
+                );
+            }
+            for d in &b.top_domains {
+                sink.check(
+                    ContextSource::Browsing,
+                    &d.domain,
+                    &d.domain,
+                    format!("{} visits ({})", d.visit_count, d.browser),
+                    "",
+                );
+            }
         }
-        if sink.allows(ContextSource::Apps) && let Some(a) = &self.apps {
+        if sink.allows(ContextSource::Apps)
+            && let Some(a) = &self.apps
+        {
             for x in &a.apps {
-                let detail = if x.minutes_30d > 0 { format!("{} · {} min in last 30d", x.category, x.minutes_30d) } else { x.category.clone() };
-                sink.check(ContextSource::Apps, &format!("{} {} {}", x.name, x.bundle_id, x.category), &x.name, detail, "");
+                let detail = if x.minutes_30d > 0 {
+                    format!("{} · {} min in last 30d", x.category, x.minutes_30d)
+                } else {
+                    x.category.clone()
+                };
+                sink.check(
+                    ContextSource::Apps,
+                    &format!("{} {} {}", x.name, x.bundle_id, x.category),
+                    &x.name,
+                    detail,
+                    "",
+                );
             }
         }
-        if sink.allows(ContextSource::Files) && let Some(xs) = &self.files {
+        if sink.allows(ContextSource::Files)
+            && let Some(xs) = &self.files
+        {
             for x in xs {
-                let detail = if x.readme_excerpt.is_empty() { format!("{} in {} {}", x.kind, x.folder, x.detail).trim().to_owned() } else { format!("{} in {} · {}", x.kind, x.folder, x.readme_excerpt) };
-                sink.check(ContextSource::Files, &format!("{} {} {} {} {} {} {}", x.name, x.kind, x.folder, x.detail, x.branch, x.remote_url, x.readme_excerpt), &x.name, detail, &x.modified_iso);
+                let detail = if x.readme_excerpt.is_empty() {
+                    format!("{} in {} {}", x.kind, x.folder, x.detail)
+                        .trim()
+                        .to_owned()
+                } else {
+                    format!("{} in {} · {}", x.kind, x.folder, x.readme_excerpt)
+                };
+                sink.check(
+                    ContextSource::Files,
+                    &format!(
+                        "{} {} {} {} {} {} {}",
+                        x.name,
+                        x.kind,
+                        x.folder,
+                        x.detail,
+                        x.branch,
+                        x.remote_url,
+                        x.readme_excerpt
+                    ),
+                    &x.name,
+                    detail,
+                    &x.modified_iso,
+                );
             }
         }
     }
@@ -388,18 +899,54 @@ mod tests {
     #[test]
     fn sources_summary_and_search_cover_sections() {
         for s in ContextSource::ALL {
-            assert_eq!((ContextSource::parse(s.as_str()), serde_json::from_str::<ContextSource>(&serde_json::to_string(&s).unwrap()).unwrap()), (Some(s), s));
+            assert_eq!(
+                (
+                    ContextSource::parse(s.as_str()),
+                    serde_json::from_str::<ContextSource>(&serde_json::to_string(&s).unwrap())
+                        .unwrap()
+                ),
+                (Some(s), s)
+            );
         }
         assert_eq!(ContextSource::parse("unknown"), None);
         let sections = DeviceContextSections {
-            profile: Some(ProfileData { full_name: "Ada Lovelace".into(), job_title: "Principal Engineer".into(), organization: "Analytical Engine Lab".into(), timezone: "Europe/London".into(), languages: vec!["en-GB".into()], ..ProfileData::default() }),
-            notes: Some(vec![NoteItem { title: "Q4 Architecture Roadmap".into(), folder: "Work".into(), modified_iso: "2026-11-20T10:00:00Z".into(), excerpt: "Focus on CRDT sync performance and macOS onboarding.".into() }]),
-            apps: Some(AppsData { apps: vec![AppUsageItem { name: "Xcode".into(), bundle_id: "com.apple.dt.Xcode".into(), category: "Engineering".into(), minutes_30d: 420, installed: true }], ..AppsData::default() }),
+            profile: Some(ProfileData {
+                full_name: "Ada Lovelace".into(),
+                job_title: "Principal Engineer".into(),
+                organization: "Analytical Engine Lab".into(),
+                timezone: "Europe/London".into(),
+                languages: vec!["en-GB".into()],
+                ..ProfileData::default()
+            }),
+            notes: Some(vec![NoteItem {
+                title: "Q4 Architecture Roadmap".into(),
+                folder: "Work".into(),
+                modified_iso: "2026-11-20T10:00:00Z".into(),
+                excerpt: "Focus on CRDT sync performance and macOS onboarding.".into(),
+            }]),
+            apps: Some(AppsData {
+                apps: vec![AppUsageItem {
+                    name: "Xcode".into(),
+                    bundle_id: "com.apple.dt.Xcode".into(),
+                    category: "Engineering".into(),
+                    minutes_30d: 420,
+                    installed: true,
+                }],
+                ..AppsData::default()
+            }),
             ..DeviceContextSections::default()
         };
         let summary = sections.fallback_summary();
-        assert!(summary.contains("Ada Lovelace") && summary.contains("Principal Engineer at Analytical Engine Lab") && summary.contains("Xcode") && summary.contains("Q4 Architecture Roadmap"));
+        assert!(
+            summary.contains("Ada Lovelace")
+                && summary.contains("Principal Engineer at Analytical Engine Lab")
+                && summary.contains("Xcode")
+                && summary.contains("Q4 Architecture Roadmap")
+        );
         let (hits, total) = sections.search("Ada's MacBook", "CRDT onboarding", None, 10);
-        assert_eq!((total, hits[0].source, hits[0].title.as_str()), (1, ContextSource::Notes, "Q4 Architecture Roadmap"));
+        assert_eq!(
+            (total, hits[0].source, hits[0].title.as_str()),
+            (1, ContextSource::Notes, "Q4 Architecture Roadmap")
+        );
     }
 }

@@ -176,7 +176,9 @@ pub(super) fn parse_asked(body: &[u8], spec: &ParseSpec) -> Result<Asked, Answer
         let tools: Vec<ToolDefinition> = obj
             .get("tools")
             .and_then(Value::as_array)
-            .map_or_else(Vec::new, |ts| ts.iter().filter_map(spec.parse_tool).collect());
+            .map_or_else(Vec::new, |ts| {
+                ts.iter().filter_map(spec.parse_tool).collect()
+            });
         let tool_choice = if tools.is_empty() {
             ToolChoice::Auto
         } else {
@@ -358,9 +360,9 @@ pub fn wanted(method: &str, path: &str, body: &[u8]) -> Result<Wanted, Answer> {
         ("POST", "/v1/messages") => {
             parse_asked(body, &ANTHROPIC_SPEC).map(|asked| Wanted::Message(Box::new(asked)))
         }
-        ("POST", "/v1/messages/count_tokens") => {
-            Ok(Wanted::Count(u64::try_from(body.len() / 4).unwrap_or(u64::MAX)))
-        }
+        ("POST", "/v1/messages/count_tokens") => Ok(Wanted::Count(
+            u64::try_from(body.len() / 4).unwrap_or(u64::MAX),
+        )),
         _ => Err(failure(
             404,
             "not_found_error",

@@ -67,8 +67,7 @@ impl Initiative {
             assistant,
             event: installation.to_owned(),
         };
-        let gathered =
-            look::gather(&self.inner.workspaces, &owner.0, &own, seen, now_ms).await?;
+        let gathered = look::gather(&self.inner.workspaces, &owner.0, &own, seen, now_ms).await?;
         self.reconcile(owner).await;
         Ok(gathered)
     }
@@ -102,7 +101,9 @@ impl Initiative {
             };
             self.change(owner, |k| k.looked(look, &day, spent))
                 .map_err(unavailable)?;
-            return Err(refused("the look-round's day limit is already spent".into()));
+            return Err(refused(
+                "the look-round's day limit is already spent".into(),
+            ));
         }
         let prompt = propose_today_prompt(
             &self.kept(owner).book,
@@ -193,7 +194,10 @@ impl Initiative {
                 .map_err(LookStepError::Unavailable)
         })?;
         let (day, limit) = (crate::agents::today(), kept.day_limit());
-        let spent = self.spent(&person, &look_round_spender(&owner.0, &event, NAME, &day, limit));
+        let spent = self.spent(
+            &person,
+            &look_round_spender(&owner.0, &event, NAME, &day, limit),
+        );
         let (ended, answer, dropped) = self.decide_look(
             owner,
             &id,
@@ -249,7 +253,10 @@ impl Initiative {
             return Ok(String::new());
         }
         let limit = kept.day_limit();
-        let spent = self.spent(person, &look_round_spender(&owner.0, event, NAME, &day, limit));
+        let spent = self.spent(
+            person,
+            &look_round_spender(&owner.0, event, NAME, &day, limit),
+        );
         let (ended, answer) = if allowed.is_empty() {
             (LookEnded::Resting, Ok(String::new()))
         } else {
@@ -356,8 +363,13 @@ impl Initiative {
             self.requeue_bypass_signals(owner, signals);
             return (LookEnded::OverLimit, Ok(String::new()));
         }
-        let (ended, answer) =
-            self.hand_look(owner, id, instruction, (findings, material, &signals), steps);
+        let (ended, answer) = self.hand_look(
+            owner,
+            id,
+            instruction,
+            (findings, material, &signals),
+            steps,
+        );
         if answer.is_err() {
             self.deliver_bypass_directly(owner, &signals);
             self.requeue_bypass_signals(owner, signals);
@@ -640,9 +652,11 @@ fn parse_screening_value(value: &Value) -> screening::ScreeningOutcome {
         Value::Bool(yes) => Out::YesNo {
             probability: if *yes { 1.0 } else { 0.0 },
         },
-        Value::Number(n) => n
-            .as_f64()
-            .map_or(Out::Unknown { cause: Unk::InvalidProbability }, |p| {
+        Value::Number(n) => n.as_f64().map_or(
+            Out::Unknown {
+                cause: Unk::InvalidProbability,
+            },
+            |p| {
                 #[allow(
                     clippy::cast_possible_truncation,
                     reason = "probability in [0.0, 1.0] validated by evaluate_screened"
@@ -650,7 +664,8 @@ fn parse_screening_value(value: &Value) -> screening::ScreeningOutcome {
                 Out::YesNo {
                     probability: p as f32,
                 }
-            }),
+            },
+        ),
         Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
             "yes" | "true" => Out::YesNo { probability: 1.0 },
             "no" | "false" => Out::YesNo { probability: 0.0 },

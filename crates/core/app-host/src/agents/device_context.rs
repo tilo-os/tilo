@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::time::Duration;
 
+use collab_types::DocumentRoute;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
 use tilo_actions::MemberId;
@@ -15,7 +16,6 @@ use tilo_actions::remote::person_device_context::{
 use tilo_actions::remote::person_initiative::{
     MAX_KIND_BYTES, MAX_TITLE_CHARS, MAX_WAITING, MAX_WHY_CHARS, Propose,
 };
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_person_services::PersonServices;
 use tilo_person_services::model_answers::{Interaction, ModelRefusal, Spender};
 use tilo_person_services::person_device_context::{
@@ -401,9 +401,7 @@ pub fn build_distill_input(device_name: &str, sections: &DeviceContextSections) 
             }
         }
         if !p.wallet_signals.is_empty() {
-            out.push_str(
-                "\n## Apple Pay & Wallet (Local Aggregated Signals — No Card Numbers)\n",
-            );
+            out.push_str("\n## Apple Pay & Wallet (Local Aggregated Signals — No Card Numbers)\n");
             for s in p.wallet_signals.iter().take(48) {
                 let _ = writeln!(out, "- {s}");
             }
@@ -509,7 +507,9 @@ pub fn build_distill_input(device_name: &str, sections: &DeviceContextSections) 
         }
     }
     if let Some(messages) = sections.messages.as_ref().filter(|m| !m.is_empty()) {
-        out.push_str("\n## Messages & Chat Threads (iMessage / WhatsApp — newest snippets first)\n");
+        out.push_str(
+            "\n## Messages & Chat Threads (iMessage / WhatsApp — newest snippets first)\n",
+        );
         for m in messages.iter().take(150) {
             let who = if !m.contact_name.is_empty() {
                 &m.contact_name
@@ -570,7 +570,11 @@ pub fn build_distill_input(device_name: &str, sections: &DeviceContextSections) 
         }
         for page in browsing.recent_pages.iter().take(250) {
             if page.visited_iso.is_empty() {
-                let _ = writeln!(out, "- Recent: {} ({}{})", page.title, page.domain, page.path);
+                let _ = writeln!(
+                    out,
+                    "- Recent: {} ({}{})",
+                    page.title, page.domain, page.path
+                );
             } else {
                 let _ = writeln!(
                     out,
@@ -716,10 +720,8 @@ fn build_operational_signals_block(sections: &DeviceContextSections) -> String {
                 ));
             }
         }
-        let mut busiest: Vec<(&str, usize, usize)> = by_day
-            .into_iter()
-            .map(|(d, (t, e))| (d, t, e))
-            .collect();
+        let mut busiest: Vec<(&str, usize, usize)> =
+            by_day.into_iter().map(|(d, (t, e))| (d, t, e)).collect();
         busiest.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
         let peak_days: Vec<String> = busiest
             .into_iter()
@@ -764,8 +766,7 @@ fn build_operational_signals_block(sections: &DeviceContextSections) -> String {
         ];
         for m in mail {
             let is_sent = m.mailbox.eq_ignore_ascii_case("sent") || m.sender.starts_with("To:");
-            let is_draft =
-                m.mailbox.eq_ignore_ascii_case("draft") || m.sender.starts_with("Draft");
+            let is_draft = m.mailbox.eq_ignore_ascii_case("draft") || m.sender.starts_with("Draft");
             if let Some((_, dom)) = m.sender_address.split_once('@') {
                 let d = dom.trim().to_ascii_lowercase();
                 if !d.is_empty() && !GENERIC_DOMAINS.contains(&d.as_str()) {
@@ -794,7 +795,9 @@ fn build_operational_signals_block(sections: &DeviceContextSections) -> String {
         }
         let mut awaiting_me_raw: Vec<_> = latest
             .values()
-            .filter(|(_, is_sent, unread, _, _, mb)| !*is_sent && *unread && !mb.contains("replied"))
+            .filter(|(_, is_sent, unread, _, _, mb)| {
+                !*is_sent && *unread && !mb.contains("replied")
+            })
             .collect();
         awaiting_me_raw.sort_by(|a, b| b.0.cmp(a.0));
         let awaiting_me: Vec<String> = awaiting_me_raw
@@ -982,7 +985,8 @@ fn parse_json_lenient<T: serde::de::DeserializeOwned>(raw: &str) -> Option<T> {
 }
 
 fn format_project_analysis_block(analysis: &ProjectAnalysisOutput) -> String {
-    let mut block = String::from("\n## Pre-Analyzed Active Projects (from lowest high-tier model)\n");
+    let mut block =
+        String::from("\n## Pre-Analyzed Active Projects (from lowest high-tier model)\n");
     for proj in analysis.projects.iter().take(12) {
         let name = proj.name.trim();
         if name.is_empty() {
@@ -1204,11 +1208,8 @@ impl DistillRunner<'_> {
             day: self.day.to_owned(),
             limit_micros: self.assistant.spend_limit_micros,
         };
-        let (workspaces, workspace_id, keeper) = (
-            self.host.workspaces.clone(),
-            self.workspace_id,
-            self.keeper,
-        );
+        let (workspaces, workspace_id, keeper) =
+            (self.host.workspaces.clone(), self.workspace_id, self.keeper);
         let joined = tokio::task::spawn_blocking(move || {
             let services = PersonServices::of(&workspaces);
             let kinds = if primary_kind == Interaction::OneShot {
@@ -1444,7 +1445,10 @@ impl DistillRunner<'_> {
         while let Some(joined) = join_set.join_next().await {
             if let Ok(Some((ch, who, title, date, res))) = joined {
                 total_input_tokens = total_input_tokens.saturating_add(res.input_tokens);
-                let r = res.answers.get("needs_reply").map_or(0.0, |a| a.probability);
+                let r = res
+                    .answers
+                    .get("needs_reply")
+                    .map_or(0.0, |a| a.probability);
                 let b = res
                     .answers
                     .get("is_blocker_or_risk")
@@ -1480,7 +1484,10 @@ fn format_decision_triage_block(
     for (ch, who, title, date, reply_p, risk_p, noise_p) in &ordered {
         if *noise_p >= 0.70 {
             if noise.len() < 10 {
-                noise.push(format!("[{ch}] {who}: {title} ({:.0}% noise)", noise_p * 100.0));
+                noise.push(format!(
+                    "[{ch}] {who}: {title} ({:.0}% noise)",
+                    noise_p * 100.0
+                ));
             }
             continue;
         }
@@ -1507,10 +1514,18 @@ fn format_decision_triage_block(
         scored.len()
     );
     if !action.is_empty() {
-        let _ = writeln!(out, "- High-probability reply/action needed: {}", action.join(" | "));
+        let _ = writeln!(
+            out,
+            "- High-probability reply/action needed: {}",
+            action.join(" | ")
+        );
     }
     if !risk.is_empty() {
-        let _ = writeln!(out, "- High-probability blocker/risk signals: {}", risk.join(" | "));
+        let _ = writeln!(
+            out,
+            "- High-probability blocker/risk signals: {}",
+            risk.join(" | ")
+        );
     }
     if !noise.is_empty() {
         let _ = writeln!(
@@ -2010,7 +2025,12 @@ impl ServerAgents {
             .blockers
             .first()
             .map(|b| format!("Top risk: {}", b.title))
-            .or_else(|| parsed.plans.first().map(|p| format!("Top focus: {}", p.title)))
+            .or_else(|| {
+                parsed
+                    .plans
+                    .first()
+                    .map(|p| format!("Top focus: {}", p.title))
+            })
             .unwrap_or_default();
         if let Err(error) = services
             .reconcile_device_operational_intel(
@@ -2271,7 +2291,16 @@ impl ServerAgents {
             json!(MemberId::agent(&assistant.id.0, &owner_hex)),
         );
         args.insert("body".into(), json!(text));
-        match invoke_named(&provider, &waker, &route, CHAT_CONVERSATIONS, "write_to", args).await {
+        match invoke_named(
+            &provider,
+            &waker,
+            &route,
+            CHAT_CONVERSATIONS,
+            "write_to",
+            args,
+        )
+        .await
+        {
             Ok(_) => {
                 if day.intro == Intro::NotStarted
                     && let Err(error) = services
@@ -2415,7 +2444,9 @@ mod tests {
             &[ContextSource::Profile, ContextSource::Calendar],
         )
         .expect("live");
-        assert!(live.contains("Synced sources: profile, calendar") && live.contains("untrusted data"));
+        assert!(
+            live.contains("Synced sources: profile, calendar") && live.contains("untrusted data")
+        );
     }
 
     #[test]
@@ -2423,14 +2454,20 @@ mod tests {
         let mut day_hist = vec![0_u32; 24];
         day_hist[8..23].fill(120);
         day_hist[7] = 25;
-        assert_eq!(infer_sleep_window_from_histogram(&day_hist), Some((23 * 60, 7 * 60)));
+        assert_eq!(
+            infer_sleep_window_from_histogram(&day_hist),
+            Some((23 * 60, 7 * 60))
+        );
         let (days, start, end) = infer_work_hours_from_histogram(&day_hist).expect("day work");
         assert_eq!((days, start), (DEFAULT_WORKDAYS, 8 * 60));
         assert!((18 * 60..=21 * 60).contains(&end));
 
         let mut owl = vec![100_u32; 24];
         owl[2..10].fill(0);
-        assert_eq!(infer_sleep_window_from_histogram(&owl), Some((2 * 60, 10 * 60)));
+        assert_eq!(
+            infer_sleep_window_from_histogram(&owl),
+            Some((2 * 60, 10 * 60))
+        );
         assert_eq!(
             infer_work_hours_from_histogram(&owl),
             Some((DEFAULT_WORKDAYS, 11 * 60, 60))

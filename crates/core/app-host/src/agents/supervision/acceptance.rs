@@ -173,7 +173,9 @@ mod tests {
         assert_eq!(store.try_bounce("ws-1", "sub-1", "k2").unwrap(), (true, 2));
         assert_eq!(store.try_bounce("ws-1", "sub-1", "k3").unwrap(), (false, 2));
 
-        store.note_drift("ws-1", "sub-1", "repeated tool failure").unwrap();
+        store
+            .note_drift("ws-1", "sub-1", "repeated tool failure")
+            .unwrap();
         let reopened = SupervisionStore::new(dir.path().to_path_buf());
         let rec = reopened.record_of("ws-1", "sub-1");
         assert_eq!(rec.bounces, 2);

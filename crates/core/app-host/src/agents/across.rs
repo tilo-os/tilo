@@ -60,9 +60,7 @@ use tilo_person_services::model_answers::{AllowedDestination, DestinationPolicy}
 use tilo_workspace_agent::Agent;
 
 use super::turn_provider::{Ending, Rows};
-use super::{
-    EngineActions, Turn, TurnProvider, TurnScope, WorkspaceActionProvider, WorkspaceId,
-};
+use super::{EngineActions, Turn, TurnProvider, TurnScope, WorkspaceActionProvider, WorkspaceId};
 use tilo_person_services::hosted_use::agent_policy_allows;
 use tilo_workspace_service::environment::EnvironmentRegistry;
 use tilo_workspace_service::workspaces::Workspaces;
@@ -795,9 +793,7 @@ fn destination_allows(source: &DestinationPolicy, destination: &DestinationPolic
     let Some(dst) = policy_rules(destination) else {
         return false;
     };
-    !src.is_empty()
-        && !dst.is_empty()
-        && dst.iter().all(|d| src.iter().any(|s| rule_covers(s, d)))
+    !src.is_empty() && !dst.is_empty() && dst.iter().all(|d| src.iter().any(|s| rule_covers(s, d)))
 }
 
 fn rule_covers(source: &AllowedDestination, destination: &AllowedDestination) -> bool {
@@ -938,9 +934,16 @@ fn rows() -> Vec<CatalogueRow> {
             "Strictly read-only read of `path` in another workspace on this server (requires active membership, own device, `always` permission, and compatible destination policy).",
             vec![
                 ws(),
-                req("path", "Resource path in the target workspace (e.g. `notes/Todo`)."),
+                req(
+                    "path",
+                    "Resource path in the target workspace (e.g. `notes/Todo`).",
+                ),
                 cursor(),
-                opt("max_chars", ParamType::Integer, "Max characters per page (1..32768)."),
+                opt(
+                    "max_chars",
+                    ParamType::Integer,
+                    "Max characters per page (1..32768).",
+                ),
             ],
         ),
         row(
@@ -949,8 +952,16 @@ fn rows() -> Vec<CatalogueRow> {
             "Strictly read-only listing of apps or resources in another workspace on this server under the same membership, own-device, `always`, and destination checks as `read`.",
             vec![
                 ws(),
-                opt("path", ParamType::Text, "Optional app/resource path (omit to list apps)."),
-                opt("kind", ParamType::Text, "Optional filter: `resources` or `actions`."),
+                opt(
+                    "path",
+                    ParamType::Text,
+                    "Optional app/resource path (omit to list apps).",
+                ),
+                opt(
+                    "kind",
+                    ParamType::Text,
+                    "Optional filter: `resources` or `actions`.",
+                ),
                 opt("limit", ParamType::Integer, "Max rows to return (1..200)."),
                 cursor(),
             ],

@@ -15,9 +15,9 @@ use super::http_guard::{
     validate_url,
 };
 use super::not_delegated;
-use crate::{PersonServices, VaultAt};
-use crate::connections::wire::{Destinations, Lookup, system_lookup};
 use crate::asking::{Allowing, AskingDecision, egress_once_scope, egress_read_scope};
+use crate::connections::wire::{Destinations, Lookup, system_lookup};
+use crate::{PersonServices, VaultAt};
 
 pub const EGRESS_READ_WORD: &str = "tilo.egress/read";
 pub const EGRESS_OUTSIDE_WORD: &str = "tilo.egress/outside";
@@ -28,8 +28,7 @@ const DEADLINE: Duration = Duration::from_secs(60);
 
 const NOT_A_URL: &str = "An egress request names a valid http(s) URL";
 const NOT_AN_HTTPS_URL: &str = "External egress requires an https:// address";
-const UNSUPPORTED_METHOD: &str =
-    "Only GET, HEAD, OPTIONS, POST, PUT, PATCH and DELETE are allowed";
+const UNSUPPORTED_METHOD: &str = "Only GET, HEAD, OPTIONS, POST, PUT, PATCH and DELETE are allowed";
 const BODY_TOO_LARGE: &str = "The request body is larger than the egress broker carries";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -309,7 +308,12 @@ fn authorize_egress(
     let sanitized: Vec<(String, String)> = v
         .headers
         .iter()
-        .map(|(n, val)| (n.as_str().to_owned(), val.to_str().unwrap_or_default().to_owned()))
+        .map(|(n, val)| {
+            (
+                n.as_str().to_owned(),
+                val.to_str().unwrap_or_default().to_owned(),
+            )
+        })
         .collect();
     let digest = request_digest(
         v.method.as_str(),
@@ -319,7 +323,11 @@ fn authorize_egress(
         &v.body,
     );
     let once = || egress_once_scope(&caller.workspace, &caller.agent, &digest);
-    let spend_once = || env.approver.decide_and_spend(&caller.person, &once()).is_some();
+    let spend_once = || {
+        env.approver
+            .decide_and_spend(&caller.person, &once())
+            .is_some()
+    };
     match (v.effect, &v.vault) {
         (EgressEffect::Outside, _) if spend_once() => Ok(Some(Allowance::Once)),
         (EgressEffect::Outside, _) => Err(approval_challenge(
@@ -452,7 +460,11 @@ impl PersonServices {
         kinds: &[ItemKind],
     ) -> Result<(), String> {
         let workspaces: Vec<String> = if workspace == GLOBAL_EGRESS_WORKSPACE {
-            self.ids().await.into_iter().map(|id| id.to_string()).collect()
+            self.ids()
+                .await
+                .into_iter()
+                .map(|id| id.to_string())
+                .collect()
         } else {
             vec![workspace.to_owned()]
         };
@@ -550,14 +562,8 @@ impl PersonServices {
         origin: &str,
         agent: (&str, &str),
     ) -> Result<(), String> {
-        self.allow_egress_read_always(
-            person,
-            GLOBAL_EGRESS_WORKSPACE,
-            item_id,
-            origin,
-            agent,
-        )
-        .await
+        self.allow_egress_read_always(person, GLOBAL_EGRESS_WORKSPACE, item_id, origin, agent)
+            .await
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -896,10 +902,7 @@ mod tests {
         let gh = fx.add_key("https://api.github.com", true);
         for (w, u) in [
             (caller(None), "https://evil.example/steal"),
-            (
-                caller(Some(BTreeSet::new())),
-                "https://api.github.com/user",
-            ),
+            (caller(Some(BTreeSet::new())), "https://api.github.com/user"),
         ] {
             assert!(matches!(
                 fx.run(

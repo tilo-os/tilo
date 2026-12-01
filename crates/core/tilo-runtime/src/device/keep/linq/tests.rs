@@ -11,15 +11,15 @@ use hyper::{HeaderMap, Request, Response, StatusCode, header};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use serde_json::{Value, json};
 use tilo_actions::InvocationId;
-use tilo_actions::remote::{
-    Caller, InvokeArgument, InvokeRequest, person_imessage,
-};
+use tilo_actions::remote::{Caller, InvokeArgument, InvokeRequest, person_imessage};
 use tilo_app_host::agents::telling::Outside as _;
 use tilo_person_services::person_telling::{About, Insists, Kind, Mark, Teller as ToldBy, Told};
 use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::config::ServerConfig;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList};
-use tilo_workspace_service::workspaces::providers::{Answered, WorkspaceAnswers as _, WorkspaceCall};
+use tilo_workspace_service::workspaces::providers::{
+    Answered, WorkspaceAnswers as _, WorkspaceCall,
+};
 
 use super::bridge::{
     LinqBridge, OutboundArtifact, OutboundMessage, OutboundQuestion, PersonBinding,
@@ -123,7 +123,10 @@ fn markdown_rendering_elision_caps_and_chunking() {
     assert_eq!(styles, vec![TextStyle::Bold, TextStyle::Italic]);
 
     let many: String = (0..130).map(|i| format!("**w{i}** ")).collect();
-    assert_eq!(render_single(&many, None).decorations.len(), MAX_DECORATIONS);
+    assert_eq!(
+        render_single(&many, None).decorations.len(),
+        MAX_DECORATIONS
+    );
 
     let long_md = (0..12)
         .map(|_| "a".repeat(1_500))
@@ -140,7 +143,10 @@ fn markdown_rendering_elision_caps_and_chunking() {
 
 #[test]
 fn webhook_hmac_opt_out_bindings_and_event_parsing() {
-    let secret = format!("whsec_{}", STANDARD.encode(b"super-secret-signing-key-32bytes"));
+    let secret = format!(
+        "whsec_{}",
+        STANDARD.encode(b"super-secret-signing-key-32bytes")
+    );
     let verifier = Verifier::new(&secret).unwrap();
     let body = br#"{"event_id":"evt_1","event_type":"message.received","data":{}}"#;
     let now = 1_760_000_000_i64;
@@ -152,7 +158,11 @@ fn webhook_hmac_opt_out_bindings_and_event_parsing() {
         Err(VerifyError::BadSignature)
     );
     assert_eq!(
-        verifier.verify(&sign_webhook(&secret, "msg_stale", now - 400, body), body, now),
+        verifier.verify(
+            &sign_webhook(&secret, "msg_stale", now - 400, body),
+            body,
+            now
+        ),
         Err(VerifyError::StaleTimestamp)
     );
 
@@ -170,7 +180,12 @@ fn webhook_hmac_opt_out_bindings_and_event_parsing() {
     ] {
         assert!(is_opt_out_keyword(yes), "{yes:?}");
     }
-    for no in ["stop", "cancel that meeting", "please stop sending", "hello"] {
+    for no in [
+        "stop",
+        "cancel that meeting",
+        "please stop sending",
+        "hello",
+    ] {
         assert!(!is_opt_out_keyword(no), "{no:?}");
     }
 
@@ -293,7 +308,9 @@ async fn start_fake_linq() -> (
                                 .unwrap_or_default()
                                 .into_iter()
                                 .enumerate()
-                                .map(|(i, o)| json!({ "id": format!("opt-{i}"), "text": o["text"] }))
+                                .map(
+                                    |(i, o)| json!({ "id": format!("opt-{i}"), "text": o["text"] }),
+                                )
                                 .collect();
                             json!({ "message_id": format!("poll-{seq}"), "poll": { "options": opts } })
                         } else if path.ends_with("/messages") {
@@ -361,9 +378,14 @@ async fn linq_client_sends_rich_text_updates_cards_in_place_and_creates_polls() 
         record: "sheet-q4".into(),
     }
     .universal_url("https://tilo.sh");
-    let exp = ExperienceAction::open_link("Q4 Budget", Some("Live Sheets"), Some("Open live"), &url);
+    let exp =
+        ExperienceAction::open_link("Q4 Budget", Some("Live Sheets"), Some("Open live"), &url);
     let card = client
-        .send_to_chat(&sent.chat_id, MessageContent::experience(exp.clone()), false)
+        .send_to_chat(
+            &sent.chat_id,
+            MessageContent::experience(exp.clone()),
+            false,
+        )
         .await
         .unwrap();
     client
@@ -409,8 +431,14 @@ async fn linq_client_sends_rich_text_updates_cards_in_place_and_creates_polls() 
         rec.iter()
             .any(|c| c.path.ends_with("/polls") && c.body["poll"]["idempotency_key"] == "tilo-q-1")
     );
-    assert!(rec.iter().any(|c| c.method == "POST" && c.path.ends_with("/typing")));
-    assert!(rec.iter().any(|c| c.method == "DELETE" && c.path.ends_with("/typing")));
+    assert!(
+        rec.iter()
+            .any(|c| c.method == "POST" && c.path.ends_with("/typing"))
+    );
+    assert!(
+        rec.iter()
+            .any(|c| c.method == "DELETE" && c.path.ends_with("/typing"))
+    );
 }
 
 async fn deliver_msg(
@@ -595,14 +623,19 @@ async fn artifact_cards_secrets_privacy_4005_linking_and_action_provider() {
         "bold"
     );
     let sheet_url = "https://tilo.sh/open/v1?w=ws-personal&app=so.tilo.sheets&record=sheet-q4";
-    assert_eq!(rec[1].body["message"]["experience"]["params"]["url"], sheet_url);
-    assert!(
-        rec.iter()
-            .any(|c| c.path.ends_with("/update") && c.body["experience"]["params"]["url"] == sheet_url)
+    assert_eq!(
+        rec[1].body["message"]["experience"]["params"]["url"],
+        sheet_url
     );
     assert!(
         rec.iter()
-            .any(|c| c.body["message"]["experience"]["params"]["url"] == "https://tilo.sh/open/v1?w=ws-personal&item=m3")
+            .any(|c| c.path.ends_with("/update")
+                && c.body["experience"]["params"]["url"] == sheet_url)
+    );
+    assert!(
+        rec.iter()
+            .any(|c| c.body["message"]["experience"]["params"]["url"]
+                == "https://tilo.sh/open/v1?w=ws-personal&item=m3")
     );
     let all_json = serde_json::to_string(&rec.iter().map(|c| &c.body).collect::<Vec<_>>()).unwrap();
     assert!(
@@ -654,7 +687,15 @@ async fn artifact_cards_secrets_privacy_4005_linking_and_action_provider() {
         .unwrap()
         .message_body;
     assert_eq!(
-        deliver_msg(&bridge, &secret, "wh-p2", "chat-g", "+14155550199", &other_body).await,
+        deliver_msg(
+            &bridge,
+            &secret,
+            "wh-p2",
+            "chat-g",
+            "+14155550199",
+            &other_body
+        )
+        .await,
         StatusCode::OK
     );
     assert!(bridge.status(grandma).await.connected_phone.is_none());
@@ -666,13 +707,29 @@ async fn artifact_cards_secrets_privacy_4005_linking_and_action_provider() {
 
     let before_stop = calls.lock().unwrap().len();
     assert_eq!(
-        deliver_msg(&bridge, &secret, "wh-stop", "chat-stop", "+14155550999", "STOP").await,
+        deliver_msg(
+            &bridge,
+            &secret,
+            "wh-stop",
+            "chat-stop",
+            "+14155550999",
+            "STOP"
+        )
+        .await,
         StatusCode::OK
     );
     assert_eq!(calls.lock().unwrap().len(), before_stop);
 
     assert_eq!(
-        deliver_msg(&bridge, &secret, "wh-h1", "chat-f2", "+491701234567", "Hello!").await,
+        deliver_msg(
+            &bridge,
+            &secret,
+            "wh-h1",
+            "chat-f2",
+            "+491701234567",
+            "Hello!"
+        )
+        .await,
         StatusCode::OK
     );
     let claim_url = calls
@@ -690,7 +747,15 @@ async fn artifact_cards_secrets_privacy_4005_linking_and_action_provider() {
         .to_owned();
     let after_h1 = calls.lock().unwrap().len();
     assert_eq!(
-        deliver_msg(&bridge, &secret, "wh-h2", "chat-f2", "+491701234567", "Anyone there?").await,
+        deliver_msg(
+            &bridge,
+            &secret,
+            "wh-h2",
+            "chat-f2",
+            "+491701234567",
+            "Anyone there?"
+        )
+        .await,
         StatusCode::OK
     );
     assert_eq!(calls.lock().unwrap().len(), after_h1);

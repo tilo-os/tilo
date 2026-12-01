@@ -58,8 +58,7 @@ pub(crate) const NO_WAY: &str = "The service does not say how to sign in to it";
 pub(crate) const NO_DYNAMIC_REGISTRATION: &str = "This service does not support automatic OAuth registration — provide a pre-registered OAuth clientId or an API key/token";
 pub(crate) const INVALID_CLIENT_ID: &str =
     "The OAuth clientId must be non-empty, at most 512 bytes, and contain no control characters";
-pub(crate) const INVALID_CLIENT_SECRET: &str =
-    "The OAuth clientSecret must be non-empty, at most 1024 bytes, and contain no control characters";
+pub(crate) const INVALID_CLIENT_SECRET: &str = "The OAuth clientSecret must be non-empty, at most 1024 bytes, and contain no control characters";
 pub(crate) const INVALID_TOKEN: &str =
     "The access token must be non-empty, at most 4096 bytes, and contain no control characters";
 pub(crate) const BEGIN_AGAIN: &str =
@@ -351,8 +350,7 @@ fn return_address(named: &str) -> Option<Url> {
 fn hosted_origin(origin: &str) -> Option<String> {
     let normalized = origin.trim().trim_end_matches('/');
     let url = safe_url(normalized, false)?;
-    (tilo_net::secure_origin(&url) && matches!(url.path(), "" | "/"))
-        .then(|| normalized.to_owned())
+    (tilo_net::secure_origin(&url) && matches!(url.path(), "" | "/")).then(|| normalized.to_owned())
 }
 
 /// Ask `url` for the JSON object it answers, with `post` as a form or as
@@ -567,12 +565,7 @@ async fn store_vault_key(
     let at = place(at)?;
     vault
         .changing(|items| {
-            let item = items.add(NewItem::new(
-                ItemKind::Key,
-                vec![at],
-                String::new(),
-                secret,
-            ))?;
+            let item = items.add(NewItem::new(ItemKind::Key, vec![at], String::new(), secret))?;
             Ok(item.id.as_str().to_owned())
         })
         .await
@@ -683,8 +676,7 @@ async fn prepare_sign_in(
             let id = parse_bounded(raw_id, MAX_CLIENT_ID_BYTES, INVALID_CLIENT_ID)?;
             let secret_item = match supplied.secret {
                 Some(raw) => {
-                    let clean =
-                        parse_bounded(raw, MAX_CLIENT_SECRET_BYTES, INVALID_CLIENT_SECRET)?;
+                    let clean = parse_bounded(raw, MAX_CLIENT_SECRET_BYTES, INVALID_CLIENT_SECRET)?;
                     newly_stored = true;
                     Some(store_vault_key(vault, &way.token, clean, ctx).await?)
                 }
@@ -951,9 +943,9 @@ fn issued(answer: &Map<String, Value>) -> Option<Issued> {
         return None;
     };
     let access = text(source, "access_token").filter(|access| !access.is_empty())?;
-    if !text(source, "token_type")
-        .is_some_and(|kind| kind.eq_ignore_ascii_case("bearer") || kind.eq_ignore_ascii_case("user"))
-    {
+    if !text(source, "token_type").is_some_and(|kind| {
+        kind.eq_ignore_ascii_case("bearer") || kind.eq_ignore_ascii_case("user")
+    }) {
         return None;
     }
     Some(Issued {
@@ -1118,7 +1110,10 @@ pub(crate) async fn finish(
 ) -> Result<Tokens, String> {
     let begun = store
         .begun
-        .take_at(&(root.to_path_buf(), id.to_owned()), tilo_clock::unix_now_ms())
+        .take_at(
+            &(root.to_path_buf(), id.to_owned()),
+            tilo_clock::unix_now_ms(),
+        )
         .ok_or(BEGIN_AGAIN)?;
     let came_back = Url::parse(returned).map_err(|_| BEGIN_AGAIN)?;
     let expected = Url::parse(&client.return_to).map_err(|_| BEGIN_AGAIN)?;
@@ -1133,8 +1128,7 @@ pub(crate) async fn finish(
         && came_back.port() == expected.port()
         && came_back.path() == expected.path();
     if !here
-        || !said("state")
-            .is_some_and(|state| same_bytes(state.as_bytes(), begun.state.as_bytes()))
+        || !said("state").is_some_and(|state| same_bytes(state.as_bytes(), begun.state.as_bytes()))
     {
         return Err(BEGIN_AGAIN.to_owned());
     }
@@ -1145,7 +1139,14 @@ pub(crate) async fn finish(
     let code = said("code")
         .filter(|_| said("error").is_none())
         .ok_or(NOT_SIGNED_IN)?;
-    exchange_and_keep(vault, reach, address, (way, client), (&code, &begun.verifier)).await
+    exchange_and_keep(
+        vault,
+        reach,
+        address,
+        (way, client),
+        (&code, &begun.verifier),
+    )
+    .await
 }
 
 /// Validate and consume a hosted OAuth callback's state and browser-binding cookie.
@@ -1320,7 +1321,11 @@ mod tests {
             .unwrap(),
             "grant_type=authorization_code&code=a%20b%26c%3Dd%2F%C3%A9"
         );
-        assert!(same_bytes(b"abc", b"abc") && !same_bytes(b"abc", b"abd") && !same_bytes(b"abc", b"abcd"));
+        assert!(
+            same_bytes(b"abc", b"abc")
+                && !same_bytes(b"abc", b"abd")
+                && !same_bytes(b"abc", b"abcd")
+        );
     }
 
     /// What a service says of where to sign in is read by name, and a
@@ -1362,10 +1367,13 @@ mod tests {
         }
         // The place a service names for its description is taken only on
         // the service's own site.
-        let elsewhere =
-            "Bearer resource_metadata=\"https://elsewhere.example/.well-known/oauth-protected-resource\"";
+        let elsewhere = "Bearer resource_metadata=\"https://elsewhere.example/.well-known/oauth-protected-resource\"";
         let places = described_at(&address, Some(elsewhere));
-        assert!(places.iter().all(|place| place.origin() == address.url().origin()));
+        assert!(
+            places
+                .iter()
+                .all(|place| place.origin() == address.url().origin())
+        );
     }
 
     #[test]
@@ -1408,11 +1416,13 @@ mod tests {
         assert!(parse_bearer_token("").is_err());
         assert!(parse_bearer_token("bad\ntoken").is_err());
         assert!(oauth_client_metadata_json("http://localhost:8080").is_err());
-        let doc: Value = serde_json::from_str(
-            &oauth_client_metadata_json("https://tilo.example/").unwrap(),
-        )
-        .unwrap();
-        assert_eq!(doc["client_id"], "https://tilo.example/peer/v1/oauth/client.json");
+        let doc: Value =
+            serde_json::from_str(&oauth_client_metadata_json("https://tilo.example/").unwrap())
+                .unwrap();
+        assert_eq!(
+            doc["client_id"],
+            "https://tilo.example/peer/v1/oauth/client.json"
+        );
         assert_eq!(
             doc["redirect_uris"],
             json!(["https://tilo.example/peer/v1/oauth/callback"])

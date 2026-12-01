@@ -206,7 +206,11 @@ fn senders_own(name: &str) -> bool {
 fn not_handed_back(n: &str) -> bool {
     matches!(
         n,
-        "authorization" | "proxy-authenticate" | "proxy-authorization" | "set-cookie" | "set-cookie2"
+        "authorization"
+            | "proxy-authenticate"
+            | "proxy-authorization"
+            | "set-cookie"
+            | "set-cookie2"
     )
 }
 

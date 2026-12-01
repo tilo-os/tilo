@@ -3,9 +3,10 @@
 
 use std::sync::Arc;
 
+use tilo_action_services::workspace_activity;
 use tilo_actions::remote::{
     ActionCallError, Caller, CatalogueProvider, CatalogueQuery, InvokeRequest, Pending,
-    RemoteActionTarget, pending, person_device_context, workspace_activity,
+    RemoteActionTarget, pending, person_device_context,
 };
 use tilo_actions::{ActionOutput, InvocationUpdate};
 use tilo_person_services::PersonServices;
@@ -198,7 +199,8 @@ pub(super) fn attach_turn_providers(
     );
     scope.provider = scope.provider.clone().answering(shortcuts);
     if let Some(init) = initiative {
-        let provider = super::initiative::TurnInitiative::new(init, &scope.workspace, scope.workspace_id);
+        let provider =
+            super::initiative::TurnInitiative::new(init, &scope.workspace, scope.workspace_id);
         scope.provider = scope.provider.clone().answering(Arc::new(provider));
     }
 }

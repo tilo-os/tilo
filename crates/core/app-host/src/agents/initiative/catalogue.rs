@@ -7,8 +7,8 @@ use tilo_actions::contract::{
     RiskLevel,
 };
 use tilo_actions::params::{ActionParam, ParamType};
-use tilo_actions::remote::person_initiative::{self as pi};
 use tilo_actions::remote::CatalogueRow;
+use tilo_actions::remote::person_initiative::{self as pi};
 use tilo_actions::{ExecutionLocus, OperationKind};
 
 use super::{Asker, NAME};
@@ -52,7 +52,11 @@ fn proposal_param() -> ActionParam {
 }
 
 fn kind_param() -> ActionParam {
-    ActionParam::required("kind", ParamType::Text, "The kind's word, as `list` answers it.")
+    ActionParam::required(
+        "kind",
+        ParamType::Text,
+        "The kind's word, as `list` answers it.",
+    )
 }
 
 fn row(

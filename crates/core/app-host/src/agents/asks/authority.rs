@@ -164,7 +164,10 @@ pub const RULES: &[PersonAuthorityRule] = &[
         action_label: "Accept proposal",
         description: "Accept a proposed piece of work.",
         on: "proposed work",
-        params: &[("proposal", ParamType::Text), ("always", ParamType::Boolean)],
+        params: &[
+            ("proposal", ParamType::Text),
+            ("always", ParamType::Boolean),
+        ],
     },
     PersonAuthorityRule {
         dispatch: DispatchTarget::PersonInitiative,
@@ -249,9 +252,9 @@ pub fn intercepted_rule(request: &InvokeRequest) -> Option<&'static PersonAuthor
     let rule = find_rule(request)?;
     match rule.extra {
         ExtraCheck::None | ExtraCheck::AskingAgentOnly => Some(rule),
-        ExtraCheck::RequiresDayLimitMicros => {
-            day_limit_micros_of(&request.argument).is_some().then_some(rule)
-        }
+        ExtraCheck::RequiresDayLimitMicros => day_limit_micros_of(&request.argument)
+            .is_some()
+            .then_some(rule),
     }
 }
 
@@ -423,7 +426,12 @@ mod tests {
                 }
                 ExtraCheck::RequiresDayLimitMicros => json!({"dayLimitMicros": 5_000_000_u64}),
             };
-            let ok = req(rule.dispatch.app(), rule.resource, rule.action, args.clone());
+            let ok = req(
+                rule.dispatch.app(),
+                rule.resource,
+                rule.action,
+                args.clone(),
+            );
             assert_eq!(intercepted_rule(&ok), Some(rule));
             assert_eq!(validate_person_authority(&own, &ok), Ok(rule));
             let (draft, words) = rule.draft_and_words(&ok);
@@ -432,8 +440,11 @@ mod tests {
                 (rule.action_label, rule.action_label)
             );
             assert!(
-                validate_person_authority(&own, &req(rule.dispatch.app(), "bad", rule.action, args))
-                    .is_err()
+                validate_person_authority(
+                    &own,
+                    &req(rule.dispatch.app(), "bad", rule.action, args)
+                )
+                .is_err()
             );
         }
 
@@ -447,7 +458,11 @@ mod tests {
             }),
         );
         let (draft, _) = find_rule(&prefixed).unwrap().draft_and_words(&prefixed);
-        let field = draft.fields.iter().find(|f| f.path == ["instruction"]).unwrap();
+        let field = draft
+            .fields
+            .iter()
+            .find(|f| f.path == ["instruction"])
+            .unwrap();
         let DraftValue::Text { text } = &field.value else {
             panic!("expected text");
         };

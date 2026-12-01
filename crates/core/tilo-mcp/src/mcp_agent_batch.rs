@@ -192,10 +192,6 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             }
         }
         let reply = finish_batch(any_ok, text, structured, "reads", typed);
-        Ok(if any_outside {
-            reply.labelled()
-        } else {
-            reply
-        })
+        Ok(if any_outside { reply.labelled() } else { reply })
     }
 }

@@ -527,9 +527,7 @@ impl DropLog {
                 "- [{}] p={:.2}: {}",
                 e.workspace,
                 e.probability,
-                e.summary_lines
-                    .first()
-                    .map_or("no summary", String::as_str)
+                e.summary_lines.first().map_or("no summary", String::as_str)
             );
             if out
                 .chars()
@@ -656,12 +654,10 @@ mod tests {
                 detail: "down".into(),
             },
         ] {
-            assert!(
-                matches!(
-                    evaluate_screened(&bypass, &dummy, WakePolicy::default(), Some(&o)),
-                    WakeDecision::Wake { reason: WakeReason::Bypass(ref s) } if s.len() == 3
-                )
-            );
+            assert!(matches!(
+                evaluate_screened(&bypass, &dummy, WakePolicy::default(), Some(&o)),
+                WakeDecision::Wake { reason: WakeReason::Bypass(ref s) } if s.len() == 3
+            ));
         }
 
         let batch = LookBatch {
@@ -674,20 +670,28 @@ mod tests {
             panic!()
         };
         let pol = WakePolicy::default();
-        assert!(
-            matches!(
-                evaluate_screened(&batch, &req, pol, Some(&ScreeningOutcome::YesNo { probability: 0.12 })),
-                WakeDecision::Drop(ref e) if e.workspace == "acme" && e.change_count == 1
-            )
-        );
         assert!(matches!(
-            evaluate_screened(&batch, &req, pol, Some(&ScreeningOutcome::YesNo { probability: 0.35 })),
+            evaluate_screened(&batch, &req, pol, Some(&ScreeningOutcome::YesNo { probability: 0.12 })),
+            WakeDecision::Drop(ref e) if e.workspace == "acme" && e.change_count == 1
+        ));
+        assert!(matches!(
+            evaluate_screened(
+                &batch,
+                &req,
+                pol,
+                Some(&ScreeningOutcome::YesNo { probability: 0.35 })
+            ),
             WakeDecision::Wake {
                 reason: WakeReason::ModelUnsure { .. }
             }
         ));
         assert!(matches!(
-            evaluate_screened(&batch, &req, pol, Some(&ScreeningOutcome::YesNo { probability: 0.50 })),
+            evaluate_screened(
+                &batch,
+                &req,
+                pol,
+                Some(&ScreeningOutcome::YesNo { probability: 0.50 })
+            ),
             WakeDecision::Wake {
                 reason: WakeReason::ModelYes { .. }
             }
@@ -730,7 +734,12 @@ mod tests {
         ));
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.1, 1.2] {
             assert!(matches!(
-                evaluate_screened(&batch, &req, pol, Some(&ScreeningOutcome::YesNo { probability: bad })),
+                evaluate_screened(
+                    &batch,
+                    &req,
+                    pol,
+                    Some(&ScreeningOutcome::YesNo { probability: bad })
+                ),
                 WakeDecision::Wake {
                     reason: WakeReason::FallbackUnknown {
                         cause: UnknownCause::InvalidProbability

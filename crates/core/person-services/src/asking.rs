@@ -341,7 +341,8 @@ impl EphemeralOnceGrants {
             return Some(AskingDecision::Once);
         }
         let kept = lasting?.get(id)?;
-        (kept.id == id && kept.scope.covers(asked)).then(|| AskingDecision::Lasting(kept.id.clone()))
+        (kept.id == id && kept.scope.covers(asked))
+            .then(|| AskingDecision::Lasting(kept.id.clone()))
     }
 }
 
@@ -376,7 +377,12 @@ fn scope_tree_path(scope: &Asked) -> TreePath {
         .app(&scope.action.provider)
         .kind(&scope.action.kind);
     let path = match &scope.on {
-        Some(t) => path.resource(format!("{}:{}:{}", t.document.len(), t.document, t.resource)),
+        Some(t) => path.resource(format!(
+            "{}:{}:{}",
+            t.document.len(),
+            t.document,
+            t.resource
+        )),
         None => path.any(Level::Resource),
     };
     path.action(&scope.action.action)
@@ -747,8 +753,12 @@ impl LocalAsking {
         asked: &Asked,
     ) -> Option<AskingDecision> {
         let lasting = self.lasting.lock_recover();
-        self.once
-            .decide_and_spend(person, lasting.get(person), asked, tilo_clock::unix_now_ms())
+        self.once.decide_and_spend(
+            person,
+            lasting.get(person),
+            asked,
+            tilo_clock::unix_now_ms(),
+        )
     }
 }
 

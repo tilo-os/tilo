@@ -123,7 +123,12 @@ impl Initiative {
         Ok(answer)
     }
 
-    fn look_match(&self, workspace: &str, person: &str, cause: &str) -> Option<(String, String, u64)> {
+    fn look_match(
+        &self,
+        workspace: &str,
+        person: &str,
+        cause: &str,
+    ) -> Option<(String, String, u64)> {
         person_of(person).ok()?;
         let owner = (workspace.to_owned(), person.to_owned());
         let kept = self.kept(&owner);

@@ -1,11 +1,11 @@
 //! Workspace task-tracker integration for filing, reconciling, giving, and cancelling proposed
 //! tasks against tilolang `so.tilo.tasks`.
 
+use collab_types::DocumentRoute;
 use serde_json::{Map, Value, json};
 use tilo_actions::MemberId;
 use tilo_actions::remote::Caller;
 use tilo_actions::remote::person_initiative::ProposedTask;
-use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_service::agent_shortcuts::TASKS;
 use tilo_workspace_service::workspaces::Workspaces;
@@ -74,9 +74,8 @@ pub(super) async fn issues(workspaces: &Workspaces, workspace: &str) -> Result<V
         };
         let assigned_ms = scalar_int(&item, "assigned_ms").unwrap_or(0);
         let assigned_by = scalar_text(&item, "assigned_by");
-        let given = assigned_ms > 0
-            && !assigned_by.trim().is_empty()
-            && !assigned_by.starts_with("agent:");
+        let given =
+            assigned_ms > 0 && !assigned_by.trim().is_empty() && !assigned_by.starts_with("agent:");
         let (stands, closed) = stands_of(&status, given);
         let number = scalar_int(&item, "number").and_then(|n| u64::try_from(n).ok());
         let created_ms = scalar_int(&item, "created_ms").unwrap_or(0);
@@ -157,7 +156,11 @@ impl Tracker {
             .get("resources")
             .and_then(Value::as_array)
             .and_then(|arr| arr.first())
-            .and_then(|first| first.as_str().or_else(|| first.get("id").and_then(Value::as_str)))
+            .and_then(|first| {
+                first
+                    .as_str()
+                    .or_else(|| first.get("id").and_then(Value::as_str))
+            })
         {
             return Ok(ProposedTask {
                 issue: id.to_owned(),

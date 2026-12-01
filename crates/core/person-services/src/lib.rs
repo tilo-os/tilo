@@ -49,6 +49,8 @@ pub mod account_logins;
 pub mod accounts;
 /// Workspace activity summary, explain, and ambient views.
 pub mod activity;
+/// Per-person asking permissions, one-shot grants, and kept asks.
+pub mod asking;
 /// Browser-fill host port wired by the runtime when a hosted browser is available.
 pub mod hosted_browser_port;
 /// A secret used by reference by a turn this server carries out itself.
@@ -60,8 +62,6 @@ pub mod imessage_port;
 pub mod machine_secrets;
 /// The logins a page in a window of an app's own signs in with, kept in that same vault.
 pub mod page_logins;
-/// Per-person asking permissions, one-shot grants, and kept asks.
-pub mod asking;
 /// Unified caller authentication for per-person server providers.
 mod person_caller;
 /// Per-person day settings (time zone, work hours, quiet/focus windows, intro state).

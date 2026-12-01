@@ -307,12 +307,18 @@ fn closing_tag_sanitization_lookalikes_and_replay_safety() {
             kept(&read(&p, &split, usize::MAX).0),
             [(true, THOUGHT), (false, ANSWER)]
         );
-        assert_eq!(kept(&read(&p, &twice, 7).0), [(true, "T1T2"), (false, "A1A2")]);
+        assert_eq!(
+            kept(&read(&p, &twice, 7).0),
+            [(true, "T1T2"), (false, "A1A2")]
+        );
     }
 
     let stray = events(&[
         marked(THOUGHT),
-        chunk(&json!({"content": "</thought>\n</thought>  "}), &Value::Null),
+        chunk(
+            &json!({"content": "</thought>\n</thought>  "}),
+            &Value::Null,
+        ),
         signed_call(),
         chunk(&json!({}), &json!("tool_calls")),
     ]);
@@ -330,7 +336,10 @@ fn closing_tag_sanitization_lookalikes_and_replay_safety() {
         (googles(), "</tho"),
     ] {
         let s = events(&[
-            chunk(&json!({"role": "assistant", "content": sample}), &Value::Null),
+            chunk(
+                &json!({"role": "assistant", "content": sample}),
+                &Value::Null,
+            ),
             chunk(&json!({}), &json!("stop")),
         ]);
         let (turn, deltas) = read(&p, &s, 2);

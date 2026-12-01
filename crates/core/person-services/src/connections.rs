@@ -341,7 +341,9 @@ async fn renewed(
         .and_then(|signs| signs.tokens);
     let outcome = match (now_kept, &signs.way, &signs.client) {
         (Some(newer), _, _) if newer != *tokens => Ok(newer),
-        (None, _, _) | (_, None, _) | (_, _, None) => Err(ran_out((root, vault), kept, tokens).await),
+        (None, _, _) | (_, None, _) | (_, _, None) => {
+            Err(ran_out((root, vault), kept, tokens).await)
+        }
         (Some(_), Some(way), Some(client)) => {
             match sign_in::renew(vault, reach, address, (way, client), tokens, by).await {
                 Ok(renewed) => {
@@ -742,19 +744,20 @@ async fn signs_in_for(
     paces.check(root)?;
     let (signs, way) = match kept.signs_in {
         Some(signs) if signs.way.is_some() => {
-            let way = signs.way.clone().ok_or_else(|| sign_in::NO_WAY.to_owned())?;
+            let way = signs
+                .way
+                .clone()
+                .ok_or_else(|| sign_in::NO_WAY.to_owned())?;
             (signs, way)
         }
         existing => {
             let way = match once(reach, &address, None, &Asking::Commands).await {
                 Ok(_) => return Err("That service asks for no sign-in".into()),
-                Err(Problem::SignIn { challenge }) => sign_in::discover(
-                    reach,
-                    &address,
-                    challenge.as_deref(),
-                )
-                .await
-                .map_err(|_| sign_in::NO_WAY.to_owned())?,
+                Err(Problem::SignIn { challenge }) => {
+                    sign_in::discover(reach, &address, challenge.as_deref())
+                        .await
+                        .map_err(|_| sign_in::NO_WAY.to_owned())?
+                }
                 Err(problem) => return Err(why(&problem).words().to_owned()),
             };
             let signs = SignsIn {
@@ -1000,14 +1003,9 @@ pub(crate) async fn complete_hosted_sign_in(
         return Ok(outcome);
     };
     let vault = services.vault_at(&taken.workspace);
-    let tokens = sign_in::exchange_and_keep(
-        vault,
-        reach,
-        &address,
-        (&way, &client),
-        (&code, &verifier),
-    )
-    .await?;
+    let tokens =
+        sign_in::exchange_and_keep(vault, reach, &address, (&way, &client), (&code, &verifier))
+            .await?;
     replace_signed_tokens((&taken.root, vault), &taken.connection_id, &tokens).await?;
     if let Err(error) = refresh_with_pace(
         (&taken.root, vault),

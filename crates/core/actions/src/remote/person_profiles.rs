@@ -53,33 +53,62 @@ wire_structs! {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "test assertions")]
-    use serde_json::json;
     use super::*;
     use crate::api::ActionAddress;
+    use serde_json::json;
 
     #[test]
     fn targets_profile_ids_and_wire_types_round_trip() {
-        assert_eq!(target(LIST).address, ActionAddress::new("assistant.profiles", "list"));
+        assert_eq!(
+            target(LIST).address,
+            ActionAddress::new("assistant.profiles", "list")
+        );
         assert!(is_valid_profile_id(DEFAULT_PROFILE_ID) && is_valid_profile_id("p_0123456789ab"));
-        assert!(!is_valid_profile_id("") && !is_valid_profile_id("BadCase") && !is_valid_profile_id(&"a".repeat(MAX_ID_BYTES + 1)));
+        assert!(
+            !is_valid_profile_id("")
+                && !is_valid_profile_id("BadCase")
+                && !is_valid_profile_id(&"a".repeat(MAX_ID_BYTES + 1))
+        );
 
-        let def = ProfileSummary { id: DEFAULT_PROFILE_ID.into(), name: DEFAULT_PROFILE_NAME.into(), is_default: true, created_at_ms: 0, workspace_count: 1 };
+        let def = ProfileSummary {
+            id: DEFAULT_PROFILE_ID.into(),
+            name: DEFAULT_PROFILE_NAME.into(),
+            is_default: true,
+            created_at_ms: 0,
+            workspace_count: 1,
+        };
         let view = ProfilesView {
             current_workspace: "ws-1".into(),
             active_profile: def.clone(),
             profiles: vec![def],
             workspaces: vec![WorkspaceOption {
-                id: "ws-1".into(), name: "Home".into(), is_own: true, is_current: true,
-                profile_id: DEFAULT_PROFILE_ID.into(), profile_name: DEFAULT_PROFILE_NAME.into(),
+                id: "ws-1".into(),
+                name: "Home".into(),
+                is_own: true,
+                is_current: true,
+                profile_id: DEFAULT_PROFILE_ID.into(),
+                profile_name: DEFAULT_PROFILE_NAME.into(),
             }],
         };
         let encoded = serde_json::to_value(&view).unwrap();
         assert_eq!(encoded["currentWorkspace"], "ws-1");
-        assert_eq!(serde_json::from_value::<ProfilesView>(encoded).unwrap(), view);
+        assert_eq!(
+            serde_json::from_value::<ProfilesView>(encoded).unwrap(),
+            view
+        );
 
-        let switch: SwitchWorkspace = serde_json::from_value(json!({ "workspace": "ws-2" })).unwrap();
+        let switch: SwitchWorkspace =
+            serde_json::from_value(json!({ "workspace": "ws-2" })).unwrap();
         assert!(switch.keep_profile && switch.language.is_none());
-        assert!(serde_json::from_value::<SwitchWorkspace>(json!({ "workspace": "ws-2", "extra": true })).is_err());
-        assert!(serde_json::from_value::<CreateProfile>(json!({ "name": "Work", "unknown": 1 })).is_err());
+        assert!(
+            serde_json::from_value::<SwitchWorkspace>(
+                json!({ "workspace": "ws-2", "extra": true })
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<CreateProfile>(json!({ "name": "Work", "unknown": 1 }))
+                .is_err()
+        );
     }
 }

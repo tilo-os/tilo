@@ -42,9 +42,7 @@ use tilo_user_identity::{AgentScope, DeviceCert};
 use tilo_workspace_records::vault::FillField;
 
 use super::HostedBrowsers;
-use super::turn_rpc::{
-    ANSWER_HOLD_MS, FILL_RPC, MAX_WAITING, STARTING, Said, WaitingGuard, ended,
-};
+use super::turn_rpc::{ANSWER_HOLD_MS, FILL_RPC, MAX_WAITING, STARTING, Said, WaitingGuard, ended};
 use tilo_server_protocol::WorkspaceId;
 
 /// The Browser's page action that fills a field from a vault item by reference, with the

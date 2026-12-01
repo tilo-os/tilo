@@ -42,7 +42,10 @@ pub(crate) enum PersonCaller {
     },
     Agent {
         person: [u8; 32],
-        #[allow(dead_code, reason = "agent identifier retained for audit and future scoping")]
+        #[allow(
+            dead_code,
+            reason = "agent identifier retained for audit and future scoping"
+        )]
         id: String,
         name: String,
         workspace: String,

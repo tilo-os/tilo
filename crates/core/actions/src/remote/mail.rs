@@ -28,29 +28,43 @@ pub const MAX_SEND_FILE_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_SEND_TOTAL_BYTES: u64 = 128 * 1024 * 1024;
 pub const MAX_SEND_PIECE_BYTES: usize = 256 * 1024;
 
-const fn default_imaps_port() -> u16 { 993 }
-const fn default_submissions_port() -> u16 { 465 }
+const fn default_imaps_port() -> u16 {
+    993
+}
+const fn default_submissions_port() -> u16 {
+    465
+}
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AddMailAccount {
     pub address: String,
-    #[serde(default)] pub display_name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")] pub username: Option<String>,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
     pub incoming_host: String,
-    #[serde(default = "default_imaps_port")] pub incoming_port: u16,
+    #[serde(default = "default_imaps_port")]
+    pub incoming_port: u16,
     pub outgoing_host: String,
-    #[serde(default = "default_submissions_port")] pub outgoing_port: u16,
-    #[serde(default)] pub password: String,
-    #[serde(default)] pub identities: Vec<String>,
+    #[serde(default = "default_submissions_port")]
+    pub outgoing_port: u16,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub identities: Vec<String>,
 }
 
 impl std::fmt::Debug for AddMailAccount {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AddMailAccount")
-            .field("address", &self.address).field("display_name", &self.display_name).field("username", &self.username)
-            .field("incoming_host", &self.incoming_host).field("incoming_port", &self.incoming_port)
-            .field("outgoing_host", &self.outgoing_host).field("outgoing_port", &self.outgoing_port)
+            .field("address", &self.address)
+            .field("display_name", &self.display_name)
+            .field("username", &self.username)
+            .field("incoming_host", &self.incoming_host)
+            .field("incoming_port", &self.incoming_port)
+            .field("outgoing_host", &self.outgoing_host)
+            .field("outgoing_port", &self.outgoing_port)
             .finish_non_exhaustive()
     }
 }
@@ -108,7 +122,12 @@ wire_structs! {
 impl MailArrival {
     #[must_use]
     pub fn facts(&self) -> serde_json::Map<String, serde_json::Value> {
-        let addrs = |list: &[MailAddress]| list.iter().map(|a| a.email.as_str()).collect::<Vec<_>>().join(", ");
+        let addrs = |list: &[MailAddress]| {
+            list.iter()
+                .map(|a| a.email.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         match serde_json::json!({
             "id": self.id, "account": self.account, "folder": self.folder, "uid": self.uid, "uidValidity": self.uid_validity,
             "from": self.from.email, "fromName": self.from.name.as_deref().unwrap_or_default(),
@@ -126,19 +145,37 @@ impl MailArrival {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "test assertions")]
-    use serde_json::json;
     use super::*;
     use crate::api::ActionAddress;
+    use serde_json::json;
 
     #[test]
     fn mail_contract_hides_secrets_defaults_ports_and_round_trips() {
-        assert_eq!(target(CONNECT).address, ActionAddress::new("mail.accounts", "connect"));
+        assert_eq!(
+            target(CONNECT).address,
+            ActionAddress::new("mail.accounts", "connect")
+        );
         let adding: AddMailAccount = serde_json::from_value(json!({"address": "ada@example.com", "incomingHost": "imap.example.com", "outgoingHost": "smtp.example.com", "password": "hunter2"})).unwrap();
-        assert!(adding.incoming_port == 993 && adding.outgoing_port == 465 && !format!("{adding:?}").contains("hunter2"));
-        assert!(serde_json::to_value(serde_json::from_value::<FetchMail>(json!({"account": "a", "folder": "inbox"})).unwrap()).unwrap().get("limit").is_none());
+        assert!(
+            adding.incoming_port == 993
+                && adding.outgoing_port == 465
+                && !format!("{adding:?}").contains("hunter2")
+        );
+        assert!(
+            serde_json::to_value(
+                serde_json::from_value::<FetchMail>(json!({"account": "a", "folder": "inbox"}))
+                    .unwrap()
+            )
+            .unwrap()
+            .get("limit")
+            .is_none()
+        );
         let send: SendMail = serde_json::from_value(json!({"account": "a", "fromAddress": "a", "to": "b", "bcc": "c", "subject": "s", "body": "x"})).unwrap();
         assert_eq!((send.cc.as_str(), send.bcc.as_str()), ("", "c"));
         let begin: BeginSend = serde_json::from_value(json!({"message": {"account": "a", "fromAddress": "a", "to": "b", "subject": "s", "body": "x"}, "files": [{"filename": "c.pdf", "mime": "application/pdf", "size": 1024}]})).unwrap();
-        assert!(begin.files[0].filename == "c.pdf" && serde_json::to_value(PieceKept { written: 514 }).unwrap()["written"] == 514);
+        assert!(
+            begin.files[0].filename == "c.pdf"
+                && serde_json::to_value(PieceKept { written: 514 }).unwrap()["written"] == 514
+        );
     }
 }

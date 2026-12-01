@@ -789,9 +789,9 @@ async fn call_each<T: Tools>(
             join_all(
                 (idx..end)
                     .filter_map(|nth| {
-                        calls
-                            .get(nth)
-                            .map(|call| run_one_call(answering, call, Step { nth, of }, asked, doing))
+                        calls.get(nth).map(|call| {
+                            run_one_call(answering, call, Step { nth, of }, asked, doing)
+                        })
                     })
                     .collect(),
             )
@@ -917,7 +917,12 @@ mod silent_and_output_limit_tests {
         asked: Arc<Mutex<Vec<ModelRequest>>>,
     }
     impl Model for ScriptedModel {
-        fn turn(&mut self, req: &ModelRequest, _: &str, _: Instant) -> Result<ModelResponse, String> {
+        fn turn(
+            &mut self,
+            req: &ModelRequest,
+            _: &str,
+            _: Instant,
+        ) -> Result<ModelResponse, String> {
             self.asked.lock_recover().push(req.clone());
             self.responses
                 .pop_front()
@@ -937,7 +942,10 @@ mod silent_and_output_limit_tests {
         }
     }
     fn text_resp(text: &str) -> ModelResponse {
-        resp(vec![Content::Text { text: text.into() }], StopReason::EndTurn)
+        resp(
+            vec![Content::Text { text: text.into() }],
+            StopReason::EndTurn,
+        )
     }
     fn call_resp(id: &str) -> ModelResponse {
         resp(
@@ -1012,7 +1020,12 @@ mod silent_and_output_limit_tests {
             let (out, cost, reqs) = run_turn("ok", script, &silent).await;
             assert_eq!(
                 (out.clone(), out.is_silent(), cost, reqs.len()),
-                (Outcome::Answered(want.into()), want_silent, want_cost, want_reqs)
+                (
+                    Outcome::Answered(want.into()),
+                    want_silent,
+                    want_cost,
+                    want_reqs
+                )
             );
         }
         let compact_turn = Asked {
@@ -1064,8 +1077,12 @@ mod silent_and_output_limit_tests {
             output_tokens,
             ..Asked::new("s", "hi")
         };
-        let (out, cost, reqs) =
-            run_turn("ok", [reasoning_limit(), text_resp("Reply.")], &asked(1, 4_096)).await;
+        let (out, cost, reqs) = run_turn(
+            "ok",
+            [reasoning_limit(), text_resp("Reply.")],
+            &asked(1, 4_096),
+        )
+        .await;
         assert_eq!(
             (
                 out,
@@ -1095,8 +1112,7 @@ mod silent_and_output_limit_tests {
             ),
             (24_576, reasoning_limit(), 24_576),
         ] {
-            let (out, _, reqs) =
-                run_turn("ok", [reasoning_limit(), second], &asked(2, cap)).await;
+            let (out, _, reqs) = run_turn("ok", [reasoning_limit(), second], &asked(2, cap)).await;
             assert_eq!(
                 (out, reqs[1].max_output_tokens),
                 (Outcome::Stopped(OUTPUT_LIMIT_EMPTY.to_owned()), want_bumped)

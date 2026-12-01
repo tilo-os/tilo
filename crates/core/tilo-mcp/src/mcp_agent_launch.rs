@@ -232,7 +232,11 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
 
     /// What starting `app_id` answers once it runs: that it does, what is in it, and the
     /// opened path for step chaining.
-    pub(super) async fn opened_reply(&self, app_id: &str, value: &Value) -> (Reply, Option<String>) {
+    pub(super) async fn opened_reply(
+        &self,
+        app_id: &str,
+        value: &Value,
+    ) -> (Reply, Option<String>) {
         let mut reply = outcome(value);
         let name = app_names(&[app_id.to_owned()]).join("");
         reply.text = format!("ok: {name} is running");

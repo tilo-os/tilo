@@ -89,10 +89,7 @@ struct ParsedEd25519Key {
 }
 
 fn decode_base64_standard(input: &str) -> Result<Vec<u8>, String> {
-    let cleaned: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let cleaned: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     let val = |b: u8| match b {
         b'A'..=b'Z' => Ok(b.saturating_sub(b'A')),
         b'a'..=b'z' => Ok(b.saturating_sub(b'a').saturating_add(26)),
@@ -333,14 +330,9 @@ fn validate_ssh_sign_request(
 
 impl PersonServices {
     /// Approve one exact SSH signing request (bound by its digest).
-    pub fn allow_ssh_once(
-        &self,
-        person: [u8; 32],
-        workspace: &str,
-        agent: &str,
-        digest: &str,
-    ) {
-        if let Err(error) = self.grant_once_asking(&person, ssh_once_scope(workspace, agent, digest))
+    pub fn allow_ssh_once(&self, person: [u8; 32], workspace: &str, agent: &str, digest: &str) {
+        if let Err(error) =
+            self.grant_once_asking(&person, ssh_once_scope(workspace, agent, digest))
         {
             tracing::warn!(%error, "refused invalid broker ssh once approval scope");
         }
@@ -450,11 +442,7 @@ impl PersonServices {
     }
 
     /// Generate a `.gitconfig` snippet routing HTTPS hosts through the egress credential proxy.
-    pub async fn dev_auth_gitconfig(
-        &self,
-        caller: &GateCaller,
-        egress_url: &str,
-    ) -> String {
+    pub async fn dev_auth_gitconfig(&self, caller: &GateCaller, egress_url: &str) -> String {
         let base = egress_url.trim().trim_end_matches('/');
         if base.is_empty() {
             return String::new();
@@ -486,11 +474,7 @@ impl PersonServices {
     }
 
     /// Sign an SSH challenge payload using a vault-sealed Ed25519 key.
-    pub async fn ssh_sign(
-        &self,
-        caller: &GateCaller,
-        request: SshSignRequest,
-    ) -> SshGateOutcome {
+    pub async fn ssh_sign(&self, caller: &GateCaller, request: SshSignRequest) -> SshGateOutcome {
         let (item_id, item, place, data) = match validate_ssh_sign_request(caller, &request) {
             Ok(v) => v,
             Err((status, reason)) => return SshGateOutcome::Refused { status, reason },
@@ -514,13 +498,9 @@ impl PersonServices {
                     |ws| ssh_sign_scope(ws, &caller.agent, item.as_str(), place.as_str()),
                     ssh_once_scope(&caller.workspace, &caller.agent, &digest),
                 ) else {
-                    let fp = inspect_ssh_identity_in(
-                        vault,
-                        &item,
-                        vec![place.as_str().to_owned()],
-                    )
-                    .map(|v| v.fingerprint_sha256)
-                    .unwrap_or_default();
+                    let fp = inspect_ssh_identity_in(vault, &item, vec![place.as_str().to_owned()])
+                        .map(|v| v.fingerprint_sha256)
+                        .unwrap_or_default();
                     return Ok(SshGateOutcome::NeedsApproval(SshApprovalNeeded {
                         item_id: item_id.clone(),
                         place: place.as_str().to_owned(),
@@ -548,17 +528,19 @@ impl PersonServices {
                         });
                     }
                 };
-                Ok(match parse_openssh_ed25519_private_key(released.secret.as_str()) {
-                    Ok(p) => SshGateOutcome::Ok(SshSignResponse {
-                        item_id: item_id.clone(),
-                        algorithm: SSH_ED25519.to_owned(),
-                        signature_blob_base64: sign_ed25519_openssh_blob(&p.secret_seed, &data),
-                    }),
-                    Err(reason) => SshGateOutcome::Refused {
-                        status: 400,
-                        reason,
+                Ok(
+                    match parse_openssh_ed25519_private_key(released.secret.as_str()) {
+                        Ok(p) => SshGateOutcome::Ok(SshSignResponse {
+                            item_id: item_id.clone(),
+                            algorithm: SSH_ED25519.to_owned(),
+                            signature_blob_base64: sign_ed25519_openssh_blob(&p.secret_seed, &data),
+                        }),
+                        Err(reason) => SshGateOutcome::Refused {
+                            status: 400,
+                            reason,
+                        },
                     },
-                })
+                )
             })
             .await;
         match outcome {
@@ -699,8 +681,7 @@ mod tests {
             .await,
             SshGateOutcome::Refused { status: 403, .. }
         ));
-        let SshGateOutcome::NeedsApproval(need) =
-            ws.ssh_sign(&caller, req("github.com")).await
+        let SshGateOutcome::NeedsApproval(need) = ws.ssh_sign(&caller, req("github.com")).await
         else {
             panic!("expected NeedsApproval");
         };

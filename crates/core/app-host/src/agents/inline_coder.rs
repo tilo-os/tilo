@@ -178,15 +178,15 @@ pub fn parse_inline_request(
         ));
     }
 
-    let name = text_field(given, "name", 120, true)?
-        .ok_or_else(|| invalid("`name` is required"))?;
+    let name =
+        text_field(given, "name", 120, true)?.ok_or_else(|| invalid("`name` is required"))?;
     let job = text_field(given, "job", sub::MAX_JOB, true)?
         .ok_or_else(|| invalid("`job` is required"))?;
     let role = text_field(given, "role", sub::MAX_ROLE, false)?
         .unwrap_or_else(|| "Inline Coder".to_owned());
     let instruction = text_field(given, "instruction", sub::MAX_JOB, false)?;
-    let kind = text_field(given, "kind", 64, false)?
-        .unwrap_or_else(|| sub::DEFAULT_KIND.to_owned());
+    let kind =
+        text_field(given, "kind", 64, false)?.unwrap_or_else(|| sub::DEFAULT_KIND.to_owned());
     if !sub::KINDS.contains(&kind.as_str()) {
         return Err(invalid(format!(
             "`kind` must be one of: {}",
@@ -195,8 +195,11 @@ pub fn parse_inline_request(
     }
     let model = text_field(given, "model", 160, false)?;
     let skill = text_field(given, "skill", 120, false)?;
-    let raw_folder = text_field(given, "folder", MAX_PATH_BYTES, false)?
-        .or_else(|| coding_obj.and_then(|c| arg_str(c, "repository")).map(str::to_owned));
+    let raw_folder = text_field(given, "folder", MAX_PATH_BYTES, false)?.or_else(|| {
+        coding_obj
+            .and_then(|c| arg_str(c, "repository"))
+            .map(str::to_owned)
+    });
     let folder = raw_folder.as_deref().map(validate_folder).transpose()?;
 
     Ok(Some(InlineRequest {
@@ -255,9 +258,7 @@ fn validate_folder(raw: &str) -> Result<String, ActionCallError> {
         return Err(invalid("`folder` must not contain control characters"));
     }
     if trimmed.split('/').any(|p| p == "..") {
-        return Err(invalid(
-            "`folder` must not traverse parent folders (`..`)",
-        ));
+        return Err(invalid("`folder` must not traverse parent folders (`..`)"));
     }
     let kept = trimmed.trim_end_matches('/');
     Ok(if kept.is_empty() { "/" } else { kept }.to_owned())
@@ -406,21 +407,22 @@ pub async fn run(
         Err(why) => return update_err(invocation, "inline_model_unavailable", why),
     };
     let build_cause = call_cause.clone();
-    let turns = match tokio::task::spawn_blocking(move || {
-        with_call_cause(build_cause, || model_factory())
-    })
-    .await
-    {
-        Ok(Some(t)) => t,
-        Ok(None) => {
-            return update_err(
-                invocation,
-                "inline_model_unavailable",
-                "This workspace's server has no model configured for inline sub-agents.",
-            );
-        }
-        Err(error) => return update_err(invocation, "inline_model_unavailable", error.to_string()),
-    };
+    let turns =
+        match tokio::task::spawn_blocking(move || with_call_cause(build_cause, || model_factory()))
+            .await
+        {
+            Ok(Some(t)) => t,
+            Ok(None) => {
+                return update_err(
+                    invocation,
+                    "inline_model_unavailable",
+                    "This workspace's server has no model configured for inline sub-agents.",
+                );
+            }
+            Err(error) => {
+                return update_err(invocation, "inline_model_unavailable", error.to_string());
+            }
+        };
 
     let server = match McpServer::for_turn(child_provider.clone(), child_caller) {
         Ok(s) => offered::Offered::for_agent(Arc::new(s.with_observation(steps::observed())))
@@ -739,7 +741,12 @@ impl tilo_agent_turn::Doing<offered::Offered<WorkspaceActionProvider>> for Inlin
         self.reads.contains(&call.name) || offered::can_run_in_parallel(call)
     }
 
-    fn called(&self, call: &ToolCall, _step: tilo_agent_turn::Step, answer: &tilo_agent_turn::Answer) {
+    fn called(
+        &self,
+        call: &ToolCall,
+        _step: tilo_agent_turn::Step,
+        answer: &tilo_agent_turn::Answer,
+    ) {
         self.steps.fetch_add(1, Ordering::Relaxed);
         if answer.is_error {
             self.errors.fetch_add(1, Ordering::Relaxed);

@@ -987,7 +987,12 @@ impl ModelAnswerer {
         let mut resolved = resolved;
         resolved.takes(request)?;
         let estimate = self.reserve_micros.map_or_else(
-            || spend::ReserveEstimate::Estimated(estimate_call_cost_micros(&resolved.model.id, request)),
+            || {
+                spend::ReserveEstimate::Estimated(estimate_call_cost_micros(
+                    &resolved.model.id,
+                    request,
+                ))
+            },
             spend::ReserveEstimate::Explicit,
         );
         let reservation = self
@@ -1800,7 +1805,9 @@ pub(crate) fn parse_gemini_decisions_answer(body: &[u8]) -> Option<GeminiDecisio
 
 #[cfg(test)]
 pub(crate) fn parse_gemini_decision_answer(body: &[u8]) -> Option<GeminiDecision> {
-    parse_gemini_decisions_answer(body)?.answers.remove("decide")
+    parse_gemini_decisions_answer(body)?
+        .answers
+        .remove("decide")
 }
 
 fn is_non_analytical_model(id: &str) -> bool {
@@ -1836,8 +1843,7 @@ fn is_non_analytical_model(id: &str) -> bool {
 fn model_price_sum(model_id: &str) -> Option<u64> {
     #[cfg(feature = "agents")]
     {
-        tilo_model_gateway::pricing::price_of(model_id)
-            .map(|p| p.input.saturating_add(p.output))
+        tilo_model_gateway::pricing::price_of(model_id).map(|p| p.input.saturating_add(p.output))
     }
     #[cfg(not(feature = "agents"))]
     {
@@ -2294,7 +2300,12 @@ mod tier_selection_tests {
         let oai = cfg(
             "openai",
             "https://api.openai.com",
-            &["gpt-5", "gpt-5-mini", "gpt-5-nano", "text-embedding-3-large"],
+            &[
+                "gpt-5",
+                "gpt-5-mini",
+                "gpt-5-nano",
+                "text-embedding-3-large",
+            ],
         );
         assert_eq!(
             (

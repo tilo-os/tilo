@@ -6,9 +6,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tilo_action_services::workspace_events::{self, EventView, Events};
-use tilo_actions::remote::person_initiative::{
-    self, Look, LookEnded, LookRound, Settings, TurnOn,
-};
+use tilo_actions::remote::person_initiative::{self, Look, LookEnded, LookRound, Settings, TurnOn};
 use tilo_actions::remote::{
     ActionCallError, Caller, CataloguePage, CatalogueProvider, CatalogueQuery, InvocationReceipt,
     InvokeArgument, InvokeRequest, Pending, ReceiptStatus, RemoteActionMessage, RemoteActionTarget,
@@ -134,9 +132,9 @@ impl TurnProvider for TurnInitiative {
                     invocation: receipt.invocation,
                     message,
                 }),
-                ReceiptStatus::Accepted => {
-                    Err(unavailable("initiative action did not finish immediately".into()))
-                }
+                ReceiptStatus::Accepted => Err(unavailable(
+                    "initiative action did not finish immediately".into(),
+                )),
             }
         })
     }
@@ -172,7 +170,10 @@ impl Initiative {
         caller: &Caller,
         query: &CatalogueQuery,
     ) -> CataloguePage {
-        let rows = self.asker(workspace_id, caller).map(rows).unwrap_or_default();
+        let rows = self
+            .asker(workspace_id, caller)
+            .map(rows)
+            .unwrap_or_default();
         let mut page = CataloguePage::from_rows(String::from("0"), rows, query);
         if query.provider.is_none() {
             page.providers = self.provider(workspace_id, caller).into_iter().collect();
@@ -210,7 +211,9 @@ impl Initiative {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return Pending::ready(receipt(
                 inv,
-                Err(unavailable("this server is not running its workspaces".into())),
+                Err(unavailable(
+                    "this server is not running its workspaces".into(),
+                )),
             ));
         };
         let (completer, answered) = pending();
@@ -249,8 +252,9 @@ impl Initiative {
         caller: &'a Caller,
     ) -> Result<Asked<'a>, ActionCallError> {
         let actor = tilo_broker_core::BrokerActor::for_caller(caller);
-        let events_asker = EventsAsker::of(&actor)
-            .ok_or_else(|| refused("initiative is a person's, or their assistant's, to use".into()))?;
+        let events_asker = EventsAsker::of(&actor).ok_or_else(|| {
+            refused("initiative is a person's, or their assistant's, to use".into())
+        })?;
         let person: [u8; 32] = hex::decode(&events_asker.person)
             .ok()
             .and_then(|b| b.try_into().ok())
@@ -330,7 +334,10 @@ impl Initiative {
         if self.inner.events.get().is_none() {
             return Ok(None);
         }
-        let events: Events = heard(self.of_events(asked, workspace_events::LIST, &json!({})).await?)?;
+        let events: Events = heard(
+            self.of_events(asked, workspace_events::LIST, &json!({}))
+                .await?,
+        )?;
         Ok(events.events.into_iter().find(|e| &e.id == id))
     }
 
@@ -430,9 +437,9 @@ impl Initiative {
         let kept = self.kept(&asked.owner);
         let event = self.event(asked, &kept).await?;
         let (day, limit) = (crate::agents::today(), kept.day_limit());
-        let (sid, sname) = event
-            .as_ref()
-            .map_or((LOOK_NOW_INSTALLATION, NAME), |e| (e.id.as_str(), e.name.as_str()));
+        let (sid, sname) = event.as_ref().map_or((LOOK_NOW_INSTALLATION, NAME), |e| {
+            (e.id.as_str(), e.name.as_str())
+        });
         let spent = self.spent(
             &asked.person,
             &look_round_spender(&asked.owner.0, sid, sname, &day, limit),
@@ -446,9 +453,10 @@ impl Initiative {
         }
         Ok(LookRound {
             on: event.as_ref().is_some_and(|e| e.on),
-            when: event
-                .as_ref()
-                .map_or_else(|| person_initiative::DEFAULT_WHEN.to_owned(), |e| e.when.clone()),
+            when: event.as_ref().map_or_else(
+                || person_initiative::DEFAULT_WHEN.to_owned(),
+                |e| e.when.clone(),
+            ),
             next_at_ms: event.as_ref().and_then(|e| e.next_at_ms),
             event: event.map(|e| e.id),
             day_limit_micros: limit,

@@ -197,8 +197,7 @@ mod tests {
     };
 
     const WS: WorkspaceId = WorkspaceId::from_u128(0x1111_1111_1111_4111_8111_1111_1111_1111);
-    const OTHER_WS: WorkspaceId =
-        WorkspaceId::from_u128(0x2222_2222_2222_4222_8222_2222_2222_2222);
+    const OTHER_WS: WorkspaceId = WorkspaceId::from_u128(0x2222_2222_2222_4222_8222_2222_2222_2222);
 
     struct NoSessions;
     impl BrowserSessions for NoSessions {
@@ -217,7 +216,11 @@ mod tests {
     }
 
     fn browsers() -> HostedBrowsers {
-        HostedBrowsers::new(Arc::new(NoSessions), Box::new(Unmetered), "acct-test".into())
+        HostedBrowsers::new(
+            Arc::new(NoSessions),
+            Box::new(Unmetered),
+            "acct-test".into(),
+        )
     }
 
     #[tokio::test(start_paused = true)]

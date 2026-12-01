@@ -94,7 +94,16 @@ pub(super) async fn gather(
     }
 
     if let Ok(filed) = tracker::issues(workspaces, workspace).await {
-        tasks_in(&filed, own, seen, now_ms, &mut found, &mut due, &mut due_lines, &mut next);
+        tasks_in(
+            &filed,
+            own,
+            seen,
+            now_ms,
+            &mut found,
+            &mut due,
+            &mut due_lines,
+            &mut next,
+        );
     }
 
     let batch = screening::LookBatch {
@@ -152,7 +161,11 @@ fn changes_in(
             .map(str::trim)
             .filter(|m| !m.is_empty())
             .unwrap_or("updated");
-        let item = if kind.is_empty() { document } else { kind.as_str() };
+        let item = if kind.is_empty() {
+            document
+        } else {
+            kind.as_str()
+        };
         lines.push(screening::ChangeLine::new(
             "someone", verb, app, item, None, None,
         ));

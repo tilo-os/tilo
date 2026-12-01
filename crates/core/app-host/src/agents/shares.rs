@@ -249,8 +249,9 @@ pub fn strip_markdown_line(mut line: &str) -> String {
         t.strip_prefix('^').is_some_and(|r| {
             r.len() >= 2
                 && r.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
-                && r.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+                && r.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-')
+                })
         })
     };
     loop {
@@ -282,10 +283,11 @@ pub fn strip_markdown_line(mut line: &str) -> String {
             line = after;
             continue;
         }
-        if let Some(rest) = s
-            .strip_prefix('>')
-            .or_else(|| ["- ", "* ", "+ ", "• "].iter().find_map(|p| s.strip_prefix(p)))
-        {
+        if let Some(rest) = s.strip_prefix('>').or_else(|| {
+            ["- ", "* ", "+ ", "• "]
+                .iter()
+                .find_map(|p| s.strip_prefix(p))
+        }) {
             line = rest;
             continue;
         }
@@ -358,10 +360,7 @@ pub fn fallback_title(app: &str, read_text: &str) -> String {
         let is_rule = t
             .chars()
             .all(|c| matches!(c, '-' | '*' | '_') || c.is_whitespace())
-            && t.chars()
-                .filter(|c| matches!(c, '-' | '*' | '_'))
-                .count()
-                >= 3;
+            && t.chars().filter(|c| matches!(c, '-' | '*' | '_')).count() >= 3;
         let is_meta = t
             .split_once(':')
             .is_some_and(|(k, _)| META.contains(&k.trim().to_ascii_lowercase().as_str()));
@@ -426,8 +425,7 @@ pub fn matches_path(path: &str, app: &str, document: &str) -> bool {
         return true;
     };
     super::is_resource_provider(instance)
-        && super::resource_parts(instance)
-            .is_some_and(|(a, d)| a == app && d == document)
+        && super::resource_parts(instance).is_some_and(|(a, d)| a == app && d == document)
 }
 
 /// Whether `path` begins with the app whose id is `app`, as a model writes one: the last part
@@ -514,7 +512,11 @@ mod tests {
     fn fallback_title_strips_markdown_and_matches_pinned_paths() {
         let app = "so.tilo.word-processor";
         for (a, raw, want) in [
-            (app, "[untrusted: x]\n# Quarterly Plan {#blk_1}\nBody", "Quarterly Plan"),
+            (
+                app,
+                "[untrusted: x]\n# Quarterly Plan {#blk_1}\nBody",
+                "Quarterly Plan",
+            ),
             ("so.tilo.notes", "- [ ] milk ^b1", "milk"),
             (app, "**Q4** `Plan` [docs](https://tilo.so)", "Q4 Plan docs"),
             (app, "rows: 3\n```\n# No\n```\n---\n## Real", "Real"),

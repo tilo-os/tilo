@@ -14,7 +14,8 @@ pub struct AcceptanceBrief {
 impl AcceptanceBrief {
     #[must_use]
     pub fn format_prompt(&self) -> String {
-        let mut out = String::from("Supervision brief (how your work is reviewed when you finish):");
+        let mut out =
+            String::from("Supervision brief (how your work is reviewed when you finish):");
         if !self.role.trim().is_empty() {
             let _ = write!(out, "\n- Role: {}", self.role.trim());
         }

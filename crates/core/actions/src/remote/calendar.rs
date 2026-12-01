@@ -19,10 +19,23 @@ mod tests {
 
     #[test]
     fn calendar_targets_address_the_calendar_accounts_resource() {
-        for action in [LIST, ADD, REMOVE, SYNC, ENTRIES, FREE, ADD_INVITATION, SET_CATEGORIES, CONNECT] {
+        for action in [
+            LIST,
+            ADD,
+            REMOVE,
+            SYNC,
+            ENTRIES,
+            FREE,
+            ADD_INVITATION,
+            SET_CATEGORIES,
+            CONNECT,
+        ] {
             let aimed = target(action);
             assert_eq!(aimed.provider, "so.tilo.calendar");
-            assert_eq!(aimed.address, ActionAddress::new("calendar.accounts", action));
+            assert_eq!(
+                aimed.address,
+                ActionAddress::new("calendar.accounts", action)
+            );
         }
     }
 }

@@ -502,7 +502,9 @@ impl PersonServices {
                     return Err(ActionCallError::UnknownAction);
                 }
                 if action == person_telling::READ {
-                    return answer(&Ok::<_, String>(self.importance_of(resolved.caller.person())));
+                    return answer(&Ok::<_, String>(
+                        self.importance_of(resolved.caller.person()),
+                    ));
                 }
                 let change = ImportanceChange::from_request(request)?;
                 answer(&self.apply_importance_change(
@@ -608,10 +610,7 @@ impl PersonServices {
         caller: &Caller,
         auth: CallerAuth<'_>,
     ) -> Vec<CatalogueRow> {
-        let Ok(resolved) = self
-            .resolve_person_caller(workspace_id, caller, auth)
-            .await
-        else {
+        let Ok(resolved) = self.resolve_person_caller(workspace_id, caller, auth).await else {
             return Vec::new();
         };
         let Some(own) = resolved.caller.agent_own() else {

@@ -135,7 +135,8 @@ pub(super) async fn handle(
     let backend: &dyn HostedOAuthBackend = match web.context.oauth.get() {
         Some(custom) => custom.as_ref(),
         None => {
-            default_backend = PersonServicesOAuth(tilo_person_services::PersonServices::of(workspaces));
+            default_backend =
+                PersonServicesOAuth(tilo_person_services::PersonServices::of(workspaces));
             &default_backend
         }
     };
@@ -479,7 +480,8 @@ mod tests {
             let ticket = format!("ticket-{n}-abc");
             let state = format!("state{n}XYZ987654321");
             let nonce = format!("nonce-{n}-secret");
-            let authorize = format!("https://issuer.example/authorize?response_type=code&state={state}");
+            let authorize =
+                format!("https://issuer.example/authorize?response_type=code&state={state}");
             self.tickets
                 .lock_recover()
                 .insert(ticket.clone(), (authorize, nonce.clone()));
@@ -767,10 +769,7 @@ mod tests {
         // Concurrent flows get distinct state-scoped cookies and both succeed.
         let (ca, sa, _) = start_flow(&backend, addr, SECURE_COOKIE_NAME).await;
         let (cb, sb, _) = start_flow(&backend, addr, SECURE_COOKIE_NAME).await;
-        assert_ne!(
-            ca.split_once('=').unwrap().0,
-            cb.split_once('=').unwrap().0
-        );
+        assert_ne!(ca.split_once('=').unwrap().0, cb.split_once('=').unwrap().0);
         let both = format!("{ca}; {cb}");
         for s in [&sa, &sb] {
             let (c, h, _) = send_http(

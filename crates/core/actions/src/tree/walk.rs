@@ -1076,9 +1076,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             .ok()
             .and_then(|apps| listed_as(apps, name))
         {
-            return Ok(app.named(
-                newest(&app.app_id, true).or_else(|| newest(&app.app_id, false)),
-            ));
+            return Ok(app.named(newest(&app.app_id, true).or_else(|| newest(&app.app_id, false))));
         }
         let services = ids_where(false);
         match app_named(name, &services) {

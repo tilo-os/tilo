@@ -765,7 +765,8 @@ impl Server {
         // The host's one dispatch answers the workspace's open of Browser and the page actions
         // of the window it places, as it answers every other action.
         browsers.provide_in(&governed.providers());
-        tilo_person_services::PersonServices::of(governed).set_hosted_browser(browsers.person_port());
+        tilo_person_services::PersonServices::of(governed)
+            .set_hosted_browser(browsers.person_port());
         self.browsers = Some(browsers);
         Ok(())
     }

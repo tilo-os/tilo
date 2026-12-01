@@ -338,13 +338,15 @@ impl LinqClient {
                 "linq base url may use plain http:// only on loopback".into(),
             ));
         }
-        let port = uri.port_u16().unwrap_or(if scheme_https { 443 } else { 80 });
+        let port = uri
+            .port_u16()
+            .unwrap_or(if scheme_https { 443 } else { 80 });
         let authority = uri
             .authority()
             .map_or_else(|| format!("{host}:{port}"), |a| a.as_str().to_owned());
         let base_path = uri.path().trim_end_matches('/').to_owned();
-        let tls =
-            tilo_net::client_config().map_err(|e| LinqError::Transport(format!("tls config: {e}")))?;
+        let tls = tilo_net::client_config()
+            .map_err(|e| LinqError::Transport(format!("tls config: {e}")))?;
         Ok(Self {
             token,
             endpoint: BaseEndpoint {

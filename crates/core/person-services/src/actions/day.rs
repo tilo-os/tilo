@@ -32,7 +32,11 @@ const CHANGES: [VerbSpec; 8] = [
         person_day::SET_ZONE,
         "Set the person's time zone",
         Undoable,
-        &[req("zone", Text, "IANA time zone name, such as Europe/Berlin.")],
+        &[req(
+            "zone",
+            Text,
+            "IANA time zone name, such as Europe/Berlin.",
+        )],
     ),
     (
         person_day::SET_HOURS,

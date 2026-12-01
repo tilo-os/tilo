@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tilo_actions::remote::person_day::DayTime;
-use tilo_actions::remote::person_telling::Told;
-use tilo_actions::remote::workspace_activity::{
+use tilo_action_services::workspace_activity::{
     self, Ambient, AttentionSummary, ClosureState, Explain, ExplainQuery, SourceHealth,
 };
+use tilo_actions::remote::person_day::DayTime;
+use tilo_actions::remote::person_telling::Told;
 use tilo_actions::remote::{ActionCallError, Caller, InvokeRequest};
 use tilo_lock::RwLockRecover as _;
 use tilo_server_protocol::WorkspaceId;
@@ -244,8 +244,8 @@ impl PersonServices {
         );
         let importance = self.importance_of(person);
         let (day, zone) = self.person_day_and_zone_in(person, Some(workspace));
-        let in_quiet_window =
-            day.has_schedule() && day.time_at_in(tilo_clock::unix_now_ms_i64(), &zone) == DayTime::Quiet;
+        let in_quiet_window = day.has_schedule()
+            && day.time_at_in(tilo_clock::unix_now_ms_i64(), &zone) == DayTime::Quiet;
         let recent_notices = self
             .told_after_wire(person, 0)
             .told

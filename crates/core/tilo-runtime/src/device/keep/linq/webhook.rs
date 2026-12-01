@@ -101,8 +101,7 @@ impl Verifier {
         now_secs: i64,
     ) -> Result<VerifiedDelivery, VerifyError> {
         let id = header_str(headers, "webhook-id").ok_or(VerifyError::MissingHeaders)?;
-        let ts_raw =
-            header_str(headers, "webhook-timestamp").ok_or(VerifyError::MissingHeaders)?;
+        let ts_raw = header_str(headers, "webhook-timestamp").ok_or(VerifyError::MissingHeaders)?;
         let sig_hdr =
             header_str(headers, "webhook-signature").ok_or(VerifyError::MissingHeaders)?;
 
@@ -271,8 +270,12 @@ pub fn parse_event(body: &[u8]) -> Result<(String, InboundEvent), String> {
             })
         }
         "poll.vote.added" => {
-            let (_, voter_handle, is_from_me) =
-                actor(d, &["voter", "from_handle"], &["voter_handle", "from"], true);
+            let (_, voter_handle, is_from_me) = actor(
+                d,
+                &["voter", "from_handle"],
+                &["voter_handle", "from"],
+                true,
+            );
             let opt = d.get("option");
             InboundEvent::PollVoteAdded(InboundPollVote {
                 chat_id: req_str(
@@ -322,8 +325,11 @@ pub fn parse_event(body: &[u8]) -> Result<(String, InboundEvent), String> {
 }
 
 fn str_field<'a>(obj: &'a Value, keys: &[&str]) -> Option<&'a str> {
-    keys.iter()
-        .find_map(|k| obj.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
+    keys.iter().find_map(|k| {
+        obj.get(*k)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    })
 }
 
 fn str_or(obj: &Value, keys: &[&str]) -> String {
