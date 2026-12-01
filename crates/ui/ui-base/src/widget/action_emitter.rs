@@ -91,6 +91,15 @@ impl<I> BoundAction<I> {
         &self.address
     }
 
+    /// The same binding, reporting through the queue `earlier` reports through: a host that reads
+    /// one control's event again (a row's menu as it opens) hands out the binding its controls were
+    /// built with, so what the read fires reaches the host where the control's earlier reads do.
+    #[must_use]
+    pub fn reporting_as(mut self, earlier: &Self) -> Self {
+        self.queue = Rc::clone(&earlier.queue);
+        self
+    }
+
     /// What a control bound here does, as a window publishes it: the address the API runs it by,
     /// so what a person presses and what a caller names at the API are one thing.
     #[must_use]

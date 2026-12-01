@@ -125,7 +125,14 @@ pub struct Adapter {
     /// view out read it ([`tilo_render_protocol::patch::Invocation::press`]): what the act the
     /// person's device signs for a press names, so the press makes that call and no other.
     pressed: Rc<RefCell<HashMap<(String, String), String>>>,
+    /// The action each event that runs one is bound to, by the node key and event: one queue per
+    /// control however often its node is read (a row's menu reads it again as it opens), so a
+    /// press reaches the host where the control's other reads report.
+    bound: Rc<RefCell<HashMap<(String, String), BoundUnit>>>,
 }
+
+/// An action a control runs with no arguments of its own, bound.
+type BoundUnit = tilo_ui_base::widget::BoundAction<()>;
 
 #[derive(Default)]
 pub struct Published {
@@ -497,6 +504,20 @@ impl Adapter {
     /// ([`Published::named`]).
     fn named(&self, resource: &str, action: &str) -> Option<tilo_actions::ActionAddress> {
         self.published.borrow().named(resource, action)
+    }
+
+    /// The action the event `name` of the node `key` runs, bound to `binding`: through the queue
+    /// the node's event was bound to before, when it ran the same action.
+    fn bound(&self, key: &str, name: &str, binding: tilo_actions::ActionBinding<()>) -> BoundUnit {
+        let at = (key.to_owned(), name.to_owned());
+        let mut held = self.bound.borrow_mut();
+        let bound = ui::Bind::bound(binding);
+        let bound = match held.get(&at) {
+            Some(earlier) if earlier.address() == bound.address() => bound.reporting_as(earlier),
+            _ => bound,
+        };
+        held.insert(at, bound.clone());
+        bound
     }
 
     /// Note that the event `name` of the node `key` hands its press to the app (`address`), or
@@ -1196,7 +1217,11 @@ impl Source for NodeSource<'_> {
                 self.reconciler
                     .adapter()
                     .note_app_invoked(&self.node.key, name, (None, press));
-                return Event::Action(ui::Bind::bound(binding));
+                return Event::Action(self.reconciler.adapter().bound(
+                    &self.node.key,
+                    name,
+                    binding,
+                ));
             }
             let handed = self.app_invokes(name);
             self.reconciler.adapter().note_app_invoked(

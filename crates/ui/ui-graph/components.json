@@ -12904,8 +12904,9 @@
       "events": [
         {
           "name": "shortcut",
-          "doc": "A key of `keys` was pressed on the row: carries it.",
-          "value": "text"
+          "doc": "A key of `keys` was pressed on the row: carries it. A press of the item's action, as a menu's command is: an action the view binds it to runs through the action API.",
+          "value": "text",
+          "press": true
         }
       ],
       "semantics": {

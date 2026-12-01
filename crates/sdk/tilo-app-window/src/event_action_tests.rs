@@ -280,15 +280,15 @@ fn an_event_runs_its_action_as_a_button_press_does() {
     );
 }
 
-/// A list of `len` rows the app renders as the window asks, every row a plain one but the
-/// `hinted`th, which holds a key hint bound to `rebind`.
-fn long_list(len: usize, hinted: usize) -> Vec<ToUi> {
-    let part = |name: &str, children: Vec<UiNode>| {
-        let mut node = UiNode::empty(PART, &format!("shell#{name}"));
-        node.props.insert("name".to_owned(), Value::text(name));
-        node.children = children;
-        node
-    };
+fn named_part(key: &str, name: &str, children: Vec<UiNode>) -> UiNode {
+    let mut node = UiNode::empty(PART, key);
+    node.props.insert("name".to_owned(), Value::text(name));
+    node.children = children;
+    node
+}
+
+/// A list of `len` rows the app renders, each row as `row` makes it of its key and place.
+fn list_of(len: usize, row: impl Fn(&str, usize) -> UiNode) -> Vec<ToUi> {
     // The list docked in the overview, as a list a window holds is, scrolls itself and builds
     // the rows it shows.
     let mut list = UiNode::empty(&kind("VirtualList"), "list");
@@ -296,27 +296,15 @@ fn long_list(len: usize, hinted: usize) -> Vec<ToUi> {
     let mut docked = UiNode::empty(&kind("Docked"), "docked");
     docked.children.push(list);
     let mut shell = UiNode::empty(&kind("NavShell"), "shell");
-    shell.children.push(part("overview", vec![docked]));
-    let mut keys = Vec::new();
-    let mut rows = Vec::new();
-    for at in 0..len {
-        let key = format!("rows/{at}");
-        let mut item = UiNode::empty(&kind("ListItem"), &key);
-        if at == hinted {
-            let mut line = UiNode::empty("stack", &format!("{key}#line"));
-            let mut held = hint("Change shortcut", "rebind");
-            held.key = format!("{key}#hint");
-            line.children.push(held);
-            item.children.push(line);
-        } else {
-            let mut row = UiNode::empty(&kind("ListRow"), &format!("{key}#row"));
-            row.props
-                .insert("title".to_owned(), Value::text(format!("Row {at}")));
-            item.children.push(row);
-        }
-        keys.push(key);
-        rows.push(item);
-    }
+    shell
+        .children
+        .push(named_part("shell#overview", "overview", vec![docked]));
+    let keys = (0..len).map(|at| format!("rows/{at}")).collect::<Vec<_>>();
+    let rows = keys
+        .iter()
+        .enumerate()
+        .map(|(at, key)| row(key, at))
+        .collect();
     vec![
         ToUi::Open {
             level: Level::Root,
@@ -338,6 +326,32 @@ fn long_list(len: usize, hinted: usize) -> Vec<ToUi> {
         },
         ToUi::Actions(catalogue(&[("rebind", "Rebind")])),
     ]
+}
+
+/// A plain row of a list, titled.
+fn plain_row(key: &str, title: &str) -> UiNode {
+    let mut item = UiNode::empty(&kind("ListItem"), key);
+    let mut row = UiNode::empty(&kind("ListRow"), &format!("{key}#row"));
+    row.props.insert("title".to_owned(), Value::text(title));
+    item.children.push(row);
+    item
+}
+
+/// A list of `len` rows, every row a plain one but the `hinted`th, which holds a key hint bound
+/// to `rebind`.
+fn long_list(len: usize, hinted: usize) -> Vec<ToUi> {
+    list_of(len, |key, at| {
+        if at != hinted {
+            return plain_row(key, &format!("Row {at}"));
+        }
+        let mut item = UiNode::empty(&kind("ListItem"), key);
+        let mut line = UiNode::empty("stack", &format!("{key}#line"));
+        let mut held = hint("Change shortcut", "rebind");
+        held.key = format!("{key}#hint");
+        line.children.push(held);
+        item.children.push(line);
+        item
+    })
 }
 
 /// A row a list builds only once it scrolls into view runs the action bound in it, and is
@@ -388,5 +402,107 @@ fn a_row_scrolled_into_view_runs_the_action_bound_in_it() {
     assert!(
         ran(&told, "rebind"),
         "the row's hint runs its action: {told:?}"
+    );
+}
+
+/// A command of a row's menu bound to an action is the row's control: the row lists it once, and
+/// choosing it from the menu the row opens runs it. The menu is read anew as it opens, and its
+/// command still runs where the host drains the row's controls.
+#[test]
+fn a_command_of_a_rows_menu_runs_the_action_bound_to_it() {
+    let (mut app, mut harness) = shown(&list_of(3, |key, at| {
+        let mut item = plain_row(key, &format!("Row {at}"));
+        let mut command = UiNode::empty(&kind("MenuItem"), &format!("{key}#rebind"));
+        command
+            .props
+            .insert("label".to_owned(), Value::text("Rebind the row"));
+        let command = running(command, "choose", "rebind");
+        item.children
+            .push(named_part(&format!("{key}#menu"), "menu", vec![command]));
+        item
+    }));
+    let rows = tilo_ui_base::widget::controls::action_control_bindings(drawn_window(&mut harness))
+        .into_iter()
+        .filter(|binding| {
+            matches!(&binding.kind, tilo_ui_base::widget::ControlBindingKind::Action(address)
+                if address.resource == ON && address.action == "rebind")
+        })
+        .map(|binding| binding.control_id)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        ["rows/0/rebind", "rows/1/rebind", "rows/2/rebind"],
+        "each row lists its command once"
+    );
+    let row = harness
+        .a11y_node_named("Row 1")
+        .and_then(|node| harness.a11y_node(node))
+        .and_then(|node| node.bounds())
+        .expect("the second row stands");
+    harness.right_click_at(f64::midpoint(row.x0, row.x1), f64::midpoint(row.y0, row.y1));
+    harness.relayout();
+    let command = harness
+        .a11y_node_named("Rebind the row")
+        .and_then(|node| harness.a11y_node(node))
+        .and_then(|node| node.bounds())
+        .expect("the row's menu opens with its command");
+    harness.click_at(
+        f64::midpoint(command.x0, command.x1),
+        f64::midpoint(command.y0, command.y1),
+    );
+    drawn_window(&mut harness).flush();
+    let told = sent(&mut app);
+    assert_eq!(
+        told.iter()
+            .filter(|message| matches!(message, ToApp::Invoke { address, .. }
+                if address.resource == ON && address.action == "rebind"))
+            .count(),
+        1,
+        "choosing the command runs its action once: {told:?}"
+    );
+}
+
+/// A key a row answers, its press bound to an action, runs the action: the list reads the row's
+/// keys anew as the key is pressed, and the press reaches the host where the row's own action
+/// stands, listed once.
+#[test]
+fn a_rows_key_bound_to_an_action_runs_it() {
+    let (mut app, mut harness) = shown(&list_of(3, |key, at| {
+        let mut item = plain_row(key, &format!("Row {at}"));
+        item.props
+            .insert("keys".to_owned(), Value::List(vec![Value::text("s")]));
+        running(item, "shortcut", "rebind")
+    }));
+    let rows = tilo_ui_base::widget::controls::action_control_bindings(drawn_window(&mut harness))
+        .into_iter()
+        .filter(|binding| {
+            matches!(&binding.kind, tilo_ui_base::widget::ControlBindingKind::Action(address)
+                if address.resource == ON && address.action == "rebind")
+        })
+        .map(|binding| binding.control_id)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        ["rows/0/rebind", "rows/1/rebind", "rows/2/rebind"],
+        "each row lists the action its key runs, once"
+    );
+    let row = harness
+        .a11y_node_named("Row 1")
+        .and_then(|node| harness.a11y_node(node))
+        .and_then(|node| node.bounds())
+        .expect("the second row stands");
+    harness.click_at(f64::midpoint(row.x0, row.x1), f64::midpoint(row.y0, row.y1));
+    drawn_window(&mut harness).flush();
+    sent(&mut app);
+    harness.key("s");
+    drawn_window(&mut harness).flush();
+    let told = sent(&mut app);
+    assert_eq!(
+        told.iter()
+            .filter(|message| matches!(message, ToApp::Invoke { address, .. }
+                if address.resource == ON && address.action == "rebind"))
+            .count(),
+        1,
+        "the row's key runs its action once: {told:?}"
     );
 }

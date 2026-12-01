@@ -92,8 +92,9 @@ pub struct ListItemProps {
     /// the keyboard on the row reports `shortcut` with it, whether or not the row carries its
     /// menu, and whether the row is one list row or a view of any kind.
     pub keys: Vec<String>,
-    /// A key of `keys` was pressed on the row: carries it.
-    #[component(event(value = String))]
+    /// A key of `keys` was pressed on the row: carries it. A press of the item's action, as a
+    /// menu's command is: an action the view binds it to runs through the action API.
+    #[component(event(press, value = String))]
     pub shortcut: Event,
     /// What swiping the row from its trailing edge does, unless its view says
     /// (`attached`).
