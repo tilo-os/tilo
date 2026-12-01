@@ -10,6 +10,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{Duration, UNIX_EPOCH};
 
+use tilo_lock::MutexRecover as _;
+
 use crate::node::{FileAttr, FileType, INodeNo};
 use automerge::{AutoCommit, ROOT, ReadDoc, ScalarValue, Value};
 use fs_protocol::{
@@ -136,6 +138,78 @@ struct NodeMeta {
     hash: Option<Hash>,
     size: u64,
     mtime: u64,
+}
+
+/// How many nodes [`MetaReads`] keeps what it read of before it starts again.
+const META_READS: usize = 4096;
+
+/// What was last read of each node ([`Namespace::node_meta`], and the mode its record was given),
+/// with the state of the documents it was read at ([`chunks::Chunks::node_state`]). Reading a
+/// node is several lookups in its chunk's document, each of which walks that document's
+/// operations, and one request of the mount for one file asks about it several times while
+/// nothing changed; a read at another state reads the documents again. It holds at most
+/// [`META_READS`] nodes and starts again when full, so a tree of any size keeps it small.
+#[derive(Default)]
+struct MetaReads(std::sync::Mutex<HashMap<String, MetaRead>>);
+
+#[derive(Clone, Copy)]
+struct MetaRead {
+    state: (TreeChunk, u64, u64),
+    meta: NodeMeta,
+    /// The mode the node's record was given, once a read asked for it.
+    posix: PosixRead,
+}
+
+/// Whether [`MetaRead`] read the mode of its node's record, and what it read.
+#[derive(Clone, Copy)]
+enum PosixRead {
+    Unread,
+    Read(Option<PosixAttrs>),
+}
+
+impl Clone for MetaReads {
+    fn clone(&self) -> Self {
+        Self(std::sync::Mutex::new(self.0.lock_recover().clone()))
+    }
+}
+
+impl MetaReads {
+    /// What was read of `id` at `state`, if it was.
+    fn at(&self, id: &str, state: (TreeChunk, u64, u64)) -> Option<MetaRead> {
+        self.0
+            .lock_recover()
+            .get(id)
+            .filter(|read| read.state == state)
+            .copied()
+    }
+
+    /// `meta` was read of `id` at `state`.
+    fn read(&self, id: &str, state: (TreeChunk, u64, u64), meta: NodeMeta) {
+        let mut reads = self.0.lock_recover();
+        if reads.len() >= META_READS && !reads.contains_key(id) {
+            reads.clear();
+        }
+        reads.insert(
+            id.to_owned(),
+            MetaRead {
+                state,
+                meta,
+                posix: PosixRead::Unread,
+            },
+        );
+    }
+
+    /// `posix` was read of `id`'s record at `state`, which what was read of `id` is still at.
+    fn read_posix(&self, id: &str, state: (TreeChunk, u64, u64), posix: Option<PosixAttrs>) {
+        if let Some(read) = self
+            .0
+            .lock_recover()
+            .get_mut(id)
+            .filter(|read| read.state == state)
+        {
+            read.posix = PosixRead::Read(posix);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -453,6 +527,7 @@ pub struct Namespace {
     cycle_scan_pending: bool,
     /// When this namespace was opened, in milliseconds: the time an empty folder reads as changed.
     opened_ms: u64,
+    meta_reads: MetaReads,
 }
 
 /// Cheap fingerprint of a [`Namespace`]: its document heads. Equal tokens mean no node,
@@ -720,6 +795,7 @@ impl Namespace {
             placed_since_resolve: HashSet::new(),
             cycle_scan_pending: true,
             opened_ms: tilo_clock::unix_now_ns() / 1_000_000,
+            meta_reads: MetaReads::default(),
         };
         ns.ino_to_id.insert(ROOT_INO, ROOT_ID.to_string());
         ns.id_to_ino.insert(ROOT_ID.to_string(), ROOT_INO);
@@ -892,7 +968,34 @@ impl Namespace {
     /// The fields of [`Self::entry`] a FUSE request needs, read from the node once: no parent,
     /// name or author strings, and the record id resolved without looking the node up again.
     fn node_meta(&self, id: &str) -> Option<NodeMeta> {
-        self.node_meta_at(id, &self.node(id)?)
+        let state = self.doc.node_state(id)?;
+        if let Some(read) = self.meta_reads.at(id, state) {
+            return Some(read.meta);
+        }
+        let meta = self.node_meta_at(id, &self.node(id)?)?;
+        self.meta_reads.read(id, state, meta);
+        Some(meta)
+    }
+
+    /// The mode the record `record` of node `id` was given ([`Self::posix_attrs`]), read once
+    /// while the node's chunk does not change.
+    fn node_posix(&self, id: &str, record: FileDocumentId) -> Option<PosixAttrs> {
+        let state = self
+            .doc
+            .node_state(id)
+            .filter(|(chunk, _, _)| *chunk == record.chunk());
+        if let Some(MetaRead {
+            posix: PosixRead::Read(posix),
+            ..
+        }) = state.and_then(|state| self.meta_reads.at(id, state))
+        {
+            return posix;
+        }
+        let posix = self.posix_attrs(record);
+        if let Some(state) = state {
+            self.meta_reads.read_posix(id, state, posix);
+        }
+        posix
     }
 
     /// [`Self::node_meta`] of the node object `obj` for `id`. A node with no record id has no
@@ -1521,8 +1624,7 @@ impl Namespace {
     fn node_attr(&self, ino: u64, id: &str, meta: &NodeMeta) -> FileAttr {
         let mut attr = Self::attr_for(ino, meta.kind, meta.size, meta.mtime);
         if let Some(posix) = self
-            .document_id_for_id(id)
-            .and_then(|record| self.posix_attrs(record))
+            .node_posix(id, meta.document_id)
             .filter(|posix| !posix.symlink)
         {
             attr.perm = u16::try_from(posix.mode & 0o7777).unwrap_or(attr.perm);

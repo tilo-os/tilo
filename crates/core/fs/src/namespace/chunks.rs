@@ -345,6 +345,15 @@ impl Chunks {
     }
 
     /// The node `id`'s object.
+    /// The state what is read of node `id` comes from: the chunk it lives in, that chunk's
+    /// document's revision, and the tree's own record's, which names what a version was carried
+    /// into. Two reads at the same state read the same node.
+    pub(super) fn node_state(&self, id: &str) -> Option<(TreeChunk, u64, u64)> {
+        let chunk = *self.located.get(id)?;
+        let held = self.held.get(&chunk)?;
+        Some((chunk, held.doc.revision(), self.index.revision()))
+    }
+
     pub(super) fn node(&self, id: &str) -> Option<Obj> {
         let chunk = *self.located.get(id)?;
         let held = self.held.get(&chunk)?;
