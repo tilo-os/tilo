@@ -226,6 +226,15 @@ if [ "${TILO_INSTALLER_DEV_KEY:-0}" = 1 ]; then
   # The image's own Cosign (/usr/libexec/tilo-cosign) checks it.
   install -Dm0444 "$TILO_REPO/keys/cosign-dev.pub" \
     "$INSTALLER_CONTEXT/rootfs/usr/share/tilo/cosign-dev.pub"
+  # A development medium is a Tilo machine the installer runs programs from, so the components
+  # it was staged with reach it as layers (apps/imager stages them at /etc/tilo/medium-layers)
+  # instead of a new medium. Containerfile.installer unmasks systemd-sysext.service and enables
+  # this unit under the same development-key argument; a release medium installs neither, and
+  # the Containerfile fails if its seal is gone.
+  install -Dm0755 "$TILO_OS_DIR/dev/tilo-medium-layers.sh" \
+    "$INSTALLER_CONTEXT/rootfs/usr/libexec/tilo-medium-layers"
+  install -Dm0644 "$TILO_OS_DIR/dev/tilo-medium-layers.service" \
+    "$INSTALLER_CONTEXT/rootfs/usr/lib/systemd/system/tilo-medium-layers.service"
 elif [ -n "$OFFLINE_TARGET_DIR" ] && [ "${TILO_INSTALLER_DEV_TARGET:-0}" = 0 ]; then
   # The guest verifies the signed target without network access. This is the
   # architecture-pinned Cosign binary already authenticated by the CI asset
@@ -243,6 +252,7 @@ fi
 podman build "${build_network_args[@]}" \
   --build-arg "TILO_BASE_IMAGE=$TILO_IMAGE" \
   --build-arg "TILO_INSTALLER_DEV_SSH=$DEV_LOGIN" \
+  --build-arg "TILO_INSTALLER_DEV_KEY=${TILO_INSTALLER_DEV_KEY:-0}" \
   -t "$TILO_INSTALLER_IMAGE" -f "$TILO_OS_DIR/Containerfile.installer" "$INSTALLER_CONTEXT"
 cleanup_installer_context
 trap - EXIT

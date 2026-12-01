@@ -21,6 +21,7 @@ struct Args {
     plan: Option<String>,
     token_file: Option<String>,
     development_layers: Option<String>,
+    medium_layers: Option<String>,
     out: Option<String>,
 }
 
@@ -76,6 +77,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--plan" => once(&mut out.plan, value()?)?,
             "--token-file" => once(&mut out.token_file, value()?)?,
             "--development-layers" => once(&mut out.development_layers, value()?)?,
+            "--medium-layers" => once(&mut out.medium_layers, value()?)?,
             "--out" => once(&mut out.out, value()?)?,
             other => return Err(format!("unknown argument {other:?}")),
         }
@@ -164,6 +166,7 @@ fn build(args: &Args) -> Result<(Request, serde_json::Value), Failure> {
             install_plan: None,
             token_file: None,
             development_layers: None,
+            medium_layers: None,
         };
         let summary = json!({"ok": true, "action": action, "operation_id": id});
         return Ok((request, summary));
@@ -221,6 +224,10 @@ fn build(args: &Args) -> Result<(Request, serde_json::Value), Failure> {
         Some(path) => Some(absolute(path).map_err(other)?),
         None => None,
     };
+    let medium_layers = match &args.medium_layers {
+        Some(path) => Some(absolute(path).map_err(other)?),
+        None => None,
+    };
     if let Some(target) = &args.disk {
         // The plan's disk handle is the identity the helper resolves again;
         // a `/dev` name means nothing in another namespace or boot.
@@ -246,6 +253,7 @@ fn build(args: &Args) -> Result<(Request, serde_json::Value), Failure> {
         install_plan,
         token_file,
         development_layers,
+        medium_layers,
     };
     helper::validate_request(&request).map_err(|r| other(r.to_string()))?;
     let summary = json!({
@@ -339,6 +347,8 @@ mod tests {
                 layers.development_layers.as_deref(),
                 Some("/var/tmp/layers")
             );
+            let medium = parse(&s(&["--medium-layers", "/var/tmp/medium", "--out", "x"])).unwrap();
+            assert_eq!(medium.medium_layers.as_deref(), Some("/var/tmp/medium"));
             assert!(
                 parse(&s(&[
                     "--development-layers",

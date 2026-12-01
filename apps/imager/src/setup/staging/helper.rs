@@ -54,11 +54,20 @@ pub struct Request {
     /// the ESP, the handoff, the staging journal or a log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub development_layers: Option<String>,
+    /// Where the caller keeps the prebuilt layers a development live medium
+    /// applies to its own root before the installer starts. The same bounds as
+    /// `development_layers`; the medium takes these, the installed system takes
+    /// those, so a rebuild of a program either of them runs needs no new medium.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub medium_layers: Option<String>,
 }
 
-/// Where a staged plan's machine finds its single-use ticket and the prebuilt layers a
-/// development install applies before its first boot, owner-only.
-pub use crate::backend::staging::layout::{STAGED_DEVELOPMENT_LAYERS_DIR, STAGED_TOKEN_PATH};
+/// Where a staged plan's machine finds its single-use ticket, the prebuilt layers a
+/// development install applies before its first boot, and the ones a development live medium
+/// applies to itself first, owner-only.
+pub use crate::backend::staging::layout::{
+    STAGED_DEVELOPMENT_LAYERS_DIR, STAGED_MEDIUM_LAYERS_DIR, STAGED_TOKEN_PATH,
+};
 /// A ticket longer than this is not one a device issues.
 const MAX_TOKEN_BYTES: u64 = 16 * 1024;
 /// The most layers one staging carries.
@@ -134,15 +143,26 @@ pub(crate) fn development_layers(dir: &Path) -> Result<Vec<DevelopmentLayer>, St
     Ok(layers)
 }
 
-fn staged_layer_path(name: &str) -> String {
-    format!("{STAGED_DEVELOPMENT_LAYERS_DIR}/{name}")
+/// The regular files of a request's layer directory, or none when it names none.
+fn read_layers(dir: Option<&str>) -> Result<Option<Vec<DevelopmentLayer>>, Refusal> {
+    let Some(dir) = dir else {
+        return Ok(None);
+    };
+    let layers =
+        development_layers(Path::new(dir)).map_err(|m| Refusal::new(codes::REQUEST_INVALID, m))?;
+    Ok(Some(layers))
 }
 
-/// Copy `layers`, owner-only, into the staged root on `disk`.
-pub(crate) fn place_development_layers(
+fn staged_layer_path(dir: &str, name: &str) -> String {
+    format!("{dir}/{name}")
+}
+
+/// Copy `layers`, owner-only, into `dir` inside the staged root on `disk`.
+pub(crate) fn place_layers(
     platform: &mut dyn Platform,
     disk: &Disk,
     root_guid: &str,
+    dir: &str,
     layers: &[DevelopmentLayer],
 ) -> Result<(), Refusal> {
     for layer in layers {
@@ -150,7 +170,7 @@ pub(crate) fn place_development_layers(
             .write_staging_file_from(
                 disk,
                 root_guid,
-                &staged_layer_path(&layer.name),
+                &staged_layer_path(dir, &layer.name),
                 &layer.path,
                 0o600,
             )
@@ -165,11 +185,12 @@ pub(crate) fn place_development_layers(
     Ok(())
 }
 
-/// Whether the staged root still holds every layer the request names.
-pub(crate) fn development_layers_hold(
+/// Whether `dir` in the staged root still holds every layer the request names.
+pub(crate) fn layers_hold(
     platform: &dyn Platform,
     disk: &Disk,
     root_guid: &str,
+    dir: &str,
     layers: &[DevelopmentLayer],
 ) -> Result<bool, Refusal> {
     for layer in layers {
@@ -177,7 +198,7 @@ pub(crate) fn development_layers_hold(
             .staging_file_matches(
                 disk,
                 root_guid,
-                &staged_layer_path(&layer.name),
+                &staged_layer_path(dir, &layer.name),
                 &layer.path,
             )
             .map_err(io_refusal)?
@@ -314,12 +335,15 @@ pub fn validate_request(request: &Request) -> Result<(), Refusal> {
     }) {
         return bad("a staging GUID names an existing partition");
     }
-    if let Some(dir) = &request.development_layers {
+    for dir in [&request.development_layers, &request.medium_layers]
+        .into_iter()
+        .flatten()
+    {
         if request.install_plan.is_none() {
-            return bad("development layers are given only with a staged plan");
+            return bad("prebuilt layers are given only with a staged plan");
         }
         if !dir.starts_with('/') || dir.len() > 4096 {
-            return bad("the development layers are given as an absolute directory path");
+            return bad("the prebuilt layers are given as an absolute directory path");
         }
     }
     match (&request.install_plan, &request.token_file) {
@@ -476,7 +500,10 @@ pub fn execute(
         .map_err(|m| Refusal::new(codes::REQUEST_INVALID, m))?;
     }
     if request.action == Action::Stage {
-        if let Some(dir) = &request.development_layers {
+        for dir in [&request.development_layers, &request.medium_layers]
+            .into_iter()
+            .flatten()
+        {
             // Refuse layers nobody could place before any disk is touched.
             development_layers(Path::new(dir))
                 .map_err(|m| Refusal::new(codes::REQUEST_INVALID, m))?;
@@ -1910,15 +1937,15 @@ impl Engine<'_> {
         Ok(Some(zeroize::Zeroizing::new(bytes)))
     }
 
-    /// The prebuilt layers the request carries, read from the directory it
-    /// names: never from the handoff, and never into a log.
+    /// The prebuilt layers the request carries for the installed system, read
+    /// from the directory it names: never from the handoff, and never into a log.
     fn staged_layers(&self) -> Result<Option<Vec<DevelopmentLayer>>, Refusal> {
-        let Some(dir) = &self.request.development_layers else {
-            return Ok(None);
-        };
-        let layers = development_layers(Path::new(dir))
-            .map_err(|m| Refusal::new(codes::REQUEST_INVALID, m))?;
-        Ok(Some(layers))
+        read_layers(self.request.development_layers.as_deref())
+    }
+
+    /// The prebuilt layers the request carries for the live medium itself.
+    fn staged_medium_layers(&self) -> Result<Option<Vec<DevelopmentLayer>>, Refusal> {
+        read_layers(self.request.medium_layers.as_deref())
     }
 
     fn check_handoff(&mut self) -> Result<Actual, Refusal> {
@@ -1947,12 +1974,18 @@ impl Engine<'_> {
                 return Ok(Actual::Absent);
             }
         }
-        if let Some(layers) = self.staged_layers()? {
+        for (dir, layers) in [
+            (STAGED_DEVELOPMENT_LAYERS_DIR, self.staged_layers()?),
+            (STAGED_MEDIUM_LAYERS_DIR, self.staged_medium_layers()?),
+        ] {
+            let Some(layers) = layers else {
+                continue;
+            };
             // A resumed staging whose layers are missing or changed would
             // install with older components: the handoff is complete only
             // with them.
             let (_, root) = self.require_staged(Which::Root)?;
-            if !development_layers_hold(&*self.platform, &disk, &root.guid, &layers)? {
+            if !layers_hold(&*self.platform, &disk, &root.guid, dir, &layers)? {
                 return Ok(Actual::Absent);
             }
         }
@@ -1975,9 +2008,15 @@ impl Engine<'_> {
                 .write_staging_file(&disk, &root.guid, STAGED_TOKEN_PATH, &token, 0o600)
                 .map_err(io_refusal)?;
         }
-        if let Some(layers) = self.staged_layers()? {
+        for (dir, layers) in [
+            (STAGED_DEVELOPMENT_LAYERS_DIR, self.staged_layers()?),
+            (STAGED_MEDIUM_LAYERS_DIR, self.staged_medium_layers()?),
+        ] {
+            let Some(layers) = layers else {
+                continue;
+            };
             let (disk, root) = self.require_staged(Which::Root)?;
-            place_development_layers(self.platform, &disk, &root.guid, &layers)?;
+            place_layers(self.platform, &disk, &root.guid, dir, &layers)?;
         }
         self.platform.sync_disk(&disk).map_err(io_refusal)
     }

@@ -266,6 +266,7 @@ suites = [
   "os/tests/test_rebind_development_trust.py",
   "os/tests/test_install_purpose.py",
   "os/tests/test_install_development_layers.py",
+  "os/tests/test_medium_development_layers.py",
   "os/tests/test_reconstructed_partials.py",
   "os/tests/test_reseal_image.py",
   "os/tests/test_retain_development_rootfs.py",

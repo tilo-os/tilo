@@ -411,6 +411,14 @@ that already requires root, which can change the system in other ways too.
 Only the unsealed development image (`os/Containerfile.dev`) unmasks
 `systemd-sysext.service`, for its development layers.
 
+A development installer medium (`os/Containerfile.installer` built with
+`TILO_INSTALLER_DEV_KEY=1`) is the same exception: it is the live medium only
+for a target signed with the development key, it carries that key, and it
+merges the development layers the Imager staged for it over its own `/usr`
+before its installer starts. A release medium is built without the argument,
+installs neither the development key nor that unit, and its build asserts that
+`systemd-sysext.service` is still masked.
+
 The one caller that merges on purpose is `tilo-extension-activate.service`,
 for the downloaded extensions the owner turned on (the media codecs, say). At
 every boot and after every change it verifies each kept manifest against the

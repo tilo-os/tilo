@@ -9,6 +9,7 @@ image="$repo/os/Containerfile"
 server="$repo/os/Containerfile.host"
 dev="$repo/os/Containerfile.dev"
 dev_server="$repo/os/Containerfile.host-dev"
+installer="$repo/os/Containerfile.installer"
 doc="$repo/docs/security/boot-chain.md"
 units=(systemd-sysext.service systemd-confext.service systemd-sysext.socket)
 fail=0
@@ -43,13 +44,30 @@ fi
 # may unmask or re-enable a merge unit.
 reenabled=0
 for recipe in "$repo"/os/Containerfile*; do
-  case "$recipe" in "$dev" | "$dev_server") continue ;; esac
+  case "$recipe" in "$dev" | "$dev_server" | "$installer") continue ;; esac
   if joined "$recipe" | grep -E 'systemctl (unmask|enable|preset)[^&]*(systemd-sysext|systemd-confext)' >/dev/null; then
     bad "${recipe#"$repo"/} re-enables a boot-time extension merge"
     reenabled=1
   fi
 done
-[ "$reenabled" = 1 ] || ok 'nothing in a production recipe re-enables an extension merge'
+[ "$reenabled" = 1 ] || ok 'no other production recipe re-enables an extension merge'
+
+# A development installer medium is a Tilo machine the installer runs programs from, so its
+# layers merge over its own /usr. Only a medium that trusts development signatures (the
+# development key its target is signed with) may lift the seal, and a release medium asserts
+# that the seal is still there at build time.
+installer_run="$(joined "$installer" | grep -F 'TILO_INSTALLER_DEV_KEY' || true)"
+if printf '%s\n' "$installer_run" | grep -Fq 'if [ "$TILO_INSTALLER_DEV_KEY" = 1 ]; then' \
+   && printf '%s\n' "$installer_run" | grep -Fq 'systemctl unmask systemd-sysext.service' \
+   && printf '%s\n' "$installer_run" | grep -Fq 'systemctl enable systemd-sysext.service tilo-medium-layers.service' \
+   && printf '%s\n' "$installer_run" | grep -Fq 'test "$(readlink /etc/systemd/system/systemd-sysext.service)" = /dev/null' \
+   && grep -Fq 'ARG TILO_INSTALLER_DEV_KEY=0' "$installer"; then
+  ok 'only a development installer medium lifts the extension seal, and a release medium asserts it'
+else
+  bad 'the installer medium lifts the extension seal without development-key trust, or a release medium is not kept sealed'
+fi
+[ -z "$(grep -F 'TILO_INSTALLER_DEV_KEY=1' "$repo/tools/ci/publish/installer-release-medium.sh")" ] \
+  || bad 'the release installer medium builder names the development key'
 
 dev_run="$(joined "$dev" | grep -F 'systemctl enable sshd.service systemd-sysext.service' || true)"
 if grep -Eq 'systemctl unmask systemd-sysext\.service +&& systemctl enable sshd\.service systemd-sysext\.service' <<<"$dev_run" \

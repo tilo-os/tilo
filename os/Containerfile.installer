@@ -9,6 +9,10 @@ ARG TILO_BASE_IMAGE=localhost/tilo:latest
 FROM ${TILO_BASE_IMAGE}
 
 ARG TILO_INSTALLER_DEV_SSH=0
+# Set only for a medium of the development channel (TILO_INSTALLER_DEV_KEY=1), which carries
+# keys/cosign-dev.pub: it accepts development signatures, so it may merge the development
+# layers it is staged with over its own /usr. A release medium keeps the seal below.
+ARG TILO_INSTALLER_DEV_KEY=0
 
 # One layer contains the graphical installer, privileged backends, live/target
 # units, validated-profile extractor, SELinux policy, sudoers source, and both
@@ -100,5 +104,16 @@ RUN test -x /usr/libexec/tilo/tilo-installer \
        else \
          systemctl disable sshd.service 2>/dev/null || true; \
          systemctl mask sshd.service; \
+       fi \
+    # A development medium is a Tilo machine the installer runs programs from (its daemon, its
+    # command line, its sign-in, its install helpers), so the layers it is staged with merge
+    # over its own /usr before its services start: the sealed image masks systemd-sysext, and
+    # only a medium that accepts development signatures lifts that mask. A release medium
+    # asserts the seal rather than trust the base image to keep it.
+    && if [ "$TILO_INSTALLER_DEV_KEY" = 1 ]; then \
+         systemctl unmask systemd-sysext.service \
+         && systemctl enable systemd-sysext.service tilo-medium-layers.service; \
+       else \
+         test "$(readlink /etc/systemd/system/systemd-sysext.service)" = /dev/null; \
        fi \
     && bootc container lint

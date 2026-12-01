@@ -498,6 +498,7 @@ mod tests {
             install_plan: None,
             token_file: None,
             development_layers: None,
+            medium_layers: None,
         };
         World {
             store: RecordStore::at(dir.path()),
@@ -857,7 +858,14 @@ mod tests {
         std::fs::write(dir.path().join("components.layer"), b"layer one").unwrap();
         std::fs::write(dir.path().join("payload.layer"), b"layer two").unwrap();
         let layers = helper::development_layers(dir.path()).unwrap();
-        helper::place_development_layers(&mut platform, &disk, &root, &layers).unwrap();
+        helper::place_layers(
+            &mut platform,
+            &disk,
+            &root,
+            helper::STAGED_DEVELOPMENT_LAYERS_DIR,
+            &layers,
+        )
+        .unwrap();
 
         let placed = |platform: &FakePlatform, name: &str| {
             platform
@@ -877,7 +885,14 @@ mod tests {
             Some(&b"layer two"[..])
         );
         assert!(
-            helper::development_layers_hold(&platform, &disk, &root, &layers).unwrap(),
+            helper::layers_hold(
+                &platform,
+                &disk,
+                &root,
+                helper::STAGED_DEVELOPMENT_LAYERS_DIR,
+                &layers
+            )
+            .unwrap(),
             "a resumed staging finds the layers it placed"
         );
 
@@ -890,7 +905,14 @@ mod tests {
             .unwrap()
             .push(b' ');
         assert!(
-            !helper::development_layers_hold(&platform, &disk, &root, &layers).unwrap(),
+            !helper::layers_hold(
+                &platform,
+                &disk,
+                &root,
+                helper::STAGED_DEVELOPMENT_LAYERS_DIR,
+                &layers
+            )
+            .unwrap(),
             "a changed layer is not the one the request names"
         );
         platform.files.remove(&(
@@ -898,8 +920,66 @@ mod tests {
             "/etc/tilo/development-layers/payload.layer".to_owned(),
         ));
         assert!(
-            !helper::development_layers_hold(&platform, &disk, &root, &layers).unwrap(),
+            !helper::layers_hold(
+                &platform,
+                &disk,
+                &root,
+                helper::STAGED_DEVELOPMENT_LAYERS_DIR,
+                &layers
+            )
+            .unwrap(),
             "a missing layer is not the one the request names"
+        );
+    }
+
+    #[test]
+    fn medium_layers_reach_their_own_directory_a_resume_finds_them() {
+        let mut platform = linux_platform();
+        let world = world(&platform);
+        apply(&mut platform, &world, Action::Stage).unwrap();
+        let (_, root) = staged_guids(&platform, &world.request.plan);
+        let disk = platform.disk.clone();
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("installer.tar"), b"installer").unwrap();
+        std::fs::write(dir.path().join("installer.json"), b"{}").unwrap();
+        let layers = helper::development_layers(dir.path()).unwrap();
+        helper::place_layers(
+            &mut platform,
+            &disk,
+            &root,
+            helper::STAGED_MEDIUM_LAYERS_DIR,
+            &layers,
+        )
+        .unwrap();
+
+        assert_eq!(
+            platform
+                .files
+                .get(&(
+                    root.to_ascii_lowercase(),
+                    "/etc/tilo/medium-layers/installer.tar".to_owned(),
+                ))
+                .map(Vec::as_slice),
+            Some(&b"installer"[..])
+        );
+        assert!(
+            helper::layers_hold(
+                &platform,
+                &disk,
+                &root,
+                helper::STAGED_MEDIUM_LAYERS_DIR,
+                &layers,
+            )
+            .unwrap(),
+            "a resumed staging finds the medium's layers too"
+        );
+        assert!(
+            !platform
+                .files
+                .keys()
+                .any(|(_, path)| path.contains("development-layers")),
+            "the medium's layers are placed apart from the installed system's"
         );
     }
 

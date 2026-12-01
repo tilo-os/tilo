@@ -358,6 +358,7 @@ fn stage_request(
         install_plan: None,
         token_file: None,
         development_layers: None,
+        medium_layers: None,
     })
 }
 
@@ -830,6 +831,7 @@ impl InternalInstall {
             install_plan: None,
             token_file: None,
             development_layers: None,
+            medium_layers: None,
         };
         self.link.set_state(RunState::Running {
             action,

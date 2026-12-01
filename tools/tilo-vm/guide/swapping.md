@@ -76,6 +76,15 @@ component (`applied <component> <layer> <account>`) goes to the unit's log. A
 bad layer, a layer built for another machine, a missing pair or an undeclared
 component stops the run and leaves what it had not applied in place.
 
+A live installer medium is a machine too, and the installer runs its own
+daemon, command line, sign-in and install helpers from it. A staging request
+may carry a second such directory (`apps/imager --medium-layers`): the Imager
+stages it at `/etc/tilo/medium-layers`, and a medium that trusts development
+signatures applies it to its own root before the installer starts
+(`os/dev/tilo-medium-layers.service`). A release medium installs neither the
+unit nor the development key. This is how a rebuilt program the installer runs
+reaches the medium without a new sealed medium.
+
 ## A device that predates a step
 
 A device whose image predates a step tilo-vm asks for answers that it has no

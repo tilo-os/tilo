@@ -1,0 +1,24 @@
+[Unit]
+Description=Apply the component layers a development live medium was staged with
+Documentation=https://code.tilo.so/tilo/tilo/src/branch/main/tools/tilo-vm/guide/swapping.md
+# A development live medium is a Tilo machine the installer runs programs from, so a rebuild
+# of one of those programs reaches it as a component layer (apps/imager stages it at
+# /etc/tilo/medium-layers) instead of a new sealed medium. The unit is installed and enabled
+# only in a medium that trusts development signatures, and it checks that key again here and
+# the live medium's own kernel argument: a release medium carries neither, and an installed
+# system drops tilo.install, so nothing ever applies a layer there.
+ConditionPathExists=/usr/share/tilo/cosign-dev.pub
+ConditionKernelCommandLine=tilo.install
+After=local-fs.target systemd-sysext.service
+Before=greetd.service tilo-runtime.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/tilo-medium-layers
+RemainAfterExit=yes
+# A layer's import writes a tree the size of its programs: never cut it short, and a bad layer
+# fails this unit on purpose rather than leaving the installer on the image's programs.
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target
