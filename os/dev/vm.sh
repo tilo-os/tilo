@@ -3,7 +3,7 @@
 # screenshots, pull logs, and shut down. Designed for machines where qemu lives
 # in a distrobox and the host is immutable (see os/dev/_common.sh for config).
 #
-#   ./os/dev/vm.sh boot [--gl|--vulkan] [--disk PATH] [--serial ID] [--tpm] [--secboot] [--attach PATH ...]
+#   ./os/dev/vm.sh boot [--gl|--vulkan] [--disk PATH] [--serial ID] [--tpm] [--secboot] [--attach PATH[,format=raw] ...]
 #                       [--validation-sysext PATH]
 #                                              start the VM (detached); --serial gives
 #                                              the boot disk a stable hardware serial
@@ -151,9 +151,11 @@ cmd_boot() {
     --serial) disk_serial="$2"; shift;;
     --tpm) TILO_TPM=1;; --no-tpm) TILO_TPM=0;;
     --secboot) TILO_SECBOOT=1;;
-    # Attach a second (or further) virtio disk, creating it blank if absent.
-    # The first is /dev/vdb, the install target with a serial a machine plan
-    # can name; later ones are extra data disks with their own serials.
+    # Attach a second (or further) virtio disk, creating a qcow2 blank if
+    # absent. The first is /dev/vdb, the install target with a serial a machine
+    # plan can name; later ones are extra data disks with their own serials.
+    # PATH[,format=raw] attaches an existing raw file (a tar archive, say) as
+    # the disk itself, which writes it once instead of through a qcow2 copy.
     --attach) attaches+=("$2"); shift;;
     # The release check's signed validation extension (os/dev/validation-access.sh),
     # read-only under the serial its unit in the disk copy's /etc binds to.
@@ -163,13 +165,25 @@ cmd_boot() {
   [[ "$disk_serial" =~ ^[A-Za-z0-9._-]{0,20}$ ]] || die "boot: --serial must be up to 20 of [A-Za-z0-9._-]"
   local disks=(--disk "$disk,format=qcow2,id=tilo-disk${disk_serial:+,serial=$disk_serial}")
   if [ "${#attaches[@]}" -gt 0 ]; then
-    local index=0 extra id serial
+    local index=0 extra extra_format path id serial
     for extra in "${attaches[@]}"; do
+      # The spec is PATH or PATH,format=raw; a .raw path is raw by its name.
+      extra_format=qcow2 path="$extra"
+      case "$extra" in
+        *,format=raw) extra_format=raw path="${extra%,format=raw}" ;;
+        *,format=qcow2) path="${extra%,format=qcow2}" ;;
+        *.raw) extra_format=raw ;;
+      esac
       if [ "$index" -eq 0 ]; then id=tilo-install-target; serial=tilo-install-target
       else id="tilo-attach-$index"; serial="$id"; fi
-      disks+=(--disk "$extra,format=qcow2,id=$id,serial=$serial,create=$TILO_TARGET_SIZE")
-      if [ "$index" -eq 0 ]; then msg "attaching $extra as /dev/vdb"
-      else msg "attaching $extra as an extra disk"; fi
+      if [ "$extra_format" = raw ]; then
+        [ -f "$path" ] || die "attach not found: $path"
+        disks+=(--disk "$path,format=raw,id=$id,serial=$serial")
+      else
+        disks+=(--disk "$path,format=qcow2,id=$id,serial=$serial,create=$TILO_TARGET_SIZE")
+      fi
+      if [ "$index" -eq 0 ]; then msg "attaching $path as /dev/vdb"
+      else msg "attaching $path as an extra disk"; fi
       index=$((index + 1))
     done
   fi

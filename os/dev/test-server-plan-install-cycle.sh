@@ -7,18 +7,21 @@
 #
 #   ./os/dev/test-server-plan-install-cycle.sh \
 #       (--bundle-dir EXPORT_DIR | --installer-disk DISK) --imager PATH \
-#       --owner-disk DEV_DISK \
-#       (--fedora-image PATH | --fedora-url URL) --fedora-sha256 SHA256 \
+#       --owner-disk DEV_DISK --retained-image PATH \
 #       [--release-tag imager-vX.Y.Z] [--out DIRECTORY] \
 #       [--development-layers DIRECTORY] [--medium-layers DIRECTORY] \
 #       [--owner-layers DIRECTORY]
 #
-# One OVMF guest boots a real retained Fedora (Fedora Cloud Base, UEFI,
-# pinned by SHA-256) with a second, empty disk. The staging helper starts in a
-# privileged container on that guest — the way a machine with no bootable
-# medium stages from its live system — and names the second disk by its
-# serial, never by a path. The staged live installer finds the machine's plan
-# and ticket in its handoff and installs Tilo Server with nobody at the screen.
+# One OVMF guest boots a real retained Fedora (Fedora Cloud Base, UEFI) with a
+# second, empty disk. --retained-image is that machine prepared ahead of the
+# run by os/dev/prepare-server-plan-retained.sh: cloud-init done, its root
+# grown, its staging tools installed. The cycle backs a per-cycle overlay with
+# it and injects the cycle's SSH key through a small NoCloud seed on that boot.
+# The staging helper starts in a privileged container on the guest — the way a
+# machine with no bootable medium stages from its live system — and names the
+# second disk by its serial, never by a path. The staged live installer finds
+# the machine's plan and ticket in its handoff and installs Tilo Server with
+# nobody at the screen.
 #
 # A second guest is the owner's device: the dev disk's session, started
 # headless with the throwaway identity a development profile mints. It plans
@@ -53,23 +56,18 @@ vm="$dev_dir/vm.sh"
 
 die() { printf 'server plan install cycle: %s\n' "$*" >&2; exit 1; }
 note() { printf 'server plan install cycle: %s\n' "$*" >&2; }
-usage() { sed -n '2,47p' "$0" >&2; exit 2; }
+usage() { sed -n '2,/^set -euo pipefail/{/^set -euo pipefail/!p}' "$0" >&2; exit 2; }
 
 bundle_dir="" installer_disk="" imager="" owner_disk="" development_layers="" medium_layers="" owner_layers=""
-fedora_image="" fedora_url="" fedora_sha256="" out=""
+retained_image="" out=""
 release_tag="${TILO_INTERNAL_CYCLE_RELEASE_TAG:-imager-v0.0.0}"
-# The same Fedora Cloud Base the Linux VM end-to-end check pins.
-default_fedora_url="https://download.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2"
-default_fedora_sha256="28680fe5b371a5a82ebf43a31926e086a168e59949d03969c5093e7071f90b7f"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --bundle-dir) bundle_dir="${2:-}"; shift 2 ;;
     --installer-disk) installer_disk="${2:-}"; shift 2 ;;
     --imager) imager="${2:-}"; shift 2 ;;
     --owner-disk) owner_disk="${2:-}"; shift 2 ;;
-    --fedora-image) fedora_image="${2:-}"; shift 2 ;;
-    --fedora-url) fedora_url="${2:-}"; shift 2 ;;
-    --fedora-sha256) fedora_sha256="${2:-}"; shift 2 ;;
+    --retained-image) retained_image="${2:-}"; shift 2 ;;
     --release-tag) release_tag="${2:-}"; shift 2 ;;
     --development-layers) development_layers="${2:-}"; shift 2 ;;
     --medium-layers) medium_layers="${2:-}"; shift 2 ;;
@@ -84,16 +82,16 @@ done
   || die 'pass exactly one of --bundle-dir or --installer-disk'
 [ -f "$owner_disk" ] || die "--owner-disk must name the dev disk: $owner_disk"
 [[ "$release_tag" =~ ^imager-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die '--release-tag must be imager-vMAJOR.MINOR.PATCH'
-[ -n "$fedora_sha256" ] || fedora_sha256="$default_fedora_sha256"
-[[ "$fedora_sha256" =~ ^[0-9a-f]{64}$ ]] || die '--fedora-sha256 must pin the Fedora Cloud Base image'
-[ -n "$fedora_image" ] && [ -n "$fedora_url" ] \
-  && die 'pass at most one of --fedora-image or --fedora-url'
-[ -n "$fedora_image" ] || fedora_url="${fedora_url:-$default_fedora_url}"
+# The machine the proof boots is prepared once and cached by the check that
+# runs os/dev/prepare-server-plan-retained.sh; this cycle never repeats that
+# first boot and has no second way to make it.
+[ -f "$retained_image" ] || die "--retained-image must name the prepared retained Fedora (t check server-plan-retained), missing: ${retained_image:-no path}"
+[ ! -L "$retained_image" ] || die "--retained-image must name the prepared image itself, not a link: $retained_image"
 
 export TILO_VM_ARCH="${TILO_VM_ARCH:-$(uname -m)}"
 [ "$TILO_VM_ARCH" = x86_64 ] || die 'the server plan cycle uses the x86_64 Fedora Cloud Base image'
 
-required=(qemu-img sfdisk mkfs.vfat mcopy ssh ssh-keygen tar python3 sha256sum truncate jq curl)
+required=(qemu-img sfdisk mkfs.vfat mcopy ssh ssh-keygen tar python3 sha256sum truncate jq)
 for tool in "${required[@]}"; do
   command -v "$tool" >/dev/null 2>&1 || die "missing required tool: $tool"
 done
@@ -265,8 +263,9 @@ fi
 grep -aFq "$manifest_sha256" "$imager" \
   || die "the imager's compiled-in catalog does not name this bundle"
 jq -n --arg tag "$release_tag" --arg manifest "$manifest_sha256" \
-  --arg imager "$(sha256sum "$imager" | awk '{print $1}')" --arg fedora "$fedora_sha256" \
-  '{release_tag:$tag,manifest_sha256:$manifest,imager_sha256:$imager,fedora_image_sha256:$fedora}' \
+  --arg imager "$(sha256sum "$imager" | awk '{print $1}')" \
+  --arg retained "$(sha256sum "$retained_image" | awk '{print $1}')" \
+  '{release_tag:$tag,manifest_sha256:$manifest,imager_sha256:$imager,retained_image_sha256:$retained}' \
   > "$evidence/01-inputs.json"
 mark_step 01-inputs ok
 
@@ -353,22 +352,11 @@ mark_step 03-plan ok
 
 # --- the machine: retained Fedora with an empty second disk ------------------
 phase=retained-setup
-if [ -n "$fedora_url" ] && [ -z "$fedora_image" ]; then
-  fedora_image="$storage/fedora-cloud-base.qcow2"
-  curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 -o "$fedora_image" "$fedora_url"
-fi
-[ -f "$fedora_image" ] || die "Fedora image not found: $fedora_image"
-[ "$(sha256sum "$fedora_image" | awk '{print $1}')" = "$fedora_sha256" ] \
-  || die 'Fedora Cloud Base image does not match its pinned SHA-256'
-
-# The base is grown with an overlay of a larger virtual size, and the guest
-# moves its own backup GPT header and grows its root at first boot: no
-# gigabyte raw copy is written by the test machine.
+# The prepared retained Fedora is this cycle's backing file: cloud-init done,
+# root grown, staging tools installed (os/dev/prepare-server-plan-retained.sh).
+# The overlay carries this cycle's writes and keeps the cached image pristine.
 retained="$cycle_dir/retained.qcow2"
-base_gib="$(qemu-img info --output=json "$fedora_image" | jq -r '."virtual-size"' | awk '{printf "%d", ($1 + 1073741823) / 1073741824}')"
-root_growth_gib="${TILO_SERVER_CYCLE_ROOT_GROWTH_GIB:-50}"
-qemu-img create -f qcow2 -F qcow2 -b "$(cd "$(dirname "$fedora_image")" && pwd)/$(basename "$fedora_image")" \
-  "$retained" "$((base_gib + root_growth_gib))G" >/dev/null
+qemu-img create -f qcow2 -F qcow2 -b "$(realpath "$retained_image")" "$retained" >/dev/null
 target_disk="$cycle_dir/target.qcow2"
 target_gib="${TILO_SERVER_CYCLE_TARGET_GIB:-128}"
 qemu-img create -f qcow2 "$target_disk" "${target_gib}G" >/dev/null
@@ -383,6 +371,9 @@ mkdir -p "$storage/ssh"
 chmod 0700 "$storage/ssh"
 rm -f "$server_ssh_key" "$server_ssh_key.pub"
 ssh-keygen -q -t ed25519 -N '' -C "tilo-server-plan-$TILO_VM_CYCLE" -f "$server_ssh_key"
+# The cycle's own key is not in the cached image: this seed's new instance-id
+# makes cloud-init run once more on the prepared machine and add it. The seed
+# is also the only boot that carries a NoCloud datasource.
 seed="$cycle_dir/seed"
 mkdir -p "$seed"
 cat > "$seed/user-data" <<EOF
@@ -396,31 +387,17 @@ users:
     lock_passwd: true
     sudo: 'ALL=(ALL) NOPASSWD:ALL'
     ssh_authorized_keys: ['$(cat "$server_ssh_key.pub")']
-runcmd:
-  - [bash, -c, 'set -e; src=\$(findmnt -no SOURCE / | sed "s/\\[.*//"); disk=/dev/\$(lsblk -no PKNAME "\$src"); sfdisk --relocate gpt-bak-std --no-reread --no-tell-kernel "\$disk" || true; part=\$(cat /sys/class/block/\$(basename "\$src")/partition); growpart "\$disk" "\$part"; case \$(findmnt -no FSTYPE /) in btrfs) btrfs filesystem resize max / ;; ext4) resize2fs "\$src" ;; xfs) xfs_growfs / ;; esac; touch /var/lib/tilo-cycle-root-grown']
-power_state: {mode: poweroff, timeout: 120, condition: true}
 EOF
 printf 'instance-id: tilo-server-plan-%s\nlocal-hostname: retained-fedora\n' "$TILO_VM_CYCLE" > "$seed/meta-data"
 truncate -s 8M "$cycle_dir/seed.raw"
 mkfs.vfat -n CIDATA "$cycle_dir/seed.raw" >/dev/null
 mcopy -i "$cycle_dir/seed.raw" "$seed/user-data" "$seed/meta-data" ::/
-qemu-img convert -f raw -O qcow2 "$cycle_dir/seed.raw" "$cycle_dir/seed.qcow2"
-rm -f -- "$cycle_dir/seed.raw"
-
-server_vm boot \
-  --disk "$retained" --serial tilo-retained-disk --attach "$target_disk" \
-  --attach "$cycle_dir/seed.qcow2" --2d --no-tpm \
-  || die 'the retained Fedora did not start'
-for i in $(seq 1 1200); do
-  server_vm status | grep -q '^stopped' && break
-  [ "$i" -lt 1200 ] || die 'the retained Fedora did not finish cloud-init and power off'
-  sleep 1
-done
-server_vm stop >/dev/null 2>&1 || true
 
 # What the person would have downloaded onto the machine: the Imager, the
 # bundle, the plan and its token, as one tar the machine reads off a disk of
-# its own. Over the user-mode network, scp moved them at a few MB/s.
+# its own. Over the user-mode network, scp moved them at a few MB/s. The tar
+# is attached raw, so the bytes are written once rather than through a qcow2
+# copy of the same archive.
 transfer="$cycle_dir/transfer"
 rm -rf "$transfer"
 mkdir -p "$transfer/bundle"
@@ -455,24 +432,23 @@ if [ -n "$medium_layers" ]; then
     || die "--medium-layers holds no regular files: $medium_layers"
 fi
 tar -C "$transfer" --dereference --sparse --owner=0 --group=0 -cf "$cycle_dir/transfer.tar" .
-qemu-img convert -f raw -O qcow2 "$cycle_dir/transfer.tar" "$cycle_dir/transfer.qcow2"
-rm -rf -- "$transfer" "$cycle_dir/transfer.tar"
+rm -rf -- "$transfer"
 
 server_vm boot \
   --disk "$retained" --serial tilo-retained-disk --attach "$target_disk" \
-  --attach "$cycle_dir/transfer.qcow2" --2d --no-tpm \
+  --attach "$cycle_dir/transfer.tar" --attach "$cycle_dir/seed.raw" --2d --no-tpm \
   || die 'the retained Fedora did not start'
 wait_server_ssh 240 || {
   server_vm status >&2 2>&1 || true
   serial_tail server "$server_dir"
   die 'the retained Fedora did not accept SSH'
 }
-server 'test -e /var/lib/tilo-cycle-root-grown' || die 'cloud-init did not grow the retained root'
-# podman runs the privileged staging container; efibootmgr reads back the
-# boot entry it writes.
+server 'test -e /var/lib/tilo-cycle-root-grown' || die 'the prepared retained Fedora does not carry the grown root marker'
+# podman runs the privileged staging container; efibootmgr reads back the boot
+# entry it writes. Both are in the prepared image, so a missing one is a broken
+# image and not something the cycle installs around.
 server 'command -v podman >/dev/null && command -v efibootmgr >/dev/null' \
-  || server 'sudo dnf install -y --setopt=install_weak_deps=False podman util-linux efibootmgr >/dev/null' \
-  || die 'the retained Fedora has no podman and efibootmgr for the staging'
+  || die 'the prepared retained Fedora has no podman and efibootmgr for the staging'
 # A disk nobody has partitioned yet carries no table at all, which `sfdisk
 # --json` answers as an error rather than an empty list: `lsblk` reads the
 # device either way.
@@ -495,7 +471,7 @@ mark_step 04-retained ok
 
 # --- copy the imager, bundle, plan and token into the machine ----------------
 phase=copy-in
-need=$(( $(stat -c %s "$cycle_dir/transfer.qcow2") + (1 << 30) ))
+need=$(( $(stat -c %s "$cycle_dir/transfer.tar") + (1 << 30) ))
 avail="$(server "df -B1 --output=avail /var/tmp | tail -n 1" | tr -d ' \t\n')"
 [ "$avail" -ge "$need" ] || die "the retained root has $avail bytes free, the bundle needs $need"
 guest_dir=/var/tmp/tilo-server-plan

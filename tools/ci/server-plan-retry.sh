@@ -4,7 +4,9 @@
 #
 #   server-plan-retry.sh layers OUT             what to rebuild, and its layers (server-plan-retry-layers)
 #   server-plan-retry.sh fetch OUT              the base, unpacked (server-plan-base-fetch)
-#   server-plan-retry.sh proof LAYERS BASE OUT  the proof run on BASE with LAYERS
+#   server-plan-retry.sh proof LAYERS BASE RETAINED OUT
+#                                               the proof run on BASE with LAYERS,
+#                                               its retained Fedora from RETAINED
 #                                               (server-plan-install-retry)
 #
 # The base is what publish-server-plan-base built from one commit of main and pushed as one
@@ -12,6 +14,11 @@
 # Imager that names that bundle, and the owner's dev disk. tools/ci/server-plan-base.env names
 # its commit and the image by digest, so the base moves only when someone dispatches it again
 # and commits that file, never with main; the retry reads it from the tree under test.
+#
+# The machine the proof boots comes prepared from server-plan-retained: the pinned Fedora
+# Cloud Base image with cloud-init done, its root grown and the staging tools installed. The
+# proof backs its per-cycle overlay with that image and adds the cycle's SSH key through a
+# small NoCloud seed on its boot, so no run repeats the first boot or a dnf install.
 #
 # What differs from that commit (tools/ci/server-plan-retry.py select) is built as tilo-vm
 # layers, the ones `tilo-vm swap` installs (os/components.toml), with the compiler cache and
@@ -43,10 +50,10 @@ forge=https://code.tilo.so/tilo/tilo.git
 die() { printf 'server plan retry: %s\n' "$*" >&2; exit 1; }
 note() { printf 'server plan retry: %s\n' "$*" >&2; }
 repo=$(cd "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
-mode=${1:?usage: server-plan-retry.sh layers OUT | fetch OUT | proof LAYERS BASE OUT}
+mode=${1:?usage: server-plan-retry.sh layers OUT | fetch OUT | proof LAYERS BASE RETAINED OUT}
 case $mode in
   layers | fetch) out=${2:?} ;;
-  proof) built=${2:?} fetched=${3:?} out=${4:?} ;;
+  proof) built=${2:?} fetched=${3:?} retained=${4:?} out=${5:?} ;;
   *) die "unknown mode $mode" ;;
 esac
 
@@ -146,7 +153,7 @@ for component in $(jq -r '.server[]' "$selection"); do cp "$layers/$component".*
 for component in $(jq -r '.medium[]' "$selection"); do cp "$layers/$component".* "$medium_layers/"; done
 for component in $(jq -r '.owner[]' "$selection"); do cp "$layers/$component".* "$owner_layers/"; done
 args=(--bundle-dir "$base_dir" --imager "$base_dir/imager" --owner-disk "$base_dir/owner-disk.qcow2"
-      --release-tag imager-v0.0.0 --out "$out/proof")
+      --retained-image "$retained" --release-tag imager-v0.0.0 --out "$out/proof")
 [[ -z $(ls -A "$server_layers") ]] || args+=(--development-layers "$server_layers")
 [[ -z $(ls -A "$medium_layers") ]] || args+=(--medium-layers "$medium_layers")
 [[ -z $(ls -A "$owner_layers") ]] || args+=(--owner-layers "$owner_layers")

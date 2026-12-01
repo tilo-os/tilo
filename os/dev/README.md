@@ -119,7 +119,7 @@ distrobox enter my-distrobox -- sudo dnf install -y swtpm swtpm-tools \
 |------|--------|
 | `--tpm` | software TPM 2.0 via swtpm, **started** (`--flags not-need-init,startup-clear`); state persists in `$TILO_TPM_DIR`, so a disk enrolled in one boot unlocks in the next |
 | `--secboot` | keep the variable store across boots, so keys enrolled in the guest survive a restart of qemu |
-| `--attach PATH` | a blank second virtio disk (`/dev/vdb`), created if missing — lets a booted image install onto a fresh disk without building the installer medium |
+| `--attach PATH[,format=raw]` | a second virtio disk (`/dev/vdb`): a blank qcow2 created if missing, or an existing raw file (a tar archive, say) attached as the disk itself — lets a booted image install onto a fresh disk without building the installer medium |
 
 For a reproducible installer-to-target cycle, give the run a unique, portable
 name and initialize it once:

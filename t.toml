@@ -6558,8 +6558,8 @@ default = false
 # unattended from a staged installer, a complete plan and a single-use token, and opens its
 # encrypted disk with the owner's device on its first boot and again after
 # `server.set-default-start`; the owner reads its recovery key back
-# (os/dev/test-server-plan-install-cycle.sh). Two KVM guests: the machine (retained Fedora,
-# an empty second disk staged from a privileged container on it) and the owner (the dev
+# (os/dev/test-server-plan-install-cycle.sh). Two KVM guests: the machine (the prepared retained
+# Fedora, an empty second disk staged from a privileged container on it) and the owner (the dev
 # disk's headless session with a throwaway identity). The machine installs the development
 # server image, signed with the development key its medium checks it against: an unsigned
 # image is refused by the installer, and only a release signs the server's own image.
@@ -6568,8 +6568,8 @@ name = "server-plan-install-cycle"
 # dnf in the guests installs from Fedora's mirrors, and the enrolment and unlock cross the
 # public iroh relay of two user-mode networks; no fixed host list names either.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash os/dev/test-server-plan-install-cycle.sh --bundle-dir /target/publish/server-installer-bundle-dev/x86_64 --imager /target/server-installer-imager-dev/imager --owner-disk /target/publish/os-dev-disk/x86_64/disk/disk.qcow2 --release-tag imager-v0.0.0 --out /target/server-plan-install-cycle"
-needs = ["server-installer-medium-dev-x86_64", "server-installer-imager-dev-x86_64", "os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64"]
+run = "bash os/dev/test-server-plan-install-cycle.sh --bundle-dir /target/publish/server-installer-bundle-dev/x86_64 --imager /target/server-installer-imager-dev/imager --owner-disk /target/publish/os-dev-disk/x86_64/disk/disk.qcow2 --retained-image /target/server-plan-retained/prepared.qcow2 --release-tag imager-v0.0.0 --out /target/server-plan-install-cycle"
+needs = ["server-installer-medium-dev-x86_64", "server-installer-imager-dev-x86_64", "os-dev-disk-lean-x86_64", "server-plan-retained", "tilo-vm-binary-x86_64"]
 # QEMU runs in the job sandbox, directly under the worker's VM, so the guests it boots are two
 # virtualisation levels deep and not three: the image carries the emulator and its firmware.
 image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
@@ -6642,6 +6642,28 @@ outputs = ["/target/server-plan-base-fetch/**"]
 timeout_secs = 1800
 default = false
 
+# The prepared retained Fedora the server install proof boots: the pinned Fedora Cloud Base
+# image with cloud-init done, its root grown, podman, util-linux and efibootmgr installed and
+# its user present, powered off clean (os/dev/prepare-server-plan-retained.sh). Built once and
+# kept by the pin in that script and the script itself, so every run and retry of the proof
+# backs its per-cycle overlay with it instead of repeating the first boot and a dnf install.
+# It holds no key: a run adds its own through a NoCloud seed on its boot.
+[[check]]
+name = "server-plan-retained"
+# The pinned Fedora Cloud Base image comes from Fedora's download service and the guest's dnf
+# from Fedora's mirrors; no fixed host list names them.
+egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
+run = "TILO_DISTROBOX= TILO_ACCEL=kvm bash os/dev/prepare-server-plan-retained.sh --out /target/server-plan-retained"
+needs = ["tilo-vm-binary-x86_64"]
+# QEMU runs in the job sandbox, as the proof's does.
+image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
+requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
+isolation = "nested"
+outputs = ["/target/server-plan-retained/**"]
+timeout_secs = 1800
+default = false
+
 # The retry itself: the proof run on the fetched base with this tree's layers in
 # the installed server and the owner's device (tools/ci/server-plan-retry.sh proof), from a
 # working tree: `t test server-plan-install-retry`.
@@ -6650,8 +6672,8 @@ name = "server-plan-install-retry"
 # The base comes from the registry by digest; dnf in the guests installs from Fedora's mirrors, and
 # the enrolment and unlock cross the public iroh relay; no fixed host list names them all.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/server-plan-retry.sh proof /target/server-plan-retry-layers /target/server-plan-base-fetch /target/server-plan-install-retry"
-needs = ["server-plan-retry-layers", "server-plan-base-fetch", "tilo-vm-binary-x86_64"]
+run = "bash tools/ci/server-plan-retry.sh proof /target/server-plan-retry-layers /target/server-plan-base-fetch /target/server-plan-retained/prepared.qcow2 /target/server-plan-install-retry"
+needs = ["server-plan-retry-layers", "server-plan-base-fetch", "server-plan-retained", "tilo-vm-binary-x86_64"]
 # The proof's QEMU runs in the job sandbox, as server-plan-install-cycle's does.
 image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }

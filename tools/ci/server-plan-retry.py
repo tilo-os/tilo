@@ -56,6 +56,7 @@ from ci.workspace_graph import cargo_metadata, file_at, lockfile_change, owner_f
 # What this proof runs from the tree itself, so a change to it needs no rebuild.
 DIRECT = (
     "os/dev/test-server-plan-install-cycle.sh",
+    "os/dev/prepare-server-plan-retained.sh",
     "os/dev/server-plan-owner.sh",
     "os/dev/vm.sh",
     "tools/ci/server-plan-retry.sh",
