@@ -455,6 +455,12 @@ d-n9jkqy4o = Dateien
     .w-extract-to-2 = Entpacken nach…
     .w-move-to = Nach „{ $name }“ verschieben
     .w-move-to-2 = Verschieben nach…
+    .w-actual-size = Tatsächliche Größe
+    .w-keyboard-shortcuts = Tastenkürzel
+    .w-remove-from-favorites = Aus Favoriten entfernen
+    .w-remove-the-folder-shown-from-favorites = Den gezeigten Ordner aus Favoriten entfernen
+    .w-move-up-in-favorites = In Favoriten nach oben
+    .w-move-down-in-favorites = In Favoriten nach unten
     .w-copy-to = Nach „{ $name }“ kopieren
     .w-copy-to-2 = Kopieren nach…
     .w-open-a-folder-on-this-device = Ordner auf diesem Gerät öffnen
@@ -519,6 +525,7 @@ d-n9jkqy4o = Dateien
     .w-keep-offline = Offline behalten
     .w-use-automatic-storage = Automatischen Speicher verwenden
     .w-free-local-space = Lokalen Speicher freigeben
+
 d-z6cheebf = Orte
     .w-places = Orte
     .w-workspaces = Arbeitsbereiche
@@ -537,6 +544,7 @@ d-wsk8uwkt = Zuletzt geöffnete Dateien
     .w-gone-it-was-moved-renamed-or = Verschwunden: Sie wurde verschoben, umbenannt oder gelöscht, seit du sie geöffnet hast.
     .w-containing-folder = Enthaltender Ordner
     .w-remove = Entfernen
+
 d-qfj1tkgq = Geprüft
     .w-selected = { $len } ausgewählt
     .w-type = Art
@@ -559,6 +567,7 @@ d-qfj1tkgq = Geprüft
     .w-take-back = Zurücknehmen
     .w-share = Teilen…
     .w-version-history = Versionsverlauf…
+
 d-wduoe4ej = Ausgewählt
     .doc = Die Einträge, die die Person gewählt hat, nach ihren Pfaden; der Eintrag, den die Inspektion zuletzt unter ihnen zeigt; leer, solange nichts gewählt ist.
 
@@ -838,6 +847,7 @@ d-mxaz5hjr = Übertragungszeile
     .w-stop = Anhalten
     .w-dismiss = Schließen
     .w-start-again = Erneut starten
+
 d-f55s4nn4 = Dateiangaben
     .doc = Was der Kopf einer Datei über sie sagt: die Größe eines Bildes, wie lange eine Aufnahme läuft, wie viele Seiten ein Dokument hat, und ihr Codec und Container; `0` oder leer, wo er nichts sagt.
     .noun = { $count ->
@@ -902,6 +912,7 @@ d-ibi5ogyw-clash = Konflikt
 
 d-5l3tzbid = Konflikt beantworten
     .doc = Beantwortet die Frage, die die Namen des Ordners stellen: `skip` überspringt die Einträge, deren Namen zusammentreffen, `keep-both` legt sie unter „Name (2)“ ab, und `replace` ersetzt, was der Ordner hält; leer legt die Frage weg und legt nichts ab.
+
 d-5l3tzbid-answer = Antwort
 
 d-znji25hc = Teilen schließen
@@ -909,15 +920,19 @@ d-znji25hc = Teilen schließen
 
 d-lu7vaezh = Eintrag behalten
     .doc = Behält den Eintrag unter `path` auf diesem Gerät, damit er ohne Netz öffnet, oder hört auf, ihn zu behalten.
+
 d-lu7vaezh-path = Pfad
+
 d-lu7vaezh-keep = Behalten
 
 d-taexnozm = Eintrag freigeben
     .doc = Gibt die Kopie des Eintrags unter `path` auf diesem Gerät frei: der Arbeitsbereich hält ihn anderswo, und wer ihn hier öffnet, holt ihn wieder.
+
 d-taexnozm-path = Pfad
 
 d-fm27szvc = Verlauf zeigen
     .doc = Öffnet den Verlauf des Systems zu diesem Arbeitsbereich, wo frühere Fassungen einer Datei wiederhergestellt werden: der Verlauf, in dem die Änderungen jeder App liegen, nie eine eigene Kopie.
+
 d-fm27szvc-path = Pfad
 
 d-g4offtzv = Konflikttitel
@@ -1026,6 +1041,7 @@ d-osz6vqbt = Standardorte hinzufügen
 
 d-zuqw4lb7 = Übertragung erneut starten
     .doc = Startet die Übertragung `transfer` nach einem Abbruch erneut: was sie tun sollte, noch einmal gefragt.
+
 d-zuqw4lb7-transfer = Übertragung
 
 d-f3mu3ukc = Rückgängig
@@ -1036,10 +1052,12 @@ d-wapam57s = Zuletzt prüfen
 
 d-bgovrb2p = Enthaltenden Ordner zeigen
     .doc = Öffnet den Ordner, der die zuletzt geöffnete Datei unter `path` hält, mit der Datei dort gewählt.
+
 d-bgovrb2p-path = Pfad
 
 d-glaogsbv = Aus Zuletzt entfernen
     .doc = Nimmt die Datei unter `path` aus Zuletzt.
+
 d-glaogsbv-path = Pfad
 
 d-ih5smaws = Ordnerbeschriftung
@@ -1087,15 +1105,19 @@ d-vs6dh5vx-path = Pfad
 
 d-okvbu6k4 = Teilen beginnen
     .doc = Öffnet das Teilen-Blatt für den Eintrag unter `path`: mit wem im Arbeitsbereich er geteilt wird und was jeder Einzelne damit allein tun darf.
+
 d-okvbu6k4-path = Pfad
 
 d-zchjzxyy = Mit jemandem teilen
     .doc = Teilt den Eintrag, den das Blatt nennt, mit `being` als `role`: Ein Betrachter oder Kommentator liest ihn, ein Bearbeiter ändert ihn, und eine leere Rolle nimmt die Freigabe zurück.
+
 d-zchjzxyy-being = Person
+
 d-zchjzxyy-role = Rolle
 
 d-2sq5qdjm = Cloud-Konto erneut anmelden
     .doc = Meldet das Cloud-Speicherkonto `account` erneut an, wie die Einstellungen: Der Tresor des Arbeitsbereichs behält die Anmeldung, und der Ordner des Kontos nimmt sie bei der nächsten Synchronisierung auf.
+
 d-2sq5qdjm-account = Konto
 
 d-o4pvehaj = Cloud-Beschriftung
@@ -1133,12 +1155,16 @@ d-wglm5zax = Kurzbefehle
 
 d-hug5isd4 = Kurzbefehle finden
     .doc = Findet die gespeicherten Kurzbefehle, die auf einer Datei laufen, wie der Aktionskatalog sie anbietet.
+
 d-hug5isd4-path = Pfad
 
 d-poi7b3az = Kurzbefehl ausführen
     .doc = Führt den Kurzbefehl `label` unter `address` auf der Datei aus, die die Person gewählt hat, wie `argument` sie nennt; das System hält den Lauf im Verlauf fest und nimmt seine Schritte gemeinsam zurück.
+
 d-poi7b3az-label = Beschriftung
+
 d-poi7b3az-address = Adresse
+
 d-poi7b3az-argument = Argument
 
 d-vp5w6c5r = Kurzbefehle schließen
@@ -1212,7 +1238,6 @@ d-nalyqoiw = Exportiert als
 
 d-hvqiyvj7 = Ordner
 
-
 d-l6qyu32v = Name
 
 d-zybmzaf7 = Größe
@@ -1264,7 +1289,6 @@ d-iq4s7xse = Cloud-Ordner öffnen
 d-iq4s7xse-id = Kennung
 
 d-iq4s7xse-name = Name
-
 
 d-cxcdbidf = Importieren
     .doc = Holt die gewählten Cloud-Einträge in den gezeigten Ordner, als eigene Arbeit des Geräts: jeder Eintrag kommt unter seinem Namen an, und ein Name, den der Ordner schon hält, wird beide behalten.
@@ -1448,3 +1472,102 @@ d-rlo54th2 = Geräte
     .doc = Die jetzt in der Nähe erreichbaren Geräte und die Ordner, in denen eine empfangene Datei landen kann, jede als Ressource, die ein Senden oder Speichern nennt.
 
 d-7hqoxasq = Ziele
+
+d-a5nwzp2a-at = An
+
+d-6zgklocz = Mitgeführt
+    .doc = Was dieses Fenster aus einem Kopieren oder Ausschneiden mitführt: die Einträge, die es nahm, nach ihren Pfaden, und ob ein Einfügen sie verschiebt.
+    .noun = { $count ->
+        [one] Mitgeführtes
+       *[other] Mitgeführte
+    }
+
+d-dbmngowj = Pfade
+
+d-4hn66lhs = Ausschneiden
+
+d-6zgklocz-filter-cut = Ausschneiden
+
+d-b4hmax7b = Zwischenablage-Beleg
+    .doc = Ein Einfügen oder Wiederherstellen, das die Zwischenablage des Desktops selbst ausgeführt hat, wie sie berichtet, was sie tat: die Einträge, die ankamen, woher jeder kam und wo er jetzt steht, und der Vorgang, unter dem es lief, damit eine zweite Antwort auf dasselbe Einfügen nichts doppelt festhält.
+    .noun = { $count ->
+        [one] Zwischenablage-Beleg
+       *[other] Zwischenablage-Belege
+    }
+
+d-uba5nxzp = Vorgang
+
+d-knfybcen = Platziert
+
+d-gccs3g4j = Festgehalten
+    .doc = Die Einfügungen und Wiederherstellungen, die die Zwischenablage des Desktops diesem Fenster berichtet hat, nach dem Vorgang, unter dem jede lief, damit eine zweimal berichtete einmal festgehalten wird.
+
+d-ankxycnw = Einfügen festhalten
+    .doc = Hält ein Einfügen fest, das die Zwischenablage des Desktops selbst ausgeführt hat, damit das Fenster es wie sein eigenes zurücknimmt: `receipt` berichtet, was ankam, woher jeder Eintrag kam und wo er jetzt steht.
+
+d-ankxycnw-device = Gerät
+
+d-ankxycnw-receipt = Beleg
+
+d-3cn6k6po = Wiederherstellen festhalten
+    .doc = Hält ein Wiederherstellen aus dem Papierkorb fest, das die Zwischenablage des Desktops selbst ausgeführt hat, damit die Dateien unter „Zuletzt geöffnet“ stehen und der Ordner sie zeigt, wie es ein Wiederherstellen tut, das das Fenster selbst lief.
+
+d-3cn6k6po-device = Gerät
+
+d-3cn6k6po-receipt = Beleg
+
+d-3vn3jh4p = Einfügungen wiederaufnehmen
+    .doc = Liest den gezeigten Ordner nach einem unterbrochenen Einfügen neu, damit steht, was es platziert hat, und nimmt die Übertragungen heraus, deren Gerät sie nicht mehr ausführt und die nichts platziert haben.
+
+d-a6oh75wk = Tatsächliche Größe
+    .doc = Zeichnet die Einträge wieder in ihrer normalen Größe, welche Stufe sie auch hatten.
+
+d-lmfnex3w = Tastenkürzel
+    .doc = Öffnet die Tastaturübersicht des Systems: jede Taste, die der Desktop beantwortet, mit den Kürzeln, die die Einstellungen der Person ihnen geben.
+
+d-lhl5wu7d = Kopieren
+    .doc = Kopiert die Einträge, die die Person gewählt hat: was ein Einfügen in einen anderen Ordner legt und dabei lässt, wo sie sind.
+
+d-slfzabhn = Ausschneiden
+    .doc = Schneidet die Einträge aus, die die Person gewählt hat: was ein Einfügen verschiebt.
+
+d-eu3effky = Zwischenablage-Status
+    .doc = Was dieses Fenster aus seinem letzten Kopieren oder Ausschneiden mitführt: die Einträge, die es nahm, nach ihren Pfaden, und ob ein Einfügen sie verschiebt.
+
+d-tsxso6sh = Gewählte Einträge
+    .doc = Die Einträge, die die Person gewählt hat, nach ihren Pfaden, in der Reihenfolge, die der Ordner zeigt: was der Inspektor liest und wonach ein Agent fragt, bevor er auf sie wirkt.
+
+d-eknghfcz = Diesen Ordner aus Favoriten entfernen
+    .doc = Nimmt den gezeigten Ordner aus den Favoriten der Seitenleiste.
+
+d-nlakpkqt = Favorit verschieben
+    .doc = Verschiebt den Favoriten `source` vor den Favoriten `target`, oder nach ihm, wenn `before` falsch ist, wie es ein Ziehen nach oben oder unten in den Favoriten der Seitenleiste tut.
+
+d-nlakpkqt-source = Quelle
+
+d-nlakpkqt-target = Ziel
+
+d-nlakpkqt-before = Davor
+
+d-7h2tmciz = Text lesen
+    .doc = Liest den Text, den die Datei an `path` enthält, von ihrem Byte `from` bis zu ihrem Ende: was ein Agent oder ein Skript liest, bevor es schreibt.
+
+d-7h2tmciz-path = Pfad
+
+d-7h2tmciz-from = Ab
+
+d-bficmww5 = Datei schreiben
+    .doc = Schreibt die Datei `name` in `folder` mit dem Inhalt `text`: eine hier geschriebene Datei, statt in der App bearbeitet, die ihre Art öffnet.
+    .w-open-a-folder-to-write-it = Öffne einen Ordner, um darin zu schreiben
+    .w-give-the-file-a-name = Gib der Datei einen Namen
+    .w-a-name-cannot-hold-a-slash = Ein Name kann keinen Schrägstrich enthalten
+
+d-bficmww5-folder = Ordner
+
+d-bficmww5-name = Name
+
+d-bficmww5-text = Text
+
+d-bficmww5-replace = Ersetzen
+
+d-2ydrc66v = Datei schreiben~present

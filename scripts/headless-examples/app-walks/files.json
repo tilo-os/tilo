@@ -398,6 +398,193 @@
         }
       ],
       "budget_ms": 120000
+    },
+    {
+      "id": "new-folder",
+      "said": "A folder is made in the home folder and named",
+      "ops": [
+        {
+          "press": {
+            "tl": "New folder"
+          }
+        },
+        {
+          "wait_for": {
+            "shown": "Name of the new folder"
+          }
+        },
+        {
+          "type": "Projects"
+        },
+        {
+          "key": "Enter"
+        },
+        {
+          "wait_for": {
+            "shown": "Projects"
+          }
+        }
+      ],
+      "budget_ms": 60000
+    },
+    {
+      "id": "rename",
+      "said": "The folder is renamed from its own menu",
+      "ops": [
+        {
+          "right_click": "Projects"
+        },
+        {
+          "must": {
+            "see": [
+              {
+                "menuitem": "Rename"
+              }
+            ],
+            "within": 15
+          }
+        },
+        {
+          "press": {
+            "menuitem": "Rename"
+          }
+        },
+        {
+          "type": "Archive"
+        },
+        {
+          "key": "Enter"
+        },
+        {
+          "wait_for": {
+            "shown": "Archive"
+          }
+        }
+      ],
+      "budget_ms": 60000
+    },
+    {
+      "id": "favorite",
+      "said": "The folder shown is marked in Favorites and taken out again by the same button",
+      "ops": [
+        {
+          "click": "Archive"
+        },
+        {
+          "key": "Enter"
+        },
+        {
+          "wait_for": {
+            "shown": "This folder is empty"
+          }
+        },
+        {
+          "press": "Add the folder shown to Favorites"
+        },
+        {
+          "wait_for": {
+            "shown": "Remove the folder shown from Favorites"
+          }
+        },
+        {
+          "press": "Remove the folder shown from Favorites"
+        },
+        {
+          "wait_for": {
+            "shown": "Add the folder shown to Favorites"
+          }
+        }
+      ],
+      "budget_ms": 60000
+    },
+    {
+      "id": "copy-paste",
+      "said": "A file copied from the folder is pasted into another one",
+      "ops": [
+        {
+          "press": "Up one folder"
+        },
+        {
+          "wait_for": {
+            "shown": "walk.png"
+          }
+        },
+        {
+          "right_click": "walk.png"
+        },
+        {
+          "must": {
+            "see": [
+              {
+                "menuitem": "Copy"
+              }
+            ],
+            "within": 15
+          }
+        },
+        {
+          "press": {
+            "menuitem": "Copy"
+          }
+        },
+        {
+          "click": "Archive"
+        },
+        {
+          "key": "Enter"
+        },
+        {
+          "wait_for": {
+            "shown": "This folder is empty"
+          }
+        },
+        {
+          "press_any": [
+            "View options"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": {
+              "menuitem": "Paste"
+            }
+          }
+        },
+        {
+          "press": {
+            "menuitem": "Paste"
+          }
+        },
+        {
+          "wait_for": {
+            "shown": "walk.png"
+          }
+        }
+      ],
+      "budget_ms": 60000
+    },
+    {
+      "id": "grid",
+      "said": "The folder draws as a grid of cards and as rows again",
+      "ops": [
+        {
+          "press": "Grid"
+        },
+        {
+          "wait_for": {
+            "shown": "walk.png"
+          }
+        },
+        {
+          "press": "List"
+        },
+        {
+          "wait_for": {
+            "shown": "walk.png"
+          }
+        }
+      ],
+      "budget_ms": 60000
     }
   ]
 }

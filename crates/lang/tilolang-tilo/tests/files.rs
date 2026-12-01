@@ -292,6 +292,36 @@ impl FilesHost for Disk {
     fn open(&self, _file: FileTarget<'_>) -> Result<(), String> {
         Ok(())
     }
+
+    /// The archive `to` holds, as names: this disk packs by writing the entries' paths, and
+    /// unpacking reads them back.
+    fn compress(&self, paths: &[String], to: &str) -> Result<i64, String> {
+        let names = paths
+            .iter()
+            .filter_map(|path| self.resolve(path).file_name().map(|name| name.to_owned()))
+            .collect::<Vec<_>>();
+        let mut body = String::new();
+        for name in &names {
+            body.push_str(&name.to_string_lossy());
+            body.push('\n');
+        }
+        std::fs::write(self.resolve(to), body).map_err(|error| error.to_string())?;
+        Ok(i64::try_from(paths.len()).unwrap_or(i64::MAX))
+    }
+
+    fn extract(&self, from: &str, to: &str) -> Result<i64, String> {
+        let body =
+            std::fs::read_to_string(self.resolve(from)).map_err(|error| error.to_string())?;
+        let folder = self.resolve(to);
+        std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+        let mut came = 0;
+        for name in body.lines().filter(|line| !line.is_empty()) {
+            let source = folder.parent().expect("a folder").join(name);
+            std::fs::copy(&source, folder.join(name)).map_err(|error| error.to_string())?;
+            came += 1;
+        }
+        Ok(came)
+    }
 }
 
 /// The device's engine for Files: a transfer is carried out at once on the test's disk, under a
@@ -3013,5 +3043,296 @@ fn a_folder_of_the_tree_publishes_its_entries_at_the_second_their_times_name() {
     assert!(
         !ids.is_empty(),
         "the tree's folder publishes its entries: the action that read them did not trap",
+
+/// The `field` of each item the root keeps in the collection `collection`, in the order it keeps
+/// them: what the app holds, read back through its own record rather than the window.
+fn collected(app: &Files, collection: &str, field: &str) -> Vec<serde_json::Value> {
+    let held = app
+        .host
+        .runtime()
+        .read(&app.root, collection)
+        .unwrap_or_else(|why| panic!("{collection}: {why}"));
+    let projected = app.host.runtime().project(&held);
+    projected["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|item| item["fields"][field].clone())
+        .collect()
+}
+
+/// What the window carries, as its own reading of the clipboard answers it.
+fn carried(app: &Files) -> serde_json::Value {
+    let Value::Text(encoded) = app.call("clipboard_status", vec![app.root_value()]) else {
+        panic!("the clipboard status is text");
+    };
+    serde_json::from_str(&encoded).expect("the status is JSON")
+}
+
+#[test]
+fn favorites_keep_the_persons_order_and_leave_by_their_own_action() {
+    let app = Files::new();
+    app.call("arrive", vec![app.root_value()]);
+    app.call(
+        "add_favorite",
+        vec![app.root_value(), Files::text("~/Documents")],
+    );
+    app.call(
+        "add_favorite",
+        vec![app.root_value(), Files::text("~/Pictures")],
+    );
+    // A favorite put at the top stands above the ones already there.
+    app.call(
+        "add_favorite",
+        vec![app.root_value(), Files::text("~/Music"), Value::Int(0)],
+    );
+    let places = |app: &Files| collected(app, "favorites", "place");
+    assert_eq!(
+        places(&app),
+        ["~/Music", "~/Documents", "~/Pictures"],
+        "a favorite added at a step stands there"
+    );
+
+    // Moving Pictures above Documents reorders the sidebar's favorites and nothing else.
+    app.call(
+        "move_favorite",
+        vec![
+            app.root_value(),
+            Files::text("~/Pictures"),
+            Files::text("~/Documents"),
+            Value::Bool(true),
+        ],
+    );
+    assert_eq!(places(&app), ["~/Music", "~/Pictures", "~/Documents"]);
+    let words = shown(&mut app.window());
+    assert!(
+        words.iter().any(|word| word == "Pictures") && words.iter().any(|word| word == "Documents"),
+        "the sidebar shows both: {words:?}"
+    );
+
+    // The folder shown leaves the favorites by the action the sidebar's own button presses.
+    app.call("go", vec![app.root_value(), Files::text("~/Documents")]);
+    app.call("remove_current_favorite", vec![app.root_value()]);
+    assert_eq!(places(&app), ["~/Music", "~/Pictures"]);
+}
+
+#[test]
+fn the_window_reads_back_what_the_person_chose_and_what_it_carries() {
+    let app = Files::new();
+    let home = app.disk.home.clone();
+    write(&home, "Inbox/a.txt", "a");
+    write(&home, "Inbox/b.txt", "b");
+    app.call("arrive", vec![app.root_value()]);
+    app.call("go", vec![app.root_value(), Files::text("~/Inbox")]);
+    app.call(
+        "choose",
+        vec![
+            app.root_value(),
+            Value::List(vec![
+                Files::text("~/Inbox/a.txt"),
+                Files::text("~/Inbox/b.txt"),
+            ]),
+        ],
+    );
+    assert_eq!(
+        app.call("selected_entries", vec![app.root_value()]),
+        Value::List(vec![
+            Files::text("~/Inbox/a.txt"),
+            Files::text("~/Inbox/b.txt"),
+        ]),
+        "the app reads back the entries the person chose, in the folder's order"
+    );
+
+    app.call("copy", vec![app.root_value()]);
+    let copied = carried(&app);
+    assert_eq!(
+        copied["paths"],
+        serde_json::json!(["~/Inbox/a.txt", "~/Inbox/b.txt"])
+    );
+    assert_eq!(copied["cut"], serde_json::json!(false), "a copy is no cut");
+
+    app.call("cut", vec![app.root_value()]);
+    let cut = carried(&app);
+    assert_eq!(
+        cut["paths"],
+        serde_json::json!(["~/Inbox/a.txt", "~/Inbox/b.txt"])
+    );
+    assert_eq!(cut["cut"], serde_json::json!(true), "a cut is");
+
+    // Paste moves what the cut took, as the two verbs work together.
+    std::fs::create_dir_all(home.join("Archive")).expect("a folder");
+    app.call("go", vec![app.root_value(), Files::text("~/Archive")]);
+    app.call("paste", vec![app.root_value()]);
+    assert!(home.join("Archive/a.txt").exists() && home.join("Archive/b.txt").exists());
+    assert!(
+        !home.join("Inbox/a.txt").exists(),
+        "a cut leaves nothing behind"
+    );
+}
+
+#[test]
+fn a_file_written_here_holds_its_text_and_reads_back_from_an_offset() {
+    let app = Files::new();
+    let home = app.disk.home.clone();
+    std::fs::create_dir_all(home.join("Documents")).expect("a folder");
+    app.call("arrive", vec![app.root_value()]);
+    app.call("go", vec![app.root_value(), Files::text("~/Documents")]);
+
+    app.call(
+        "write_file",
+        vec![
+            app.root_value(),
+            Files::text("~/Documents"),
+            Files::text("note.txt"),
+            Files::text("hello world"),
+        ],
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("Documents/note.txt")).expect("the file"),
+        "hello world",
+        "what the action was given is what the disk holds"
+    );
+
+    let read = app.call(
+        "read_text",
+        vec![
+            app.root_value(),
+            Files::text("~/Documents/note.txt"),
+            Value::Int(6),
+        ],
+    );
+    let Value::Enum(answer) = read else {
+        panic!("a result: {read:?}");
+    };
+    assert_eq!(answer.variant, "ok");
+    assert_eq!(
+        answer.fields.values().next(),
+        Some(&Value::text("world")),
+        "the read starts where it was asked to"
+    );
+
+    // A name the folder holds is kept both, and replacing it puts the older file in the Trash.
+    app.call(
+        "write_file",
+        vec![
+            app.root_value(),
+            Files::text("~/Documents"),
+            Files::text("note.txt"),
+            Files::text("again"),
+        ],
+    );
+    assert!(
+        home.join("Documents/note (2).txt").exists(),
+        "the taken name is kept both"
+    );
+    app.call(
+        "write_file",
+        vec![
+            app.root_value(),
+            Files::text("~/Documents"),
+            Files::text("note.txt"),
+            Files::text("replaced"),
+            Value::Bool(true),
+        ],
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("Documents/note.txt")).expect("the file"),
+        "replaced"
+    );
+    assert!(
+        app.disk
+            .trash
+            .borrow()
+            .values()
+            .any(|held| held.ends_with("note.txt")),
+        "the older file went to the Trash: {:?}",
+        app.disk.trash.borrow()
+    );
+}
+
+#[test]
+fn the_keyboard_reference_is_the_desktops_own_and_actual_size_resets_the_step() {
+    let app = Files::new();
+    app.call("arrive", vec![app.root_value()]);
+    let _ = app.sent.take();
+    app.call("keyboard_shortcuts", vec![app.root_value()]);
+    assert_eq!(
+        app.sent.called(),
+        ("so.tilo.session".to_owned(), "shortcut".to_owned()),
+        "the window asks the session for the desktop's reference"
+    );
+    assert_eq!(
+        app.sent.argument("action"),
+        Value::text("shortcut-help"),
+        "the reference is the one every app shares"
+    );
+
+    app.call("zoom_in", vec![app.root_value()]);
+    app.call("zoom_in", vec![app.root_value()]);
+    assert_eq!(
+        collected(&app, "sessions", "zoom"),
+        [serde_json::json!(2)],
+        "two steps larger"
+    );
+    app.call("zoom_reset", vec![app.root_value()]);
+    assert_eq!(
+        collected(&app, "sessions", "zoom"),
+        [serde_json::json!(1)],
+        "actual size is the regular step"
+    );
+}
+
+#[test]
+fn chosen_files_pack_into_an_archive_beside_them_and_it_unpacks_into_a_folder() {
+    let app = Files::new();
+    let home = app.disk.home.clone();
+    write(&home, "Docs/a.txt", "a");
+    write(&home, "Docs/b.txt", "b");
+    app.call("arrive", vec![app.root_value()]);
+    app.call("go", vec![app.root_value(), Files::text("~/Docs")]);
+    app.call("select_all", vec![app.root_value()]);
+    app.call(
+        "compress_selection",
+        vec![app.root_value(), Value::Bool(true)],
+    );
+    assert!(
+        home.join("Docs/Docs.zip").exists(),
+        "the archive is named after the folder: {:?}",
+        std::fs::read_dir(home.join("Docs"))
+            .expect("the folder")
+            .map(|item| item.expect("an entry").file_name())
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        home.join("Docs/a.txt").exists() && home.join("Docs/b.txt").exists(),
+        "packing leaves what it packed"
+    );
+
+    app.call(
+        "extract_entry",
+        vec![app.root_value(), Files::text("~/Docs/Docs.zip")],
+    );
+    assert!(
+        home.join("Docs/Docs/a.txt").exists() && home.join("Docs/Docs/b.txt").exists(),
+        "the archive unpacks into a folder named after it"
+    );
+}
+
+#[test]
+fn the_folder_shown_opens_a_terminal_in_it() {
+    let app = Files::new();
+    let home = app.disk.home.clone();
+    write(&home, "Docs/a.txt", "a");
+    app.call("arrive", vec![app.root_value()]);
+    app.call("go", vec![app.root_value(), Files::text("~/Docs")]);
+    app.call(
+        "open_terminal",
+        vec![app.root_value(), Files::text("~/Docs")],
+    );
+    assert_eq!(
+        *app.disk.terminals.borrow(),
+        ["~/Docs"],
+        "the folder shown is opened in a terminal"
     );
 }

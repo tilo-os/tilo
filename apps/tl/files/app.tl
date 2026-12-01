@@ -232,6 +232,21 @@ type Clash {
     clashing: List<Text>
 }
 
+/// What this window carries from a copy or a cut: the entries it took, by their paths, and
+/// whether a paste moves them.
+type Carried {
+    paths: List<Text>
+    cut: Bool = false
+}
+
+/// A paste or a restore the desktop's own clipboard carried out, as it answers what it did: the
+/// entries that landed, where each came from and where it stands now, and the operation it ran
+/// under, so a second answer for the same paste records nothing twice.
+type ClipboardReceipt {
+    operation: Text = ""
+    placed: List<Placed>
+}
+
 /// What one of the workspace tree's own verbs is asked with: paths in the workspace, `""` for
 /// its own folder. `entries` are paths from `from` or `folder`; what a verb does not read it
 /// leaves alone. A file written is its `text`, or the `content` the workspace holds of it.
@@ -386,6 +401,9 @@ type Session (readers: author) {
     sharing: Text = ""
     /// What this window last did that it can take back.
     undo: Option<UndoStep> = .none
+    /// The pastes and restores the desktop's clipboard answered this window, by the operation
+    /// each ran under, so one answered twice is recorded once.
+    recorded: List<Text>
 }
 
 /// The workspace's Files: one window per person, the places they marked, and what they opened.
@@ -1104,6 +1122,61 @@ action undo_last(f: Files) uses files, time (icon: .undo_2, label: "Undo", key: 
     }
 }
 
+/// Records a paste the desktop's own clipboard carried out, so the window takes it back as one
+/// of its own: `receipt` answers what landed, by where each entry came from and where it stands
+/// now. `device` names the device that pasted it, as the clipboard does. The same paste answered
+/// twice is recorded once.
+action record_clipboard_transfer(f: Files, device: Text, receipt: Text) uses files, time {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    match json.decode<ClipboardReceipt>(receipt) {
+        .ok(said) => {
+            let key = receipt_key(said)
+            if not said.placed.is_empty() and not s.recorded.contains(key) {
+                s.recorded = [s.recorded, [key]].flat_map(x -> x)
+                s.undo = .some(UndoStep(what: "transfer", pasted: said.placed, moving: false))
+            }
+        }
+        .err(_) => {}
+    }
+    read_listing(f, s.here)
+}
+
+/// Records a restore from Trash the desktop's own clipboard carried out, so the files stand under
+/// Recent and the folder shows them, as a restore the window ran itself does.
+action record_trash_restore(f: Files, device: Text, receipt: Text) uses files, time {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    match json.decode<ClipboardReceipt>(receipt) {
+        .ok(said) => {
+            let key = receipt_key(said)
+            if not said.placed.is_empty() and not s.recorded.contains(key) {
+                s.recorded = [s.recorded, [key]].flat_map(x -> x)
+                for put in said.placed {
+                    note_recent(f, name_of(put.to), put.to)
+                }
+            }
+        }
+        .err(_) => {}
+    }
+    read_listing(f, s.here)
+}
+
+/// Reads the folder shown again after a paste was interrupted, so what it placed stands, and
+/// takes out the transfers whose device no longer runs them and that put nothing in place.
+action recover_clipboard_transfers(f: Files) uses files, time {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    let gone = s.transfers.filter(t -> t.job == "" and t.failed == "" and t.placed.is_empty())
+    for t in gone {
+        s.transfers.remove(t)
+    }
+    read_listing(f, s.here)
+}
+
+/// What names the receipt `said` for a window that records it once: the operation the clipboard
+/// ran it under, else the places it put.
+fn receipt_key(said: ClipboardReceipt) -> Text {
+    if said.operation != "" { said.operation } else { said.placed.map(p -> p.to).join("|") }
+}
+
 /// Stops the transfer `transfer`: the entry it was on is taken away, and what it finished stays.
 action stop_transfer(f: Files, transfer: Transfer) uses files, time (icon: .x) {
     require transfer.job != "" "It has already stopped"
@@ -1492,6 +1565,11 @@ action zoom_out(f: Files) {
     if let s = f.sessions.first() { set_zoom(f, s.zoom - 1) }
 }
 
+/// Draws the entries at their regular size again, whatever step they were at.
+action zoom_reset(f: Files) (icon: .maximize, label: "Actual size") {
+    set_zoom(f, 1)
+}
+
 /// Opens the entry `e`: a folder in this window, a file in the app that opens its kind.
 ///
 /// A file of the workspace's tree is named by its path there, as the workspace's reading of its
@@ -1621,6 +1699,13 @@ action close_runners(f: Files) {
     if let s = f.sessions.first() {
         s.running = ""
     }
+}
+
+/// Opens the system's keyboard reference: every key the desktop answers, with the chords the
+/// person's settings give them. Files answers none of its own, so the window shows the one
+/// reference the whole desktop shares.
+action keyboard_shortcuts(f: Files) (icon: .command, label: "Keyboard shortcuts", key: "Ctrl+/") {
+    session.shortcut(action: "shortcut-help")
 }
 
 /// Opens a terminal in the folder at `folder`.
@@ -2198,6 +2283,30 @@ action carry_selection(f: Files, cut: Bool) {
     carry(f, acted_on(f), cut)
 }
 
+/// Copies the entries the person chose: what a paste puts in another folder, leaving them where
+/// they are.
+action copy(f: Files) (icon: .copy, label: "Copy", key: "Ctrl+C") {
+    carry_selection(f, false)
+}
+
+/// Cuts the entries the person chose: what a paste moves.
+action cut(f: Files) (icon: .scissors, label: "Cut", key: "Ctrl+X") {
+    carry_selection(f, true)
+}
+
+/// What this window carries from its last copy or cut: the entries it took, by their paths, and
+/// whether a paste moves them.
+action clipboard_status(f: Files) -> Text {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    json.encode(Carried(paths: s.carrying, cut: s.cutting))
+}
+
+/// The entries the person chose, by their paths, in the order the folder shows them: what the
+/// inspector reads, and what an agent asks before it acts on them.
+action selected_entries(f: Files) -> List<Text> {
+    acted_on(f)
+}
+
 /// Packs the entries the person chose into one archive beside them: `zip` picks a ZIP, and TAR.ZST
 /// otherwise. The archive is named after the entry alone, or after its folder when several go in.
 action compress_selection(f: Files, zip: Bool) uses files, time {
@@ -2293,15 +2402,43 @@ action trash_row(f: Files, path: Text) uses files, time {
     } else { trash_entries(f, [path]) }
 }
 
-/// Marks the place `place` in the sidebar.
-action add_favorite(f: Files, place: Text) (icon: .star, label: "Add to Favorites") {
+/// Marks the place `place` in the sidebar, standing `at` among the favorites, or last when `at`
+/// is negative.
+action add_favorite(f: Files, place: Text, at: Int = -1) (icon: .star, label: "Add to Favorites") {
     require not f.favorites.any(x -> x.place == place) "It already stands in Favorites"
-    f.favorites.insert(Favorite(place: place))
+    let mark = f.favorites.insert(Favorite(place: place))
+    if at >= 0 { f.favorites.move(mark, to: at) }
 }
 
 /// Takes the place `place` out of the sidebar's favorites.
 action remove_favorite(f: Files, place: Text) (icon: .star_off, label: "Remove from Favorites") {
     if let favorite = f.favorites.find(x -> x.place == place) { f.favorites.remove(favorite) }
+}
+
+/// Takes the folder shown out of the sidebar's favorites.
+action remove_current_favorite(f: Files) (
+    icon: .star_off,
+    label: "Remove this folder from Favorites",
+) {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    remove_favorite(f, s.here)
+}
+
+/// Moves the favorite `source` to stand before the favorite `target`, or after it when `before`
+/// is false, as dragging it up or down the sidebar's favorites does.
+action move_favorite(f: Files, source: Text, target: Text, before: Bool) (
+    icon: .arrow_up_down,
+    label: "Move favorite",
+) {
+    let from = f.favorites.find(x -> x.place == source)
+    let over = f.favorites.find(x -> x.place == target)
+    if let a = from {
+        if let b = over {
+            if a != b {
+                if before { f.favorites.move(a, before: b) } else { f.favorites.move(a, after: b) }
+            }
+        }
+    }
 }
 
 /// Reads what the chosen entry is, so the inspector says its size, its kind and its path, and
@@ -2349,6 +2486,85 @@ action inspect(f: Files, path: Text) uses files {
                 }
                 .err(_) => {}
             }
+        }
+    }
+}
+
+/// Reads the text the file at `path` holds, from its byte `from` to its end: what an agent or a
+/// script reads before it writes. A view never asks it, since what an entry holds is shown from
+/// what an action recorded, never read on a draw.
+///
+/// A file of the workspace's tree is refused: its words are the record the app that opens it
+/// keeps, and this device's disk is not where it lives.
+action read_text(f: Files, path: Text, from: Int = 0) -> Result<Text, Text> uses files {
+    if workspace_place(path) {
+        return .err("A file of the workspace is read by the app that opens it")
+    }
+    match File.read(path) {
+        .ok(bytes) => {
+            let text = bytes.text()
+            let at = if from < 0 { 0 } else { from.min(text.len()) }
+            .ok(text.slice(at, text.len()))
+        }
+        .err(why) => .err(why),
+    }
+}
+
+/// Writes the file `name` in `folder`, holding `text`: a file written here rather than edited in
+/// the app that opens its kind. A name the folder already holds is kept both, as “name (2)”,
+/// unless `replace` puts the old one in Trash and writes over its name.
+action write_file(
+    f: Files,
+    folder: Text,
+    name: Text,
+    text: Text,
+    replace: Bool = false,
+) uses files, time {
+    require folder_place(folder) "Open a folder to write it in"
+    require name.trim() != "" "Give the file a name"
+    require not name.trim().contains("/") "A name cannot hold a slash"
+    let given = name.trim()
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    let named = if replace { given } else { free_name(f, folder, given) }
+    let path = join(folder, named)
+    if replace {
+        let held = match entry_of(path) {
+            .ok(found) => found,
+            .err(_) => .none,
+        }
+        if held != .none {
+            if workspace_place(path) {
+                let why = change_tree(f, "trash", TreeAsk(entries: [path]))
+                if why != "" {
+                    s.notice = "Couldn’t put the old file in Trash: {why}"
+                    return
+                }
+            } else {
+                match File.trash(path) {
+                    .ok(_) => {}
+                    .err(why) => {
+                        s.notice = "Couldn’t put the old file in Trash: {why}"
+                        return
+                    }
+                }
+            }
+        }
+    }
+    if workspace_place(folder) {
+        let ask = TreeAsk(folder: folder, name: named, text: .some(text))
+        let why = change_tree(f, "write-file", ask)
+        if why != "" {
+            s.notice = "Couldn’t write the file: {why}"
+        }
+        return
+    }
+    match File.write(path, Bytes.from_text(text)) {
+        .ok(_) => {
+            read_listing(f, s.here)
+            note_recent(f, named, path)
+        }
+        .err(why) => {
+            s.notice = "Couldn’t write the file: {why}"
         }
     }
 }
@@ -2823,13 +3039,24 @@ view files(f: Files) {
                 ) {
                     on press: file.choose_folder(open_picked_folder(f))
                 }
-                ui.Button(
-                    "Add the folder shown to Favorites",
-                    icon: .star,
-                    icon_only: true,
-                    role: .plain,
-                ) {
-                    on press: add_favorite(f, s.here)
+                if f.favorites.any(x -> x.place == s.here) {
+                    ui.Button(
+                        "Remove the folder shown from Favorites",
+                        icon: .star_off,
+                        icon_only: true,
+                        role: .plain,
+                    ) {
+                        on press: remove_current_favorite(f)
+                    }
+                } else if folder_place(s.here) {
+                    ui.Button(
+                        "Add the folder shown to Favorites",
+                        icon: .star,
+                        icon_only: true,
+                        role: .plain,
+                    ) {
+                        on press: add_favorite(f, s.here)
+                    }
                 }
             }
             sidebar: {
@@ -3258,6 +3485,9 @@ view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) 
             ui.MenuItem("Smaller", icon: .zoom_out, key: "Ctrl+-", disabled: s.zoom == 0) {
                 on choose: zoom_out(f)
             }
+            ui.MenuItem("Actual size", icon: .maximize, disabled: s.zoom == 1) {
+                on choose: zoom_reset(f)
+            }
             ui.MenuItem("New folder", icon: .folder_plus) {
                 on choose: set(naming, "new").then(set(name, ""))
             }
@@ -3275,6 +3505,29 @@ view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) 
             }
             ui.MenuItem("Undo", icon: .undo_2, key: "Ctrl+Z", disabled: not can_undo(s)) {
                 on choose: undo_last(f)
+            }
+            ui.MenuItem("Keyboard shortcuts", icon: .command, key: "Ctrl+/") {
+                on choose: keyboard_shortcuts(f)
+            }
+            if let mark = f.favorites.find(x -> x.place == s.here) {
+                let at = f.favorites.index_of(mark) ?? 0
+                ui.MenuItem("Remove from Favorites", icon: .star_off) {
+                    on choose: remove_current_favorite(f)
+                }
+                if at > 0 {
+                    if let before = f.favorites.at(at - 1) {
+                        ui.MenuItem("Move up in Favorites", icon: .arrow_up) {
+                            on choose: move_favorite(f, s.here, before.place, true)
+                        }
+                    }
+                }
+                if at + 1 < f.favorites.len() {
+                    if let after = f.favorites.at(at + 1) {
+                        ui.MenuItem("Move down in Favorites", icon: .arrow_down) {
+                            on choose: move_favorite(f, s.here, after.place, false)
+                        }
+                    }
+                }
             }
             ui.MenuSeparator()
             ui.MenuItem("Share…", icon: .share, disabled: acted_on(f).is_empty()) {
@@ -3303,10 +3556,10 @@ view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) 
             }
             ui.MenuSeparator()
             ui.MenuItem("Copy", icon: .copy, key: "Ctrl+C", disabled: acted_on(f).is_empty()) {
-                on choose: carry_selection(f, false)
+                on choose: copy(f)
             }
             ui.MenuItem("Cut", icon: .scissors, key: "Ctrl+X", disabled: acted_on(f).is_empty()) {
-                on choose: carry_selection(f, true)
+                on choose: cut(f)
             }
             ui.MenuItem("Paste", icon: .clipboard_paste, key: "Ctrl+V") {
                 on choose: paste(f)
