@@ -4315,7 +4315,11 @@ class Walk:
     def op_scroll(self, value) -> dict:
         """Turn the wheel where the control `at` names, or the middle of the app's
         window without one: `{"dy": -400}` turns the page down, as a wheel does,
-        and `{"dy": 400, "at": "Appearance"}` turns it back up over that row."""
+        and `{"dy": 400, "at": "Appearance"}` turns it back up over that row. With
+        `"to": "Add email"` it turns the wheel that way, a turn at a time, until that control
+        stands where a person can point at it: a window offers no control its scroll holds past
+        its edge, so a person scrolls to one before pressing it, and so does a walk. A control no
+        turn brings into view is the step's failure."""
         dy = float(value["dy"])
         at = value.get("at")
         if at:
@@ -4328,8 +4332,25 @@ class Walk:
                 raise Failed(f"no window of {self.v['id']} to scroll in")
             left, top, wide, high = window["rect"]
             x, y = left + wide / 2, top + high / 2
-        self.session.control({"op": "scroll", "x": x, "y": y, "dy": dy})
-        return {"scrolled": dy, "at": at}
+        to = value.get("to")
+        if to is None:
+            self.session.control({"op": "scroll", "x": x, "y": y, "dy": dy})
+            return {"scrolled": dy, "at": at}
+        for turns in range(40):
+            if control(self.session, to) is not None:
+                return {"scrolled_to": to, "turns": turns, "at": at}
+            before = self.session.presented_frames()
+            self.session.control({"op": "scroll", "x": x, "y": y, "dy": dy})
+            try:
+                until(f"the frame the turn toward {to!r} drew",
+                      lambda: self.session.presented_frames() > before,
+                      TURN_FRAME_WITHIN, 0.01)
+            except Failed:
+                # A turn with nowhere left to go draws nothing; the read after it says so.
+                pass
+        if control(self.session, to) is not None:
+            return {"scrolled_to": to, "turns": 40, "at": at}
+        raise Failed(f"no turn of the wheel by {dy} brings {to!r} into view")
 
     def op_scroll_to(self, value) -> dict:
         """Wheel a sheet's list until the row `to` stands in the middle of the sheet, as a person
