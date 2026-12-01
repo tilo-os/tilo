@@ -4,8 +4,11 @@
 //! stale: a stamp checked on every read is itself a lookup, and on a busy disk one
 //! lookup can hold the reader for seconds. A directory that does not exist yet is
 //! watched through its nearest existing ancestor, so a value whose files appear later
-//! (an identity made at first login) follows them. A writer that must see its own write
-//! at once asks for [`Watched::refresh`], which reads on the writer's thread.
+//! (an identity made at first login) follows them. A directory replaced whole at the
+//! same path (a store copied in as a machine's image is) is followed too: the watch on
+//! the one that went is armed again on the one that took its place. A writer that must
+//! see its own write at once asks for [`Watched::refresh`], which reads on the writer's
+//! thread.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -210,14 +213,21 @@ impl Watches {
         }
     }
 
-    /// Replaces a watch on an ancestor once a nearer directory exists.
+    /// Replaces a watch on an ancestor once a nearer directory exists, and a watch whose directory
+    /// went away with one on the directory that took its place.
     fn arm(&mut self) -> std::io::Result<()> {
         let mut failed = None;
         for (target, armed) in self.directories.iter().zip(self.armed.iter_mut()) {
             // A directory on the way can appear between finding the nearest one and its watch taking
             // effect, and that watch would never report it, so the search starts again.
             while let Some(through) = nearest_existing(target) {
-                if armed.as_ref().is_some_and(|(held, _)| *held == through) {
+                // The same path is not the same directory: a store or a cache replaced whole, as a
+                // machine's image is copied into one, puts a new directory there, and the watch on
+                // the one that went reports nothing more.
+                if armed
+                    .as_ref()
+                    .is_some_and(|(held, watch)| *held == through && !watch.ended())
+                {
                     break;
                 }
                 match watch_through(target, &through, &self.changed) {
@@ -349,6 +359,37 @@ mod tests {
             assert_eq!(*watched.get(), "unread");
             held.wait();
             assert!(within(|| *watched.get() == "read"), "the read never landed");
+        }
+
+        phase a_directory_replaced_under_the_watch_is_followed;
+        {
+            // A store or a cache replaced whole, as a device's image is copied into one: another
+            // directory takes the watched one's place, at the same path, in one rename. The watch
+            // on the one that went reports nothing more, so the value follows the one that took
+            // its place.
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().join("store");
+            let file = dir.join("value");
+            std::fs::create_dir_all(&dir).unwrap();
+            let watched =
+                Watched::start("watched-test", vec![dir.clone()], read_file(file.clone())).unwrap();
+            assert_eq!(*watched.get(), "");
+            let shipped = root.path().join("image");
+            std::fs::create_dir_all(&shipped).unwrap();
+            std::fs::write(shipped.join("value"), "two").unwrap();
+            // Over the empty directory, which the rename may replace in one step.
+            std::fs::rename(&shipped, &dir).unwrap();
+            assert!(
+                within(|| *watched.get() == "two"),
+                "the replaced directory was not read"
+            );
+            // And the directory that took its place is followed from then on.
+            std::fs::write(dir.join("value.tmp"), "three").unwrap();
+            std::fs::rename(dir.join("value.tmp"), &file).unwrap();
+            assert!(
+                within(|| *watched.get() == "three"),
+                "a change in the replaced directory was not read"
+            );
         }
 
         phase a_writer_sees_its_own_write_at_once;

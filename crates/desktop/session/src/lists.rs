@@ -110,7 +110,11 @@ impl AppLists {
         let files_open = files_open(&installed);
         // The machine's entries through the memoised scan, which this read starts on the lists'
         // worker: a later ask for an entry's icon or name (`crate::app_icons::entry_icon`) finds it
-        // read, or meets the read already under way rather than starting one.
+        // read, or meets the read already under way rather than starting one. Read again here
+        // before it is taken: a change in the entries wakes this worker and the scan's own one, and
+        // this one is woken first, so the scan's last reading can be that same change not yet read.
+        // What the session lists of the machine's apps is what is on the disk now.
+        desktop_entry::cache::refresh();
         let scan = desktop_entry::cache::cached_scan(&locales);
         // An installed Tilo app may keep a desktop entry of its own, as its bundle does: that entry
         // is the same app, listed once.
@@ -671,6 +675,271 @@ mod tests {
             &[],
         )
         .expect("a desktop entry")
+    }
+
+    /// A device's store as its daemon fills it while a session reads it: one signed package at a
+    /// time, each written beside the last and the registry naming them all replaced whole, as
+    /// `Registry::save` does.
+    struct Store {
+        root: PathBuf,
+        installed: Vec<(String, PathBuf, PathBuf)>,
+    }
+
+    impl Store {
+        fn new(root: PathBuf) -> Self {
+            std::fs::create_dir_all(&root).unwrap();
+            let store = Self {
+                root,
+                installed: Vec::new(),
+            };
+            store.save();
+            store
+        }
+
+        /// Install the package the app `name` is, under the id `so.tilo.<name in lowercase>`.
+        fn install(&mut self, name: &str) {
+            let id = format!("so.tilo.{}", name.to_lowercase());
+            let meta = self.root.join("pkgs").join(format!("{id}.pkg"));
+            let payload = self.root.join("pkgs").join(&id);
+            for dir in [&meta, &payload, &payload.join("bin")] {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            std::fs::write(
+                meta.join("manifest.toml"),
+                format!(
+                    "[package]\nid = {id:?}\nname = {name:?}\nversion = \"1.0.0\"\n\
+                     kind = \"app\"\n[publisher]\nidentity = \"\"\nsignature = \"\"\n\
+                     [sandbox]\nnamespaces = []\nseccomp = \"tilo-default\"\n\
+                     landlock = \"strict\"\n[sandbox.net]\nmode = \"off\"\n\
+                     [entrypoint]\nbin = \"bin/app\"\ntype = \"gui\"\n"
+                ),
+            )
+            .unwrap();
+            self.installed
+                .push((id, payload, meta.join("manifest.toml")));
+            self.save();
+        }
+
+        /// Replace the registry with every install so far, atomically, as the store's own save
+        /// does: a reader sees the registry before the install or after it, never halfway.
+        fn save(&self) {
+            use std::fmt::Write as _;
+            let mut rows = String::new();
+            for (id, payload, manifest) in &self.installed {
+                writeln!(
+                    rows,
+                    "[[entry]]\nid = {id:?}\npayload_root = {:?}\nmanifest_path = {:?}\n",
+                    payload.display(),
+                    manifest.display(),
+                )
+                .expect("a registry row is written into a string");
+            }
+            tilo_files::native::atomic::write(&self.root.join("registry.toml"), rows.as_bytes())
+                .unwrap();
+        }
+
+        /// This store copied to `target`, as a device's image is copied into its store, and the
+        /// same installs read from there: each package's paths move with the tree.
+        fn copied_to(&self, target: &std::path::Path) -> Self {
+            copy_tree(&self.root, target);
+            let moved =
+                |path: &std::path::Path| target.join(path.strip_prefix(&self.root).unwrap());
+            Self {
+                root: target.to_path_buf(),
+                installed: self
+                    .installed
+                    .iter()
+                    .map(|(id, payload, manifest)| (id.clone(), moved(payload), moved(manifest)))
+                    .collect(),
+            }
+        }
+    }
+
+    /// A device's daemon installs an app and the session's lists show it at once, however fast the
+    /// installs come: dozens one after another, each read before the next lands, and the ones the
+    /// machine itself gains (a desktop entry written into a watched applications directory) with
+    /// them. A reading left behind is the bug this test found: the lists follow the store the
+    /// daemon writes.
+    #[test]
+    fn every_install_lands_in_the_lists_at_once() {
+        use std::time::{Duration, Instant};
+        let home = tilo_test_env::TestHome::new().unwrap();
+        let store = home.root().join("store");
+        let system = home.root().join("system");
+        let payloads = home.root().join("system-payloads");
+        let data = home.data().to_owned();
+        for dir in [&system, &payloads, &data.join("applications")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let mut home = home;
+        home.env()
+            .set("TILO_APPS_DATA_DIR", &store)
+            .set("TILO_APPS_SYSTEM_DIR", &system)
+            .set("TILO_APPS_SYSTEM_PAYLOAD_DIR", &payloads);
+        let mut store = Store::new(store);
+        let lists = Lists::follow(
+            "tilo-search-lists-installs",
+            AppLists::directories(),
+            AppLists::read,
+        )
+        .unwrap();
+        tilo_test_env::wait_until("the lists' first reading", || lists.snapshot().0 >= 1);
+
+        // How long an install may take to show, on a loaded machine: not a reading left behind.
+        let soon = Duration::from_secs(2);
+        let names: Vec<String> = (0..40).map(|index| format!("App{index}")).collect();
+        // One install at a time, as a person adds one app and sees it: each shows before the
+        // next lands.
+        let (waited, burst) = names.split_at(8);
+        for (index, name) in waited.iter().enumerate() {
+            store.install(name);
+            let began = Instant::now();
+            tilo_test_env::wait_for_within(
+                format!("{name}'s install to show in the lists"),
+                soon,
+                || {
+                    lists
+                        .latest()
+                        .applications
+                        .iter()
+                        .any(|app| app.title == *name)
+                        .then_some(())
+                },
+            );
+            assert!(
+                began.elapsed() < soon,
+                "the install of {name} (number {index}) took {:?} to show",
+                began.elapsed()
+            );
+        }
+        // Then dozens as fast as the store takes them, no wait between: every one is in the
+        // reading that follows, none left out by a wake that came while a read was under way.
+        for name in burst {
+            store.install(name);
+        }
+        tilo_test_env::wait_for_within(
+            "the burst of installs to show in the lists",
+            soon,
+            || {
+                let listed: std::collections::BTreeSet<String> = lists
+                    .latest()
+                    .applications
+                    .iter()
+                    .map(|app| app.title.clone())
+                    .collect();
+                burst
+                    .iter()
+                    .all(|name| listed.contains(name))
+                    .then_some(())
+            },
+        );
+
+        // The machine's own apps are followed the same way, an entry at a time.
+        for name in ["Meld", "Diffmerge", "Text Editor"] {
+            let id = format!("org.example.{}", name.replace(' ', ""));
+            std::fs::write(
+                data.join("applications").join(format!("{id}.desktop")),
+                format!("[Desktop Entry]\nType=Application\nName={name}\nExec=/bin/true\n"),
+            )
+            .unwrap();
+            tilo_test_env::wait_for_within(
+                format!("{name}'s desktop entry to show in the lists"),
+                soon,
+                || {
+                    lists
+                        .latest()
+                        .host_apps
+                        .iter()
+                        .any(|app| app.desktop_id == id)
+                        .then_some(())
+                },
+            );
+        }
+    }
+
+    /// A store root replaced under the session, as a machine's image is copied in whole, is
+    /// followed: the lists read the store that took the old one's place, not the one that went.
+    #[test]
+    fn a_store_replaced_under_the_session_is_followed() {
+        use std::time::Duration;
+        let home = tilo_test_env::TestHome::new().unwrap();
+        let store = home.root().join("store");
+        let system = home.root().join("system");
+        let payloads = home.root().join("system-payloads");
+        for dir in [&system, &payloads] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let mut home = home;
+        home.env()
+            .set("TILO_APPS_DATA_DIR", &store)
+            .set("TILO_APPS_SYSTEM_DIR", &system)
+            .set("TILO_APPS_SYSTEM_PAYLOAD_DIR", &payloads);
+        let mut first = Store::new(store.clone());
+        first.install("Notes");
+        let lists = Lists::follow(
+            "tilo-search-lists-replaced-store",
+            AppLists::directories(),
+            AppLists::read,
+        )
+        .unwrap();
+        tilo_test_env::wait_for_within("the first store's reading", Duration::from_secs(10), || {
+            lists
+                .latest()
+                .applications
+                .iter()
+                .any(|app| app.title == "Notes")
+                .then_some(())
+        });
+
+        // The store replaced whole, as a device's image is: the old directory goes, and another
+        // takes its place with the apps the new image ships.
+        let image = home.root().join("image");
+        let mut shipped = Store::new(image);
+        shipped.install("Notes");
+        shipped.install("Tasks");
+        std::fs::remove_dir_all(&store).unwrap();
+        let mut live = shipped.copied_to(&store);
+
+        tilo_test_env::wait_for_within(
+            "the replaced store's apps to show in the lists",
+            Duration::from_secs(10),
+            || {
+                lists
+                    .latest()
+                    .applications
+                    .iter()
+                    .any(|app| app.title == "Tasks")
+                    .then_some(())
+            },
+        );
+        // And the store that took its place is followed from then on, not only read once.
+        live.install("Photos");
+        tilo_test_env::wait_for_within(
+            "an install into the replacement store to show",
+            Duration::from_secs(10),
+            || {
+                lists
+                    .latest()
+                    .applications
+                    .iter()
+                    .any(|app| app.title == "Photos")
+                    .then_some(())
+            },
+        );
+    }
+
+    /// `source`'s files under `target`, as a device's image is copied into its store.
+    fn copy_tree(source: &std::path::Path, target: &std::path::Path) {
+        std::fs::create_dir_all(target).unwrap();
+        for entry in std::fs::read_dir(source).unwrap() {
+            let entry = entry.unwrap();
+            let to = target.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &to);
+            } else {
+                std::fs::copy(entry.path(), &to).unwrap();
+            }
+        }
     }
 
     tilo_test_env::scenario! {

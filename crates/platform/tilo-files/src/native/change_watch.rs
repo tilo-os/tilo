@@ -27,9 +27,31 @@ pub struct Event {
 /// Dropping it stops notifications.
 pub struct ChangeWatch {
     #[cfg(target_os = "linux")]
-    _watch: inotify_watch::DirectoryWatch,
+    watch: inotify_watch::DirectoryWatch,
     #[cfg(not(target_os = "linux"))]
     _watcher: notify::RecommendedWatcher,
+}
+
+impl ChangeWatch {
+    /// Whether the watch has ended: the directory it watched went away, another watch on it was
+    /// let go, or the platform's watch failed. A watch that ended reports nothing more, though it
+    /// is still held: what follows a value reads this after each change, and arms another watch on
+    /// the directory that took the old one's place ([`super::Watched`]).
+    #[must_use]
+    #[allow(
+        clippy::missing_const_for_fn,
+        reason = "a platform whose watcher cannot end asks the same question of nothing"
+    )]
+    pub fn ended(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.watch.ended()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,7 +126,7 @@ impl Watcher {
         #[cfg(target_os = "linux")]
         {
             Ok(ChangeWatch {
-                _watch: inotify_watch::DirectoryWatch::start(self, on_events)?,
+                watch: inotify_watch::DirectoryWatch::start(self, on_events)?,
             })
         }
         #[cfg(not(target_os = "linux"))]
@@ -219,6 +241,8 @@ mod inotify_watch {
     pub(super) struct DirectoryWatch {
         hub: Arc<Hub>,
         subscriber: u64,
+        /// The watch on the watched path itself, whose end is the watch's end.
+        top: WatchDescriptor,
         stopped: Arc<AtomicBool>,
     }
 
@@ -321,6 +345,21 @@ mod inotify_watch {
                 let _ = self.watches.clone().remove(wd);
             }
             drop(routes);
+        }
+
+        /// Whether `subscriber`'s watch `wd` still holds: the kernel dropped the watch (its inode
+        /// went away, or another watch on it was let go), or the instance failed. Told without
+        /// waking the watch's own thread, and always before the last event it reports is handed
+        /// over, so a value that reads this on a change knows whether its watch survived it.
+        #[must_use]
+        fn watching(&self, subscriber: u64, wd: &WatchDescriptor) -> bool {
+            let routes = self.routes.lock_recover();
+            routes.by_wd.get(wd).is_some_and(|interest| {
+                interest
+                    .subscribers
+                    .iter()
+                    .any(|(id, _)| *id == subscriber)
+            })
         }
 
         fn dispatch(&self, events: inotify::Events<'_>) {
@@ -614,7 +653,7 @@ mod inotify_watch {
             let mut reader = Reader {
                 tree,
                 root,
-                top: descriptor,
+                top: descriptor.clone(),
                 depth,
             };
             let stopped = Arc::new(AtomicBool::new(false));
@@ -668,8 +707,15 @@ mod inotify_watch {
             Ok(Self {
                 hub,
                 subscriber,
+                top: descriptor,
                 stopped,
             })
+        }
+
+        /// Whether the kernel dropped this watch, or the instance failed: nothing more is
+        /// reported, though the watch is still held.
+        pub(super) fn ended(&self) -> bool {
+            !self.hub.watching(self.subscriber, &self.top)
         }
     }
 
