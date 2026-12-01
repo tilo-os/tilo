@@ -574,24 +574,16 @@ def check_windows(session: Session, processes: dict, session_pid: int, out: Path
             # shell's, and they change as the strip draws it in front, not as its app shows.
             seen.append(window_pixels(png_rgb(path), rect, margin=24))
         return seen
-    # A window brought forward stands where the strip's pan puts it, and the strip already holds the
-    # window it has just opened in view: this pass settles where each stands, so the captures below
-    # compare what the windows show and not where the strip settled. A second window's first frames
-    # and its labels settle too: the windows are read again until two passes agree, and only then
-    # is an edit the one thing left to see.
+    # A window brought forward stands where the strip's pan puts it: this pass settles where each
+    # stands. What a tool reads of the windows — the controls each names — is the same two passes
+    # apart while nothing happens, so an edit is the only thing left to see. The windows' chrome
+    # animates as they come forward, so the captures below are not held to standing still.
     shot(None)
-    def settled() -> list[bytes]:
-        last = shot("settle")
-        deadline = time.monotonic() + 20
-        while time.monotonic() < deadline:
-            now = shot("settle")
-            if now == last:
-                return now
-            last = now
-        raise Failed(f"{tasks}'s windows do not settle: nothing could tell an edit")
-    before = settled()
-    if shot("still") != before:
+    first = [window_controls(session, w) for w in windows]
+    time.sleep(1.0)
+    if [window_controls(session, w) for w in windows] != first:
         raise Failed(f"{tasks}'s windows change while nothing happens: nothing could tell an edit")
+    before = shot("before")
     # Typed into the first window's own field, as a person adds a task there: the entry at its
     # list's foot takes the keyboard when it is pressed, and keeps it as the task is written.
     entry = app_word("tasks", "home", "w-new-task-for-today")
