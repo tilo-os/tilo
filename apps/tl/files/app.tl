@@ -234,7 +234,7 @@ type Clash {
 
 /// What this window carries from a copy or a cut: the entries it took, by their paths, and
 /// whether a paste moves them.
-type Carried {
+type Carried (noun: "carried entry") {
     paths: List<Text>
     cut: Bool = false
 }

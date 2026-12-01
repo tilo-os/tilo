@@ -450,6 +450,12 @@
           }
         },
         {
+          "chord": [
+            "Control",
+            "a"
+          ]
+        },
+        {
           "type": "Archive"
         },
         {

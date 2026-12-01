@@ -15,7 +15,11 @@
         {
           "theme": false
         },
-        {"launch": {"answer": "Allow"}},
+        {
+          "launch": {
+            "answer": "Allow"
+          }
+        },
         {
           "wait_for": "window"
         },
@@ -123,6 +127,90 @@
         }
       ],
       "dark": true
+    },
+    {
+      "id": "bookmark",
+      "said": "The page is bookmarked from its menu and the library shows it",
+      "ops": [
+        {
+          "press_any": [
+            "Page"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": {
+              "menuitem": "Bookmark this page"
+            }
+          }
+        },
+        {
+          "press": {
+            "menuitem": "Bookmark this page"
+          }
+        },
+        {
+          "press_any": [
+            "Page"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": {
+              "menuitem": "Bookmarks"
+            }
+          }
+        },
+        {
+          "press": {
+            "menuitem": "Bookmarks"
+          }
+        },
+        {
+          "must": {
+            "see": [
+              {
+                "prefix": "http://"
+              }
+            ],
+            "within": 15
+          }
+        },
+        {
+          "act": [
+            "tl.so.tilo.browser",
+            "show-page"
+          ]
+        },
+        {
+          "must": {
+            "see": [
+              "Address and search"
+            ],
+            "within": 15
+          }
+        }
+      ],
+      "dark": true
+    },
+    {
+      "id": "actual-size",
+      "said": "The page is shown at its actual size again",
+      "ops": [
+        {
+          "act": [
+            "tl.so.tilo.browser.Page",
+            "reset_zoom"
+          ]
+        },
+        {
+          "read": {
+            "app": "so.tilo.browser",
+            "operation": "read_page",
+            "contains": "First section"
+          }
+        }
+      ]
     },
     {
       "id": "new-page",

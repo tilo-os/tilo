@@ -1478,8 +1478,8 @@ d-a5nwzp2a-at = An
 d-6zgklocz = Mitgeführt
     .doc = Was dieses Fenster aus einem Kopieren oder Ausschneiden mitführt: die Einträge, die es nahm, nach ihren Pfaden, und ob ein Einfügen sie verschiebt.
     .noun = { $count ->
-        [one] Mitgeführtes
-       *[other] Mitgeführte
+        [one] mitgeführter Eintrag
+       *[other] mitgeführte Einträge
     }
 
 d-dbmngowj = Pfade

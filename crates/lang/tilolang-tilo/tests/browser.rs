@@ -2739,7 +2739,11 @@ mod cases {
         phase the_library_lists_the_places_it_switches_between;
         {
             let b = Browser::new();
-            let view = b.view("bookmarks", vec![Value::resource(&b.root)]);
+            b.run(
+                "open_library",
+                &[("b", Value::resource(&b.root)), ("section", Value::text("bookmarks"))],
+            );
+            let view = b.view("library", vec![Value::resource(&b.root)]);
             let shell = of_kind(view.tree(), "ui.NavShell");
             let shell = shell.first().expect("the library's window");
             assert_eq!(shell.props.get("title"), Some(&Value::text("Bookmarks")));
@@ -2751,9 +2755,104 @@ mod cases {
                     _ => None,
                 })
                 .collect();
-            for place in ["History", "Bookmarks"] {
+            for place in ["History", "Bookmarks", "Downloads", "Extensions"] {
                 assert!(places.iter().any(|label| label == place), "{place} in {places:?}");
             }
+        }
+
+        phase the_library_filter_hides_the_rows_no_words_match_and_is_taken_away_again;
+        {
+            let b = Browser::new();
+            b.run(
+                "open_library",
+                &[("b", Value::resource(&b.root)), ("section", Value::text("bookmarks"))],
+            );
+            for (url, title) in [
+                ("https://cooking.example.com/kitchen", "Kitchen tools"),
+                ("https://garden.example.org/roses", "Roses"),
+            ] {
+                b.run(
+                    "bookmark",
+                    &[
+                        ("b", Value::resource(&b.root)),
+                        ("url", Value::text(url)),
+                        ("title", Value::some(Value::text(title))),
+                    ],
+                );
+            }
+            b.run(
+                "set_library_filter",
+                &[("b", Value::resource(&b.root)), ("query", Value::text("kitchen"))],
+            );
+            let rows = |b: &Browser| {
+                let view = b.view("library", vec![Value::resource(&b.root)]);
+                of_kind(view.tree(), "ui.ListRow")
+                    .into_iter()
+                    .filter_map(|row| match row.props.get("title") {
+                        Some(Value::Text(title)) => Some(title.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let filtered = rows(&b);
+            assert!(
+                filtered.iter().any(|title| title == "Kitchen tools"),
+                "a matching bookmark stands: {filtered:?}"
+            );
+            assert!(
+                !filtered.iter().any(|title| title == "Roses"),
+                "one the words do not name is hidden: {filtered:?}"
+            );
+            b.run("clear_library_filter", &[("b", Value::resource(&b.root))]);
+            let all = rows(&b);
+            assert!(
+                all.iter().any(|title| title == "Roses"),
+                "clearing the filter shows the section again: {all:?}"
+            );
+        }
+
+        phase the_browser_reads_its_remembered_forms_and_the_accounts_it_is_signed_in_to;
+        {
+            let b = Browser::new();
+            b.run(
+                "remember_form",
+                &[
+                    ("b", Value::resource(&b.root)),
+                    ("origin", Value::text("https://shop.example.org")),
+                    ("signature", Value::text("checkout-1a2b")),
+                    ("label", Value::text("Delivery address")),
+                    ("page", Value::text("/checkout")),
+                    ("questions", Value::List(vec![Value::text("full_name\ttext\tFull name\ttrue\t")])),
+                    ("whole", Value::Bool(true)),
+                ],
+            );
+            let forms = match b.run("read_remembered_forms", &[("b", Value::resource(&b.root))]) {
+                InvokeOutcome::Done(Value::Text(forms)) => forms,
+                other => panic!("the forms read as text: {other:?}"),
+            };
+            assert!(
+                forms.contains("https://shop.example.org"),
+                "the site the form was read on is named: {forms}"
+            );
+            let all = match b.run("read_all_remembered_forms", &[("b", Value::resource(&b.root))]) {
+                InvokeOutcome::Done(Value::Text(all)) => all,
+                other => panic!("the forms read as text: {other:?}"),
+            };
+            assert!(all.contains("checkout-1a2b"), "the form's shape is named: {all}");
+        }
+
+        phase actual_size_asks_the_page_to_zoom_back;
+        {
+            let b = Browser::new();
+            b.page.answer_asks(json!({}));
+            b.page("reset_zoom", &[]);
+            assert_eq!(b.page.ops(), ["zoom"]);
+            assert_eq!(
+                b.page.last()["level"].as_f64(),
+                Some(1.0),
+                "actual size is 1: {:?}",
+                b.page.last()
+            );
         }
     }
 }

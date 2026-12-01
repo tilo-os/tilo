@@ -26,6 +26,32 @@ type Bookmark (title: title) {
     }
 }
 
+/// What a remembered form is, as an agent reads it: the site it was read on, the shape that names
+/// the same form on a later visit, what it is called and how often it was read.
+type RememberedFormFacts {
+    origin: Text
+    signature: Text
+    label: Text
+    seen: Int
+}
+
+/// What a signed-in website account is, as an agent reads it: the workspace account, the service
+/// it signs in to and what the person calls it.
+type AccountFacts {
+    account: Text
+    service: Text
+    title: Text
+}
+
+/// One person's library window: the section it shows and the words they filter it by, so what one
+/// person searches for never hides pages from anyone else.
+type Library (readers: author) {
+    /// The section shown: `history`, `bookmarks`, `downloads` or `extensions`.
+    section: Text = "history"
+    /// What the person typed to filter the section; empty while they filter nothing.
+    query: Text = ""
+}
+
 /// A page the person visited: where it is, what it was called when they last read it, and when
 /// that was. Visiting it again counts up rather than making a second visit.
 type Visit (title: title) {
@@ -657,6 +683,8 @@ type Browser {
     /// What installing, turning on or removing an extension came to, in the person's words:
     /// empty while there is nothing to say.
     extension_notice: Text = ""
+    /// The library window of each member, their own.
+    libraries: Collection<Library>
 }
 
 root Browser
@@ -842,6 +870,16 @@ action read_page_record(p: Page, since: Option<Int> = .none) -> Answer uses page
 /// Every field of the document with what it holds and who set it. A secret is listed by length.
 action read_page_fields(p: Page, frame: Option<Text> = .none) -> Answer uses page {
     let request = json.encode(Ask(op: "fields", frame: frame))
+    ask_page(p, request)
+}
+
+/// Every field of the element, with what it holds and who set it: the value a page's field
+/// carries, as a person opens it to see.
+action show_page_field(p: Page, element: Text, frame: Option<Text> = .none) -> Answer uses page (
+    icon: .info,
+    label: "Show field on the page",
+) {
+    let request = json.encode(Ask(op: "fields", element: .some(element), frame: frame))
     ask_page(p, request)
 }
 
@@ -1082,6 +1120,14 @@ action pointer_page(p: Page, steps: List<Text>, button: Text = "left") -> Answer
     ask_page(p, request)
 }
 
+/// A trusted pointer path drawn through `points`, each an `x,y` point on the page: the gesture a
+/// canvas draws with, named by an agent or a script.
+action pointer_path(p: Page, element: Text, points: List<Text>) -> Answer uses page (
+    label: "Draw a pointer path",
+) {
+    pointer_page(p, points)
+}
+
 /// Turn the page's wheel to the top or the bottom, into view, or by a distance.
 action scroll_page(
     p: Page,
@@ -1187,6 +1233,11 @@ action reader(p: Page, enabled: Bool) -> Answer uses page (icon: .book_open, lab
 action zoom(p: Page, level: Float) -> Answer uses page (icon: .zoom_in, label: "Zoom") {
     let request = json.encode(Ask(op: "zoom", level: .some(level)))
     ask_page(p, request)
+}
+
+/// Shows the page at its actual size again, whatever zoom it was at.
+action reset_zoom(p: Page) -> Answer uses page (icon: .maximize, label: "Actual size") {
+    zoom(p, 1.0)
 }
 
 /// Find words in the page: the window's search is the page's find, and the words are kept so
@@ -2403,6 +2454,61 @@ action forget_visit(v: Visit) (icon: .trash, label: "Forget this page") {
     b.visits.remove(v)
 }
 
+/// Opens the library at `section` (`history`, `bookmarks`, `downloads` or `extensions`), as the
+/// window's own places do.
+action open_library(b: Browser, section: Text) (label: "Open the library") {
+    let l = b.libraries.first() ?? b.libraries.insert(Library())
+    l.section = section
+}
+
+/// Filters the library section shown by `query`: the words a person types in its search.
+action set_library_filter(b: Browser, query: Text) (icon: .search, label: "Filter the library") {
+    let l = b.libraries.first() ?? b.libraries.insert(Library())
+    l.query = query
+}
+
+/// Takes the library's filter away, so the section shows everything it holds again.
+action clear_library_filter(b: Browser) (icon: .x, label: "Clear the library filter") {
+    let l = b.libraries.first() ?? b.libraries.insert(Library())
+    l.query = ""
+}
+
+/// The forms this browser remembers answering, by their sites and what they ask: how an agent
+/// reads what a later visit would fill.
+action read_remembered_forms(b: Browser) -> Text (label: "Read this site’s remembered forms") {
+    json.encode(
+        b.forms.map(
+            f -> RememberedFormFacts(
+                origin: f.origin,
+                signature: f.signature,
+                label: f.label,
+                seen: f.seen,
+            ),
+        ),
+    )
+}
+
+/// Every form this browser remembers, for every site, as an agent reads the whole list.
+action read_all_remembered_forms(b: Browser) -> Text (label: "Read all remembered forms") {
+    json.encode(
+        b.forms.map(
+            f -> RememberedFormFacts(
+                origin: f.origin,
+                signature: f.signature,
+                label: f.label,
+                seen: f.seen,
+            ),
+        ),
+    )
+}
+
+/// The website accounts this browser is signed in to, as an agent reads which sites it may fill.
+action list_service_sessions(b: Browser) -> Text (label: "List accounts") {
+    json.encode(
+        b.accounts.map(a -> AccountFacts(account: a.account, service: a.service, title: a.title)),
+    )
+}
+
 /// Clears the browsing history. Bookmarks and remembered forms stay.
 action clear_history(b: Browser) (icon: .trash, label: "Clear browsing history") {
     b.visits.remove_where(v -> true)
@@ -3289,6 +3395,14 @@ fn epoch(seconds: Float) -> Time {
 /// The browser's window: the page it shows, or, in a workspace that has none, an empty window
 /// that offers one.
 view page_window(b: Browser) {
+    // The library's sections and the settings are places of the window: the palette, an agent and
+    // a script open them by the same actions the menu does.
+    on show history "History": open_library(b, "history").then(open(b, view: library))
+    on show bookmarks "Bookmarks": open_library(b, "bookmarks").then(open(b, view: library))
+    on show downloads "Downloads": open_library(b, "downloads").then(open(b, view: library))
+    on show extensions "Extensions": open_library(b, "extensions").then(open(b, view: library))
+    on show settings "Browser settings": open(b, view: browser_settings)
+    on show page "Page": open(b, view: page_window)
     let first = b.pages.find(p -> true)
     if let p = first {
         // The page the window draws is drawn through its own view (`show`), so what the window
@@ -3331,16 +3445,19 @@ view page_menu(b: Browser, p: Page, level: State<Float>, reading: State<Bool>) {
             }
         }
         ui.MenuItem("History", icon: .clock) {
-            on choose: open(b, view: history)
+            on choose: open_library(b, "history").then(open(b, view: library))
         }
         ui.MenuItem("Bookmarks", icon: .star) {
-            on choose: open(b, view: bookmarks)
+            on choose: open_library(b, "bookmarks").then(open(b, view: library))
         }
         ui.MenuItem("Print", icon: .printer, key: "Ctrl+P") {
             on choose: print_page(p)
         }
         ui.MenuItem("Browser settings", icon: .settings) {
             on choose: open(b, view: browser_settings)
+        }
+        ui.MenuItem("Bookmark this page", icon: .star) {
+            on choose: bookmark(b, p.url, .some(p.title))
         }
         ui.MenuItem("Reader view", icon: .book_open) {
             on choose: set(reading, not reading).then(reader(p, not reading))
@@ -4159,39 +4276,43 @@ view visit_page(v: Visit) {
 }
 
 /// The library on the pages visited.
-view history(b: Browser) {
-    state section: Text = "history"
-    library(b, section)
-}
-
-/// The library on the pages saved.
-view bookmarks(b: Browser) {
-    state section: Text = "bookmarks"
-    library(b, section)
-}
-
-/// The library: the pages visited and the pages saved, the section the person chose open beside
-/// them.
-view library(b: Browser, section: State<Text>) {
-    let title = if section == "bookmarks" { "Bookmarks" } else { "History" }
-    state query: Text = ""
+/// The library: the pages visited, the pages saved, the files downloaded and the extensions
+/// installed, the section the person chose open and the words they filter it by.
+view library(b: Browser) {
+    let l = b.libraries.first() ?? Library()
+    let section = l.section
+    let title = if section == "bookmarks" {
+        "Bookmarks"
+    } else if section == "downloads" {
+        "Downloads"
+    } else if section == "extensions" { "Extensions" } else { "History" }
     ui.NavShell(content_kind: .list, title: title, sidebar_title: "Library") {
-        on search(typed: Text): set(query, typed)
+        on search(typed: Text): set_library_filter(b, typed)
         sidebar: {
             ui.NavList(selected: section) {
                 ui.NavItem("history", "History", icon: .clock) {
-                    on select: set(section, "history")
+                    on select: open_library(b, "history")
                 }
                 ui.NavItem("bookmarks", "Bookmarks", icon: .star) {
-                    on select: set(section, "bookmarks")
+                    on select: open_library(b, "bookmarks")
+                }
+                ui.NavItem("downloads", "Downloads", icon: .download) {
+                    on select: open_library(b, "downloads")
+                }
+                ui.NavItem("extensions", "Extensions", icon: .puzzle) {
+                    on select: open_library(b, "extensions")
                 }
             }
         }
         content: {
             if section == "bookmarks" {
-                bookmarks_list(b, query)
+                bookmarks_list(b, l.query)
+            } else if section == "downloads" {
+                download_list(b, l.query)
+            } else if section == "extensions" {
+                extension_list(b, l.query)
             } else {
-                history_list(b, query)
+                history_list(b, l.query)
             }
         }
     }
@@ -4217,6 +4338,45 @@ view bookmarks_list(b: Browser, query: Text) {
                             bookmark_row(k)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// The files the Browser downloaded, by their names, newest last: each outlives the page it came
+/// from and stands here with where it came from.
+view download_list(b: Browser, query: Text) {
+    let found = b.downloads.filter(
+        d -> query == "" or d.name.lower().contains(query.lower()) or d.url.contains(query.lower()),
+    )
+    if found.is_empty() {
+        ui.EmptyState("Nothing has been downloaded yet", icon: .download)
+    } else {
+        ui.Scroll(fill_height: true) {
+            stack {
+                for d in found {
+                    ui.ListRow(title: d.name, secondary: d.url, mark: .download)
+                }
+            }
+        }
+    }
+}
+
+/// The extensions installed on this device, each with what it is and whether it is on.
+view extension_list(b: Browser, query: Text) {
+    let found = b.extensions.filter(e -> query == "" or e.name.lower().contains(query.lower()))
+    if found.is_empty() {
+        ui.EmptyState("No extensions are installed", icon: .puzzle)
+    } else {
+        ui.Scroll(fill_height: true) {
+            stack {
+                for e in found {
+                    ui.ListRow(
+                        title: e.name,
+                        secondary: if e.enabled { "On" } else { "Off" },
+                        mark: .puzzle,
+                    )
                 }
             }
         }

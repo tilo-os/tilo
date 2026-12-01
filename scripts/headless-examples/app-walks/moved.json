@@ -2149,7 +2149,7 @@
   },
   "so.tilo.file-explorer files.folder#forward": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#forward",
-    "test": "crates/lang/tilolang-tilo/tests/files.rs::showing_a_file_opens_the_folder_that_holds_it_with_the_file_chosen"
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::the_folder_is_walked_back_forward_and_read_again_and_hidden_names_show_when_asked"
   },
   "so.tilo.file-explorer files.folder#up": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#up",
@@ -2181,15 +2181,15 @@
   },
   "so.tilo.file-explorer files.folder#toggle-hidden": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#toggle_hidden",
-    "test": "crates/lang/tilolang-tilo/tests/files.rs::the_sidebar_starts_with_the_persons_places"
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::the_folder_is_walked_back_forward_and_read_again_and_hidden_names_show_when_asked"
   },
   "so.tilo.file-explorer files.folder#refresh": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#refresh",
-    "test": "crates/lang/tilolang-tilo/tests/files.rs::a_folder_of_ten_thousand_entries_draws_and_scrolls_over_the_rows_on_screen"
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::the_folder_is_walked_back_forward_and_read_again_and_hidden_names_show_when_asked"
   },
   "so.tilo.file-explorer files.folder#clear-selection": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#clear_selection",
-    "test": "crates/lang/tilolang-tilo/tests/files.rs::the_window_reads_back_what_the_person_chose_and_what_it_carries"
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::the_folder_is_walked_back_forward_and_read_again_and_hidden_names_show_when_asked"
   },
   "so.tilo.file-explorer files.folder#select-entries": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#choose",
@@ -2349,15 +2349,15 @@
   },
   "so.tilo.file-explorer files.folder#record-clipboard-transfer": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#record_clipboard_transfer",
-    "test": "crates/lang/tilolang-tilo/tests/files.rs::the_window_reads_back_what_the_person_chose_and_what_it_carries"
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::a_paste_the_desktop_carried_out_is_recorded_once_and_a_restore_stands_under_recent"
   },
   "so.tilo.file-explorer files.folder#record-trash-restore": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#record_trash_restore",
-    "test": "crates/lang/tilolang-tilo/tests/files.rs::the_window_reads_back_what_the_person_chose_and_what_it_carries"
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::a_paste_the_desktop_carried_out_is_recorded_once_and_a_restore_stands_under_recent"
   },
   "so.tilo.file-explorer files.folder#recover-clipboard-transfers": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#recover_clipboard_transfers",
-    "test": "crates/lang/tilolang-tilo/tests/files.rs::the_window_reads_back_what_the_person_chose_and_what_it_carries"
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::a_paste_the_desktop_carried_out_is_recorded_once_and_a_restore_stands_under_recent"
   },
   "so.tilo.file-explorer files.folder.places#share-invite-link": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#share-invite-link",

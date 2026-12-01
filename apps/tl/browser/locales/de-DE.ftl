@@ -428,6 +428,7 @@ d-vsaswu4a = Seitenansicht
     .w-bookmarks = Lesezeichen
     .w-print = Drucken
     .w-browser-settings = Browsereinstellungen
+    .w-bookmark-this-page = Diese Seite merken
     .w-reader-view = Leseansicht
     .w-zoom-in = Vergrößern
     .w-zoom-out = Verkleinern
@@ -514,16 +515,6 @@ d-y2shuesh = Besuchsseite
     .w-last-opened = Zuletzt geöffnet
     .w-opened = Geöffnet
     .w-forget-this-page = Diese Seite vergessen
-
-d-jzblutyg = Verlauf
-    .w-bookmarks = Lesezeichen
-    .w-history = Verlauf
-    .w-library = Bibliothek
-
-d-wu2dddpi = Lesezeichen
-    .w-bookmarks = Lesezeichen
-    .w-history = Verlauf
-    .w-library = Bibliothek
 
 d-3dld2nsk = Lesezeichenliste
     .w-no-bookmarks-yet = Noch keine Lesezeichen
@@ -2127,3 +2118,115 @@ d-eyxwinod = Konto merken
 d-eyxwinod-open = Offen
 
 d-eyxwinod-message = Nachricht
+
+d-kzzsvk6d = Bibliothek
+    .doc = Das Bibliotheksfenster einer Person: der Abschnitt, den es zeigt, und die Worte, mit denen sie ihn filtert, damit die Suche einer Person niemandem sonst Seiten verbirgt.
+    .noun = { $count ->
+        [one] Bibliothek
+       *[other] Bibliotheken
+    }
+
+d-xaxzfcdq = Abschnitt
+    .doc = Der gezeigte Abschnitt: `history`, `bookmarks`, `downloads` oder `extensions`.
+
+d-phj7dfvp = Filter
+    .doc = Was die Person getippt hat, um den Abschnitt zu filtern; leer, solange sie nichts filtert.
+
+d-4zt32sru = Bibliotheken
+    .doc = Das Bibliotheksfenster jedes Mitglieds, sein eigenes.
+
+d-rh4ps3th = Tatsächliche Größe
+    .doc = Zeigt die Seite wieder in ihrer tatsächlichen Größe, in welchem Zoom sie auch stand.
+
+d-7254g5zh = Bibliothek öffnen
+    .doc = Öffnet die Bibliothek bei `section` (`history`, `bookmarks`, `downloads` oder `extensions`), wie es die Orte des Fensters tun.
+
+d-7254g5zh-section = Abschnitt
+
+d-7isqhq6c = Bibliothek filtern
+    .doc = Filtert den gezeigten Bibliotheksabschnitt nach `query`: den Worten, die eine Person in seine Suche tippt.
+
+d-7isqhq6c-query = Filter
+
+d-cdtrgyu6 = Bibliotheksfilter aufheben
+    .doc = Nimmt den Filter der Bibliothek weg, damit der Abschnitt wieder alles zeigt, was er enthält.
+
+d-sljfekfx = Gemerkte Formulare dieser Website lesen
+    .doc = Die Formulare, die dieser Browser zu beantworten gelernt hat, nach ihren Websites und dem, was sie fragen: wie ein Agent liest, was ein späterer Besuch ausfüllen würde.
+
+d-duaa55fn = Alle gemerkten Formulare lesen
+    .doc = Jedes Formular, das dieser Browser merkt, für jede Website, wie ein Agent die ganze Liste liest.
+
+d-k2fjj3lq = Konten auflisten
+    .doc = Die Website-Konten, bei denen dieser Browser angemeldet ist, wie ein Agent liest, welche Websites er ausfüllen darf.
+
+d-s2dhvuat = Verlauf
+
+d-wdennc2x = Lesezeichen
+
+d-ic7lfv6f = Downloads
+
+d-foseovyq = Erweiterungen
+
+d-emm45bkp = Browser-Einstellungen
+
+d-6nrsjm7o = Seite
+
+d-jlg4rve3 = Bibliothek
+    .w-bookmarks = Lesezeichen
+    .w-downloads = Downloads
+    .w-extensions = Erweiterungen
+    .w-history = Verlauf
+    .w-library = Bibliothek
+
+d-dq5vxrtz = Download-Liste
+    .w-nothing-has-been-downloaded-yet = Es wurde noch nichts heruntergeladen
+
+d-qruvv2zf = Erweiterungsliste
+    .w-no-extensions-are-installed = Es sind keine Erweiterungen installiert
+    .w-on = An
+    .w-off = Aus
+
+d-qhnrmail = Feld auf der Seite zeigen
+    .doc = Jedes Feld des Elements, mit dem, was es hält, und wer es gesetzt hat: der Wert, den ein Feld der Seite trägt, wie ihn eine Person öffnet, um ihn zu sehen.
+
+d-qhnrmail-element = Element
+
+d-qhnrmail-frame = Frame
+
+d-zngmwarn = Einen Zeigerpfad zeichnen
+    .doc = Ein vertrauenswürdiger Zeigerpfad durch `points`, jeder ein `x,y`-Punkt auf der Seite: die Geste, mit der eine Zeichenfläche malt, benannt von einem Agenten oder einem Skript.
+
+d-zngmwarn-element = Element
+
+d-zngmwarn-points = Punkte
+
+d-pc372kfl = Angaben zum gemerkten Formular
+    .doc = Was ein gemerktes Formular ist, wie ein Agent es liest: die Website, auf der es gelesen wurde, die Form, die dasselbe Formular bei einem späteren Besuch benennt, wie es heißt und wie oft es gelesen wurde.
+    .noun = { $count ->
+        [one] Angabe zum gemerkten Formular
+       *[other] Angaben zu gemerkten Formularen
+    }
+
+d-z4z75yb3 = Website
+
+d-xexkhxbh = Form
+
+d-6oon4uhn = Bezeichnung
+
+d-ecqtho6c = Gelesen
+
+d-pc372kfl-filter-seen = Gelesen
+
+d-wsktjup4 = Angaben zum Konto
+    .doc = Was ein angemeldetes Website-Konto ist, wie ein Agent es liest: das Konto des Arbeitsbereichs, der Dienst, bei dem es angemeldet ist, und wie die Person es nennt.
+    .noun = { $count ->
+        [one] Angabe zum Konto
+       *[other] Angaben zu Konten
+    }
+
+d-fzsht5ym = Konto
+
+d-idhe7iec = Dienst
+
+d-g64fbgxp = Titel

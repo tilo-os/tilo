@@ -39,6 +39,8 @@ struct Disk {
     /// The content store the device's preview cache keeps its pictures in; a disk without one
     /// makes no previews, as a device that keeps no previews does.
     previews: Option<Store>,
+    /// The folders a terminal was opened in, in the order they were asked for.
+    terminals: Rc<RefCell<Vec<String>>>,
 }
 
 impl Disk {
@@ -47,6 +49,7 @@ impl Disk {
             home: home.to_path_buf(),
             trash: Rc::new(RefCell::new(BTreeMap::new())),
             previews: None,
+            terminals: Rc::default(),
         }
     }
 
@@ -290,6 +293,11 @@ impl FilesHost for Disk {
     }
 
     fn open(&self, _file: FileTarget<'_>) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn terminal_at(&self, folder: &str) -> Result<(), String> {
+        self.terminals.borrow_mut().push(folder.to_owned());
         Ok(())
     }
 
@@ -3334,5 +3342,122 @@ fn the_folder_shown_opens_a_terminal_in_it() {
         *app.disk.terminals.borrow(),
         ["~/Docs"],
         "the folder shown is opened in a terminal"
+    );
+}
+
+/// The title the window's shell wears: the place shown.
+fn shell_title(app: &Files) -> String {
+    nodes_of(&mut app.window(), "ui.NavShell")
+        .into_iter()
+        .find_map(|node| match node.props.get("title") {
+            Some(Value::Text(title)) => Some(title.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_folder_is_walked_back_forward_and_read_again_and_hidden_names_show_when_asked() {
+    let app = Files::new();
+    let home = app.disk.home.clone();
+    write(&home, "Docs/a.txt", "a");
+    write(&home, "Docs/.secret", "s");
+    app.call("arrive", vec![app.root_value()]);
+    app.call("go", vec![app.root_value(), Files::text("~/Docs")]);
+    assert_eq!(
+        shell_title(&app),
+        "Docs",
+        "the folder shown is the one gone to"
+    );
+
+    // Hidden names are left out until the person asks for them, and the folder is read again.
+    assert!(
+        !shown(&mut app.window())
+            .iter()
+            .any(|word| word == ".secret"),
+        "a hidden name is left out"
+    );
+    app.call("toggle_hidden", vec![app.root_value(), Value::Bool(true)]);
+    app.call("refresh", vec![app.root_value()]);
+    assert!(
+        shown(&mut app.window())
+            .iter()
+            .any(|word| word == ".secret"),
+        "a hidden name shows when asked for"
+    );
+
+    // A choice is cleared by the action that clears it.
+    app.call("select_all", vec![app.root_value()]);
+    app.call("clear_selection", vec![app.root_value()]);
+    assert_eq!(
+        app.call("selected_entries", vec![app.root_value()]),
+        Value::List(Vec::new()),
+        "nothing is chosen"
+    );
+
+    // Back returns the way the person came, and forward goes on again.
+    app.call("go", vec![app.root_value(), Files::text("~")]);
+    assert_ne!(shell_title(&app), "Docs");
+    app.call("back", vec![app.root_value()]);
+    assert_eq!(shell_title(&app), "Docs", "back returns to the folder");
+    app.call("forward", vec![app.root_value()]);
+    assert_ne!(shell_title(&app), "Docs", "forward goes on again");
+}
+
+#[test]
+fn a_paste_the_desktop_carried_out_is_recorded_once_and_a_restore_stands_under_recent() {
+    let app = Files::new();
+    let home = app.disk.home.clone();
+    write(&home, "Archive/a.txt", "a");
+    app.call("arrive", vec![app.root_value()]);
+    // The desktop's clipboard answers a paste it carried out; the same answer twice is one record.
+    let receipt = r#"{"operation": "paste-1",
+        "placed": [{"from": "~/a.txt", "to": "~/Archive/a.txt"}]}"#;
+    for _ in 0..2 {
+        app.call(
+            "record_clipboard_transfer",
+            vec![
+                app.root_value(),
+                Files::text("device-1"),
+                Files::text(receipt),
+            ],
+        );
+    }
+    assert_eq!(
+        collected(&app, "sessions", "recorded")[0]["items"],
+        serde_json::json!(["paste-1"]),
+        "the same answer is recorded once"
+    );
+    // Taking it back puts where it landed in the Trash, as a paste the window made is taken back.
+    app.call("undo_last", vec![app.root_value()]);
+    assert!(
+        !home.join("Archive/a.txt").exists(),
+        "the recorded paste is taken back"
+    );
+
+    // A restore the desktop carried out stands under Recent, as one the window ran does.
+    let restored = r#"{"operation": "restore-1",
+        "placed": [{"from": "trash", "to": "~/Archive/b.txt"}]}"#;
+    app.call(
+        "record_trash_restore",
+        vec![
+            app.root_value(),
+            Files::text("device-1"),
+            Files::text(restored),
+        ],
+    );
+    assert!(
+        collected(&app, "recent", "name")
+            .iter()
+            .any(|name| name == "b.txt"),
+        "the restored file stands under Recent"
+    );
+
+    // A folder read again after an interrupted paste shows what it holds and says nothing went wrong.
+    app.call("recover_clipboard_transfers", vec![app.root_value()]);
+    let words = shown(&mut app.window());
+    assert!(
+        !words.iter().any(|word| word.starts_with("Couldn’t")),
+        "the folder reads again: {words:?}"
     );
 }
