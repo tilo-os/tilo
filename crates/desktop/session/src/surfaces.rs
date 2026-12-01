@@ -586,6 +586,7 @@ impl Published for SurfaceWindow {
                     rect: (f64::from(x) + x0, f64::from(y) + y0, x1 - x0, y1 - y0),
                     level: target.level,
                     selected: target.selected,
+                    pressable: target.pressable(),
                 }
             })
             .collect()

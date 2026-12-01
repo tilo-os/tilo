@@ -652,6 +652,7 @@ mod tests {
                         rect: (0.0, 0.0, 10.0, 10.0),
                         level: None,
                         selected: false,
+                        pressable: true,
                     })
                     .collect(),
                 answers: answers.to_vec(),

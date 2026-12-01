@@ -1825,6 +1825,7 @@ fn listed_targets(request: &Json, session: &Session<'_>) -> Vec<Json> {
             let (x, y, w, h) = control.rect;
             let level = control.level;
             let selected = control.selected;
+            let pressable = control.pressable;
             match control.identity {
                 Some(identity) => json!({
                     "name": control.name,
@@ -1832,12 +1833,14 @@ fn listed_targets(request: &Json, session: &Session<'_>) -> Vec<Json> {
                     "rect": [x, y, w, h],
                     "level": level,
                     "selected": selected,
+                    "pressable": pressable,
                 }),
                 None => json!({
                     "name": control.name,
                     "rect": [x, y, w, h],
                     "level": level,
                     "selected": selected,
+                    "pressable": pressable,
                 }),
             }
         })

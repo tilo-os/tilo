@@ -437,6 +437,7 @@ impl DesktopHandle {
                     rect,
                     level: target.level,
                     selected: target.selected,
+                    pressable: target.pressable(),
                 });
             }
         }

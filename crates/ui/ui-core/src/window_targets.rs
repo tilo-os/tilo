@@ -75,4 +75,7 @@ pub struct WindowControl {
     pub level: Option<usize>,
     /// Whether it shows itself the chosen one now ([`WindowTarget::selected`]).
     pub selected: bool,
+    /// Whether a press on it does something ([`WindowTarget::pressable`]): a heading says
+    /// words a caller reads, which a press would land beside.
+    pub pressable: bool,
 }

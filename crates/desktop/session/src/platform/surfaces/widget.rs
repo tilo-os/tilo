@@ -900,6 +900,7 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
                 rect: self.logical(rect),
                 level: None,
                 selected: false,
+                pressable: true,
             });
         }
         for (_, node) in self.host.a11y_nodes() {
@@ -933,6 +934,9 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
                 // A chosen strip segment (toggled) and a chosen swatch (selected) mean the same.
                 selected: node.is_selected().unwrap_or(false)
                     || matches!(node.toggled(), Some(ui::accesskit::Toggled::True)),
+                // A node that answers a press says so; a heading or a sentence answers
+                // nothing.
+                pressable: node.supports_action(ui::accesskit::Action::Click),
             });
         }
         // Two controls of one name — the sidebar toggle of each window, each window's "More

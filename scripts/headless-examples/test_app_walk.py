@@ -1157,6 +1157,27 @@ class APressOfAControlTheStepBeforeRevealed(unittest.TestCase):
         self.assertEqual(found, {"pressed": None, "offered_none": ["Add header"]})
         self.assertEqual(session.pressed, [])
 
+    def test_a_control_that_answers_no_press_is_passed_over(self):
+        class Session:
+            def __init__(self):
+                self.pressed = []
+
+            def targets(self, names=(), identities=(), prefixes=(), doing=None):
+                return [
+                    {"name": "The Tide", "rect": [0, 0, 10, 10], "pressable": False},
+                    {"name": "Chapter 2", "rect": [0, 20, 10, 10], "pressable": True},
+                ]
+
+            def click_named(self, name, verb="activate"):
+                self.pressed.append(name)
+                return {"ok": {}}
+
+        session = Session()
+        found = self.walked(session).op({"press_any": ["The Tide", "Chapter 2"]})
+        self.assertEqual(found, {"pressed": "Chapter 2"},
+                         "a heading named where it stands is no press target")
+        self.assertEqual(session.pressed, ["Chapter 2"])
+
 
 class AStepThatListedItsControls(unittest.TestCase):
     """A step whose last op lists every control hands that look to the step's own end: the

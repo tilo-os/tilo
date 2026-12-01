@@ -28,12 +28,14 @@ impl App {
             .into_iter()
             .map(|target| {
                 let [x0, y0, x1, y1] = target.rect;
+                let pressable = target.pressable();
                 crate::window_targets::WindowControl {
                     name: target.name,
                     identity: target.identity,
                     rect: (x0, y0, x1 - x0, y1 - y0),
                     level: target.level,
                     selected: target.selected,
+                    pressable,
                 }
             })
             .collect()

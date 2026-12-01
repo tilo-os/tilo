@@ -2893,7 +2893,9 @@ class Walk:
             listed = targets_of(self.session, offered)
             for selector in offered:
                 found = named_in(listed, selector)
-                if found is not None:
+                # A heading or a sentence is named where it stands, and a press on it lands
+                # beside: only a control that answers a press is pressed.
+                if found is not None and found.get("pressable", True):
                     return selector, found
             return None
 
