@@ -197,6 +197,9 @@ struct State {
     /// The window links of the apps this session starts, once it lent them: one process per app per
     /// workspace opens that app's later windows itself.
     links: Option<Rc<Links>>,
+    /// The instances this session handed over that the device's daemon says must move to another
+    /// process, as its following thread hears them ([`Apps::follow_moves`]).
+    moves: Option<std::sync::mpsc::Receiver<runtime_portal::device_processes::Running>>,
     /// The person's own workspace while no device here holds it yet
     /// ([`crate::Shared::awaited_workspace`]): a launch into it waits.
     awaited_workspace: Option<tilo_desktop_model::WorkspaceId>,
@@ -495,6 +498,7 @@ impl Apps {
                 software: false,
                 launches: None,
                 links: None,
+                moves: None,
                 awaited_workspace: None,
                 deferred: Vec::new(),
                 me: Weak::new(),
@@ -771,6 +775,88 @@ impl Apps {
         state.me = Rc::downgrade(self);
         state.processes = state.launcher.is_some().then_some(processes);
         state.links = Some(links);
+        state.moves = match &state.processes {
+            Some(Ok(processes)) => Self::follow_moves(processes.clone(), state.wake.clone()),
+            _ => None,
+        };
+    }
+
+    /// Follow the instances of this session's windows that the device's daemon says must move to
+    /// another process, on a thread of its own: each is queued for the loop, which `wake` wakes to
+    /// hand them over again ([`Self::move_instances`]).
+    fn follow_moves(
+        processes: DeviceProcesses,
+        wake: Option<tilo_service::Wake>,
+    ) -> Option<std::sync::mpsc::Receiver<runtime_portal::device_processes::Running>> {
+        use runtime_portal::device_processes::FromDevice;
+        use runtime_portal::packet::Packet as _;
+        let (sends, moves) = std::sync::mpsc::channel();
+        let following = std::thread::Builder::new()
+            .name("tilolang-moves".into())
+            .spawn(move || {
+                let connection = match processes.follow_moves() {
+                    Ok(connection) => connection,
+                    Err(error) => {
+                        tracing::warn!(%error, "this session follows no move of its windows' instances: an app installed on other runtimes shows in its windows once they open again");
+                        return;
+                    }
+                };
+                loop {
+                    match FromDevice::receive(&connection) {
+                        Ok(Some(FromDevice::Moved(running))) => {
+                            if sends.send(running).is_err() {
+                                return;
+                            }
+                            if let Some(wake) = &wake {
+                                wake();
+                            }
+                        }
+                        Ok(Some(other)) => {
+                            tracing::warn!(?other, "the daemon said something else of moves");
+                        }
+                        Ok(None) => return,
+                        Err(error) => {
+                            tracing::warn!(%error, "the daemon's moves no longer read");
+                            return;
+                        }
+                    }
+                }
+            });
+        following
+            .inspect_err(|error| tracing::warn!(%error, "this session follows no move of its windows' instances"))
+            .ok()
+            .map(|_| moves)
+    }
+
+    /// Hand each instance the daemon said must move over again, with its window's new connections:
+    /// the process of the runtimes its app's installed build names runs it from now on, and the
+    /// window shows it from there, where it stands.
+    fn move_instances(&self) {
+        let (moved, links) = {
+            let state = self.state.borrow();
+            let Some(moves) = &state.moves else {
+                return;
+            };
+            (moves.try_iter().collect::<Vec<_>>(), state.links.clone())
+        };
+        let Some(links) = links else {
+            return;
+        };
+        for running in moved {
+            for instance in running.instances {
+                match links.rehost(&running.app, &running.workspace, instance) {
+                    Ok(()) => {}
+                    // Not this session's window, or one that closed since: nothing moves.
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => tracing::error!(
+                        %error,
+                        app = running.app,
+                        instance,
+                        "a window's instance was not handed over again: it shows the build it ran"
+                    ),
+                }
+            }
+        }
     }
 
     /// This session's tools service, which the tilolang apps' `File.open` asks: from here on an
@@ -1236,6 +1322,7 @@ impl Apps {
     /// Start what the desktop queued since the last pass, show what stopped, and start what a
     /// service, an app or an agent asked for: called once per pass of the session's loop.
     pub fn follow(&self) {
+        self.move_instances();
         self.start_asked_now();
         self.follow_items();
         self.follow_ended();

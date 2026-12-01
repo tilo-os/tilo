@@ -277,6 +277,22 @@ struct Build {
     module: u64,
 }
 
+/// What became of an app's installed build for a process that runs the app
+/// ([`Processes::reinstalled`]).
+#[derive(Debug, PartialEq, Eq)]
+enum Later {
+    /// The process was handed it, and runs it from now on.
+    Handed,
+    /// It is the build the process runs.
+    Same,
+    /// It names other runtimes than the process runs: only a process of those runs it.
+    OtherRuntimes,
+}
+
+/// What a session is told of the instances it handed over that must move to a process of other
+/// runtimes: whether it still listens.
+pub(crate) type Moves = dyn Fn(Running) -> bool + Send + Sync;
+
 /// One instance, as the desktop hands it over: the app and workspace it runs in, the window it
 /// draws (or none, for an action that shows nothing), who is at it, and the connections the
 /// desktop made for it.
@@ -475,6 +491,18 @@ pub struct Processes {
     follows_reinstalls: AtomicBool,
     /// What each app here plays, as the system's media controls hear it.
     playing: Mutex<Playing>,
+    /// Who is told of the instances that must move to a process of other runtimes, by the session
+    /// whose seat follows them ([`Self::follow_moves`]).
+    moves: Mutex<HashMap<u64, Arc<Moves>>>,
+    /// Runs of a window's instance that are no longer the window's, by their process's start and
+    /// the instance: one that moved to another process, or one whose window was closed and opened
+    /// again (it takes its tab, and so its instance, again) before this run said it ended. The
+    /// process still says each ended, later, and that end is not the window's instance's, which
+    /// runs on, elsewhere or in that same process.
+    superseded: Mutex<std::collections::HashSet<(u64, u64)>>,
+    /// The seat whose session handed each window's instance over, by instance: a move is told to
+    /// that seat alone, of its own instances alone.
+    handed_by: Mutex<HashMap<u64, u64>>,
     /// The providers this device registered, whose packages each instance is handed
     /// ([`InstanceRequest::provided`]).
     provided: OnceLock<tilo_workspace_service::workspaces::providers::Providers>,
@@ -573,6 +601,9 @@ impl Processes {
             generations: AtomicU64::new(1),
             follows_reinstalls: AtomicBool::new(false),
             playing: Mutex::new(Playing::default()),
+            moves: Mutex::default(),
+            superseded: Mutex::default(),
+            handed_by: Mutex::default(),
             provided: OnceLock::new(),
             trust: OnceLock::new(),
             #[cfg(target_os = "linux")]
@@ -685,6 +716,13 @@ impl Processes {
     /// before. The system's media controls show every Playback and press the one a key reaches.
     pub fn on_media(&self, told: Arc<dyn Fn(MediaChange) + Send + Sync>) {
         self.playing.lock_recover().told = Some(told);
+    }
+
+    /// Tell `told` of the instances the session whose seat is `session` handed over that must move
+    /// to a process of other runtimes ([`Self::reinstalled`]), in place of what it was told on
+    /// before. `told` answers whether it still listens.
+    pub(crate) fn follow_moves(&self, session: u64, told: Arc<Moves>) {
+        self.moves.lock_recover().insert(session, told);
     }
 
     /// Run `command` as the Playback `id`'s own action, on the instance that plays it. Whether a
@@ -1149,6 +1187,31 @@ impl Processes {
             } => FromDevice::Pressed(
                 has(&workspace) && self.reveal(&workspace, &app, instance, anchor),
             ),
+            ToDevice::FollowMoves => {
+                if let Err(error) = FromDevice::Following.send(connection) {
+                    tracing::warn!(%error, "the session follows no moves");
+                    return;
+                }
+                let following = match connection.try_clone() {
+                    Ok(following) => following,
+                    Err(error) => {
+                        tracing::warn!(%error, "the session follows no moves");
+                        return;
+                    }
+                };
+                self.follow_moves(
+                    session,
+                    Arc::new(move |moved| {
+                        FromDevice::Moved(moved)
+                            .send(&following)
+                            .inspect_err(|error| {
+                                tracing::debug!(%error, "a session stopped following moves");
+                            })
+                            .is_ok()
+                    }),
+                );
+                return;
+            }
             ToDevice::FollowMedia => {
                 if let Err(error) = FromDevice::Following.send(connection) {
                     tracing::warn!(%error, "the desktop's media controls follow nothing");
@@ -1403,35 +1466,126 @@ impl Processes {
 
     /// A package was installed, in a development session: every app a running process runs whose
     /// installed build changed is verified as a launch verifies it and handed to that process on its
-    /// socket, once, so its open windows take the new build over. A build that does not verify, or
-    /// that only a process of other runtimes could run is left for the app's next
-    /// start.
+    /// socket, once, so its open windows take the new build over. A build that only a process of
+    /// other runtimes runs moves there: each session that handed over one of the app's instances is
+    /// told to hand it over again ([`Self::follow_moves`]), which starts that process, and the
+    /// window shows it from there. A build that does not verify is left for the app's next start.
     pub fn reinstalled(&self) {
-        let mut running = self.running();
-        for (key, process) in running.iter_mut() {
-            for (app, build) in &mut process.builds {
-                match self.send_later_build(key, &process.socket, app, build) {
-                    Ok(true) => {
-                        tracing::info!(app, workspace = %key.workspace, "a later build was handed to its process");
-                    }
-                    Ok(false) => {}
-                    Err(error) => {
-                        tracing::warn!(app, workspace = %key.workspace, %error, "a later build was not handed to its process");
+        let mut moved: Vec<(String, String, Vec<u64>)> = Vec::new();
+        {
+            let mut running = self.running();
+            for (key, process) in running.iter_mut() {
+                let mut moving = Vec::new();
+                for (app, build) in &mut process.builds {
+                    match self.send_later_build(key, &process.socket, app, build) {
+                        Ok(Later::Handed) => {
+                            tracing::info!(app, workspace = %key.workspace, "a later build was handed to its process");
+                        }
+                        Ok(Later::Same) => {}
+                        Ok(Later::OtherRuntimes) => moving.push(app.clone()),
+                        Err(error) => {
+                            tracing::warn!(app, workspace = %key.workspace, %error, "a later build was not handed to its process");
+                        }
                     }
                 }
+                for app in moving {
+                    // Told once: the process no longer counts the build as one it runs, so the
+                    // next reinstall does not move its instances again.
+                    process.builds.remove(&app);
+                    let mut instances: Vec<u64> = process
+                        .instances
+                        .iter()
+                        .filter(|(_, runs)| **runs == app)
+                        .map(|(instance, _)| *instance)
+                        .collect();
+                    instances.sort_unstable();
+                    // They run elsewhere from now on: this process no longer counts them, and
+                    // the end it says of each once its window lets go is not theirs.
+                    process.instances.retain(|_, runs| *runs != app);
+                    if process.instances.is_empty() {
+                        process.idle_since = Some(Instant::now());
+                    }
+                    self.superseded.lock_recover().extend(
+                        instances
+                            .iter()
+                            .map(|instance| (process.generation, *instance)),
+                    );
+                    tracing::info!(app, workspace = %key.workspace, ?instances, "a later build runs on other runtimes: its instances move to a process of those");
+                    moved.push((key.workspace.clone(), app, instances));
+                }
+            }
+        }
+        for (workspace, app, instances) in moved {
+            // Each seat hears of the instances it handed over, and of no other seat's.
+            let mut by_seat: std::collections::BTreeMap<u64, Vec<u64>> =
+                std::collections::BTreeMap::new();
+            {
+                let handed_by = self.handed_by.lock_recover();
+                for instance in instances {
+                    if let Some(seat) = handed_by.get(&instance) {
+                        by_seat.entry(*seat).or_default().push(instance);
+                    }
+                }
+            }
+            for (seat, instances) in by_seat {
+                self.tell_moved(
+                    seat,
+                    Running {
+                        workspace: workspace.clone(),
+                        app: app.clone(),
+                        instances,
+                    },
+                );
+            }
+        }
+    }
+
+    /// The seat `session` handed over the window `instance`: it alone hears of the instance's
+    /// moves. The seat that handed a window's instance first keeps it until it ends, so another
+    /// seat naming the same window learns nothing of it.
+    fn handed(&self, instance: u64, session: u64) {
+        let first = *self
+            .handed_by
+            .lock_recover()
+            .entry(instance)
+            .or_insert(session);
+        if first != session {
+            tracing::warn!(
+                instance,
+                session,
+                "a seat handed over a window another seat's session handed first: it is told nothing of its moves"
+            );
+        }
+    }
+
+    /// Tell the seat `session`, when it follows moves, that its instances `moved` must move.
+    fn tell_moved(&self, session: u64, moved: Running) {
+        let told = self.moves.lock_recover().get(&session).map(Arc::clone);
+        let Some(told) = told else {
+            tracing::warn!(app = %moved.app, workspace = %moved.workspace, session, "the session that handed the instances over follows no move: its windows keep the build they run");
+            return;
+        };
+        if !told(moved) {
+            let mut following = self.moves.lock_recover();
+            if following
+                .get(&session)
+                .is_some_and(|now| Arc::ptr_eq(now, &told))
+            {
+                following.remove(&session);
             }
         }
     }
 
     /// Hand the process `key` behind `socket` the installed build of `app` when it is not `build`, the
-    /// one it runs, which it is from then on. Whether it was handed.
+    /// one it runs, which it is from then on: whether it was handed, the same, or one only a
+    /// process of other runtimes runs.
     fn send_later_build(
         &self,
         key: &HostKey,
         socket: &Descriptor,
         app: &str,
         build: &mut Build,
-    ) -> std::io::Result<bool> {
+    ) -> std::io::Result<Later> {
         let refused =
             |what: String| std::io::Error::new(std::io::ErrorKind::PermissionDenied, what);
         let revoked = self.revoked(&key.workspace);
@@ -1445,17 +1599,14 @@ impl Processes {
             app_runtime: verified.app_runtime,
         };
         if runs_in != *key {
-            return Err(refused(
-                "it names other runtimes than the process runs: only a new start runs it"
-                    .to_owned(),
-            ));
+            return Ok(Later::OtherRuntimes);
         }
         let mut module = self.module_for(app, verified.module, key);
         self.compile(&mut module);
         let module = module.encode();
         let hashed = hash(&module);
         if hashed == build.module {
-            return Ok(false);
+            return Ok(Later::Same);
         }
         let later = AppBuild {
             app: app.to_owned(),
@@ -1470,7 +1621,7 @@ impl Processes {
         }
         .send(socket)?;
         build.module = hashed;
-        Ok(true)
+        Ok(Later::Handed)
     }
 
     /// Watch the person's app store for reinstalls, once, in a development session: each one is
@@ -1536,10 +1687,21 @@ impl Processes {
         session: Option<u64>,
     ) -> std::io::Result<bool> {
         runs_only_its_app(key, request);
+        if let Some(session) = session {
+            self.handed(request.instance, session);
+        }
         let mut processes = self.running();
         if let Some(process) = processes.get_mut(key) {
+            // The window's previous run here has not said it ended yet (its window closed and
+            // opened again at once): that end, when it comes, is not this run's.
+            let rerun = process.instances.contains_key(&request.instance);
             match send_instance(&process.socket, request, fds) {
                 Ok(()) => {
+                    if rerun {
+                        self.superseded
+                            .lock_recover()
+                            .insert((process.generation, request.instance));
+                    }
                     process.idle_since = None;
                     if let Some(session) = session {
                         process.sessions.insert(session);
@@ -2156,6 +2318,15 @@ impl Processes {
     /// The process `key` (its start `generation`) says the instance of the window `instance` ended.
     /// Once its last instance ended it is idle, and ends [`IDLE`] later unless called again.
     fn ended(self: &Arc<Self>, key: &HostKey, generation: u64, instance: u64) {
+        // The end of a run the window's instance no longer is: it runs on, and ends with its own.
+        if self
+            .superseded
+            .lock_recover()
+            .remove(&(generation, instance))
+        {
+            return;
+        }
+        self.handed_by.lock_recover().remove(&instance);
         self.close_line_of(instance);
         let start = self.starts.lock_recover().remove(&instance);
         if let Some((_, _, start)) = start {
@@ -2251,6 +2422,7 @@ impl Processes {
     /// through. What it was running ends too, as it would have with the session; the next session
     /// starts a process of its own, a spare where one waits.
     pub(crate) fn seat_ended(&self, session: u64) {
+        self.moves.lock_recover().remove(&session);
         let closed: Vec<Host> = {
             let mut processes = self.running();
             let ended: Vec<HostKey> = processes
@@ -4221,6 +4393,120 @@ mod tests {
                 "{what} is told once, or not at all"
             );
         }
+    }
+
+    /// An app installed again on other runtimes than its running process runs on moves: each seat
+    /// that handed over its instances is told once which of its own to hand over again, never
+    /// another seat's, the process is handed no build it cannot run, and a seat that handed none
+    /// of them over is told nothing. The end the old process says of a moved instance is not the
+    /// end of the one that runs on.
+    #[test]
+    fn a_build_on_other_runtimes_moves_the_instances_of_its_app_once() {
+        use runtime_portal::process_link::Module;
+        const WORKSPACE: &str = "7a110d00-0000-4000-8000-0000000000e1";
+        let processes = Processes::with(
+            std::env::temp_dir(),
+            no_launcher(),
+            Box::new(|_, _, _| {
+                Ok(Verified {
+                    runtime: "tilolang@2".to_owned(),
+                    app_runtime: "tilo@1".to_owned(),
+                    module: Module {
+                        wasm: b"new".to_vec(),
+                        ..Module::default()
+                    },
+                    manifest: std::path::PathBuf::new(),
+                    payload_root: std::path::PathBuf::new(),
+                })
+            }),
+        );
+        let (ours, theirs) = runtime_portal::process_link::pair().unwrap();
+        processes.running().insert(
+            key(WORKSPACE, NOTES),
+            Host {
+                socket: Arc::new(ours),
+                instances: HashMap::from([9, 7, 8].map(|instance| (instance, NOTES.to_owned()))),
+                generation: 1,
+                builds: HashMap::from([(NOTES.to_owned(), Build { module: 1 })]),
+                idle_since: None,
+                sessions: std::collections::HashSet::from([4, 5]),
+            },
+        );
+        // Seat 4 handed over two of its windows' instances, seat 5 (another account's) one; seat 6
+        // names seat 5's window after it.
+        for (instance, seat) in [(9, 4), (7, 4), (8, 5), (8, 6)] {
+            processes.handed(instance, seat);
+        }
+        let told = |seat: u64| {
+            let (sends, heard) = std::sync::mpsc::channel();
+            processes.follow_moves(seat, Arc::new(move |moved| sends.send(moved).is_ok()));
+            heard
+        };
+        let (served, other_seat, elsewhere) = (told(4), told(5), told(6));
+        let moved = |instances| Running {
+            workspace: WORKSPACE.to_owned(),
+            app: NOTES.to_owned(),
+            instances,
+        };
+
+        processes.reinstalled();
+        processes.reinstalled();
+
+        assert_eq!(
+            served.try_iter().collect::<Vec<_>>(),
+            [moved(vec![7, 9])],
+            "the session that handed the instances over is told once to hand them over again"
+        );
+        assert_eq!(
+            other_seat.try_iter().collect::<Vec<_>>(),
+            [moved(vec![8])],
+            "another seat is told of its own instance alone, never of seat 4's"
+        );
+        assert!(
+            elsewhere.try_recv().is_err(),
+            "a seat that handed none of them over first is told nothing"
+        );
+        let counted = |processes: &Processes| {
+            processes
+                .running()
+                .get(&key(WORKSPACE, NOTES))
+                .map(|process| {
+                    (
+                        process.instances.keys().copied().collect::<Vec<_>>(),
+                        process.builds.contains_key(NOTES),
+                    )
+                })
+                .expect("the process still runs")
+        };
+        assert_eq!(
+            counted(&processes),
+            (vec![], false),
+            "the instances that moved are not counted here"
+        );
+
+        // Instance 7 is handed back to this process before the end of its old run there is said.
+        if let Some(process) = processes.running().get_mut(&key(WORKSPACE, NOTES)) {
+            process.instances.insert(7, NOTES.to_owned());
+            process.builds.insert(NOTES.to_owned(), Build { module: 2 });
+        }
+        processes.ended(&key(WORKSPACE, NOTES), 1, 7);
+        assert_eq!(
+            counted(&processes),
+            (vec![7], true),
+            "the end of the run that moved out leaves the one that came back"
+        );
+        processes.ended(&key(WORKSPACE, NOTES), 1, 7);
+        assert_eq!(
+            counted(&processes),
+            (vec![], false),
+            "the end of the run that came back is its own"
+        );
+        // Its socket closes with it: whatever it was sent is read up to there.
+        drop(processes.running().remove(&key(WORKSPACE, NOTES)));
+        assert!(
+            ToProcess::receive(&theirs).unwrap().is_none(),
+            "the process is handed no build it cannot run"
+        );
     }
 
     /// A process serves the windows one session handed it: when that seat's shell link ends, the

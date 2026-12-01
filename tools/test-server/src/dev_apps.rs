@@ -661,6 +661,71 @@ pub fn install_tree_app(app: &str, store: &Path) -> String {
     install_built_once(&packages().join(app), store)
 }
 
+/// Install the tree's tilolang app `apps/tl/<app>` into the store `store` built on a tilolang
+/// runtime of another version than the run's, with that runtime's bundle beside the run's own
+/// runtimes (the run's `tilolang-process`, sealed under the other version): a build of
+/// the app that only a process of other runtimes runs, as an update that moves to a new runtime
+/// is. Answers the package id it installed and the runtime it names.
+///
+/// # Panics
+/// The package does not compile, the store refuses it, or the runtime cannot be bundled.
+pub fn install_tree_app_on_another_runtime(app: &str, store: &Path) -> (String, String) {
+    static BAKED: OnceLock<()> = OnceLock::new();
+    let scratch = tempfile::tempdir().expect("a directory for the build");
+    let copy = scratch.path().join(app);
+    copy_tree(&packages().join(app), &copy);
+    // The run's runtime under a version of its own: `tilolang/<version>+tilolang.<std>` with the
+    // version moved on, so the library the app compiles against is the same one.
+    let other = package::default_tilolang_runtime().replacen('+', "-next+", 1);
+    let version = other
+        .split_once('/')
+        .map(|(_, version)| version.to_owned())
+        .expect("the tilolang runtime names its version");
+    let out = scratch.path().join("built");
+    std::fs::create_dir_all(&out).expect("a scratch directory for the build");
+    let built = package::build(
+        &BuildOptions {
+            dir: copy,
+            search: vec![packages()],
+            out,
+            tilo_runtime: runtime().to_owned(),
+            tilolang_runtime: other.clone(),
+            version: "0.1.0".to_owned(),
+            locked: false,
+        },
+        &publisher(),
+    )
+    .unwrap_or_else(|error| panic!("{app} builds on {other}: {error}"));
+    // Beside the run's runtimes, where its devices' launches look for theirs, and made once for
+    // the test process.
+    BAKED.get_or_init(|| {
+        let bundle = runtimes().bundles.join(&version);
+        if bundle.exists() {
+            return;
+        }
+        let std =
+            package::write_std(scratch.path()).expect("the standard library the runtime carries");
+        runtime_bundle::build_binaries_bundle(
+            &bundle,
+            &version,
+            None,
+            Some(&runtimes().publisher),
+            &[tilo_test_env::sibling_binary(
+                "tilolang-process",
+                "tilolang-process",
+            )],
+            std::slice::from_ref(&std),
+        )
+        .expect("the other tilolang runtime");
+    });
+    let mut id = String::new();
+    for (installed, tapp) in built.into_iter().map(|app| (app.app, app.tapp)) {
+        install_tapp(&tapp, store);
+        id = installed;
+    }
+    (id, other)
+}
+
 /// Install the example package `examples/apps/<example>` into the store `store`, as
 /// [`install_tree_app`] installs one of the tree's apps.
 ///

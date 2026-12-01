@@ -2824,6 +2824,16 @@ impl Device {
         super::dev_apps::install_runtimes(&self.store().join("runtimes"));
     }
 
+    /// Install the Gallery again over the one installed, built on a tilolang runtime of another
+    /// version, with that runtime in this device's store: an update only a new process runs.
+    /// Answers the runtime it names.
+    pub fn reinstall_gallery_on_another_runtime(&self) -> String {
+        let (id, runtime) =
+            super::dev_apps::install_tree_app_on_another_runtime("gallery", &self.store());
+        assert_eq!(id, GALLERY, "{} installs the Gallery again", self.label);
+        runtime
+    }
+
     /// Install Chat in this device's store, as a device its person installed it on has it, with
     /// the runtimes its window starts on: a second device of a workspace sends a message through
     /// Chat's action here, without seeding a scenario of its own into the workspace.
@@ -3004,7 +3014,20 @@ impl Device {
     /// Open the installed app `app` on this device, as a person starting it does: what an
     /// installed desktop opens from its applications list.
     pub fn open(&self, app: &str) {
-        let answer = self.act(&self.open_target(app), &json!({}));
+        let target = self.open_target(app);
+        // The shell shows the workspace before the device's host has opened it, and a call the
+        // host cannot sign a receipt for yet is refused rather than held: the open goes once the
+        // host opened the workspace, which is what this waits on.
+        let answer = tilo_test_env::wait_for(
+            format!("{}'s host to open the workspace {app} opens in", self.label),
+            || {
+                let answer = self.act(&target, &json!({}));
+                let unopened = answer["err"]["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("no host opened the workspace"));
+                (!unopened).then_some(answer)
+            },
+        );
         assert!(
             answer.get("err").is_none(),
             "{} opens {app}: {answer}\n{}",

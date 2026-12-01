@@ -18,6 +18,7 @@ use std::cell::RefCell;
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::TilolangProcess;
 use crate::hosted::{Hosted, Spec};
@@ -761,6 +762,10 @@ fn page_picker(
 pub struct HostedWindow {
     instance: Option<u64>,
     connected: Option<Connected>,
+    /// The connection to the process the window's instance moved to, until it sent its first
+    /// view: the window shows the one it showed until then, never an empty frame, and lets the
+    /// old connection go once the new one shows the instance.
+    arriving: Option<(Connected, Instant)>,
     /// Whether a frame showing the instance's tree was drawn yet.
     tree_drawn: bool,
     /// When its connection to the instance was made and its first tree composed, for the
@@ -795,6 +800,7 @@ impl HostedWindow {
         let mut window = Self {
             instance,
             connected: None,
+            arriving: None,
             tree_drawn: false,
             opening: Opening::default(),
             drawn: false,
@@ -827,9 +833,12 @@ impl HostedWindow {
         }
     }
 
-    /// Take the patch connection, once the shell sent it.
+    /// Take the patch connection, once the shell sent it. A later one replaces it: the window's
+    /// instance moved to another process (its app was installed again on other runtimes), and
+    /// the window shows it from there, letting the old connection go, which ends the instance it
+    /// ran in the old process.
     fn connect(&mut self) -> bool {
-        if self.connected.is_some() {
+        if self.in_process.is_some() {
             return false;
         }
         let Some(instance) = self.instance else {
@@ -840,7 +849,8 @@ impl HostedWindow {
         else {
             return false;
         };
-        match patch_connection(patch) {
+        let shown = self.connected.take();
+        let connected = match patch_connection(patch) {
             Ok(channel) => {
                 tilo_startup_metrics::mark("tilolang-patch-connected");
                 let connected = self.take_channel(
@@ -858,7 +868,35 @@ impl HostedWindow {
                 tracing::error!(%error, "a hosted tilolang window's patch connection is unusable");
                 false
             }
+        };
+        if shown.is_some() {
+            tracing::info!(
+                instance,
+                "the window's instance moved: it shows it from its new process once that sends its view"
+            );
+            self.arriving = std::mem::replace(&mut self.connected, shown)
+                .map(|arriving| (arriving, Instant::now()));
         }
+        connected
+    }
+
+    /// The longest the window shows what its instance showed before it moved, waiting for the
+    /// process it moved to: past it, the window shows that process whatever it has.
+    const MOVE_SHOWS_OLD: Duration = Duration::from_secs(5);
+
+    /// Show the connection the instance moved to once it sent its view, or once it took too long:
+    /// the old connection goes then, which ends what the old process ran. Whether it is shown now.
+    fn arrive(&mut self) -> bool {
+        let Some((arriving, since)) = &mut self.arriving else {
+            return false;
+        };
+        arriving.flush();
+        Self::receive(arriving, &self.activation);
+        if arriving.view.composed().is_none() && since.elapsed() < Self::MOVE_SHOWS_OLD {
+            return false;
+        }
+        self.connected = self.arriving.take().map(|(arriving, _)| arriving);
+        true
     }
 
     /// The window over the patch connection `channel`, whose other end its instance's host
@@ -877,6 +915,7 @@ impl HostedWindow {
         Self {
             instance: None,
             connected: None,
+            arriving: None,
             tree_drawn: false,
             opening: Opening::default(),
             drawn: false,
@@ -1091,6 +1130,14 @@ impl HostedWindow {
             return false;
         };
         connected.flush();
+        // While the instance moves, what the window waits for is its view from the new process.
+        if let Some((arriving, _)) = &mut self.arriving {
+            arriving.flush();
+            if let Some(watch) = arriving.watch.as_ref().filter(|watch| !watch.gone()) {
+                watch.woke.wait(Some(Self::MOVE_SHOWS_OLD));
+            }
+            return true;
+        }
         // An instance that hung up sends nothing more: nothing is left to wait for.
         let Some(watch) = connected.watch.as_ref().filter(|watch| !watch.gone()) else {
             return false;
@@ -1623,7 +1670,7 @@ impl ui::widget::Decorator for HostedWindow {
     }
 
     fn update(&mut self, state: &AppModel, path: &ModelPath) -> bool {
-        let connected_now = self.connect();
+        let connected_now = self.connect() | self.arrive();
         if connected_now && self.opening.connected_epoch_us.is_none() {
             self.opening.connected_epoch_us = Some(tilo_clock::unix_now_ns() / 1_000);
         }

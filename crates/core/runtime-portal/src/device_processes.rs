@@ -73,6 +73,12 @@ pub enum ToDevice {
         instance: u64,
         anchor: String,
     },
+    /// Tell this connection, from now on, of the windows this session handed over whose instances
+    /// must move to another process ([`FromDevice::Moved`], after [`FromDevice::Following`]): their
+    /// app was installed again on other runtimes than the process they run in, which only a process
+    /// of those runtimes runs. The session hands each window's instance over again, and the window
+    /// shows it from the new process.
+    FollowMoves,
 }
 
 impl Packet for ToDevice {}
@@ -90,7 +96,8 @@ pub enum FromDevice {
     /// A [`ToDevice::Media`]: whether a process here plays that Playback. A
     /// [`ToDevice::Reveal`]: whether a process here runs that window.
     Pressed(bool),
-    /// A [`ToDevice::FollowMedia`]: what each app plays follows on this connection.
+    /// A [`ToDevice::FollowMedia`]: what each app plays follows on this connection. A
+    /// [`ToDevice::FollowMoves`]: the instances that must move follow on it.
     Following,
     /// What an app plays now, on a connection that follows it.
     Media(MediaChange),
@@ -98,6 +105,10 @@ pub enum FromDevice {
     Attached(Result<(), String>),
     /// A [`ToDevice::Task`]: the task's host started, or why it did not.
     Started(Result<(), String>),
+    /// On a connection that follows moves: these instances of the app in the workspace, which this
+    /// session handed over, run in a process of runtimes their app's installed build no longer
+    /// names. Each is to be handed over again, with its window's new connections.
+    Moved(Running),
 }
 
 /// What one of the device's apps plays, as the system's media controls hear it: the Playback's
@@ -306,6 +317,25 @@ impl Device {
             None => Err(io::Error::new(
                 io::ErrorKind::ConnectionRefused,
                 "the device's daemon closed the connection without following its apps' media",
+            )),
+        }
+    }
+
+    /// A connection the daemon tells of the instances of this session that must move to another
+    /// process ([`FromDevice::Moved`]), from now on: read it with [`Packet::receive`] until it
+    /// ends, which it does when this session follows them on another or the daemon ends.
+    ///
+    /// # Errors
+    /// The connection's error.
+    pub fn follow_moves(&self) -> io::Result<Descriptor> {
+        let connection = (self.connect)()?;
+        ToDevice::FollowMoves.send(&connection)?;
+        match FromDevice::receive(&connection)? {
+            Some(FromDevice::Following) => Ok(connection),
+            Some(other) => Err(unexpected(&other)),
+            None => Err(io::Error::new(
+                io::ErrorKind::ConnectionRefused,
+                "the device's daemon closed the connection without following moves",
             )),
         }
     }

@@ -141,6 +141,9 @@ struct Link {
     /// A tilolang app whose instances a tilolang host runs: its process is
     /// its windows alone, each shown over a patch connection the link carries.
     hosted: bool,
+    /// What each of its hosted windows was opened on, by instance: what the window's instance is
+    /// handed again when it moves to another host ([`Links::rehost`]).
+    windows: HashMap<u64, Opens>,
 }
 
 /// Whether the app behind a link opens the windows the session asks for.
@@ -257,6 +260,7 @@ impl Links {
                 serves: Serves::Unknown,
                 queued: Vec::new(),
                 hosted: false,
+                windows: HashMap::new(),
             },
         );
         Some(Reservation {
@@ -509,6 +513,29 @@ impl Links {
         }
     }
 
+    /// Hand the instance of the hosted window `instance` of `app` in `workspace` over again: the
+    /// window is sent a new patch connection, which it shows from as it lets the old one go, and
+    /// the instance goes to its host with the window's new connections, opened on what the window
+    /// was. What the device's daemon asks when the app's installed build runs only in another
+    /// process than the one the instance runs in.
+    ///
+    /// # Errors
+    /// No window of this session's is that instance, or its process's link is closed.
+    pub fn rehost(&self, app: &str, workspace: &str, instance: u64) -> std::io::Result<()> {
+        let mut links = self.links();
+        let link = links
+            .get_mut(&key(app, workspace))
+            .filter(|link| link.hosted && link.windows.contains_key(&instance))
+            .ok_or(std::io::ErrorKind::NotFound)?;
+        let opens = link.windows.get(&instance).cloned().unwrap_or_default();
+        let hosted = hosted_window(self, link, app, workspace, instance, &opens);
+        drop(links);
+        let hosted = hosted?;
+        tracing::info!(app, instance, "a window's instance is handed over again");
+        self.hand_over(hosted);
+        Ok(())
+    }
+
     /// The instance a window asked for from here on is named by: one of its
     /// own, which its tab and the requests it makes about that tab keep.
     #[must_use]
@@ -725,7 +752,7 @@ fn chooser_for(app: &str, workspace: &str) -> Option<std::os::fd::OwnedFd> {
 /// what the window `opens`.
 fn hosted_window(
     link: &Links,
-    entry: &Link,
+    entry: &mut Link,
     app: &str,
     workspace: &str,
     instance: u64,
@@ -744,6 +771,7 @@ fn hosted_window(
         presses: Some(window_presses),
     }
     .send(&entry.ours)?;
+    entry.windows.insert(instance, opens.clone());
     Ok(HostedWindow {
         app: app.to_owned(),
         workspace: workspace.to_owned(),
@@ -759,7 +787,7 @@ fn hosted_window(
 /// Ask the process behind `link` for a window of `app` in `workspace`.
 fn send_window(
     link: &Links,
-    entry: &Link,
+    entry: &mut Link,
     app: &str,
     workspace: &str,
     opens: &Opens,
