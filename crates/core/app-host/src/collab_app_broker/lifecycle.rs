@@ -343,7 +343,11 @@ pub(super) async fn serve_broker_thread(
         let epoch = tilo_identity::policy_change::epoch();
         if policy.due(now, epoch).is_some_and(|due| due <= now) {
             let clocked = state.refresh_policy_surfaces();
-            policy.checked(now, epoch, clocked);
+            // The next check is measured from when this one finished, never from `now` sampled
+            // before it: a check that ran at least the interval long would otherwise be due
+            // again the instant it ended, and the turn would run it over and over without ever
+            // parking, holding every app's answer behind it.
+            policy.checked(tilo_clock::now(), epoch, clocked);
         }
         serve_admitted_workers(&state, &directories);
         state.take_turn(&directories);
@@ -1127,5 +1131,41 @@ impl AppBrokerState {
             );
             self.surfaces_changed();
         }
+    }
+}
+
+#[cfg(test)]
+mod policy_turn_tests {
+    use crate::policy_schedule::{PolicySchedule, RECHECK_INTERVAL};
+
+    /// A policy check that ran longer than the interval between clocked checks is not due again
+    /// at once: the turn clocks it from when it finished and parks until the next one. A clock
+    /// sampled before the check ran leaves the next due the instant the check ends, and the
+    /// broker's loop then re-checks without ever parking, holding every app's answer behind it.
+    #[test]
+    fn a_check_slower_than_its_interval_leaves_the_next_one_ahead() {
+        let started = tilo_clock::now();
+        let epoch = 1;
+        let mut policy = PolicySchedule::default();
+        assert!(
+            policy.due(started, epoch).is_some_and(|due| due <= started),
+            "a schedule that never checked is due at once"
+        );
+
+        let finished = started + RECHECK_INTERVAL + std::time::Duration::from_millis(500);
+        // What the turn does: clock the check that ran from the instant it finished.
+        policy.checked(finished, epoch, true);
+        let next = policy
+            .due(finished, epoch)
+            .expect("a clocked check runs again");
+        assert!(
+            next > finished,
+            "the next check is due at {next:?}, at or before the check finished at {finished:?}"
+        );
+
+        // What it replaced: a clock sampled before the check ran, due again the instant it ended.
+        let mut stale = PolicySchedule::default();
+        stale.checked(started, epoch, true);
+        assert_eq!(stale.due(finished, epoch), Some(finished));
     }
 }
