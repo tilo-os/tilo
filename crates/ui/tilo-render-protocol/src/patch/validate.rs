@@ -21,7 +21,7 @@ use tilo_ui_graph::component::{Catalogue, Description, Type, companion};
 
 use super::{
     Binding, Event, MAX_CALL_PICTURE_BYTES, MAX_CALL_PICTURES, Node, Patch, ResourceRef, RowChange,
-    SaveStatus, ToApp, ToUi, Value, Words,
+    SaveStatus, ToApp, ToUi, Value, Words, rich,
 };
 
 /// Why a batch was refused: what was wrong, and where.
@@ -743,7 +743,8 @@ impl<'a> Validator<'a> {
             ToApp::Toggle { target, key, .. }
             | ToApp::Splice { target, key, .. }
             | ToApp::Edit { target, key, .. }
-            | ToApp::EditRich { target, key, .. } => {
+            | ToApp::EditRich { target, key, .. }
+            | ToApp::SpliceRich { target, key, .. } => {
                 self.resource(target)?;
                 self.key(key)?;
             }
@@ -800,6 +801,19 @@ impl<'a> Validator<'a> {
             ToApp::EditRich { edits, .. } => {
                 self.value(&Value::Rich(edits.base.clone()), 0)?;
                 self.value(&Value::Rich(edits.now.clone()), 0)
+            }
+            ToApp::SpliceRich { insert, marks, .. } => {
+                self.string(insert)?;
+                self.value(
+                    &Value::Rich(rich::RichText {
+                        blocks: vec![rich::Block {
+                            marks: marks.clone(),
+                            ..rich::Block::default()
+                        }],
+                        ..rich::RichText::default()
+                    }),
+                    0,
+                )
             }
             ToApp::Open { resource } => self.resource(resource),
             ToApp::OpenReference { reference } => self.string(reference),

@@ -1007,6 +1007,29 @@ pub enum ToApp {
     /// it on its own connection, where the device checks it is the app's and whose it is. The
     /// word's JSON (`collab_types::presence::Said`).
     Said(#[serde(with = "serde_bytes")] Vec<u8>),
+    /// The bound rich-text control `key` of the view of `target` changed the words of one
+    /// paragraph, as typing does, after the gesture it last sent the app of the control
+    /// ([`ToApp::EditRich`] or this): in that gesture's paragraph `block`, `delete` characters at
+    /// character `at` gave way to `insert`, and the paragraph's marks are now `marks`. The app
+    /// takes it as the gesture from the value that one made to the value this makes, so a key
+    /// costs what it changed, never the paragraph it changed, and a run of them waiting for the
+    /// app is one change of the field.
+    SpliceRich {
+        level: Level,
+        target: ResourceRef,
+        key: String,
+        block: u32,
+        at: u32,
+        delete: u32,
+        insert: String,
+        marks: Vec<rich::Mark>,
+        /// As [`rich::RichEdits::record`].
+        record: bool,
+        /// As [`rich::RichEdits::accepted`].
+        accepted: bool,
+        /// As [`ToApp::EditRich`]'s `gesture`.
+        gesture: Option<String>,
+    },
 }
 
 /// Largest batch either side sends or accepts.

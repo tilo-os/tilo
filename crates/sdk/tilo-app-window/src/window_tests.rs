@@ -583,17 +583,94 @@ fn a_value_the_app_sent_before_it_took_a_rich_edit_is_not_the_base_of_the_next()
     );
     window.act(edit("Hello there!"));
     window.flush();
-    let bases: Vec<_> = sent(&mut app)
+    // The letter goes on from what the window last sent, so it goes as the one letter it adds.
+    let placed: Vec<_> = sent(&mut app)
         .into_iter()
         .filter_map(|message| match message {
-            ToApp::EditRich { edits, .. } => Some(edits.base),
+            ToApp::SpliceRich {
+                block,
+                at,
+                delete,
+                insert,
+                ..
+            } => Some((block, at, delete, insert)),
             _ => None,
         })
         .collect();
     assert_eq!(
-        bases.last(),
-        Some(&words("Hello there")),
+        placed.last(),
+        Some(&(0, 11, 0, "!".to_owned())),
         "the next letter is placed against what the person typed, not the value the app held"
+    );
+}
+
+/// Typing in a rich-text field goes to the app as the words each key spliced into its
+/// paragraph, once the app holds what the field's last gesture made: a key costs what it changed,
+/// never the paragraph it changed. A gesture that changes more than one paragraph's words goes
+/// whole.
+#[test]
+fn a_rich_fields_typing_goes_as_the_words_each_key_spliced() {
+    let paragraphs = |texts: &[&str]| wire::rich::RichText {
+        blocks: texts
+            .iter()
+            .map(|text| wire::rich::Block {
+                kind: "paragraph".to_owned(),
+                text: (*text).to_owned(),
+                ..wire::rich::Block::default()
+            })
+            .collect(),
+        ..wire::rich::RichText::default()
+    };
+    let edit = |base: &[&str], now: &[&str]| {
+        UiEvent::EditRich(
+            "field".to_owned(),
+            wire::rich::RichEdits {
+                base: paragraphs(base),
+                now: paragraphs(now),
+                record: false,
+                accepted: false,
+            },
+            None,
+        )
+    };
+    let (mut app, mut window) = window();
+    send(
+        &mut app,
+        &bound_page(
+            "ui.RichInput",
+            &[],
+            Value::Rich(paragraphs(&["a long note"])),
+        ),
+    );
+    window.receive();
+    window.act(edit(&["a long note"], &["a long note."]));
+    window.act(edit(&["a long note."], &["a long note. "]));
+    window.act(edit(&["a long note. "], &["a long note. ", "Then"]));
+    window.act(edit(
+        &["a long note. ", "Then"],
+        &["a long note. ", "Then!"],
+    ));
+    window.flush();
+    let went: Vec<String> = sent(&mut app)
+        .into_iter()
+        .filter_map(|message| match message {
+            ToApp::EditRich { edits, .. } => Some(format!("whole {:?}", edits.now.blocks.len())),
+            ToApp::SpliceRich {
+                block, at, insert, ..
+            } => Some(format!("{insert:?} at {block}:{at}")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        went,
+        [
+            "whole 1".to_owned(),
+            "\" \" at 0:12".to_owned(),
+            "whole 2".to_owned(),
+            "\"!\" at 1:4".to_owned(),
+        ],
+        "the first gesture goes whole, as the app holds nothing the window sent; a new paragraph \
+         goes whole; every other key as its words"
     );
 }
 

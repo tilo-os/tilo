@@ -26,6 +26,7 @@ pub use history::WINDOW_HISTORY;
 mod patches;
 mod person_state;
 mod press;
+mod rich_chain;
 pub use patches::spliced;
 use patches::{patch_in_place, show_content_rows, sort, virtual_list_paths};
 pub use press::{PressCalls, PressOutcome, Pressed};
@@ -570,6 +571,9 @@ pub struct Instance {
     /// How many presses the window sent (`ToApp::Fire`, `ToApp::Invoke`) the instance: the
     /// number each press goes by, in the order they came.
     fired: u64,
+    /// Each rich-text field's value as the window's last gesture of it left it: what a gesture
+    /// sent as the words it spliced goes on from.
+    rich_chains: rich_chain::Chains,
     /// The number of the last press of a view's own control the instance made: its frame runs
     /// it, where an invocation is run by the host after the presses it came with.
     last_fire: u64,
@@ -720,6 +724,7 @@ impl Instance {
             window_said: Vec::new(),
             held: ui::Held::default(),
             fired: 0,
+            rich_chains: rich_chain::Chains::default(),
             last_fire: 0,
             taken_press: 0,
             ran: 0,
@@ -2475,6 +2480,14 @@ impl Instance {
             self.try_again();
             return;
         }
+        // A rich-text gesture sent as the words it spliced is carried out as the gesture it is.
+        let message = match self.rich_chains.resolve(message) {
+            Ok(message) => message,
+            Err(words) => {
+                self.notice(words, ui::NoticeKind::Error);
+                return;
+            }
+        };
         let pressed = matches!(message, ToApp::Fire { .. });
         self.carried(message);
         // A press may have run one of the app's actions in the view: what it wrote is a change
@@ -2570,7 +2583,8 @@ impl Instance {
             edit @ (ToApp::Toggle { .. }
             | ToApp::Splice { .. }
             | ToApp::Edit { .. }
-            | ToApp::EditRich { .. }) => self.edit_event(edit),
+            | ToApp::EditRich { .. }
+            | ToApp::SpliceRich { .. }) => self.edit_event(edit),
             // Only the system's confirm answers a call that asks the person: a window's answer to a
             // suggestion's card is none.
             ToApp::Resolve { .. } => Err(Words::phrase("tilolang-ask-needs-approval")),
@@ -3185,6 +3199,10 @@ impl Instance {
                 edits,
                 gesture,
             } => self.edit_rich(level, &target, &key, edits, gesture.as_deref()),
+            // Made whole as it arrived ([`Self::event`]).
+            ToApp::SpliceRich { .. } => Err(Words::Plain(
+                "a rich-text splice reached the instance unresolved".to_owned(),
+            )),
             _ => Ok(()),
         }
     }

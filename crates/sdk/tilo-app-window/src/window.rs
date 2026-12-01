@@ -405,6 +405,10 @@ pub struct AppWindow {
     /// The edits of each bound control sent, by key in the composed tree, as the app counts what
     /// it took: a splice and a rich text's value are counted alike.
     seqs: HashMap<String, u64>,
+    /// The value each rich-text field was left at by the last gesture the window sent the app of
+    /// it, by the level, the resource and the field it was sent for: the app holds the same, so a
+    /// gesture that goes on from it goes as the words it spliced ([`ToApp::SpliceRich`]).
+    rich_sent: HashMap<(Level, ResourceRef, String), wire::rich::RichText>,
     body: Element,
     answers: Rc<RefCell<Vec<Answer>>>,
     ask: Option<wire::Ask>,
@@ -613,7 +617,8 @@ pub fn press_of(message: &ToApp) -> Option<serde_json::Map<String, serde_json::V
         ToApp::Toggle { target, key, .. }
         | ToApp::Splice { target, key, .. }
         | ToApp::Edit { target, key, .. }
-        | ToApp::EditRich { target, key, .. } => {
+        | ToApp::EditRich { target, key, .. }
+        | ToApp::SpliceRich { target, key, .. } => {
             serde_json::json!({"key": key, "edits": target.id})
         }
         ToApp::FormSubmit { form } => serde_json::json!({"form": form}),
@@ -812,6 +817,7 @@ impl AppWindow {
             began: HashSet::new(),
             begun: None,
             seqs: HashMap::new(),
+            rich_sent: HashMap::new(),
             body: Box::new(body),
             answers: Rc::default(),
             ask: None,
@@ -1427,6 +1433,10 @@ impl AppWindow {
                     front: brought,
                     capture_protected,
                 } => {
+                    // A view sent whole is sent by an app that may hold nothing of what the
+                    // window sent before it (one that started over): the next gesture of each of
+                    // its rich-text fields goes whole.
+                    self.rich_sent.retain(|(of, _, _), _| *of != level);
                     opened_for_input |=
                         self.opened(level, target, tree, brought, capture_protected);
                     content = true;
@@ -3123,18 +3133,16 @@ impl AppWindow {
                 self.bound
                     .borrow_mut()
                     .insert(composed.to_owned(), Value::Rich(now.clone()));
-                Some(ToApp::EditRich {
-                    level,
-                    target,
-                    key,
-                    edits: wire::rich::RichEdits {
+                Some(self.rich_edit(
+                    (level, target, key),
+                    wire::rich::RichEdits {
                         base,
                         now,
                         record,
                         accepted,
                     },
                     gesture,
-                })
+                ))
             }
         }
     }
@@ -3720,8 +3728,17 @@ impl AppWindow {
             return;
         };
         let message = self.typed_elsewhere(&key, level, field, target, &typed.held, &shown);
-        if matches!(message, ToApp::EditRich { .. }) {
+        if let ToApp::EditRich {
+            level,
+            target,
+            key: field,
+            edits,
+            ..
+        } = &message
+        {
             self.counted(&key);
+            self.rich_sent
+                .insert((*level, target.clone(), field.clone()), edits.now.clone());
         }
         self.out.push(message);
     }
@@ -3800,18 +3817,17 @@ impl AppWindow {
                 self.bound
                     .borrow_mut()
                     .insert(key.to_owned(), Value::Rich(now.clone()));
-                self.out.push(ToApp::EditRich {
-                    level,
-                    target,
-                    key: field,
-                    edits: wire::rich::RichEdits {
+                let edit = self.rich_edit(
+                    (level, target, field),
+                    wire::rich::RichEdits {
                         base: base.clone(),
                         now: now.clone(),
                         record: *record,
                         accepted: *accepted,
                     },
-                    gesture: None,
-                });
+                    None,
+                );
+                self.out.push(edit);
             }
             Held::Text { now, .. } => {
                 let (show_at, delete, insert) = Self::place_of(held, shown);
@@ -3822,18 +3838,17 @@ impl AppWindow {
                         self.bound
                             .borrow_mut()
                             .insert(key.to_owned(), Value::Rich(rich.clone()));
-                        self.out.push(ToApp::EditRich {
-                            level,
-                            target,
-                            key: field,
-                            edits: wire::rich::RichEdits {
+                        let edit = self.rich_edit(
+                            (level, target, field),
+                            wire::rich::RichEdits {
                                 base: before.clone(),
                                 now: rich,
                                 record: false,
                                 accepted: false,
                             },
-                            gesture: None,
-                        });
+                            None,
+                        );
+                        self.out.push(edit);
                     }
                     Value::Text(before) => {
                         let text =
@@ -4007,6 +4022,61 @@ impl AppWindow {
             insert,
             shown: before.to_owned(),
         })
+    }
+
+    /// The gesture `edits` of the rich-text field `field` (its level, resource and key), as it goes
+    /// to the app: the words of one paragraph spliced when it goes on from the value the window
+    /// last sent of the field, so a key costs what it changed rather than the paragraph it
+    /// changed; else the gesture whole, which the app holds as the field's value from then on.
+    fn rich_edit(
+        &mut self,
+        (level, target, key): (Level, ResourceRef, String),
+        edits: wire::rich::RichEdits,
+        gesture: Option<String>,
+    ) -> ToApp {
+        let field = (level, target, key);
+        let spliced = self
+            .rich_sent
+            .get(&field)
+            .is_some_and(|sent| *sent == edits.base)
+            .then(|| paragraph_splice(&edits.base, &edits.now))
+            .flatten();
+        let (level, target, key) = field.clone();
+        let wire::rich::RichEdits {
+            base,
+            now,
+            record,
+            accepted,
+        } = edits;
+        let message = match spliced {
+            Some((block, splice, marks)) => ToApp::SpliceRich {
+                level,
+                target,
+                key,
+                block: u32::try_from(block).unwrap_or(u32::MAX),
+                at: u32::try_from(splice.at).unwrap_or(u32::MAX),
+                delete: u32::try_from(splice.delete).unwrap_or(u32::MAX),
+                insert: splice.insert,
+                marks,
+                record,
+                accepted,
+                gesture,
+            },
+            None => ToApp::EditRich {
+                level,
+                target,
+                key,
+                edits: wire::rich::RichEdits {
+                    base,
+                    now: now.clone(),
+                    record,
+                    accepted,
+                },
+                gesture,
+            },
+        };
+        self.rich_sent.insert(field, now);
+        message
     }
 
     /// The window's count of the edits it has sent of the bound control `composed`, given the
@@ -4232,6 +4302,38 @@ pub fn rebase_splice(
         .saturating_add(added)
         .saturating_add(past);
     (at, reach, insert + &their_insert)
+}
+
+/// How `now` differs from `base` when only one paragraph's words and marks do: the paragraph's
+/// place, the splice of its words in characters, and the marks it has now. `None` for any other
+/// change: a paragraph added, removed or of another kind, a look, a picture.
+fn paragraph_splice(
+    base: &wire::rich::RichText,
+    now: &wire::rich::RichText,
+) -> Option<(usize, tilo_actions::Splice, Vec<wire::rich::Mark>)> {
+    if base.blocks.len() != now.blocks.len()
+        || base.embeds != now.embeds
+        || base.styles != now.styles
+    {
+        return None;
+    }
+    let mut changed = base
+        .blocks
+        .iter()
+        .zip(&now.blocks)
+        .enumerate()
+        .filter(|(_, (was, is))| was != is);
+    let (block, (was, is)) = changed.next()?;
+    if changed.next().is_some() || was.kind != is.kind || was.attrs != is.attrs {
+        return None;
+    }
+    let splice =
+        tilo_actions::splice_between(&was.text, &is.text).unwrap_or(tilo_actions::Splice {
+            at: 0,
+            delete: 0,
+            insert: String::new(),
+        });
+    Some((block, splice, is.marks.clone()))
 }
 
 #[must_use]
