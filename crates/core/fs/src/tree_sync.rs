@@ -2680,6 +2680,10 @@ mod tests {
         })
         .await
         .unwrap();
+        // The tree is made, and its changes committed, while the sync waits: what is measured is
+        // the first pass over all of it, not the last few records of a tree that went out while
+        // it was being made, nor the making of its changes.
+        sync.set_paused(true);
         for n in 0..20_000 {
             sync.namespace
                 .lock_recover()
@@ -2692,24 +2696,34 @@ mod tests {
                 )
                 .unwrap();
         }
+        sync.namespace.lock_recover().document_heads();
         let began = std::time::Instant::now();
+        sync.set_paused(false);
+        let sent = sync.wait_sent(Duration::from_secs(120));
+        tokio::pin!(sent);
         let mut longest = Duration::ZERO;
-        while !sync.status().sent || writes.load(Ordering::SeqCst) == 1 {
-            assert!(
-                began.elapsed() < Duration::from_secs(120),
-                "the tree never went out: {:?}",
-                sync.status()
-            );
-            let asked = std::time::Instant::now();
-            drop(sync.namespace.lock_recover());
-            longest = longest.max(asked.elapsed());
-            tokio::time::sleep(Duration::from_millis(2)).await;
+        loop {
+            tokio::select! {
+                sent = &mut sent => {
+                    sent.unwrap_or_else(|error| panic!("the tree never went out: {error}"));
+                    break;
+                }
+                () = tokio::time::sleep(Duration::from_millis(2)) => {
+                    let asked = std::time::Instant::now();
+                    drop(sync.namespace.lock_recover());
+                    longest = longest.max(asked.elapsed());
+                }
+            }
         }
+        assert!(
+            writes.load(Ordering::SeqCst) > 1,
+            "the tree was written out"
+        );
         // Read against the pass itself, which a loaded machine slows as much as each wait: a
         // hold over the whole tree's read or count is most of it.
         let took = began.elapsed();
         assert!(
-            longest < took / 4,
+            longest.saturating_mul(4) < took,
             "a request waited {longest:?} for the namespace while the tree went out over {took:?}"
         );
     }

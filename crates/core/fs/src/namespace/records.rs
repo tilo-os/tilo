@@ -278,6 +278,12 @@ impl Namespace {
         self.doc.heads()
     }
 
+    /// The heads of record `chunk` (0 for the tree's own), if this namespace holds it: one entry
+    /// of [`Self::document_heads`], committing that record's pending edits alone.
+    pub fn document_heads_of(&mut self, chunk: TreeChunk) -> Option<Vec<automerge::ChangeHash>> {
+        Some(self.doc.doc_mut(chunk)?.get_heads())
+    }
+
     /// Whether record `chunk` holds the change `hash`: what a change delivered before the record it
     /// builds on finds missing.
     pub fn holds_change(&mut self, chunk: TreeChunk, hash: &automerge::ChangeHash) -> bool {

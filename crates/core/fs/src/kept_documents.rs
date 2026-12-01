@@ -72,6 +72,9 @@ struct Group {
     writing: bool,
 }
 
+/// A document saved to memory, to be written: which, the heads it holds, and its bytes.
+type Saved = (TreeChunk, Vec<automerge::ChangeHash>, Vec<u8>);
+
 /// One document's changes as they go to its journal, with the heads they leave it at.
 struct Frame {
     chunk: TreeChunk,
@@ -354,26 +357,32 @@ impl KeptDocuments {
     }
 
     /// The frames that carry what `namespace` changed since each document was last kept, in the
-    /// order they must reach the disk.
+    /// order they must reach the disk: the tree's own document, which lists the chunks, last.
     fn pending(namespace: &mut Namespace, kept: &Heads) -> Vec<Frame> {
-        let mut documents: Vec<_> = namespace.document_heads().into_iter().collect();
-        documents.sort_by_key(|(chunk, _)| (*chunk == 0, *chunk));
-        let mut frames = Vec::new();
-        for (chunk, heads) in documents {
-            let known = kept.journaled.get(&chunk).cloned().unwrap_or_default();
-            if known == heads {
-                continue;
-            }
-            let changes = namespace
-                .document_write(chunk, &known, usize::MAX)
-                .map_or_else(Vec::new, |write| write.changes);
-            frames.push(Frame {
-                chunk,
-                heads,
-                changes,
-            });
+        let mut chunks = namespace.records();
+        chunks.sort_by_key(|chunk| (*chunk == 0, *chunk));
+        chunks
+            .into_iter()
+            .filter_map(|chunk| Self::pending_of(namespace, kept, chunk))
+            .collect()
+    }
+
+    /// The frame that carries what `namespace` changed of document `chunk` since it was last
+    /// kept, if it changed.
+    fn pending_of(namespace: &mut Namespace, kept: &Heads, chunk: TreeChunk) -> Option<Frame> {
+        let heads = namespace.document_heads_of(chunk)?;
+        let known = kept.journaled.get(&chunk).cloned().unwrap_or_default();
+        if known == heads {
+            return None;
         }
-        frames
+        let changes = namespace
+            .document_write(chunk, &known, usize::MAX)
+            .map_or_else(Vec::new, |write| write.changes);
+        Some(Frame {
+            chunk,
+            heads,
+            changes,
+        })
     }
 
     /// Write `frames` to their journals, in order, recording each document's heads as its frame
@@ -455,39 +464,43 @@ impl KeptDocuments {
     }
 
     /// Save each document of `namespace` whose journal outgrew its save, whole, and let go of
-    /// the journal that save covers ([`save_due`]). The namespace is locked while the documents
-    /// are saved to memory, not while they are written.
+    /// the journal that save covers ([`save_due`]). Each document is journaled and saved to
+    /// memory under a hold of the namespace of its own, and written after: a tree of thousands
+    /// of files is many documents, and a mount's request waits for one of them at most, never
+    /// for the whole tree.
     ///
     /// # Errors
     /// A document could not be written; it is saved again next time, and its journal stays.
-    #[allow(
-        clippy::significant_drop_tightening,
-        reason = "a journal is set aside and its document saved under one lock of the namespace"
-    )]
     pub fn keep(&self, namespace: &Mutex<Namespace>) -> io::Result<()> {
         let _keeping = self.keep.lock_recover();
+        let chunks: Vec<TreeChunk> = namespace
+            .lock_recover()
+            .records()
+            .into_iter()
+            .filter(|chunk| *chunk != 0)
+            .collect();
         let mut saved = Vec::new();
-        {
+        for chunk in chunks {
             let mut namespace = namespace.lock_recover();
-            // What the namespace changed since the last journal goes into it first: the journal
-            // set aside below then holds every change up to the save.
+            let mut kept = self.heads.lock_recover();
+            // What the document changed since its last frame goes into its journal first: the
+            // journal set aside then holds every change up to the save.
+            let frame = Self::pending_of(&mut namespace, &kept, chunk);
+            self.append(&mut kept, frame.into_iter().collect())?;
+            saved.extend(self.save_if_due(&mut namespace, &mut kept, chunk)?);
+            drop(kept);
+            drop(namespace);
+        }
+        {
+            // The tree's own document last, after whatever any document changed meanwhile: it
+            // lists the chunks, so their frames reach the disk before it names them.
+            let mut namespace = namespace.lock_recover();
             let mut kept = self.heads.lock_recover();
             let frames = Self::pending(&mut namespace, &kept);
             self.append(&mut kept, frames)?;
-            for (chunk, heads) in namespace.document_heads() {
-                if kept.saved.get(&chunk) == Some(&heads) || !save_due(&self.dir, chunk)? {
-                    continue;
-                }
-                let Some(bytes) = namespace.save_document(chunk) else {
-                    continue;
-                };
-                // The journal is renamed, so nothing may add to it through a file opened
-                // before the rename: the next change opens the new one.
-                kept.journals.remove(&chunk);
-                set_aside(&self.dir, chunk)?;
-                kept.journaled.insert(chunk, heads.clone());
-                saved.push((chunk, heads, bytes));
-            }
+            saved.extend(self.save_if_due(&mut namespace, &mut kept, 0)?);
+            drop(kept);
+            drop(namespace);
         }
         let mut failed = None;
         for (chunk, heads, bytes) in saved {
@@ -535,6 +548,32 @@ impl KeptDocuments {
             }
         }
         failed.map_or(Ok(()), Err)
+    }
+
+    /// Save document `chunk` to memory when it is due ([`save_due`]), its journal set aside for
+    /// the save to replace: the document, its heads and its bytes, for the caller to write once
+    /// it let go of the namespace. `kept` must already hold every frame of the document.
+    fn save_if_due(
+        &self,
+        namespace: &mut Namespace,
+        kept: &mut Heads,
+        chunk: TreeChunk,
+    ) -> io::Result<Option<Saved>> {
+        let Some(heads) = namespace.document_heads_of(chunk) else {
+            return Ok(None);
+        };
+        if kept.saved.get(&chunk) == Some(&heads) || !save_due(&self.dir, chunk)? {
+            return Ok(None);
+        }
+        let Some(bytes) = namespace.save_document(chunk) else {
+            return Ok(None);
+        };
+        // The journal is renamed, so nothing may add to it through a file opened before the
+        // rename: the next change opens the new one.
+        kept.journals.remove(&chunk);
+        set_aside(&self.dir, chunk)?;
+        kept.journaled.insert(chunk, heads.clone());
+        Ok(Some((chunk, heads, bytes)))
     }
 }
 
