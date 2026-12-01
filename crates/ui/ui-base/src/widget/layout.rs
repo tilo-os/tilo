@@ -13,6 +13,9 @@ use crate::tokens::TextRole;
 use crate::widget::bound_nodes::{BoundNodeMap, layout_bound_node, mutate_bound_node};
 
 pub mod counts;
+#[cfg(test)]
+#[path = "layout/taffy_patch_tests.rs"]
+mod taffy_patch_tests;
 
 /// What sizes an extent handed to a responsive shell (HIG §9.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

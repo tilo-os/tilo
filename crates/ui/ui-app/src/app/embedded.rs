@@ -307,11 +307,20 @@ impl EmbeddedApp {
     }
 
     /// The root widget of the app's component: what an app's own tests
-    /// reach into, as they would in the app's window.
+    /// reach into, as they would in the app's window. A window that mounts
+    /// its app's view directly is that view's root itself.
     pub fn component_root_mut(&mut self) -> Option<&mut dyn Widget> {
         self.runs();
         // Whatever the caller does to it is no change the tracking sees.
         self.app.mark_semantic_tree_stale();
+        let bound = self
+            .app
+            .root_widget
+            .as_any()
+            .is_some_and(|root| root.is::<crate::widget::BoundAppWidget>());
+        if !bound {
+            return Some(self.app.root_widget.as_mut());
+        }
         let root = self
             .app
             .root_widget

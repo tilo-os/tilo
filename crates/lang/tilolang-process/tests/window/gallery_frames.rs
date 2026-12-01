@@ -150,6 +150,28 @@ fn placed(tile: &mut EmbeddedApp) -> HashMap<String, f64> {
         .collect()
 }
 
+/// A window that mounts its app's view names the app's controls to whatever walks them, as the
+/// shell does to press one by name, where it shows them.
+#[test]
+fn the_gallery_names_its_controls_where_they_stand() {
+    crate::support::installed("gallery");
+    let _alone = alone();
+    ui::framework::testing::drive_live_embedded(crate::support::mount(), |tile| {
+        let mut text = TextRenderer::new();
+        opened(tile, &mut text);
+        let named = tile.named_controls();
+        assert!(!named.is_empty(), "the gallery names its controls");
+        let window = ui::vello::kurbo::Rect::new(0.0, 0.0, 1280.0, 800.0);
+        assert!(
+            named
+                .iter()
+                .any(|(_, rect)| rect.area() > 0.0 && window.contains(rect.center())),
+            "a named control stands in the window: {named:?}"
+        );
+    })
+    .expect("the gallery opens");
+}
+
 #[test]
 fn switching_pages_resizing_the_sidebar_and_scrolling_do_only_what_changed() {
     crate::support::installed("gallery");
