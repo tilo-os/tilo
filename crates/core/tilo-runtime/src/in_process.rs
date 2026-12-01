@@ -43,16 +43,47 @@ pub struct Devices {
     pub own: Option<String>,
     /// Why the person's own workspace did not take this device in the last time it was asked,
     /// while it has not.
-    pub own_refused: Option<OwnRefused>,
+    pub own_refused: Option<OwnRefusal>,
+}
+
+/// Why the person's own workspace did not take this device in: what the device's view words,
+/// as the kind of device it is, while it waits for that workspace.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct OwnRefusal(crate::device::home::Refusal);
+
+impl OwnRefusal {
+    /// In the person's words, as a `kind` of device says it about itself.
+    #[must_use]
+    pub fn worded(&self, kind: DeviceKind) -> OwnRefused {
+        self.0.worded(kind)
+    }
+}
+
+/// What kind of device a view shows on, as its words about the device itself name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceKind {
+    Phone,
+    Computer,
+}
+
+impl DeviceKind {
+    /// The name each catalogue selects its own sentence by: a spliced-in noun does not agree
+    /// with the words around it in every language.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Phone => "phone",
+            Self::Computer => "computer",
+        }
+    }
 }
 
 /// Why the person's own workspace did not take this device in, in the person's words: what the
 /// device's view shows while it waits for that workspace.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnRefused {
-    /// What happened, in a few words: the device keeping it is away, or it refused.
+    /// What happened, in a few words.
     pub title: String,
-    /// What the device keeping it answered, or which device is away and what to do.
+    /// What the person can do about it.
     pub words: String,
 }
 
@@ -210,7 +241,7 @@ impl Device {
             return Ok(Devices {
                 signed_in: true,
                 workspaces: Vec::new(),
-                own_refused: crate::device::home::refusal(&own),
+                own_refused: crate::device::home::refusal(&own).map(OwnRefusal),
                 own: Some(own),
             });
         };
@@ -245,7 +276,7 @@ impl Device {
         Ok(Devices {
             signed_in: true,
             workspaces,
-            own_refused: crate::device::home::refusal(own),
+            own_refused: crate::device::home::refusal(own).map(OwnRefusal),
             own: Some(own.to_owned()),
         })
     }

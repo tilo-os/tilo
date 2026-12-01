@@ -22,7 +22,28 @@ other-devices-name-workspace = { $device } ist hier in mehr als einem deiner Arb
 own-workspace-device-away = Dein Server { $device } antwortet nicht. Prüfe, ob er eingeschaltet und mit dem Internet verbunden ist.
 own-workspace-device-away-unnamed = Dein Server antwortet nicht. Prüfe, ob er eingeschaltet und mit dem Internet verbunden ist.
 own-workspace-device-away-title = Dein Server ist nicht erreichbar
-own-workspace-refused-title = Dein Arbeitsbereich hat dieses Telefon nicht hereingelassen
+# Warum es sonst nicht hereingelassen wird: $kind ist das fragende Gerät, `phone` oder `computer`.
+own-workspace-refused-title = { $kind ->
+    [phone] Dein Arbeitsbereich hat dieses Telefon nicht hereingelassen
+   *[computer] Dein Arbeitsbereich hat diesen Computer nicht hereingelassen
+}
+own-workspace-not-let-in = { $kind ->
+    [phone] Erlaube dieses Telefon auf einem deiner anderen Geräte und öffne Tilo hier dann erneut.
+   *[computer] Erlaube diesen Computer auf einem deiner anderen Geräte und öffne Tilo hier dann erneut.
+}
+own-workspace-sign-in-again = { $kind ->
+    [phone] Dieses Telefon ist von Tilo abgemeldet. Melde dich mit einem Ticket von einem deiner anderen Geräte erneut an.
+   *[computer] Dieser Computer ist von Tilo abgemeldet. Melde dich mit einem Ticket von einem deiner anderen Geräte erneut an.
+}
+own-workspace-too-old = { $kind ->
+    [phone] Tilo auf diesem Telefon ist zu alt für deinen Arbeitsbereich. Aktualisiere es und öffne es dann erneut.
+   *[computer] Tilo auf diesem Computer ist zu alt für deinen Arbeitsbereich. Aktualisiere es und öffne es dann erneut.
+}
+own-workspace-unreached-title = Dein Arbeitsbereich ist nicht erreichbar
+own-workspace-unreached = { $kind ->
+    [phone] Prüfe, ob dieses Telefon mit dem Internet verbunden ist.
+   *[computer] Prüfe, ob dieser Computer mit dem Internet verbunden ist.
+}
 
 # Die eigenen Aktionen des Layouts, wie das Fensterverwaltung eines Workspace sie liest.
 so-tilo-layout-read = Lies das Layout: die Workspaces, Streifen und Fenster darauf, die App und den Record, die jedes Fenster zeigt, und die anderen Workspaces, die der Aufrufer hier erreicht.

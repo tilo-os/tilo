@@ -175,12 +175,7 @@ impl Home {
         let workspaces = Arc::clone(&self.workspaces);
         let cert = self.cert.clone();
         let device = device.clone();
-        tokio::spawn(async move {
-            let mut listed = listed.lock().await;
-            if !*listed {
-                *listed = list_the_persons_workspaces(workspaces, cert, device).await;
-            }
-        });
+        tokio::spawn(async move { list_unless_listed(&listed, workspaces, cert, device).await });
     }
 
     /// [`Self::get`] for a thread that does not drive the app runtime: it waits on the copy's
@@ -306,7 +301,10 @@ pub(crate) async fn entered_while_running(
                      {within} s: the server its login enters through ({server}) has not let it \
                      in, and no device handed it the workspace"
                 )
-            })??;
+            })?
+            .map_err(|error| {
+                format!("the workspace this computer logged into is not here yet: {error:#}")
+            })?;
         let kept = workspaces
             .kept_within(
                 workspace,
@@ -344,12 +342,9 @@ pub(crate) async fn entered_while_running(
 async fn entered_here(
     workspaces: &Arc<ServiceWorkspaces>,
     device: &Device,
-) -> Result<tilo_session_client::device::Device, String> {
+) -> anyhow::Result<tilo_session_client::device::Device> {
     tilo_api::daemon::enter::connect_signed(workspaces.signer(), device, Some(workspaces.lent()))
         .await
-        .map_err(|error| {
-            format!("the workspace this computer logged into is not here yet: {error:#}")
-        })
 }
 
 /// Write the person's list of their workspaces here, once this device holds a copy of their own
@@ -384,49 +379,106 @@ async fn list_the_persons_workspaces(
     named && known
 }
 
+/// Write the person's list unless `listed` says it was written: held while it writes, and set
+/// only once every write landed, so a write that failed is written by the next look.
+async fn list_unless_listed(
+    listed: &tokio::sync::Mutex<bool>,
+    workspaces: Arc<ServiceWorkspaces>,
+    cert: DeviceCert,
+    device: Device,
+) {
+    let mut listed = listed.lock().await;
+    if !*listed {
+        *listed = list_the_persons_workspaces(workspaces, cert, device).await;
+    }
+}
+
 /// Why the person's own workspace, by its key, did not take this device in, the last time it was
 /// asked: what a device's view shows while it waits for that workspace. Gone once it is taken in.
 static REFUSED: Mutex<std::collections::BTreeMap<String, Refusal>> =
     Mutex::new(std::collections::BTreeMap::new());
 
-/// Why the person's own workspace did not take this device in.
-#[derive(Clone, Debug)]
-enum Refusal {
+/// Why the person's own workspace did not take this device in: each worded for the person by
+/// what they can do about it, while what was answered goes to the log.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) enum Refusal {
     /// The device keeping it did not answer within [`LET_IN_WITHIN`]: named as its certificate
     /// names it, which is how the person named it.
     Away { device: String },
-    /// What the device keeping it, or the way to it, answered.
-    Said(String),
+    /// It could not be entered from here: no answer that this device reads came back.
+    Unreached,
+    /// The device keeping it answered, and did not let this one in.
+    NotLetIn,
+    /// This device's login ended, or does not read: it signs in again.
+    SignInAgain,
+    /// This device speaks an older protocol than the device keeping it.
+    TooOld,
 }
 
 impl Refusal {
-    /// The refusal in the person's words, as their device shows it.
-    fn worded(&self) -> crate::in_process::OwnRefused {
+    /// Why entering failed, from its error, whose chain goes to the log.
+    fn entering(error: &anyhow::Error) -> Self {
+        use tilo_api::daemon::enter::NotEntered;
+        match tilo_api::daemon::enter::not_entered(error) {
+            NotEntered::Unreached => Self::Unreached,
+            NotEntered::Refused(_) | NotEntered::NotLetIn | NotEntered::Confined => Self::NotLetIn,
+            NotEntered::LoginEnded | NotEntered::LoginDamaged => Self::SignInAgain,
+            NotEntered::TooOld => Self::TooOld,
+        }
+    }
+
+    /// Why joining failed: a host that answered no did not let it in; anything else is read
+    /// from the error as entering's is.
+    fn joining(error: tilo_server_client::CertifyError) -> Self {
+        match error {
+            tilo_server_client::CertifyError::Denied(_) => Self::NotLetIn,
+            other => Self::entering(&other.into()),
+        }
+    }
+
+    /// The refusal in the person's words, as a `kind` of device shows it about itself.
+    pub(crate) fn worded(
+        &self,
+        kind: crate::in_process::DeviceKind,
+    ) -> crate::in_process::OwnRefused {
+        let kind = [("kind", kind.name().into())];
         let (title, words) = match self {
             Self::Away { device } if device.trim().is_empty() => (
-                "own-workspace-device-away-title",
+                crate::i18n::t("own-workspace-device-away-title"),
                 crate::i18n::t("own-workspace-device-away-unnamed"),
             ),
             Self::Away { device } => (
-                "own-workspace-device-away-title",
+                crate::i18n::t("own-workspace-device-away-title"),
                 crate::i18n::t_args(
                     "own-workspace-device-away",
                     &[("device", device.as_str().into())],
                 ),
             ),
-            Self::Said(said) => ("own-workspace-refused-title", said.clone()),
+            Self::Unreached => (
+                crate::i18n::t("own-workspace-unreached-title"),
+                crate::i18n::t_args("own-workspace-unreached", &kind),
+            ),
+            Self::NotLetIn => (
+                crate::i18n::t_args("own-workspace-refused-title", &kind),
+                crate::i18n::t_args("own-workspace-not-let-in", &kind),
+            ),
+            Self::SignInAgain => (
+                crate::i18n::t_args("own-workspace-refused-title", &kind),
+                crate::i18n::t_args("own-workspace-sign-in-again", &kind),
+            ),
+            Self::TooOld => (
+                crate::i18n::t_args("own-workspace-refused-title", &kind),
+                crate::i18n::t_args("own-workspace-too-old", &kind),
+            ),
         };
-        crate::in_process::OwnRefused {
-            title: crate::i18n::t(title),
-            words,
-        }
+        crate::in_process::OwnRefused { title, words }
     }
 }
 
 /// Why the person's own workspace `own` did not take this device in the last time it was asked,
 /// when it did not, in the person's words.
-pub(crate) fn refusal(own: &str) -> Option<crate::in_process::OwnRefused> {
-    REFUSED.lock_recover().get(own).map(Refusal::worded)
+pub(crate) fn refusal(own: &str) -> Option<Refusal> {
+    REFUSED.lock_recover().get(own).cloned()
 }
 
 fn refused(own: &str, why: Option<Refusal>) {
@@ -468,11 +520,11 @@ async fn taken_in(workspaces: &Arc<ServiceWorkspaces>, device: &Device, own: &st
         Ok(Ok(entered)) => entered,
         Ok(Err(why)) => {
             tracing::warn!(
-                %why,
+                why = format!("{why:#}"),
                 workspace = %own,
                 "the person's own workspace is not taken in from their server"
             );
-            refused(own, Some(Refusal::Said(why)));
+            refused(own, Some(Refusal::entering(&why)));
             return (false, false);
         }
         Err(_) => {
@@ -502,7 +554,7 @@ async fn taken_in(workspaces: &Arc<ServiceWorkspaces>, device: &Device, own: &st
                     workspace = %own,
                     "the person's own workspace did not let this device in"
                 );
-                refused(own, Some(Refusal::Said(format!("{error:#}"))));
+                refused(own, Some(Refusal::joining(error)));
                 false
             }
         }),
@@ -663,5 +715,72 @@ mod tests {
             },
         );
         ended.await;
+    }
+
+    /// What a host answered goes to the log, never to the person: they read what happened and
+    /// what to do, about the kind of device they hold.
+    #[test]
+    fn a_refusal_is_worded_for_the_device_never_as_answered() {
+        use crate::in_process::DeviceKind;
+        let answered = "member 3f2a9c removed at 1712";
+        let denied = Refusal::joining(tilo_server_client::CertifyError::Denied(answered.into()));
+        let phone = denied.worded(DeviceKind::Phone);
+        assert_eq!(phone.title, "Your workspace didn’t let this phone in");
+        assert!(
+            !phone.words.contains(answered) && phone.words.contains("this phone"),
+            "the words say what to do, not what the host answered: {}",
+            phone.words
+        );
+        let computer = denied.worded(DeviceKind::Computer);
+        assert_eq!(computer.title, "Your workspace didn’t let this computer in");
+
+        let unreached = Refusal::entering(&anyhow::anyhow!("connection refused (os error 111)"));
+        assert_eq!(unreached, Refusal::Unreached);
+        let phone = unreached.worded(DeviceKind::Phone);
+        assert_eq!(phone.title, "Can’t reach your workspace");
+        assert!(!phone.words.contains("os error"), "{}", phone.words);
+    }
+
+    /// A list write that failed leaves the list unwritten, and the next look writes it: the person's
+    /// list is never counted as written while a workspace is missing from it.
+    #[tokio::test]
+    async fn a_list_write_that_failed_is_written_by_the_next_look() {
+        use tilo_desktop_model::WorkspaceId;
+        let workspace = WorkspaceId::new();
+        let (workspaces, _directory) = ServiceWorkspaces::test_hosting(workspace).await;
+        let cert = workspaces.device_cert().clone();
+        let login = |name: &str| Device {
+            site: SITE.to_owned(),
+            host_origin: String::new(),
+            workspace: workspace.to_string(),
+            workspace_name: Some(name.to_owned()),
+            agent: String::new(),
+            cert: cert.clone(),
+            server_cert: cert.clone(),
+            server_address: None,
+        };
+        let listed = tokio::sync::Mutex::new(false);
+
+        // A name the person's list refuses fails its write.
+        list_unless_listed(
+            &listed,
+            Arc::clone(&workspaces),
+            cert.clone(),
+            login("Home\nand more"),
+        )
+        .await;
+        assert!(
+            !*listed.lock().await,
+            "a write that failed leaves the list unwritten"
+        );
+
+        list_unless_listed(
+            &listed,
+            Arc::clone(&workspaces),
+            cert.clone(),
+            login("Home"),
+        )
+        .await;
+        assert!(*listed.lock().await, "the next look writes it");
     }
 }

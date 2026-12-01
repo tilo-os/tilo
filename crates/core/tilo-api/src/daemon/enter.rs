@@ -60,40 +60,71 @@ pub fn debug_why(what: &str, why: &dyn std::fmt::Display) {
     }
 }
 
-/// What a failure to enter the workspace says, from the error's own chain.
+/// Why a device did not enter a workspace, read from the error's own chain: what each surface
+/// words for the person, in its own language.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotEntered {
+    /// The device is one workspace's VM and opens no session of its own.
+    Confined,
+    /// Its login ended: expired or revoked.
+    LoginEnded,
+    /// Its login's certificate does not read.
+    LoginDamaged,
+    /// It speaks an older protocol than the workspace's host.
+    TooOld,
+    /// The workspace answered and refused it, saying why.
+    Refused(String),
+    /// The workspace answered and refused it.
+    NotLetIn,
+    /// Nothing usable answered.
+    Unreached,
+}
+
+/// Why entering failed, from the error's own chain.
 #[must_use]
-pub fn enter_said(error: &anyhow::Error) -> String {
+pub fn not_entered(error: &anyhow::Error) -> NotEntered {
     let chain = format!("{error:#}");
     let says = |needle: &str| chain.contains(needle);
     if says(CONFINED_OPENS_NO_SESSION) {
-        CONFINED_OPENS_NO_SESSION.to_owned()
+        NotEntered::Confined
     } else if says("Tilo login has ended") || says("device cert has expired") || says("revoked") {
-        LOGIN_ENDED.to_owned()
+        NotEntered::LoginEnded
     } else if says("certificate is damaged")
         || says("not hex")
         || says("names no person")
         || says("postcard")
     {
-        LOGIN_DAMAGED.to_owned()
+        NotEntered::LoginDamaged
     } else if says("peer protocol")
         || says("handshake frame does not decode")
         || says("malformed answer")
         || says("answers in a way this device does not read")
     {
-        TOO_OLD.to_owned()
+        NotEntered::TooOld
     } else if let Some((_, reason)) = chain.split_once("The workspace did not let this device in") {
+        NotEntered::Refused(reason.trim_end_matches('.').to_owned())
+    } else if says("did not let this key in") || says("did not let this computer in") {
+        NotEntered::NotLetIn
+    } else {
+        NotEntered::Unreached
+    }
+}
+
+/// What a failure to enter the workspace says, from the error's own chain.
+#[must_use]
+pub fn enter_said(error: &anyhow::Error) -> String {
+    match not_entered(error) {
+        NotEntered::Confined => CONFINED_OPENS_NO_SESSION.to_owned(),
+        NotEntered::LoginEnded => LOGIN_ENDED.to_owned(),
+        NotEntered::LoginDamaged => LOGIN_DAMAGED.to_owned(),
+        NotEntered::TooOld => TOO_OLD.to_owned(),
         // The workspace answered and said why: that reason is what the person can act on, and
         // calling it unreachable would send them to check a connection that works.
-        format!(
-            "The workspace did not let this device in{}.",
-            reason.trim_end_matches('.')
-        )
-    } else if says("did not let this key in") || says("did not let this computer in") {
-        "Tilo didn't let this computer into the workspace. Ask the person to allow it in their \
-         Tilo tab, then try again."
-            .to_owned()
-    } else {
-        UNREACHED.to_owned()
+        NotEntered::Refused(reason) => format!("The workspace did not let this device in{reason}."),
+        NotEntered::NotLetIn => "Tilo didn't let this computer into the workspace. Ask the person \
+                                 to allow it in their Tilo tab, then try again."
+            .to_owned(),
+        NotEntered::Unreached => UNREACHED.to_owned(),
     }
 }
 

@@ -80,10 +80,13 @@ fn a_phone_signs_in_with_a_ticket_and_sees_its_workspace_and_its_apps() {
         let devices = phone.devices().map_err(|error| format!("{error:#}"))?;
         let kept = devices.workspaces.iter().any(|kept| kept.key == own);
         match (devices.own_refused.as_ref(), kept) {
-            (Some(why), _) => Err(format!(
-                "the person's own workspace did not take the phone in: {}: {}",
-                why.title, why.words
-            )),
+            (Some(why), _) => {
+                let why = why.worded(tilo_runtime::in_process::DeviceKind::Phone);
+                Err(format!(
+                    "the person's own workspace did not take the phone in: {}: {}",
+                    why.title, why.words
+                ))
+            }
             (None, true) => Ok(devices),
             (None, false) => Err(format!(
                 "the phone keeps no copy of {own}, only {:?}",

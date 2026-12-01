@@ -1612,7 +1612,8 @@ async fn a_login_whose_workspace_was_handed_here_enters_here() {
     );
     let own = tilo_server_protocol::servers::person_workspace_id(&root.verifying_key().to_bytes());
     let why = crate::device::home::refusal(&own)
-        .expect("the person's devices say why their own workspace is not here");
+        .expect("the person's devices say why their own workspace is not here")
+        .worded(crate::in_process::DeviceKind::Computer);
     assert_eq!(
         why.title, "Can’t reach your server",
         "the title says the server is away, not that it refused"

@@ -22,7 +22,28 @@ other-devices-name-workspace = { $device } is in more than one of your workspace
 own-workspace-device-away = Your server { $device } isn’t answering. Check that it’s on and connected to the internet.
 own-workspace-device-away-unnamed = Your server isn’t answering. Check that it’s on and connected to the internet.
 own-workspace-device-away-title = Can’t reach your server
-own-workspace-refused-title = Your workspace didn’t let this phone in
+# Why it is not let in otherwise: $kind is the device asking, `phone` or `computer`.
+own-workspace-refused-title = { $kind ->
+    [phone] Your workspace didn’t let this phone in
+   *[computer] Your workspace didn’t let this computer in
+}
+own-workspace-not-let-in = { $kind ->
+    [phone] Allow this phone from one of your other devices, then open Tilo here again.
+   *[computer] Allow this computer from one of your other devices, then open Tilo here again.
+}
+own-workspace-sign-in-again = { $kind ->
+    [phone] This phone is signed out of Tilo. Sign in again with a ticket from one of your other devices.
+   *[computer] This computer is signed out of Tilo. Sign in again with a ticket from one of your other devices.
+}
+own-workspace-too-old = { $kind ->
+    [phone] Tilo on this phone is too old for your workspace. Update it, then open it again.
+   *[computer] Tilo on this computer is too old for your workspace. Update it, then open it again.
+}
+own-workspace-unreached-title = Can’t reach your workspace
+own-workspace-unreached = { $kind ->
+    [phone] Check that this phone is connected to the internet.
+   *[computer] Check that this computer is connected to the internet.
+}
 
 # The layout's own actions, as the window manager of a workspace reads them.
 so-tilo-layout-read = Read the layout: the workspaces, strips and windows on it, the app and record each window shows, and the other workspaces the caller reaches here.

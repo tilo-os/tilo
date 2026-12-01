@@ -613,7 +613,10 @@ impl Origin for PhoneOrigin {
             .filter(|workspace| seen.devices.own.as_deref() == Some(*workspace))
             .and_then(|_| seen.devices.own_refused.clone());
         let (held_back_title, held_back) = held_back
-            .map(|refused| (refused.title, refused.words))
+            .map(|refused| {
+                let refused = refused.worded(tilo_runtime::in_process::DeviceKind::Phone);
+                (refused.title, refused.words)
+            })
             .unwrap_or_default();
         let devices = serde_json::json!({
             "signed_in": seen.devices.signed_in,
