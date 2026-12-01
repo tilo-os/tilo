@@ -1026,10 +1026,13 @@ env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 # `use`, an unknown field, a refusal to compile), and t keys each job by what it read, so a
 # change to one app re-checks that app alone and the others answer from its cache. A push that
 # changes an app, or a package the workspace's host keeps that the app `use`s, runs the affected
-# apps' checks before it lands (tools/ci/pre_push_lint.py).
+# apps' checks before it lands (tools/ci/pre_push_lint.py). The lints alone read neither the
+# app's ids lock nor its translations, so the package's own locked check runs after them: a
+# declaration the committed app.ids lacks, or a translation of words the source no longer has,
+# fails here rather than in the next build of the app.
 [[check]]
 name = "app-lints/tl/{app}"
-run = "/target/debug/tilolang check --lint apps/tl/{app}"
+run = "/target/debug/tilolang check --lint apps/tl/{app} && /target/debug/tilolang check apps/tl/{app}"
 needs = ["tilolang-cli-binary", "font-seed"]
 env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 requires = ["arch=x86_64"]
