@@ -526,13 +526,26 @@ impl AppBrokerState {
             .unwrap_or_default()
     }
     pub(super) fn refresh_workspace_context_services(&self) -> Result<(), String> {
-        for (channel, peer_id, admitted) in self.native_context_targets()? {
+        let targets = self.native_context_targets()?;
+        if targets.is_empty() {
+            return Ok(());
+        }
+        // What every subscriber is told is read once per refresh, not once for each: a window's
+        // member digest is hashed and encoded from its workspace's whole governance, and a
+        // workspace of many windows would otherwise have it built again for each of them, on the
+        // loop that answers every app's call.
+        let apps = self.installed_apps();
+        let mut digests = std::collections::HashMap::<String, Option<[u8; 32]>>::new();
+        for (channel, peer_id, admitted) in targets {
             let route = CrdtRoute::from_channel_key(&channel);
             if self.revalidate_admission(&route, &admitted).is_err() {
                 self.drop_context_subscriber(&channel, peer_id, &admitted)?;
                 continue;
             }
-            self.tell_context_subscriber(&channel, peer_id, &admitted)?;
+            let members = *digests
+                .entry(route.cluster_id.clone())
+                .or_insert_with(|| self.members_digest(&route.cluster_id));
+            self.tell_context_subscriber(&channel, peer_id, &admitted, &apps, members)?;
         }
         Ok(())
     }
@@ -600,9 +613,9 @@ impl AppBrokerState {
         channel: &str,
         peer_id: u64,
         admitted: &AdmittedJoinIdentity,
+        apps: &[collab_types::history::NamedApp],
+        members: Option<[u8; 32]>,
     ) -> Result<bool, String> {
-        let apps = self.installed_apps();
-        let members = self.members_digest(&CrdtRoute::from_channel_key(channel).cluster_id);
         let members_moved =
             ContextUpdate::RecordsMoved(vec![collab_types::store::MovedRecord::whole(
                 tilo_resource_store::WORKSPACE_MEMBERS_ID,
@@ -629,21 +642,21 @@ impl AppBrokerState {
                     subscriber.members = members;
                     changed = true;
                 }
-                if subscriber.apps == apps {
+                if subscriber.apps.as_slice() == apps {
                     return true;
                 }
                 if subscriber
                     .tx
                     .send(ContextUpdate::Snapshot {
                         permissions: Vec::new(),
-                        apps: apps.clone(),
+                        apps: apps.to_vec(),
                     })
                     .is_err()
                 {
                     gone = true;
                     return false;
                 }
-                subscriber.apps.clone_from(&apps);
+                subscriber.apps = apps.to_vec();
                 changed = true;
                 true
             });
