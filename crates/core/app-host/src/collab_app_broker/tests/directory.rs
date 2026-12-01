@@ -567,6 +567,8 @@ tilo_test_env::scenario! {
             .lock()
             .unwrap()
             .insert(11, catalogue_surface(11, &cluster, "files.entry:owner"));
+        // A window that takes invocations: what a catalogue lists.
+        std::mem::forget(state.capture_invocations_for_test(11));
         let mut other = crate::test_support::Workspace::new(
             crate::test_support::WorkspaceId::from_u128(30),
             "Other catalogue workspace",
@@ -591,6 +593,8 @@ tilo_test_env::scenario! {
             .lock()
             .unwrap()
             .insert(11, catalogue_surface(11, &cluster, "files.entry:owner"));
+        // A window that takes invocations: what a catalogue lists.
+        std::mem::forget(state.capture_invocations_for_test(11));
         assert!(lists(&state, "owner", &cluster, "files.entry:owner"));
 
         {
@@ -614,6 +618,8 @@ tilo_test_env::scenario! {
             .lock()
             .unwrap()
             .insert(11, catalogue_surface(11, &cluster, "files.entry:owner"));
+        // A window that takes invocations: what a catalogue lists.
+        std::mem::forget(state.capture_invocations_for_test(11));
         assert!(
             lists(&state, "owner", &cluster, "files.entry:owner"),
             "the current authorized listing is available"

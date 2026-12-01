@@ -123,7 +123,13 @@ fn workspace_app_call(caller: &Caller, request: &InvokeRequest) -> Option<(Strin
     if caller.workspace() != Some(workspace) {
         return None;
     }
-    let resource = request.target.address.resource.as_str();
+    app_of_address(workspace, request.target.address.resource.as_str())
+}
+
+/// The app an address names in `workspace`: one of its published records (`tl:<app>:<id>`, or
+/// `tl:<app>` for its package) or its own address (`app.<app>`). `None` for an address no app
+/// publishes.
+fn app_of_address(workspace: &str, resource: &str) -> Option<(String, String)> {
     if let Some(app_id) = app_of_record(resource) {
         return Some((workspace.to_owned(), app_id.to_owned()));
     }
@@ -1234,17 +1240,30 @@ impl AppBrokerState {
             .admits(actor.reaches_asks())
     }
 
-    /// Every live published surface, carrying its actions only where
-    /// `scope` builds that surface's rows: who publishes is copied, not every
-    /// app's whole surface, when that is all a caller asked.
+    /// Every live published surface that takes invocations, carrying its actions only where
+    /// `scope` builds that surface's rows: who publishes is copied, not every app's whole
+    /// surface, when that is all a caller asked.
+    ///
+    /// A connection that ended its stream takes nothing: an app ends its stream as it closes,
+    /// before the connection it published on goes. What it published last is then the
+    /// catalogue's to list as a closed app's, under its launcher, so a caller launching the
+    /// app takes the place of calling a connection that answers no more.
     pub(super) fn live_surfaces(&self, scope: RowScope<'_>) -> Vec<PublishedSurface> {
+        // Streams before surfaces, as every routing read of both takes them.
+        let Ok(streams) = self.publishers.streams.lock() else {
+            return Vec::new();
+        };
         self.publishers
             .surfaces
             .lock()
             .map(|surfaces| {
                 surfaces
                     .values()
-                    .filter(|surface| surface.live)
+                    .filter(|surface| {
+                        surface.live
+                            && tilo_broker_core::delivery::open_stream(&streams, surface.peer_id)
+                                .is_some()
+                    })
                     .map(|surface| PublishedSurface {
                         peer_id: surface.peer_id,
                         app_id: surface.app_id.clone(),
@@ -2356,6 +2375,15 @@ impl AppBrokerState {
         {
             return self.invoke_launchable(caller, origin, request);
         }
+        // A call naming a running app's connection that answers nothing of it any more names
+        // an app that closed while its rows were still listed: the call reaches the app the
+        // way a call by address does, launching it as opening the app does, rather than being
+        // refused against a connection that is gone.
+        if let Some((workspace, app_id)) = self.closed_connection_call(caller, request) {
+            let mut to_app = request.clone();
+            to_app.target.provider = application_provider_token(&workspace, &app_id);
+            return self.invoke_application(caller, (origin, serving), &to_app);
+        }
         if workspace_nodes::node_ask(request).is_some() {
             return self.invoke_workspace_node(caller, origin, request);
         }
@@ -3079,6 +3107,37 @@ impl AppBrokerState {
         self.launchable
             .view_of(workspace, BrokerActor::for_caller(caller).actor())
             .map_or(LaunchPlace::Aside, |app_id| LaunchPlace::Beside { app_id })
+    }
+
+    /// The workspace and app a call names when its provider is a connection an app ended, and
+    /// the call names that app's own records: the app closed, or ended the stream it takes
+    /// invocations on, while the call's row was still listed. `None` for any other call — a
+    /// connection of one app is no way into another app — and while it still takes the action.
+    fn closed_connection_call(
+        &self,
+        caller: &Caller,
+        request: &InvokeRequest,
+    ) -> Option<(String, String)> {
+        let peer_id = request.target.provider.parse::<u64>().ok()?;
+        let (closed_in, app) = self.launchable.closed_connection(peer_id)?;
+        let workspace = caller.workspace()?;
+        if closed_in != workspace {
+            return None;
+        }
+        let (workspace, app_id) = app_of_address(workspace, &request.target.address.resource)?;
+        if app_id != app {
+            return None;
+        }
+        let takes_it = self
+            .publishers
+            .publisher_of(
+                (&app_id, &workspace, None),
+                &request.target.address,
+                true,
+                false,
+            )
+            .is_some_and(|(picked, _)| picked == peer_id);
+        (!takes_it).then_some((workspace, app_id))
     }
 
     /// The live connection of `app_id` in `workspace` that publishes `address`
@@ -4025,6 +4084,8 @@ mod app_close_tests {
                 actions: Vec::new(),
                 live: true,
             }]);
+            // A running window takes invocations: what a catalogue lists as live.
+            std::mem::forget(state.capture_invocations_for_test(4));
         }
         let caller = Caller::local_person(hex::encode(user)).in_workspace(workspace_id.clone());
         (state, caller, workspace_id)

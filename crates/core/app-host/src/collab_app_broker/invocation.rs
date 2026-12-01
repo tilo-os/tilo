@@ -1131,6 +1131,20 @@ impl AppBrokerState {
             output.disconnect(peer_id);
         }
     }
+    /// What `peer_id` published ends, before it is withdrawn: remember the app and workspace it
+    /// published, so a call still naming it on that app's records reaches the app rather than a
+    /// connection that takes nothing.
+    pub(super) fn note_closed_connection(&self, peer_id: u64) {
+        let published = self.publishers.surfaces.lock().ok().and_then(|surfaces| {
+            surfaces
+                .get(&peer_id)
+                .map(|surface| (surface.route.cluster_id.clone(), surface.app_id.clone()))
+        });
+        if let Some((workspace, app)) = published {
+            self.launchable.note_closed(peer_id, &workspace, &app);
+        }
+    }
+
     /// A connection ended: every route it held is withdrawn, then what the
     /// connection itself owned.
     pub(super) fn remove_connection(&self, peer_id: u64) {
@@ -1186,6 +1200,8 @@ impl AppBrokerState {
     /// One route hold ended ([`route_holds`]): withdraw what it published
     /// and worked as there, and fail what was still pending on it.
     pub(super) fn withdraw_route_hold(&self, peer_id: u64) {
+        // What it published leaves with it: a call still naming it reaches the app it was.
+        self.note_closed_connection(peer_id);
         self.release_route_hold(peer_id);
         if let Ok(mut directories) = self.canonical_directories.lock() {
             directories.remove(peer_id);

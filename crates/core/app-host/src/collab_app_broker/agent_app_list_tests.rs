@@ -191,6 +191,11 @@ fn notes_running(
     }
 }
 
+/// The app at `peer_id` takes invocations: its surface is listed as a running app's.
+fn running(state: &Arc<AppBrokerState>, peer_id: u64) {
+    std::mem::forget(state.capture_invocations_for_test(peer_id));
+}
+
 tilo_test_env::scenario! {
     fn an_agents_list_of_apps;
 
@@ -318,6 +323,7 @@ tilo_test_env::scenario! {
         let workspace_id = workspace.id().to_string();
         let state = broker(vec![workspace], vec![NOTES], true);
         state.replace_published_surfaces_for_test(vec![notes_running(&workspace_id, Vec::new())]);
+        running(&state, 9);
         let owner = Caller::local_person("owner").in_workspace(&workspace_id);
         let opens = |state: &Arc<AppBrokerState>| {
             installed(state, &owner, &workspace_id)
@@ -377,6 +383,7 @@ tilo_test_env::scenario! {
                 published("tilo.control:new", "tilo.control", "invoke"),
             ],
         )]);
+        running(&state, 9);
         let agent = agent_caller("scribe", "owner", &workspace_id);
         let named = |action: &str| {
             state
@@ -452,6 +459,7 @@ tilo_test_env::scenario! {
                 published("note", note),
             ],
         )]);
+        running(&state, 9);
         let named = |agent: &str, action: &str| {
             state
                 .action_query(
@@ -524,6 +532,7 @@ tilo_test_env::scenario! {
             &workspace_id,
             Vec::new(),
         )]);
+        running(&state, 9);
         state.replace_action_directory_roots_for_test(vec![super::super::ActionDirectoryRoot {
             peer_id: 9,
             app_id: NOTES.into(),

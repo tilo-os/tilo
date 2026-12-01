@@ -300,8 +300,16 @@ pub(super) struct LaunchableCatalogue {
     /// surface: what a catalogue lists for an app no instance of which has run here yet, so a
     /// palette keystroke does not parse every installed surface again.
     installed: Mutex<HashMap<String, InstalledActions>>,
+    /// The workspace and app each connection that ended published, by peer id: the row a caller
+    /// still holds from while it ran names that app, which a launcher starts in the connection's
+    /// place.
+    closed: Mutex<BTreeMap<u64, (String, String)>>,
 }
 
+/// How many of the most recently ended connections their app is kept for: a row listed before an
+/// app closed is called within moments of it, and a session that opens and closes apps all day
+/// keeps no more.
+const CLOSED_CONNECTIONS_KEPT: usize = 64;
 /// One installed app's package actions, and the surface and name they were read from so an
 /// update or a language change reads them anew.
 struct InstalledActions {
@@ -321,7 +329,29 @@ impl LaunchableCatalogue {
             delivery_timeout: Mutex::new(DELIVERY_TIMEOUT),
             views: Mutex::new(ActorViews::default()),
             installed: Mutex::new(HashMap::new()),
+            closed: Mutex::new(BTreeMap::new()),
         }
+    }
+
+    /// What `peer_id` published — `app`, in `workspace` — ended: a call still naming it, on
+    /// that app's own records there, reaches that app — which the launcher starts — rather than
+    /// a connection that takes nothing. Any other call naming it is refused as it was.
+    pub(super) fn note_closed(&self, peer_id: u64, workspace: &str, app: &str) {
+        let Ok(mut closed) = self.closed.lock() else {
+            return;
+        };
+        closed.insert(peer_id, (workspace.to_owned(), app.to_owned()));
+        while closed.len() > CLOSED_CONNECTIONS_KEPT {
+            let Some(oldest) = closed.keys().next().copied() else {
+                break;
+            };
+            closed.remove(&oldest);
+        }
+    }
+
+    /// The workspace and app the ended connection `peer_id` published.
+    pub(super) fn closed_connection(&self, peer_id: u64) -> Option<(String, String)> {
+        self.closed.lock().ok()?.get(&peer_id).cloned()
     }
 
     /// The actions the installed package `app` offers with no record in hand, from the compiled
@@ -1300,6 +1330,96 @@ mod tests {
             let mut stream = streams.try_recv().expect("the app came up on the record");
             assert_eq!(stream.try_recv().expect("delivered").action, "new-window");
         }
+    }
+
+    /// An app's window closes, and the app ends its stream as it does while the surface it
+    /// published is still listed for a moment: a place it offers is not offered on that
+    /// connection, which takes nothing, but as the closed app's, and invoking it launches the
+    /// app and opens it at the place, as opening a closed app does.
+    #[test]
+    fn a_place_of_an_app_that_ended_its_stream_launches_it() {
+        let (state, workspace) = broker(&workspace());
+        let mut place = action("show-week", tilo_actions::ConfirmationPolicy::None);
+        place.kind = tilo_actions::OperationKind::View;
+        let mut up = surface(7, &workspace);
+        up.actions.push(place.clone());
+        state.launchable.retain(&up);
+        // Its window published it and then ended the stream it takes calls on, before the
+        // connection it published the surface with was gone.
+        let ended = serve(&state, up);
+        drop(ended);
+        state.note_closed_connection(7);
+        let (streams, launches, _) = app_comes_up_placed_publishing(&state, 8, vec![place]);
+        let owner = Caller::local_person("owner").in_workspace(&workspace);
+
+        let provider =
+            offered_provider(&state, &owner, "show-week").expect("the closed app's place");
+        assert!(
+            is_launchable_provider(&provider),
+            "a connection that ended its stream offers nothing: {provider}"
+        );
+        invoke(&state, &owner, &provider, "show-week", None).expect("admitted once launched");
+        assert_eq!(*launches.lock().expect("launches"), [APP]);
+        let mut stream = streams.try_recv().expect("the app came up");
+        assert_eq!(stream.try_recv().expect("delivered").action, "show-week");
+    }
+
+    /// A row a person holds from while the app ran reaches the app after it closed: the
+    /// connection it names takes nothing, so the call goes the way a call by address does, and
+    /// launching the app as opening it does is what answers it.
+    #[test]
+    fn a_call_to_a_connection_that_closed_launches_the_app() {
+        let (state, workspace) = broker(&workspace());
+        let address = tilo_actions::ActionAddress::new("tl:so.tilo.files:root-files", "show-week");
+        let mut place = action("show-week", tilo_actions::ConfirmationPolicy::None);
+        place.kind = tilo_actions::OperationKind::View;
+        place.address.clone_from(&address);
+        let mut up = surface(7, &workspace);
+        up.actions.push(place.clone());
+        state.launchable.retain(&up);
+        let ended = serve(&state, up);
+        let owner = Caller::local_person("owner").in_workspace(&workspace);
+        let provider = offered_provider(&state, &owner, "show-week")
+            .expect("the place of the app while it runs");
+        assert_eq!(provider, "7", "the running app's own connection offered it");
+        // The window closed and the app ended: its stream ended and then its surface went.
+        drop(ended);
+        state.withdraw_route_hold(7);
+        let (streams, launches, _) = app_comes_up_placed_publishing(&state, 8, vec![place]);
+        invoke_with(
+            &state,
+            &owner,
+            &provider,
+            &address,
+            InvokeArgument::None,
+            None,
+        )
+        .expect("admitted once launched");
+        assert_eq!(*launches.lock().expect("launches"), [APP]);
+        let mut stream = streams.try_recv().expect("the app came up");
+        assert_eq!(stream.try_recv().expect("delivered").action, "show-week");
+    }
+
+    /// The connection a row names is no way into an app that did not publish it: a call naming
+    /// another app's record on a connection that ended is refused as it was, and starts nothing.
+    #[test]
+    fn a_call_naming_another_app_on_a_closed_connection_is_refused() {
+        let (state, workspace) = broker(&workspace());
+        let launches = app_comes_up_later(&state);
+        let ended = serve(&state, surface(7, &workspace));
+        let owner = Caller::local_person("owner").in_workspace(&workspace);
+        drop(ended);
+        state.note_closed_connection(7);
+        let address = tilo_actions::ActionAddress::new("tl:so.tilo.calendar:root-cal", "show-week");
+        assert_eq!(
+            invoke_with(&state, &owner, "7", &address, InvokeArgument::None, None),
+            Err(ActionCallError::UnknownAction),
+            "a connection of another app is no way into the calendar"
+        );
+        assert!(
+            launches.lock().expect("launches").is_empty(),
+            "nothing starts for a connection of another app"
+        );
     }
 
     tilo_test_env::scenario! {

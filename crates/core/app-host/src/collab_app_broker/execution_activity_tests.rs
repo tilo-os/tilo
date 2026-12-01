@@ -826,6 +826,11 @@ fn the_catalogue_lists_connections_in_the_order_they_came() {
             })
             .collect(),
     );
+    // Each is a connection that takes invocations: what a catalogue lists.
+    let _streams: Vec<_> = peers
+        .iter()
+        .map(|&peer_id| state.capture_invocations_for_test(peer_id))
+        .collect();
     let listed = || -> Vec<String> {
         state
             .eager_catalogue(&caller, action_provider::RowScope::All)

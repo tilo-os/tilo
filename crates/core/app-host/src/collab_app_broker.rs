@@ -852,6 +852,9 @@ impl InvocationFeedEnd {
             .is_some();
         drop(sender);
         if removed {
+            // The app ended the stream it took calls on: a call still naming this connection
+            // reaches the app, which a launcher starts, until the connection goes too.
+            self.state.note_closed_connection(self.peer_id);
             self.state.publishers.streams_changed();
             // Its app answers no more on this connection: what it still owes is failed now, not
             // waited out as silence.
