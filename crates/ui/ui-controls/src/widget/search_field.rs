@@ -460,6 +460,10 @@ impl SearchField {
     pub fn set_query(&mut self, text: &str) {
         self.dirty = true;
         self.input.set_text(text);
+        // The app set the query, no person typed it: the caret stands at its end, where what is
+        // committed next lands after it. A person's typing keeps its own place instead
+        // ([`TextInput::set_text`]).
+        self.input.set_cursor_pos(text.len());
     }
 
     /// Insert committed text (an input method's or a dictation's) at the
