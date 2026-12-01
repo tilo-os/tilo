@@ -193,14 +193,13 @@ impl SaveIndicator {
     pub(crate) fn said(&self) -> Option<String> {
         self.surface.notice().map(|notice| notice.text)
     }
-
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tilo_process_services::time::Duration;
     use crate::SAVE_STALL;
+    use tilo_process_services::time::Duration;
 
     fn at(t0: Instant, secs: u64) -> Instant {
         t0.checked_add(Duration::from_secs(secs)).unwrap()

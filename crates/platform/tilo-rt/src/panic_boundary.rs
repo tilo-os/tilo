@@ -203,8 +203,13 @@ mod tests {
             .output_locked()
             .expect("trim-symbols.sh");
         assert!(trim.status.success(), "{trim:?}");
-        let left = std::fs::metadata(&trimmed).expect("the trimmed binary").len();
-        assert!(left < whole, "the trim took nothing: {left} of {whole} bytes");
+        let left = std::fs::metadata(&trimmed)
+            .expect("the trimmed binary")
+            .len();
+        assert!(
+            left < whole,
+            "the trim took nothing: {left} of {whole} bytes"
+        );
         let outside = run_fixture(&trimmed, "outside");
         let _ = std::fs::remove_dir_all(&dir);
         assert!(!outside.status.success(), "{outside:?}");

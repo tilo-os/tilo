@@ -15,17 +15,19 @@ use std::rc::Rc;
 use collab_types::app_actions::{AppOpen, OPEN_OPERATION};
 use tilo_actions::ResourceSpec;
 use tilo_resource::Effect as _;
-use tilo_ui_base::host_operation::{self, ResourceOperation, ResourceOperationStart};
-use tilo_ui_base::widget::capability::{capability, capability_mut};
 use tilo_resource::share::outside_document;
 use tilo_ui_base::draw::DrawCtx;
+use tilo_ui_base::host_operation::{self, ResourceOperation, ResourceOperationStart};
+use tilo_ui_base::widget::capability::{capability, capability_mut};
 use tilo_ui_base::widget::{
     AppModel, Decorated, Decorator, DrawChild, Edits, Element, ModelPath, StructureChange, Widget,
 };
 use ui_app::application::WindowRole;
-use ui_app::component_lifecycle::ComponentLifecycle;
-use ui_app::application_view::{ApplicationFocusRestore, ApplicationLocalView, ApplicationViewState};
+use ui_app::application_view::{
+    ApplicationFocusRestore, ApplicationLocalView, ApplicationViewState,
+};
 use ui_app::automerge::{AutoCommit, ObjId};
+use ui_app::component_lifecycle::ComponentLifecycle;
 use ui_app::mount::{MountCx, Mounted, SaveIndicator, Staged, Stages};
 use ui_app::resource::ResourceSaveStatus;
 use ui_app::view::ThawError;
@@ -230,9 +232,7 @@ impl Decorator for LaunchedRoot {
     fn needs_redraw(&self) -> bool {
         self.present.needs_redraw()
             || self.content.needs_redraw()
-            || self
-                .save
-                .needs_redraw(tilo_process_services::time::now())
+            || self.save.needs_redraw(tilo_process_services::time::now())
     }
 
     fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
@@ -293,8 +293,7 @@ impl Staged for LaunchedRoot {
 
 impl ComponentLifecycle for LaunchedRoot {
     fn take_save_status_presentation(&mut self) -> bool {
-        self.save
-            .needs_redraw(tilo_process_services::time::now())
+        self.save.needs_redraw(tilo_process_services::time::now())
     }
 }
 
@@ -315,7 +314,8 @@ impl PublishesResources for LaunchedRoot {
         // The view publishes what its instance holds, never a document action: those would be the
         // window's record, which a mounted window has none of. One naming the root joins it.
         let mut resources = Vec::new();
-        for extra in ui_app::widget::resources::resources_for(self.content.as_ref(), presence, doc) {
+        for extra in ui_app::widget::resources::resources_for(self.content.as_ref(), presence, doc)
+        {
             let extra = outside_document(extra);
             if extra.id == own.id {
                 own = joined(own, extra);
@@ -587,9 +587,7 @@ pub fn prepare(
 /// Where a window no runtime connected keeps its files when nothing handed it a connection: a
 /// profile of this device's own, as a `--data-dir` launch keeps them.
 fn kept_on_this_device(app: &str) -> Option<std::path::PathBuf> {
-    if ui_app::launch::connection_handed()
-        || ui_app::application::NativeProcess::connected()
-    {
+    if ui_app::launch::connection_handed() || ui_app::application::NativeProcess::connected() {
         return None;
     }
     tilo_paths::data_dir().map(|data| data.join(app))

@@ -52,8 +52,8 @@ fn references_and_times_read_for_the_reader_at_every_size_and_theme() {
     let out = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("richtext-shots");
     for (size, viewport) in [("desktop", (1280, 800)), ("phone", (420, 860))] {
         for (theme, dark) in [("light", false), ("dark", true)] {
-            let mut app = TestApp::capture_at(Some("mentions"), viewport)
-                .expect("the scenario stages");
+            let mut app =
+                TestApp::capture_at(Some("mentions"), viewport).expect("the scenario stages");
             app.harness().set_theme(if dark {
                 ui::Theme::dark()
             } else {

@@ -307,8 +307,7 @@ impl MountIdentity {
             device_id: resolved.device_id,
             workspace: resolved.workspace_id,
             author,
-            instance: tilo_ui::window_link::requested_instance()
-                .unwrap_or(resolved.instance_id),
+            instance: tilo_ui::window_link::requested_instance().unwrap_or(resolved.instance_id),
         })
     }
 

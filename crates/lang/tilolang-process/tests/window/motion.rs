@@ -285,11 +285,7 @@ fn reach_delete(app: &mut TestApp, title: &str) -> Delete {
 }
 
 /// Press what `reach_delete` reached, at `at`.
-fn press_delete(
-    app: &mut TestApp,
-    remove: &Delete,
-    at: tilo_process_services::time::Instant,
-) {
+fn press_delete(app: &mut TestApp, remove: &Delete, at: tilo_process_services::time::Instant) {
     let [x, y, w, h] = match remove {
         Delete::Button(rect) | Delete::Row(rect) => *rect,
     };

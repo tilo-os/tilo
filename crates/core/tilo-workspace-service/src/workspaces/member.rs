@@ -3725,10 +3725,8 @@ pub(crate) mod recalls {
 
 /// The frames a member copy kept and could not take in yet, by line and number, with their
 /// authors ([`HostedWorkspace::unopened`]).
-pub(super) type Unopened = std::collections::BTreeMap<
-    (tilo_peer_state::store::Lineage, u64),
-    ([u8; 32], NeighbourMsg),
->;
+pub(super) type Unopened =
+    std::collections::BTreeMap<(tilo_peer_state::store::Lineage, u64), ([u8; 32], NeighbourMsg)>;
 
 impl HostedWorkspace {
     /// Keep `author`'s write `message`, which this copy could not take in, to try again as this

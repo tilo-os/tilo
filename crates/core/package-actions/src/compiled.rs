@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-
 /// The directory, under the device's data home, the compiled modules are kept in: the one a
 /// launcher mounts read-only for the processes that run them.
 pub const DIR: &str = "tilolang-compiled";
@@ -198,7 +197,10 @@ pub fn compile_installed(root: &Path) {
 /// Compile every package the store at `root` holds that `before` did not, `before` being the
 /// package ids and roots it had before a change: what an install brought is machine code by the
 /// time anything opens it, whichever program made the change.
-pub(crate) fn compile_new_installed(target: &crate::Target<'_>, before: &std::collections::BTreeSet<String>) {
+pub(crate) fn compile_new_installed(
+    target: &crate::Target<'_>,
+    before: &std::collections::BTreeSet<String>,
+) {
     let Some(compiler) = compiler() else {
         return;
     };

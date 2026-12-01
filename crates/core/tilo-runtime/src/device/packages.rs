@@ -531,9 +531,8 @@ impl PackageCache {
         let root = cache_root().ok_or("this account has no data directory to keep packages in")?;
         let content = Arc::new(DeviceContent::at(&device_content(&root)));
         let personal = !tilo_api::daemon::system_daemon();
-        let cache = Arc::clone(CACHE.get_or_init(|| {
-            Arc::new(Self::new(device, personal, &root, content))
-        }));
+        let cache =
+            Arc::clone(CACHE.get_or_init(|| Arc::new(Self::new(device, personal, &root, content))));
         // The packages installed here before this daemon ran are compiled now, on a thread of
         // their own: an app a test device or another process installed opens on machine code,
         // as one this daemon installed does, and the start waits for no compile.

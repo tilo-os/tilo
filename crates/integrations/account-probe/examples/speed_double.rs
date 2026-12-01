@@ -71,13 +71,16 @@ fn stood_in() -> Result<Infallible, String> {
     let (certificate, tls) = stand_in::tls_for(names)?;
     std::fs::write(&certificate_file, stand_in::pem(&certificate))
         .map_err(|error| format!("cannot write {certificate_file}: {error}"))?;
-    let listener = TcpListener::bind(&https)
-        .map_err(|error| format!("cannot listen on {https}: {error}"))?;
+    let listener =
+        TcpListener::bind(&https).map_err(|error| format!("cannot listen on {https}: {error}"))?;
     let at = listener
         .local_addr()
         .map_err(|error| format!("cannot read where {https} listens: {error}"))?;
     println!("speed double: HTTPS at {at} ({COLO})");
-    println!("{}", serde_json::json!({ "https": at.to_string(), "colo": COLO }));
+    println!(
+        "{}",
+        serde_json::json!({ "https": at.to_string(), "colo": COLO })
+    );
     for tcp in listener.incoming().flatten() {
         let tls = Arc::clone(&tls);
         std::thread::spawn(move || answered(tcp, &tls));
@@ -97,7 +100,10 @@ fn answered(tcp: std::net::TcpStream, tls: &Arc<rustls::ServerConfig>) {
         return;
     };
     let mut line = head.lines().next().unwrap_or_default().split_whitespace();
-    let (method, target) = (line.next().unwrap_or_default(), line.next().unwrap_or_default());
+    let (method, target) = (
+        line.next().unwrap_or_default(),
+        line.next().unwrap_or_default(),
+    );
     let length = head
         .lines()
         .find_map(|line| {
@@ -119,7 +125,13 @@ fn answered(tcp: std::net::TcpStream, tls: &Arc<rustls::ServerConfig>) {
                 Ok(read) => left = left.saturating_sub(read as u64),
             }
         }
-        respond(&mut stream, 200, "application/json", &b"{\"ok\":true}"[..], 0);
+        respond(
+            &mut stream,
+            200,
+            "application/json",
+            &b"{\"ok\":true}"[..],
+            0,
+        );
         return;
     }
     if method == "GET" && target.starts_with("/__down") {
@@ -142,7 +154,9 @@ fn answered(tcp: std::net::TcpStream, tls: &Arc<rustls::ServerConfig>) {
 }
 
 /// The request's head up to its empty line, read whole or not at all.
-fn request_head(stream: &mut rustls::StreamOwned<rustls::ServerConnection, std::net::TcpStream>) -> Option<String> {
+fn request_head(
+    stream: &mut rustls::StreamOwned<rustls::ServerConnection, std::net::TcpStream>,
+) -> Option<String> {
     let mut request = Vec::new();
     let mut buffer = [0_u8; 1024];
     while request.len() < 16 * 1024 {
@@ -177,7 +191,10 @@ cf-meta-colo: {COLO}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
     let mut left = zeros;
     while left > 0 {
         let write = usize::try_from(left.min(piece.len() as u64)).unwrap_or(0);
-        if stream.write_all(piece.get(..write).unwrap_or_default()).is_err() {
+        if stream
+            .write_all(piece.get(..write).unwrap_or_default())
+            .is_err()
+        {
             return;
         }
         left = left.saturating_sub(write as u64);

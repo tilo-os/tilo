@@ -37,11 +37,7 @@ fn menu_items(session: &mut Session) -> Vec<String> {
 /// the press made: the chord reaches the box, and the words' menu opens inside the window.
 #[test]
 fn a_chord_pressed_straight_after_the_shells_press_opens_the_words_menu() {
-    let mut session = Session::open(
-        SLIDES,
-        "ada",
-        Window::live,
-    );
+    let mut session = Session::open(SLIDES, "ada", Window::live);
     session.settle();
     press_from_the_shell(&mut session, "Add slide");
     session.settle();

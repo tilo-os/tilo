@@ -527,8 +527,8 @@ fn the_home_list_shows_the_inbox_tasks_of_a_busy_week() {
     // Today, what is due after it in Upcoming.
     tilo_process_services::time::testing::with_wall(local(7, 1, (9, 0, 0)), || {
         crate::support::installed("tasks");
-        let mut app = TestApp::capture_at(Some("a busy week"), DESKTOP)
-            .expect("the scenario stages");
+        let mut app =
+            TestApp::capture_at(Some("a busy week"), DESKTOP).expect("the scenario stages");
         settle(&mut app);
         click_item(&mut app, "Inbox");
         let names: Vec<Option<String>> = accessible(&mut app)
@@ -626,8 +626,7 @@ fn open_menu(app: &mut TestApp) -> Option<[f64; 4]> {
 fn a_row_menu_opened_from_the_keyboard_stands_under_that_row() {
     let _settled = ui::motion::testing::settled();
     crate::support::installed("tasks");
-    let mut app =
-        TestApp::capture_at(Some("a busy week"), DESKTOP).expect("the scenario stages");
+    let mut app = TestApp::capture_at(Some("a busy week"), DESKTOP).expect("the scenario stages");
     settle(&mut app);
     // Choosing a place leaves the task the scenario showed open, as a person does.
     click_item(&mut app, "Today");
@@ -670,8 +669,8 @@ fn the_today_list_takes_in_tomorrows_task_when_the_persons_midnight_passes() {
     // 23:59 on the scenario's day: "Reply to Mia" is due tomorrow, so Today leaves it out.
     let mut app = with_wall(before, || {
         crate::support::installed("tasks");
-        let mut app = TestApp::capture_at(Some("a busy week"), DESKTOP)
-            .expect("the scenario stages");
+        let mut app =
+            TestApp::capture_at(Some("a busy week"), DESKTOP).expect("the scenario stages");
         settle(&mut app);
         // Choosing a place leaves the task the scenario showed open.
         click_item(&mut app, "Today");

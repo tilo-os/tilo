@@ -23,8 +23,8 @@ struct Typesetting;
 
 impl EngineHost for Typesetting {
     fn call(&self, _app: &str, op: &str, input: &str) -> Result<String, String> {
-        let ask: serde_json::Value =
-            serde_json::from_str(input).map_err(|why| format!("an ask this engine does not read: {why}"))?;
+        let ask: serde_json::Value = serde_json::from_str(input)
+            .map_err(|why| format!("an ask this engine does not read: {why}"))?;
         let source = ask
             .get("source")
             .and_then(serde_json::Value::as_str)
@@ -102,7 +102,9 @@ fn press_anywhere(session: &mut Session, name: &str) {
             panic!("the window shows no {name:?} that clicks; it shows {shown:?}")
         })
         .0;
-    session.window.a11y_action(node, &ui::a11y::Action::Activate);
+    session
+        .window
+        .a11y_action(node, &ui::a11y::Action::Activate);
 }
 
 /// Every label the window's tree says to a reader.
@@ -133,14 +135,19 @@ fn a_heading_typed_into_a_document_is_listed_in_its_outline() {
     session
         .window
         .press_key(ui::winit::keyboard::NamedKey::Enter);
-    session.window.press_key(ui::winit::keyboard::NamedKey::Enter);
+    session
+        .window
+        .press_key(ui::winit::keyboard::NamedKey::Enter);
     session.window.type_text("Hello from Typst.");
     session.settle();
     // The document typesets as its source moves, as the app's own trigger does: asked here so
     // the test reads the answer rather than waiting a second for it.
     let host = session.instance_host();
     let library = host.root_of(TYPST).expect("the library");
-    let documents = host.runtime().read(&library, "documents").expect("the documents");
+    let documents = host
+        .runtime()
+        .read(&library, "documents")
+        .expect("the documents");
     let tilolang_tilo::runtime::Value::List(documents) = documents else {
         panic!("the library lists its documents: {documents:?}");
     };

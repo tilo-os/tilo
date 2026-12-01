@@ -27,8 +27,8 @@ use tilo_action_policy::{
     authorship,
 };
 use tilo_member_types::MemberId;
-use tilolang_runtime::meta::Meta;
 use tilolang_runtime::authority::Reach;
+use tilolang_runtime::meta::Meta;
 use tilolang_runtime::{ActionInfo, Actor, Authority, Decision, ModuleHash, Refusal};
 
 use crate::meta::{MetaExt as _, action_kind};
@@ -310,7 +310,8 @@ impl Authority for TiloAuthority {
     /// device says, and until it has, the effect waits. A decided ask is a refusal in words until
     /// a real ask path exists, so an effect neither waits forever nor refuses silently.
     fn may_reach(&self, app: &str, capability: &str) -> Option<Reach> {
-        let denied = format!("this workspace does not let {app} use {capability}, so nothing went out");
+        let denied =
+            format!("this workspace does not let {app} use {capability}, so nothing went out");
         let state = self.state.borrow();
         if !state
             .outside
@@ -331,9 +332,9 @@ impl Authority for TiloAuthority {
                         Answer::Allow => Reach::Allowed,
                         // The real ask path is a later diff: until then the ask is a refusal in
                         // words, so the effect does not wait with nothing on screen.
-                        Answer::Ask => Reach::Refused(format!(
-                            "{app} needs your OK to use {capability}"
-                        )),
+                        Answer::Ask => {
+                            Reach::Refused(format!("{app} needs your OK to use {capability}"))
+                        }
                         Answer::Deny => Reach::Refused(denied),
                     })
                 }
@@ -1017,10 +1018,21 @@ mod tests {
             "the app's other capability still goes"
         );
         let whole = with(vec![deny("mail-denied")]);
-        assert_eq!(whole.may_reach(APP, "smtp.send").map(|r| r.allows()), Some(false));
-        assert_eq!(whole.may_reach(APP, "imap.search").map(|r| r.allows()), Some(false));
+        assert_eq!(
+            whole.may_reach(APP, "smtp.send").map(|r| r.allows()),
+            Some(false)
+        );
+        assert_eq!(
+            whole.may_reach(APP, "imap.search").map(|r| r.allows()),
+            Some(false)
+        );
         // A capability no package declared never goes, granted or not.
-        assert_eq!(with(Vec::new()).may_reach(APP, "music.stream").map(|r| r.allows()), Some(false));
+        assert_eq!(
+            with(Vec::new())
+                .may_reach(APP, "music.stream")
+                .map(|r| r.allows()),
+            Some(false)
+        );
     }
 
     /// A decided ask neither waits nor refuses silently: until a real ask path exists it is a

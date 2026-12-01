@@ -756,8 +756,7 @@ impl AppConstructionInputs {
         presence.add_own_identity(identity.author.clone());
         services.presence_ctx = ConstructionValue::Ready(presence);
         services.local_author = ConstructionValue::Ready(identity.author.clone());
-        services.surface_id =
-            ConstructionValue::Ready(format!("mounted:{}", identity.instance));
+        services.surface_id = ConstructionValue::Ready(format!("mounted:{}", identity.instance));
         services
     }
 

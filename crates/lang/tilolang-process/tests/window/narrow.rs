@@ -78,11 +78,7 @@ const LANDING_FRAMES: usize = 3;
 
 /// Take the frames the window asks for until `within` has passed, then the frames landing
 /// owes: the window asks for no frame now, and none for a while after. Idle is zero frames.
-fn assert_settles(
-    app: &mut TestApp,
-    within: tilo_process_services::time::Duration,
-    what: &str,
-) {
+fn assert_settles(app: &mut TestApp, within: tilo_process_services::time::Duration, what: &str) {
     frames_until(app, later(within));
     for _ in 0..LANDING_FRAMES {
         if demands_frame(&app.harness().frame_schedule()) {

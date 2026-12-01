@@ -67,8 +67,8 @@ fn an_answer_is_a_live_view_over_other_apps_at_every_size_and_theme() {
 #[test]
 fn a_written_view_is_html_on_the_page() {
     crate::support::installed_beside("views", &["tasks"]);
-    let mut app = TestApp::capture_at(Some("a release answer"), (1280, 800))
-        .expect("the scenario stages");
+    let mut app =
+        TestApp::capture_at(Some("a release answer"), (1280, 800)).expect("the scenario stages");
     app.harness()
         .settle_for_capture(tilo_process_services::time::Duration::from_millis(600));
     app.harness().relayout();

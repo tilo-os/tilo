@@ -137,9 +137,12 @@ mod cases {
                     Self::picked("/chosen/alpha", "deep", true, 0),
                     Self::picked("/chosen/alpha", "one.bin", false, 100),
                 ]),
-                "/chosen/alpha/deep" => {
-                    Ok(vec![Self::picked("/chosen/alpha/deep", "two.bin", false, 1_000)])
-                }
+                "/chosen/alpha/deep" => Ok(vec![Self::picked(
+                    "/chosen/alpha/deep",
+                    "two.bin",
+                    false,
+                    1_000,
+                )]),
                 "/chosen/beta" => Ok(vec![Self::picked("/chosen/beta", "three.bin", false, 5)]),
                 other => Err(format!("{other}: it is not granted")),
             }

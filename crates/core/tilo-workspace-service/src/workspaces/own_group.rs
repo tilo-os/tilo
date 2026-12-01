@@ -120,10 +120,7 @@ impl Workspaces {
             .workspace(workspace)
             .await
             .map_err(|error| error.to_string())?;
-        let person = self
-            .member_identity()?
-            .cert
-            .user_public_key;
+        let person = self.member_identity()?.cert.user_public_key;
         let keys = self
             .device_keys()
             .ok_or("this device keeps no keys, so it founds no group")?;

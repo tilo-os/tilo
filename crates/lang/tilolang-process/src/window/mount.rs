@@ -108,27 +108,33 @@ impl Mounted for TlMount {
 /// The window's view: the one whose instance its host runs, or one running its instance in this
 /// process.
 fn view(cx: &MountCx<'_>) -> Box<dyn Widget> {
-        super::i18n::ensure();
-        let hosted = super::hosted::is_hosted();
-        let window = if hosted {
-            Some(super::hosted::HostedWindow::new(super::hosted::window_instance()))
-        } else {
-            in_process(cx.me().id(), cx.workspace().unwrap_or_default(), &cx.files())
-        };
-        let Some(mut window) = window else {
-            return ui::framework::failed(super::i18n::t("tilolang-open-failed"));
-        };
-        window.present_saves(cx.saves());
-        // A window whose instance this process runs reaches its origins' services through the
-        // connectors the device's daemon runs, over the connection the launch handed this
-        // process. A hosted window's instance runs in the session's host, which has its own.
-        if !hosted && cx.mode().is_live() {
-            window.attach_handed_origins();
-        }
-        // A search hit, or an agent's `open`, shows the resource it names.
-        if let Some(reveals) = window.reveals() {
-            cx.on_open(move |anchor: &str| reveals.borrow_mut().push(anchor.to_owned()));
-        }
+    super::i18n::ensure();
+    let hosted = super::hosted::is_hosted();
+    let window = if hosted {
+        Some(super::hosted::HostedWindow::new(
+            super::hosted::window_instance(),
+        ))
+    } else {
+        in_process(
+            cx.me().id(),
+            cx.workspace().unwrap_or_default(),
+            &cx.files(),
+        )
+    };
+    let Some(mut window) = window else {
+        return ui::framework::failed(super::i18n::t("tilolang-open-failed"));
+    };
+    window.present_saves(cx.saves());
+    // A window whose instance this process runs reaches its origins' services through the
+    // connectors the device's daemon runs, over the connection the launch handed this
+    // process. A hosted window's instance runs in the session's host, which has its own.
+    if !hosted && cx.mode().is_live() {
+        window.attach_handed_origins();
+    }
+    // A search hit, or an agent's `open`, shows the resource it names.
+    if let Some(reveals) = window.reveals() {
+        cx.on_open(move |anchor: &str| reveals.borrow_mut().push(anchor.to_owned()));
+    }
     Box::new(window)
 }
 
@@ -195,8 +201,9 @@ fn register_surface() {
 
 /// The scenario names of `meta`, kept for the process (a mount lists them statically).
 fn scenario_names(meta: &tilolang_tilo::tilolang::PackageMeta) -> &'static [&'static str] {
-    static NAMES: OnceLock<std::sync::Mutex<std::collections::HashMap<String, &'static [&'static str]>>> =
-        OnceLock::new();
+    static NAMES: OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, &'static [&'static str]>>,
+    > = OnceLock::new();
     let mut names = NAMES
         .get_or_init(std::sync::Mutex::default)
         .lock()

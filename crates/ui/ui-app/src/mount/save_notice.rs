@@ -32,7 +32,10 @@ fn retries() -> MutexGuard<'static, Retries> {
 
 /// A click on "Try again", from whatever thread the platform reports it.
 fn activated(uri: &str) {
-    let Some(id) = uri.strip_prefix(RETRY).and_then(|id| id.parse::<u64>().ok()) else {
+    let Some(id) = uri
+        .strip_prefix(RETRY)
+        .and_then(|id| id.parse::<u64>().ok())
+    else {
         return;
     };
     let mut retries = retries();
@@ -109,7 +112,6 @@ impl SaveNotices {
         }
         asked
     }
-
 }
 
 impl Drop for SaveNotices {

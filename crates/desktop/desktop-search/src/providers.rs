@@ -3203,10 +3203,7 @@ mod tests {
         );
         assert_eq!(
             rows(banners, "banners"),
-            [(
-                "Notification banners".to_owned(),
-                serde_json::json!({})
-            )],
+            [("Notification banners".to_owned(), serde_json::json!({}))],
             "an on-off setting is left to the row that flips it in place"
         );
     }

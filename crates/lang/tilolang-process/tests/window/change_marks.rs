@@ -153,8 +153,7 @@ impl Driven for TestApp {
 /// The package `name` installed and its scenario `scenario` staged at `viewport`, at rest.
 pub(crate) fn staged(name: &str, scenario: &str, viewport: (u32, u32)) -> TestApp {
     crate::support::installed(name);
-    let mut app =
-        TestApp::capture_at(Some(scenario), viewport).expect("the scenario stages");
+    let mut app = TestApp::capture_at(Some(scenario), viewport).expect("the scenario stages");
     at_rest(&mut app);
     app
 }

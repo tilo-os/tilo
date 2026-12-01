@@ -444,15 +444,10 @@ impl LaunchSpec {
         if let Some(mount) = self.mount {
             let prepared = mount.prepare(args)?;
             let author = prepared.plan.identity.author.clone();
-            let mut driver = Driver::for_mounted(
-                prepared.root,
-                viewport,
-                prepared.runner_inputs,
-                author,
-            );
-            let staged = args.shots.is_some()
-                || args.responsive_matrix.is_some()
-                || args.headless.is_some();
+            let mut driver =
+                Driver::for_mounted(prepared.root, viewport, prepared.runner_inputs, author);
+            let staged =
+                args.shots.is_some() || args.responsive_matrix.is_some() || args.headless.is_some();
             if staged
                 && let Err(source) =
                     crate::mount::stage(&mut driver, mount, args.scenario.as_deref())
@@ -776,7 +771,11 @@ fn capture_every_scenario(
     let scenarios: Vec<Option<&str>> = if spec.declared_scenarios().is_empty() {
         vec![None]
     } else {
-        spec.declared_scenarios().iter().copied().map(Some).collect()
+        spec.declared_scenarios()
+            .iter()
+            .copied()
+            .map(Some)
+            .collect()
     };
     for (index, scenario) in scenarios.into_iter().enumerate() {
         let name = scenario.unwrap_or("default");
@@ -1164,25 +1163,24 @@ fn dispatch_definition_with(
     let prepare = spec
         .component_host
         .ok_or(LaunchError::MissingComponentHost)?;
-    let mut prepared =
-        match tilo_startup_metrics::span("app-prepare", || {
-            let definition = spec.definition().ok_or(LaunchError::MissingComponentHost)?;
-            prepare(definition, args)
-        }) {
-            Ok(prepared) => prepared,
-            Err(LaunchError::Record(error)) if args.headless.is_some() => {
-                eprintln!("headless: state open failed: {error}");
-                return Ok(DefinitionDispatch::Headless(3));
-            }
-            Err(LaunchError::ResourceNotHere) => {
-                let parts = construction.map(|construction| construction.into_parts());
-                return Err(match parts {
-                    Some((Some(manager), Some(scope))) => Unbuilt::NotHere { manager, scope },
-                    _ => Unbuilt::Failed(LaunchError::ResourceNotHere),
-                });
-            }
-            Err(error) => return Err(error.into()),
-        };
+    let mut prepared = match tilo_startup_metrics::span("app-prepare", || {
+        let definition = spec.definition().ok_or(LaunchError::MissingComponentHost)?;
+        prepare(definition, args)
+    }) {
+        Ok(prepared) => prepared,
+        Err(LaunchError::Record(error)) if args.headless.is_some() => {
+            eprintln!("headless: state open failed: {error}");
+            return Ok(DefinitionDispatch::Headless(3));
+        }
+        Err(LaunchError::ResourceNotHere) => {
+            let parts = construction.map(|construction| construction.into_parts());
+            return Err(match parts {
+                Some((Some(manager), Some(scope))) => Unbuilt::NotHere { manager, scope },
+                _ => Unbuilt::Failed(LaunchError::ResourceNotHere),
+            });
+        }
+        Err(error) => return Err(error.into()),
+    };
     if let Some(scale) = args.text_scale {
         prepared.runner_inputs.text_renderer.set_text_scale(scale);
     }

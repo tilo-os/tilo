@@ -1122,13 +1122,20 @@ fn a_bar_and_controls_published_before_the_window_shows_are_taken() {
     session
         .desktop()
         .with_policy(|policy| policy.map(window_of(11, PROBE, pid)).unwrap());
-    until(&mut session, "the window's bar and controls are taken", |session| {
-        session.accessible_labels().iter().any(|label| label == "Save")
-            && session
-                .controls()
+    until(
+        &mut session,
+        "the window's bar and controls are taken",
+        |session| {
+            session
+                .accessible_labels()
                 .iter()
-                .any(|control| control.name == "Documents")
-    });
+                .any(|label| label == "Save")
+                && session
+                    .controls()
+                    .iter()
+                    .any(|control| control.name == "Documents")
+        },
+    );
 
     press(&mut session, "Save");
     session
@@ -1143,9 +1150,7 @@ fn a_bar_and_controls_published_before_the_window_shows_are_taken() {
             } if id == "save"
         )
     };
-    let documents = |told: &FloatingSurfaceHostMessage| {
-        matches!(told, FloatingSurfaceHostMessage::PressTarget { name, .. } if name == "Documents")
-    };
+    let documents = |told: &FloatingSurfaceHostMessage| matches!(told, FloatingSurfaceHostMessage::PressTarget { name, .. } if name == "Documents");
     let told = host_frames(&mut session, &mut connection, |told| {
         told.iter().any(saved) && told.iter().any(documents)
     });

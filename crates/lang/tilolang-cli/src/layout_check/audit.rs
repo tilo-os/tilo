@@ -1911,7 +1911,13 @@ impl Walk<'_> {
             let hit = semantics
                 .bounds
                 .map_or(own, |bounds| own.union(bounds.to_rect()));
-            self.small(node, keys, hit, (min, min), &format!("{:?}", semantics.role));
+            self.small(
+                node,
+                keys,
+                hit,
+                (min, min),
+                &format!("{:?}", semantics.role),
+            );
         }
         // The one exception to a finger's minimum, as the HIG names it: an on-screen keyboard's
         // keys stand ten to a phone's row, so across its row a key needs the pointer's minimum;

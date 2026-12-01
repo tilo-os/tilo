@@ -1200,11 +1200,7 @@ fn a_key_after_a_pressed_control_waits_for_the_frame_the_press_changed() {
         after_input: None,
     }]);
     app.layout.structure_dirty = true;
-    app.surface_input(
-        &Window,
-        synthetic_input::char_key("A"),
-        false,
-    );
+    app.surface_input(&Window, synthetic_input::char_key("A"), false);
     assert_eq!(
         keys.get(),
         0,

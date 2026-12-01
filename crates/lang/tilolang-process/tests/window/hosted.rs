@@ -116,8 +116,6 @@ mod calculator;
 mod calendar;
 #[path = "hosted/code_editor.rs"]
 mod code_editor;
-#[path = "hosted/slides_words.rs"]
-mod slides_words;
 #[path = "hosted/counter.rs"]
 mod counter;
 #[path = "hosted/history.rs"]
@@ -146,6 +144,8 @@ mod presence;
 mod selection;
 #[path = "hosted/shortcuts.rs"]
 mod shortcuts;
+#[path = "hosted/slides_words.rs"]
+mod slides_words;
 #[path = "hosted/tasks_board.rs"]
 mod tasks_board;
 #[cfg(target_os = "linux")]

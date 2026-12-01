@@ -293,10 +293,7 @@ impl Manifest {
             // A manifest of no chunks seals nothing: there are no stored bytes for its overhead
             // to describe, so an empty file's is 0. A manifest with chunks names the bytes its
             // sealing adds to each, which is never none.
-            if overhead > 256
-                || (overhead == 0 && count > 0)
-                || entry.get(28..) != Some(&[0; 4])
-            {
+            if overhead > 256 || (overhead == 0 && count > 0) || entry.get(28..) != Some(&[0; 4]) {
                 return Err(Malformed("invalid sealed chunk layout"));
             }
             Some(SealedChunks {

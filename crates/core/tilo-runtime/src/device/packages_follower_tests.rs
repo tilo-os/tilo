@@ -920,7 +920,10 @@ fn a_start_compiles_the_packages_installed_before_it() {
     assert_eq!(modules.len(), 2, "its module and its import");
     // A device that starts over that store has a cache of its own, holding none of them.
     configure(&mut env, "start-data");
-    let start = dir.path().join("start-data").join(package_actions::compiled::DIR);
+    let start = dir
+        .path()
+        .join("start-data")
+        .join(package_actions::compiled::DIR);
     for module in &modules {
         assert!(
             tilo_wasm_aot::kept_in(&start, module).is_none(),

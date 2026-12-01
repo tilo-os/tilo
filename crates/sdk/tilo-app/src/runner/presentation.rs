@@ -7,11 +7,7 @@ use tilo_ui_base::presence::PresenceCtx;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{Theme, text_render::TextRenderer};
 use ui_app::automerge::AutoCommit;
-use ui_app::vello::{
-    Scene,
-    kurbo::Affine,
-    peniko::Color,
-};
+use ui_app::vello::{Scene, kurbo::Affine, peniko::Color};
 
 pub(crate) struct Presentation {
     store: Option<tilo_content::ContentStore>,

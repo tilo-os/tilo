@@ -496,20 +496,23 @@ async fn a_change_of_keys_tries_only_what_the_copy_could_not_open() {
     let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
     let home_device = hex::encode(home.workspaces().signing_device().cert.device_public_key);
     let tried = || crate::workspaces::member::recalls::tried_of(&workspace);
-    tilo_test_env::within("the desk keeps the home device's note for its keys", async {
-        loop {
-            let waiting = desk.workspaces().still_arriving().waits.iter().any(|wait| {
-                wait.workspace == workspace
-                    && wait.device == home_device
-                    && wait.what == WaitingFor::Keys
-                    && wait.label == "home"
-            });
-            if waiting && !tried().is_empty() {
-                return;
+    tilo_test_env::within(
+        "the desk keeps the home device's note for its keys",
+        async {
+            loop {
+                let waiting = desk.workspaces().still_arriving().waits.iter().any(|wait| {
+                    wait.workspace == workspace
+                        && wait.device == home_device
+                        && wait.what == WaitingFor::Keys
+                        && wait.label == "home"
+                });
+                if waiting && !tried().is_empty() {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
+        },
+    )
     .await;
     let before_the_keys = tried().len();
 

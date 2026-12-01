@@ -86,7 +86,10 @@ impl Clone for Stages {
 
 /// Run every live callback of `list`, in registration order. The list is taken first so a callback
 /// may register another without a reentrant borrow.
-fn run_live<F: ?Sized>(list: &RefCell<Vec<(Weak<()>, Box<F>)>>, mut call: impl FnMut(&mut F)) -> bool {
+fn run_live<F: ?Sized>(
+    list: &RefCell<Vec<(Weak<()>, Box<F>)>>,
+    mut call: impl FnMut(&mut F),
+) -> bool {
     let mut current = std::mem::take(&mut *list.borrow_mut());
     let mut ran = false;
     current.retain_mut(|(alive, callback)| {
@@ -184,11 +187,7 @@ pub trait Mounted: Sync {
     ///
     /// # Errors
     /// The scene did not run whole, in the words of the step that failed and why.
-    fn scenario_input(
-        &self,
-        scenario: Option<&str>,
-        driver: &mut Driver,
-    ) -> Result<(), String> {
+    fn scenario_input(&self, scenario: Option<&str>, driver: &mut Driver) -> Result<(), String> {
         let _ = (scenario, driver);
         Ok(())
     }
@@ -303,10 +302,7 @@ impl MountCx<'_> {
 
     /// Show what a search hit or an agent's `open` names: `open` runs with its anchor and may
     /// refuse it by returning `Err`.
-    pub fn on_open<O: tilo_resource::Outcome>(
-        &self,
-        mut open: impl FnMut(&str) -> O + 'static,
-    ) {
+    pub fn on_open<O: tilo_resource::Outcome>(&self, mut open: impl FnMut(&str) -> O + 'static) {
         self.plan.stages.push_opener(
             Rc::downgrade(&self.plan.alive),
             Box::new(move |anchor| {
@@ -428,7 +424,13 @@ pub fn icon(mount: &dyn Mounted) -> IconDescriptor {
     IconDescriptor::Named(
         mount
             .icon()
-            .unwrap_or_else(|| mount.app_id().rsplit('.').next().unwrap_or_else(|| mount.app_id()))
+            .unwrap_or_else(|| {
+                mount
+                    .app_id()
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or_else(|| mount.app_id())
+            })
             .to_owned(),
     )
 }

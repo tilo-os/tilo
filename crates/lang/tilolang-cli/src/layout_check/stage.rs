@@ -2592,7 +2592,10 @@ mod tests {
                 for problem in crate::layout_check::audit::inspect(
                     root,
                     (layout.size.width, layout.size.height),
-                    Some(crate::layout_check::audit::Targets::touch(48.0, &layout.theme())),
+                    Some(crate::layout_check::audit::Targets::touch(
+                        48.0,
+                        &layout.theme(),
+                    )),
                     layout.display_scale,
                 )
                 .into_iter()
@@ -2651,7 +2654,10 @@ mod tests {
             for problem in crate::layout_check::audit::inspect(
                 root,
                 (width, height),
-                Some(crate::layout_check::audit::Targets::touch(48.0, &layout.theme())),
+                Some(crate::layout_check::audit::Targets::touch(
+                    48.0,
+                    &layout.theme(),
+                )),
                 layout.display_scale,
             )
             .into_iter()

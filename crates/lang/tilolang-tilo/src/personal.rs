@@ -707,7 +707,8 @@ mod tests {
             theirs
                 .slots
                 .iter()
-                .any(|slot| slot.state == "find" && slot.value == Value::Json(Box::new(found.clone()))),
+                .any(|slot| slot.state == "find"
+                    && slot.value == Value::Json(Box::new(found.clone()))),
             "the find is the document it was kept as: {:?}",
             theirs.slots
         );
