@@ -108,6 +108,13 @@ d-odtjqdx5 = Show a setting
 
 d-odtjqdx5-setting = Einstellung
 
+d-qpnnpj3z = Einen Agenten zeigen
+    .doc = Einen der Agenten des Arbeitsbereichs unter Personen und Zugriff zeigen, wie ein Link auf ihn es tut (`settings://workspace/agent/<id>`). Von einem Agenten, den der Arbeitsbereich nicht mehr hat, weil er entfernt wurde, während der Link unterwegs war, oder nie einer seiner Agenten war, heißt es, dass er fort ist, und das Fenster bleibt, wie es war.
+    .w-this-agent-is-no-longer-in = Dieser Agent ist nicht mehr im Arbeitsbereich
+
+d-qpnnpj3z-a = Agent
+d-ooddk4fg = Einen Agenten zeigen
+
 d-lws47jli = Keep processors free
     .doc = Die Prozessoren, die dieses Gerät für die Personen daran freihält: der Anteil des Schiebereglers, ganz gemacht.
 

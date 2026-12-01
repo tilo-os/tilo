@@ -420,19 +420,27 @@ impl Instance {
 
     /// Show `target` where the window's list shows it: what the root view answers for an item of
     /// its type (`on show`) in its own state, so a list opens the item's row where it stands and
-    /// the window follows the item to the place it belongs to. Whether the view opened it there;
-    /// an item of a kind it does not list opens nowhere.
+    /// the window follows the item to the place it belongs to. Whether the view answered for it
+    /// there; an item of a kind it does not list opens nowhere. A view whose answer refuses the
+    /// item (its action's `require`: an agent the workspace no longer holds) has answered: the
+    /// window says why, as it says why a press of the view's was refused, and opens nothing.
     pub(super) fn show_in_place(&mut self, target: &ResourceRef) -> bool {
-        let shown = self
+        let answered = self
             .root
             .as_ref()
-            .is_some_and(|root| match root.view.borrow().show(target) {
-                Ok(shown) => shown,
-                Err(error) => {
-                    tracing::warn!(%error, "a view did not show an item");
-                    false
-                }
-            });
+            .map(|root| root.view.borrow().show(target));
+        let shown = match answered {
+            None | Some(Ok(false)) => false,
+            Some(Ok(true)) => true,
+            Some(Err(tilolang_runtime::RuntimeError::Trap(why))) => {
+                self.notice(Words::Plain(why), ui::NoticeKind::Error);
+                return true;
+            }
+            Some(Err(error)) => {
+                tracing::warn!(%error, "a view did not show an item");
+                false
+            }
+        };
         if shown && let Some(root) = self.root.as_mut() {
             root.in_place = Some(target.clone());
         }

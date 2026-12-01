@@ -2160,6 +2160,32 @@ impl Instance {
         });
     }
 
+    /// What the window says of an open of `anchor` that named nothing (`error`). A record a
+    /// reading listed, gone since a link to it was made, is said gone in the view's own words when
+    /// its answer for the record's kind refuses it (`require`); anything else could not be
+    /// opened. Nothing is shown either way.
+    fn named_nothing(&mut self, host: &Host, anchor: &str, through_a_view: bool, error: &str) {
+        let refused = (!through_a_view)
+            .then(|| host.gone_record(anchor))
+            .flatten()
+            .and_then(|record| {
+                let root = self.root.as_ref()?;
+                let refused = root.view.borrow().refuses_to_show(&record);
+                refused
+                    .inspect_err(|error| {
+                        tracing::warn!(%error, "a view did not answer for an item");
+                    })
+                    .ok()
+                    .flatten()
+            });
+        if let Some(why) = refused {
+            self.notice(Words::Plain(why), ui::NoticeKind::Error);
+        } else {
+            tracing::warn!(%error, "a search hit named nothing in the workspace");
+            self.notice(Words::phrase("tilolang-open-failed"), ui::NoticeKind::Error);
+        }
+    }
+
     /// What the person asked for did not happen, for `why`, and the window says so: the
     /// document's changes stay on this device (the workspace refused them for good), an undo or
     /// redo failed (somebody else having changed the document since is never a failure: undo
@@ -2244,10 +2270,7 @@ impl Instance {
                     }
                     self.commit_planned();
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "a search hit named nothing in the workspace");
-                    self.notice(Words::phrase("tilolang-open-failed"), ui::NoticeKind::Error);
-                }
+                Err(error) => self.named_nothing(&host, anchor, open.view().is_some(), &error),
             }
         }
         // What a chosen action made shows where the window shows its kind, and nowhere else: a

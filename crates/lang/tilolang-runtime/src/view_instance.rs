@@ -877,20 +877,50 @@ impl ViewInstance {
     ///
     /// # Errors
     ///
-    /// As an invocation.
+    /// As an invocation. What the answer runs first refuses the item (its `require`: an agent
+    /// the workspace no longer holds) as a [`RuntimeError::Trap`] of the requirement's words, as
+    /// a control bound to it says them, and nothing of it runs.
     pub fn show(&self, target: &ResourceRef) -> Result<bool, RuntimeError> {
-        let Some(root) = self.live.bound(crate::live::ROOT) else {
+        let Some(aref) = self.answer_to_show(target)? else {
             return Ok(false);
         };
+        if let Some(reason) = self.refusal_of(&aref) {
+            return Err(RuntimeError::Trap(reason));
+        }
+        self.run(&aref)?;
+        self.place_asks.set(self.place_asks.get().wrapping_add(1));
+        Ok(true)
+    }
+
+    /// Why the view's answer to showing `target` would refuse it, in its `require`'s words,
+    /// without running any of it: what a window says of an item it was asked to show that is no
+    /// longer there (an agent taken out of the workspace while a link to it was on its way).
+    /// `None` when the view answers for no item of its type, or would take it.
+    ///
+    /// # Errors
+    ///
+    /// The view's answer could not be made.
+    pub fn refuses_to_show(&self, target: &ResourceRef) -> Result<Option<String>, RuntimeError> {
+        Ok(self
+            .answer_to_show(target)?
+            .and_then(|aref| self.refusal_of(&aref)))
+    }
+
+    /// The action the root view's `on show` for `target`'s type makes of it, its states read;
+    /// `None` when the view answers for no item of that type.
+    fn answer_to_show(&self, target: &ResourceRef) -> Result<Option<ActionRef>, RuntimeError> {
+        let Some(root) = self.live.bound(crate::live::ROOT) else {
+            return Ok(None);
+        };
         let Some(pkg) = self.core.registry.borrow().package(&root.target.module) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(show) = pkg
             .view(&root.target.view)
             .and_then(|view| view.shows.iter().find(|show| show.ty == target.ty))
             .cloned()
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let item = Value::Ref(crate::value::RefValue {
             target: Rc::new(target.clone()),
@@ -911,9 +941,15 @@ impl ViewInstance {
             ));
         };
         self.read_states(&mut aref)?;
-        self.run(&aref)?;
-        self.place_asks.set(self.place_asks.get().wrapping_add(1));
-        Ok(true)
+        Ok(Some(aref))
+    }
+
+    /// Why the action `aref` would be refused now, as its first action's `require` says it.
+    fn refusal_of(&self, aref: &ActionRef) -> Option<String> {
+        match self.core.unmet(aref.acting(), &self.live.viewer) {
+            Ok(Some(reason)) | Err(crate::engine::HostFail::Trap(reason)) => Some(reason),
+            Ok(None) | Err(crate::engine::HostFail::Suspend) => None,
+        }
     }
 
     /// Take the window to its place `place`, by its name or its id: what the view's `on show

@@ -427,6 +427,27 @@ impl Host {
     /// (`windows-apps/adobe-reader`): the record, as the reading gives it a reference (its own
     /// id), and the type the reading's list declares for it.
     fn reading_plan(&self, app: &str, anchor: &str) -> Option<OpenPlan> {
+        let (record, listed) = self.reading_record(anchor)?;
+        listed.then(|| OpenPlan {
+            app: app.to_owned(),
+            target: Some(record),
+            view: None,
+        })
+    }
+
+    /// The record `anchor` names in a device reading that no longer lists it (taken out while a
+    /// link to it was on its way), or never did: a reference of the one type the reading lists,
+    /// which a window asked to show it says is gone, in its own words
+    /// ([`tilolang_runtime::ViewInstance::refuses_to_show`]). `None` when the reading lists it,
+    /// or lists records of more than one type.
+    #[must_use]
+    pub fn gone_record(&self, anchor: &str) -> Option<ResourceRef> {
+        self.reading_record(anchor)
+            .and_then(|(record, listed)| (!listed).then_some(record))
+    }
+
+    /// The record `anchor` names in a device reading, and whether the reading lists it now.
+    fn reading_record(&self, anchor: &str) -> Option<(ResourceRef, bool)> {
         let (doc, item) = tilolang_runtime::value::split_id(anchor)?;
         let item = item?;
         // The package that publishes the reading `doc`, by the id it publishes it under.
@@ -447,29 +468,37 @@ impl Host {
                 .reading(&ResourceRef::root(doc, root.ty.clone()))?;
             // The field of the reading that lists the record, by the key the reading holds it
             // under: one holding a list with the record's id in it.
-            let key = json
-                .as_object()?
-                .iter()
-                .find(|(_, list)| {
-                    list.as_array().is_some_and(|items| {
+            let key = json.as_object()?.iter().find_map(|(key, list)| {
+                list.as_array()
+                    .is_some_and(|items| {
                         items
                             .iter()
                             .any(|held| held.get("id").and_then(Json::as_str) == Some(item))
                     })
-                })
-                .map(|(key, _)| key.as_str())?;
-            let field = reading
-                .fields
-                .iter()
-                .find(|field| field.id.rsplit('.').next() == Some(key))?;
-            let ty = listed_type(meta, &field.ty)?;
+                    .then_some(key.as_str())
+            });
+            let ty = if let Some(key) = key {
+                let field = reading
+                    .fields
+                    .iter()
+                    .find(|field| field.id.rsplit('.').next() == Some(key))?;
+                listed_type(meta, &field.ty)?
+            } else {
+                // Listed nowhere: the record is of the one type the reading lists, if it lists
+                // only one.
+                let mut listed = reading
+                    .fields
+                    .iter()
+                    .filter_map(|field| listed_type(meta, &field.ty));
+                let only = listed.next()?;
+                if listed.any(|other| other != only) {
+                    return None;
+                }
+                only
+            };
             // A reading names a record it lists by its own id (`foreign::Decoder`), so the
             // record is the resource that id names, of the type the list declares.
-            return Some(OpenPlan {
-                app: app.to_owned(),
-                target: Some(ResourceRef::root(item, ty)),
-                view: None,
-            });
+            return Some((ResourceRef::root(item, ty), key.is_some()));
         }
         None
     }

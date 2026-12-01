@@ -311,3 +311,48 @@ fn each_window_keeps_its_own_place() {
         "the other window was asked for no place"
     );
 }
+
+/// What the window says in its bar, taken down once read so the next is the next said.
+fn said() -> Option<String> {
+    let notice = ui::window_toolbar::notice()?;
+    ui::window_toolbar::withdraw(&notice);
+    Some(notice.text)
+}
+
+#[test]
+fn a_link_to_an_agent_that_is_gone_says_so() {
+    let compiled = Rc::new(crate::settings_panes::settings().1);
+    let store = tilolang_tilo::resources::ResourceStore::in_memory();
+    let (mut window, mut drawn) = window(&compiled, &store);
+    drawn.present_in_window_bar();
+    show_page(&mut window, &mut drawn, "appearance");
+    let host = window.host().expect("the host");
+    let root = host.root_of("so.tilo.settings").expect("Settings' root");
+    let history = host.runtime().versions(&root).expect("its history").len();
+    let gone = Some("This agent is no longer in the workspace".to_owned());
+    let _ = said();
+
+    // A link to an agent the workspace never held says so, and the window stays as it was.
+    follow(&mut window, &mut drawn, "nobody");
+    assert_eq!(said(), gone, "the link says the agent is gone");
+
+    // An agent taken out while the link to it was on its way: the same.
+    let mut agents: serde_json::Value =
+        serde_json::from_str(crate::settings_workspace::AGENTS).expect("the agents read");
+    agents["agents"] = serde_json::Value::Array(Vec::new());
+    crate::fixtures::set_reading(&host, "workspace:tilo.workspace.agent", &agents);
+    exchange(&mut window, &mut drawn);
+    follow(&mut window, &mut drawn, "a1");
+    assert_eq!(said(), gone, "the link says the agent is gone");
+
+    assert_eq!(
+        host.runtime().versions(&root).expect("its history").len(),
+        history,
+        "a link to no agent opens no page"
+    );
+    assert_eq!(
+        kept(&window),
+        Some(Value::text("")),
+        "the window keeps no place for an agent that is gone"
+    );
+}

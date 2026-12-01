@@ -79,7 +79,7 @@ view settings_window(s: Settings) {
     state place: Text = ""
     // An agent, shown in Settings (`settings://workspace/agent/<id>`), is its entry under People
     // and access, with what it may do.
-    on show(a: workspace.Agent): open_pane("workspace").then(set(place, "agent/{a.id}"))
+    on show(a: workspace.Agent): show_agent(a).then(set(place, "agent/{a.id}"))
     ui.NavShell(
         content_kind: .page,
         title: pane_title(s.pane),
@@ -2757,6 +2757,17 @@ fn pane_of_setting(setting: Text) -> Text {
 action open_pane(page: Text = "appearance") -> Settings (label: "Show a settings page") {
     let s = root Settings
     s.pane = pane_of_page(page)
+    s
+}
+
+/// Show one of the workspace's agents under People and access, as a link to it does
+/// (`settings://workspace/agent/<id>`). An agent the workspace no longer holds, taken out while
+/// the link was on its way or never one of its agents, is said to be gone, and the window stays
+/// as it was.
+action show_agent(a: workspace.Agent) -> Settings (label: "Show an agent") {
+    require workspace.agents.agents.any(held -> held.id == a.id) "This agent is no longer in the workspace"
+    let s = root Settings
+    s.pane = pane_of_page("workspace")
     s
 }
 
