@@ -3978,18 +3978,7 @@ impl ServiceWorkspaceActions {
         caller: &Caller,
         id: &InvocationId,
     ) -> Option<Pending<()>> {
-        // Taken before the state is read, so a move in between still wakes the follow.
-        let mut moved = self.shared.moved.subscribe();
-        if let Some(change) = self.as_host(certificate).next_change(caller, id) {
-            return Some(change);
-        }
-        if self.log().get(caller, id)?.is_terminal() {
-            return None;
-        }
-        Some(self.spawn(async move {
-            // Bounded, as a waiter's deadline is only checked when woken.
-            let _ = tokio::time::timeout(FOLLOW_WAKE, moved.changed()).await;
-        }))
+        self.as_host(certificate).next_change(caller, id)
     }
 
     /// The answer `work` gives, on the server's runtime: a workspace is decided
@@ -4177,6 +4166,8 @@ impl ActionProvider for InWorkspace {
     }
 
     fn next_change(&self, caller: &Caller, id: &InvocationId) -> Option<Pending<()>> {
+        // Taken before the state is read, so a move in between still wakes the follow.
+        let mut moved = self.server.shared.moved.subscribe();
         // A result that moves is read again as it moves.
         let live = self
             .server
@@ -4196,7 +4187,16 @@ impl ActionProvider for InWorkspace {
             }));
         }
         if !self.server.follows_mcp(caller, id) {
-            return None;
+            // A call under way, or one that waits for its person, moves when its work ends or
+            // they answer: a follow waits for that rather than asking again at once, which on
+            // the runtime that does the work would leave the work no turn to end on.
+            if self.server.log().get(caller, id)?.is_terminal() {
+                return None;
+            }
+            return Some(self.server.spawn(async move {
+                // Bounded, as a waiter's deadline is only checked when woken.
+                let _ = tokio::time::timeout(FOLLOW_WAKE, moved.changed()).await;
+            }));
         }
         let workspaces = self.server.shared.workspaces.get()?.upgrade()?;
         let mut changes = workspaces.inner.mcp_server.changes();

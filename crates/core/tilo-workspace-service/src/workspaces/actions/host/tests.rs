@@ -906,6 +906,89 @@ async fn an_agents_delete_waits_for_its_persons_yes_and_their_device_signs_it() 
     serving.shutdown().await;
 }
 
+/// A follow of a host operation that waits for its person waits until it moves: it is not
+/// answered at once with what its follower already saw, so a caller following it on one thread
+/// leaves that thread to the work that answers it. The person's yes wakes it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_follow_of_a_call_that_waits_for_its_person_waits_for_it_to_move() {
+    use crate::workspaces::fixtures::{device_cert, shared};
+    use tilo_actions::remote::UpdateMark;
+    let serving_state = tempfile::tempdir().unwrap();
+    let (serving, _, created, _) = shared(serving_state.path(), "Plans", 50).await;
+    let workspaces = serving.workspaces();
+    crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .expect("the person's own workspace is founded here");
+    let (_, agent) = device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "agent",
+        tilo_user_identity::DeviceCapabilities::agent_grant(
+            tilo_user_identity::AgentScope::AllWorkspaces,
+        ),
+    );
+    let agents_caller = tilo_workspace_join::key_caller::caller_of_key_here(&agent);
+    let host = super::super::tests::host_dispatch(workspaces);
+    let delete = host_request(DELETE_WORKSPACE, json!({ "workspace": created.workspace }));
+    let invocation = delete.invocation;
+    let approve = agents_delete_approve(workspaces, &host, (&agent, &agents_caller), delete).await;
+    let provider = host.as_host(&agent);
+    let waiting = provider
+        .observe(&agents_caller, &invocation)
+        .expect("the agent's delete is known to it");
+    assert!(
+        !waiting.is_terminal(),
+        "it waits for its person: {waiting:?}"
+    );
+    let follow = tilo_action_calls::serve(
+        &provider,
+        &agents_caller,
+        RemoteActionMessage::Observe {
+            correlation: 1,
+            invocation,
+            wait_ms: Some(30_000),
+            seen: Some(UpdateMark::of(&waiting.update)),
+        },
+    )
+    .expect("the follow is served");
+    let (sender, mut answered) = tokio::sync::oneshot::channel();
+    follow.then(move |answer| {
+        let _ = sender.send(answer);
+    });
+    // The host's own work runs on this one thread too: a follow answered at once would be
+    // answered before the host had a turn.
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        matches!(
+            answered.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ),
+        "nothing moved, so the follow still waits"
+    );
+    let owner = SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes();
+    let on_the_host = Caller::authenticated(owner, workspaces.device_cert().device_public_key);
+    crate::workspaces::fixtures::settled(workspaces.resolve_asked(&on_the_host, &approve))
+        .await
+        .expect("allowed, the delete goes on");
+    let moved = tilo_test_env::within("the yes wakes the follow", answered)
+        .await
+        .expect("the follow is answered")
+        .expect("the follow answers");
+    let RemoteActionMessage::Update {
+        state: Some(state), ..
+    } = moved
+    else {
+        panic!("the follow answers the call's state: {moved:?}");
+    };
+    assert_ne!(
+        UpdateMark::of(&state.update),
+        UpdateMark::of(&waiting.update),
+        "it answers once the call moved"
+    );
+    serving.shutdown().await;
+}
+
 /// An agent's delete of its person's workspace, said yes to on a device other than its host's:
 /// as a host that is none of the person's devices (a hosting provider's server), the host signs
 /// nothing itself. The device they answer on signs the deletion with their yes, the host carries
