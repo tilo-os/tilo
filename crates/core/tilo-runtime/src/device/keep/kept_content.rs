@@ -63,6 +63,7 @@ use neighbour_wire::content::{MAX_CONTENT_BYTES, PIECE_BYTES, Piece};
 use tilo_fs::content::Manifest;
 use tilo_lock::MutexRecover as _;
 use tilo_peer_state::peer_handle;
+use tracing::Instrument as _;
 
 use tilo_action_policy::content::{ContentLimit, ContentPolicy, KeptLimits};
 
@@ -1019,6 +1020,7 @@ impl KeptContent {
             .collect::<BTreeSet<String>>()
             .into_iter()
             .collect();
+        let looked = tracing::trace_span!("server.has_many").entered();
         let kept: BTreeSet<String> = match store.as_ref() {
             Some(store) => {
                 let asked: Vec<&str> = named.iter().map(String::as_str).collect();
@@ -1032,7 +1034,9 @@ impl KeptContent {
             }
             None => BTreeSet::new(),
         };
+        drop(looked);
         let kept_here = |hash: &str| kept.contains(hash);
+        let sorting = tracing::trace_span!("server.sort_pushed").entered();
         let Some(Sorted {
             mut refused,
             turned_away,
@@ -1042,6 +1046,8 @@ impl KeptContent {
         else {
             return;
         };
+        drop(sorting);
+        let holding = tracing::trace_span!("server.hold").entered();
         let mut answered = Vec::with_capacity(held.len());
         let mut entries = Vec::new();
         for (app, hash) in held {
@@ -1055,6 +1061,7 @@ impl KeptContent {
         for (app, hash) in turned_away {
             self.answer_refused(workspace, from, &app, &hash);
         }
+        drop(holding);
         let taken = self.take_whole(workspace, from, whole, &limits, now, &mut refused);
         if !refused.is_empty() {
             self.record_refusals(workspace, refused);
@@ -1068,6 +1075,7 @@ impl KeptContent {
     /// to be written to the store: each one that hashes to its address and
     /// fits `limits`, and the others refused into `refused`, their pusher told
     /// so. Whether any was taken.
+    #[tracing::instrument(level = "trace", name = "server.take_whole", skip_all)]
     fn take_whole(
         &self,
         workspace: &str,
@@ -1708,11 +1716,14 @@ impl KeptContent {
             return;
         };
         let workspaces = self.workspaces.clone();
-        tokio::spawn(async move {
-            if let Err(error) = workspaces.tell_members(workspace_id, kept).await {
-                tracing::debug!(%error, "the host's word that it keeps pushed content did not go out");
+        tokio::spawn(
+            async move {
+                if let Err(error) = workspaces.tell_members(workspace_id, kept).await {
+                    tracing::debug!(%error, "the host's word that it keeps pushed content did not go out");
+                }
             }
-        });
+            .instrument(tracing::trace_span!("server.tell_pusher")),
+        );
     }
 }
 

@@ -86,6 +86,7 @@ use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 use tilo_server_protocol::ended::WorkspaceDeletion;
 use tilo_server_protocol::refusal::Refusal;
 use tokio::sync::{broadcast, watch};
+use tracing::Instrument as _;
 use web_time::SystemTime;
 
 /// ALPN of a direct link between two devices of one workspace, on which each
@@ -3039,6 +3040,7 @@ impl DirectSync {
     /// Serve the link `dialed` named, the host having admitted its device with
     /// `scope` ([`Serving::admitting`]).
     #[cfg(not(target_arch = "wasm32"))]
+    #[tracing::instrument(level = "trace", name = "link.serve", skip_all)]
     async fn serve_as(
         &self,
         transport: &dyn Transport,
@@ -4497,7 +4499,9 @@ impl DirectSync {
             return std::future::pending().await;
         };
         while let Some(authored) = read_authored(&mut recv).await? {
-            self.take_content(remote, admit, authored).await;
+            self.take_content(remote, admit, authored)
+                .instrument(tracing::trace_span!("link.take_content"))
+                .await;
         }
         std::future::pending().await
     }
@@ -6372,7 +6376,8 @@ async fn write_authored(send: &mut StreamSend, authored: &Authored) -> Result<()
 /// other side finished its stream.
 async fn read_authored(recv: &mut StreamRecv) -> Result<Option<Authored>, String> {
     match crate::frames::read_frame(recv, MAX_FRAME_BYTES).await? {
-        Some(bytes) => decode_authored(&bytes)
+        Some(bytes) => tracing::trace_span!("link.decode")
+            .in_scope(|| decode_authored(&bytes))
             .map(|(from, message)| {
                 Some(Authored {
                     from,
