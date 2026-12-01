@@ -862,3 +862,17 @@ types = [
   "tilo-runtime-portal/src/origin_connector.rs:Ready",
   "tilo-runtime-portal/src/origin_connector.rs:Attach",
 ]
+
+[[layout]]
+format = "process link"
+version = 10
+digest = "dd2c2f25901e9829"
+what = """every packet on a process link: the daemon's and a session's to a tilolang process or window (ToProcess, among them an instance's request, which says whether it runs a member's page on its own memory alone, whose installed apps, workspace content and providers' packages travel sealed beside it, a workspace's content when it moves, the workspace's members when they move, and a spare window's binding with the person's chooser), its answers (FromProcess), the device's processes link (ToDevice, FromDevice, among them a session following which of its windows' instances must move to another process) and an origin connector's (Ready, Attach)"""
+types = [
+  "tilo-runtime-portal/src/process_link.rs:ToProcess",
+  "tilo-runtime-portal/src/process_link.rs:FromProcess",
+  "tilo-runtime-portal/src/device_processes.rs:ToDevice",
+  "tilo-runtime-portal/src/device_processes.rs:FromDevice",
+  "tilo-runtime-portal/src/origin_connector.rs:Ready",
+  "tilo-runtime-portal/src/origin_connector.rs:Attach",
+]

@@ -39,8 +39,8 @@ mode = "host"
 [sandbox.portals]
 
 [sandbox.services]
-collab = "optional@71"
-tilo-fs = "optional@71"
+collab = "optional@72"
+tilo-fs = "optional@72"
 
 [entrypoint]
 runtime = "tilolang/0.1.0+tilolang"

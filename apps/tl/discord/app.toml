@@ -17,7 +17,7 @@ connection = true
 # (`TILO_SVC_NATIVE_FD`, `callLane`) to an app that names it, and the bridge opens the call's
 # lane over it.
 [sandbox.services]
-native = "required@71"
+native = "required@72"
 
 # What a device must give before it takes the held connection.
 [capabilities]
