@@ -22,6 +22,7 @@
 //! `TILO_FILES_SPEED_SPANS` (another) reports how long the move spent in each span it enables,
 //! such as `tilo_fs=trace,tilo_content=trace` for the content path's.
 
+use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 use std::sync::Arc;
@@ -121,10 +122,8 @@ fn plain_copies(plain: &Path, names: &[String]) -> (Duration, Duration) {
     (fastest, slowest)
 }
 
-/// The CPU time this process used so far, user and system: what the move costs whatever else
-/// the machine runs meanwhile.
-fn cpu_used() -> Duration {
-    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+/// The CPU time a process used so far, user and system, read from its `stat`.
+fn cpu_of(stat: &str) -> Duration {
     // The fields after the command's name, which is in parentheses and may hold spaces: user
     // and system time are the 12th and 13th of them, in ticks of 1/100 s.
     let after = stat.rsplit_once(')').map_or("", |(_, after)| after);
@@ -135,6 +134,42 @@ fn cpu_used() -> Duration {
         .filter_map(|field| field.parse::<u64>().ok())
         .sum();
     Duration::from_millis(ticks.saturating_mul(10))
+}
+
+/// The CPU time this process used so far, and each of its child processes': the workers that
+/// apply what a peer sends, each a process of its own. What the move costs whatever else the
+/// machine runs meanwhile.
+type CpuUsed = (Duration, BTreeMap<u32, Duration>);
+
+fn cpu_used() -> CpuUsed {
+    let own = cpu_of(&std::fs::read_to_string("/proc/self/stat").unwrap_or_default());
+    let mut children = BTreeMap::new();
+    for task in std::fs::read_dir("/proc/self/task")
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let listed = std::fs::read_to_string(task.path().join("children")).unwrap_or_default();
+        for pid in listed
+            .split_whitespace()
+            .filter_map(|pid| pid.parse::<u32>().ok())
+        {
+            if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+                children.insert(pid, cpu_of(&stat));
+            }
+        }
+    }
+    (own, children)
+}
+
+/// The CPU time used since `before`: this process's, and its children's together.
+fn cpu_since(before: &CpuUsed) -> (Duration, Duration) {
+    let (own, children) = cpu_used();
+    let workers = children
+        .iter()
+        .map(|(pid, used)| used.saturating_sub(before.1.get(pid).copied().unwrap_or_default()))
+        .sum();
+    (own.saturating_sub(before.0), workers)
 }
 
 /// Copy every file under `from` into `to` the plain way: each is read, streamed over a loopback
@@ -227,7 +262,7 @@ fn init_speed_log() -> Option<Arc<SpanTimes>> {
 /// How often each span was entered, how long it was in and how much of that its thread ran, by
 /// name, across every thread.
 #[derive(Default)]
-struct SpanTimes(std::sync::Mutex<std::collections::BTreeMap<&'static str, Spent>>);
+struct SpanTimes(std::sync::Mutex<BTreeMap<&'static str, Spent>>);
 
 #[derive(Default)]
 struct Spent {
@@ -328,7 +363,8 @@ struct Figures {
     copied: usize,
     copied_in: Duration,
     naming_took: Option<Duration>,
-    cpu: Duration,
+    /// The CPU this process used, and its workers beside it.
+    cpu: (Duration, Duration),
     arrived: usize,
     took: Duration,
     rate: f64,
@@ -371,11 +407,13 @@ fn move_report(figures: &Figures) -> String {
         "{} files, {pieces} pieces, {} MB: the plain copy took {copy_took:.2?} at its fastest \
          ({} copies, the slowest {copy_slowest:.2?}); the move copied {copied} into the folder in \
          {copied_in:.2?}, its tree named them all at the server after {naming_took:.2?}, and the \
-         server {move_took}, using {cpu:.2?} of CPU; a record written meanwhile took \
-         {live:.2?}",
+         server {move_took}, using {:.2?} of CPU and {:.2?} more in its workers; a record \
+         written meanwhile took {live:.2?}",
         files,
         total / 1_000_000,
         COPIES * 2,
+        cpu.0,
+        cpu.1,
     )
 }
 
@@ -739,7 +777,7 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     // is there, not only that the laptop heard it was.
     let lacking: Vec<String> = blobs.into_iter().filter(|blob| !kept.has(blob)).collect();
     let took = started.elapsed();
-    let cpu = cpu_used().saturating_sub(cpu_before);
+    let cpu = cpu_since(&cpu_before);
     plain.copy_again();
     let copy_took = plain.fastest;
     let allowed = copy_took.saturating_mul(WITHIN_COPY).max(AT_LEAST);
