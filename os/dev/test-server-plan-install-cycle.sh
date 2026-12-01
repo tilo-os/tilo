@@ -612,17 +612,25 @@ installer_said() {
 }
 # The machine's boot asks one of the owner's devices to release its unlock half
 # (`tilo.device#releaseHalf`) in an asked record: its invocation and the workspace it waits in,
-# once it waits. The listing is kept as evidence of what asked.
+# once it waits. The device keeps that record in the person's own workspace, which is not the
+# one the owner's session has open, so each workspace of theirs is read by its id, as the
+# certify ask is. The listings are kept as evidence of what asked.
 await_owner_unlock_ask() {
-  local label=$1 listed="$out/owner-unlock-$1.json" found="" installer=1 rc
+  local label=$1 listed="$out/owner-unlock-$1" found="" installer=1 rc workspace
   local deadline=$((SECONDS + ${TILO_SERVER_CYCLE_ASK_SECONDS:-1200}))
   while [ "$SECONDS" -lt "$deadline" ]; do
-    owner_cmd tilo read invocations/workspace --json > "$listed" 2>/dev/null || true
-    found="$(jq -r '[.items // [] | .[]
-        | select(.status == "waiting")
-        | select((.asked.action // .action // "") | endswith("#releaseHalf"))][0]
-        | select(.) | "\(.id) \(.asked.workspace)"' "$listed" 2>/dev/null || true)"
-    [ -z "$found" ] || { printf '%s\n' "$found"; return 0; }
+    owner_cmd tilo do 'account/workspaces#list' --json > "$listed-workspaces.json" \
+      2> "$listed-workspaces.err" || true
+    for workspace in $(jq -r '.result.workspaces // [] | .[].id' "$listed-workspaces.json" \
+        2>/dev/null || true); do
+      owner_cmd tilo invocations -w "$workspace" --limit 200 --json \
+        > "$listed-$workspace.json" 2> "$listed-$workspace.err" || true
+      found="$(jq -r '[.items // [] | .[]
+          | select(.status == "waiting")
+          | select((.asked.action // .action // "") | endswith("#releaseHalf"))][0]
+          | select(.) | "\(.id) \(.asked.workspace // "'"$workspace"'")"' "$listed-$workspace.json" 2>/dev/null || true)"
+      [ -z "$found" ] || { printf '%s\n' "$found"; return 0; }
+    done
     # Before the first boot, the installer still finishing the install may stop on its own error.
     if [ -n "$installer" ]; then
       rc=0; installer_stopped || rc=$?
