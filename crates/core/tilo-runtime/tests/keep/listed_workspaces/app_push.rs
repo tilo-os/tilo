@@ -33,6 +33,47 @@ fn kept_of(version: u8) -> String {
         .expect("the fixture is a surface")
 }
 
+/// A package file of [`APP`] at v2, carrying the surface the release names, signed by a key of
+/// its own: what a developer's push keeps in the workspace. Answers the file, its package root
+/// and its publisher, as the release names them.
+fn v2_package() -> (Vec<u8>, String, String) {
+    let key = ed25519_dalek::SigningKey::from_bytes(&[0x51; 32]);
+    let publisher = hex::encode(key.verifying_key().to_bytes());
+    let identity = tilo_app_package::SigningIdentity::from_signing_key(key);
+    let directory = tempfile::tempdir().unwrap();
+    let payload = directory.path().join("payload");
+    std::fs::create_dir_all(payload.join("bin")).unwrap();
+    std::fs::write(payload.join("bin/probe"), b"program").unwrap();
+    std::fs::write(payload.join("surface.json"), kept_of(2)).unwrap();
+    let manifest = tilo_app_package::Manifest::from_toml_str(&format!(
+        r#"[package]
+id = "{APP}"
+version = "2.0.0-dev.1"
+kind = "app"
+
+[publisher]
+identity = "ed25519:{publisher}"
+signature = ""
+
+[sandbox]
+namespaces = []
+seccomp = "tilo-default"
+landlock = "strict"
+
+[sandbox.net]
+mode = "off"
+
+[entrypoint]
+bin = "bin/probe"
+type = "gui"
+"#
+    ))
+    .unwrap();
+    let packed = tilo_app_package::pack(&payload, &manifest, &identity).unwrap();
+    let bytes = tilo_app_package::tapp::to_bytes(&packed.meta, Some(&packed)).unwrap();
+    (bytes, packed.id().to_hex(), publisher)
+}
+
 /// The topic the workspace's host keeps, as a member reads it.
 async fn hosted_topic(
     workspaces: &tilo_workspace_service::workspaces::Workspaces,
@@ -133,7 +174,7 @@ async fn a_member_follows_the_version_the_workspace_runs_and_its_held_edit_goes_
     .await;
 
     // Ada hands the workspace her v2 package and makes it the workspace's version.
-    let package = b"a developer's v2 build of the fixture app".repeat(9000);
+    let (package, root, publisher) = v2_package();
     let file = workspaces
         .keep_app_file(&workspace.workspace, &package)
         .unwrap();
@@ -148,8 +189,8 @@ async fn a_member_follows_the_version_the_workspace_runs_and_its_held_edit_goes_
             "app": APP,
             "version": "2.0.0-dev.1",
             "surface": hex::encode(surface_of(2)),
-            "package": hex::encode([2_u8 ^ 0xff; 32]),
-            "publisher": hex::encode(laptop.cert.user_public_key),
+            "package": root,
+            "publisher": publisher,
             "file": file,
             "dev": true,
         });

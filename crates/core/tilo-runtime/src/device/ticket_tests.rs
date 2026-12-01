@@ -2440,17 +2440,22 @@ async fn a_secret_handed_once(
     let cached = format!("{:?}", cached.update);
     assert!(cached.contains("given"), "{cached}");
     assert!(!cached.contains(&secret), "{action} cached its answer");
+    // The answer is cached as it completes; the dispatch's own record of the call follows.
+    let answered =
+        tilo_test_env::wait_for("the call's answer reaches the device's invocations", || {
+            invocations
+                .observe(person, &invocation)
+                .map(|state| state.update)
+        });
     assert_eq!(
-        invocations
-            .observe(person, &invocation)
-            .map(|state| state.update),
-        Some(InvocationUpdate::Succeeded {
+        answered,
+        InvocationUpdate::Succeeded {
             invocation,
             output: tilo_actions::ActionOutput {
                 value: Some(json!({ "given": true })),
                 resources: Vec::new(),
             },
-        }),
+        },
         "{action}'s record says it was given"
     );
     let recorded = invocations

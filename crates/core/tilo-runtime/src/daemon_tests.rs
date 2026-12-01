@@ -3651,9 +3651,71 @@ fn the_accounts_person_answers_the_token_and_the_seat_that_made_them_links() {
         !answered.contains(&other_secret),
         "another person's part names its secret to this account: {answered}"
     );
+    let arriving = answered
+        .split("\"token\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the daemon answers this account its own secret")
+        .to_owned();
+    // That secret is this account's alone: another account redeeming it is refused, so it can
+    // never make a link as another person.
+    let refused_elsewhere = founding_ask(
+        founded.uid + 1,
+        &founded.socket,
+        &json!({"native": "shells#link", "token": arriving}),
+    );
+    assert!(
+        refused_elsewhere["error"]
+            .as_str()
+            .is_some_and(|why| why.contains("another account")),
+        "another account redeems this account's secret: {refused_elsewhere}"
+    );
+    // Redeemed by its own account while another person's part serves, it waits for the services
+    // that serve this account's own person, and links as that person, never as the part serving
+    // then ([0x52; 32]).
+    let (socket, uid, redeeming) = (founded.socket.clone(), founded.uid, arriving.clone());
+    let redeeming = std::thread::spawn(move || {
+        founding_ask(
+            uid,
+            &socket,
+            &json!({"native": "shells#link", "token": redeeming}),
+        )
+    });
     let serving = Arc::new(Linked::default());
     serving.person(founded.person);
     founded.native.seats.serve(Arc::clone(&serving) as _);
+    let linked = redeeming.join().expect("the redemption answers");
+    assert!(
+        linked["error"].is_null(),
+        "the account's own secret links its seat: {linked}"
+    );
+    let who = founding_ask(
+        founded.uid,
+        &founded.socket,
+        &json!({"native": "account#who"}),
+    );
+    assert_eq!(
+        who["person"].as_str(),
+        Some(hex::encode(founded.person).as_str()),
+        "the link is this account's own person: {who}"
+    );
+    assert_ne!(
+        who["person"].as_str(),
+        Some(hex::encode([0x52; 32]).as_str()),
+        "the secret never links as the other person: {who}"
+    );
+    // It is spent as it links: redeeming it again makes no second seat.
+    let spent = founding_ask(
+        founded.uid,
+        &founded.socket,
+        &json!({"native": "shells#link", "token": arriving}),
+    );
+    assert!(
+        spent["error"]
+            .as_str()
+            .is_some_and(|why| why.contains("taken already")),
+        "the secret is one-use: {spent}"
+    );
     let token = sign_in()
         .split("\"token\":\"")
         .nth(1)
