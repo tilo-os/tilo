@@ -439,6 +439,33 @@ tilo_test_env::scenario! {
         assert_eq!(ti.value(), "Hello world");
     }
 
+    phase a_person_typing_keeps_their_place_when_another_members_words_arrive;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut ti = TextInput::local().with_initial_value("bread");
+        ti.set_focus(true);
+        ti.apply_layout_external(Rect::new(0.0, 0.0, 300.0, 40.0));
+        let mut doc = AutoCommit::new();
+        // The person goes to the start, and another member's words land at the end.
+        ti.core.set_caret(0);
+        ti.set_text("bread today");
+        assert_eq!(ti.cursor_pos(), 0, "words after the caret leave it where it was");
+        assert!(drive(
+            &mut ti,
+            &mut doc,
+            &WindowEvent::Ime(winit::event::Ime::Commit("Oat ".into())),
+            mods(false, false),
+        ));
+        assert_eq!(ti.value(), "Oat bread today");
+        // Words before the caret move it along with the text it stood in.
+        ti.set_text("Fresh Oat bread today");
+        assert_eq!(ti.cursor_pos(), "Fresh Oat ".len());
+        // A field nobody is editing starts its caret where it always did.
+        ti.set_focus(false);
+        ti.set_text("rye");
+        assert_eq!(ti.cursor_pos(), "rye".len());
+    }
+
     phase ime_preedit_is_shaped_underlined_and_committed_without_touching_the_document;
     {
         let _settled = tilo_ui_base::motion::testing::settled();

@@ -1581,13 +1581,26 @@ impl TextInput {
             return;
         }
         self.pending_paste = None;
+        // A person editing the field keeps their place when its text changes under them (another
+        // member's words arriving): the caret and selection move with the text around them, so
+        // what they type next lands where they were typing.
+        let kept = (self.is_focused && !self.read_only).then(|| {
+            let selection = self.core.selection();
+            (
+                moved_through(&self.text, s, selection.anchor),
+                moved_through(&self.text, s, selection.cursor),
+            )
+        });
         if self.holds_secret() {
             self.text.zeroize();
             self.last_notified_text.zeroize();
         }
         self.text = s.to_string();
         self.core.collapse();
-        self.core.set_caret(self.caret_for_value());
+        match kept {
+            Some((anchor, cursor)) => self.core.set_selection(anchor, cursor),
+            None => self.core.set_caret(self.caret_for_value()),
+        }
         self.clamp_to_text();
         self.scroll_x = 0.0;
         self.dirty = false;
@@ -6551,5 +6564,30 @@ impl TextInput {
     #[must_use]
     pub fn test_is_dragging(&self) -> bool {
         self.is_dragging
+    }
+}
+
+/// Where the byte `at` of `was` stands in `now`: before what changed it stays, after it it moves
+/// by what the change added or took away, and inside it it goes to the change's end.
+fn moved_through(was: &str, now: &str, at: usize) -> usize {
+    let prefix = was
+        .char_indices()
+        .zip(now.chars())
+        .find(|((_, a), b)| a != b)
+        .map_or_else(|| was.len().min(now.len()), |((at, _), _)| at);
+    let suffix = was[prefix..]
+        .chars()
+        .rev()
+        .zip(now[prefix..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum::<usize>();
+    let changed_end = was.len().saturating_sub(suffix);
+    if at <= prefix {
+        at
+    } else if at >= changed_end {
+        now.len().saturating_sub(was.len().saturating_sub(at))
+    } else {
+        now.len().saturating_sub(suffix)
     }
 }
