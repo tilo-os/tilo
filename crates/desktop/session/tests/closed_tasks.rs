@@ -26,7 +26,7 @@ use crate::common::people::{
     Device, Person, Site, join_together, shows_window, start_action, target,
 };
 use serde_json::{Value, json};
-use tilo_actions::remote::RemoteActionTarget;
+use tilo_actions::remote::{CatalogueRow, RemoteActionTarget};
 use tilo_server_protocol::workspaces::Role;
 
 /// The app whose task the step makes.
@@ -44,43 +44,79 @@ const TITLE: &str = "Book the ferry";
 /// that serves the app's records with no instance running lists them under the board that holds
 /// them, as the session's own resources. Every Tasks resource that holds others is read into.
 pub(crate) fn titles(device: &Device) -> Vec<String> {
+    titles_of(&tasks_rows(device))
+}
+
+/// The titles of the tasks among `rows`, each once, in the order they are listed.
+fn titles_of(rows: &[(String, CatalogueRow)]) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    let mut read: Vec<String> = Vec::new();
-    let mut under: Vec<Option<String>> = vec![None];
-    while let Some(parent) = under.pop() {
-        let rows = match &parent {
-            None => device.actions(),
-            Some(parent) => device.children(parent),
-        };
-        for row in rows {
-            if !row.resource.kind.starts_with(KINDS) {
-                continue;
-            }
-            if row.resource.kind == TASK && !found.iter().any(|title| title == &row.resource.label)
-            {
-                found.push(row.resource.label.clone());
-            }
-            if row.has_children && !read.contains(&row.resource.id) {
-                read.push(row.resource.id.clone());
-                under.push(Some(row.resource.id));
-            }
+    for (_, row) in rows {
+        if row.resource.kind == TASK && !found.iter().any(|title| title == &row.resource.label) {
+            found.push(row.resource.label.clone());
         }
     }
     found
+}
+
+/// Every row of Tasks' resources `device` lists, each with the level it was listed under (empty
+/// for the top), read down from the top through every Tasks resource that holds others.
+fn tasks_rows(device: &Device) -> Vec<(String, CatalogueRow)> {
+    let mut rows = Vec::new();
+    let mut read: Vec<String> = Vec::new();
+    let mut under: Vec<Option<String>> = vec![None];
+    while let Some(parent) = under.pop() {
+        let listed = match &parent {
+            None => device.actions(),
+            Some(parent) => device.children(parent),
+        };
+        for row in listed {
+            if !row.resource.kind.starts_with(KINDS) {
+                continue;
+            }
+            if row.has_children && !read.contains(&row.resource.id) {
+                read.push(row.resource.id.clone());
+                under.push(Some(row.resource.id.clone()));
+            }
+            rows.push((parent.clone().unwrap_or_default(), row));
+        }
+    }
+    rows
+}
+
+/// `rows` of Tasks, one resource a line, for a failure to say what was listed.
+fn listed_tasks(rows: &[(String, CatalogueRow)]) -> String {
+    let mut lines: Vec<String> = rows
+        .iter()
+        .map(|(under, row)| {
+            format!(
+                "  under {under:?}: {} {} {:?} by {} of {} (holds rows: {})",
+                row.resource.kind,
+                row.resource.id,
+                row.resource.label,
+                row.provider,
+                row.app_id,
+                row.has_children
+            )
+        })
+        .collect();
+    lines.dedup();
+    lines.join("\n")
 }
 
 /// Wait until `device` reads a task titled [`TITLE`].
 fn wait_for_the_task(device: &Device) {
     let deadline = tilo_test_env::hang_deadline();
     loop {
-        let read = titles(device);
+        let rows = tasks_rows(device);
+        let read = titles_of(&rows);
         if read.iter().any(|title| title == TITLE) {
             return;
         }
         assert!(
             Instant::now() < deadline,
-            "{} reads {read:?} instead of a task titled {TITLE:?}\n{}",
+            "{} reads {read:?} instead of a task titled {TITLE:?}; of Tasks it lists:\n{}\n{}",
             device.label,
+            listed_tasks(&rows),
             device.diagnostic()
         );
         std::thread::sleep(std::time::Duration::from_millis(100));
