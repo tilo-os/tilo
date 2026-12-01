@@ -405,60 +405,175 @@ fn a_row_scrolled_into_view_runs_the_action_bound_in_it() {
     );
 }
 
-/// A command of a row's menu bound to an action is the row's control: the row lists it once, and
-/// choosing it from the menu the row opens runs it. The menu is read anew as it opens, and its
-/// command still runs where the host drains the row's controls.
-#[test]
-fn a_command_of_a_rows_menu_runs_the_action_bound_to_it() {
-    let (mut app, mut harness) = shown(&list_of(3, |key, at| {
-        let mut item = plain_row(key, &format!("Row {at}"));
-        let mut command = UiNode::empty(&kind("MenuItem"), &format!("{key}#rebind"));
-        command
-            .props
-            .insert("label".to_owned(), Value::text("Rebind the row"));
-        let command = running(command, "choose", "rebind");
-        item.children
-            .push(named_part(&format!("{key}#menu"), "menu", vec![command]));
-        item
-    }));
-    let rows = tilo_ui_base::widget::controls::action_control_bindings(drawn_window(&mut harness))
+/// A row whose menu holds one command, bound to `rebind`.
+fn menu_row(key: &str, at: usize) -> UiNode {
+    let mut item = plain_row(key, &format!("Row {at}"));
+    let mut command = UiNode::empty(&kind("MenuItem"), &format!("{key}#rebind"));
+    command
+        .props
+        .insert("label".to_owned(), Value::text("Rebind the row"));
+    let command = running(command, "choose", "rebind");
+    item.children
+        .push(named_part(&format!("{key}#menu"), "menu", vec![command]));
+    item
+}
+
+/// The controls of the window listed as running `action`, by their ids.
+fn listed_ids(harness: &mut ui::headless::Driver, action: &str) -> Vec<String> {
+    tilo_ui_base::widget::controls::action_control_bindings(drawn_window(harness))
         .into_iter()
         .filter(|binding| {
             matches!(&binding.kind, tilo_ui_base::widget::ControlBindingKind::Action(address)
-                if address.resource == ON && address.action == "rebind")
+                if address.resource == ON && address.action == action)
         })
         .map(|binding| binding.control_id)
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+/// Where the window draws the node named `name`, when it does.
+fn drawn_at(harness: &ui::headless::Driver, name: &str) -> Option<(f64, f64)> {
+    let bounds = harness
+        .a11y_node_named(name)
+        .and_then(|node| harness.a11y_node(node))
+        .and_then(|node| node.bounds())?;
+    Some((
+        f64::midpoint(bounds.x0, bounds.x1),
+        f64::midpoint(bounds.y0, bounds.y1),
+    ))
+}
+
+/// How many of `told` invoke `action`.
+fn invoked(told: &[ToApp], action: &str) -> usize {
+    told.iter()
+        .filter(|message| {
+            matches!(message, ToApp::Invoke { address, .. }
+            if address.resource == ON && address.action == action)
+        })
+        .count()
+}
+
+/// Open the menu of the row titled `row`.
+fn open_menu(harness: &mut ui::headless::Driver, row: &str) {
+    let (x, y) = drawn_at(harness, row).expect("the row stands");
+    harness.right_click_at(x, y);
+    harness.relayout();
+}
+
+/// A command of a row's menu bound to an action is the row's control: the row lists it once, and
+/// choosing it from the menu the row opens runs it once.
+#[test]
+fn a_command_of_a_rows_menu_runs_the_action_bound_to_it() {
+    let (mut app, mut harness) = shown(&list_of(3, menu_row));
     assert_eq!(
-        rows,
+        listed_ids(&mut harness, "rebind"),
         ["rows/0/rebind", "rows/1/rebind", "rows/2/rebind"],
         "each row lists its command once"
     );
-    let row = harness
-        .a11y_node_named("Row 1")
-        .and_then(|node| harness.a11y_node(node))
-        .and_then(|node| node.bounds())
-        .expect("the second row stands");
-    harness.right_click_at(f64::midpoint(row.x0, row.x1), f64::midpoint(row.y0, row.y1));
-    harness.relayout();
-    let command = harness
-        .a11y_node_named("Rebind the row")
-        .and_then(|node| harness.a11y_node(node))
-        .and_then(|node| node.bounds())
-        .expect("the row's menu opens with its command");
-    harness.click_at(
-        f64::midpoint(command.x0, command.x1),
-        f64::midpoint(command.y0, command.y1),
-    );
+    open_menu(&mut harness, "Row 1");
+    let (x, y) = drawn_at(&harness, "Rebind the row").expect("the menu opens with its command");
+    harness.click_at(x, y);
     drawn_window(&mut harness).flush();
     let told = sent(&mut app);
     assert_eq!(
-        told.iter()
-            .filter(|message| matches!(message, ToApp::Invoke { address, .. }
-                if address.resource == ON && address.action == "rebind"))
-            .count(),
+        invoked(&told, "rebind"),
         1,
-        "choosing the command runs its action once: {told:?}"
+        "choosing it runs its action once: {told:?}"
+    );
+}
+
+/// A command chosen from the menu of a row the app moved, or took away, while the menu stood
+/// open runs its action once, through the queue the window drains: never twice, never silently
+/// dropped. A menu the row took with it leaves nothing to choose.
+#[test]
+fn a_command_chosen_after_its_row_moved_or_went_runs_once() {
+    let (mut app, mut harness) = shown(&list_of(3, menu_row));
+    let change = |app: &mut local::End, harness: &mut ui::headless::Driver, change| {
+        send(
+            app,
+            &[ToUi::RowsChanged {
+                level: Level::Root,
+                list: "list".to_owned(),
+                len: 3,
+                changes: vec![change],
+            }],
+        );
+        drawn_window(harness).receive();
+        harness.relayout();
+    };
+    open_menu(&mut harness, "Row 1");
+    change(
+        &mut app,
+        &mut harness,
+        wire::RowChange::Moved { from: 1, to: 2 },
+    );
+    let (x, y) = drawn_at(&harness, "Rebind the row").expect("the menu stands as its row moves");
+    harness.click_at(x, y);
+    drawn_window(&mut harness).flush();
+    let told = sent(&mut app);
+    assert_eq!(
+        invoked(&told, "rebind"),
+        1,
+        "the moved row's command runs once: {told:?}"
+    );
+
+    open_menu(&mut harness, "Row 0");
+    send(
+        &mut app,
+        &[ToUi::RowsChanged {
+            level: Level::Root,
+            list: "list".to_owned(),
+            len: 2,
+            changes: vec![wire::RowChange::Removed { index: 0 }],
+        }],
+    );
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    // The menu stands with the row gone, or went with it: either way the command runs once if
+    // chosen, for the app to refuse if its record went too, and nothing chosen runs nothing.
+    let chosen = drawn_at(&harness, "Rebind the row");
+    if let Some((x, y)) = chosen {
+        harness.click_at(x, y);
+        drawn_window(&mut harness).flush();
+    }
+    let told = sent(&mut app);
+    assert_eq!(
+        invoked(&told, "rebind"),
+        usize::from(chosen.is_some()),
+        "the gone row's command runs once when chosen: {told:?}"
+    );
+    assert!(
+        drawn_window(&mut harness).failed().is_none(),
+        "the window stands: {told:?}"
+    );
+}
+
+/// A row's key handled by a call that passes the key on (`on shortcut(k): f(k)`) stays the view's
+/// own event, carrying the key: the call takes an argument the press does not give, so the window
+/// binds nothing and runs no action of its own.
+#[test]
+fn a_key_passed_on_to_the_view_reaches_it_with_the_key() {
+    let (mut app, mut harness) = shown(&list_of(3, |key, at| {
+        let mut item = plain_row(key, &format!("Row {at}"));
+        item.props
+            .insert("keys".to_owned(), Value::List(vec![Value::text("s")]));
+        item.events
+            .insert("shortcut".to_owned(), wire::Event::default());
+        item
+    }));
+    assert!(listed_ids(&mut harness, "rebind").is_empty());
+    let (x, y) = drawn_at(&harness, "Row 1").expect("the row stands");
+    harness.click_at(x, y);
+    drawn_window(&mut harness).flush();
+    sent(&mut app);
+    harness.key("s");
+    drawn_window(&mut harness).flush();
+    let told = sent(&mut app);
+    assert_eq!(invoked(&told, "rebind"), 0, "no action runs: {told:?}");
+    assert!(
+        told.iter().any(|message| matches!(message,
+            ToApp::Fire { key, event, value: Some(Value::Text(pressed)), .. }
+                if key.ends_with("rows/1") && event == "shortcut" && pressed == "s")),
+        "the view hears its key: {told:?}"
     );
 }
 
@@ -467,42 +582,126 @@ fn a_command_of_a_rows_menu_runs_the_action_bound_to_it() {
 /// stands, listed once.
 #[test]
 fn a_rows_key_bound_to_an_action_runs_it() {
-    let (mut app, mut harness) = shown(&list_of(3, |key, at| {
-        let mut item = plain_row(key, &format!("Row {at}"));
-        item.props
-            .insert("keys".to_owned(), Value::List(vec![Value::text("s")]));
-        running(item, "shortcut", "rebind")
-    }));
-    let rows = tilo_ui_base::widget::controls::action_control_bindings(drawn_window(&mut harness))
-        .into_iter()
-        .filter(|binding| {
-            matches!(&binding.kind, tilo_ui_base::widget::ControlBindingKind::Action(address)
-                if address.resource == ON && address.action == "rebind")
-        })
-        .map(|binding| binding.control_id)
-        .collect::<Vec<_>>();
+    let (mut app, mut harness) = shown(&list_of(3, keyed_row));
     assert_eq!(
-        rows,
+        listed_ids(&mut harness, "rebind"),
         ["rows/0/rebind", "rows/1/rebind", "rows/2/rebind"],
         "each row lists the action its key runs, once"
     );
-    let row = harness
-        .a11y_node_named("Row 1")
-        .and_then(|node| harness.a11y_node(node))
-        .and_then(|node| node.bounds())
-        .expect("the second row stands");
-    harness.click_at(f64::midpoint(row.x0, row.x1), f64::midpoint(row.y0, row.y1));
+    let (x, y) = drawn_at(&harness, "Row 1").expect("the row stands");
+    harness.click_at(x, y);
     drawn_window(&mut harness).flush();
     sent(&mut app);
     harness.key("s");
     drawn_window(&mut harness).flush();
     let told = sent(&mut app);
     assert_eq!(
-        told.iter()
-            .filter(|message| matches!(message, ToApp::Invoke { address, .. }
-                if address.resource == ON && address.action == "rebind"))
-            .count(),
+        invoked(&told, "rebind"),
         1,
         "the row's key runs its action once: {told:?}"
+    );
+}
+
+/// A row answering the key `s`, its press bound to `rebind`.
+fn keyed_row(key: &str, at: usize) -> UiNode {
+    let mut item = plain_row(key, &format!("Row {at}"));
+    item.props
+        .insert("keys".to_owned(), Value::List(vec![Value::text("s")]));
+    running(item, "shortcut", "rebind")
+}
+
+/// The rows of a list of `len` the app renders at `range`, each answering a key bound to an
+/// action.
+fn keyed_rows(len: usize, range: std::ops::Range<usize>) -> ToUi {
+    let range = range.start.min(len)..range.end.min(len);
+    let keys: Vec<String> = range.clone().map(|at| format!("rows/{at}")).collect();
+    let rows = keys
+        .iter()
+        .zip(range.clone())
+        .map(|(key, at)| keyed_row(key, at))
+        .collect();
+    ToUi::Rows {
+        level: Level::Root,
+        list: "list".to_owned(),
+        len: u32::try_from(len).expect("a list's length"),
+        start: u32::try_from(range.start).expect("a row's place"),
+        keys,
+        rows,
+    }
+}
+
+/// The rows the window holds anything of an event for.
+fn rows_held(harness: &mut ui::headless::Driver) -> Vec<String> {
+    drawn_window(harness)
+        .reconciler
+        .borrow()
+        .adapter()
+        .held_keys()
+        .into_iter()
+        .filter(|key| key.starts_with("rows/"))
+        .collect()
+}
+
+/// What the window holds of a row's events goes with the row: a list of ten thousand rows read to
+/// its end holds those of the rows the app renders now, and none once the app takes the rows
+/// away.
+#[test]
+fn a_rows_events_are_let_go_with_the_row() {
+    const LEN: usize = 10_000;
+    let mut opened = list_of(0, menu_row);
+    opened[1] = keyed_rows(LEN, 0..60);
+    let (mut app, mut harness) = shown(&opened);
+    assert!(
+        rows_held(&mut harness)
+            .iter()
+            .any(|key| key.starts_with("rows/0")),
+        "the first rows' events are held"
+    );
+    let (x, y) = drawn_at(&harness, "Row 0").expect("the first row stands");
+    harness.click_at(x, y);
+    harness.key("End");
+    // The window asks for the rows it shows, and the app renders them, as it does over a socket.
+    for _ in 0..20 {
+        drawn_window(&mut harness).flush();
+        for message in sent(&mut app) {
+            if let ToApp::Rows { start, end, .. } = message {
+                send(&mut app, &[keyed_rows(LEN, start as usize..end as usize)]);
+            }
+        }
+        drawn_window(&mut harness).receive();
+        harness.relayout();
+        if drawn_at(&harness, &format!("Row {}", LEN - 1)).is_some() {
+            break;
+        }
+    }
+    assert!(
+        drawn_at(&harness, &format!("Row {}", LEN - 1)).is_some(),
+        "the list reaches its end"
+    );
+    let held = rows_held(&mut harness);
+    assert!(
+        !held.iter().any(|key| key.starts_with("rows/0")),
+        "the first rows' events went with them: {held:?}"
+    );
+    assert!(
+        held.len() < 500,
+        "only the rows the app renders now are held: {}",
+        held.len()
+    );
+    send(
+        &mut app,
+        &[ToUi::RowsChanged {
+            level: Level::Root,
+            list: "list".to_owned(),
+            len: 0,
+            changes: vec![wire::RowChange::Reset],
+        }],
+    );
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    let held = rows_held(&mut harness);
+    assert!(
+        held.is_empty(),
+        "nothing of a row taken away is held: {held:?}"
     );
 }

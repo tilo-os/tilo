@@ -151,6 +151,11 @@ impl<I> ActionEmitter<I> {
     /// A submit emitter: a press the host has not collected yet is replaced by
     /// the next, so one batch of gestures submits once rather than once per
     /// press (see [`ActionEmitter::new`] for the queueing form).
+    ///
+    /// The discipline is the binding's queue's, which every clone of `binding` shares: each
+    /// control and event reporting through it replaces too from now on. It holds only while
+    /// nothing has reported through the queue yet; after that the queue keeps the discipline it
+    /// reported with.
     pub fn new_replace_one(binding: BoundAction<I>) -> Self {
         binding
             .queue
@@ -208,6 +213,12 @@ impl<I> ActionEmitter<I> {
 
     pub fn take(&mut self) -> Option<ControlInvocation> {
         self.binding.queue.borrow().take()
+    }
+
+    /// Whether an invocation waits in the binding's queue for its host to take it.
+    #[must_use]
+    pub fn has_pending(&self) -> bool {
+        self.binding.queue.borrow().has_pending()
     }
 
     pub fn binding(&self) -> &BoundAction<I> {

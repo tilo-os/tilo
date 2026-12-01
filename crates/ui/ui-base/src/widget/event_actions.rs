@@ -191,7 +191,10 @@ impl ActionControls for EventActions {
         controls::refresh_control_action_availability(self.content.as_mut(), allowed);
     }
 
+    /// Whether a press waits to run: one of the actions the content's events run, which wait in
+    /// their bindings' queues until the host takes them, or one the content holds itself.
     fn has_pending_control_invocation(&self) -> bool {
-        controls::has_pending_control_invocation(self.content.as_ref())
+        self.actions.iter().any(ActionEmitter::has_pending)
+            || controls::has_pending_control_invocation(self.content.as_ref())
     }
 }

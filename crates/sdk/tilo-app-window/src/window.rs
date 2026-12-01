@@ -383,6 +383,9 @@ pub struct AppWindow {
     /// together, so the next reconcile starts from both, and a sheet the app stops drawing
     /// leaves the pane.
     built_beside: Vec<UiNode>,
+    /// The keys of the nodes of what the window built last: those that leave it are forgotten
+    /// ([`crate::adapter::Adapter::forget`]).
+    built_keys: HashSet<String>,
     /// Where the root's view changed since [`Self::built`] was drawn of it, by path (keys from its
     /// root's children down): only its patches changed it. `None` when anything else did, and the
     /// next composition draws the whole tree anew.
@@ -817,6 +820,7 @@ impl AppWindow {
             offered_presses: HashMap::new(),
             built: None,
             built_beside: Vec::new(),
+            built_keys: HashSet::new(),
             wrapped: false,
             patched: None,
             rows,
@@ -1755,7 +1759,12 @@ impl AppWindow {
             Some(prefix) => key.starts_with(prefix),
             None => !key.starts_with(DETAIL),
         };
-        self.rows.borrow_mut().retain(|key, _| !ours(key));
+        self.rows.borrow_mut().retain(|key, rows| {
+            if ours(key) {
+                rows.borrow().forget_all();
+            }
+            !ours(key)
+        });
         self.bound.borrow_mut().retain(|key, _| !ours(key));
         self.texts.retain(|key, _| !ours(key));
         self.seqs.retain(|key, _| !ours(key));
@@ -1802,9 +1811,13 @@ impl AppWindow {
         }
         let mut registry = self.rows.borrow_mut();
         registry.retain(|key, rows| {
-            wanted
+            let kept = wanted
                 .iter()
-                .any(|want| &want.key == key && rows.borrow().reads(want.level, &want.list))
+                .any(|want| &want.key == key && rows.borrow().reads(want.level, &want.list));
+            if !kept {
+                rows.borrow().forget_all();
+            }
+            kept
         });
         for rows in wanted {
             let kept = registry.entry(rows.key.clone()).or_insert_with(|| {
@@ -2107,6 +2120,7 @@ impl AppWindow {
             let composed = crate::shell::prefixed(&tree, DETAIL);
             self.reconcile_into_pane(&composed);
             self.built = Some(composed);
+            self.forget_what_left();
             self.refresh_bound();
             return;
         }
@@ -2211,6 +2225,7 @@ impl AppWindow {
         });
         self.reconcile_into_pane(&composed);
         self.built = Some(composed);
+        self.forget_what_left();
         self.select_shown();
         self.refresh_bound();
     }
@@ -2296,6 +2311,33 @@ impl AppWindow {
         ))
     }
 
+    /// Let go of what the adapter holds of the nodes that left what the window built: their
+    /// controls are gone, and nothing reads their events again.
+    fn forget_what_left(&mut self) {
+        fn walk(node: &UiNode, out: &mut HashSet<String>) {
+            out.insert(node.key.clone());
+            for child in &node.children {
+                walk(child, out);
+            }
+        }
+        let mut now = HashSet::new();
+        if let Some(built) = self.built_whole() {
+            walk(&built, &mut now);
+        }
+        let Ok(reconciler) = self.reconciler.try_borrow() else {
+            return;
+        };
+        let gone = self
+            .built_keys
+            .iter()
+            .filter(|key| !now.contains(*key))
+            .cloned()
+            .collect();
+        reconciler.adapter().forget(&gone);
+        drop(reconciler);
+        self.built_keys = now;
+    }
+
     /// A shell's part is its view, with no window shell composed around it. What its patches
     /// changed is drawn again and reconciled where it stands; the rest of the tree, and the
     /// widgets built for it, stand as they are.
@@ -2314,6 +2356,7 @@ impl AppWindow {
         let root_tree = crate::reconcile::normalize_shown(&root.tree);
         self.reconcile_into_pane(&root_tree);
         self.built = Some(root_tree);
+        self.forget_what_left();
         self.refresh_bound();
     }
 
@@ -2355,6 +2398,7 @@ impl AppWindow {
             }
         }
         self.built = built;
+        self.forget_what_left();
         true
     }
 

@@ -548,6 +548,30 @@ impl Adapter {
         }
     }
 
+    /// Let go of what the events of the nodes `keys` were bound to, the presses they make and the
+    /// actions they hand to the app: the nodes left the window, so no control of theirs reads them
+    /// again. A control of one still standing (a removed row's open menu) keeps its own queue,
+    /// which the window's control domain drains.
+    pub(crate) fn forget(&self, keys: &std::collections::HashSet<String>) {
+        if keys.is_empty() {
+            return;
+        }
+        let gone = |(key, _): &(String, String)| keys.contains(key);
+        self.bound.borrow_mut().retain(|at, _| !gone(at));
+        self.pressed.borrow_mut().retain(|at, _| !gone(at));
+        self.app_invoked.borrow_mut().retain(|at, _| !gone(at));
+    }
+
+    /// The node keys the adapter holds anything of an event for.
+    #[cfg(test)]
+    pub(crate) fn held_keys(&self) -> std::collections::BTreeSet<String> {
+        let mut keys = std::collections::BTreeSet::new();
+        keys.extend(self.bound.borrow().keys().map(|(key, _)| key.clone()));
+        keys.extend(self.pressed.borrow().keys().map(|(key, _)| key.clone()));
+        keys.extend(self.app_invoked.borrow().keys().map(|(key, _)| key.clone()));
+        keys
+    }
+
     /// The call a press of the event `name` on the node `key` makes, as the view says it
     /// ([`tilo_actions::remote::press_arguments::PressArguments`], as JSON): what the act signed
     /// for that press names.

@@ -636,6 +636,13 @@ impl ControlHolder {
             queue.clear();
         }
     }
+
+    /// Whether a report waits in the queue for its host to take it.
+    pub(crate) fn has_pending(&self) -> bool {
+        self.queue
+            .as_ref()
+            .is_some_and(|queue| !queue.producer.borrow().pending.is_empty())
+    }
 }
 
 /// Retained raw descriptor ownership for a single last-write-wins producer.

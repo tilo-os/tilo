@@ -7,7 +7,7 @@
 //! (`ui.ListItem`).
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -179,9 +179,53 @@ impl RemoteRows {
             .any(|key| !self.rows.contains_key(&**key))
     }
 
+    /// The keys of the nodes of every row held, as the window reads them: in its tree's keys
+    /// (`prefix`) and as the app sent them.
+    fn held_node_keys(&self) -> HashSet<String> {
+        fn walk(node: &UiNode, prefix: &str, out: &mut HashSet<String>) {
+            if !prefix.is_empty() {
+                out.insert(format!("{prefix}{}", node.key));
+            }
+            out.insert(node.key.clone());
+            for child in &node.children {
+                walk(child, prefix, out);
+            }
+        }
+        let mut out = HashSet::new();
+        for row in self.rows.values() {
+            walk(row, &self.prefix, &mut out);
+        }
+        out
+    }
+
+    /// Let go of what the window holds of the nodes of rows held `before` and not now.
+    fn forget_since(&self, before: HashSet<String>) {
+        let now = self.held_node_keys();
+        let gone: HashSet<String> = before
+            .into_iter()
+            .filter(|key| !now.contains(key))
+            .collect();
+        if let Ok(reconciler) = self.reconciler.try_borrow() {
+            reconciler.adapter().forget(&gone);
+        }
+    }
+
+    /// Let go of what the window holds of every row held: the list leaves the window.
+    pub fn forget_all(&self) {
+        if let Ok(reconciler) = self.reconciler.try_borrow() {
+            reconciler.adapter().forget(&self.held_node_keys());
+        }
+    }
+
     /// The app's rows: the list has `len`, the keys from `start` on are `keys`, and `rows` are
     /// rendered.
     pub fn rows(&mut self, len: usize, start: usize, keys: Vec<String>, rows: Vec<UiNode>) {
+        let before = self.held_node_keys();
+        self.hold_rows(len, start, keys, rows);
+        self.forget_since(before);
+    }
+
+    fn hold_rows(&mut self, len: usize, start: usize, keys: Vec<String>, rows: Vec<UiNode>) {
         let answered = self.awaiting;
         self.awaiting = false;
         // Rows the app sends without being asked are a list it built afresh — the view turned to
@@ -253,6 +297,12 @@ impl RemoteRows {
     }
 
     pub fn changed(&mut self, len: usize, changes: Vec<RowChange>) {
+        let before = self.held_node_keys();
+        self.apply_changes(len, changes);
+        self.forget_since(before);
+    }
+
+    fn apply_changes(&mut self, len: usize, changes: Vec<RowChange>) {
         for change in changes {
             let change = match change {
                 RowChange::Inserted { index, key } => {

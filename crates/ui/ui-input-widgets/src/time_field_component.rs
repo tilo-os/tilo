@@ -159,6 +159,10 @@ mod tests {
             .expect("the time field");
         shown.picked.set(Some(Some(super::super::morning())));
         assert!(shown.take_pick(), "the pick is taken");
+        assert!(
+            controls::has_pending_control_invocation(field.as_ref()),
+            "the pick waits for its host, which no host has taken yet"
+        );
         assert_eq!(
             controls::take_control_invocation(field.as_mut()).map(|taken| taken.address),
             Some(address),
@@ -167,6 +171,10 @@ mod tests {
         assert!(
             controls::take_control_invocation(field.as_mut()).is_none(),
             "once"
+        );
+        assert!(
+            !controls::has_pending_control_invocation(field.as_ref()),
+            "nothing waits once it is taken"
         );
     }
 }
