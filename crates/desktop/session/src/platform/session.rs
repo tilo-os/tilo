@@ -1965,14 +1965,19 @@ impl Session {
         let clipboard = Rc::new(crate::clipboard::Clipboard::new(options.wake.handle()));
         // The clipboard history is the person's records, in the workspace every device of theirs
         // takes part in: a copy made here is there on their next device as any record is.
+        // The person is who the session runs as, and the device the one whose key it mints under.
+        let key =
+            |hex_key: &str| -> Option<[u8; 32]> { hex::decode(hex_key).ok()?.try_into().ok() };
         if daemon.link().is_ok()
-            && let Some(identity) = crate::sync::device_identity()
+            && let Some(person) = key(&options.person)
+            && let Some(device) = own.device.as_deref().and_then(key)
         {
-            clipboard.attach_daemon(
-                &daemon,
-                &record_content,
-                identity.device_cert.user_public_key,
-                identity.device_cert.device_public_key,
+            clipboard.attach_daemon(&daemon, &record_content, person, device);
+        } else {
+            tracing::info!(
+                person = %options.person,
+                device = ?own.device,
+                "the clipboard history is not kept in the person's workspace: no daemon, person or device"
             );
         }
         // The shell's own fields copy and paste through the shell's clipboard, as apps do.

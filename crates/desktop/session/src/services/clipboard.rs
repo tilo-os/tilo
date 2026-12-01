@@ -30,19 +30,43 @@ const WAIT: Duration = Duration::from_secs(30);
 /// next pass drops it.
 type Sides = Arc<Mutex<Vec<Weak<Side>>>>;
 
+/// What the apps copied since the loop last took it, in the order they copied it: held apart from
+/// their connections, since an app that copies and goes, as a command line copy does, has copied
+/// all the same.
+type Copies = Arc<Mutex<Vec<Copy>>>;
+
 /// The clipboard service, served until the session ends.
 pub(crate) struct Served {
     sides: Sides,
+    copies: Copies,
     _acceptor: SocketAcceptor,
 }
 
 impl Served {
-    /// Put what the apps copied on the person's clipboard, and answer what they paste, each pass.
+    /// Put what the apps copied on the person's clipboard, whether or not they are still
+    /// connected, and answer what they paste, each pass.
     pub(crate) fn follow(&self, clipboard: &Clipboard, compositor: &mut Compositor) {
+        let copies = std::mem::take(&mut *self.copies.lock_recover());
+        for copy in copies {
+            let mut offer = copy.formats;
+            if copy.secret {
+                // A secret pastes as plain text everywhere, while histories and device sync are
+                // told not to keep it.
+                offer.push((
+                    tilo_clipboard::SECRET_MIME.to_owned(),
+                    tilo_clipboard::SECRET_MARKER.to_vec(),
+                ));
+                offer.push((
+                    tilo_clipboard::PASSWORD_MANAGER_HINT_MIME.to_owned(),
+                    tilo_clipboard::SECRET_MARKER.to_vec(),
+                ));
+            }
+            clipboard.copy_offer(compositor, copy.selection, offer);
+        }
         let mut sides = self.sides.lock_recover();
         sides.retain(|weak| match weak.upgrade() {
             Some(side) => {
-                side.follow(clipboard, compositor);
+                side.follow(compositor);
                 true
             }
             // The app's connection ended with its instance: nothing answers it now.
@@ -76,7 +100,8 @@ fn serve_at(path: &Path, wake: tilo_service::Wake) -> Result<Served, String> {
     let listener = tilo_files::native::socket::bind(path)
         .map_err(|error| format!("bind the clipboard socket {}: {error}", path.display()))?;
     let sides = Arc::new(Mutex::new(Vec::new()));
-    let accepting = Arc::clone(&sides);
+    let copies = Copies::default();
+    let accepting = (Arc::clone(&sides), Arc::clone(&copies));
     let acceptor = SocketAcceptor::spawn("tilo-clipboard", path.to_path_buf(), move |stopped| {
         accept(&listener, &accepting, &wake, &stopped);
     })
@@ -84,6 +109,7 @@ fn serve_at(path: &Path, wake: tilo_service::Wake) -> Result<Served, String> {
     tracing::info!(path = %path.display(), "serving the clipboard to the apps");
     Ok(Served {
         sides,
+        copies,
         _acceptor: acceptor,
     })
 }
@@ -92,7 +118,12 @@ fn serve_at(path: &Path, wake: tilo_service::Wake) -> Result<Served, String> {
     clippy::disallowed_methods,
     reason = "session helper: the clipboard service accepts and serves on its own threads"
 )]
-fn accept(listener: &UnixListener, sides: &Sides, wake: &tilo_service::Wake, stopped: &AtomicBool) {
+fn accept(
+    listener: &UnixListener,
+    (sides, copies): &(Sides, Copies),
+    wake: &tilo_service::Wake,
+    stopped: &AtomicBool,
+) {
     for stream in listener.incoming() {
         if stopped.load(Ordering::Acquire) {
             return;
@@ -101,7 +132,7 @@ fn accept(listener: &UnixListener, sides: &Sides, wake: &tilo_service::Wake, sto
             Ok(stream) => {
                 let side = Arc::new(Side {
                     wake: Arc::clone(wake),
-                    copies: Mutex::new(Vec::new()),
+                    copies: Arc::clone(copies),
                     asks: Mutex::new(Vec::new()),
                     pending: Mutex::new(None),
                 });
@@ -126,7 +157,7 @@ fn accept(listener: &UnixListener, sides: &Sides, wake: &tilo_service::Wake, sto
 /// the read of the selection in flight for it.
 pub(crate) struct Side {
     wake: tilo_service::Wake,
-    copies: Mutex<Vec<Copy>>,
+    copies: Copies,
     asks: Mutex<Vec<Ask>>,
     pending: Mutex<Option<Pending>>,
 }
@@ -169,26 +200,9 @@ fn selection_of(target: tilo_clipboard::service::Target) -> Selection {
 }
 
 impl Side {
-    /// Put what the app copied on the clipboard, and answer its paste, on the loop's pass: a read
-    /// of the selection is drained each pass until it is all here, one ask at a time.
-    fn follow(&self, clipboard: &Clipboard, compositor: &mut Compositor) {
-        let copies = std::mem::take(&mut *self.copies.lock_recover());
-        for copy in copies {
-            let mut offer = copy.formats;
-            if copy.secret {
-                // A secret pastes as plain text everywhere, while histories and device sync are
-                // told not to keep it.
-                offer.push((
-                    tilo_clipboard::SECRET_MIME.to_owned(),
-                    tilo_clipboard::SECRET_MARKER.to_vec(),
-                ));
-                offer.push((
-                    tilo_clipboard::PASSWORD_MANAGER_HINT_MIME.to_owned(),
-                    tilo_clipboard::SECRET_MARKER.to_vec(),
-                ));
-            }
-            clipboard.copy_offer(compositor, copy.selection, offer);
-        }
+    /// Answer the app's paste on the loop's pass: a read of the selection is drained each pass
+    /// until it is all here, one ask at a time.
+    fn follow(&self, compositor: &mut Compositor) {
         // The read in flight, if there is one, finishes first.
         let reading = {
             let mut pending = self.pending.lock_recover();

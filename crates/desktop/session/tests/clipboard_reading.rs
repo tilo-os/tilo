@@ -311,3 +311,100 @@ fn the_history_is_pinned_removed_and_cleared_through_its_published_verbs() {
         "nothing the person did not pin is kept: {left:?}"
     );
 }
+
+/// A picture larger than a pipe holds, copied on a device, is in the person's clipboard history,
+/// and is a record of their own workspace, as their next device reads it: the record names the
+/// picture's bytes by their content, at their whole size, and carries none of them.
+#[test]
+fn a_picture_copied_is_a_record_the_persons_devices_read() {
+    use collab_types::store::wire::{Command, Reply};
+    use runtime_collab::wire::shell::{ShellCall, ShellReply};
+    use settings_store::clipboard_history::{CopyRecord, KIND, record_id};
+
+    let root = crate::common::private_home();
+    // The device's content shelf, where a record's bytes are kept as any record's pictures are.
+    let blobs = root.path().join("blobs.sock");
+    let _content = tilo_runtime::profile::MediaHost::start(&root.path().join("store"), &blobs)
+        .expect("the device serves its content");
+    let person = std::cell::RefCell::new(None);
+    let mut session = crate::common::on_its_daemon_with(
+        &[OutputConfig::new("HEADLESS-1", 1280, 720)],
+        |device| {
+            *person.borrow_mut() =
+                Some((crate::common::person_shell(device), device.person.clone()));
+            Options {
+                collab: false,
+                state: Some(root.path().join("state")),
+                content_socket: Some(blobs.clone()),
+                ..Options::default()
+            }
+        },
+    );
+    let (shell, person) = person.into_inner().expect("the device's person");
+    let picture: Vec<u8> = (0..200 * 1024u32)
+        .map(|at| u8::try_from(at % 251).unwrap())
+        .collect();
+    // An app copies it through the session's clipboard, as an app with no display of its own
+    // does, and goes at once, as a copy from the command line does.
+    let socket = launcher::services::socket_for(launcher::services::CLIPBOARD_SERVICE);
+    let app = tilo_clipboard::service::connect_session(&socket).expect("the clipboard serves");
+    assert!(
+        tilo_clipboard::service::Connected::connect(app)
+            .expect("the clipboard answers")
+            .copy("image/png", &picture),
+        "the clipboard takes the picture"
+    );
+    let key = tilo_compositor::clipboard_history::Copy::new("image/png", picture, 0).key();
+    crate::common::wait_for(&mut session, "the picture in the history", |session| {
+        listed(session)
+            .iter()
+            .any(|(listed, _, _)| *listed == key)
+            .then_some(())
+    });
+
+    // The person as their actor names them: their key, in hex, after what kind of actor it is.
+    let person: [u8; 32] = hex::decode(person.rsplit(':').next().unwrap_or_default())
+        .expect("the person's key is hex")
+        .try_into()
+        .expect("a key of 32 bytes");
+    let workspace = tilo_server_protocol::servers::person_workspace_id(&person);
+    let record = crate::common::wait_for(&mut session, "the picture's record", |_| {
+        let command = serde_json::to_string(&Command::Contents {
+            kind: KIND.to_owned(),
+            ids: vec![record_id(&key)],
+        })
+        .expect("a command encodes");
+        let Ok(ShellReply::Resources(Ok(answer))) = shell.ask_blocking(ShellCall::Resources {
+            workspace: workspace.clone(),
+            app: settings_store::workspace::SURFACE_APP.to_owned(),
+            command,
+        }) else {
+            return None;
+        };
+        match serde_json::from_str(&answer).expect("the daemon's answer reads") {
+            Reply::Contents(mut contents) => contents
+                .pop()
+                .flatten()
+                .map(|content| serde_json::from_value::<CopyRecord>(content).expect("a copy")),
+            other => panic!("the daemon answered {other:?}"),
+        }
+    });
+    assert_eq!(record.mime, "image/png");
+    assert_eq!(
+        record.size,
+        200 * 1024,
+        "the record names the picture whole"
+    );
+    assert!(
+        record.content.len() < 256,
+        "the record names the bytes and carries none of them: {} bytes",
+        record.content.len()
+    );
+    // The workspace reads the record as naming the picture's bytes, which is what hands them to
+    // the person's other devices.
+    assert!(
+        tilo_resource::Bytes::stored_address(&record.content).is_some(),
+        "the workspace reads the record as naming the picture's bytes: {}",
+        record.content
+    );
+}
