@@ -88,6 +88,7 @@ pub(super) fn package_of(app: &str) -> &'static str {
         OPENBY => "tests/window/openby",
         HANDMADE => "tests/window/handmade",
         SOUND => "tests/window/sound",
+        "so.tilo.lang.prefs" => "tests/window/prefs",
         TASKS => "../../../apps/tl/tasks",
         GALLERY => "../../../apps/tl/gallery",
         CHAT => "../../../apps/tl/chat",

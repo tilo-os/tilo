@@ -49,6 +49,8 @@ mod language;
 #[path = "hosted/menus.rs"]
 mod menus;
 
+#[path = "hosted/app_prefs.rs"]
+mod app_prefs;
 #[path = "hosted/assistant.rs"]
 mod assistant;
 

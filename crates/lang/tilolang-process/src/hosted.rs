@@ -6266,7 +6266,15 @@ impl Apis {
                     return Some(
                         match self.platform.borrow().invoke(own, &verb, &arguments) {
                             Ok(()) => Invoked::Done(tilolang_tilo::runtime::Value::Unit),
-                            Err(refusal) => Invoked::Refused(refusal),
+                            Err(refusal) => {
+                                tracing::warn!(
+                                    resource = own,
+                                    setter = verb,
+                                    %refusal,
+                                    "a preference's setter was refused"
+                                );
+                                Invoked::Refused(refusal)
+                            }
                         },
                     );
                 }

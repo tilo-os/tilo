@@ -105,6 +105,9 @@ pub struct Roots {
     /// Where this app's preferences are published (`settings/apps/<app>`): the section of the
     /// settings service it reads and sets.
     prefs: Option<String>,
+    /// What each of the app's preferences types declares, by id: the service publishes only what
+    /// a person set, and every field they did not reads as declared.
+    prefs_defaults: std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
 }
 
 /// Why the resource `id` is another app's preferences, which this app neither reads nor changes:
@@ -228,10 +231,14 @@ impl Roots {
                             held.insert(field.name.clone(), default.clone());
                         }
                     }
-                    serde_json::Value::Object(held)
+                    held
                 });
             if let Some(defaults) = defaults {
-                let _ = runtime.set_reading(&target, &defaults.to_string());
+                let _ = runtime.set_reading(
+                    &target,
+                    &serde_json::Value::Object(defaults.clone()).to_string(),
+                );
+                self.prefs_defaults.insert(target.id_string(), defaults);
             }
             self.declared.insert(target.id_string());
             self.follow(&target, wake.clone());
@@ -364,6 +371,10 @@ impl Roots {
                     }
                     Seen::Reading(_) if host.reads_in_workspace(target) => {}
                     Seen::Reading(reading) => {
+                        let reading = match self.prefs_defaults.get(&target.id_string()) {
+                            Some(defaults) => over_defaults(defaults, &reading),
+                            None => reading,
+                        };
                         moved |= runtime.set_reading(target, &reading).unwrap_or_else(|error| {
                             tracing::warn!(%error, resource = %target.id_string(), "a platform reading was refused");
                             false
@@ -481,6 +492,19 @@ impl Roots {
             }
             Some(_) => false,
         }
+    }
+}
+
+/// The app's preferences as the settings service publishes them (`reading`, what the person set)
+/// over what the app declares (`defaults`): a field nobody set reads as declared.
+fn over_defaults(defaults: &serde_json::Map<String, serde_json::Value>, reading: &str) -> String {
+    match serde_json::from_str::<serde_json::Value>(reading) {
+        Ok(serde_json::Value::Object(set)) => {
+            let mut held = defaults.clone();
+            held.extend(set);
+            serde_json::Value::Object(held).to_string()
+        }
+        _ => reading.to_owned(),
     }
 }
 

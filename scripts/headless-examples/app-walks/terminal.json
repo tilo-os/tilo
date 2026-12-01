@@ -118,6 +118,34 @@
           }
         }
       ]
+    },
+    {
+      "id": "copy-on-select",
+      "said": "Tick Copy on select in the grid's menu, the person's own preference: the menu shows it ticked when it opens again",
+      "ops": [
+        {
+          "right_click": "Terminal, Default environment"
+        },
+        {
+          "press": {
+            "menuitem": "Copy on select"
+          }
+        },
+        {
+          "right_click": "Terminal, Default environment"
+        },
+        {
+          "must": {
+            "see": [
+              {
+                "menuitem": "Copy on select"
+              }
+            ],
+            "within": 15
+          }
+        }
+      ],
+      "dark": true
     }
   ]
 }

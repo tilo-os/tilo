@@ -246,6 +246,10 @@ tilo-workspace-search = { path = "../../core/workspace-search" }
 # The workspace's model providers as a device publishes their package: what the Assistant's
 # window calls them by.
 tilo-workspace-records = { path = "../../core/workspace-records" }
+# The session's settings service and the services an app's calls reach it through: an app's
+# own preferences, kept and published as a session keeps them.
+settings-sections = { path = "../../desktop/settings-sections", features = ["test-support"] }
+tilo-service = { path = "../../desktop/service" }
 # The native app's data home a test grants the host, as the session does.
 tempfile.workspace = true
 # What answers a window's calls to a provider in this process, as the runner installs it: a

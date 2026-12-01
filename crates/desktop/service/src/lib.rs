@@ -844,7 +844,9 @@ impl Services {
             .find_map(|service| service.read_for(app, workspace, resource))
     }
 
-    /// Carry out `action` of `resource` for the app `app` acting in `workspace`.
+    /// Carry out `action` of `resource` for the app `app` acting in `workspace`: on the service
+    /// that answers it, as [`Self::invoke`] finds it, so an app reaches what a service answers
+    /// beyond what it lists (the setter of a preference the app never set before).
     ///
     /// # Errors
     /// The service's refusal.
@@ -857,9 +859,10 @@ impl Services {
         arguments: &Map<String, Value>,
     ) -> Option<Result<Started, ApiError>> {
         let address = ActionAddress::new(resource, action);
-        let index = self.started.iter().position(|service| {
-            tilo_actions::api::resolve(&service.resources(), &address).is_some()
-        })?;
+        let index = self
+            .started
+            .iter()
+            .position(|service| service.resolve(&address).is_some())?;
         let service = self.started.get_mut(index)?;
         let started = service.invoke_for(app, workspace, resource, action, arguments);
         if let Some(stirred) = self.stirred.get_mut(index) {

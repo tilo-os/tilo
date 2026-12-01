@@ -95,6 +95,26 @@
       }
     },
     {
+      "id": "tens",
+      "said": "Tick Count in tens, the person's own preference: Add one becomes Add ten, and adds ten",
+      "ops": {
+        "tl": [
+          {
+            "press": "Count in tens"
+          },
+          {
+            "says": "Add ten"
+          },
+          {
+            "press": "Add ten"
+          },
+          {
+            "says": "52"
+          }
+        ]
+      }
+    },
+    {
       "id": "dark",
       "said": "The same tally in the dark theme",
       "ops": [

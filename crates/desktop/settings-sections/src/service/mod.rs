@@ -446,18 +446,24 @@ impl Service for SettingsService {
         let published = self
             .published
             .iter()
-            .find(|kept| kept.id.as_str() == resource)?;
-        let stored = self.records.stored_at(resource);
+            .find(|kept| kept.id.as_str() == resource);
         // An app's preferences, and a section kept among them as it reads them.
         if let Some((section, app, _)) = preference_at(resource, "set-") {
             // A system section's address holds what the section wrote, not an app's
             // preferences beside it.
             if crate::system_section_of(&app).is_some_and(|(kept, _)| kept == section) {
+                published?;
                 return SettingsDocument::Session
                     .section(section)
                     .get(&app)
                     .cloned();
             }
+            // An app whose preferences nobody set yet holds none: it reads as that, and the app
+            // shows the defaults it declares, rather than waiting on a reading that never comes.
+            let Some(published) = published else {
+                return Some(Value::Object(Map::new()));
+            };
+            let stored = self.records.stored_at(resource);
             let mut held = SettingsDocument::Session
                 .section(section)
                 .get(&app)
@@ -470,7 +476,8 @@ impl Service for SettingsService {
             return (published.kind == placement::APP_KIND || !held.is_empty())
                 .then_some(Value::Object(held));
         }
-        stored
+        published?;
+        self.records.stored_at(resource)
     }
 
     fn invoke(
