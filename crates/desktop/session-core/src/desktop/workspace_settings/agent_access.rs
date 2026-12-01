@@ -120,6 +120,25 @@ pub fn answer_at(
     scope: &AnswerScope,
     kind: ActionKind,
 ) -> AnswerCell {
+    let kept_at = scope.kept_at();
+    if kept_at.len() > 1 {
+        // A row kept at several scopes holds what all of them hold: its most careful answer,
+        // set here only where each is.
+        let cells: Vec<AnswerCell> = kept_at
+            .iter()
+            .map(|scope| answer_at(ws, agent, admission, scope, kind))
+            .collect();
+        return AnswerCell {
+            kind,
+            answer: cells
+                .iter()
+                .map(|cell| cell.answer)
+                .min()
+                .unwrap_or(Answer::Deny),
+            explicit: cells.iter().all(|cell| cell.explicit),
+            narrowed: cells.iter().any(|cell| cell.narrowed),
+        };
+    }
     let cx = tilo_action_policy::Context::at_secs(tilo_clock::unix_now());
     let node = scope.node(&ws.policy.workspace);
     let decision = ws
@@ -278,7 +297,20 @@ pub fn answers_set(
     let workspace = ws.policy.workspace.clone();
     let given_by = Grantee::person(writer.to_owned());
     let mut edit = PolicyEdit::default();
+    // An answer kept at several scopes ([`AnswerScope::kept_at`]) is written at each, and one
+    // the person gave at the row's own scope before goes: what it reached beyond them is asked
+    // again.
+    let answers = answers.iter().flat_map(|(scope, kind, answer)| {
+        let kept_at = scope.kept_at();
+        let before = (kept_at.len() > 1).then(|| (scope.clone(), *kind, None));
+        before.into_iter().chain(
+            kept_at
+                .into_iter()
+                .map(move |scope| (scope, *kind, *answer)),
+        )
+    });
     for (scope, kind, answer) in answers {
+        let (scope, kind, answer) = (&scope, &kind, &answer);
         let node = scope.node(&workspace);
         let set = answer.map(|answer| {
             agent_answers::grant(&workspace, agent, (scope, *kind), answer, given_by.clone())
@@ -452,6 +484,92 @@ mod tests {
             .iter()
             .filter(|grant| answers(grant, (AGENT, OWNER)))
             .collect()
+    }
+
+    /// "Members and settings" is kept at the kinds it names: it lets the agent manage the
+    /// workspace's agents and governance as before, and reaches nothing else the workspace's app
+    /// keeps, so the agent is asked before it adds an emoji; an answer given there earlier, at
+    /// the app as a whole, goes when the row is set. An agent allowed Chat is asked for an emoji
+    /// too, until its person always allows that action.
+    #[test]
+    fn members_and_settings_names_its_kinds_and_the_emoji_are_asked_for() {
+        use agent_answers::WORKSPACE_APP;
+        let mut ws = ws();
+        let decide = |ws: &Workspace, scope: &AnswerScope, kind| {
+            answer_at(ws, (AGENT, OWNER), &admission(ws), scope, kind).answer
+        };
+        let add_emoji = AnswerScope::action(WORKSPACE_APP, "workspace.emoji", "add-emoji");
+        // The person asks to be asked before any change, and gave the workspace's own app as a
+        // whole an Allow before its row named its kinds: that answer decides nothing now.
+        let edit = |ws: &mut Workspace, scope: AnswerScope, answer| {
+            answers_set(
+                ws,
+                (AGENT, OWNER),
+                OWNER,
+                &[(scope, ActionKind::Undoable, Some(answer))],
+            )
+        };
+        edit(&mut ws, AnswerScope::Workspace, Answer::Ask);
+        ws.policy.grants.push(agent_answers::grant(
+            &ws.policy.workspace,
+            (AGENT, OWNER),
+            (&AnswerScope::app(WORKSPACE_APP), ActionKind::Undoable),
+            Answer::Allow,
+            Grantee::person(OWNER),
+        ));
+        assert_eq!(
+            decide(&ws, &add_emoji, ActionKind::Undoable),
+            Answer::Ask,
+            "the answer stored at the app as a whole lets no emoji through"
+        );
+
+        let set = edit(&mut ws, AnswerScope::app(WORKSPACE_APP), Answer::Allow);
+        let app_wide = AnswerScope::app(WORKSPACE_APP).node(&ws.policy.workspace);
+        assert!(
+            !ws.policy.grants.iter().any(|grant| grant.node == app_wide),
+            "the answer at the app as a whole goes: {set:?}"
+        );
+        assert_eq!(set.granted.len(), agent_answers::WORKSPACE_KINDS.len());
+        let row = answer_at(
+            &ws,
+            (AGENT, OWNER),
+            &admission(&ws),
+            &AnswerScope::app(WORKSPACE_APP),
+            ActionKind::Undoable,
+        );
+        assert_eq!(
+            (row.answer, row.explicit),
+            (Answer::Allow, true),
+            "the row reads as the person set it"
+        );
+        for managed in [
+            AnswerScope::action(WORKSPACE_APP, "tilo.workspace.agent", "create-agent"),
+            AnswerScope::action(WORKSPACE_APP, "workspace.permissions", "member.add"),
+            AnswerScope::action(WORKSPACE_APP, "workspace.members", "read"),
+            AnswerScope::action(WORKSPACE_APP, "workspace.apps", "install"),
+        ] {
+            assert_eq!(
+                decide(&ws, &managed, ActionKind::Undoable),
+                Answer::Allow,
+                "{managed:?} goes unasked, as before"
+            );
+        }
+        assert_eq!(
+            decide(&ws, &add_emoji, ActionKind::Undoable),
+            Answer::Ask,
+            "the agent is asked before it adds an emoji"
+        );
+
+        // Allowed Chat, it is asked for an emoji still, which is the workspace's and not
+        // Chat's, until its person always allows adding one.
+        edit(&mut ws, AnswerScope::app("so.tilo.chat"), Answer::Allow);
+        assert_eq!(decide(&ws, &add_emoji, ActionKind::Undoable), Answer::Ask);
+        edit(&mut ws, add_emoji.clone(), Answer::Allow);
+        assert_eq!(
+            decide(&ws, &add_emoji, ActionKind::Undoable),
+            Answer::Allow,
+            "after the person's Always it goes through"
+        );
     }
 
     tilo_test_env::scenario! {

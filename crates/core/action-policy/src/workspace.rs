@@ -975,6 +975,7 @@ impl WorkspacePolicy {
             .iter()
             .filter(|grant| {
                 !crate::is_session_answer(grant)
+                    && !crate::agent_answers::is_retired(grant)
                     && (grant.grantee.agent_id().is_none()
                         || (grant.grantee == grantee
                             && grant.granted_by.person_id() == Some(person)))
@@ -1012,10 +1013,11 @@ impl WorkspacePolicy {
         person: &str,
     ) -> impl Iterator<Item = &'a Grant> {
         self.grants.iter().filter(move |grant| {
-            grant
-                .grantee
-                .as_agent()
-                .is_some_and(|(id, of)| id == agent && of.as_str() == person)
+            !crate::agent_answers::is_retired(grant)
+                && grant
+                    .grantee
+                    .as_agent()
+                    .is_some_and(|(id, of)| id == agent && of.as_str() == person)
                 && (grant.granted_by.person_id() == Some(person)
                     || (grant.answer == Answer::Deny && !crate::agent_answers::is_answer(grant)))
         })

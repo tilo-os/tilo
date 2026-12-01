@@ -92,6 +92,21 @@ impl AnswerScope {
         }
     }
 
+    /// The scopes an answer at this one is kept at. The workspace's own row ([`WORKSPACE_APP`],
+    /// "Members and settings") is kept at the kinds it means ([`WORKSPACE_KINDS`]), so it never
+    /// reaches a record the workspace keeps for every app (its emoji), which an answer reaches
+    /// only by naming it. Any other scope is kept at itself.
+    #[must_use]
+    pub fn kept_at(&self) -> Vec<Self> {
+        match self {
+            Self::App { app } if app == WORKSPACE_APP => WORKSPACE_KINDS
+                .iter()
+                .map(|kind| Self::kind(WORKSPACE_APP, *kind))
+                .collect(),
+            other => vec![other.clone()],
+        }
+    }
+
     /// The node this scope stands for in `workspace`. An action's node may pass
     /// through the resource's fields, so one action is matched at any depth
     /// below its kind.
@@ -263,6 +278,28 @@ pub fn is_answer(grant: &Grant) -> bool {
         || crate::is_session_answer(grant)
 }
 
+/// Whether `grant` is an answer kept at the workspace's own app as a whole: what "Members and
+/// settings" was kept at before it named its kinds ([`AnswerScope::kept_at`]). It decides
+/// nothing, for it would reach the records the workspace keeps for every app; the agent is asked
+/// again where it reached.
+#[must_use]
+pub fn is_retired(grant: &Grant) -> bool {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    let retired = grant.node.segments().len() == 2
+        && grant.node.id_at(Level::App) == Some(WORKSPACE_APP)
+        && is_answer(grant);
+    if retired {
+        SAID.call_once(|| {
+            tracing::debug!(
+                grant = grant.id.as_str(),
+                "an answer kept at the workspace's own app as a whole decides nothing; its agent \
+                 is asked again"
+            );
+        });
+    }
+    retired
+}
+
 /// The grant giving `agent` acting for `person` `answer` for actions of `kind`
 /// at `scope` in `workspace`, set by `granted_by`.
 #[must_use]
@@ -411,6 +448,15 @@ impl Preset {
 /// The app a workspace's own actions are published under: its members, roles,
 /// invitations and settings.
 pub const WORKSPACE_APP: &str = "tilo.workspace";
+/// The kinds of the workspace's own app an answer for "Members and settings" names: its
+/// permissions and its members (its governance), its agents and its installed apps
+/// ([`AnswerScope::kept_at`]).
+pub const WORKSPACE_KINDS: [&str; 4] = [
+    "workspace.permissions",
+    "workspace.members",
+    "tilo.workspace.agent",
+    "workspace.apps",
+];
 /// The provider a server publishes a person's own workspaces there under:
 /// creating, listing, entering and deleting them.
 pub const ACCOUNT_APP: &str = "tilo.host";

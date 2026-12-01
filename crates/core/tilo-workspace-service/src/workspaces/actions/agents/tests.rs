@@ -540,3 +540,18 @@ async fn its_person_is_asked_last_once_their_own_checks_pass() {
     assert_eq!((silent.asked().len(), allowing.asked().len()), (1, 1));
     server.shutdown().await;
 }
+
+/// The kinds an agent's "Members and settings" answer names are the ones the workspace's own
+/// actions are decided at: its governance, its members, its agents and its apps.
+#[test]
+fn the_members_and_settings_answer_names_the_workspaces_own_kinds() {
+    assert_eq!(
+        agent_answers::WORKSPACE_KINDS,
+        [
+            WORKSPACE_GOVERNANCE_KIND,
+            tilo_resource_store::WORKSPACE_MEMBERS_KIND,
+            tilo_actions::remote::WORKSPACE_AGENTS_KIND,
+            tilo_resource_store::apps::KIND,
+        ]
+    );
+}

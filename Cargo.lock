@@ -15002,6 +15002,7 @@ dependencies = [
  "tilo-member-types",
  "tilo-presence",
  "tilo-test-env",
+ "tracing",
  "uuid",
 ]
 
