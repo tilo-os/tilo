@@ -481,15 +481,16 @@ gate = true
 # The page's compile, as main's gate beside `check`: the crates clippy-page lints, built for
 # wasm32-unknown-unknown with no lints, asked of every head of main and ranked with `check`. No
 # `wrapper`: the page's clippy configuration bans std's clocks for lints, and a compile alone
-# needs none of it. No `unify`: workspace-unify builds nothing for wasm32, and the page's own
-# build compiles each of these with the features cargo resolves for it. The packages are
-# clippy-page's.
+# needs none of it. It declares `unify` like `clippy-page`: workspace-unify's wasm32 tables give
+# every shared library the features the whole page build resolves for it, so a push touching one
+# package checks just that package and shares its cached units with `clippy-page`.
 [[cargo]]
 name = "check-page"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-requires = ["arch=any"]
+requires = ["arch=x86_64"]
 tool = "check"
 args = ["--locked", "--target", "wasm32-unknown-unknown"]
+unify = "workspace-unify"
 gate = true
 default = false
 packages = [
@@ -997,13 +998,13 @@ requires = ["arch=any"]
 run = "base=$(git rev-parse main)\nif [ \"$base\" = \"$(git rev-parse HEAD)\" ]; then base=$(git rev-parse HEAD^); fi\npython3 tools/policy/check_commit_policy.py \"$base\"\npython3 tools/policy/check_interfaces.py against \"$base\"\npython3 tools/policy/check_format_migrations.py against \"$base\"\npython3 tools/policy/check_resource_placement.py against \"$base\"\npython3 tools/policy/check_wire_enums.py against \"$base\"\npython3 tools/policy/check_wire_attributes.py against \"$base\"\npython3 tools/perf/tapp_size_ratchet.py check-budget --base \"$base\"\npython3 tools/perf/runtime_size_ratchet.py check-budget --base \"$base\"\n"
 git = true
 
-# The lints run `tilolang-cli-binary`'s program rather than building one of their own: an edit to
-# an app then compiles nothing, and the build they share is the one `t run -p tilolang-cli --bin
-# tilolang` asks for, which main keeps warm.
+# The lints run `app-surfaces-tool`'s headless `tilolang` binary rather than building the full
+# UI-enabled CLI: an edit to an app then compiles nothing, and an edit to `tilo-ui` or
+# `tilolang-window` doesn't rebuild the linter.
 [[check]]
 name = "app-lints"
 run = "/target/debug/tilolang check --lint --all"
-needs = ["tilolang-cli-binary", "font-seed"]
+needs = ["app-surfaces-tool", "font-seed"]
 env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 requires = ["arch=x86_64"]
 on = ["dispatch", "idle", "stable"]
@@ -1033,7 +1034,7 @@ env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 [[check]]
 name = "app-lints/tl/{app}"
 run = "/target/debug/tilolang check --lint apps/tl/{app} && /target/debug/tilolang check apps/tl/{app}"
-needs = ["tilolang-cli-binary", "font-seed"]
+needs = ["app-surfaces-tool", "font-seed"]
 env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 requires = ["arch=x86_64"]
 on = ["dispatch", "idle", "stable"]
@@ -8521,7 +8522,7 @@ run = "cargo build --locked -p tilolang-cli --bin tilolang"
 cargo = "build --locked -p tilolang-cli --bin tilolang"
 needs = ["font-seed", "test-assets"]
 env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
-on = ["main", "warm"]
+on = ["warm"]
 outputs = ["/target/debug/tilolang"]
 # A native binary its x86_64 consumers run: built on an aarch64 worker, none of them could exec it.
 requires = ["arch=x86_64"]
