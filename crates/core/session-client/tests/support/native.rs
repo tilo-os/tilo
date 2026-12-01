@@ -84,12 +84,27 @@ pub async fn connect(
     workspace: WorkspaceId,
 ) -> DeviceLink {
     let workspaces = server.workspaces().expect("the host serves workspaces");
-    let host = workspaces.host_device();
-    let host_cert = workspaces.device_cert().clone();
     let state = workspaces
         .state(&workspace.to_string())
         .await
         .expect("the host holds the workspace");
+    Box::pin(connect_from(server, device, state)).await
+}
+
+/// [`connect`] from `state`, the device's copy as it starts: what `state` holds already is not
+/// replayed to it, and every frame the host keeps from then on is.
+///
+/// # Panics
+///
+/// As [`connect`].
+pub async fn connect_from(
+    server: &Server,
+    device: &Device,
+    state: StatePeer,
+) -> DeviceLink {
+    let workspaces = server.workspaces().expect("the host serves workspaces");
+    let host = workspaces.host_device();
+    let host_cert = workspaces.device_cert().clone();
     let endpoint = test_server::endpoint(iroh::SecretKey::from_bytes(&device.key.to_bytes())).await;
     let dialer = Arc::new(Dialer::from_endpoint(
         ServerAddress::at(server.node_addr()),
@@ -271,18 +286,28 @@ impl NativeDevice {
     }
 
     /// Publish `op`, signed by this device, as its write of `route`.
-    pub fn write(&self, route: &collab_types::DocumentRoute, mut op: SignedOp) {
+    pub fn write(&self, route: &collab_types::DocumentRoute, op: SignedOp) {
+        self.try_write(route, op)
+            .unwrap_or_else(|error| panic!("the device publishes its write: {error}"));
+    }
+
+    /// [`Self::write`], answering why this device's own copy refused the write: a
+    /// write in the clear on a record sealed under its members' keys never leaves
+    /// the device with the record's keys.
+    pub fn try_write(
+        &self,
+        route: &collab_types::DocumentRoute,
+        mut op: SignedOp,
+    ) -> Result<(), String> {
         collab_types::sign_op(&mut op, &self.device.key).unwrap();
-        self.link
-            .publish(&NeighbourMsg::AppDocument {
-                peer: neighbour_wire::peer_handle(&self.key()),
-                app_id: route.app_id.clone(),
-                cluster_id: route.cluster_id.clone(),
-                document_id: route.document.clone(),
-                envelope: Box::new(op),
-                readers: None,
-            })
-            .unwrap();
+        self.link.publish(&NeighbourMsg::AppDocument {
+            peer: neighbour_wire::peer_handle(&self.key()),
+            app_id: route.app_id.clone(),
+            cluster_id: route.cluster_id.clone(),
+            document_id: route.document.clone(),
+            envelope: Box::new(op),
+            readers: None,
+        })
     }
 
     /// `author`'s next write of `route`, opened once this device holds the

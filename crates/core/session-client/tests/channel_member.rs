@@ -25,7 +25,7 @@ use key_group::{Access, GroupPeer};
 use neighbour_wire::NeighbourMsg;
 use tilo_user_identity::{DeviceCapabilities, UserIdentity};
 
-use crate::native::{DeviceLink, NativeDevice, connect, vault};
+use crate::native::{DeviceLink, NativeDevice, connect, connect_from, vault};
 use crate::support::{
     Device, TestHost, enrol, hears, person_of, ready, restart_host, route, said, say, start_host,
     start_peer, start_peer_with_store, wait_for, workspace,
@@ -94,7 +94,7 @@ impl Laptop {
             mutation
         };
         let frame = mutation.encode().unwrap();
-        self.seq = self.seq.saturating_add(1);
+        let seq = self.seq.saturating_add(1);
         let author = Ed25519PublicKey::from_bytes(self.native.key());
         let now = std::time::SystemTime::now();
         let op = if clear {
@@ -105,7 +105,7 @@ impl Laptop {
                 attestation,
                 OpKind::Change,
                 now,
-                self.seq,
+                seq,
             )
         } else {
             let (metadata, sealed) = self.native.seal(&route, &frame);
@@ -116,11 +116,23 @@ impl Laptop {
                 attestation,
                 OpKind::Change,
                 now,
-                self.seq,
+                seq,
                 metadata,
             )
         };
-        self.native.write(&route, op);
+        if clear {
+            // A record sealed under its members' keys takes no write in the clear: the device
+            // with the keys refuses it, so it never reaches the host or the page, and the
+            // number it named is not taken: the next sealed write follows the last one that
+            // left.
+            assert!(
+                self.native.try_write(&route, op).is_err(),
+                "a write in the clear on a sealed record leaves its device"
+            );
+        } else {
+            self.seq = seq;
+            self.native.write(&route, op);
+        }
     }
 
     /// The browser's next edit of the note.
@@ -150,14 +162,24 @@ async fn a_browser_joins_a_native_channel_and_edits_its_sealed_record() {
     let laptop = enrol(&root, "laptop", DeviceCapabilities::primary());
     let mut laptop = Box::pin(Laptop::start(&host, &root, laptop)).await;
     laptop.native.join().await;
+    let observer = enrol(&root, "observer", DeviceCapabilities::member());
+    crate::support::place(&host.server, (&observer.cert, &observer.key)).await;
+    // The copy a new member starts from: the workspace as it stands before the laptop's write,
+    // so that write itself is the host's to replay.
+    let before = host
+        .server
+        .workspaces()
+        .unwrap()
+        .state(crate::support::WORKSPACE)
+        .await
+        .unwrap();
     laptop.write("from the laptop", false);
 
     // Publishing only queues the frames for the host, so let a fresh
     // member's replay prove the sealed edit is held first. The laptop's
     // identity hello is not replayed: the workspace's governance carries its
     // certificate, and a newcomer takes it from there.
-    let observer = enrol(&root, "observer", DeviceCapabilities::member());
-    let mut observer_session = session(&host, &root, &observer).await;
+    let mut observer_session = connect_from(&host.server, &observer, before).await;
     let retained_by = tokio::time::Instant::from_std(tilo_test_env::hang_deadline());
     loop {
         let heard = tokio::time::timeout_at(retained_by, observer_session.recv())
@@ -242,9 +264,10 @@ async fn a_browser_joins_a_native_channel_and_edits_its_sealed_record() {
     laptop.native.govern();
     hears(&peer, &route(), "under the new epoch").await;
 
-    // A write in the clear on the sealed channel is a downgrade: the host
-    // neither keeps nor forwards it, so the page never meets it. The
-    // laptop's next sealed write, sent after it, says the host decided it.
+    // A write in the clear on the sealed channel is a downgrade: the device
+    // holding the record's keys refuses it, so the host never receives it and
+    // the page never meets it. The laptop's next sealed write, sent after it,
+    // still reaches the page.
     let unsent = laptop.note.clone();
     laptop.write("in the clear", true);
     laptop.note = unsent;
