@@ -317,7 +317,8 @@ fn a_transport_told_no_level_offers_no_volume() {
     );
 }
 
-fn pointer(h: &mut Driver, at: Point, state: Option<ElementState>) {    let device_id = winit::event::DeviceId::dummy();
+fn pointer(h: &mut Driver, at: Point, state: Option<ElementState>) {
+    let device_id = winit::event::DeviceId::dummy();
     h.dispatch_to_root(&WindowEvent::CursorMoved {
         device_id,
         position: winit::dpi::PhysicalPosition::new(at.x, at.y),

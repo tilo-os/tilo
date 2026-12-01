@@ -507,7 +507,8 @@ fn lock_place(session: &Session, words: &str) -> Option<(f64, f64, f64, f64)> {
 /// is and the password field: a locked session never shows the person a blank screen that waits for
 /// a key.
 #[test]
-fn the_lock_shows_its_prompt_from_the_first_frame_after_it_locks() {    const DISPLAY: &str = "HEADLESS-1";
+fn the_lock_shows_its_prompt_from_the_first_frame_after_it_locks() {
+    const DISPLAY: &str = "HEADLESS-1";
     let _settled = tilo_ui_base::motion::testing::settled();
     let home = private_home();
     let mut session = lockable_session(
