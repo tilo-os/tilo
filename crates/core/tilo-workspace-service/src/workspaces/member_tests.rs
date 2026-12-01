@@ -2897,3 +2897,49 @@ fn a_page_link_is_read_as_the_invitation_it_carries() {
         "the invitation's own link is its text"
     );
 }
+
+/// Both devices read the other person in the members resource an app reads: the host names the
+/// joiner and the joiner names the host, each through the one `workspace/members` read a window's
+/// store answers.
+#[tokio::test]
+async fn both_devices_read_each_other_in_the_workspace_members_resource() {
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Both", 15).await;
+    let owner = hex::encode(serving.host().device_cert().user_public_key);
+    let joiner = hex::encode(device.1.user_public_key);
+    let member = member_service(member_state.path(), device).await;
+    member
+        .workspaces()
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    for (side, workspaces, reader) in [
+        ("host", serving.workspaces(), owner.clone()),
+        ("member", member.workspaces(), joiner.clone()),
+    ] {
+        let command = collab_types::store::wire::Command::Content {
+            kind: tilo_resource_store::WORKSPACE_MEMBERS_KIND.to_owned(),
+            id: tilo_resource_store::WORKSPACE_MEMBERS_ID.to_owned(),
+        };
+        let reply = workspaces
+            .resource_read(&created.workspace, &reader, &command)
+            .await
+            .expect("the members resource reads");
+        let collab_types::store::wire::Reply::Content(Some(content)) = reply else {
+            panic!("{side} read {reply:?}");
+        };
+        let people = content
+            .get("people")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let people: Vec<String> = people
+            .iter()
+            .map(|row| serde_json::to_string(row).unwrap_or_default())
+            .collect();
+        let named = |person: &str| people.iter().any(|row| row.contains(person));
+        assert!(named(&owner), "{side} names the owner: {people:?}");
+        assert!(named(&joiner), "{side} names the joiner: {people:?}");
+    }
+}
