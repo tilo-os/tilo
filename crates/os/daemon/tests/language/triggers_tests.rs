@@ -51,7 +51,9 @@ async fn a_record_write_fires_the_shortcut_watching_it_once() {
     for (id, title) in [("i-1", "First"), ("i-2", "Other")] {
         workspaces
             .own_resource_command(
-                &tilo_app_host::services::DeviceSelf::for_tests(),
+                &tilo_app_host::services::DeviceSelf::of_the_device_key(
+                    ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+                ),
                 &workspace,
                 "so.tilo.tasks",
                 Command::Put {
@@ -118,7 +120,9 @@ async fn a_record_written_right_after_its_shortcut_is_saved_fires_it() {
     save_signed(workspaces, &workspace, on_issue_change(), (key, cert)).await;
     workspaces
         .own_resource_command(
-            &tilo_app_host::services::DeviceSelf::for_tests(),
+            &tilo_app_host::services::DeviceSelf::of_the_device_key(
+                ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+            ),
             &workspace,
             "so.tilo.tasks",
             Command::Put {
@@ -231,7 +235,9 @@ async fn a_turn_that_cannot_read_what_triggered_it_is_refused() {
     };
     workspaces
         .own_resource_command(
-            &tilo_app_host::services::DeviceSelf::for_tests(),
+            &tilo_app_host::services::DeviceSelf::of_the_device_key(
+                ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+            ),
             &workspace,
             CHAT,
             Command::Batch(vec![
@@ -316,7 +322,9 @@ async fn a_turn_that_cannot_read_what_triggered_it_is_refused() {
 
     workspaces
         .own_resource_command(
-            &tilo_app_host::services::DeviceSelf::for_tests(),
+            &tilo_app_host::services::DeviceSelf::of_the_device_key(
+                ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+            ),
             &workspace,
             CHAT,
             Command::Remove {

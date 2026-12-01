@@ -146,7 +146,9 @@ fn an_app_makes_changes_and_lists_environments() {
     // app made, renamed, with its grant.
     let reading = Readings::of(
         daemon.workspaces().clone(),
-        tilo_broker_core::services::DeviceSelf::for_tests(),
+        tilo_broker_core::services::DeviceSelf::of_the_device_key(
+            ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+        ),
     );
     let workspace = caller
         .workspace()
@@ -639,7 +641,9 @@ fn carried_records(workspaces: &Workspaces, args: &Value) -> Result<Value, Strin
     let reply = tilo_rt::app()
         .handle()
         .block_on(workspaces.own_kind_command(
-            &tilo_broker_core::services::DeviceSelf::for_tests(),
+            &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+            ),
             workspace,
             (tilo_app_id::apps::TERMINAL, Some(ENVIRONMENT)),
             command,

@@ -146,7 +146,9 @@ mod external_moderation_rpc_tests {
             let mut services = original.membership.services();
             if let Some(document) = document {
                 services.resources = Some(document);
-                services.device_itself = Some(crate::services::DeviceSelf::for_tests());
+                services.device_itself = Some(crate::services::DeviceSelf::of_the_device_key(
+                    ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+                ));
             }
             services.launcher = Some(Arc::new(ExactLaunch {
                 app: route.app_id.clone(),

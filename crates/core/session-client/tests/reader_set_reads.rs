@@ -93,7 +93,9 @@ async fn a_members_device_reads_a_record_sealed_to_a_reader_set_that_names_them(
     let readers = collab_types::Readers::people([person]).unwrap().text();
     workspaces
         .own_resource_command(
-            &tilo_broker_core::services::DeviceSelf::for_tests(),
+            &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+            ),
             &workspace.workspace,
             APP,
             Command::Put {

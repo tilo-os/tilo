@@ -61,7 +61,9 @@ async fn shell_on_a_joined_workspace(
                 standing: Arc::new(NoStanding),
                 published: None,
                 workspaces: member.workspaces().clone(),
-                device_itself: crate::services::DeviceSelf::for_tests(),
+                device_itself: crate::services::DeviceSelf::of_the_device_key(
+                    ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+                ),
                 identity: None,
                 api: None,
                 native_parts: None,

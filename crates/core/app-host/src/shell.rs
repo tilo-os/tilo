@@ -672,7 +672,8 @@ pub struct ShellServices {
     /// itself, and its asks of a workspace's vault, run on.
     pub workspaces: tilo_workspace_service::workspaces::Workspaces,
     /// What lets the apps the shell runs itself read and write their records as the device's
-    /// person ([`crate::services::DeviceSelf`]): the one the daemon made as it started.
+    /// person ([`crate::services::DeviceSelf`]): the one the daemon made from the device's
+    /// signing key as it started.
     pub device_itself: Arc<crate::services::DeviceSelf>,
     /// The device's identity service, serving a connection the shell took for it from one of the
     /// person's apps: `None` where the device runs none.

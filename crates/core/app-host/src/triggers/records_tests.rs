@@ -194,7 +194,9 @@ async fn keep(
 ) {
     workspaces
         .own_resource_command(
-            &crate::services::DeviceSelf::for_tests(),
+            &crate::services::DeviceSelf::of_the_device_key(ed25519_dalek::SigningKey::from_bytes(
+                &[0; 32],
+            )),
             workspace,
             app,
             Command::Put {
@@ -225,7 +227,9 @@ async fn keep(
 async fn forget(workspaces: &Workspaces, workspace: &str, app: &str, kind: &str, id: &str) {
     workspaces
         .own_resource_command(
-            &crate::services::DeviceSelf::for_tests(),
+            &crate::services::DeviceSelf::of_the_device_key(ed25519_dalek::SigningKey::from_bytes(
+                &[0; 32],
+            )),
             workspace,
             app,
             Command::Remove {
@@ -1026,7 +1030,9 @@ async fn a_mention_written_through_an_apps_route_fires_the_agents_trigger() {
     }]});
     let wrote = workspaces
         .own_resource_command(
-            &crate::services::DeviceSelf::for_tests(),
+            &crate::services::DeviceSelf::of_the_device_key(ed25519_dalek::SigningKey::from_bytes(
+                &[0; 32],
+            )),
             &workspace,
             "so.tilo.chat",
             Command::Batch(vec![
@@ -1164,7 +1170,9 @@ async fn a_message_that_carries_a_file_still_fires_its_mention() {
     }]});
     let wrote = workspaces
         .own_resource_command(
-            &crate::services::DeviceSelf::for_tests(),
+            &crate::services::DeviceSelf::of_the_device_key(ed25519_dalek::SigningKey::from_bytes(
+                &[0; 32],
+            )),
             &workspace,
             "so.tilo.chat",
             Command::Batch(vec![
@@ -1419,7 +1427,9 @@ async fn a_first_message_that_makes_the_conversation_fires_the_agents_trigger() 
     };
     let wrote = workspaces
         .own_resource_command(
-            &crate::services::DeviceSelf::for_tests(),
+            &crate::services::DeviceSelf::of_the_device_key(ed25519_dalek::SigningKey::from_bytes(
+                &[0; 32],
+            )),
             &workspace,
             "so.tilo.chat",
             Command::Batch(vec![

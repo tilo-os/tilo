@@ -473,8 +473,10 @@ impl Member {
         server: Server,
         browsers: Option<PathBuf>,
     ) -> std::io::Result<Self> {
+        let device_itself = tilo_broker_core::services::DeviceSelf::of_the_device_key(key.clone());
         let identity = tilo_identity::identity_store::DeviceIdentity::kept(cert.clone(), key);
-        let workspaces = open_member_service(profile, &cert, identity, endpoint.clone())?;
+        let workspaces =
+            open_member_service(profile, &cert, identity, endpoint.clone(), device_itself)?;
         let takes_work = action_service(profile, &workspaces, server, None, browsers)?;
         let router = {
             let _entered = tilo_rt::part().handle().enter();
@@ -540,6 +542,7 @@ fn open_member_service(
     cert: &DeviceCert,
     identity: tilo_identity::identity_store::DeviceIdentity,
     endpoint: Endpoint,
+    device_itself: Arc<tilo_broker_core::services::DeviceSelf>,
 ) -> std::io::Result<Arc<ServiceWorkspaces>> {
     // A member opens on whichever thread its embedder calls it from,
     // a runtime's own included.
@@ -579,6 +582,7 @@ fn open_member_service(
         Arc::new(service),
         identity,
         endpoint,
+        device_itself,
     ))
 }
 

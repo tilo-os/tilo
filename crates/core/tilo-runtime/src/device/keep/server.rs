@@ -428,6 +428,9 @@ impl KeptServer {
                     }
                 })),
                 itself: Some(identity.clone()),
+                device_itself: tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                    identity.device_signing_key.clone(),
+                ),
             },
         )
         .await

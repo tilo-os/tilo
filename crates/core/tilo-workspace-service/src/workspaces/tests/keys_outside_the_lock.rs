@@ -83,7 +83,9 @@ async fn a_write_waiting_for_its_keys_leaves_the_workspace_to_others() {
             };
             workspaces
                 .own_resource_command(
-                    &tilo_broker_core::services::DeviceSelf::for_tests(),
+                    &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                        ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+                    ),
                     &workspace,
                     APP,
                     put,
@@ -117,7 +119,9 @@ async fn a_write_waiting_for_its_keys_leaves_the_workspace_to_others() {
     );
     let read = workspaces
         .own_resource_command(
-            &tilo_broker_core::services::DeviceSelf::for_tests(),
+            &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+            ),
             &workspace,
             APP,
             Command::Get {
@@ -257,7 +261,9 @@ async fn an_action_made_again_for_its_keys_holds_back_none_of_its_records_later_
             tokio::time::timeout(
                 AT_ONCE,
                 workspaces.own_resource_command(
-                    &tilo_broker_core::services::DeviceSelf::for_tests(),
+                    &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                        ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+                    ),
                     &workspace,
                     APP,
                     command,
@@ -295,7 +301,9 @@ async fn an_action_made_again_for_its_keys_holds_back_none_of_its_records_later_
     for ((kind, id), title) in [(note, "Three"), (page, "Two")] {
         let read = workspaces
             .own_resource_command(
-                &tilo_broker_core::services::DeviceSelf::for_tests(),
+                &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                    ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+                ),
                 &workspace,
                 APP,
                 Command::Get {
@@ -355,7 +363,9 @@ async fn a_write_whose_keys_are_in_a_pass_is_made_once_they_answer() {
     // as its pump holding the service makes a lookup that never waits answer.
     keys.key_service_in_a_pass(1);
     let note = (NOTE, "first");
-    let itself = tilo_broker_core::services::DeviceSelf::for_tests();
+    let itself = tilo_broker_core::services::DeviceSelf::of_the_device_key(
+        ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+    );
     let written = tokio::time::timeout(
         AT_ONCE,
         workspaces.own_resource_command(
@@ -375,7 +385,9 @@ async fn a_write_whose_keys_are_in_a_pass_is_made_once_they_answer() {
     );
     let read = workspaces
         .own_resource_command(
-            &tilo_broker_core::services::DeviceSelf::for_tests(),
+            &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+            ),
             &workspace,
             APP,
             Command::Get {

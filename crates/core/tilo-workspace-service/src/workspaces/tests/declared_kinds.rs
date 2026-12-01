@@ -121,7 +121,9 @@ async fn a_setting_is_written_in_a_workspace_that_runs_no_app() {
         stamp,
     };
     let app = settings_store::workspace::SURFACE_APP;
-    let itself = tilo_broker_core::services::DeviceSelf::for_tests();
+    let itself = tilo_broker_core::services::DeviceSelf::of_the_device_key(
+        ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+    );
     let written = workspaces.own_resource_command(&itself, &workspace, app, put, Vec::new());
     written.await.unwrap();
 }
@@ -176,7 +178,9 @@ async fn a_declared_kind_is_written_after_a_restart_before_any_app_runs() {
     };
     workspaces
         .own_resource_command(
-            &tilo_broker_core::services::DeviceSelf::for_tests(),
+            &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+            ),
             &workspace,
             APP,
             put,
@@ -239,7 +243,9 @@ async fn every_settings_section_is_written_in_a_workspace_that_runs_no_app() {
             }],
             stamp,
         };
-        let itself = tilo_broker_core::services::DeviceSelf::for_tests();
+        let itself = tilo_broker_core::services::DeviceSelf::of_the_device_key(
+            ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+        );
         let written = workspaces.own_resource_command(
             &itself,
             &workspace,
@@ -298,7 +304,9 @@ async fn an_apps_command_under_the_platforms_verb_is_refused() {
     for verb in tilo_resource_store::PLATFORM_VERBS {
         let refused = workspaces
             .own_resource_command(
-                &tilo_broker_core::services::DeviceSelf::for_tests(),
+                &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                    ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+                ),
                 &workspace,
                 APP,
                 put(verb),
@@ -310,7 +318,9 @@ async fn an_apps_command_under_the_platforms_verb_is_refused() {
     }
     workspaces
         .own_resource_command(
-            &tilo_broker_core::services::DeviceSelf::for_tests(),
+            &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+            ),
             &workspace,
             APP,
             put("type"),
@@ -414,7 +424,9 @@ async fn every_workspace_declares_the_kinds_of_the_packages_this_device_names() 
             "queued",
         )
     };
-    let itself = tilo_broker_core::services::DeviceSelf::for_tests();
+    let itself = tilo_broker_core::services::DeviceSelf::of_the_device_key(
+        ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+    );
     let write = |at: usize, command| {
         workspaces.own_resource_command(&itself, &runs[at], APP, command, Vec::new())
     };

@@ -4461,6 +4461,9 @@ fn open_workspaces(
         Arc::new(identity.key.clone()) as Arc<dyn collab_types::signer::DeviceSigner>,
     );
     let (dir, key) = (identity.place.dir().join(OWN), identity.key.clone());
+    // The device's own signing key makes the one capability that acts as the device itself:
+    // this daemon's start hands it to the workspaces, the shell and the device's runtimes.
+    let device_itself = tilo_broker_core::services::DeviceSelf::of_the_device_key(key.clone());
     let (keeping, itself) = keeping.unzip();
     let configure = keeping.map(|keeping| {
         Box::new(keeping.configuring())
@@ -4480,6 +4483,7 @@ fn open_workspaces(
                 configure,
                 founding_registries,
                 itself,
+                device_itself,
             })
             .await
         },

@@ -109,7 +109,9 @@ pub(crate) mod testing {
             .block_on(async move {
                 workspaces
                     .own_resource_command(
-                        &tilo_broker_core::services::DeviceSelf::for_tests(),
+                        &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                            ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+                        ),
                         &workspace,
                         &app,
                         command,

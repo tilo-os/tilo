@@ -206,7 +206,9 @@ fn daemon(runtime: &tokio::runtime::Runtime) -> Daemon {
             standing: Arc::new(NoStanding),
             published: None,
             workspaces,
-            device_itself: tilo_broker_core::services::DeviceSelf::for_tests(),
+            device_itself: tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+            ),
             identity: None,
             api: None,
             native_parts: None,

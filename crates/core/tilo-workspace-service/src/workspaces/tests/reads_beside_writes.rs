@@ -78,7 +78,9 @@ async fn reads_see_whole_writes_and_a_writer_its_own() {
     let person = hex::encode(cert.user_public_key);
     let first = workspaces
         .own_resource_command(
-            &tilo_broker_core::services::DeviceSelf::for_tests(),
+            &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+            ),
             &workspace,
             APP,
             titled(0, "on"),
@@ -121,7 +123,9 @@ async fn reads_see_whole_writes_and_a_writer_its_own() {
         ]);
         let written = workspaces
             .own_resource_command(
-                &tilo_broker_core::services::DeviceSelf::for_tests(),
+                &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                    ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+                ),
                 &workspace,
                 APP,
                 moved,
@@ -179,7 +183,9 @@ async fn an_index_read_answers_while_a_write_holds_the_store() {
         .unwrap();
     let written = workspaces
         .own_resource_command(
-            &tilo_broker_core::services::DeviceSelf::for_tests(),
+            &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+            ),
             &workspace,
             APP,
             titled(1, "on"),
@@ -241,7 +247,9 @@ async fn a_store_read_waits_for_a_write_off_the_asking_thread() {
         .unwrap();
     let written = workspaces
         .own_resource_command(
-            &tilo_broker_core::services::DeviceSelf::for_tests(),
+            &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+            ),
             &workspace,
             APP,
             titled(1, "on"),

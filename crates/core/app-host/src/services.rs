@@ -618,8 +618,8 @@ pub struct ProcessServices {
     /// commands are refused.
     pub resources: Option<Arc<dyn ResourceServices>>,
     /// What lets the device read an app's record as itself, to check what it contains before it
-    /// acts on the app's request ([`DeviceSelf`]): the one the daemon made as it started. Without
-    /// it the device reads no app's record of its own accord.
+    /// acts on the app's request ([`DeviceSelf`]): the one the daemon made from the device's
+    /// signing key as it started. Without it the device reads no app's record of its own accord.
     pub device_itself: Option<Arc<DeviceSelf>>,
     /// What the person's shell is answered with, on a connection admitted as that shell by the
     /// link the daemon handed it ([`crate::shell`]); without it no connection is the shell.

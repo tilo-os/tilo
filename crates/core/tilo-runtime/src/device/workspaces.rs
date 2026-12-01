@@ -53,6 +53,10 @@ pub(crate) struct Opening<'a> {
     pub(crate) founding_registries: Option<tilo_workspace_service::service::RegistriesFile>,
     /// The device itself, when the service acts as it: on a server.
     pub(crate) itself: Option<tilo_workspace_service::service::ServiceIdentity>,
+    /// What lets this device read and write its records as itself, made by whoever starts it
+    /// from the device's own signing key: the daemon for the device it runs, a test for the
+    /// device it opens.
+    pub(crate) device_itself: Arc<tilo_broker_core::services::DeviceSelf>,
 }
 
 /// Every workspace this computer takes part in, through the workspace service this device runs.
@@ -102,20 +106,11 @@ pub(crate) struct ServiceWorkspaces {
     /// them as it ends.
     #[cfg(target_os = "linux")]
     jobs: OnceLock<std::sync::Weak<super::jobs::DeviceJobs>>,
-    /// What lets the device read and write its own records as itself, which the daemon made as
-    /// it started ([`device_itself`]): handed only to the shell's own resource commands, the
-    /// device's own runtimes, and its check of an app's record before it acts on the app's
-    /// request.
+    /// What lets the device read and write its own records as itself, handed down by whoever
+    /// started it from the device's own signing key: handed only to the shell's own resource
+    /// commands, the device's own runtimes, and its check of an app's record before it acts on
+    /// the app's request.
     itself: Arc<tilo_broker_core::services::DeviceSelf>,
-}
-
-/// The daemon's one [`tilo_broker_core::services::DeviceSelf`]: made as its first part opens the
-/// device's workspaces, and the same one for every part after it in this process.
-fn device_itself() -> Arc<tilo_broker_core::services::DeviceSelf> {
-    static MADE: OnceLock<Arc<tilo_broker_core::services::DeviceSelf>> = OnceLock::new();
-    Arc::clone(
-        MADE.get_or_init(tilo_broker_core::services::DeviceSelf::made_once_as_the_daemon_starts),
-    )
 }
 
 impl ServiceWorkspaces {
@@ -134,6 +129,7 @@ impl ServiceWorkspaces {
             configure,
             founding_registries,
             itself,
+            device_itself,
         } = opening;
         // A device confined to one workspace issues no certificate, so no service key of its
         // own: its service acts as the device itself. It makes and hosts no workspace, so the
@@ -195,7 +191,7 @@ impl ServiceWorkspaces {
         )
         .await
         .map_err(|error| format!("this device's workspace service: {error}"))?;
-        let mut opened = Self::unopened(Arc::new(service), identity, endpoint);
+        let mut opened = Self::unopened(Arc::new(service), identity, endpoint, device_itself);
         opened.keys = Some(keys);
         Ok(Arc::new(opened))
     }
@@ -205,14 +201,16 @@ impl ServiceWorkspaces {
         service: Arc<WorkspaceService>,
         identity: DeviceIdentity,
         endpoint: iroh::Endpoint,
+        device_itself: Arc<tilo_broker_core::services::DeviceSelf>,
     ) -> Arc<Self> {
-        Arc::new(Self::unopened(service, identity, endpoint))
+        Arc::new(Self::unopened(service, identity, endpoint, device_itself))
     }
 
     fn unopened(
         service: Arc<WorkspaceService>,
         identity: DeviceIdentity,
         endpoint: iroh::Endpoint,
+        device_itself: Arc<tilo_broker_core::services::DeviceSelf>,
     ) -> Self {
         let bound = Arc::new(OnceLock::new());
         let _ = bound.set(endpoint.clone());
@@ -235,7 +233,7 @@ impl ServiceWorkspaces {
             confined: OnceLock::new(),
             #[cfg(target_os = "linux")]
             jobs: OnceLock::new(),
-            itself: device_itself(),
+            itself: device_itself,
         }
     }
 
@@ -1209,6 +1207,7 @@ impl ServiceWorkspaces {
             })),
             founding_registries: Some(tilo_workspace_service::service::RegistriesFile::default()),
             itself: None,
+            device_itself: tilo_broker_core::services::DeviceSelf::of_the_device_key(key.clone()),
         })
         .await
         .unwrap();
@@ -1331,6 +1330,7 @@ impl ServiceWorkspaces {
             // fixtures hold, and no test reaches the real catalogue.
             founding_registries: Some(tilo_workspace_service::service::RegistriesFile::default()),
             itself: None,
+            device_itself: tilo_broker_core::services::DeviceSelf::of_the_device_key(key.clone()),
         })
         .await
         .unwrap();
@@ -1389,6 +1389,7 @@ impl ServiceWorkspaces {
             // fixtures hold, and no test reaches the real catalogue.
             founding_registries: Some(tilo_workspace_service::service::RegistriesFile::default()),
             itself,
+            device_itself: tilo_broker_core::services::DeviceSelf::of_the_device_key(key.clone()),
         })
         .await
     }

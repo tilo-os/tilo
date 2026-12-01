@@ -74,11 +74,13 @@ pub struct Decided {
 }
 
 /// What lets the device decide a command of its own, as its own person, rather than for an app
-/// ([`Decided::by_the_device_itself`]). The daemon makes the one there is as it starts
-/// ([`Self::made_once_as_the_daemon_starts`]) and hands it only to what acts as the device
-/// itself: the shell's own resource commands, the device's own runtimes, and its check of what
-/// an app's record contains before it acts on the app's request. It is never copied, and nothing
-/// an app reaches is given it.
+/// ([`Decided::by_the_device_itself`]). The daemon makes one from the device's signing key as it
+/// starts and hands it to what acts as the device itself: the shell's own resource commands, the
+/// device's own runtimes, and its check of what an app's record contains before it acts on the
+/// app's request. It is never copied, and nothing an app reaches is given one.
+///
+/// Holding one means holding the device's signing key: [`Self::of_the_device_key`] is the only
+/// way one is made, and nothing counts how many a process made.
 ///
 /// A device's own command is never decided without it:
 ///
@@ -91,33 +93,15 @@ pub struct Decided {
 /// ```
 #[derive(Debug)]
 pub struct DeviceSelf {
-    _made_here: (),
+    /// The device's signing key that made it: what holding one means.
+    _key: ed25519_dalek::SigningKey,
 }
 
-/// Whether this process made its [`DeviceSelf`] already.
-static DEVICE_SELF_MADE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 impl DeviceSelf {
-    /// The process's one [`DeviceSelf`], made by the daemon as it starts.
-    ///
-    /// # Panics
-    ///
-    /// When the process made one already: whatever asks a second time is not the daemon
-    /// starting, and gets none.
+    /// The one the device whose signing key `key` is has: only the device's own key makes one.
     #[must_use]
-    pub fn made_once_as_the_daemon_starts() -> Arc<Self> {
-        assert!(
-            !DEVICE_SELF_MADE.swap(true, std::sync::atomic::Ordering::SeqCst),
-            "the daemon made this process's DeviceSelf already: nothing else makes one"
-        );
-        Arc::new(Self { _made_here: () })
-    }
-
-    /// One for a test that asks a store below the decision, or stands in for the daemon.
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn for_tests() -> Arc<Self> {
-        Arc::new(Self { _made_here: () })
+    pub fn of_the_device_key(key: ed25519_dalek::SigningKey) -> Arc<Self> {
+        Arc::new(Self { _key: key })
     }
 }
 
@@ -160,7 +144,11 @@ impl Decided {
         command: collab_types::store::wire::Command,
     ) -> Self {
         context.device_itself = true;
-        Self::by_the_device_itself(&DeviceSelf::for_tests(), context, command)
+        Self::by_the_device_itself(
+            &DeviceSelf::of_the_device_key(ed25519_dalek::SigningKey::from_bytes(&[0; 32])),
+            context,
+            command,
+        )
     }
 
     /// The route the command was decided for.
@@ -662,7 +650,7 @@ mod tests {
             .on_record("note")
             .of_kind(Some("notes.note".to_owned()));
         let _ = Decided::by_the_device_itself(
-            &DeviceSelf::for_tests(),
+            &DeviceSelf::of_the_device_key(ed25519_dalek::SigningKey::from_bytes(&[0; 32])),
             channel,
             Command::RecordChanges {
                 record: None,
@@ -675,7 +663,7 @@ mod tests {
     /// The device's own route, made with its [`DeviceSelf`], is decided as the device's.
     #[test]
     fn the_devices_own_route_is_decided_as_its_own() {
-        let itself = DeviceSelf::for_tests();
+        let itself = DeviceSelf::of_the_device_key(ed25519_dalek::SigningKey::from_bytes(&[0; 32]));
         let caller = Caller::authenticated([1; 32], [2; 32]).in_workspace("workspace");
         let own = ResourceRequestContext::for_the_device_itself(
             &itself,

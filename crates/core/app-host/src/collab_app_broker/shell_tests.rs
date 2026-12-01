@@ -463,7 +463,9 @@ async fn device_serving(
                 standing: Arc::new(Published),
                 published,
                 workspaces: host.workspaces().clone(),
-                device_itself: crate::services::DeviceSelf::for_tests(),
+                device_itself: crate::services::DeviceSelf::of_the_device_key(
+                    ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+                ),
                 identity: None,
                 api: None,
                 native_parts,

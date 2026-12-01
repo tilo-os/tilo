@@ -1973,7 +1973,9 @@ verbs = [
     ) -> Result<Reply, String> {
         tilo_rt::app()
             .block_on(workspaces.own_resource_command(
-                &tilo_broker_core::services::DeviceSelf::for_tests(),
+                &tilo_broker_core::services::DeviceSelf::of_the_device_key(
+                    ed25519_dalek::SigningKey::from_bytes(&[0; 32]),
+                ),
                 workspace,
                 PROBE,
                 command,
