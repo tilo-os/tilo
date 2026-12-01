@@ -4927,6 +4927,41 @@ mod tests {
         );
     }
 
+    /// A tilolang process's error output reaches the daemon's log under a development session's
+    /// `RUST_LOG=warn`: what it said is the only account of how it failed.
+    #[test]
+    fn what_a_process_said_reaches_the_log_whatever_rust_log_says() {
+        #[derive(Clone, Default)]
+        struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Log {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock_recover().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(crate::cli::log_filter(Some("warn")))
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            last_lines(
+                &b"thread 'main' panicked at app.tl\n"[..],
+                "home so.tilo.mail",
+            );
+        });
+        let written = String::from_utf8_lossy(&log.0.lock_recover()).into_owned();
+        assert!(
+            written
+                .contains("[tilolang-process home so.tilo.mail] thread 'main' panicked at app.tl"),
+            "the log holds what the process said: {written:?}"
+        );
+    }
+
     #[test]
     fn last_lines_cuts_an_overlong_line_and_keeps_the_line_after_it() {
         /// Streams `remaining` copies of `b'a'`, then `tail`, in 4 KiB chunks,

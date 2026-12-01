@@ -144,10 +144,7 @@ fn run() -> io::Result<()> {
         }
     }
     let _ = tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
+        .with_env_filter(log_filter(std::env::var("RUST_LOG").ok().as_deref()))
         .with_writer(std::io::stderr)
         .try_init();
     match args.mode {
@@ -162,6 +159,16 @@ fn run() -> io::Result<()> {
             daemon::run_app(&args.profile, &app_id, workspace.as_deref())
         }
     }
+}
+
+/// The daemon's log filter for a `RUST_LOG` of `rust_log` (`info` when unset). What its apps'
+/// processes say, and the other lines a device's log always keeps, stay on whatever it says: a
+/// development session's `warn` would otherwise drop every line a tilolang process wrote, the
+/// only account of how it failed.
+pub(crate) fn log_filter(rust_log: Option<&str>) -> tracing_subscriber::EnvFilter {
+    tracing_subscriber::EnvFilter::new(tilo_startup_metrics::log_directives(Some(
+        rust_log.unwrap_or("info"),
+    )))
 }
 
 /// Whether the command line's first argument is `argument`: what names one of this program's
