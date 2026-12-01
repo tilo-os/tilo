@@ -109,7 +109,11 @@ impl crate::app::App {
                 return false;
             }
         }
-        let Some(next) = crate::focus_navigation::tab_index(&order, focused, shift) else {
+        let next = {
+            let tree = self.tree();
+            crate::focus_navigation::tab_index(&order, focused, shift, tree.taffy)
+        };
+        let Some(next) = next else {
             return false;
         };
         if let Some(&id) = order.get(next) {

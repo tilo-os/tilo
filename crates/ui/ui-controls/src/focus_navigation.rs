@@ -324,18 +324,35 @@ fn is_within(mut node: NodeId, scope: NodeId, taffy: &TaffyTree<()>) -> bool {
 pub fn keyboard_nav_allowed(modal: Option<Rect>, trapped: bool) -> bool {
     modal.is_none() || trapped
 }
-pub fn tab_index(order: &[NodeId], focused: Option<NodeId>, back: bool) -> Option<usize> {
+/// Where `focused` stands in `order`: the nearest node at or above it that the order holds, so a
+/// row inside a list that takes the stop as one continues from the stop that holds it, never from
+/// the window's first.
+fn held_by(order: &[NodeId], focused: NodeId, taffy: &TaffyTree<()>) -> Option<usize> {
+    let mut at = Some(focused);
+    while let Some(node) = at {
+        if let Some(position) = order.iter().position(|&held| held == node) {
+            return Some(position);
+        }
+        at = taffy.parent(node);
+    }
+    None
+}
+
+pub fn tab_index(
+    order: &[NodeId],
+    focused: Option<NodeId>,
+    back: bool,
+    taffy: &TaffyTree<()>,
+) -> Option<usize> {
     if order.is_empty() {
         return None;
     }
-    Some(
-        match focused.and_then(|id| order.iter().position(|&n| n == id)) {
-            Some(0) if back => order.len() - 1,
-            Some(i) if back => i - 1,
-            Some(i) => (i + 1) % order.len(),
-            None => 0,
-        },
-    )
+    Some(match focused.and_then(|id| held_by(order, id, taffy)) {
+        Some(0) if back => order.len() - 1,
+        Some(i) if back => i - 1,
+        Some(i) => (i + 1) % order.len(),
+        None => 0,
+    })
 }
 
 #[cfg(test)]
@@ -408,5 +425,44 @@ mod trap_tests {
             );
             assert_eq!(before, None);
         }
+    }
+}
+
+#[cfg(test)]
+mod travel_tests {
+    use super::*;
+
+    /// The keyboard on a row inside a list that takes the stop as one travels after that list:
+    /// Tab leaves the list rather than returning to the window's first stop, and Shift+Tab goes
+    /// back past it.
+    #[test]
+    fn a_row_inside_a_list_travels_after_its_list() {
+        let mut tree = TaffyTree::new();
+        let row = tree.new_leaf(taffy::Style::default()).unwrap();
+        let list = tree
+            .new_with_children(taffy::Style::default(), &[row])
+            .unwrap();
+        let after = tree.new_leaf(taffy::Style::default()).unwrap();
+        let order = [list, after];
+        assert_eq!(
+            tab_index(&order, Some(row), false, &tree),
+            Some(1),
+            "the keyboard on a row continues after the list that holds it"
+        );
+        assert_eq!(
+            tab_index(&order, Some(row), true, &tree),
+            Some(1),
+            "back from the window's first stop wraps to its last"
+        );
+        assert_eq!(
+            tab_index(&order, Some(after), false, &tree),
+            Some(0),
+            "the stop after the list wraps to the first"
+        );
+        assert_eq!(
+            tab_index(&order, None, false, &tree),
+            Some(0),
+            "no keyboard starts the travel at its first stop"
+        );
     }
 }
