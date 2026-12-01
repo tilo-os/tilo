@@ -786,6 +786,25 @@ impl EagerRecords {
         }
     }
 }
+
+/// The newest part this device holds of each chain, by its app and base: what
+/// a link following the chain is sent the parts after ([`opened_admits`]).
+#[cfg(not(target_arch = "wasm32"))]
+fn newest_parts(link: &DirectSync) -> BTreeMap<(String, String), u64> {
+    EagerRecords::of(link)
+        .newest
+        .into_iter()
+        .map(|(key, (index, _))| (key, index))
+        .collect()
+}
+
+/// A page's link carries what a host sends it, never its records: it follows
+/// no chain of its own, so no part past one it opened reaches it here.
+#[cfg(target_arch = "wasm32")]
+fn newest_parts(_link: &DirectSync) -> BTreeMap<(String, String), u64> {
+    BTreeMap::new()
+}
+
 /// The record a frame belongs to, as a link's device counts what it reaches:
 /// a record's write, its channel's governance. `None` for a frame of no record
 /// — the workspace's own document, an identity, an ask, and content, which is
@@ -3258,6 +3277,7 @@ impl DirectSync {
                 first_answer,
                 opened: Arc::clone(&opened),
                 opening: opening.clone(),
+                newest: newest_parts(self),
             },
             live,
             only_here,
@@ -6082,12 +6102,22 @@ struct Sending {
     /// What the device on the other end said of itself as it opened: the
     /// state it holds, which a tell names ([`Opening`]).
     opening: Opening,
+    /// The newest part this device held of each chain as the link started, by
+    /// its app and base: a part numbered above it is the chain's new head and
+    /// reaches a link following the chain, while an earlier part reaches it
+    /// only once it opens that part.
+    newest: BTreeMap<(String, String), u64>,
 }
 
 /// Whether `message`, a write this link would send, is one the device at its
 /// other end takes: a record it opened, a chain it follows, or one every
 /// device is sent. A link that is sent every record takes this one.
-fn opened_admits(message: &NeighbourMsg, opens: bool, opened: &RwLock<BTreeSet<[u8; 32]>>) -> bool {
+fn opened_admits(
+    message: &NeighbourMsg,
+    opens: bool,
+    opened: &RwLock<BTreeSet<[u8; 32]>>,
+    newest: &BTreeMap<(String, String), u64>,
+) -> bool {
     if !opens {
         return true;
     }
@@ -6101,13 +6131,19 @@ fn opened_admits(message: &NeighbourMsg, opens: bool, opened: &RwLock<BTreeSet<[
     };
     match neighbour_wire::document_sync(document_id) {
         neighbour_wire::DocumentSync::Eager => true,
-        neighbour_wire::DocumentSync::Part { base, .. } => {
+        // A part the link opened reaches it; one it did not reaches it only as
+        // the chain's head, and only while it is the head: following a chain
+        // passes a link the part after the one it holds, never an earlier part
+        // it never opened.
+        neighbour_wire::DocumentSync::Part { base, index } => {
             let opened = opened.read_recover();
             opened.contains(&neighbour_wire::app_document_group(app_id, document_id))
-                || opened.contains(&neighbour_wire::app_document_group(
+                || (opened.contains(&neighbour_wire::app_document_group(
                     app_id,
                     &neighbour_wire::chain_head(base),
-                ))
+                )) && newest
+                    .get(&(app_id.clone(), base.to_owned()))
+                    .is_none_or(|newest| index > *newest))
         }
         // No document lives under a chain's head: it is a name a device opens
         // the chain by, never a record with writes of its own.
@@ -6140,9 +6176,12 @@ async fn send_authored(
         mut first_answer,
         opened,
         opening,
+        newest,
     } = sending;
     let reaches = link.reach_of(remote, scope);
-    let takes = |message: &NeighbourMsg| reaches(message) && opened_admits(message, opens, &opened);
+    let takes = |message: &NeighbourMsg| {
+        reaches(message) && opened_admits(message, opens, &opened, &newest)
+    };
     // What the link opens with names each frame's author as the store kept it, so a device is
     // not handed back what it wrote itself, the workspace changes it signed among them. A device
     // under this one's own key is the one case the name does not tell apart: it gets them all.
