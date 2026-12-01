@@ -63,6 +63,33 @@ action add_bell(r: Rack, at: Option<Time>) { r.bells.insert(Bell(at: at)) }
 
 action remind(r: Reminder, at: Time) { r.at = .some(at) }
 
+type Card {
+    title: Text
+    marks: Collection<Mark>
+}
+
+type Mark {
+    word: Text
+}
+
+type Deck {
+    cards: Collection<Card>
+}
+
+/// Names the card after the mark it holds: what a trigger's action reads of the record it runs
+/// for, and of the records in that record's own collection.
+action mark_seen(c: Card) {
+    if let m = c.marks.first() { c.title = m.word }
+}
+
+trigger mark_cards(c: Card) every 30m: mark_seen(c)
+
+/// Puts a card holding `word` as its mark in the deck.
+action add_card(d: Deck, word: Text) {
+    let c = d.cards.insert(Card(title: "a card"))
+    c.marks.insert(Mark(word: word))
+}
+
 trigger often(b: Board) every 30m: tick(b)
 
 trigger due(r: Reminder) at r.at: ring(r)
@@ -125,6 +152,14 @@ fn counted_at(replica: &Replica, at: &ResourceRef, field: &str) -> i64 {
     match replica.host.runtime().read(at, field) {
         Ok(Value::Int(value)) => value,
         other => panic!("not a counter: {other:?}"),
+    }
+}
+
+/// What the card `card` is called.
+fn title_of(replica: &Replica, card: &ResourceRef) -> String {
+    match replica.host.runtime().read(card, "title") {
+        Ok(Value::Text(title)) => title,
+        other => panic!("the card's title reads {other:?}"),
     }
 }
 
@@ -354,6 +389,43 @@ tilo_test_env::scenario! {
             window.sync();
         }
         assert!(watch.take().is_empty(), "an idle window saw nothing move");
+    }
+}
+
+tilo_test_env::scenario! {
+    fn a_trigger_reads_a_record_inside_a_collection;
+
+    phase a_trigger_action_reaches_the_items_a_record_holds;
+    {
+        // A record a trigger runs for is a document or an item of one. The action it runs with
+        // reads that record and the records in its own collections: an item's reference is the
+        // document it is stored in and its id there, and one built from the item's id alone
+        // reads its fields as their defaults.
+        let (ada, _board, _) = workspace();
+        let noon = 1_790_000_400 / PERIOD * PERIOD;
+        let deck = ada
+            .host
+            .root_resource(APP, &type_id(&ada, "Deck"))
+            .expect("the deck root");
+        run(
+            &ada,
+            "add_card",
+            vec![Value::resource(&deck), Value::text("alpha")],
+        );
+        let card_ty = type_id(&ada, "Card");
+        let card = {
+            let ids = ada.host.store().resources_of(&card_ty).expect("the cards");
+            assert_eq!(ids.len(), 1, "the deck holds one card: {ids:?}");
+            ResourceRef::parse_id(&ids[0], card_ty).expect("the card's reference")
+        };
+        assert_eq!(title_of(&ada, &card), "a card", "the card starts unnamed");
+
+        assert!(turn(&ada, noon) >= 1, "the card's trigger runs");
+        assert_eq!(
+            title_of(&ada, &card),
+            "alpha",
+            "the action read the mark the card holds"
+        );
     }
 }
 

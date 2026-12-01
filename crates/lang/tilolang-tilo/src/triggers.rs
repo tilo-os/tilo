@@ -345,7 +345,10 @@ fn due(host: &Host, now: i64) -> Vec<Due> {
                     .resources_of(&trigger.ty)
                     .unwrap_or_default()
                     .into_iter()
-                    .map(|doc| ResourceRef::root(doc, trigger.ty.clone()))
+                    // A record of the type may be an item of a document's collection: its id is
+                    // the document it stands in and its id there, and a reference that takes the
+                    // whole id for a document reads the record's own fields as their defaults.
+                    .filter_map(|id| ResourceRef::parse_id(&id, trigger.ty.clone()))
                     .collect(),
                 TriggerWhenMeta::Every(_) => continue,
                 TriggerWhenMeta::At(field) => come(host, &trigger.ty, field, now),
