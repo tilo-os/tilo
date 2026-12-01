@@ -8494,7 +8494,25 @@ impl RuntimeActionProvider {
                 } else {
                     on_this_device(caller)
                 };
-                let answer = self.broker.state().action_query(&listed, &query);
+                // Built beside the broker's thread rather than on it: a listing decides every row
+                // it offers, which on a device with many apps takes long enough that the broker's
+                // other calls (reads, writes, a window's actions) would wait behind it.
+                let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+                    let answer = self.broker.state().action_query(&listed, &query);
+                    return self.with_devices(caller, answer, &query);
+                };
+                let (state, asked) = (Arc::clone(self.broker.state()), query.clone());
+                let (done, answer) = tilo_actions::remote::pending();
+                runtime.spawn_blocking(move || {
+                    state.action_query(&listed, &asked).then(move |page| {
+                        done.complete(page.unwrap_or_else(|| {
+                            Err(ActionCallError::Unavailable {
+                                reason: "the device stopped before it listed what it offers"
+                                    .to_owned(),
+                            })
+                        }));
+                    });
+                });
                 return self.with_devices(caller, answer, &query);
             }
             if let Err(refusal) = session.check(caller, &self.workspaces) {

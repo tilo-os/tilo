@@ -2159,6 +2159,14 @@ impl AppBrokerState {
         {
             return self.query_directory(caller, &root, query);
         }
+        // The revision is read before the rows: a listing may be built beside the broker's thread
+        // while what it lists changes, and rows newer than their revision are listed again, where
+        // rows older than it would be taken as current.
+        let revision = format!(
+            "{}.{}",
+            self.published_surfaces_generation(),
+            self.action_directory_root_page(None, 0).generation
+        );
         let scope = RowScope::asked(query);
         // Every row is named in the language the query asks in, whichever provider builds it.
         let (rows, providers) = tilo_resource::label::reading_in(query.language.as_deref(), || {
@@ -2178,11 +2186,6 @@ impl AppBrokerState {
         {
             return Pending::ready(Err(ActionCallError::Unavailable { reason }));
         }
-        let revision = format!(
-            "{}.{}",
-            self.published_surfaces_generation(),
-            self.action_directory_root_page(None, 0).generation
-        );
         let mut page = CataloguePage::from_rows(revision, rows, query);
         if query.provider.is_none() {
             page.providers = providers;
