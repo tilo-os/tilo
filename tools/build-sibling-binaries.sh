@@ -28,9 +28,12 @@
 # built, which the family needs (app-open-budget's optimised session programs,
 # t.toml). With every one handed, Cargo is not started at all.
 #
-# A test run that is not a nextest run (`scripts/two-netns-share.sh`, a test
-# binary started by hand) runs this once before its tests, and the binaries it
-# leaves beside them are found there.
+# A test run that is not a nextest run (a plain `cargo test`, a test binary
+# started by hand) runs this once before its tests and takes the hands it
+# prints, one `export` a line: `eval "$(bash tools/build-sibling-binaries.sh
+# PACKAGE:BIN)"`. A binary that only lies in the target directory is never
+# started: a target directory a build server keeps warm holds whichever tree
+# built there last.
 set -euo pipefail
 
 if [[ $# -eq 0 ]]; then
@@ -39,12 +42,16 @@ if [[ $# -eq 0 ]]; then
 fi
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 
-# Hand BIN's path at PATH to the tests, a library's as its own variable.
+# Hand BIN's path at PATH to the tests, a library's as its own variable: through
+# nextest's environment file in a nextest run, else as an `export` line for the
+# caller to take.
 hand() {
     local variable=TILO_SIBLING_BIN_${1//-/_}
     [[ "$1" != *_* ]] || variable=TILO_${1^^}_MODULE
     if [[ -n "${NEXTEST_ENV:-}" ]]; then
         echo "$variable=$2" >>"$NEXTEST_ENV"
+    else
+        printf 'export %s=%q\n' "$variable" "$2"
     fi
 }
 

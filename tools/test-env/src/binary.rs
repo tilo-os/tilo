@@ -9,8 +9,7 @@
 )]
 
 use std::env;
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::path::PathBuf;
 
 /// A binary of another package that the run's harness built.
 ///
@@ -29,7 +28,12 @@ use std::sync::OnceLock;
 ///
 /// A run that moved its binaries somewhere else (a nextest archive) answers
 /// with where they were moved to, and a binary of the package under test
-/// answers with the path Cargo built it at, as the run's own binaries do.
+/// answers with the path Cargo built it at, as the run's own binaries do. A
+/// binary that only lies in the target directory is never taken: a target
+/// directory a build server keeps warm holds the binaries of whichever tree
+/// built there last, and a daemon from another tree speaks another protocol to
+/// the session under test. A plain `cargo test` hands them as the script
+/// prints them: `eval "$(bash tools/build-sibling-binaries.sh PACKAGE:BIN)"`.
 ///
 /// ```ignore
 /// // The program a session runs tilolang in is another package's binary, so no
@@ -39,31 +43,25 @@ use std::sync::OnceLock;
 ///
 /// # Panics
 ///
-/// Panics when no run built the binary: the message names the harness command
-/// that builds it.
+/// Panics when no run handed the binary: the message names the harness command
+/// that builds and hands it.
 #[must_use]
 pub fn sibling_binary(package: &str, bin: &str) -> PathBuf {
-    if let Some(built) = built_by_the_run(package, bin) {
-        return built;
-    }
-    let at = build().binary(bin);
-    assert!(
-        at.is_file(),
-        "expected {package}'s `{bin}` at {}, which no run built: a test starts only programs \
-         its run built. The harness builds this one before the tests start: `bash \
-         tools/build-sibling-binaries.sh {package}:{bin}` (nextest runs it as the \
-         session-siblings setup, .config/nextest.toml)",
-        at.display()
-    );
-    at
+    built_by_the_run(package, bin).unwrap_or_else(|| {
+        panic!(
+            "no run handed this test {package}'s `{bin}`: a test starts only programs its run \
+             built from this tree. nextest's setup builds and hands it (`t test`, `cargo nextest \
+             run`, .config/nextest.toml); for a plain `cargo test`, hand it first with \
+             `eval \"$(bash tools/build-sibling-binaries.sh {package}:{bin})\"`"
+        )
+    })
 }
 
-/// [`sibling_binary`] when this run built the binary, and `None` when it built none: for a test
+/// [`sibling_binary`] when this run handed the binary, and `None` when it handed none: for a test
 /// that hands a program what the run built when it is there, and works without it otherwise.
 #[must_use]
 pub fn binary_if_built(package: &str, bin: &str) -> Option<PathBuf> {
-    let at = built_by_the_run(package, bin).unwrap_or_else(|| build().binary(bin));
-    at.is_file().then_some(at)
+    built_by_the_run(package, bin).filter(|at| at.is_file())
 }
 
 /// Where the run built this binary already: `NEXTEST_BIN_EXE_<bin>` when the
@@ -86,69 +84,54 @@ fn built_by_the_run(package: &str, bin: &str) -> Option<PathBuf> {
     env::var_os(format!("CARGO_BIN_EXE_{bin}")).map(PathBuf::from)
 }
 
-/// The directory this run built its binaries in.
-struct Build {
-    /// `<target>/<profile>`, where a binary of any package lands.
-    directory: PathBuf,
-}
-
-/// The build the tests of this process belong to, read from the test binary's
-/// own path the first time a test asks.
-fn build() -> &'static Build {
-    static BUILD: OnceLock<Build> = OnceLock::new();
-    BUILD.get_or_init(|| {
-        let test_binary = env::current_exe().expect("the test binary's own path");
-        Build::of(&test_binary).unwrap_or_else(|| {
-            panic!(
-                "cannot tell where this run built its binaries from {}: a test binary is \
-                 <target>/<profile>/deps/<test>",
-                test_binary.display()
-            )
-        })
-    })
-}
-
-impl Build {
-    /// The build a test binary at `<target>/<profile>/deps/<test>` belongs to.
-    fn of(test_binary: &Path) -> Option<Self> {
-        Some(Self {
-            directory: test_binary.parent()?.parent()?.to_path_buf(),
-        })
-    }
-
-    /// Where a binary of this build lands: beside the test binary's own
-    /// `deps` directory, as Cargo leaves the binaries it builds for a run.
-    fn binary(&self, bin: &str) -> PathBuf {
-        self.directory
-            .join(format!("{bin}{}", env::consts::EXE_SUFFIX))
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::scenario;
 
     scenario! {
         fn a_run_is_read_from_its_test_binary;
 
-        phase a_test_binaries_profile_is_the_directory_of_its_binaries;
+        phase a_binary_left_in_the_target_directory_is_not_the_runs;
         {
-            let build = Build::of(Path::new("/work/target/debug/deps/session-4f2c")).unwrap();
-            assert_eq!(build.directory, Path::new("/work/target/debug"));
-            assert_eq!(
-                build.binary("example-app"),
-                Path::new("/work/target/debug").join(format!("example-app{}", env::consts::EXE_SUFFIX))
-            );
+            // A build server keeps one target directory warm for every tree: a daemon another
+            // tree built lies beside this test binary, and starting it would test that tree.
+            let profile = env::current_exe()
+                .expect("the test binary's own path")
+                .parent()
+                .and_then(Path::parent)
+                .expect("a test binary is <target>/<profile>/deps/<test>")
+                .to_path_buf();
+            let left = profile.join(format!("left-by-another-tree{}", env::consts::EXE_SUFFIX));
+            std::fs::write(&left, b"").expect("a binary another tree left");
+            let mut environment = crate::ScopedEnv::new();
+            environment
+                .remove("NEXTEST_BIN_EXE_left-by-another-tree")
+                .remove("TILO_SIBLING_BIN_left_by_another_tree");
+            let started = std::panic::catch_unwind(|| {
+                sibling_binary("another-package", "left-by-another-tree")
+            });
+            let built = binary_if_built("another-package", "left-by-another-tree");
+            drop(environment);
+            std::fs::remove_file(&left).expect("the left binary goes");
+            let refused = started.expect_err("a binary no run handed is not started");
+            let said = refused
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .unwrap_or_default();
+            assert!(said.contains("build-sibling-binaries.sh"), "{said}");
+            assert_eq!(built, None);
         }
 
-        phase a_named_profile_is_its_own_directory;
+        phase a_handed_binary_is_the_one_started;
         {
-            let named = Build::of(Path::new("/work/target/ci/deps/session-4f2c")).unwrap();
+            let mut environment = crate::ScopedEnv::new();
+            environment.set("TILO_SIBLING_BIN_handed_binary", "/built/handed-binary");
             assert_eq!(
-                named.binary("tilo-session"),
-                Path::new("/work/target/ci")
-                    .join(format!("tilo-session{}", env::consts::EXE_SUFFIX))
+                sibling_binary("another-package", "handed-binary"),
+                PathBuf::from("/built/handed-binary")
             );
         }
 

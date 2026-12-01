@@ -660,6 +660,28 @@ class SiblingBinaryTests(unittest.TestCase):
                                   "--package tilo-server --bin tilo-server\n")
             self.assertEqual(told[-1], f"TILO_SIBLING_BIN_tilo_server={work}/tilo-server")
 
+    def test_outside_nextest_what_is_built_is_printed_for_the_caller_to_export(self) -> None:
+        # A plain `cargo test` has no nextest environment file: the caller takes the hands
+        # from the script's output, and the tests never start a binary that only lies in a
+        # target directory another tree built in.
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "a tree"
+            work.mkdir()
+            (work / "tilo-runtime").write_text("#!/bin/sh\n")
+            (work / "tilo-runtime").chmod(0o755)
+            fake = work / "cargo"
+            built = f'echo \'{{"executable":"{work}/tilo-runtime"}}\''
+            fake.write_text(f"#!/bin/sh\n{built}\n")
+            fake.chmod(0o755)
+            env = {**SEED, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "CARGO": str(fake)}
+            result = subprocess.run(
+                ["bash", "-c", 'eval "$(bash "$0" tilo-daemon:tilo-runtime)" && '
+                 'printf %s "$TILO_SIBLING_BIN_tilo_runtime"',
+                 str(ROOT / "tools/build-sibling-binaries.sh")],
+                env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, str(work / "tilo-runtime"))
+
     def test_a_handed_library_is_told_and_never_built(self) -> None:
         # A cdylib no test binary links, which t's archive does not carry and its family
         # build hands as a file: pam-tilo's module, named to the tests as

@@ -2364,7 +2364,7 @@ git = true
 # prepares it, rather than trying the store.
 needs = ["font-seed"]
 env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSET_CACHE = "/target/font-artifacts", TILO_FONT_ASSETS_OFFLINE = "1" }
-run = "set -eu\ntest -d apps/tl/tube || { echo 'the Tube app is not in this tree'; exit 1; }\n# The test starts the launcher the session's tests expect beside the daemon, and the tilolang host\n# the run's runtimes are made from, which nextest's session-siblings setup builds; a plain cargo\n# run builds them here as that setup would. The host is what lets the device install the runtimes\n# the client's package names: without it the daemon refuses the connector, saying the runtime is\n# not installed.\nbash tools/build-sibling-binaries.sh launcher:tilo-launcher=launcher/dev-overrides tilolang-process:tilolang-process=tilolang-process/app-launch\nout=$(cargo test --locked -p tilo-session --test it origin_connector::an_outside_effect_reaches_the_connector_and_the_answer_lands_in_the_record -- --exact --nocapture 2>&1) || { printf '%s\\n' \"$out\"; exit 1; }\nprintf '%s\\n' \"$out\"\nprintf '%s\\n' \"$out\" | grep -q 'test result: ok. 1 passed' || { echo 'the connector test did not run'; exit 1; }"
+run = "set -eu\ntest -d apps/tl/tube || { echo 'the Tube app is not in this tree'; exit 1; }\n# The test starts the launcher the session's tests expect beside the daemon, and the tilolang host\n# the run's runtimes are made from, which nextest's session-siblings setup builds; a plain cargo\n# run builds them here as that setup would. The host is what lets the device install the runtimes\n# the client's package names: without it the daemon refuses the connector, saying the runtime is\n# not installed.\nsiblings=$(bash tools/build-sibling-binaries.sh launcher:tilo-launcher=launcher/dev-overrides tilolang-process:tilolang-process=tilolang-process/app-launch) || exit 1\neval \"$siblings\"\nout=$(cargo test --locked -p tilo-session --test it origin_connector::an_outside_effect_reaches_the_connector_and_the_answer_lands_in_the_record -- --exact --nocapture 2>&1) || { printf '%s\\n' \"$out\"; exit 1; }\nprintf '%s\\n' \"$out\"\nprintf '%s\\n' \"$out\" | grep -q 'test result: ok. 1 passed' || { echo 'the connector test did not run'; exit 1; }"
 
 [[check]]
 name = "perf-fs"
@@ -4487,7 +4487,7 @@ default = false
 name = "people-bar-shots"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 requires = ["arch=x86_64"]
-run = "rm -rf /target/people-bar-shots /target/people-bar-shots-light\nbash tools/build-sibling-binaries.sh tilo-daemon:tilo-runtime=test-support,agents launcher:tilo-launcher=dev-overrides\nTL_SHELL_SHOTS=/target/people-bar-shots bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- people_between_devices:: --test-threads=1\nTILO_PEOPLE_LIGHT=1 TL_SHELL_SHOTS=/target/people-bar-shots-light bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- people_between_devices:: --test-threads=1\n"
+run = "rm -rf /target/people-bar-shots /target/people-bar-shots-light\nsiblings=$(bash tools/build-sibling-binaries.sh tilo-daemon:tilo-runtime=test-support,agents launcher:tilo-launcher=dev-overrides) || exit 1\neval \"$siblings\"\nTL_SHELL_SHOTS=/target/people-bar-shots bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- people_between_devices:: --test-threads=1\nTILO_PEOPLE_LIGHT=1 TL_SHELL_SHOTS=/target/people-bar-shots-light bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- people_between_devices:: --test-threads=1\n"
 outputs = ["/target/people-bar-shots/**", "/target/people-bar-shots-light/**"]
 evidence = ["/target/people-bar-shots/**", "/target/people-bar-shots-light/**"]
 timeout_secs = 3600
@@ -4501,7 +4501,7 @@ default = false
 [[check]]
 name = "ask-banner-shots"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "rm -rf /target/ask-banner-shots\nbash tools/build-sibling-binaries.sh tilolang-process:tilolang-process=tilolang-process/app-launch launcher:tilo-launcher=launcher/dev-overrides tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents\nASK_BANNER_DISPLAY=1280x800 TL_SHELL_SHOTS=/target/ask-banner-shots/desktop bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- ask_banner:: --test-threads=1\nASK_BANNER_DISPLAY=390x844 TL_SHELL_SHOTS=/target/ask-banner-shots/phone bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- ask_banner:: --test-threads=1\n"
+run = "rm -rf /target/ask-banner-shots\nsiblings=$(bash tools/build-sibling-binaries.sh tilolang-process:tilolang-process=tilolang-process/app-launch launcher:tilo-launcher=launcher/dev-overrides tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents) || exit 1\neval \"$siblings\"\nASK_BANNER_DISPLAY=1280x800 TL_SHELL_SHOTS=/target/ask-banner-shots/desktop bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- ask_banner:: --test-threads=1\nASK_BANNER_DISPLAY=390x844 TL_SHELL_SHOTS=/target/ask-banner-shots/phone bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- ask_banner:: --test-threads=1\n"
 requires = ["arch=x86_64"]
 outputs = ["/target/ask-banner-shots/**"]
 evidence = ["/target/ask-banner-shots/**"]
@@ -4516,7 +4516,7 @@ default = false
 [[check]]
 name = "strips-shots"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "rm -rf /target/strips-shots\nbash tools/build-sibling-binaries.sh tilolang-process:tilolang-process=tilolang-process/app-launch launcher:tilo-launcher=launcher/dev-overrides tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents\nTL_SHELL_SHOTS=/target/strips-shots bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- strips_gestures:: --test-threads=1\n"
+run = "rm -rf /target/strips-shots\nsiblings=$(bash tools/build-sibling-binaries.sh tilolang-process:tilolang-process=tilolang-process/app-launch launcher:tilo-launcher=launcher/dev-overrides tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents) || exit 1\neval \"$siblings\"\nTL_SHELL_SHOTS=/target/strips-shots bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- strips_gestures:: --test-threads=1\n"
 requires = ["arch=x86_64"]
 outputs = ["/target/strips-shots/**"]
 evidence = ["/target/strips-shots/**"]
