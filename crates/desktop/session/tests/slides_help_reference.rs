@@ -17,9 +17,33 @@
 
 use serde_json::{Value, json};
 
+use tilo_actions::remote::RemoteActionTarget;
+
 use crate::common::people::{Device, Person};
 
 const SLIDES: &str = "so.tilo.slides";
+
+/// Install `app`, as this run built it, in the workspace this device holds and shows, as the
+/// Store installs it: its package handed to the workspace's own install action. A workspace
+/// takes the writes of the apps it runs, so a deck's slides are kept only once it runs Slides.
+fn install_in_workspace(device: &Device, app: &str) {
+    let workspace = tilo_test_env::wait_for("the workspace the laptop holds", || {
+        device.ask(&json!({"op": "state_dump"}))["state"]["held_workspaces"]
+            .as_array()
+            .and_then(|held| held.first())
+            .and_then(|held| held["workspace"].as_str().map(str::to_owned))
+    });
+    let package = crate::common::dev_apps::package(app);
+    tilo_runtime::device::install_package(&package, &mut |verb, arguments| {
+        let target = RemoteActionTarget::workspace_governance(&workspace, verb);
+        let answer = device.act_wait(&target, &arguments);
+        if answer.get("err").is_some() || answer["update"]["state"] == "failed" {
+            return Err(answer.to_string());
+        }
+        Ok(answer)
+    })
+    .unwrap_or_else(|error| panic!("the person installs {app} in the workspace: {error}"));
+}
 
 /// Whether `target` is drawn anywhere: a control a window holds open but shows nowhere (a menu's
 /// items while its menu is closed) stands nowhere, and a press aimed at it lands on nothing.
@@ -107,8 +131,13 @@ fn press(device: &Device, name: &str) {
 fn the_references_close_shuts_it_and_the_deck_stays() {
     let ada = Person::new("Ada");
     let mut device = ada.device("Ada's laptop");
-    device.install_named_apps(&[SLIDES]);
+    // The package this run built, and the runtime its window runs on, as a device the person
+    // installed it on has them; no development session serves it, so its workspace host opens on
+    // the person's own call.
+    crate::common::dev_apps::install_named(&device.store(), &[SLIDES]);
+    crate::common::dev_apps::install_runtimes(&device.store().join("runtimes"));
     device.start();
+    install_in_workspace(&device, SLIDES);
     device.open(SLIDES);
     device.wait_for_window(SLIDES);
 

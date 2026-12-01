@@ -235,6 +235,14 @@ pub trait Published {
         false
     }
 
+    /// Whether it answers a press by `name` itself, though it does not list the control yet: a
+    /// window whose app describes its own content holds the press until the frame that draws
+    /// the control, so the words are the window's before the chrome behind it — whose Close may
+    /// go by the same ones — answers them.
+    fn answers_by_holding(&self, _name: &str) -> bool {
+        false
+    }
+
     /// Whether, while offered, it withholds every other surface: setup
     /// over the whole desktop until the person finished it.
     fn exclusive(&self) -> bool {
@@ -524,6 +532,19 @@ impl Surfaces {
         // never listed the name says nothing of what a press on it would have reached.
         let mut refusal = None;
         let offered = self.offered();
+        // A window whose app describes its own content answers a press by name before the chrome
+        // behind it: the app holds the press until the frame that draws the control, so the words
+        // reach what the window shows even when it shows it a frame later.
+        for (_, surface) in offered.iter().rev() {
+            let mut surface = surface.borrow_mut();
+            if !surface.answers_by_holding(name) {
+                continue;
+            }
+            match surface.press_action(name, action) {
+                Ok(()) => return Ok(()),
+                Err(error) => refusal = Some(error),
+            }
+        }
         // A dialog stands in front of everything behind its window: the control it answers with
         // goes before a control of the chrome that goes by the same words — a window's Close and
         // a help sheet's.
@@ -822,6 +843,69 @@ mod tests {
             dialog.borrow().0.pressed.borrow().as_slice(),
             ["Close".to_owned()],
             "the press reached the dialog"
+        );
+        assert!(
+            chrome.borrow().pressed.borrow().is_empty(),
+            "the chrome behind it is not pressed"
+        );
+    }
+
+    /// A surface whose app describes its own content answers a press by name by holding it, even
+    /// before it lists the control: the app holds it until the frame that draws it.
+    struct Holding(Named);
+
+    impl Published for Holding {
+        fn resources(&mut self) -> Vec<ResourceSpec> {
+            self.0.resources()
+        }
+
+        fn invoke(
+            &mut self,
+            address: &ActionAddress,
+            arguments: &serde_json::Map<String, serde_json::Value>,
+            look: &mut Look<'_>,
+        ) -> Result<ResourceOperationStart, ApiError> {
+            self.0.invoke(address, arguments, look)
+        }
+
+        fn accessible_labels(&mut self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn controls(&mut self) -> Vec<ui::window_targets::WindowControl> {
+            Vec::new()
+        }
+
+        fn press_action(
+            &mut self,
+            name: &str,
+            action: ui::window_targets::TargetAction,
+        ) -> Result<(), String> {
+            self.0.press_action(name, action)
+        }
+
+        fn answers_by_holding(&self, _name: &str) -> bool {
+            true
+        }
+    }
+
+    /// A window whose app describes its own content answers a press by name before the chrome
+    /// behind it, though it does not list the control yet: the app holds the press until the
+    /// frame that draws it.
+    #[test]
+    fn a_window_answers_by_holding_before_the_chrome_that_goes_by_the_same_words() {
+        let window = Rc::new(RefCell::new(Holding(Named::of(&[], &["Close"]))));
+        let chrome = Named::showing(&["Close"], &["Close"]);
+        let mut api = Surfaces::default();
+        api.add(Rc::clone(&window) as Shared);
+        // The chrome is offered in front of every window, as the shell's is.
+        api.add(Rc::clone(&chrome) as Shared);
+        api.press_action("Close", ui::window_targets::TargetAction::Activate)
+            .expect("the window answers by holding the press");
+        assert_eq!(
+            window.borrow().0.pressed.borrow().as_slice(),
+            ["Close".to_owned()],
+            "the press reached the window"
         );
         assert!(
             chrome.borrow().pressed.borrow().is_empty(),

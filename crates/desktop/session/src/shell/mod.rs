@@ -2690,6 +2690,12 @@ impl tilo_session_core::surfaces::Published for ShellLists {
         tilo_session_core::surfaces::Published::stands_in_front_of(&self.desktop, name)
     }
 
+    /// A window in front whose app describes its own content answers a press by name by holding
+    /// it until the frame that draws the control, before the chrome behind it.
+    fn answers_by_holding(&self, name: &str) -> bool {
+        tilo_session_core::surfaces::Published::answers_by_holding(&self.desktop, name)
+    }
+
     fn wants_keyboard(&self) -> bool {
         tilo_session_core::surfaces::Published::wants_keyboard(&self.desktop)
     }

@@ -611,6 +611,20 @@ impl tilo_session_core::surfaces::Published for ShellDesktop {
             .is_some()
     }
 
+    /// Whether a window in front whose app describes its own content answers a press by name
+    /// itself, where no window lists the control yet: the app holds the press until the frame
+    /// that draws the control, so the words are the window's before the chrome behind it — whose
+    /// Close may go by the same ones.
+    fn answers_by_holding(&self, name: &str) -> bool {
+        let desktop = self.desktop.borrow();
+        let handle = desktop.policy.handle();
+        handle.front_window_speaking().is_some()
+            && !handle
+                .window_controls()
+                .iter()
+                .any(|control| control.name == name)
+    }
+
     fn press_action(
         &mut self,
         name: &str,
@@ -640,6 +654,13 @@ impl tilo_session_core::surfaces::Published for ShellDesktop {
             .any(|control| control.name == name)
         {
             return handle.press_window_control(name, action);
+        }
+        // A window in front whose app describes its own content answers by holding the press
+        // until the frame that draws the control: the app's answer to the press before it may
+        // still be on its way, and what that answer draws (a sheet) may be where this name is.
+        // The chrome behind the window never takes words the window may show.
+        if let Some(front) = handle.front_window_speaking() {
+            return handle.press_window_by_holding(front, name, action);
         }
         Err(format!("no control named {name}"))
     }

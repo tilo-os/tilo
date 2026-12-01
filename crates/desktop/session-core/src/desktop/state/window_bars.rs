@@ -398,6 +398,45 @@ impl DesktopHandle {
         });
     }
 
+    /// The window in front whose app describes its own content (`bars.targets`), if any: a press
+    /// by name goes to its app before the shell's chrome, which may go by the same words.
+    #[must_use]
+    pub fn front_window_speaking(&self) -> Option<u64> {
+        let front = self.window_in_front()?;
+        let shared = self.shared.borrow();
+        shared.bars.targets.contains_key(&front).then_some(front)
+    }
+
+    /// Press the control `name` of `tab`'s window as its app answers presses: the app holds the
+    /// press until the frame that draws the control, as it holds any control it has not drawn
+    /// yet, so the words are the window's even before its app has said it shows them. The press
+    /// names no role: the window's own tree is what finds the control.
+    ///
+    /// # Errors
+    /// No window `tab` whose app describes its content speaks here.
+    pub fn press_window_by_holding(
+        &self,
+        tab: u64,
+        name: &str,
+        action: TargetAction,
+    ) -> Result<(), String> {
+        let mut shared = self.shared.borrow_mut();
+        let Some((connection, _)) = shared.bars.targets.get(&tab) else {
+            return Err(format!("no app describes the window {tab}"));
+        };
+        let press = TargetPress {
+            connection: *connection,
+            tab,
+            name: name.to_owned(),
+            role: String::new(),
+            identity: None,
+            action,
+        };
+        shared.bars.presses.push(press);
+        shared.changed();
+        Ok(())
+    }
+
     /// The window whose app speaks on `connection` shows an open dialog (`open`) or shut it:
     /// what it holds answers a press by name before a control of the chrome behind it that goes
     /// by the same words.
@@ -946,6 +985,44 @@ mod tests {
         assert!(
             handle.modal_window_offering("Close").is_none(),
             "shut, the window is no longer in front"
+        );
+    }
+
+    /// A window whose app describes its own content answers a press by name by holding it: the
+    /// press goes to the app with no role, which finds the control in its own tree and waits for
+    /// the frame that draws it, before the chrome behind the window takes the words.
+    #[test]
+    fn a_window_answers_by_holding_a_press_before_the_chrome() {
+        let handle = shell();
+        handle.declare_targets(
+            7,
+            41,
+            vec![ui::window_targets::WindowTarget {
+                role: "Button".to_owned(),
+                name: "Bold".to_owned(),
+                identity: None,
+                rect: [0.0, 0.0, 10.0, 10.0],
+                actions: vec![ui::window_targets::TargetAction::Activate],
+                level: None,
+                selected: false,
+            }],
+        );
+        assert_eq!(
+            handle.front_window_speaking(),
+            Some(7),
+            "the window in front speaks for its own content"
+        );
+        handle
+            .press_window_by_holding(7, "Close", ui::window_targets::TargetAction::Activate)
+            .expect("the press is the window's to hold");
+        let pressed = handle.take_target_presses();
+        assert_eq!(pressed.len(), 1, "one press waits for the app");
+        assert_eq!(pressed[0].tab, 7);
+        assert_eq!(pressed[0].connection, 41);
+        assert_eq!(pressed[0].name, "Close");
+        assert!(
+            pressed[0].role.is_empty(),
+            "the window's own tree finds the control: the press names no role"
         );
     }
 
