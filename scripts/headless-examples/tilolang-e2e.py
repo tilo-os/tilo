@@ -493,15 +493,20 @@ def window_pixels(shot: tuple[int, int, int, bytes], rect: list[int],
 
 
 def search_beside(session: Session, title: str, beside: bool = True) -> None:
-    """Open what is called `title` in a window of its own, as a person does: the shell's search
-    opened on its name, and Ctrl+Enter on its row; without `beside`, Enter opens it where its app
-    shows it."""
+    """Open what is called `title` in a window of its own, as a person does: search
+    (Super+Space), its name typed with it, and Ctrl+Enter on its row; without `beside`, Enter
+    opens it where its app shows it."""
     # A search a step before this left open keeps what was typed in it: a person closes it, then
     # opens the search on these words.
     overlays = (session.state_dump().get("chrome") or {}).get("overlays") or {}
     if overlays.get("search"):
         session.invoke("so.tilo.session", SHELL_RESOURCE, "search", {})
-    session.invoke("so.tilo.session", SHELL_RESOURCE, "search", {"query": title})
+    # A person presses Super and Space and types the name in one motion: the letters that arrive
+    # before the palette's field takes the keyboard are the search's.
+    session.control({"op": "key_down", "key": "Super"})
+    session.control({"op": "key", "key": "Space"})
+    session.control({"op": "key_up", "key": "Super"})
+    session.control({"op": "type", "text": title})
     seen = {}
     def settled():
         answer = session.control({"op": "search_rows"})["answer"]
@@ -518,10 +523,18 @@ def search_beside(session: Session, title: str, beside: bool = True) -> None:
         listed = [(row.get("title"), row.get("kind")) for row in seen.get("rows") or []]
         raise Failed(f"search's row for {title!r}: query {seen.get('query')!r}, asking "
                      f"{seen.get('searching')}, rows {listed}") from None
-    # The row is chosen the way an agent chooses one: the search's own row resource is invoked,
-    # so no timing of a key's movement decides which row opens.
-    session.invoke("so.tilo.session", f"desktop:search:row:{index}", "choose-search-row",
-                   {} if not beside else {"way": "beside"})
+    # The rows stand still now, so the arrows walk to this one as a person walks them; the keys
+    # typed before the palette's field takes the keyboard wait for it.
+    for _ in range(index):
+        session.control({"op": "key", "key": "ArrowDown"})
+    if not beside:
+        session.control({"op": "key", "key": "Enter"})
+        return
+    session.control({"op": "modifiers", "ctrl": True})
+    try:
+        session.control({"op": "key", "key": "Enter"})
+    finally:
+        session.control({"op": "modifiers", "ctrl": False})
 
 
 def check_windows(session: Session, processes: dict, session_pid: int, out: Path) -> dict:
