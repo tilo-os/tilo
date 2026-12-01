@@ -421,6 +421,9 @@
             ]
           },
           {
+            "answer": "approve"
+          },
+          {
             "wait_for": "Ada Lovelace"
           },
           {

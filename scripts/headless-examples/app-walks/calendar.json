@@ -463,6 +463,9 @@
             }
           },
           {
+            "answer": "approve"
+          },
+          {
             "must_not": [
               {
                 "prefix": "Dentist"
