@@ -1242,6 +1242,11 @@ view shown_row(b: Backups, entry: plans.Shown) {
 view setup_sheet(b: Backups) {
     ui.ModalDialog(
         title: if b.changing != "" { "Where the backup is kept" } else { "Set up a backup" },
+        heading: if b.step == "what" {
+            // What the step asks, above the list: a person who scrolls the list to the apps far
+            // down it keeps the step's heading in sight.
+            "Choose what to back up"
+        } else if b.step == "where" { "Connected storage" } else { "" },
         icon: .archive,
         open: true,
         primary: if b.changing != "" or b.step == "long" { "Done" } else { "Next" },
@@ -1265,7 +1270,6 @@ view setup_sheet(b: Backups) {
                         ui.Text("Name", role: .label)
                         ui.TextInput(bind: b.draft_name, placeholder: here_name())
                     }
-                    ui.Text("Choose what to back up", role: .label)
                     ui.ListRow(
                         title: "Everything in {here_name()}",
                         secondary: "Every record with its whole history, its files, its members and its rules",
@@ -1292,7 +1296,6 @@ view setup_sheet(b: Backups) {
                 }
             } else if b.step == "where" {
                 stack(gap: .related) {
-                    ui.Text("Connected storage", role: .label)
                     if places().is_empty() {
                         ui.ListRow(
                             title: "No storage connected yet",

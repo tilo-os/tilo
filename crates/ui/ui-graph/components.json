@@ -2840,6 +2840,13 @@
           "type": "bool"
         },
         {
+          "name": "heading",
+          "doc": "The heading above the body, standing where the sheet stands while the body scrolls under it: a step's title a person keeps in sight (\"Choose what to back up\").",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "primary",
           "doc": "The main answer's label (\"Delete\"): the inverted button, and what Enter fires.",
           "type": {

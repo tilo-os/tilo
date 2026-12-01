@@ -69,7 +69,7 @@ use tilo_ui_base::platform::{Platform, PlatformConventions};
 use tilo_ui_base::time::testing::with_monotonic_time;
 use tilo_ui_drawing::Connection;
 
-fn lay_out<C: Widget + 'static>(d: &mut ModalDialog<C>, area: Rect, theme: &Theme) {
+fn lay_out(d: &mut dyn Widget, area: Rect, theme: &Theme) {
     let mut taffy = TaffyTree::<()>::new();
     let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
     let node = d.build_layout(&mut taffy, theme, &mut node_map);
@@ -93,7 +93,7 @@ fn lay_out<C: Widget + 'static>(d: &mut ModalDialog<C>, area: Rect, theme: &Them
     d.apply_layout(&taffy, node, area.origin());
 }
 
-fn present<C: Widget + 'static>(d: &mut ModalDialog<C>, window: Rect, theme: &Theme) -> Scene {
+fn present(d: &mut dyn Widget, window: Rect, theme: &Theme) -> Scene {
     let presence = tilo_ui_base::presence::PresenceCtx::default();
     let previous = presence.push_viewport(window);
     let mut scene = Scene::new();
@@ -1058,6 +1058,69 @@ fn a_declared_modal_takes_the_input_its_window_is_reached_with() {
         rect.width() >= side - 0.5 && rect.height() >= side - 0.5,
         "a finger presses the declared answer: {rect:?}"
     );
+}
+
+/// A sheet a view declares opens at its top, its heading standing above the body: a person who
+/// scrolled the setup sheet down to the apps far below, answered nothing and opened it again
+/// finds it where a sheet starts, the heading in sight.
+#[test]
+fn a_declared_sheet_opens_at_its_top_under_its_heading() {
+    use tilo_ui_app::widget::primitives::{DeclaredModal, ModalProps};
+    use tilo_ui_base::component::Described;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let theme = Theme::dark();
+    let props = |open: bool| ModalProps {
+        title: "Set up a backup".to_owned(),
+        heading: Some("Choose what to back up".to_owned()),
+        open,
+        body: vec![Box::new(TestLeaf::sized(200.0, 2000.0))],
+        ..ModalProps::default()
+    };
+    let mut declared = <DeclaredModal as Described>::from_props("setup", props(true));
+    lay_out(declared.dialog(), WINDOW, &theme);
+    present(declared.dialog(), WINDOW, &theme);
+    lay_out(declared.dialog(), WINDOW, &theme);
+    let heading_stands_above_the_body = |declared: &mut DeclaredModal| {
+        let dialog = declared.dialog();
+        let heading = dialog
+            .header_rect()
+            .expect("a sheet that names a heading shows one");
+        let sheet = dialog.dialog_rect();
+        assert!(
+            sheet.contains(heading.center()),
+            "the heading stands on the sheet: {heading:?} in {sheet:?}"
+        );
+        assert!(
+            heading.y1 <= dialog.body_rect().y0 + 0.5,
+            "and above the body: {heading:?} over {:?}",
+            dialog.body_rect()
+        );
+    };
+    heading_stands_above_the_body(&mut declared);
+
+    // The person scrolls the sheet down to the apps far below it.
+    declared.dialog().content_mut().set_offset_y(400.0);
+    let scrolled = declared.dialog().content().offset_y();
+    assert!(scrolled > 0.0, "the body scrolled down it: {scrolled}");
+
+    // Closed and opened again, it stands at its top, the heading in sight again.
+    assert!(<DeclaredModal as Described>::set_props(
+        &mut declared,
+        props(false)
+    ));
+    assert!(<DeclaredModal as Described>::set_props(
+        &mut declared,
+        props(true)
+    ));
+    lay_out(declared.dialog(), WINDOW, &theme);
+    present(declared.dialog(), WINDOW, &theme);
+    lay_out(declared.dialog(), WINDOW, &theme);
+    assert!(
+        declared.dialog().content().offset_y().abs() < 1e-9,
+        "the sheet opened at its top: {} of {scrolled}",
+        declared.dialog().content().offset_y()
+    );
+    heading_stands_above_the_body(&mut declared);
 }
 
 fn footer_buttons<C: Widget + 'static>(d: &ModalDialog<C>) -> Vec<tilo_ui_base::a11y::AccessNode> {

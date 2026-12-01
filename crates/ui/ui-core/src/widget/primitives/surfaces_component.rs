@@ -4,11 +4,13 @@ use vello::kurbo::{Point, Rect};
 
 use crate::widget::modal_dialog::DialogAction;
 use crate::{widget::FloatingPanel, widget::ModalDialog};
+use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{component::Component, component::Described, component::Event};
 use tilo_ui_base::{widget::Element, widget::Widget};
 use tilo_ui_controls::{
     widget::Button, widget::Container, widget::PanelAlign, widget::Popover, widget::PopoverSide,
+    widget::Text,
 };
 
 fn column(views: Vec<Element>) -> Container {
@@ -43,6 +45,9 @@ pub struct ModalProps {
     pub description: Option<String>,
     /// Whether it is open; a closed dialog paints nothing and takes no input.
     pub open: bool,
+    /// The heading above the body, standing where the sheet stands while the body scrolls under
+    /// it: a step's title a person keeps in sight ("Choose what to back up").
+    pub heading: Option<String>,
     /// The main answer's label ("Delete"): the inverted button, and what Enter fires.
     pub primary: Option<String>,
     /// The other answer's label, usually Cancel. Escape fires it.
@@ -82,6 +87,7 @@ impl Default for ModalProps {
             icon: None,
             description: None,
             open: false,
+            heading: None,
             primary: None,
             secondary: None,
             tertiary: None,
@@ -99,6 +105,15 @@ impl Default for ModalProps {
 
 pub struct DeclaredModal {
     dialog: ModalDialog<crate::widget::Scrollable>,
+    /// The heading the sheet shows, as last given: the dialog's header is replaced only when it
+    /// changes, so a heading keeps the place it has while the body changes under it.
+    heading: Option<String>,
+}
+
+/// The heading a sheet shows above its body: the label a step's title is, drawn where the sheet
+/// stands, so a person keeps it in sight while the body scrolls under it.
+fn heading_widget(heading: &str) -> Text {
+    Text::new(heading).with_role(TextRole::Label)
 }
 
 impl DeclaredModal {
@@ -134,13 +149,17 @@ impl DeclaredModal {
         if let Some(width) = props.width {
             dialog = dialog.with_max_width(width);
         }
+        let heading = props.heading.filter(|heading| !heading.is_empty());
+        if let Some(heading) = &heading {
+            dialog = dialog.with_header(heading_widget(heading));
+        }
         if !props.dismiss.is_none() {
             let close = props.dismiss.clone();
             dialog = dialog.on_dismiss(move || close.fire(None));
         }
         let enabled = props.primary_enabled;
         dialog = dialog.primary_enabled_if(move |_| enabled);
-        Self { dialog }
+        Self { dialog, heading }
     }
 
     #[must_use]
@@ -295,6 +314,7 @@ impl Described for DeclaredModal {
             icon,
             description,
             open,
+            heading,
             primary,
             secondary,
             tertiary,
@@ -311,6 +331,20 @@ impl Described for DeclaredModal {
         dialog.set_title(title);
         dialog.set_icon(icon);
         dialog.set_description(description);
+        let heading = heading.filter(|heading| !heading.is_empty());
+        if heading != self.heading {
+            dialog.set_header(
+                heading
+                    .as_deref()
+                    .map(|heading| Box::new(heading_widget(heading)) as Box<dyn Widget>),
+            );
+            self.heading = heading;
+        }
+        // A sheet opens at its top: a body the person scrolled the last time they had it open
+        // starts where the sheet stands, never where they left it.
+        if open && !dialog.is_open() {
+            dialog.content_mut().set_offset_y(0.0);
+        }
         dialog.set_open(open);
         let answer = |label: Option<String>, event: &Event| {
             label.map(|label| {
