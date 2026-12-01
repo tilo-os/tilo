@@ -273,3 +273,56 @@ fn a_connections_program_is_decided_as_the_person_who_holds_it() {
         "it is told why in those words: {refused}"
     );
 }
+
+/// An agent at an app's window is answered what the workspace grants the agent, never what its
+/// person may: through the app's own tree, the person's window is allowed the record's action and
+/// the person's agent, which the workspace never made a member, is refused that same action.
+#[test]
+fn an_agent_at_a_window_is_told_its_own_answers_and_never_its_persons() {
+    const TEST: &str =
+        "device::shown_tests::an_agent_at_a_window_is_told_its_own_answers_and_never_its_persons";
+    let Some(root) = isolated_root(TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().expect("the person's workspace");
+    let at = crate::seats::AppAt {
+        app: "so.tilo.notes".to_owned(),
+        workspace: workspace.clone(),
+        pid: std::process::id(),
+        acts_for: crate::seats::ActsFor::App,
+    };
+    let (tree, person) = daemon.app_tree(&at).expect("the app's tree");
+    let here = ShownAction::new(
+        Some(&workspace),
+        "so.tilo.notes",
+        ("test.playback", "person:test.playback", "mute"),
+        &ActionNeed::of(ActionKind::Undoable),
+    );
+    let said = |caller: &Caller| {
+        let ask = ShownAsk {
+            actions: vec![here.clone()],
+            after: None,
+            wait_ms: None,
+        };
+        tree.shown_actions(caller, ask)
+            .wait_timeout(Duration::from_secs(20))
+            .ok()
+            .flatten()
+            .expect("the app's tree answers")
+            .expect("the app's tree decides the actions")
+            .into_iter()
+            .find(|decision| decision.action == here)
+            .map(|decision| decision.verdict)
+    };
+    assert_eq!(
+        said(&person),
+        Some(ActionVerdict::Allowed),
+        "the workspace's owner may run its record's action"
+    );
+    let agent = Caller::local_agent("helper", daemon.person_id()).in_workspace(&workspace);
+    assert!(
+        matches!(said(&agent), Some(ActionVerdict::Refused(_))),
+        "their agent, which the workspace grants nothing, is refused it"
+    );
+}

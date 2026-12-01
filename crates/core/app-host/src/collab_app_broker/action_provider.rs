@@ -246,6 +246,21 @@ impl tilo_actions::remote::ActionProvider for ConnectionActionProvider {
         }
         self.state.action_cancel(caller, id)
     }
+
+    /// What this device says of the actions the connection's window shows: the device's decider
+    /// for them, which decides each as the person at the window.
+    fn shown_actions(
+        &self,
+        caller: &Caller,
+        ask: tilo_actions::shown::ShownAsk,
+    ) -> Pending<Result<Vec<tilo_actions::shown::ActionDecision>, ActionCallError>> {
+        match self.state.providers() {
+            Some(providers) => providers.shown_actions(caller, ask),
+            None => Pending::ready(Err(ActionCallError::Unavailable {
+                reason: tilo_actions::shown::UNAVAILABLE.into(),
+            })),
+        }
+    }
 }
 
 /// The broker's own api, as the [`ActionProvider`](tilo_actions::remote::ActionProvider)
@@ -888,6 +903,9 @@ impl AppBrokerState {
                     None => as_app,
                 }
             }),
+            // What its window shows of the actions on it: the device decides each as the person
+            // at the window, whose presses those are, never as the app reaching out.
+            RemoteActionMessage::ShownActionsRequest { .. } => Some(person.clone()),
             // A response to what the app asked, or a change to what it read, as the person using
             // it. Every other message is one the app's api does not carry.
             other if answered_as_person(other) => Some(person.clone()),

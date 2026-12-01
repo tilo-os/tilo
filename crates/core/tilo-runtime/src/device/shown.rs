@@ -60,16 +60,26 @@ impl Shown {
         decide_shown(&self.workspaces, &self.actor(caller), home, actions)
     }
 
-    /// Who the verdicts are decided for: the person the caller names, else this device's person
-    /// whose window shows them.
+    /// Who the verdicts are decided for: see [`actor_for`].
     fn actor(&self, caller: &Caller) -> BrokerActor {
-        let person = caller
-            .acting()
-            .person_id()
-            .or_else(|| caller.acting_for_person())
-            .unwrap_or(&self.person);
-        BrokerActor::person(person.to_owned()).capped(caller.is_foreign_device())
+        actor_for(caller, &self.person)
     }
+}
+
+/// Who the verdicts for `caller` are decided for. An agent is decided as itself, on what the
+/// workspace grants it: never with the answers of the person it works for, whose controls those
+/// are not. Anyone else is the person the caller names, else `device_person`, whose window shows
+/// them.
+fn actor_for(caller: &Caller, device_person: &str) -> BrokerActor {
+    if caller.acting().is_agent() {
+        return BrokerActor::for_caller(caller).capped(caller.is_foreign_device());
+    }
+    let person = caller
+        .acting()
+        .person_id()
+        .or_else(|| caller.acting_for_person())
+        .unwrap_or(device_person);
+    BrokerActor::person(person.to_owned()).capped(caller.is_foreign_device())
 }
 
 /// What this device says of the actions `app` declares, at the app's root, and of anything of each
@@ -298,15 +308,7 @@ impl ActionProvider for Shown {
         tilo_rt::part().spawn(async move {
             a_change_within(wait).await;
             let decided = tilo_rt::part().spawn_blocking(move || {
-                let actor = BrokerActor::person(
-                    caller
-                        .acting()
-                        .person_id()
-                        .or_else(|| caller.acting_for_person())
-                        .unwrap_or(&person)
-                        .to_owned(),
-                )
-                .capped(caller.is_foreign_device());
+                let actor = actor_for(&caller, &person);
                 decide_shown(&workspaces, &actor, home.as_deref(), &ask.actions)
             });
             match decided.await {

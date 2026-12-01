@@ -347,3 +347,162 @@ async fn an_approve_an_app_sends_on_its_own_connection_is_refused() {
         })
         .await;
 }
+
+/// A device's decider of what windows show that allows every action it is asked about and keeps
+/// who asked, as the device's own decider is reached.
+#[derive(Default)]
+struct DecidesShown {
+    asked_as: Mutex<Vec<tilo_actions::remote::Caller>>,
+}
+
+impl tilo_actions::remote::ActionProvider for DecidesShown {
+    fn query(
+        &self,
+        _: &tilo_actions::remote::Caller,
+        _: tilo_actions::remote::CatalogueQuery,
+    ) -> tilo_actions::remote::Pending<
+        Result<tilo_actions::remote::CataloguePage, tilo_actions::remote::ActionCallError>,
+    > {
+        tilo_actions::remote::Pending::ready(Err(
+            tilo_actions::remote::ActionCallError::UnknownAction,
+        ))
+    }
+    fn invoke(
+        &self,
+        _: &tilo_actions::remote::Caller,
+        _: tilo_actions::remote::InvokeRequest,
+    ) -> tilo_actions::remote::Pending<
+        Result<tilo_actions::remote::InvocationReceipt, tilo_actions::remote::ActionCallError>,
+    > {
+        tilo_actions::remote::Pending::ready(Err(
+            tilo_actions::remote::ActionCallError::UnknownAction,
+        ))
+    }
+    fn observe(
+        &self,
+        _: &tilo_actions::remote::Caller,
+        _: &tilo_actions::InvocationId,
+    ) -> Option<tilo_actions::remote::InvocationState> {
+        None
+    }
+    fn cancel(
+        &self,
+        _: &tilo_actions::remote::Caller,
+        _: &tilo_actions::InvocationId,
+    ) -> tilo_actions::remote::Pending<Result<(), tilo_actions::remote::ActionCallError>> {
+        tilo_actions::remote::Pending::ready(Err(
+            tilo_actions::remote::ActionCallError::UnknownAction,
+        ))
+    }
+    fn shown_actions(
+        &self,
+        caller: &tilo_actions::remote::Caller,
+        ask: tilo_actions::shown::ShownAsk,
+    ) -> tilo_actions::remote::Pending<
+        Result<Vec<tilo_actions::shown::ActionDecision>, tilo_actions::remote::ActionCallError>,
+    > {
+        self.asked_as.lock().unwrap().push(caller.clone());
+        tilo_actions::remote::Pending::ready(Ok(ask
+            .actions
+            .into_iter()
+            .map(|action| tilo_actions::shown::ActionDecision {
+                action,
+                verdict: tilo_actions::shown::ActionVerdict::Allowed,
+            })
+            .collect()))
+    }
+}
+
+/// What the window at `app` hears when it asks about `shown`.
+async fn window_asks(
+    app: &runtime_collab::RecordHandle,
+    shown: &tilo_actions::shown::ShownAction,
+) -> tilo_actions::remote::RemoteActionMessage {
+    use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
+    let frame = RemoteActionFrame::new(RemoteActionMessage::ShownActionsRequest {
+        correlation: 7,
+        actions: vec![shown.clone()],
+        after: None,
+        wait_ms: None,
+    })
+    .encode()
+    .unwrap();
+    RemoteActionFrame::decode(&app.remote_action(&frame).await.unwrap())
+        .unwrap()
+        .message
+}
+
+/// A window asks, on its app's own connection, what its person may do of the actions it shows:
+/// the device's decider answers it as the person at the window, never as the app reaching out,
+/// and a device that registers no decider says so rather than refusing the window.
+#[tokio::test(flavor = "current_thread")]
+async fn an_apps_window_is_told_what_its_person_may_do_of_what_it_shows() {
+    use tilo_actions::remote::RemoteActionMessage;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let env = Environment::new(true).await;
+            let shown = tilo_actions::shown::ShownAction::new(
+                None,
+                "so.tilo.notes",
+                ("tilo.note", "meeting-notes", "rename"),
+                &tilo_actions::ActionNeed::of(tilo_actions::ActionKind::Undoable),
+            );
+
+            // No decider registered: the device says it decides none, and refuses nothing.
+            let (bare, _) = pressed_opens_rig(&env).await;
+            let undecided = window_asks(&bare.worker.handle, &shown).await;
+            assert!(
+                matches!(
+                    &undecided,
+                    RemoteActionMessage::ShownActionsResponse {
+                        result: Err(tilo_actions::remote::ActionCallError::Unavailable { .. }),
+                        ..
+                    }
+                ),
+                "{undecided:?}"
+            );
+            bare.stop().await;
+
+            let providers = tilo_workspace_service::workspaces::providers::Providers::default();
+            let decider = Arc::new(DecidesShown::default());
+            providers.provide(
+                tilo_actions::shown::PROVIDER,
+                tilo_actions::shown::APP,
+                tilo_workspace_service::workspaces::providers::Reach::ThisDevice,
+                decider.clone(),
+            );
+            let rig = Rig::with_services(
+                &env,
+                ProcessServices {
+                    providers: Some(providers),
+                    ..env.membership.services()
+                },
+            )
+            .await;
+            let answer = window_asks(&rig.worker.handle, &shown).await;
+            let RemoteActionMessage::ShownActionsResponse {
+                correlation: 7,
+                result: Ok(decisions),
+            } = answer
+            else {
+                panic!("the device's decider answers the window: {answer:?}");
+            };
+            assert_eq!(
+                decisions
+                    .iter()
+                    .map(|decision| (&decision.action, &decision.verdict))
+                    .collect::<Vec<_>>(),
+                [(&shown, &tilo_actions::shown::ActionVerdict::Allowed)]
+            );
+            let asked_as = decider.asked_as.lock().unwrap().clone();
+            let [caller] = asked_as.as_slice() else {
+                panic!("asked once: {asked_as:?}");
+            };
+            assert!(
+                caller.acting().is_person() && caller.acting().app().is_none(),
+                "decided as the person at the window, not as the app: {caller:?}"
+            );
+            rig.stop().await;
+        })
+        .await;
+}
