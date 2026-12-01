@@ -72,6 +72,7 @@ pub mod transport;
 mod verified_certificate;
 pub mod workspace;
 pub use state::ChangeRefused;
+pub use state::BaseCoverage;
 pub use state::DocumentKeysBasis;
 pub use state::WorkspaceApps;
 pub use state::{

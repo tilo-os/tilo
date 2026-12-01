@@ -354,6 +354,15 @@ pub fn carried(
     Ok(wrote)
 }
 
+/// Whether `doc`, a base generation, already holds the change `actor` makes at `seq`: the base
+/// started the history over from its state, so a change of a history it replaced is held, as
+/// its effect, though the change itself is no longer there. `false` for a document with no
+/// base, which holds only the changes it keeps.
+#[must_use]
+pub fn covers(doc: &AutoCommit, actor: &ActorId, seq: u64) -> bool {
+    covered_seq(doc, actor).is_some_and(|covered| seq <= covered)
+}
+
 /// `actor`'s highest sequence number `base` says it holds, `0` for none;
 /// `None` for a base that says nothing of what it holds.
 fn covered_seq(base: &AutoCommit, actor: &ActorId) -> Option<u64> {

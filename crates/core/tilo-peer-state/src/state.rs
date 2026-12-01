@@ -84,6 +84,7 @@ mod owner_membership;
 pub use authority::PlacedDevice;
 pub use membership_error::MembershipError;
 mod workspace_delta;
+pub use workspace_delta::BaseCoverage;
 mod workspace_effects;
 mod workspace_membership;
 mod workspace_refusals;

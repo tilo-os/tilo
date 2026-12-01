@@ -314,3 +314,73 @@ tilo_test_env::scenario! {
         assert_eq!(names(&reader), names(&peer));
     }
 }
+
+tilo_test_env::scenario! {
+    fn a_base_that_names_an_admission_it_does_not_list_offers_it_again;
+
+    phase a_verified_base_that_lists_the_device_holds_its_admission;
+    // The copy takes an owner's signed compaction whose member list lists the device: the base
+    // holds the admission its coverage names, so nothing is left to build on.
+    {
+        let (mut peer, _key, guest) = workspace_with(Role::Editor);
+        let (owner_key, owner) = owner();
+        let mut original = document_of(&peer);
+        let guest_actor = peer.workspace_actor_for(&guest.device_public_key);
+        let guest_change = original
+            .get_changes(&[])
+            .into_iter()
+            .find(|change| change.actor_id() == &guest_actor)
+            .expect("the guest's admission is in the history");
+        assert!(peer.compact_workspace(&owner, &owner_key, at()).unwrap());
+        let mut copy = newcomer();
+        handed(&mut copy, owner.device_public_key, peer.workspace_message()).unwrap();
+        assert_eq!(
+            copy.base_coverage(&guest.device_public_key, &guest_change),
+            crate::BaseCoverage::Held,
+            "a verified base whose member list lists the device holds its admission"
+        );
+    }
+
+    phase a_verified_base_that_does_not_list_the_device_offers_it_again;
+    // A base whose coverage names the admission above but whose member list lacks the device
+    // holds nothing to drop: the admission stays in the copy's signed store and is offered again,
+    // never lost silently.
+    {
+        let (peer, _key, guest) = workspace_with(Role::Editor);
+        let (owner_key, owner) = owner();
+        let mut original = document_of(&peer);
+        let guest_actor = peer.workspace_actor_for(&guest.device_public_key);
+        let guest_change = original
+            .get_changes(&[])
+            .into_iter()
+            .find(|change| change.actor_id() == &guest_actor)
+            .expect("the guest's admission is in the history");
+        // The base is made from the history with the guest's identity row taken out: its coverage
+        // still names the guest's number, its member list does not list the guest.
+        let mut stripped = original.clone();
+        let identities = stripped
+            .get(ROOT, "peer_identities_v1")
+            .unwrap()
+            .unwrap()
+            .1;
+        stripped
+            .delete(&identities, hex::encode(guest.device_public_key))
+            .unwrap();
+        stripped.commit();
+        let base = compaction::compact(
+            &stripped,
+            automerge::ActorId::random(),
+            (&owner, &owner_key),
+            WORKSPACE,
+            1,
+        )
+        .unwrap();
+        let mut copy = newcomer();
+        handed(&mut copy, owner.device_public_key, sent(&base)).unwrap();
+        assert_eq!(
+            copy.base_coverage(&guest.device_public_key, &guest_change),
+            crate::BaseCoverage::Unlisted,
+            "a base that names the number but does not list the device holds nothing to drop"
+        );
+    }
+}

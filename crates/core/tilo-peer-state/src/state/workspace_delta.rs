@@ -4,6 +4,21 @@
 use super::StatePeer;
 use automerge::ReadDoc;
 
+/// What a device's change is in a copy's base generation: held as the base's state, not covered by
+/// this base, or named by the base's coverage but not held safely enough to drop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BaseCoverage {
+    /// No base covers the change: it is the copy's to build on as it stands.
+    NotCovered,
+    /// The base holds the change's effect, and the copy verified the base and its member list
+    /// lists the device: nothing is left to build on.
+    Held,
+    /// The base names the change's number but is not one the copy verified.
+    Unproven(String),
+    /// The base names the change's number but its member list does not list the device.
+    Unlisted,
+}
+
 impl StatePeer {
     /// The heads of the committed workspace document, `None` without one. Equal
     /// heads at two moments mean nothing was committed to the workspace between
@@ -81,6 +96,56 @@ impl StatePeer {
             .workspace_doc
             .as_deref()
             .is_some_and(|workspace| workspace.has_change(hash))
+    }
+
+    /// What `device`'s change `change` is in this copy's base: the base started the history over
+    /// from its state, so a change written against the history it replaced is held as its effect
+    /// once the base covers the number the change took, though the change itself is gone. That
+    /// holds only where the base is one this copy verified (a signed compaction by a device of the
+    /// workspace's owner or an administrator, as its own member list names them) and the base's
+    /// member list lists `device` at the role it was admitted with ([`BaseCoverage::Held`]). A
+    /// base that names the number but is unproven or does not list the device holds nothing here.
+    #[must_use]
+    pub fn base_coverage(&self, device: &[u8; 32], change: &automerge::Change) -> BaseCoverage {
+        let Some(doc) = self.core.workspace_doc.as_deref() else {
+            return BaseCoverage::NotCovered;
+        };
+        if !crate::workspace::base::covers(doc, change.actor_id(), change.seq()) {
+            return BaseCoverage::NotCovered;
+        }
+        let workspace = &self.core.workspace;
+        // A base this copy took in passed its verification then; a base merely offered does not
+        // count, so it is checked again here.
+        if let Err(refusal) = crate::workspace::compaction::verified_start(doc, workspace) {
+            return BaseCoverage::Unproven(refusal.to_string());
+        }
+        // The base's member list must list the device itself: its row there, and its person a
+        // member whose role the admission gave.
+        let Ok(base) = Self::base_document(doc) else {
+            return BaseCoverage::Unproven("the base could not be read".to_owned());
+        };
+        let governance = crate::workspace::governance_of(Some(&base));
+        let Some(row) = governance.identities.get(&hex::encode(device)) else {
+            return BaseCoverage::Unlisted;
+        };
+        let Ok(row) = crate::workspace::identity_row(row) else {
+            return BaseCoverage::Unlisted;
+        };
+        let policy = crate::members::replay(&base, workspace);
+        if policy
+            .role_of(&hex::encode(row.device_cert.user_public_key))
+            .is_none()
+        {
+            return BaseCoverage::Unlisted;
+        }
+        BaseCoverage::Held
+    }
+
+    /// `doc`'s history forked at its base change: the workspace as the base holds it.
+    fn base_document(doc: &automerge::AutoCommit) -> Result<automerge::AutoCommit, String> {
+        let mut whole = doc.clone();
+        let base = crate::workspace::base::root(&mut whole).ok_or("no base")?;
+        whole.fork_at(&[base]).map_err(|error| error.to_string())
     }
 
     /// Whether `candidate`, the workspace document an input made, holds a

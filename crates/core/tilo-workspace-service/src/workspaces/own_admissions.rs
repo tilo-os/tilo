@@ -45,8 +45,10 @@ impl Workspaces {
 
     /// What `device`, this device or a key of it, signed into `workspace` as its own admission,
     /// with what it builds on: what the copy here holds of it, and what it signed before this
-    /// device kept one. Empty where it signed none. A caller that signs on top of it has the
-    /// key's turn ([`tilo_peer_state::own_admission::signing_turn`]).
+    /// device kept one. A change the copy's base replaced and holds as its state is left out: a
+    /// later admission builds on that base, never on the history it started over from. Empty
+    /// where it signed none. A caller that signs on top of it has the key's turn
+    /// ([`tilo_peer_state::own_admission::signing_turn`]).
     #[must_use]
     pub fn own_admissions(&self, workspace: WorkspaceId, device: &[u8; 32]) -> Vec<Vec<u8>> {
         let copy = self.copy_now(workspace);
@@ -56,20 +58,57 @@ impl Workspaces {
             .unwrap_or_default();
         let _writing = writing();
         let before = self.signed_before(workspace, device);
-        let holds = |bytes: &Vec<u8>| {
-            copy.as_ref().is_some_and(|kept| {
-                automerge::Change::try_from(bytes.as_slice())
-                    .is_ok_and(|change| kept.peer.workspace_holds_change(&change.hash()))
-            })
+        // A change is held, and so no earlier admission to build on, only when the copy holds it
+        // or its base does as the base's state. A base the copy did not verify, or whose member
+        // list does not list the device, holds nothing to drop: the change stays in the file and
+        // is offered again, and the refusal names what the base lacked.
+        let held = |bytes: &Vec<u8>| -> bool {
+            let Some(kept) = copy.as_ref() else {
+                return false;
+            };
+            let Ok(change) = automerge::Change::try_from(bytes.as_slice()) else {
+                return false;
+            };
+            if kept.peer.workspace_holds_change(&change.hash()) {
+                return true;
+            }
+            match kept.peer.base_coverage(device, &change) {
+                tilo_peer_state::BaseCoverage::Held => true,
+                tilo_peer_state::BaseCoverage::NotCovered => false,
+                tilo_peer_state::BaseCoverage::Unproven(reason) => {
+                    tracing::warn!(
+                        workspace = %workspace,
+                        device = %hex::encode(device),
+                        %reason,
+                        "a base names this device's admission but is not one this copy verified; \
+                         keeping it to offer again"
+                    );
+                    false
+                }
+                tilo_peer_state::BaseCoverage::Unlisted => {
+                    tracing::warn!(
+                        workspace = %workspace,
+                        device = %hex::encode(device),
+                        "a base names this device's admission but its member list does not list \
+                         it; keeping it to offer again"
+                    );
+                    false
+                }
+            }
         };
-        if !before.is_empty() && before.iter().all(holds) {
-            // The copy holds all of it: the file has done its part.
-            std::fs::remove_file(self.signed_path(workspace, device)).ok();
-        }
+        let mut all_held = !before.is_empty();
         for change in before {
+            if held(&change) {
+                continue;
+            }
+            all_held = false;
             if !admissions.contains(&change) {
                 admissions.push(change);
             }
+        }
+        if all_held {
+            // The copy holds all of it, or its verified base does: the file has done its part.
+            std::fs::remove_file(self.signed_path(workspace, device)).ok();
         }
         admissions
     }
