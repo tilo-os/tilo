@@ -496,8 +496,18 @@ fn state_of(person: &str, content: &Map<String, Json>) -> PersonalState {
                 .ok()?;
             let value = tilolang_runtime::value::from_json(value)
                 .inspect_err(|error| {
+                    // The slot and the shape of what it holds, never the value: a state can be
+                    // a person's own words.
+                    let keys: Vec<&str> = value
+                        .as_object()
+                        .into_iter()
+                        .flat_map(|object| object.keys().map(String::as_str))
+                        .collect();
                     tracing::warn!(
                         ?error,
+                        %window,
+                        %state,
+                        ?keys,
                         "personal: a kept value is not one the runtime holds"
                     );
                 })
