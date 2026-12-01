@@ -170,9 +170,21 @@ impl super::App {
         let pressed = self.deliver_held_presses();
         #[cfg(not(feature = "native"))]
         let pressed = false;
+        // A press held on a control the frame did not draw waits for the page that draws it.
+        // What the app sent since is taken in now, and the frame that will show it is asked
+        // for, so the press runs there rather than sitting until some other work wakes the
+        // window.
+        #[cfg(feature = "native")]
+        let waiting = !self.floating.held_presses.is_empty();
+        #[cfg(not(feature = "native"))]
+        let waiting = false;
         if pressed {
             // What the press queued for the app goes to it on the next frame's sync.
             self.needs_sync = true;
+        }
+        if waiting && self.sync_model(true) {
+            self.needs_sync = true;
+            surface.request_redraw();
         }
         let held = self.input.held.release(self.root_widget.as_ref());
         if held.is_empty() {

@@ -3,9 +3,12 @@
 
 #![cfg(all(feature = "native", unix))]
 
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use taffy::{NodeId, TaffyTree};
+use tilo_ui_base::theme::Theme;
 use vello::kurbo::{Point, Rect};
 
 use crate::floating_surface::FloatingSurfaceHostMessage;
@@ -13,6 +16,7 @@ use crate::window_targets::TargetAction;
 use tilo_ui_base::{
     synthetic_input::char_key, synthetic_input::cursor_moved, synthetic_input::mouse_press,
     synthetic_input::mouse_release,
+    widget::{TaffyTreeExt as _, Widget},
 };
 
 use super::App;
@@ -181,5 +185,101 @@ fn a_field_pressed_by_name_takes_the_keyboard_and_what_is_typed() {
         saved.borrow().as_slice(),
         ["Ada"],
         "the field the press named took the typing and the caret"
+    );
+}
+
+/// A page whose one button draws only after the app says so: a press of it before that waits.
+struct LatePage {
+    shown: Rc<Cell<bool>>,
+    pressed: Rc<Cell<u32>>,
+    children: Vec<Box<dyn Widget>>,
+    rect: Rect,
+}
+
+impl Widget for LatePage {
+    fn build_layout(
+        &mut self,
+        taffy: &mut TaffyTree<()>,
+        theme: &Theme,
+        node_map: &mut std::collections::HashMap<NodeId, *mut dyn Widget>,
+    ) -> NodeId {
+        self.children.clear();
+        if self.shown.get() {
+            let count = Rc::clone(&self.pressed);
+            self.children.push(Box::new(
+                crate::widget::Button::new("later", "Later")
+                    .on_click(move || count.set(count.get() + 1)),
+            ));
+        }
+        let kids: Vec<NodeId> = self
+            .children
+            .iter_mut()
+            .map(|child| child.build_layout(taffy, theme, node_map))
+            .collect();
+        taffy.widget_node(taffy::Style::default(), &kids, node_map, self)
+    }
+
+    fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
+        self.rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
+        if let Ok(child_nodes) = taffy.children(node) {
+            for (child, &at) in self.children.iter_mut().zip(child_nodes.iter()) {
+                child.apply_layout(taffy, at, Point::new(self.rect.x0, self.rect.y0));
+            }
+        }
+    }
+
+    fn children(&self) -> Vec<&dyn Widget> {
+        self.children.iter().map(Box::as_ref).collect()
+    }
+
+    fn children_mut(&mut self) -> Vec<&mut (dyn Widget + '_)> {
+        self.children
+            .iter_mut()
+            .map(|child| child.as_mut() as &mut (dyn Widget + '_))
+            .collect()
+    }
+
+    fn name(&self) -> &'static str {
+        "LatePage"
+    }
+
+    fn get_rect(&self) -> Rect {
+        self.rect
+    }
+}
+
+/// A press of a control a page draws later waits for that page, and runs there once it draws.
+#[test]
+fn a_press_waits_for_a_page_that_draws_it_later() {
+    let shown = Rc::new(Cell::new(false));
+    let pressed = Rc::new(Cell::new(0));
+    let mut app = app_with_root(
+        crate::State::new(),
+        Box::new(LatePage {
+            shown: Rc::clone(&shown),
+            pressed: Rc::clone(&pressed),
+            children: Vec::new(),
+            rect: Rect::ZERO,
+        }),
+    );
+    layout(&mut app);
+    press_from_shell(&mut app, "Later", "Button", None);
+    assert_eq!(
+        app.floating.held_presses.len(),
+        1,
+        "a press of a control the page has not drawn waits"
+    );
+    // The app's page arrives and the frame that draws it runs.
+    shown.set(true);
+    layout(&mut app);
+    app.release_held_input(&Window);
+    assert_eq!(
+        pressed.get(),
+        1,
+        "the press runs on the control the page drew"
+    );
+    assert!(
+        app.floating.held_presses.is_empty(),
+        "and nothing is left waiting"
     );
 }
