@@ -113,7 +113,7 @@ fn an_agent_refused_the_terminal_runs_nothing_there() {
             let grant = agent_answers::grant(
                 host.workspace(),
                 (&mcp_agent(host.person()), host.person()),
-                (&AnswerScope::app(ui::apps::TERMINAL), kind),
+                (&AnswerScope::app(tilo_app_id::apps::TERMINAL), kind),
                 Answer::Deny,
                 Grantee::person(host.person().to_owned()),
             );
@@ -400,7 +400,11 @@ fn a_commands_output_is_kept_on_its_record() {
         let kept = host
             .daemon()
             .workspaces()
-            .kept_record_content(workspace, ui::apps::TERMINAL, &blake3::hash(end).to_hex())
+            .kept_record_content(
+                workspace,
+                tilo_app_id::apps::TERMINAL,
+                &blake3::hash(end).to_hex(),
+            )
             .await
             .unwrap_or_else(|| panic!("the host keeps the end of the output: {command}"));
         let (ys, summary) = kept.split_at(kept.len() - "\nthe summary at the end\n".len());

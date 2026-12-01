@@ -2,9 +2,9 @@
 //! computer of one of them: the device that keeps the workspace refuses, in words, and nothing
 //! runs.
 
+use collab_types::document::DocumentId;
 use serde_json::json;
 use tilo_actions::{ActionAddress, InvocationUpdate};
-use tilo_ui_model::resource::DocumentId;
 
 use crate::language::host;
 
@@ -19,7 +19,7 @@ fn a_shared_workspaces_programs_stay_off_a_members_computer() {
         // Someone else is a member of the workspace.
         let (_grace, _) = host.other_person("Grace", &workspace).await;
         let record = DocumentId::window_default(0x927e_0000_0000_0005);
-        let provider = ui::apps::TERMINAL;
+        let provider = tilo_app_id::apps::TERMINAL;
         let session =
             tilo_actions::remote::record_path("tl.so.tilo.terminal.Session", record.route());
 
@@ -63,7 +63,7 @@ fn a_shared_workspaces_programs_stay_off_a_members_computer() {
         assert!(
             host.daemon()
                 .workspaces()
-                .resource_document(&workspace, ui::apps::TERMINAL, record.route())
+                .resource_document(&workspace, tilo_app_id::apps::TERMINAL, record.route())
                 .await
                 .unwrap()
                 .is_none(),

@@ -850,13 +850,13 @@ impl Apps {
     /// has not finished installing is not one.
     #[must_use]
     pub fn installed_surface(&self, app_id: &str) -> Option<Vec<u8>> {
-        if let Some(bytes) = ui::app_surface::bytes_of(app_id) {
+        if let Some(bytes) = collab_types::app_surface::bytes_of(app_id) {
             return Some(bytes.to_vec());
         }
         let app = self.installed_one(app_id)?;
         let bytes = self.signed_surface_of(&app)?;
         tilo_app_host::register_package_surface(app_id, &bytes);
-        ui::app_surface::bytes_of(app_id).map(<[u8]>::to_vec)
+        collab_types::app_surface::bytes_of(app_id).map(<[u8]>::to_vec)
     }
 
     /// Name every installed package's signed surface now, so the app surfaces

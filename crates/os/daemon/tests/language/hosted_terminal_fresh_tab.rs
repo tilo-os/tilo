@@ -6,13 +6,13 @@
 //! it, so what the device writes to it later merges, and opens the shell. A host that serves no
 //! workspace's shells refuses the open, which is what a device's daemon does until it runs them.
 
+use collab_types::document::DocumentId;
 use serde_json::json;
 use tilo_actions::{ActionAddress, InvocationUpdate};
-use tilo_ui_model::resource::DocumentId;
 
 use crate::language::host;
 
-const APP: &str = ui::apps::TERMINAL;
+const APP: &str = tilo_app_id::apps::TERMINAL;
 
 /// The root changes of a record's saved document: its genesis.
 fn genesis_of(bytes: &[u8]) -> Vec<automerge::ChangeHash> {

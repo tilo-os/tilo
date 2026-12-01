@@ -34,7 +34,7 @@ const SCOUT: &str = "Scout";
 /// The assistant's id, as the workspace's list of its agents names it.
 const SCOUT_ID: &str = "scout";
 /// The workspace's Terminal app, as its answers name it.
-const TERMINAL: &str = ui::apps::TERMINAL;
+const TERMINAL: &str = tilo_app_id::apps::TERMINAL;
 /// The workspace a daemon founds on a computer with no login: its name, as a program's address
 /// takes it.
 const WORKSPACE_NAME: &str = "home";

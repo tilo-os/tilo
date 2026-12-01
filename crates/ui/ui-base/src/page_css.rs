@@ -1,0 +1,254 @@
+//! The web page's stylesheet and theme custom properties (`--tilo-*`), shared by the UI toolkit's
+//! page renderer (`tilo-ui::composition::page`) and the runtime's own web pages without pulling
+//! the full widget toolkit into the runtime.
+
+use std::fmt::Write as _;
+
+use vello::peniko::Color;
+
+use crate::theme::Theme;
+use crate::tokens::colors::{Colors, ON_FILL_MIN_CONTRAST, VISIBLE_STEP_MIN_CONTRAST};
+
+fn rgba(color: Color) -> String {
+    let [r, g, b, a] = {
+        let rgba = color.to_rgba8();
+        [rgba.r, rgba.g, rgba.b, rgba.a]
+    };
+    format!("rgba({r},{g},{b},{:.3})", f32::from(a) / 255.0)
+}
+
+/// `text` safe in an element's content and in a quoted attribute.
+#[must_use]
+pub fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Compute `steps` of surface lift on `ground` that all keep `ON_FILL_MIN_CONTRAST` against
+/// `wanted` ink, scaling the lift step down until every state stays legible.
+#[must_use]
+pub fn lifts_under_label<const N: usize>(
+    colors: &Colors,
+    ground: Color,
+    wanted: Color,
+    steps: [f32; N],
+) -> ([Color; N], Color) {
+    let ink = colors.ink_on(ground, wanted, ON_FILL_MIN_CONTRAST);
+    let mut share = 1.0;
+    loop {
+        let lifts = steps.map(|t| colors.lift_on(ground, t * share));
+        if lifts
+            .iter()
+            .all(|lift| crate::a11y::contrast_ratio(ink, *lift) >= ON_FILL_MIN_CONTRAST)
+        {
+            return (lifts, ink);
+        }
+        if share < 0.2 {
+            let ink = colors.ink_on_any(&lifts, wanted, ON_FILL_MIN_CONTRAST);
+            return (lifts, ink);
+        }
+        share *= 0.75;
+    }
+}
+
+/// Secondary button face colors `(fill, edge, ink)` for `theme` in the rest/hovered/pressed state:
+/// shared between the native secondary button face and [`theme_css`].
+#[must_use]
+pub fn secondary_face_colors(
+    theme: &Theme,
+    hovered: bool,
+    pressed: bool,
+) -> (Color, Option<Color>, Color) {
+    let colors = &theme.tokens.colors;
+    let ground = colors.surfaces.content;
+    let seen = |face: Color| crate::a11y::contrast_ratio(face, ground) >= VISIBLE_STEP_MIN_CONTRAST;
+    let raised = if colors.palette.high_contrast || seen(colors.surfaces.raised) {
+        colors.surfaces.raised
+    } else {
+        [1.0, 1.5, 2.0, 2.5, 3.0]
+            .into_iter()
+            .map(|steps| colors.lift_on(ground, steps))
+            .find(|face| seen(*face))
+            .unwrap_or_else(|| colors.lift_on(ground, 3.0))
+    };
+    let ([rest, hover, active], ink) =
+        lifts_under_label(colors, raised, colors.text_primary, [0.0, 0.5, 1.0]);
+    let ink = colors.ink_on_any(&[rest, hover, active], ink, ON_FILL_MIN_CONTRAST);
+    let fill = if pressed {
+        active
+    } else if hovered {
+        hover
+    } else {
+        rest
+    };
+    let edge = if colors.palette.high_contrast {
+        Some(crate::chrome::panel_border(theme))
+    } else {
+        Some(crate::surface::edge_on_ground(rest, ground))
+    };
+    (fill, edge, ink)
+}
+
+/// The theme as the page's custom properties (`--tilo-*`): its colours, its type roles, its
+/// corners, its motion, and the `color-scheme` the browser draws its own parts in.
+#[must_use]
+pub fn theme_css(theme: &Theme) -> String {
+    use crate::tokens::typography::TextRole;
+    let colors = &theme.tokens.colors;
+    let look = if theme.document.is_dark() {
+        "dark"
+    } else {
+        "light"
+    };
+    // The pointer's tints, as the app answers it on each ground it stands on.
+    let tint = |ground, hover, pressed| {
+        rgba(
+            crate::chrome::selection_tier_on(
+                theme,
+                crate::chrome::SelectionState {
+                    hover,
+                    pressed,
+                    ..crate::chrome::SelectionState::default()
+                },
+                ground,
+            )
+            .fill,
+        )
+    };
+    let content = colors.surfaces.content;
+    let mut type_roles = String::new();
+    for (name, role) in [
+        ("title", TextRole::Title),
+        ("heading", TextRole::Heading),
+        ("subheading", TextRole::Subheading),
+        ("body", TextRole::Body),
+        ("label", TextRole::Label),
+        ("caption", TextRole::Caption),
+        ("code", TextRole::Code),
+    ] {
+        let style = theme.tokens.typography.style(role);
+        let weight = match style.weight {
+            crate::text_render::TextWeight::Regular => 400,
+            crate::text_render::TextWeight::Medium => 500,
+            crate::text_render::TextWeight::Semibold => 600,
+            crate::text_render::TextWeight::Bold => 700,
+        };
+        let _ = write!(
+            type_roles,
+            "--tilo-{name}-size:{}px;--tilo-{name}-leading:{};--tilo-{name}-weight:{weight};--tilo-{name}-tracking:{:.3}em;",
+            style.size,
+            style.line_height,
+            style.letter_spacing / style.size.max(1.0)
+        );
+    }
+    let motion = theme.motion();
+    let fast = motion.tokens().durations.fast();
+    let (_, settle) = crate::motion::ControlChange::SHOW.css_entrance(motion, |p| p);
+    let appear = crate::motion::Appear::SPEC;
+    let (appear_time, appear_curve, appear_props, held_curve, held_rise) = if motion.still()
+        || motion.reduced()
+    {
+        let (time, curve) = appear.css_entrance(motion, |p| p);
+        (time, curve.clone(), "opacity", curve, 0.0)
+    } else {
+        let (time, opacity) = appear.css_entrance(motion, |p| crate::motion::Appear::arriving(p).0);
+        let (_, transform) = appear.css_entrance(motion, |p| crate::motion::Appear::arriving(p).1);
+        let (_, held) = appear.css_entrance(motion, crate::motion::Appear::holding);
+        (
+            time,
+            format!("{opacity},{transform}"),
+            "opacity,transform",
+            held,
+            crate::motion::Appear::HELD_RISE,
+        )
+    };
+    let motion_props = format!(
+        "--tilo-fade:{}ms;--tilo-move:{}ms;--tilo-settle:{settle};--tilo-appear-time:{}ms;--tilo-appear-curve:{appear_curve};--tilo-appear-props:{appear_props};--tilo-held-curve:{held_curve};--tilo-held-rise:{held_rise}px;",
+        motion.fade(fast).as_millis(),
+        motion.fast().as_millis(),
+        appear_time.as_millis(),
+    );
+    let tokens = &theme.tokens;
+    let inset = f64::from(tokens.spacing.s2);
+    let line = f64::from(theme.text(TextRole::Body).line_height_px());
+    let danger = colors.ink_on_any(
+        &[crate::chrome::panel_ground(theme)],
+        colors.semantic.danger,
+        crate::tokens::colors::SMALL_TEXT_MIN_CONTRAST,
+    );
+    let (_, face_edge, _) = secondary_face_colors(theme, false, false);
+    let (held, _, _) = secondary_face_colors(theme, false, true);
+    let ground = crate::chrome::panel_ground(theme);
+    let lift = crate::surface::floating_lift(theme)
+        .iter()
+        .rev()
+        .flat_map(|layer| {
+            let outline = layer
+                .outline
+                .map(|o| format!("0 0 0 {}px {}", o.width, rgba(o.color)));
+            let blur = format!(
+                "0 {}px {}px {}",
+                layer.offset_y,
+                layer.blur,
+                rgba(layer.color)
+            );
+            outline.into_iter().chain(Some(blur))
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let floating = format!(
+        "--tilo-floating-ground:{};--tilo-floating-radius:{}px;--tilo-menu-rule:{};--tilo-icon-stroke:{}px;--tilo-floating-lift:{lift};",
+        rgba(ground),
+        f64::from(tokens.radii.panel),
+        rgba(crate::surface::edge_on(ground)),
+        theme.tokens.icon_stroke_px,
+    );
+    let menu_props = format!(
+        "{floating}--tilo-face-edge:{};--tilo-held:{};--tilo-menu-row:{}px;--tilo-menu-inset:{inset}px;--tilo-menu-pad:{}px;--tilo-menu-icon:{}px;--tilo-menu-gap:{}px;--tilo-floating-edge:{};--tilo-danger:{};",
+        face_edge.map_or_else(|| "transparent".to_owned(), rgba),
+        rgba(held),
+        (line + f64::from(tokens.spacing.s2)).max(f64::from(tokens.metrics.menu_row_height)),
+        f64::from(tokens.spacing.s3) - inset,
+        tokens.metrics.icon_sm,
+        tokens.spacing.s2,
+        rgba(crate::chrome::panel_border(theme)),
+        rgba(danger),
+    );
+    format!(
+        ":root{{color-scheme:{look};{motion_props}{menu_props}--tilo-hover:{};--tilo-press:{};--tilo-selected:{};--tilo-ground:{};--tilo-sidebar:{};--tilo-raised:{};--tilo-overlay:{};--tilo-text:{};--tilo-text-dim:{};--tilo-text-tertiary:{};--tilo-border:{};--tilo-focus:{};--tilo-accent:{};--tilo-on-accent:{};--tilo-radius:{:.1}px;--tilo-control-radius:{}px;{type_roles}}}",
+        tint(content, true, false),
+        tint(content, false, true),
+        rgba(colors.surfaces.raised),
+        rgba(colors.surfaces.content),
+        rgba(colors.surfaces.sidebar),
+        rgba(colors.surfaces.raised),
+        rgba(colors.surfaces.overlay),
+        rgba(theme.text_primary),
+        rgba(theme.text_dim),
+        rgba(theme.text_tertiary),
+        rgba(theme.border_standard),
+        rgba(theme.border_focus),
+        rgba(colors.intent.accent),
+        rgba(colors.intent.on_accent),
+        theme.radius_standard,
+        theme.tokens.radii.control,
+    )
+}
+
+/// The page's own stylesheet: the shared components' styles every rendered view takes its looks
+/// from, by role, in the theme's properties ([`theme_css`]).
+///
+/// `text-rendering:geometricPrecision` keeps the faces' advances unhinted, as the app sets them.
+/// Under it Chromium floors the face's ascent: a 13 px label (ascent 12.61) stands its baseline
+/// 1 px above the app's, while 12, 14, 16 and 20 px land on the app's row.
+pub const PAGE_CSS: &str = include_str!("page.css");

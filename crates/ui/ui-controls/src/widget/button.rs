@@ -950,30 +950,7 @@ const FLUSH_PRESS_LIFT: f32 = 1.5;
 /// every one: the label `wanted` takes on `ground`. Where a lift would cost that label its floor
 /// (high contrast's steps are large, and a light label on a lifted dark ground loses to it), every
 /// step is drawn back by the same share, so the states stay apart and the label stays put.
-fn lifts_under_label<const N: usize>(
-    colors: &tilo_ui_base::tokens::colors::Colors,
-    ground: vello::peniko::Color,
-    wanted: vello::peniko::Color,
-    steps: [f32; N],
-) -> ([vello::peniko::Color; N], vello::peniko::Color) {
-    use tilo_ui_base::a11y::contrast_ratio;
-    let ink = colors.ink_on(ground, wanted, ON_FILL_MIN_CONTRAST);
-    let mut share = 1.0;
-    loop {
-        let lifts = steps.map(|t| colors.lift_on(ground, t * share));
-        if lifts
-            .iter()
-            .all(|lift| contrast_ratio(ink, *lift) >= ON_FILL_MIN_CONTRAST)
-        {
-            return (lifts, ink);
-        }
-        if share < 0.2 {
-            let ink = colors.ink_on_any(&lifts, wanted, ON_FILL_MIN_CONTRAST);
-            return (lifts, ink);
-        }
-        share *= 0.75;
-    }
-}
+use tilo_ui_base::page_css::lifts_under_label;
 
 /// What a button does: a role is its whole appearance, so an app never picks a fill, an ink, an
 /// edge or a radius for one.

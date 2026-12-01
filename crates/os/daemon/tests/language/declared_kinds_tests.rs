@@ -10,7 +10,7 @@ use tilo_actions::MemberId;
 use tilolang_workspace::records::{built_in, member, with_tl_record};
 
 /// Chat, whose app keeps the workspace's emoji (`collab_types::WORKSPACE_DOCUMENTS`).
-const APP: &str = ui::apps::CHAT;
+const APP: &str = tilo_app_id::apps::CHAT;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_app_that_names_the_workspaces_emoji_still_has_its_own_kinds_declared() {

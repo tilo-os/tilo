@@ -24,7 +24,7 @@ const WRITER_PACKAGE: &str = "word-processor";
 /// Writer's id, as the workspace runs it.
 const WRITER: &str = "word-processor";
 /// Chat's id, as the workspace runs it.
-const CHAT: &str = ui::apps::CHAT;
+const CHAT: &str = tilo_app_id::apps::CHAT;
 
 /// The action answer of `path#action` with `args` in `workspace`, through `key`.
 async fn act(key: &host::Key, workspace: &str, path: &str, action: &str, args: &Value) -> Value {

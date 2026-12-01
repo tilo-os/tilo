@@ -34,6 +34,36 @@ use tilo_workspace_service::own_device::{self, KeyService};
 use tilo_workspace_service::service::{ServiceConfig, WorkspaceService};
 use tilo_workspace_service::workspaces::{SessionAdmission, Workspaces};
 
+/// History words for the daemon's workspace change feed, speaking through `tilo_history` and the
+/// installed `I18nManager` catalogues without pulling in `tilo-ui-model`.
+struct DaemonWords;
+
+struct DaemonCatalogue;
+
+impl tilo_history::Messages for DaemonCatalogue {
+    fn format(&self, key: &str, args: &tilo_history::FluentArgs<'_>) -> Option<String> {
+        tilo_ui_base::i18n::I18nManager::lookup_complete(key, Some(args))
+    }
+
+    fn has(&self, key: &str) -> bool {
+        tilo_ui_base::i18n::I18nManager::has_message(key)
+    }
+}
+
+impl collab_types::history::authors::ResolveAuthor for DaemonWords {
+    fn resolve(&self, actor_hex: &str) -> collab_types::history::authors::HistoryAuthor {
+        collab_types::history::authors::Unnamed.resolve(actor_hex)
+    }
+}
+
+impl collab_types::history::words::HistoryWords for DaemonWords {
+    fn sentence(&self, entry: &tilo_actions::ActionContext) -> String {
+        let reader = tilo_history::Reader::new(&tilo_ui_base::i18n::I18nManager::window_locale())
+            .with_app(&DaemonCatalogue);
+        reader.sentence(entry)
+    }
+}
+
 /// What the device's workspace service is opened with.
 pub(crate) struct Opening<'a> {
     /// The device's directory: the service's store and the key service's state are below it.
@@ -946,7 +976,7 @@ impl ServiceWorkspaces {
     ) {
         let feed = Arc::clone(self.changes.get_or_init(|| {
             Arc::new(tilo_workspace_service::change_feed::DocumentsFeed::new(
-                Arc::new(tilo_ui_model::history_source::ThreadWords),
+                Arc::new(DaemonWords),
             ))
         }));
         (feed, self.copies().clone())

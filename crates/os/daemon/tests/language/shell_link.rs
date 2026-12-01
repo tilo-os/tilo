@@ -353,7 +353,12 @@ fn the_seats_model_providers_answer_the_persons_shell() {
 fn an_agent_sets_the_persons_appearance_until_they_refuse_it_settings() {
     host::run(|host| async move {
         let shell = shell_of(&host);
-        let page = offered(SETTINGS, ui::apps::SETTINGS, APPEARANCE, "set-mode");
+        let page = offered(
+            SETTINGS,
+            tilo_app_id::apps::SETTINGS,
+            APPEARANCE,
+            "set-mode",
+        );
         let settings = echoing(page.clone());
         let _served = shell
             .provide(SETTINGS, &page, Arc::clone(&settings) as _)
@@ -391,7 +396,7 @@ fn an_agent_sets_the_persons_appearance_until_they_refuse_it_settings() {
             let grant = agent_answers::grant(
                 host.workspace(),
                 (&mcp_agent(host.person()), host.person()),
-                (&AnswerScope::app(ui::apps::SETTINGS), kind),
+                (&AnswerScope::app(tilo_app_id::apps::SETTINGS), kind),
                 Answer::Deny,
                 Grantee::person(host.person().to_owned()),
             );
@@ -428,7 +433,7 @@ fn an_agent_finds_the_appearance_page_and_lists_its_settings_with_their_values()
         let shell = shell_of(&host);
         let page = offered_showing(
             SETTINGS,
-            ui::apps::SETTINGS,
+            tilo_app_id::apps::SETTINGS,
             (APPEARANCE, "set-mode"),
             tilo_actions::ActionState::badge("Dark mode"),
         );
@@ -481,7 +486,7 @@ fn an_agent_finds_the_appearance_page_and_lists_its_settings_with_their_values()
             let grant = agent_answers::grant(
                 host.workspace(),
                 (&mcp_agent(host.person()), host.person()),
-                (&AnswerScope::app(ui::apps::SETTINGS), kind),
+                (&AnswerScope::app(tilo_app_id::apps::SETTINGS), kind),
                 Answer::Deny,
                 Grantee::person(host.person().to_owned()),
             );
@@ -893,7 +898,12 @@ fn tilo_do_and_an_agent_reach_what_the_session_serves_at_the_daemons_socket() {
             .unwrap();
 
         // The person's settings, as their desktop's seat serves them.
-        let page = offered(SETTINGS, ui::apps::SETTINGS, APPEARANCE, "set-mode");
+        let page = offered(
+            SETTINGS,
+            tilo_app_id::apps::SETTINGS,
+            APPEARANCE,
+            "set-mode",
+        );
         let settings = echoing(page.clone());
         let _settings = runtime
             .block_on(shell.provide(SETTINGS, &page, Arc::clone(&settings) as _))
@@ -1102,7 +1112,12 @@ async fn lists_set_mode<H: ActionProvider + Send + Sync + 'static>(agent: &host:
 fn an_agent_its_person_starts_here_reaches_this_device_until_they_keep_it_off() {
     host::run(|host| async move {
         let shell = shell_of(&host);
-        let page = offered(SETTINGS, ui::apps::SETTINGS, APPEARANCE, "set-mode");
+        let page = offered(
+            SETTINGS,
+            tilo_app_id::apps::SETTINGS,
+            APPEARANCE,
+            "set-mode",
+        );
         let settings = echoing(page.clone());
         let _settings = shell
             .provide(SETTINGS, &page, Arc::clone(&settings) as _)
@@ -1282,7 +1297,12 @@ fn an_agent_cannot_let_itself_onto_the_device() {
 fn an_agent_reaches_this_device_only_by_its_persons_grant_here() {
     host::run(|host| async move {
         let shell = shell_of(&host);
-        let page = offered(SETTINGS, ui::apps::SETTINGS, APPEARANCE, "set-mode");
+        let page = offered(
+            SETTINGS,
+            tilo_app_id::apps::SETTINGS,
+            APPEARANCE,
+            "set-mode",
+        );
         let settings = echoing(page.clone());
         let _settings = shell
             .provide(SETTINGS, &page, Arc::clone(&settings) as _)

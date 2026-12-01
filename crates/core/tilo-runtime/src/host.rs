@@ -66,14 +66,14 @@ pub(crate) struct ServiceConnections {
     blobs: Option<Stream>,
 }
 
-/// The surface file this process was started with ([`ui::app_surface::SURFACE_FILE_ENV`]),
-/// when it hashes to [`ui::app_surface::SURFACE_HASH_ENV`]: what `tilolang dev`
+/// The surface file this process was started with ([`collab_types::app_surface::SURFACE_FILE_ENV`]),
+/// when it hashes to [`collab_types::app_surface::SURFACE_HASH_ENV`]: what `tilolang dev`
 /// names for an app under development.
 #[cfg(unix)]
 fn started_surface() -> Option<String> {
-    let path = std::env::var_os(ui::app_surface::SURFACE_FILE_ENV)?;
-    let hash = std::env::var(ui::app_surface::SURFACE_HASH_ENV).ok()?;
-    let expected = ui::app_surface::parse_hash(&hash)?;
+    let path = std::env::var_os(collab_types::app_surface::SURFACE_FILE_ENV)?;
+    let hash = std::env::var(collab_types::app_surface::SURFACE_HASH_ENV).ok()?;
+    let expected = collab_types::app_surface::parse_hash(&hash)?;
     let surface = std::fs::read_to_string(path).ok()?;
     (*blake3::hash(surface.as_bytes()).as_bytes() == expected).then_some(surface)
 }

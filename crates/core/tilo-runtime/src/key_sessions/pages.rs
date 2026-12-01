@@ -41,9 +41,9 @@ use tilo_server_protocol::page::{
     CallAnswer, DESKTOP, OpenedPage, OwnRecordAsk, OwnRecordSigned, PageAction, PageAddress,
     PageNotice, PagePatch, PageRefusal, PointerEvent, encode_part,
 };
+use tilo_ui_base::page_css::escape;
 use tilo_workspace_records::search::FOUND_FILE;
 use tilo_workspace_service::app_serving::{AppPages, FOLLOW_EVERY, LIVE_FOLLOW_EVERY, PageAct};
-use ui::composition::page::escape;
 
 use super::{Runs, SessionHost};
 
@@ -1358,8 +1358,8 @@ fn waited<T>(answer: Pending<T>) -> Result<T, PageRefusal> {
 /// The stylesheet every page of the device's own starts from: the theme's and the shared page
 /// rules.
 fn page_css() -> String {
-    ui::composition::page::theme_css(&tilo_ui_base::Theme::default())
-        + ui::composition::page::PAGE_CSS
+    tilo_ui_base::page_css::theme_css(&tilo_ui_base::Theme::default())
+        + tilo_ui_base::page_css::PAGE_CSS
 }
 
 /// An app's page name: the last part of its id (`notes` for `so.tilo.notes`).

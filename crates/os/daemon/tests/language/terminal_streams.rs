@@ -158,7 +158,7 @@ fn a_members_terminal_stream_is_its_own_and_every_line_typed_is_recorded_once() 
         let phone = host.member("phone", &workspace).await;
         // The workspace's own session, the one every Terminal window shows: the Terminal's root
         // `session`, whose id its package's ids lock fixes.
-        let provider = ui::apps::TERMINAL;
+        let provider = tilo_app_id::apps::TERMINAL;
         let open = ActionAddress::new("tl.so.tilo.terminal.Session/root-vgkud5dv", "open-terminal");
         let (stream, session) = opened(
             laptop

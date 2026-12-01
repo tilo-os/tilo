@@ -10520,11 +10520,11 @@ pub(super) struct AttachedSurfaces {
 
 impl tilo_identity::broker::PersonResourceTypes for AttachedSurfaces {
     fn person_resource_types(&self, app_id: &str) -> Vec<String> {
-        ui::app_surface::person_resource_types(app_id)
+        collab_types::app_surface::person_resource_types(app_id)
     }
 
     fn reads_documents_of(&self, reader: &str, owner: &str) -> bool {
-        ui::app_surface::reads_app(reader, owner)
+        collab_types::app_surface::reads_app(reader, owner)
     }
 
     /// An app this daemon launched in the person's own workspace settles that workspace on a
@@ -10554,7 +10554,7 @@ impl tilo_identity::broker::PersonResourceTypes for AttachedSurfaces {
     fn attached(&self, app_id: &str, surface: &[u8]) {
         if self.dev
             && self.apps.declared_resource_kinds(app_id).is_none()
-            && ui::app_surface::bytes_of(app_id).is_none()
+            && collab_types::app_surface::bytes_of(app_id).is_none()
         {
             // Changes are decided against the surface their op names, read
             // from the content store as a package's is: the compiled form, as

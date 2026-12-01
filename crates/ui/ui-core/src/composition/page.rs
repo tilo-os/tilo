@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 pub use tilo_headless_schema::PageAction;
+pub use tilo_ui_base::page_css::{PAGE_CSS, escape, theme_css};
 
 use super::{Composed, Composition};
 use tilo_ui_base::{a11y::AccessNode, a11y::Action, a11y::Autofill, a11y::Role};
@@ -1585,31 +1586,6 @@ fn sizing(layout: &str) -> String {
         .collect()
 }
 
-fn rgba(color: vello::peniko::Color) -> String {
-    let [r, g, b, a] = {
-        let rgba = color.to_rgba8();
-        [rgba.r, rgba.g, rgba.b, rgba.a]
-    };
-    format!("rgba({r},{g},{b},{:.3})", f32::from(a) / 255.0)
-}
-
-/// `text` safe in an element's content and in a quoted attribute.
-#[must_use]
-pub fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
 /// Where a surface over the window starts arriving, as the layer's style: about the point of it
 /// nearest the control that summoned it (its own centre when nothing did), smaller and a few
 /// pixels toward that control, as [`tilo_ui_base::motion::Appear`] starts it natively. The page's
@@ -1640,185 +1616,6 @@ fn appear_style(layer: &Composed) -> String {
     )
 }
 
-/// The theme as the page's custom properties (`--tilo-*`): its colours, its type roles, its
-/// corners, its motion, and the `color-scheme` the browser draws its own parts in.
-#[must_use]
-pub fn theme_css(theme: &tilo_ui_base::Theme) -> String {
-    use tilo_ui_base::tokens::typography::TextRole;
-    let colors = &theme.tokens.colors;
-    let look = if theme.document.is_dark() {
-        "dark"
-    } else {
-        "light"
-    };
-    // The pointer's tints, as the app answers it on each ground it stands on.
-    let tint = |ground, hover, pressed| {
-        rgba(
-            tilo_ui_base::chrome::selection_tier_on(
-                theme,
-                tilo_ui_base::chrome::SelectionState {
-                    hover,
-                    pressed,
-                    ..tilo_ui_base::chrome::SelectionState::default()
-                },
-                ground,
-            )
-            .fill,
-        )
-    };
-    let content = colors.surfaces.content;
-    let mut type_roles = String::new();
-    for (name, role) in [
-        ("title", TextRole::Title),
-        ("heading", TextRole::Heading),
-        ("subheading", TextRole::Subheading),
-        ("body", TextRole::Body),
-        ("label", TextRole::Label),
-        ("caption", TextRole::Caption),
-        ("code", TextRole::Code),
-    ] {
-        let style = theme.tokens.typography.style(role);
-        let weight = match style.weight {
-            tilo_ui_base::text_render::TextWeight::Regular => 400,
-            tilo_ui_base::text_render::TextWeight::Medium => 500,
-            tilo_ui_base::text_render::TextWeight::Semibold => 600,
-            tilo_ui_base::text_render::TextWeight::Bold => 700,
-        };
-        let _ = write!(
-            type_roles,
-            "--tilo-{name}-size:{}px;--tilo-{name}-leading:{};--tilo-{name}-weight:{weight};--tilo-{name}-tracking:{:.3}em;",
-            style.size,
-            style.line_height,
-            style.letter_spacing / style.size.max(1.0)
-        );
-    }
-    // The page moves by the named motions the native controls move by. A control's tint and a
-    // checkbox's fill fade over `fast` (`--tilo-fade`), a switch's knob travels over it
-    // (`--tilo-move`), and both follow `ControlChange`'s spring (`--tilo-settle`, a CSS `linear()`
-    // curve). A popover, menu or dialog arrives on `Appear`: its opacity and then its scale and
-    // reach each on the curve `Appear::arriving` draws them on natively (one `linear()` per property,
-    // in `--tilo-appear-props`' order); under reduced motion it only fades. What it holds (a menu's
-    // rows) fades in and rises into place on `Appear::holding` (`--tilo-held-curve`,
-    // `--tilo-held-rise`) once its panel is opaque, so its words never read over the page behind it.
-    // Reduced motion keeps the fades and lands the travel; a theme that holds still does neither.
-    let motion = theme.motion();
-    let fast = motion.tokens().durations.fast();
-    let (_, settle) = tilo_ui_base::motion::ControlChange::SHOW.css_entrance(motion, |p| p);
-    let appear = tilo_ui_base::motion::Appear::SPEC;
-    let (appear_time, appear_curve, appear_props, held_curve, held_rise) =
-        if motion.still() || motion.reduced() {
-            let (time, curve) = appear.css_entrance(motion, |p| p);
-            (time, curve.clone(), "opacity", curve, 0.0)
-        } else {
-            let (time, opacity) =
-                appear.css_entrance(motion, |p| tilo_ui_base::motion::Appear::arriving(p).0);
-            let (_, transform) =
-                appear.css_entrance(motion, |p| tilo_ui_base::motion::Appear::arriving(p).1);
-            let (_, held) = appear.css_entrance(motion, tilo_ui_base::motion::Appear::holding);
-            (
-                time,
-                format!("{opacity},{transform}"),
-                "opacity,transform",
-                held,
-                tilo_ui_base::motion::Appear::HELD_RISE,
-            )
-        };
-    let motion_props = format!(
-        "--tilo-fade:{}ms;--tilo-move:{}ms;--tilo-settle:{settle};--tilo-appear-time:{}ms;--tilo-appear-curve:{appear_curve};--tilo-appear-props:{appear_props};--tilo-held-curve:{held_curve};--tilo-held-rise:{held_rise}px;",
-        motion.fade(fast).as_millis(),
-        motion.fast().as_millis(),
-        appear_time.as_millis(),
-    );
-    // A menu's rows stand in the page as `ContextMenu` lays them out and paints them: its row
-    // height, the panel's inset round the rows (the armed row's too), what is left of the row's
-    // content inset inside that, the glyph's size and the air after it.
-    let tokens = &theme.tokens;
-    let inset = tilo_ui_controls::widget::floating_surface::menu_inset(theme);
-    let line = f64::from(theme.text(TextRole::Body).line_height_px());
-    // A floating panel's edge is the theme's own (`chrome::panel_border`), and a danger row's ink
-    // is the danger colour made legible on the panel, as the app paints them.
-    let danger = colors.ink_on_any(
-        &[tilo_ui_base::chrome::panel_ground(theme)],
-        colors.semantic.danger,
-        tilo_ui_base::tokens::colors::SMALL_TEXT_MIN_CONTRAST,
-    );
-    // A button's face is the app's own: its edge (high contrast's hairline, else none) and the
-    // fill it is held at while the menu it opens stands open.
-    let face = |pressed| {
-        tilo_ui_controls::widget::face_colors(
-            theme,
-            tilo_ui_controls::widget::ButtonRole::Secondary,
-            tilo_ui_controls::widget::Interaction {
-                pressed,
-                ..Default::default()
-            },
-        )
-    };
-    let (_, face_edge, _) = face(false);
-    let (held, _, _) = face(true);
-    // A floating panel stands on the app's panel ground, rounds by its radius, and a menu's rule
-    // is the separator the app derives on that ground. An icon's stroke is the theme's, in pixels
-    // at every size, as the app strokes it.
-    let ground = tilo_ui_base::chrome::panel_ground(theme);
-    // It lifts as the app lifts it (`surface::floating_lift`): the wide layer over the contact
-    // layer, each a blur of its outline whose CSS radius is twice the app's standard deviation, or
-    // the outline a theme without depth draws in their place.
-    let lift = tilo_ui_base::surface::floating_lift(theme)
-        .iter()
-        .rev()
-        .flat_map(|layer| {
-            let outline = layer
-                .outline
-                .map(|o| format!("0 0 0 {}px {}", o.width, rgba(o.color)));
-            let blur = format!(
-                "0 {}px {}px {}",
-                layer.offset_y,
-                layer.blur,
-                rgba(layer.color)
-            );
-            outline.into_iter().chain(Some(blur))
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    let floating = format!(
-        "--tilo-floating-ground:{};--tilo-floating-radius:{}px;--tilo-menu-rule:{};--tilo-icon-stroke:{}px;--tilo-floating-lift:{lift};",
-        rgba(ground),
-        tilo_ui_controls::widget::floating_surface::radius(theme),
-        rgba(tilo_ui_base::surface::edge_on(ground)),
-        theme.tokens.icon_stroke_px,
-    );
-    let menu_props = format!(
-        "{floating}--tilo-face-edge:{};--tilo-held:{};--tilo-menu-row:{}px;--tilo-menu-inset:{inset}px;--tilo-menu-pad:{}px;--tilo-menu-icon:{}px;--tilo-menu-gap:{}px;--tilo-floating-edge:{};--tilo-danger:{};",
-        face_edge.map_or_else(|| "transparent".to_owned(), rgba),
-        rgba(held),
-        (line + f64::from(tokens.spacing.s2)).max(f64::from(tokens.metrics.menu_row_height)),
-        tilo_ui_controls::widget::context_menu::label_inset(theme) - inset,
-        tokens.metrics.icon_sm,
-        tokens.spacing.s2,
-        rgba(tilo_ui_base::chrome::panel_border(theme)),
-        rgba(danger),
-    );
-    format!(
-        ":root{{color-scheme:{look};{motion_props}{menu_props}--tilo-hover:{};--tilo-press:{};--tilo-selected:{};--tilo-ground:{};--tilo-sidebar:{};--tilo-raised:{};--tilo-overlay:{};--tilo-text:{};--tilo-text-dim:{};--tilo-text-tertiary:{};--tilo-border:{};--tilo-focus:{};--tilo-accent:{};--tilo-on-accent:{};--tilo-radius:{:.1}px;--tilo-control-radius:{}px;{type_roles}}}",
-        tint(content, true, false),
-        tint(content, false, true),
-        rgba(colors.surfaces.raised),
-        rgba(colors.surfaces.content),
-        rgba(colors.surfaces.sidebar),
-        rgba(colors.surfaces.raised),
-        rgba(colors.surfaces.overlay),
-        rgba(theme.text_primary),
-        rgba(theme.text_dim),
-        rgba(theme.text_tertiary),
-        rgba(theme.border_standard),
-        rgba(theme.border_focus),
-        rgba(colors.intent.accent),
-        rgba(colors.intent.on_accent),
-        theme.radius_standard,
-        theme.tokens.radii.control,
-    )
-}
-
 /// A whole page: `title`, the theme's properties and the page's stylesheet in
 /// its head, `body` (what [`Page::render`] answered) and `tail` (its script) in
 /// its body.
@@ -1830,14 +1627,6 @@ pub fn document(title: &str, theme: &tilo_ui_base::Theme, body: &str, tail: &str
         theme_css(theme),
     )
 }
-
-/// The page's own stylesheet: the shared components' styles every rendered view takes its looks
-/// from, by role, in the theme's properties ([`theme_css`]).
-///
-/// `text-rendering:geometricPrecision` keeps the faces' advances unhinted, as the app sets them.
-/// Under it Chromium floors the face's ascent: a 13 px label (ascent 12.61) stands its baseline
-/// 1 px above the app's, while 12, 14, 16 and 20 px land on the app's row.
-pub const PAGE_CSS: &str = include_str!("page.css");
 
 /// The compositions the page tests draw, shared with the app runner's tests above the toolkit.
 #[cfg(any(test, feature = "test-support"))]

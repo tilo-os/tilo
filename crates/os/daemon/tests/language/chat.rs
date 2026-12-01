@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::language::host;
 
-const CHAT: &str = ui::apps::CHAT;
+const CHAT: &str = tilo_app_id::apps::CHAT;
 /// Chat's package under the tree's `apps/tl`, which the device installs to run it: the start a
 /// test makes reaches the app's windowless instance.
 pub(crate) const CHAT_PACKAGE: &str = "chat";

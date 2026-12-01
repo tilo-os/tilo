@@ -16,7 +16,7 @@ const DISCUSSION: &str = "so.tilo.lang.discussion";
 /// tilolang Tasks, whose tasks a member's role lets them make or not.
 const TASKS: &str = "so.tilo.tasks";
 /// Chat's package id, as the workspace runs it.
-const CHAT: &str = ui::apps::CHAT;
+const CHAT: &str = tilo_app_id::apps::CHAT;
 /// Chat's package under the tree's `apps/tl`, which the device installs to run it.
 const CHAT_PACKAGE: &str = "chat";
 

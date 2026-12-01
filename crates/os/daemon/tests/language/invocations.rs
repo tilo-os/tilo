@@ -14,7 +14,7 @@ use crate::language::chat::said;
 use crate::language::host;
 
 /// Chat's id, as the workspace runs it.
-const CHAT: &str = ui::apps::CHAT;
+const CHAT: &str = tilo_app_id::apps::CHAT;
 /// Chat's package under the tree's `apps/tl`, which the device installs to run it.
 const CHAT_PACKAGE: &str = "chat";
 /// Tasks' id, as the workspace runs it.
