@@ -10,7 +10,7 @@ homepage.workspace = true
 description = "Assistant surfaces for the Tilo UI toolkit: the resource and action surface a small app hands the host."
 
 [features]
-test-support = ["tilo-ui/test-support"]
+test-support = ["tilo-ui-base/test-support", "tilo-ui-controls/test-support"]
 
 # `tilo-component-scan` is read by build.rs, which an unused-dependency scan does not read.
 [package.metadata.cargo-machete]
@@ -20,7 +20,6 @@ ignored = ["tilo-component-scan"]
 tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
 vello.workspace = true
 tilo-ui-base = { version = "0.1.0", path = "../ui-base", default-features = false }
-tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false }
 tilo-ui-controls = { version = "0.1.0", path = "../ui-controls", default-features = false }
 tilo-actions = { version = "0.1.0", path = "../../core/actions" }
 automerge.workspace = true
@@ -31,7 +30,8 @@ serde_json.workspace = true
 tilo-component-scan = { version = "0.1.0", path = "../tilo-component-scan" }
 
 [dev-dependencies]
-tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false, features = ["test-support"] }
+tilo-ui-base = { version = "0.1.0", path = "../ui-base", default-features = false, features = ["test-support"] }
+tilo-ui-controls = { version = "0.1.0", path = "../ui-controls", default-features = false, features = ["test-support"] }
 tilo-test-env = { path = "../../../tools/test-env" }
 
 [lints]

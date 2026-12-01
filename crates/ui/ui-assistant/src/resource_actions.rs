@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
 
-use tilo_ui::automerge::{AutoCommit, ObjId};
-use tilo_ui::taffy::{NodeId, TaffyTree};
-use tilo_ui::tilo_actions::{
+use automerge::{AutoCommit, ObjId};
+use taffy::{NodeId, TaffyTree};
+use tilo_actions::{
     ActionBinding, ActionBindingError, ActionContract, ActionOutput, ActionParam, ActionSpec,
     EncodedAction, ExecutionMode, OperationKind, ParamType, ResourceSpec, ResultSpec,
 };
@@ -325,10 +325,10 @@ impl Widget for ResourceActionHost {
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
         let child = self.root.build_layout(taffy, theme, node_map);
-        let style = tilo_ui::taffy::Style {
-            size: tilo_ui::taffy::Size {
-                width: tilo_ui::taffy::style_helpers::percent(1.0_f32),
-                height: tilo_ui::taffy::style_helpers::percent(1.0_f32),
+        let style = taffy::Style {
+            size: taffy::Size {
+                width: taffy::style_helpers::percent(1.0_f32),
+                height: taffy::style_helpers::percent(1.0_f32),
             },
             ..Default::default()
         };

@@ -703,7 +703,7 @@ fn start_export_with_patience(
     // when the user pressed Export.
     let project = project.clone();
     let state = shared.clone();
-    let handle = ui::rt::spawn_thread("video-editor-export", move || {
+    let handle = tilo_rt::spawn_thread("video-editor-export", move || {
         let result = render(&project, settings, &destination, &state);
         let status = match result {
             Ok(path) => ExportStatus::Done { path },
