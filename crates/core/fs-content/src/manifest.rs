@@ -269,6 +269,7 @@ impl Manifest {
             .ok_or(Malformed("unknown tier"))?;
         let total_len = read_u64(header, 8).ok_or(Malformed("short header"))?;
         let count = read_u64(header, 16).ok_or(Malformed("short header"))?;
+        let count = usize::try_from(count).map_err(|_| Malformed("chunk count"))?;
         if read_u64(header, 24) != Some(0) {
             return Err(Malformed("reserved header bytes are set"));
         }
@@ -289,7 +290,13 @@ impl Manifest {
                 .and_then(|raw| raw.try_into().ok())
                 .map(u32::from_le_bytes)
                 .ok_or(Malformed("sealed overhead"))?;
-            if !(1..=256).contains(&overhead) || entry.get(28..) != Some(&[0; 4]) {
+            // A manifest of no chunks seals nothing: there are no stored bytes for its overhead
+            // to describe, so an empty file's is 0. A manifest with chunks names the bytes its
+            // sealing adds to each, which is never none.
+            if overhead > 256
+                || (overhead == 0 && count > 0)
+                || entry.get(28..) != Some(&[0; 4])
+            {
                 return Err(Malformed("invalid sealed chunk layout"));
             }
             Some(SealedChunks {
@@ -301,7 +308,6 @@ impl Manifest {
             None
         };
         let headers = if sealed.is_some() { 2 } else { 1 };
-        let count = usize::try_from(count).map_err(|_| Malformed("chunk count"))?;
         let entries = bytes.len() / ENTRY;
         let expected = count
             .checked_add(count.div_ceil(LENGTHS_PER_ENTRY))
@@ -395,6 +401,41 @@ mod tests {
             assert_eq!(back.id(), *blake3::hash(&bytes).as_bytes());
             assert_eq!(back.tier(), ChunkTier::Small);
         }
+    }
+
+    /// A file of no chunks seals no bytes, so its overhead is 0: the writer of an empty file
+    /// encodes that, and the device that hydrates it must read it. A manifest with chunks and no
+    /// overhead describes stored bytes it does not name, and is still refused.
+    #[test]
+    fn a_sealed_manifest_of_no_chunks_reads() {
+        let empty = Manifest::new_sealed(
+            ChunkTier::Small,
+            Vec::new(),
+            SealedChunks {
+                group: [3; 16],
+                epoch: 1,
+                overhead: 0,
+            },
+        );
+        let bytes = empty.encode();
+        assert!(is_manifest(&bytes));
+        let back = Manifest::decode(&bytes).unwrap();
+        assert_eq!(back, empty);
+        assert_eq!(back.chunks(), []);
+        assert_eq!(back.total_len(), 0);
+        let would_lose = Manifest::new_sealed(
+            ChunkTier::Small,
+            vec![chunk(1, 10)],
+            SealedChunks {
+                group: [3; 16],
+                epoch: 1,
+                overhead: 0,
+            },
+        );
+        assert!(
+            Manifest::decode(&would_lose.encode()).is_err(),
+            "a chunk with no overhead names no stored bytes"
+        );
     }
 
     #[test]
