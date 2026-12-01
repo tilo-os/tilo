@@ -550,7 +550,7 @@ mod cases {
                         panic!("a folder, not {held:?}")
                     };
                     let read = |field: &str| match t.rt.read(&r.target, field).unwrap() {
-                        Value::Text(text) => (text.len() as i64, text),
+                        Value::Text(text) => (i64::try_from(text.len()).unwrap(), text),
                         Value::Int(n) => (n, String::new()),
                         other => panic!("{field}: {other:?}"),
                     };
