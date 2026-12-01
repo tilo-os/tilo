@@ -476,6 +476,10 @@ impl Level {
     #[must_use]
     pub fn glyph(&self) -> (tilo_ui_base::icons::Icon, GlyphTone) {
         use tilo_ui_base::icons::Icon;
+        // A muted sound is crossed out whatever plays it, as its emptied bar says.
+        if self.kind == OsdKind::Volume && !self.on {
+            return (Icon::VolumeX, GlyphTone::On);
+        }
         if let Some(device) = &self.device {
             let tone = if self.kind == OsdKind::KeyboardBacklight && self.level <= 0.0 {
                 GlyphTone::Off
@@ -500,8 +504,15 @@ impl Level {
         if self.kind == OsdKind::Volume && !self.on {
             0.0
         } else {
-            f64::from(self.level.clamp(0.0, 1.0))
+            self.reading()
         }
+    }
+
+    /// The level as the readout publishes it, `0..=1`: the device's single-precision level read
+    /// to the ten-thousandth, so 0.4 is published as 0.4 and not as its nearest `f32`.
+    #[must_use]
+    pub fn reading(&self) -> f64 {
+        (f64::from(self.level.clamp(0.0, 1.0)) * 10_000.0).round() / 10_000.0
     }
 }
 

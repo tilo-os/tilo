@@ -59,7 +59,7 @@ pub(crate) fn readout_of(osd: &Osd, displays: Vec<String>) -> Readout {
     readout.dim = osd.dimmed();
     match osd {
         Osd::Level(level) => {
-            readout.level = Some(f64::from(level.level.clamp(0.0, 1.0)));
+            readout.level = Some(level.reading());
             readout.on = level.on;
             readout.label = level.device_name();
             readout.value = Some(level.value_text());
@@ -91,10 +91,11 @@ pub(crate) struct Shown {
 pub(crate) type Shared = Rc<RefCell<Shown>>;
 
 impl Shown {
-    /// Show `readout` now, holding it for [`HOLD`].
+    /// Show `readout` now, holding it for [`HOLD`] of the process's clock, which a test can hold
+    /// while it reads what a key raised.
     pub(crate) fn show(&mut self, readout: Readout) {
         self.readout = Some(readout);
-        self.hide_at = Instant::now().checked_add(HOLD);
+        self.hide_at = tilo_process_services::time::now().checked_add(HOLD);
     }
 
     /// What stands now: the readout while its hold lasts, else an empty one. What the shell draws
@@ -110,7 +111,8 @@ impl Shown {
 
     /// Whether the readout stands now, its hold still running.
     fn standing(&self) -> bool {
-        self.hide_at.is_some_and(|hide_at| Instant::now() < hide_at)
+        self.hide_at
+            .is_some_and(|hide_at| tilo_process_services::time::now() < hide_at)
     }
 
     /// Whether a readout is up or on its way out, so its place on the display is still worth
@@ -121,7 +123,8 @@ impl Shown {
 
     /// When the readout stops standing, while one does.
     fn deadline(&self) -> Option<Instant> {
-        self.hide_at.filter(|hide_at| Instant::now() < *hide_at)
+        self.hide_at
+            .filter(|hide_at| tilo_process_services::time::now() < *hide_at)
     }
 
     /// Follow where the person works: a readout that names no display shows on `working`, the
@@ -237,7 +240,7 @@ impl Service for Served {
 
     fn wakes_in(&self) -> Option<Duration> {
         let deadline = self.shown.borrow().deadline()?;
-        Some(deadline.saturating_duration_since(Instant::now()))
+        Some(deadline.saturating_duration_since(tilo_process_services::time::now()))
     }
 }
 

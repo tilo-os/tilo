@@ -103,7 +103,7 @@ fn a_readout_keeps_its_words_after_its_hold_and_stops_asking_for_frames() {
     let standing = shown.now();
     assert!(standing.visible, "it stands after the press");
     assert_eq!(standing.kind, "volume");
-    assert_eq!(standing.level, Some(f64::from(0.65_f32)));
+    assert_eq!(standing.level, Some(0.65), "the level as a person reads it");
     assert!(shown.deadline().is_some(), "a frame is owed when it goes");
     // Its hold runs out.
     shown.hide_at = Instant::now().checked_sub(Duration::from_millis(1));

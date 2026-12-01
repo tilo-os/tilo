@@ -324,14 +324,16 @@ mod tests {
             Err(why) => panic!("the readout's view is prepared: {why}"),
         };
         let mut part = PartView::new(PART, 1.0, std::rc::Rc::new(|| false));
-        let readout = Readout {
-            visible: true,
-            kind: "volume".to_owned(),
-            level: Some(0.5),
-            on: false,
-            name: Some("Speakers".to_owned()),
-            ..Readout::default()
-        };
+        // The reading a muted volume key publishes, made the way the session makes it.
+        let readout = crate::shell::osd::readout_of(
+            &osd::Osd::from(osd::Level {
+                kind: osd::OsdKind::Volume,
+                level: 0.5,
+                on: false,
+                device: Some(osd::Device::new("Speakers", osd::DeviceGlyph::Speaker)),
+            }),
+            Vec::new(),
+        );
         let reading = tilo_service::reading(&readout).to_string();
         part.outputs_changed(&[SurfaceOutput {
             rect: (0, 0, 1280, 800),
