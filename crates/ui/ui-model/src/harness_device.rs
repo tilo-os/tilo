@@ -311,7 +311,15 @@ mod tests {
             policy::Answer::Deny,
             "another field stays refused"
         );
-        assert_eq!(shown.refusal(&add_line), Some(Refusal::unnamed(REFUSED)));
+        // Standing in for a device of the workspace, it says who can allow the refusal: the
+        // workspace's owners, whose rule refuses it.
+        assert_eq!(
+            shown.refusal(&add_line),
+            Some(Refusal {
+                why: REFUSED.into(),
+                allow: tilo_ui::shown_actions::Allow::Members(vec![MemberId::person("ada")]),
+            })
+        );
 
         // A typed edit carries its field's value: one of the title is decided as the title is,
         // one of another field as any change the agent's grants do not name.
