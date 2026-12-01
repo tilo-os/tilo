@@ -793,6 +793,7 @@ d-6tammo57-k = K
 
 d-td6wjjza = Invite
     .doc = Invites someone to an event, by the name and address the person gives.
+    .did = hat { $name } eingeladen
     .w-that-is-not-an-email-address = That is not an email address
     .w-they-are-coming-already = They are coming already
     .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat

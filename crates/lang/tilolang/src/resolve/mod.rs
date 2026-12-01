@@ -1123,6 +1123,77 @@ impl Resolver<'_> {
         }
     }
 
+    /// A group names fields of its own type, each once, two or more of them: what reads as one
+    /// fact is more than one field, and a field is part of one fact.
+    fn check_groups(&mut self, decls: &[&ast::TypeDecl]) {
+        for t in decls {
+            if t.groups.is_empty() {
+                continue;
+            }
+            let Some(info) = self
+                .env
+                .types
+                .iter()
+                .find(|x| x.key.app == self.env.app && x.key.name == t.name.name)
+                .cloned()
+            else {
+                continue;
+            };
+            let mut grouped: Vec<&str> = Vec::new();
+            for group in &t.groups {
+                if group.fields.len() < 2 {
+                    self.err(
+                        "E154",
+                        group.span,
+                        format!(
+                            "the group `{}` holds one field; a group is two or more fields that read as one fact",
+                            group.name.name
+                        ),
+                    );
+                }
+                if info.field(&group.name.name).is_some() {
+                    self.err(
+                        "E154",
+                        group.name.span,
+                        format!(
+                            "`{}` is a field of `{}` already; a group is named by a word of its own",
+                            group.name.name, t.name.name
+                        ),
+                    );
+                }
+                for field in &group.fields {
+                    if info.field(&field.name).is_none() {
+                        let hint = crate::diag::suggestion(
+                            &field.name,
+                            info.fields.iter().map(|f| f.name.as_str()),
+                        );
+                        self.err(
+                            "E154",
+                            field.span,
+                            format!(
+                                "no field of `{}` is `{}`{hint}; its fields are: {}",
+                                t.name.name,
+                                field.name,
+                                info.field_names()
+                            ),
+                        );
+                    } else if grouped.contains(&field.name.as_str()) {
+                        self.err(
+                            "E154",
+                            field.span,
+                            format!(
+                                "`{}` is in another group already; a field is part of one fact",
+                                field.name
+                            ),
+                        );
+                    } else {
+                        grouped.push(field.name.as_str());
+                    }
+                }
+            }
+        }
+    }
+
     /// A type that says what it is called while its title is empty has a title to empty: one text
     /// field a record of it is named by. The words hold some.
     fn check_untitled(&mut self, decls: &[&ast::TypeDecl]) {

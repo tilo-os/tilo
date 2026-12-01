@@ -69,6 +69,9 @@ pub enum Shows {
     After,
     /// Neither: "unassigned it".
     None,
+    /// The words name the values themselves ("added Friends to groups"): nothing stands beside
+    /// them or under them.
+    Words,
 }
 
 impl Shows {
@@ -79,6 +82,7 @@ impl Shows {
             Self::Before => "before",
             Self::After => "after",
             Self::None => "",
+            Self::Words => "words",
         }
     }
 }
@@ -119,6 +123,51 @@ pub fn renamed(info: &TypeInfo, field: &str) -> Option<Said> {
     info.name_field()
         .filter(|named| named.id == field)
         .map(|_| plain("tilolang-did-renamed", "renamed", Shows::None))
+}
+
+/// What a change to `field` reads with when it names no value either side: a field's value was
+/// written and the side its words would show holds nothing to read ("moved it out of" no place
+/// a person can name), so history says the field changed and no more.
+#[must_use]
+pub fn changed(named: &str) -> Said {
+    naming("tilolang-did-changed", "changed { $field }", named)
+}
+
+/// What a change that put `what` into the field `named` (a set, a collection) reads with: "added
+/// Friends to groups", "added Sam Rivera to guests".
+#[must_use]
+pub fn added(named: &str, what: &str) -> (Said, Vec<(String, String)>) {
+    (
+        Said {
+            key: "tilolang-did-added-to",
+            source: "added { $what } to { $field }",
+            field: Some(named.to_owned()),
+            shows: Shows::Words,
+        },
+        vec![("what".to_owned(), what.to_owned())],
+    )
+}
+
+/// What a change that took `what` out of the field `named` reads with: "removed Work from
+/// groups".
+#[must_use]
+pub fn removed(named: &str, what: &str) -> (Said, Vec<(String, String)>) {
+    (
+        Said {
+            key: "tilolang-did-removed-from",
+            source: "removed { $what } from { $field }",
+            field: Some(named.to_owned()),
+            shows: Shows::Words,
+        },
+        vec![("what".to_owned(), what.to_owned())],
+    )
+}
+
+/// What a change of when something is reads with, its fields told as one span: what it was
+/// and what it is stand under the sentence, side by side.
+#[must_use]
+pub fn rescheduled() -> Said {
+    plain("tilolang-did-rescheduled", "rescheduled it", Shows::None)
 }
 
 /// What a change to a field of `ty` reads with.

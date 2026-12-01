@@ -508,6 +508,10 @@ format-day-heading-short = { $weekday }, { $month } { $day }
 format-day-range-in-month = { $month } { $start }–{ $end }
 # Any span between two dates or times: "Jun 29 to Jul 5".
 format-range = { $start } to { $end }
+# Two times of one day, as a span of hours reads them: "2:00–3:00 PM".
+format-time-range = { $start }–{ $end }
+# Whole days a span covers, as a change of when something is reads them: "Tomorrow, all day".
+format-all-day = { $days }, all day
 # A span between two days in a tight space, numbers only: "6/29–7/5".
 format-day-range-numeric = { $month }/{ $day }–{ $month2 }/{ $day2 }
 # Two already-formatted values in a list: "encrypted, 134 GB free".

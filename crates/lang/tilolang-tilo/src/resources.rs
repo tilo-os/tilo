@@ -4675,6 +4675,34 @@ impl ResourceStore {
         }
     }
 
+    /// The collection of a resource of the type `entry` that holds the nested resource
+    /// `nested` of the type `ty`, which the change `change` made or removed: where two of its
+    /// collections hold that type (a contact's phones and emails), the one the item said it
+    /// stood in as the change made it, or just before the change took it out.
+    fn holding(
+        &self,
+        entry: &TypeEntry,
+        ty: &TypeId,
+        nested: &collab_types::history::Nested,
+        change: &str,
+    ) -> Option<FieldId> {
+        let holding: Vec<FieldId> = entry
+            .fields
+            .iter()
+            .filter(|(_, field)| field.items.contains(ty))
+            .map(|(id, _)| id.clone())
+            .collect();
+        match holding.as_slice() {
+            [] => None,
+            [only] => Some(only.clone()),
+            [first, ..] => Some(
+                self.stood_in(ty, &nested.id, change, nested.made)
+                    .filter(|stood| holding.contains(stood))
+                    .unwrap_or_else(|| first.clone()),
+            ),
+        }
+    }
+
     /// The version `held` is of the resource `at`, as the runtime reads it: the action its
     /// stamp names, and what the resource it made was made from.
     fn version_of(
@@ -4731,13 +4759,10 @@ impl ResourceStore {
             let Some(child) = self.entry_of_kind(&nested.kind) else {
                 continue;
             };
-            if let Some(field) = entry.and_then(|entry| {
-                entry
-                    .fields
-                    .iter()
-                    .find(|(_, field)| field.items.contains(&child.id))
-                    .map(|(id, _)| id.clone())
-            }) && !fields.contains(&field)
+            let field =
+                entry.and_then(|entry| self.holding(entry, &child.id, nested, &held.change));
+            if let Some(field) = field
+                && !fields.contains(&field)
             {
                 fields.push(field);
             }
@@ -4887,31 +4912,34 @@ impl ResourceStore {
         let field = match fields.as_slice() {
             [] => return None,
             [only] => only.clone(),
-            [first, ..] => {
-                let stood = match self.command(Command::At {
-                    kind: self.kind_of_type(&ty).ok()?,
-                    id: at.to_owned(),
-                    change: change.to_owned(),
-                    after: false,
-                }) {
-                    Ok(Reply::At(Some((Some(indexed), _)))) => {
-                        match indexed.fields.get(STANDS_IN) {
-                            Some(Cell::One(Value::Text(stood))) => Some(stood.clone()),
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                };
-                stood
-                    .filter(|stood| fields.contains(stood))
-                    .unwrap_or_else(|| first.clone())
-            }
+            [first, ..] => self
+                .stood_in(&ty, at, change, false)
+                .filter(|stood| fields.contains(stood))
+                .unwrap_or_else(|| first.clone()),
         };
         Some(tilolang_runtime::store::Left {
             holder: parent.to_owned(),
             field,
             ty: Some(ty),
         })
+    }
+
+    /// The collection the nested resource `at` of the type `ty` said it stood in just after the
+    /// change `change` (`after`) or just before it: where its holder keeps two collections of
+    /// its type, the item names which.
+    fn stood_in(&self, ty: &TypeId, at: &str, change: &str, after: bool) -> Option<FieldId> {
+        match self.command(Command::At {
+            kind: self.kind_of_type(ty).ok()?,
+            id: at.to_owned(),
+            change: change.to_owned(),
+            after,
+        }) {
+            Ok(Reply::At(Some((Some(indexed), _)))) => match indexed.fields.get(STANDS_IN) {
+                Some(Cell::One(Value::Text(stood))) => Some(stood.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// What makes two changes of the resource one act: the invocation and moment they name,

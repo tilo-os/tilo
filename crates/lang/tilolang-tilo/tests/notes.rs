@@ -581,7 +581,16 @@ fn a_note_body_edit_says_what_changed_in_the_body() {
         history.press(&key).unwrap();
         history.poll_patches().unwrap();
     }
-    let words = crate::tasks::texts(history.tree());
+    // The entry's sentence leads the moment it was made: `ui.Time` reads it as one paragraph.
+    let mut words = crate::tasks::texts(history.tree());
+    words.extend(
+        crate::fixtures::nodes(history.tree())
+            .into_iter()
+            .filter_map(|node| match node.props.get("lead") {
+                Some(Value::Text(lead)) => Some(lead.clone()),
+                _ => None,
+            }),
+    );
     let said = words.join(" ");
     assert!(
         !said.contains("edit-text") && !said.contains("Edit-text"),
@@ -590,7 +599,7 @@ fn a_note_body_edit_says_what_changed_in_the_body() {
     assert!(
         words
             .iter()
-            .any(|word| word == "changed body" || word == "tilolang-did-changed"),
+            .any(|word| word.contains("changed body") || word.contains("tilolang-did-changed")),
         "the entry says what happened to the body: {words:?}"
     );
     assert!(

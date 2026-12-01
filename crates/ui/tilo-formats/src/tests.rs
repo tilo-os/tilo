@@ -66,6 +66,9 @@ impl Words for English {
             "day-overdue" => "Overdue".to_owned(),
             "day-past" => format!("{} since {}", said(args, "overdue"), said(args, "when")),
             "day-at-time" => format!("{} {}", said(args, "day"), said(args, "time")),
+            "format-range" => format!("{} to {}", said(args, "start"), said(args, "end")),
+            "format-time-range" => format!("{}–{}", said(args, "start"), said(args, "end")),
+            "format-all-day" => format!("{}, all day", said(args, "days")),
             other => other.to_owned(),
         }
     }
@@ -202,6 +205,53 @@ fn a_day_in_a_sentence_reads_as_the_person_reads_it() {
         crate::shown("date", "not a date", formats, today, at(12, 0), 0, &words),
         "not a date",
         "what is not a day stays as it is stored"
+    );
+}
+
+/// A span reads as the day and the hours it covers, a clock's suffix once, and whole days as
+/// days: what a change of when an event is reads either side of its arrow.
+#[test]
+fn a_span_reads_as_its_days_and_hours() {
+    let words = English;
+    let today = date(2026, 6, 30);
+    let twenty_four = formats(TimeStyle::H24, DateStyle::Language);
+    let formats = formats(TimeStyle::H12, DateStyle::Language);
+    let span = |value: &str| crate::shown("span", value, formats, today, at(10, 41), 0, &words);
+    assert_eq!(
+        span("2026-06-30T14:00:00/2026-06-30T15:00:00"),
+        "Today 2:00–3:00 PM"
+    );
+    assert_eq!(
+        span("2026-06-30T11:00:00/2026-06-30T13:00:00"),
+        "Today 11:00 AM–1:00 PM"
+    );
+    assert_eq!(span("2026-07-01/2026-07-01"), "Tomorrow, all day");
+    assert_eq!(
+        span("2026-07-01/2026-07-03"),
+        "Tomorrow to Friday, all day",
+        "days of a span read as days, never overdue"
+    );
+    assert_eq!(
+        span("2026-06-29T09:00:00/2026-06-29T09:30:00"),
+        "Yesterday 9:00–9:30 AM"
+    );
+    assert_eq!(
+        span("2026-06-30T21:00:00/2026-07-01T01:00:00"),
+        "Today 9:00 PM to Tomorrow 1:00 AM"
+    );
+    assert_eq!(span("2026-07-01T09:00:00"), "Tomorrow 9:00 AM");
+    assert_eq!(
+        crate::shown(
+            "span",
+            "2026-06-30T14:00:00/2026-06-30T15:00:00",
+            twenty_four,
+            today,
+            at(10, 41),
+            0,
+            &words
+        ),
+        "Today 14:00–15:00",
+        "a 24-hour clock has no suffix to say once"
     );
 }
 

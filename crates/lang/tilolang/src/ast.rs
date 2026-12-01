@@ -206,10 +206,23 @@ pub struct TypeDecl {
     /// `(sealed: true)`: a root type whose record has keys of its own from its first write.
     pub sealed: bool,
     pub fields: Vec<FieldDecl>,
+    /// `group when: start, end, all_day`: fields that change together and read as one fact
+    /// wherever a change is told, as a person thinks of them.
+    pub groups: Vec<GroupDecl>,
     pub search: Option<SearchBlock>,
     /// `live when state == .playing`: when a resource of the type is live, a predicate over its own
     /// fields as a named filter is. The type's `view live(x: T)` is what the shell shows of it.
     pub live: Option<LiveDecl>,
+    pub span: Span,
+}
+
+/// `group when: start, end, all_day` in a type: its fields form one fact. History tells a change
+/// of any of them as one change of the group, named by the group and showing it whole either side
+/// ("When: Today 2:00–3:00 PM → Tomorrow, all day"), never field by field.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupDecl {
+    pub name: Ident,
+    pub fields: Vec<Ident>,
     pub span: Span,
 }
 

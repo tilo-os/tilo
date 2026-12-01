@@ -31,10 +31,14 @@ tilolang-ask-needs-approval = Diese Änderung muss zuerst bestätigt werden.
 tilolang-also-writes = Schreibt außerdem in { $app }: { $what }
 tilolang-did-changed = hat { $field } geändert
 tilolang-did-renamed = hat es umbenannt
+tilolang-did-rescheduled = hat es verlegt
 tilolang-did-created = hat es erstellt
+tilolang-did-created-record = hat { $title } erstellt
 tilolang-did-removed = hat es entfernt
 tilolang-did-moved = hat es verschoben nach
 tilolang-did-taken-out = hat es entfernt aus
+tilolang-did-added-to = hat { $what } zu { $field } hinzugefügt
+tilolang-did-removed-from = hat { $what } aus { $field } entfernt
 tilolang-did-assigned = hat es zugewiesen an
 tilolang-did-unassigned = hat die Zuweisung aufgehoben
 tilolang-did-set = hat { $field } gesetzt auf
@@ -48,6 +52,8 @@ tilolang-did-cleared-time = hat die Uhrzeit { $field } geleert
 tilolang-did-marked = hat { $field } gesetzt
 tilolang-did-unmarked = hat { $field } aufgehoben
 tilolang-did-and = und
+tilolang-did-changed-list = hat { $names } und { $count } weitere geändert
+tilolang-did-changed-titled = hat { $title } geändert
 
 # Was sich geändert hat, seit die Person zuletzt hinsah, Stück für Stück, und der eine Schritt,
 # der es alles als gesehen markiert.

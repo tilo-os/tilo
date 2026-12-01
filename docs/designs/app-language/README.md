@@ -137,6 +137,26 @@ type Draft (title: subject, untitled: "New message", readers: author until sent)
 Those lines give collaborative, synced, searchable, undoable notes with a native default UI,
 which people, agents and automations can find, read and pin.
 
+Fields a person thinks of as one fact say so with `group`: history then tells a change of any of
+them as one change of the group, named by it and read whole either side. An event's times, its
+days and whether it takes them whole are when it is:
+
+```
+type Event {
+    start: Text
+    end: Text
+    all_day: Bool = false
+    day: Date = Date("1970-01-01")
+    end_day: Date = Date("1970-01-01")
+
+    group when: start, end, all_day, day, end_day
+}
+```
+
+Moving it reads "When: Today 2:00–3:00 PM → Tomorrow, all day", one row. A group of times reads
+as the span its first two moments make, whole days where both stand at midnight; any other as its
+fields' values in turn.
+
 A field whose change carries more with it names the action that sets it, with `settles:`. A
 task's status keeps its `done` and its subtasks in step, so `set_status` settles it:
 

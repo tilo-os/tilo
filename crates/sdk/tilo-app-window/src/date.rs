@@ -28,12 +28,7 @@ pub fn shown(node: &UiNode, name: &str) -> Option<String> {
     {
         return Some(tilo_ui_base::format::timestamp(&day.to_datetime(time)));
     }
-    formatted(
-        node,
-        name,
-        tilo_ui_base::format::date,
-        tilo_ui_base::format::timestamp,
-    )
+    formatted(node, name, tilo_ui_base::format::date)
 }
 
 /// The prop `name` of `node` as a list row reads it: the day fact (`Overdue`, `Today`, `Thursday`,
@@ -58,8 +53,9 @@ pub fn shown_brief(node: &UiNode, name: &str, under: Option<&str>) -> Option<Str
         "date" => day_of(&text).map_or(text, |day| {
             tilo_ui_base::format::day_fact_today(day, paired_time(node, name)).text
         }),
-        "time" => moment_of(&text).map_or(text, |at| tilo_ui_base::format::list_date(&at)),
+        "time" => moment_text(&text).unwrap_or(text),
         "duration" => duration_of(&text).map_or(text, tilo_ui_base::format::duration),
+        "span" => tilo_ui_base::format::span(&text),
         _ => text,
     })
 }
@@ -241,12 +237,7 @@ fn paired_time(node: &UiNode, name: &str) -> Option<Time> {
     moment_of(&text).map(|at| tilo_ui_base::clock::at(at).time())
 }
 
-fn formatted(
-    node: &UiNode,
-    name: &str,
-    date: impl Fn(Date) -> String,
-    time: impl Fn(&jiff::Timestamp) -> String,
-) -> Option<String> {
+fn formatted(node: &UiNode, name: &str, date: impl Fn(Date) -> String) -> Option<String> {
     let value = node.props.get(name)?;
     let text = display(value);
     let Some(Value::Text(kind)) = node.props.get(&format!("{name}:as")) else {
@@ -254,10 +245,29 @@ fn formatted(
     };
     Some(match kind.as_str() {
         "date" => day_of(&text).map_or(text, date),
-        "time" => moment_of(&text).map_or(text, |at| time(&at)),
+        "time" => moment_text(&text).unwrap_or(text),
         "duration" => duration_of(&text).map_or(text, tilo_ui_base::format::duration),
+        "span" => tilo_ui_base::format::span(&text),
         _ => text,
     })
+}
+
+/// A moment's text as the person reads it, as the page shows a day or a time of day: an instant
+/// in their clock and zone; a wall time a calendar keeps (`2026-06-30T15:00:00`) as its day and
+/// time of day; and a wall time at midnight as the day it names, with no time of day to read.
+fn moment_text(text: &str) -> Option<String> {
+    let (day, time) = if let Some(at) = moment_of(text) {
+        let at = tilo_ui_base::clock::at(at);
+        (at.date(), Some(at.time()))
+    } else {
+        let wall: jiff::civil::DateTime = tilo_failure::ignored!(
+            "a value that is no wall time is shown as the text it is",
+            jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", text).ok()
+        )?;
+        let time = (wall.time() != jiff::civil::time(0, 0, 0, 0)).then_some(wall.time());
+        (wall.date(), time)
+    };
+    Some(tilo_ui_base::format::day_fact_today(day, time).text)
 }
 
 fn moment_of(text: &str) -> Option<jiff::Timestamp> {
@@ -349,6 +359,36 @@ mod tests {
             node.props.insert((*name).to_owned(), Value::text(*value));
         }
         node
+    }
+
+    /// A wall time a calendar keeps reads as the person reads a clock: its day and time of day,
+    /// and a time at midnight as the day alone, never as its ISO words.
+    #[test]
+    fn a_wall_time_reads_as_its_day_and_time_and_a_midnight_as_its_day() {
+        let day = jiff::civil::date(2026, 6, 30);
+        let after = node(&[("value", "2026-06-30T15:00:00"), ("value:as", "time")]);
+        let fact = tilo_ui_base::format::day_fact_today(day, Some(jiff::civil::time(15, 0, 0, 0)));
+        assert_eq!(shown(&after, "value").as_deref(), Some(fact.text.as_str()));
+        assert_eq!(
+            shown_brief(&after, "value", None).as_deref(),
+            Some(fact.text.as_str())
+        );
+        let midnight = node(&[("value", "2026-07-01T00:00:00"), ("value:as", "time")]);
+        let fact = tilo_ui_base::format::day_fact_today(jiff::civil::date(2026, 7, 1), None);
+        assert_eq!(
+            shown(&midnight, "value").as_deref(),
+            Some(fact.text.as_str())
+        );
+        assert_eq!(
+            shown_brief(&midnight, "value", None).as_deref(),
+            Some(fact.text.as_str())
+        );
+        let iso = node(&[("value", "2026-07-01T00:00:00")]);
+        assert_eq!(
+            shown(&iso, "value").as_deref(),
+            Some("2026-07-01T00:00:00"),
+            "text that says it is no time reads as the text it is"
+        );
     }
 
     #[test]

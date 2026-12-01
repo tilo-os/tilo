@@ -1418,7 +1418,7 @@ view suggestions<R>(of: R) {
 /// What happened to `of`, newest first, as the platform folds its history (`steps`): each step,
 /// consecutive changes by one person or by one run, is an entry saying who made it, what
 /// they did and when — one sentence, wrapping as a sentence does, the face of whoever made it
-/// beside it. What they did is what its one change says (`version_said`), worked out from the
+/// beside it. What they did is what its one change says (`v.line`), worked out from the
 /// fields the change wrote, the person looking as "You" — or, where every change the step folds
 /// is one action's and that action's words say how many, the step's own words ("wrote 7
 /// messages"), so the count stands in the sentence and no count stands beside it. A step of
@@ -1428,13 +1428,12 @@ view suggestions<R>(of: R) {
 /// Steps of one hand, within the hour, group under the face of the step that opens them; each
 /// step says where it stands among the visits, so an entry reads nothing of the steps around it.
 ///
-/// A change is taken back where a person means it. The newest step is the change the page shows
-/// the result of, so it offers its undo where it stands, a small button that reads as one, a
-/// run's undo taking the whole run. Every older step keeps its undo in the step's own menu: a
-/// history reads as a timeline, not as a column of buttons. The step that made the resource
-/// offers nothing to take back — reversing it would remove the thing whose page a person is
-/// reading it on. A step of several changes is opened to each of them, each taken back on its
-/// own there. One change made over many items at once — a command run on a choice of them — is
+/// A change is taken back where a person means it: each step keeps it in the step's own menu at
+/// the row's trailing edge, Undo on the newest step (the change the page shows the result of),
+/// a run's taking the whole run. A history reads as a timeline, not as a column of buttons. The
+/// step that made the resource offers nothing to take back — reversing it would remove the thing
+/// whose page a person is reading it on. A step of several changes is opened to each of them,
+/// each taken back on its own there. One change made over many items at once — a command run on a choice of them — is
 /// one step: it says how many items it changed, and its undo takes them all back together.
 ///
 /// It is what a window shows when its bar's History is pressed, of the resource the window shows,
@@ -1475,84 +1474,28 @@ view history<R>(of: R) {
                                     avatar(s.who)
                                 }
                                 stack(gap: .tight, fill: 1.0) {
-                                    // Who, what, when: one sentence. It wraps rather than squeezing the
-                                    // name it opens with, and what can be taken back at its end is one
-                                    // quiet control.
-                                    row(gap: .tight, align: .center, wrap: true) {
-                                        if let v = s.versions.last() {
-                                            ui.Text(v.actor, role: .label)
-                                            // A run's own words stand under its sentence: its changes are
-                                            // what it did, and it names them all. The step's own words
-                                            // stand where they say how many changes it folds. A step of
-                                            // several changes says whose they are and how many: each of
-                                            // them says what it did where the step is opened, so the
-                                            // heading repeats none of them.
-                                            if s.run == .none {
-                                                if s.said != "" {
-                                                    ui.Text(s.said, role: .label)
-                                                } else if s.changes > 1 {
-                                                    ui.Text("·", role: .caption, secondary: true)
-                                                    ui.Text(
-                                                        phrase(
-                                                            "tilolang-history-changes",
-                                                            count: s.changes,
-                                                        ),
-                                                        role: .label,
-                                                    )
-                                                } else {
-                                                    std.version_said(v)
-                                                }
-                                            }
-                                        }
-                                        ui.Text("·", role: .caption, secondary: true)
-                                        ui.Time(s.at, role: .caption, secondary: true)
-                                        spacer()
-                                        // Taken back here, on the step the page ends with, as a button
-                                        // that reads as one; in the step's menu anywhere older.
-                                        if undoable {
-                                            if newest {
-                                                if let run = s.run {
-                                                    ui.Button(
-                                                        phrase("tilolang-undo"),
-                                                        icon: .undo_2,
-                                                        size: .small,
-                                                    ) {
-                                                        on press: undo(run)
-                                                    }
-                                                } else if let v = s.versions.last() {
-                                                    ui.Button(
-                                                        phrase("tilolang-undo"),
-                                                        icon: .undo_2,
-                                                        size: .small,
-                                                    ) {
-                                                        on press: undo(v)
-                                                    }
-                                                }
-                                            } else {
-                                                ui.MenuButton(
-                                                    phrase("tilolang-history-actions"),
-                                                    icon: .more_horizontal,
-                                                    icon_only: true,
-                                                    role: .plain,
-                                                ) {
-                                                    if let run = s.run {
-                                                        ui.MenuItem(
-                                                            phrase("tilolang-history-revert"),
-                                                            icon: .undo_2,
-                                                        ) {
-                                                            on choose: undo(run)
-                                                        }
-                                                    } else if let v = s.versions.last() {
-                                                        ui.MenuItem(
-                                                            phrase("tilolang-history-revert"),
-                                                            icon: .undo_2,
-                                                        ) {
-                                                            on choose: undo(v)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                    // Who, what, when: one sentence, wrapping as a paragraph does
+                                    // beside the face, when it happened its last words. A step
+                                    // that made the resource reads as its making, whatever was
+                                    // filled in with it; a run's own words say what it did as a
+                                    // whole; a step of several other changes says how many, each
+                                    // saying what it did where the step is opened; any other
+                                    // says what its change did, in the words its marks say it
+                                    // with.
+                                    if let v = s.versions.last() {
+                                        let opening = if made { s.versions.first() ?? v } else { v }
+                                        let what = if made {
+                                            opening.line
+                                        } else if s.said != "" {
+                                            s.said
+                                        } else if s.run == .none and s.changes > 1 {
+                                            let counted = phrase(
+                                                "tilolang-history-changes",
+                                                count: s.changes,
+                                            )
+                                            "· {counted}"
+                                        } else { v.line }
+                                        ui.Time(s.at, lead: "{v.actor} {what} · ", role: .label)
                                     }
                                     if let run = s.run {
                                         if run.title != "" {
@@ -1574,30 +1517,11 @@ view history<R>(of: R) {
                                             }
                                             for v in s.versions {
                                                 stack(gap: .tight) {
-                                                    row(gap: .tight, align: .center, wrap: true) {
-                                                        ui.Text(v.actor, role: .label)
-                                                        std.version_said(v)
-                                                        ui.Text(
-                                                            "·",
-                                                            role: .caption,
-                                                            secondary: true,
-                                                        )
-                                                        ui.Time(
-                                                            v.at,
-                                                            role: .caption,
-                                                            secondary: true,
-                                                        )
-                                                        spacer()
-                                                        if v.mine and v.kind != "created" {
-                                                            ui.Button(
-                                                                phrase("tilolang-undo"),
-                                                                icon: .undo_2,
-                                                                size: .small,
-                                                            ) {
-                                                                on press: undo(v)
-                                                            }
-                                                        }
-                                                    }
+                                                    ui.Time(
+                                                        v.at,
+                                                        lead: "{v.actor} {v.line} · ",
+                                                        role: .label,
+                                                    )
                                                     std.version_notes(v, spoken: s.run == .none)
                                                 }
                                             }
@@ -1612,41 +1536,47 @@ view history<R>(of: R) {
                                         }
                                     }
                                 }
+                                // What the step offers to take back stands at the row's trailing
+                                // edge, a quiet control of its own: it never takes a line of the
+                                // sentence beside it.
+                                if undoable {
+                                    ui.MenuButton(
+                                        phrase("tilolang-history-actions"),
+                                        icon: .more_horizontal,
+                                        icon_only: true,
+                                        role: .plain,
+                                    ) {
+                                        if let run = s.run {
+                                            ui.MenuItem(
+                                                phrase(
+                                                    if newest {
+                                                        "tilolang-undo"
+                                                    } else { "tilolang-history-revert" },
+                                                ),
+                                                icon: .undo_2,
+                                            ) {
+                                                on choose: undo(run)
+                                            }
+                                        } else if let v = s.versions.last() {
+                                            ui.MenuItem(
+                                                phrase(
+                                                    if newest {
+                                                        "tilolang-undo"
+                                                    } else { "tilolang-history-revert" },
+                                                ),
+                                                icon: .undo_2,
+                                            ) {
+                                                on choose: undo(v)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    }
-}
-
-/// What a version did, in the words a person reads after who did it, one sentence: the words the
-/// app writes for the action (`did:`), the fields the change wrote and what they held ("set the
-/// due date to", then the day as a day), or, for one that declares nothing and changed no field,
-/// the action's label, which the platform reads by the action's own name when it declares none.
-/// Never what the action's declaration explains to the person writing the app: history says what
-/// happened, and a doc comment is not part of what happened.
-template view version_said(v: host.Version) {
-    if v.count > 1 {
-        ui.Text(phrase("tilolang-did-many", count: v.count, kind: meta(v.of).plural), role: .label)
-    } else if v.did != "" {
-        ui.Text(v.did, role: .label)
-    } else if not v.changes.is_empty() {
-        row(gap: .tight, wrap: true) {
-            for c in v.changes {
-                row(gap: .tight) {
-                    ui.Text(c.said, role: .label)
-                    if c.shows == "after" {
-                        c.after
-                    } else if c.shows == "before" {
-                        c.before
-                    }
-                }
-            }
-        }
-    } else {
-        ui.Text(v.what, role: .label)
     }
 }
 
@@ -1666,21 +1596,49 @@ template view version_notes(v: host.Version, spoken: Bool = true) {
 /// them do. A change that made or removed the resource already says so above, so nothing stands
 /// under it.
 template view version_changes(v: host.Version, spoken: Bool = true) {
-    let unsaid = if spoken {
-        v.changes.filter(c -> v.count > 1 or v.did != "" or c.shows == "")
-    } else { v.changes }
+    // A version too long for one sentence says what changed in names and a count
+    // (`v.line`): every field it wrote then stands here, under the entry the person
+    // opens, since the sentence named none of them whole.
+    // A change whose words name what it put in or took out ("added Friends to groups") says it
+    // all in its sentence: nothing of it stands here.
+    let told = v.changes.filter(c -> c.shows != "words")
+    let summarized = v.changes.len() > 3
+    let unsaid = if summarized {
+        told
+    } else if spoken {
+        told.filter(c -> v.count > 1 or v.did != "" or c.shows == "")
+    } else { told }
     if v.kind != "created" and v.kind != "removed" and not unsaid.is_empty() {
         stack(gap: .tight) {
             for c in unsaid {
-                // The value stands beside its field's name, one line read left to right.
-                row(gap: .related, align: .center, wrap: true) {
-                    ui.Text(c.label, role: .caption, secondary: true)
-                    std.value_change {
-                        before: {
-                            c.before
+                if space.compact {
+                    // A phone's column is too narrow to share: the field's name over what it
+                    // held and holds, the change reading across the whole width.
+                    stack(gap: .none) {
+                        ui.Text(c.label, role: .caption, secondary: true)
+                        std.value_change {
+                            before: {
+                                c.before
+                            }
+                            after: {
+                                c.after
+                            }
                         }
-                        after: {
-                            c.after
+                    }
+                } else {
+                    // The field's name, then its change in the room left beside it, wrapping
+                    // under itself and never under the name.
+                    row(gap: .related, align: .start) {
+                        ui.Text(c.label, role: .caption, secondary: true)
+                        stack(fill: 1.0) {
+                            std.value_change {
+                                before: {
+                                    c.before
+                                }
+                                after: {
+                                    c.after
+                                }
+                            }
                         }
                     }
                 }

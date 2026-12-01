@@ -133,7 +133,7 @@ d-kp6evyhz-on = An
 
 d-2ctxgtyd = Telefonnummer hinzufügen
     .doc = Gibt einem Kontakt eine Telefonnummer, als Nummer `number` und Art `label`, wo der Aufrufer sie schon kennt.
-    .did = hat eine Telefonnummer hinzugefügt
+    .did = hat die Telefonnummer { $number } hinzugefügt
 
 d-2ctxgtyd-number = Nummer
 
@@ -146,7 +146,7 @@ d-spe2pxo4-phone = Telefon
 
 d-ts6f5mgs = E-Mail-Adresse hinzufügen
     .doc = Gibt einem Kontakt ein Postfach, als `address` und Art `label`, wo der Aufrufer sie schon kennt.
-    .did = hat eine E-Mail-Adresse hinzugefügt
+    .did = hat die E-Mail-Adresse { $address } hinzugefügt
 
 d-ts6f5mgs-address = Adresse
 

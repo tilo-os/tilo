@@ -1071,6 +1071,18 @@ fn build_meta(
                     readers: info.readers.clone(),
                     sealed: info.sealed,
                     live: info.live.clone(),
+                    groups: t
+                        .groups
+                        .iter()
+                        .map(|group| crate::meta::GroupMeta {
+                            name: group.name.name.clone(),
+                            fields: group
+                                .fields
+                                .iter()
+                                .filter_map(|f| info.field(&f.name).map(|f| f.id.clone()))
+                                .collect(),
+                        })
+                        .collect(),
                 });
             }
             Item::Action(a) => {

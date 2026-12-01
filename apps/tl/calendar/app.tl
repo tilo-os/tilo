@@ -142,7 +142,7 @@ type Event (origin: caldav.event, title: title, untitled: "New event") {
     /// What the person writes of it, in rich text.
     body: RichText
     /// Who is coming, and what each answered.
-    attendees: Collection<Attendee>
+    attendees: Collection<Attendee> (label: "Guests")
     /// The person's own words for what kind of event it is.
     categories: Set<Text>
     /// Its frequency, in iCalendar's words (for example, weekly); empty for one that does not repeat.
@@ -190,6 +190,11 @@ type Event (origin: caldav.event, title: title, untitled: "New event") {
     /// The date of the series this one stands in for, when it is one date changed on its own.
     /// The wall time this date of a series would have started at, as its series writes it.
     original_start: Text merge register = ""
+
+    // When it is, as a person says it: its times, whether it takes whole days, and the days kept
+    // beside them are one fact, so a change of any reads as one ("Today 2:00–3:00 PM → Tomorrow,
+    // all day").
+    group when: start, end, all_day, day, end_day
 
     search {
         filter "Upcoming" = end_day >= today (icon: .calendar)
@@ -1168,8 +1173,11 @@ action make_all_day(e: Event) uses time (group: "Edit",
     require not e.all_day "It takes whole days already"
     let last = Date.parse(e.end, near: now) ?? e.day
     let end_day = if last < e.day { e.day } else { last }
-    e.start = "{e.day}T00:00:00"
-    e.end = "{end_day + 1d}T00:00:00"
+    let after = end_day + 1d
+    // A calendar keeps a moment as its ISO wall time: a day read the person's way ("Jun 30")
+    // beside a time would be no moment at all.
+    e.start = "{e.day.iso()}T00:00:00"
+    e.end = "{after.iso()}T00:00:00"
     e.end_day = end_day
     e.all_day = true
 }
@@ -1185,8 +1193,8 @@ action give_hours(e: Event) uses time (group: "Edit",
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require e.all_day "It has its hours already"
     let last = if e.end_day < e.day { e.day } else { e.end_day }
-    e.start = "{e.day}T09:00:00"
-    e.end = "{last}T10:00:00"
+    e.start = "{e.day.iso()}T09:00:00"
+    e.end = "{last.iso()}T10:00:00"
     e.end_day = last
     e.all_day = false
 }
@@ -1339,9 +1347,13 @@ action move_to_day(e: Event, day: Date) uses time (group: "Days", settles: e.day
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require e.day != day "It is on that day already"
-    let zone = zone_of(e)
-    e.start = wall_moved(e.start, zone, day)
-    e.end = wall_moved(e.end, zone, day)
+    // The whole event moves by the days between the day it stood on and the day it goes to: a
+    // span keeps its length, and an all-day one keeps its last day.
+    let from = Date.parse(e.start, near: now) ?? e.day
+    let ends_on = Date.parse(e.end, near: now) ?? from
+    let shift = day - from
+    e.start = wall_moved(e.start, day)
+    e.end = wall_moved(e.end, ends_on + shift)
     e.day = day
     e.end_day = end_day_of(e.all_day, Date.parse(e.end, near: now) ?? today)
     // The reminder follows the date it is of, so one moved into the future rings where it now
@@ -1401,7 +1413,7 @@ action end_on_day(e: Event, end_day: Date) uses time (group: "Days", settles: e.
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require end_day >= (Date.parse(e.start, near: now) ?? today) "An event does not end before it starts"
     let ends_on = if e.all_day { end_day + 1d } else { end_day }
-    e.end = wall_moved(e.end, zone_of(e), ends_on)
+    e.end = wall_moved(e.end, ends_on)
     e.end_day = end_day_of(e.all_day, ends_on)
 }
 
@@ -1417,6 +1429,7 @@ action file_in(e: Event, k: Calendar) (group: "Calendar", label: "Calendar", ico
 action invite(e: Event, name: Text, email: Text) -> Attendee (group: "Guests",
     icon: .user_plus,
     label: "Invite",
+    did: "invited {name}",
     shows: [e.title, (e.organizer, .addresses), (guests(e), .addresses), name, (email, .addresses)],
 ) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
@@ -1811,10 +1824,12 @@ fn ends(e: Event) -> Time {
     Time.from_wall(zone_of(e), e.end) ?? Time("1970-01-01T00:00:00Z")
 }
 
-/// A wall time moved to be on `day`, keeping its time of day.
-fn wall_moved(wall: Text, zone: Text, day: Date) -> Text {
-    if let at = Time.from_wall(zone, wall) {
-        (at + (day - at.day())).wall(zone) ?? wall
+/// A wall time moved to be on `day`, keeping its time of day. The wall is the event zone's own
+/// clock, so it moves as a date and a clock: read through a moment, its day would be the
+/// reader's, and an all-day event at midnight in Berlin would stand a day early in London.
+fn wall_moved(wall: Text, day: Date) -> Text {
+    if wall.len() > 10 and wall.slice(10, 11) == "T" {
+        "{day.iso()}{wall.slice(10, wall.len())}"
     } else { wall }
 }
 
@@ -3171,7 +3186,8 @@ view timeline(
     }
 }
 
-/// One event as the timeline draws it: where it starts and ends, its colour as the theme's own
+/// One event as the timeline draws it: where it starts and ends (a whole-day event on its dates
+/// where the reader is, whatever zone wrote it), its colour as the theme's own
 /// series tone, and what pressing, moving or resizing it does.
 template view timeline_item(
     e: Event,
@@ -3186,8 +3202,8 @@ template view timeline_item(
     ui.TimelineItem(
         e,
         title: e.title,
-        start: starts(e),
-        end: if e.all_day { ends(e) - 1d } else { ends(e) },
+        start: if e.all_day { midnight(e.day, calendar.anchor_at) } else { starts(e) },
+        end: if e.all_day { midnight(e.end_day, calendar.anchor_at) } else { ends(e) },
         all_day: e.all_day,
         location: e.location,
         tone: if colour == "indigo" {
@@ -3234,8 +3250,8 @@ template view timeline_item(
     }
 }
 
-/// One date a series meets, as the timeline draws it: the series at that date's time, and the
-/// question its move or resize asks.
+/// One date a series meets, as the timeline draws it: the series at that date's time, a whole-day
+/// one on its days where the reader is, and the question its move or resize asks.
 template view timeline_occurrence(
     e: Event,
     at: Time,
@@ -3249,8 +3265,11 @@ template view timeline_occurrence(
     ui.TimelineItem(
         e,
         title: e.title,
-        start: at,
-        end: at + (ends(e) - starts(e)),
+        start: if e.all_day { midnight(day_of(e, at), calendar.anchor_at) } else { at },
+        end: if e.all_day {
+            midnight(day_of(e, at + (ends(e) - starts(e)) - 1h), calendar.anchor_at)
+        } else { at + (ends(e) - starts(e)) },
+        all_day: e.all_day,
         location: e.location,
         tone: if colour == "indigo" {
             .first
@@ -3689,8 +3708,8 @@ template view event_body(e: Event) {
                             ui.DateField(bind: e.day, label: std.say("Starts")) {
                                 on change(at): change_day(e, at)
                             }
-                            ui.Text("–", role: .caption, secondary: true)
                             if e.end_day != e.day {
+                                ui.Text("–", role: .caption, secondary: true)
                                 ui.DateField(bind: e.end_day, label: std.say("Ends")) {
                                     on change(at): move_end_day(e, at)
                                 }

@@ -19,6 +19,7 @@ mod components;
 mod coverage;
 mod effects;
 mod errors;
+mod groups;
 mod ids_lock;
 mod json;
 mod keys;

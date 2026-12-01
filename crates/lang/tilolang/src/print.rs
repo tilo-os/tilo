@@ -1128,8 +1128,17 @@ impl Printer<'_> {
                 for f in &t.fields {
                     self.field(f);
                 }
+                for (index, group) in t.groups.iter().enumerate() {
+                    if index == 0 && !t.fields.is_empty() {
+                        self.trailing_comments();
+                        self.out.push('\n');
+                    }
+                    self.comments_before(group.span.start);
+                    let fields: Vec<&str> = group.fields.iter().map(|f| f.name.as_str()).collect();
+                    self.line(&format!("group {}: {}", group.name.name, fields.join(", ")));
+                }
                 if let Some(live) = &t.live {
-                    if !t.fields.is_empty() {
+                    if !t.fields.is_empty() || !t.groups.is_empty() {
                         self.trailing_comments();
                         self.out.push('\n');
                     }
@@ -1139,7 +1148,7 @@ impl Printer<'_> {
                     self.line(&format!("{head}{value}"));
                 }
                 if let Some(search) = &t.search {
-                    if !t.fields.is_empty() || t.live.is_some() {
+                    if !t.fields.is_empty() || !t.groups.is_empty() || t.live.is_some() {
                         self.trailing_comments();
                         self.out.push('\n');
                     }

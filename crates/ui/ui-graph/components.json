@@ -10478,6 +10478,11 @@
           "name": "clock",
           "doc": "Show the time of day in the person's zone (`5:16 AM`), as a transcript shows when a message was sent; the day it falls on is the transcript's divider, never this line.",
           "type": "bool"
+        },
+        {
+          "name": "lead",
+          "doc": "Words the moment ends, read with it as one paragraph that wraps as a sentence does: who did what, then when (`You moved it · just now`), never the time alone on a line of its own.",
+          "type": "text"
         }
       ],
       "semantics": {

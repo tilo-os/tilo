@@ -383,6 +383,13 @@ pub const VALUE_TYPES: &[ValueType] = &[
                  and an app writes a record only its author reads for its person, so what either \
                  made is that person's. `who` still names the run or the app.",
             ),
+            (
+                "line",
+                "Text",
+                "What it did as one sentence after who did it, its values read as words \
+                 (`rescheduled it`, `added Sam Rivera to guests`, `created Design review`): what \
+                 its history entry says, and what a mark of it says with who made it.",
+            ),
         ],
     },
     ValueType {

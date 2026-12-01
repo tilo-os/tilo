@@ -195,10 +195,27 @@ impl ChangeMarkProps {
             .cloned()
             .collect();
         let count = count.max(1);
+        let said = self.said.clone().filter(|said| !said.is_empty());
         let label = if window {
             let names = names(&who);
-            match noun.filter(|noun| !noun.is_empty()) {
-                Some(noun) => tilo_ui_base::i18n::widget_format(
+            match (noun.filter(|noun| !noun.is_empty()), said) {
+                // A window of one item: what its newest change did, as its history says it.
+                (None, Some(said)) => {
+                    let line = tilo_ui_base::i18n::widget_format(
+                        "change-mark-said",
+                        &[("who", names.into()), ("said", said.into())],
+                    );
+                    let also = count.saturating_sub(1);
+                    if also > 0 {
+                        tilo_ui_base::i18n::widget_format(
+                            "change-mark-said-more",
+                            &[("said", line.into()), ("count", also.into())],
+                        )
+                    } else {
+                        line
+                    }
+                }
+                (Some(noun), _) => tilo_ui_base::i18n::widget_format(
                     match (added, more) {
                         (true, false) => "change-window-new",
                         (true, true) => "change-window-new-more",
@@ -214,7 +231,7 @@ impl ChangeMarkProps {
                         ("one", noun_one.unwrap_or(noun).into()),
                     ],
                 ),
-                None => tilo_ui_base::i18n::widget_format(
+                (None, None) => tilo_ui_base::i18n::widget_format(
                     if more {
                         "change-window-more"
                     } else {

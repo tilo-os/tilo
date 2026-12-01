@@ -1213,7 +1213,7 @@ tilo_test_env::scenario! {
                 "unmarked it pinned",
                 "set votes to 3",
                 "set ratio to 0.75",
-                "changed tags",
+                "added home to tags",
             ]
         );
     }

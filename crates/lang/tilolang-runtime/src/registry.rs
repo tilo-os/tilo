@@ -22,6 +22,12 @@ pub struct FieldInfo {
     pub default: Option<Json>,
     /// Declared `(secret)`: history never shows its value, only that it changed.
     pub secret: bool,
+    /// Merged `register`: the value it holds is one whole value, as an outside service keeps
+    /// it. A sync's write of it is the service's own bookkeeping, which history never names.
+    pub register: bool,
+    /// What a person reads the field as, where the type says (`(label: "Job title")`): the words
+    /// its pages and history name it by, never the field's name in the source.
+    pub label: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -39,9 +45,20 @@ pub struct TypeInfo {
     /// names none of them while it names a field the places show, so no sentence says a field
     /// only the app reads.
     pub hidden: Vec<String>,
+    /// The facts its fields make together (`group when: start, end`): history tells a change of
+    /// any of a group's fields as one change of the group.
+    pub groups: Vec<tilolang::meta::GroupMeta>,
 }
 
 impl TypeInfo {
+    /// The group `field` (by id) is part of, where it is in one.
+    #[must_use]
+    pub fn group_of(&self, field: &str) -> Option<&tilolang::meta::GroupMeta> {
+        self.groups
+            .iter()
+            .find(|group| group.fields.iter().any(|id| id == field))
+    }
+
     /// The field a record of the type is named by: the one it says, else its first text field,
     /// as a row, a menu, a link and a history entry show it. A register of text is a code or a
     /// label, never what the record is called. A type with no such field names its records by
@@ -252,6 +269,8 @@ fn type_info(t: &TypeMeta, app: &str) -> Result<TypeInfo, String> {
                 kind,
                 default: f.default.clone(),
                 secret: f.secret,
+                register: f.merge == tilolang::types::MergeKind::Register,
+                label: f.label.clone(),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -262,6 +281,7 @@ fn type_info(t: &TypeMeta, app: &str) -> Result<TypeInfo, String> {
         title: t.title.clone(),
         readers: t.readers.clone(),
         hidden: t.search.hidden.clone(),
+        groups: t.groups.clone(),
     })
 }
 

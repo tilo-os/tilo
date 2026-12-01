@@ -342,11 +342,15 @@ impl Core {
         }
         mark.props.insert("by_all".to_owned(), Value::List(by_all));
         // What the newest change did, in the words history says it with ([`Core::version_line`]):
-        // a row says it under its title, and the catch-up lists it step by step.
-        mark.props.insert(
-            "said".to_owned(),
-            Value::Text(self.version_line(newest, at, viewer)),
-        );
+        // a row says it under its title, and the catch-up lists it step by step. A row that was
+        // just made stands under the title it was made with, so it says "created it", never the
+        // title twice.
+        let said = if newest.kind == VersionKind::Created && !mark.props.contains_key("window") {
+            self.word("tilolang-did-created", "created it")
+        } else {
+            self.version_line(newest, at, viewer)
+        };
+        mark.props.insert("said".to_owned(), Value::Text(said));
         // What one item of it is called, for a window's count: the type's own name in the
         // window's language, or of what it holds when it is a document (a window of tasks says
         // "tasks"). A window's mark stands for the document's own resource, whose type only the
@@ -526,6 +530,11 @@ impl Core {
             Err(error) => return Err(error.into()),
         };
         let changed = self.changed_since(&at, viewer, window, within, acc);
+        let changed = if at.item.is_some() {
+            changed
+        } else {
+            self.records_of(changed)
+        };
         if changed.is_empty() {
             acc.reads
                 .push((at.doc.clone(), DOC_VERSIONS_BY_OTHERS.to_owned()));
@@ -551,6 +560,28 @@ impl Core {
             mark.props.insert("more".to_owned(), Value::Bool(true));
         }
         self.fill_mark(&mut mark, &at, &unseen, viewer, acc);
+        // A window of one item says what its newest change did, in the words its history's
+        // newest entry says it with ("Ada rescheduled it"); a window of a document where one
+        // record changed names that record ("Ada changed Design review"); one where more did
+        // counts them, by what one of them is called.
+        if at.item.is_some() {
+            mark.props.remove("noun");
+            mark.props.remove("noun_one");
+        } else if let [one] = changed.as_slice() {
+            mark.props.remove("noun");
+            mark.props.remove("noun_one");
+            let title = self.item_title(&one.at, one.versions.last());
+            mark.props.insert(
+                "said".to_owned(),
+                Value::Text(self.word_args(
+                    "tilolang-did-changed-titled",
+                    &[("title".to_owned(), title.clone())],
+                    &format!("changed {title}"),
+                )),
+            );
+        } else {
+            mark.props.remove("said");
+        }
         let (count, added) = self.window_count(&at, &changed, viewer)?;
         mark.props.insert("count".to_owned(), Value::Int(count));
         if added {
@@ -674,6 +705,25 @@ impl Core {
     /// ([`Self::unread_count_of`]) counts the items it shows the person has not read, which is
     /// the number the place that opens it shows on its badge ([`Self::mark_nav_item`]): one
     /// count for one thing, read from one place.
+    /// Of what changed in a document's window, the records to count: an item a change put in
+    /// or took out of another record that changed with it (an event's guest, a contact's
+    /// number) is that record's change, which its own version names, and no record of its own.
+    fn records_of(&self, changed: Vec<Changed>) -> Vec<Changed> {
+        let ids: std::collections::BTreeSet<String> = changed
+            .iter()
+            .map(|changed| changed.at.id_string())
+            .collect();
+        let store = self.store.borrow();
+        changed
+            .into_iter()
+            .filter(|changed| {
+                !store.container(&changed.at).is_ok_and(|holder| {
+                    holder.is_some_and(|(holder, _)| ids.contains(&holder.id_string()))
+                })
+            })
+            .collect()
+    }
+
     fn window_count(
         &self,
         at: &ResourceRef,

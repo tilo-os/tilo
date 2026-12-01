@@ -42,10 +42,16 @@ tilolang-also-writes = Also writes to { $app }: { $what }
 tilolang-did-changed = changed { $field }
 # A write of the field a resource is named by (a task's title), whatever its type.
 tilolang-did-renamed = renamed
+# A change of when something is, its times told as one span under the sentence.
+tilolang-did-rescheduled = rescheduled it
 tilolang-did-created = created it
+tilolang-did-created-record = created { $title }
 tilolang-did-removed = removed it
 tilolang-did-moved = moved it to
 tilolang-did-taken-out = moved it out of
+# What went into a set or a collection, and what came out of one ("added Friends to groups").
+tilolang-did-added-to = added { $what } to { $field }
+tilolang-did-removed-from = removed { $what } from { $field }
 tilolang-did-assigned = assigned it to
 tilolang-did-unassigned = unassigned it
 tilolang-did-set = set { $field } to
@@ -64,6 +70,11 @@ tilolang-did-many = changed { $count } { $kind }
 tilolang-did-edited = edited it
 # How one sentence goes on with the next field a change wrote ("… and set priority to High").
 tilolang-did-and = and
+# A version that wrote more than a sentence reads well: the first fields it changed, then how
+# many more stand under the entry for the person to open.
+tilolang-did-changed-list = changed { $names } and { $count } more
+# What a window of many records says where one of them changed ("Ada changed Design review").
+tilolang-did-changed-titled = changed { $title }
 
 # The catch-up a window's change mark opens: what changed since the person last looked, item by
 # item, and the one move that marks it all seen.

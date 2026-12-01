@@ -211,3 +211,61 @@ fn an_entry_keeps_only_the_arguments_its_words_read() {
         "an action with no words keeps none: {entries:#?}"
     );
 }
+
+const CARD: &str = r#"
+app so.tilo.lang.card "Card" (icon: .user, category: .utility)
+
+/// One way to reach someone.
+type Way {
+    label: Text
+    value: Text
+}
+
+/// Someone's card, with two collections of the same kind of item.
+type Card {
+    emails: Collection<Way>
+    phones: Collection<Way>
+}
+
+root Card
+
+default view card for Card
+
+/// The card's window.
+view card(c: Card) {
+    std.page(c) {
+        ui.Text("Card")
+    }
+}
+
+/// Gives the card a phone number.
+action add_phone(c: Card, number: Text) (label: "Add phone") {
+    c.phones.insert(Way(label: "work", value: number))
+}
+"#;
+
+#[test]
+fn an_item_put_in_one_of_two_collections_of_its_type_changed_that_collection() {
+    let app = Pane::install(&ada(), CARD).rooted("Card");
+    app.call(
+        "add_phone",
+        vec![app.root_value(), Value::Text("+44 7700 900123".into())],
+    );
+    let meta = app
+        .host
+        .runtime()
+        .meta_of("so.tilo.lang.card")
+        .expect("the card's package");
+    let phones = crate::fixtures::field_id(&meta, "Card", "phones");
+    let versions = app
+        .host
+        .runtime()
+        .versions(app.root())
+        .expect("the versions read");
+    let last = versions.last().expect("the phone's version");
+    assert_eq!(
+        last.fields,
+        vec![phones],
+        "the version names the phones, never the emails beside them: {last:#?}"
+    );
+}

@@ -976,6 +976,22 @@ pub fn day_fact_today(day: Date, time: Option<Time>) -> DayFact {
     day_fact(day, time, crate::clock::today())
 }
 
+/// A span of time stored as `start/end` (`2026-06-30T14:00:00/2026-06-30T15:00:00`, whole days as
+/// `2026-07-01/2026-07-01`), as the person reads it now: `Today 2:00–3:00 PM`, `Tomorrow, all day`.
+#[must_use]
+pub fn span(value: &str) -> String {
+    let now = crate::clock::local_now();
+    tilo_formats::shown(
+        "span",
+        value,
+        Formats::current().region,
+        crate::clock::today(),
+        now.datetime(),
+        i64::from(now.offset().seconds()),
+        words(),
+    )
+}
+
 /// The **moment fact** style for a moment: a time of day, with the short weekday before it when it is
 /// not today.
 #[must_use]

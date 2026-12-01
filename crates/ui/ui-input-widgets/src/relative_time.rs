@@ -145,6 +145,9 @@ pub struct TimeProps {
     /// Show the time of day in the person's zone (`5:16 AM`), as a transcript shows when a
     /// message was sent; the day it falls on is the transcript's divider, never this line.
     pub clock: bool,
+    /// Words the moment ends, read with it as one paragraph that wraps as a sentence does: who
+    /// did what, then when (`You moved it · just now`), never the time alone on a line of its own.
+    pub lead: String,
 }
 
 /// [`TimeProps`]' widget: a [`Text`] that reads its moment against the wall clock.
@@ -155,6 +158,8 @@ pub struct RelativeTime {
     secondary: bool,
     past: bool,
     clock: bool,
+    /// The words the moment ends ([`TimeProps::lead`]).
+    lead: String,
     /// When what it says next reads differently, in seconds since 1970.
     changes_at: Cell<Option<i64>>,
 }
@@ -170,6 +175,7 @@ impl RelativeTime {
             secondary: false,
             past: false,
             clock: false,
+            lead: String::new(),
             changes_at: Cell::new(None),
         };
         time.read_clock(tilo_process_services::time::unix_now_i64());
@@ -194,6 +200,7 @@ impl RelativeTime {
             (relative_text(at, now), next_change(at, now))
         };
         self.changes_at.set(changes);
+        let shown = format!("{}{shown}", self.lead);
         let changed = before != shown;
         self.text.show_content(shown);
         changed
@@ -262,6 +269,7 @@ impl Described for RelativeTime {
             secondary,
             past,
             clock,
+            lead,
         } = props;
         let mut text = Text::new("").with_role(role).with_id(key);
         if secondary {
@@ -274,6 +282,7 @@ impl Described for RelativeTime {
             secondary,
             past,
             clock,
+            lead,
             changes_at: Cell::new(None),
         };
         time.read_clock(tilo_process_services::time::unix_now_i64());
@@ -289,8 +298,9 @@ impl Described for RelativeTime {
         {
             return false;
         }
-        if props.at.0 != self.at {
+        if props.at.0 != self.at || props.lead != self.lead {
             self.at = props.at.0;
+            self.lead = props.lead;
             self.read_clock(tilo_process_services::time::unix_now_i64());
         }
         true

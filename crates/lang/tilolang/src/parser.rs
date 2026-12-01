@@ -5,8 +5,8 @@
 
 use crate::ast::{
     ActionDecl, ActionOpt, ActionRole, AliasDecl, AppHeader, Arg, AssignOp, BinOp, Block,
-    DefaultViewDecl, EnumDecl, Expr, ExprKind, FieldDecl, FnDecl, Ident, Item, LetBind, LiveDecl,
-    MatchArm, MergeSpec, Module, NodeId, Param, Pattern, Place, ReadersDecl, RootDecl,
+    DefaultViewDecl, EnumDecl, Expr, ExprKind, FieldDecl, FnDecl, GroupDecl, Ident, Item, LetBind,
+    LiveDecl, MatchArm, MergeSpec, Module, NodeId, Param, Pattern, Place, ReadersDecl, RootDecl,
     ScenarioDecl, SearchBlock, SearchEntry, SearchEntryKind, StateDecl, Stmt, StmtKind, StrPart,
     TitleDecl, TypeDecl, TypeExpr, TypeExprKind, UiArm, UiCall, UiKind, UiStmt, UnOp, UntitledDecl,
     UseDecl, VariantDecl, ViewDecl, ViewsDecl, WindowDocument,
@@ -1634,6 +1634,7 @@ impl<'a> Parser<'a> {
         let mut fields = Vec::new();
         let mut search: Option<SearchBlock> = None;
         let mut live: Option<LiveDecl> = None;
+        let mut groups: Vec<GroupDecl> = Vec::new();
         loop {
             self.skip_nl();
             if self.eat(&Tok::RBrace) {
@@ -1694,6 +1695,21 @@ impl<'a> Parser<'a> {
                 }
                 continue;
             }
+            // `group when: start, end`; a field called `group` is `group: T`, so the name after
+            // the word tells them apart.
+            if matches!(self.peek_at(at), Tok::Ident(w) if w == "group")
+                && matches!(self.peek_at(at + 1), Tok::Ident(_))
+                && matches!(self.peek_at(at + 2), Tok::Colon)
+            {
+                for _ in 0..at {
+                    self.bump();
+                }
+                match self.group_decl() {
+                    Ok(group) => groups.push(group),
+                    Err(Abort) => self.recover_stmt(),
+                }
+                continue;
+            }
             if matches!(self.peek_at(at), Tok::Ident(w) if w == "derive") {
                 let _: PResult<()> = self.fail(
                     self.span(),
@@ -1728,8 +1744,29 @@ impl<'a> Parser<'a> {
             readers,
             sealed,
             fields,
+            groups,
             search,
             live,
+            span: start.to(Span::new(self.prev_end(), self.prev_end())),
+        })
+    }
+
+    /// `group when: start, end, all_day`: the group's name, then the fields that form it.
+    fn group_decl(&mut self) -> PResult<GroupDecl> {
+        let start = self.bump().span;
+        let name = self.ident("the name the fields read as together")?;
+        self.expect(&Tok::Colon)?;
+        let mut fields = vec![self.ident("a field of the group")?];
+        while self.eat(&Tok::Comma) {
+            fields.push(self.ident("a field of the group")?);
+        }
+        if !matches!(self.peek(), Tok::Newline | Tok::RBrace) {
+            let _: PResult<()> = self.unexpected("a new line or `}` after the group's fields");
+            self.recover_stmt();
+        }
+        Ok(GroupDecl {
+            name,
+            fields,
             span: start.to(Span::new(self.prev_end(), self.prev_end())),
         })
     }

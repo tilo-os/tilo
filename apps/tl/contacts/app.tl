@@ -33,9 +33,9 @@ type Address {
 type Contact (untitled: "No name yet") {
     name: Text
     /// Where they work.
-    org: Text (label: "Where they work")
+    org: Text (label: "Organization")
     /// What they do there.
-    role: Text
+    role: Text (label: "Job title")
     website: Text
     /// The day they were born; the year may be their birth year or left out of it.
     birthday: Option<Date> = .none
@@ -69,6 +69,8 @@ type Contact (untitled: "No name yet") {
         key uid
         // A picture is bytes in an address, not words anyone searches for.
         hide photo
+        // Whether a birthday keeps its year is part of the birthday, not a fact of its own.
+        hide birthday_year
     }
 }
 
@@ -311,7 +313,7 @@ fn contact_endpoints(c: Contact) -> Text {
 action add_phone(c: Contact, number: Text = "", label: Text = "") -> Labeled (
     icon: .phone,
     label: "Add phone",
-    did: "added a phone number",
+    did: "added phone {number}",
 ) {
     let made = c.phones.insert(Labeled(label: label, value: number))
     if c.favorite {
@@ -335,7 +337,7 @@ action remove_phone(c: Contact, phone: Labeled) (icon: .trash, label: "Remove ph
 action add_email(c: Contact, address: Text = "", label: Text = "") -> Labeled (
     icon: .mail,
     label: "Add email",
-    did: "added an email address",
+    did: "added email {address}",
 ) {
     let made = c.emails.insert(Labeled(label: label, value: address))
     if c.favorite {

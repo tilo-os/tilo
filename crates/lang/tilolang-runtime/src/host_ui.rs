@@ -1722,7 +1722,7 @@ pub(crate) fn shown_node(key: &str, shown: &Value, phrase: &dyn Fn(&str) -> Stri
         // A title left empty, as the field's placeholder reads: the record's untitled words,
         // dimmed.
         "placeholder" => shown_text(key, value, true),
-        "date" | "time" => shown_moment(key, kind, value, extra),
+        "date" | "time" | "span" => shown_moment(key, kind, value, extra),
         "actor" => {
             let avatar = shown_node_of(
                 "ui.Avatar",

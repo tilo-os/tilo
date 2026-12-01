@@ -467,6 +467,20 @@ pub struct TypeMeta {
     /// `live when ...`: when an instance is a live activity, and the view the shell shows of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<LiveMeta>,
+    /// `group when: start, end, all_day`: fields that read as one fact wherever a change is
+    /// told, in the order the type declares them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<GroupMeta>,
+}
+
+/// One fact a type's fields make together (`group when: start, end, all_day`): what history tells
+/// a change of any of them as.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GroupMeta {
+    /// The group's name, as the type writes it (`when`).
+    pub name: String,
+    /// Its fields, by id, in the order the group names them.
+    pub fields: Vec<String>,
 }
 
 /// When a resource of a type is live (playing, running, on a call) and what shows it then: the

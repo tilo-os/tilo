@@ -297,6 +297,17 @@ mod cases {
             .collect()
     }
 
+    /// What a history says of each step: who, what they did and when, one line each.
+    fn told(tree: &UiNode) -> Vec<String> {
+        of_kind(tree, "ui.Time")
+            .iter()
+            .filter_map(|node| {
+                let lead = text_prop_opt(node, "lead")?;
+                (!lead.is_empty()).then_some(lead)
+            })
+            .collect()
+    }
+
     /// The key of the control of `kind` whose `prop` says `text`.
     fn control_in(view: &ViewInstance, kind: &str, prop: &str, text: &str) -> String {
         of_kind(view.tree(), kind)
@@ -2220,6 +2231,197 @@ mod cases {
             assert!(
                 said.iter().any(|title| title == "Work is no longer kept"),
                 "{said:?}"
+            );
+        }
+
+        phase a_server_s_round_trip_reads_as_what_a_person_did;
+        // The server brings an entry and speaks again later (a new version tag, a new address
+        // and its times moved); the person then gives it whole days and moves it. History names
+        // no field of the server's bookkeeping, says no change of the day twice, leaves no
+        // sentence waiting on a value that is not there, and folds a long change into the names
+        // it wrote and a count, with the rest under it where a person opens it.
+        {
+            let s = sheet();
+            let e = seed_origin(
+                &s.rt,
+                "caldav",
+                &s.root,
+                &field_id(&s.app, "Calendars", "events"),
+                &type_id(&s.app, "Event"),
+                vec![
+                    ("title", Value::text("Standup")),
+                    ("start", Value::text("2026-11-24T09:00:00")),
+                    ("end", Value::text("2026-11-24T09:15:00")),
+                    ("day", Value::text("2026-11-24")),
+                    ("end_day", Value::text("2026-11-24")),
+                    ("key", Value::text("ev-1")),
+                    ("href", Value::text("/work/ev-1.ics")),
+                    ("etag", Value::text("W/\"1\"")),
+                ],
+            );
+            s.rt.write_origin("caldav", None, |change| {
+                change.write(vec![tilolang_runtime::origin::OriginWrite::Set {
+                    target: e.clone(),
+                    fields: vec![
+                        ("etag".to_owned(), Value::text("W/\"2\"")),
+                        ("href".to_owned(), Value::text("/work/ev-1b.ics")),
+                        ("start".to_owned(), Value::text("2026-11-24T09:30:00")),
+                        ("end".to_owned(), Value::text("2026-11-24T09:45:00")),
+                        ("location".to_owned(), Value::text("Room 4")),
+                        ("calendar".to_owned(), Value::none()),
+                    ],
+                }])
+            })
+            .unwrap();
+            s.call("make_all_day", &[("e", Value::resource(&e))]);
+            s.call(
+                "move_to_day",
+                &[
+                    ("e", Value::resource(&e)),
+                    ("day", Value::text("2026-11-25")),
+                ],
+            );
+            assert_eq!(
+                (
+                    s.text(&e, "start"),
+                    s.text(&e, "end"),
+                    s.text(&e, "day"),
+                    s.text(&e, "end_day"),
+                ),
+                (
+                    "2026-11-25T00:00:00".to_owned(),
+                    "2026-11-26T00:00:00".to_owned(),
+                    "2026-11-25".to_owned(),
+                    "2026-11-25".to_owned()
+                ),
+                "an all-day event moved a day keeps its length and its last day"
+            );
+            let mut w = s.window("event_page", vec![Value::resource(&e)]);
+            w.poll_patches().unwrap();
+            let said = shown(w.tree());
+            assert!(
+                of_kind(w.tree(), "ui.Text").iter().all(|node| {
+                    text_prop_opt(node, "value").is_none_or(|value| {
+                        !value.contains('T') || text_prop_opt(node, "value:as").is_some()
+                    })
+                }),
+                "a wall time says it is a time, never raw ISO: {said:?}"
+            );
+            let lines = told(w.tree());
+            assert!(
+                said.iter()
+                    .chain(&lines)
+                    .all(|words| !words.contains("etag") && !words.contains("href")),
+                "the server's own tags are no part of what a person did: {lines:?} {said:?}"
+            );
+            assert!(
+                lines.iter().all(|line| !line.contains("out of ·")),
+                "no sentence waits on a value that is not there: {lines:?}"
+            );
+            assert!(
+                lines.iter().any(|line| line.starts_with("You · ")),
+                "the person's two changes stand as one step that counts them: {lines:?}"
+            );
+        }
+
+        phase a_whole_day_event_in_berlin_moved_a_day_stands_on_that_day_alone;
+        // An event kept in Berlin's wall clock, read where the clock is UTC: given whole days and
+        // moved a day on, it stands on that one day everywhere: its fields, its page, the week,
+        // the file it is written to, and its history, which reads its times as one fact.
+        {
+            let s = sheet_of(vec![
+                tilolang_runtime::members::Member::person("me", tilo_actions::policy::Role::Owner),
+                tilolang_runtime::members::Member::person("ada", tilo_actions::policy::Role::Owner),
+            ]);
+            let e = s.make("Design review", TODAY);
+            s.call(
+                "set_zone",
+                &[("e", Value::resource(&e)), ("zone", Value::text("Europe/Berlin"))],
+            );
+            let ada = person("ada");
+            let all_day = s.app.args(&s.rt, "make_all_day", &[("e", Value::resource(&e))]);
+            s.rt.invoke_action(&ada, (s.app.action("make_all_day").as_str(), all_day))
+                .unwrap();
+            s.call(
+                "move_to_day",
+                &[("e", Value::resource(&e)), ("day", Value::text("2026-11-25"))],
+            );
+            assert_eq!(
+                (
+                    s.text(&e, "start"),
+                    s.text(&e, "end"),
+                    s.text(&e, "day"),
+                    s.text(&e, "end_day"),
+                ),
+                (
+                    "2026-11-25T00:00:00".to_owned(),
+                    "2026-11-26T00:00:00".to_owned(),
+                    "2026-11-25".to_owned(),
+                    "2026-11-25".to_owned()
+                ),
+                "a day in Berlin moved a day is the next day in Berlin, wherever it is read"
+            );
+            let out = s.invoke("export_calendar", &[("c", Value::resource(&s.root))]);
+            let InvokeOutcome::Done(Value::File(file)) = out else {
+                panic!("an export answers a file: {out:?}");
+            };
+            let text = String::from_utf8(s.device.bytes_of(&file)).unwrap();
+            assert!(
+                text.contains("DTSTART;VALUE=DATE:20261125")
+                    && text.contains("DTEND;VALUE=DATE:20261126"),
+                "the file says one whole day: {text}"
+            );
+            let mut w = s.window("event_page", vec![Value::resource(&e)]);
+            w.poll_patches().unwrap();
+            assert_eq!(
+                of_kind(w.tree(), "ui.DateField").len(),
+                1,
+                "one day reads as one day, with no day it ends on"
+            );
+            let lines = told(w.tree());
+            assert!(
+                lines.iter().any(|line| line.starts_with("You rescheduled it · "))
+                    && lines.iter().any(|line| line.starts_with("ada made an event all day · "))
+                    && lines.iter().any(|line| line.starts_with("You created Design review · ")),
+                "each change reads as what its person did: {lines:?}"
+            );
+            let said = shown(w.tree());
+            assert!(
+                said.iter().any(|words| words == "When")
+                    && !said
+                        .iter()
+                        .any(|words| ["Start", "End", "Day", "End day", "All day"]
+                            .contains(&words.as_str())),
+                "its times, its days and whether it is all day read as one fact: {said:?}"
+            );
+            let spans: Vec<String> = of_kind(w.tree(), "ui.Text")
+                .iter()
+                .filter(|node| text_prop_opt(node, "value:as").as_deref() == Some("span"))
+                .filter_map(|node| text_prop_opt(node, "value"))
+                .collect();
+            assert!(
+                spans.len() == 4
+                    && spans[0] == "2026-11-24/2026-11-24"
+                    && spans[1] == "2026-11-25/2026-11-25"
+                    && spans[2].starts_with("2026-11-24T")
+                    && spans[3] == "2026-11-24/2026-11-24",
+                "each change of when it is reads whole either side, newest first: {spans:?}"
+            );
+            s.opened();
+            s.call("go_to", &[("e", Value::resource(&e))]);
+            let week = s.timeline("week");
+            let items: Vec<&UiNode> = of_kind(week.tree(), "ui.TimelineItem")
+                .into_iter()
+                .filter(|item| text_prop_opt(item, "title").as_deref() == Some("Design review"))
+                .collect();
+            assert_eq!(items.len(), 1, "the week draws it once");
+            let (start, end) = (
+                text_prop_opt(items[0], "start").unwrap_or_default(),
+                text_prop_opt(items[0], "end").unwrap_or_default(),
+            );
+            assert!(
+                start.starts_with("2026-11-25") && !end.starts_with("2026-11-27"),
+                "the week draws it on its one day: {start} to {end}"
             );
         }
     }

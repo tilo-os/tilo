@@ -93,6 +93,16 @@ fn holds_resource(ty: &Ty) -> bool {
     }
 }
 
+/// The words a person reads the field as: the label its type gives it, else its name in words.
+fn field_label(field: &crate::registry::FieldInfo) -> String {
+    field
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .map_or_else(|| sentence(&field.name), str::to_owned)
+}
+
 /// A field's name as a sentence goes on with it: `Notes` reads "notes".
 fn field_of_sentence(name: &str) -> String {
     let name = sentence(name);
@@ -100,6 +110,63 @@ fn field_of_sentence(name: &str) -> String {
     chars.next().map_or_else(String::new, |first| {
         first.to_lowercase().chain(chars).collect()
     })
+}
+
+/// The span the times among `fields` make, as `start/end` text a span is shown from: the first
+/// two moments (an instant, or a wall time a calendar keeps) where it holds any, whole days where
+/// both stand at midnight (the last day the one before the end), else the days it holds. `None`
+/// where it holds no time at all.
+fn span_of(fields: &[(&crate::registry::FieldInfo, Value)]) -> Option<String> {
+    let wall = |text: &str| jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", text).ok();
+    let mut moments: Vec<&str> = Vec::new();
+    let mut days: Vec<&str> = Vec::new();
+    for (_, value) in fields {
+        let value = match value {
+            Value::Opt(Some(held)) => held.as_ref(),
+            other => other,
+        };
+        let Value::Text(text) = value else {
+            continue;
+        };
+        if wall(text).is_some() || text.parse::<jiff::Timestamp>().is_ok() {
+            moments.push(text);
+        } else if text.len() == 10 && jiff::civil::Date::strptime("%Y-%m-%d", text).is_ok() {
+            days.push(text);
+        }
+    }
+    match moments.as_slice() {
+        [start, end, ..] => {
+            let midnight = jiff::civil::Time::midnight();
+            if let (Some(from), Some(to)) = (wall(start), wall(end))
+                && from.time() == midnight
+                && to.time() == midnight
+                && to.date() > from.date()
+            {
+                let last = to.date().yesterday().ok()?;
+                return Some(format!("{}/{last}", from.date()));
+            }
+            Some(format!("{start}/{end}"))
+        }
+        [at] => Some((*at).to_owned()),
+        [] => match days.as_slice() {
+            [first, last, ..] => Some(format!("{first}/{last}")),
+            [day] => Some(format!("{day}/{day}")),
+            [] => None,
+        },
+    }
+}
+
+/// Whether a value shows nothing a person can read: no value at all, or empty words. A change
+/// whose words go on with it ("moved it out of") then says the field changed and no more.
+fn shows_nothing(shown: &Value) -> bool {
+    match shown {
+        Value::Opt(None) => true,
+        Value::Text(text) => text.trim().is_empty(),
+        Value::Tuple(parts) => parts
+            .first()
+            .is_some_and(|kind| kind.as_text() == Some("none")),
+        _ => false,
+    }
 }
 
 /// One field a change wrote, as history reads it: the field itself, what it held before and
@@ -110,6 +177,10 @@ type ChangedField<'a> = (
     Value,
     Option<(String, String)>,
 );
+
+/// One fact a change states, as history reads it: what it names, what it was and is as its type
+/// shows them, the words it reads with, and those words in the reader's language.
+type Fact = (String, Value, Value, crate::did::Said, String);
 
 /// The label an action is shown with: as the compiler derived it, else its name in sentence
 /// case.
@@ -807,6 +878,8 @@ impl Core {
         // Read through the catalogue, so a translation says it in the reader's language.
         let declared_did = self.declared_did(&v, 1);
         let did = match v.kind {
+            // A mark stands under the record's own title, so it says "created it"; the history
+            // line (`line`) names what was made.
             crate::store::VersionKind::Created if declared_did.is_empty() => {
                 self.word("tilolang-did-created", "created it")
             }
@@ -833,6 +906,9 @@ impl Core {
             Some(info) => self.changes_value((&v, since), of, info, looking.as_ref())?,
             None => Vec::new(),
         };
+        // The one sentence it reads as, wherever it is told: what a history entry says, and what
+        // a mark of the change says with who made it.
+        let line = self.line_of(&v, of, &changes);
         Ok(Value::Tuple(vec![
             Value::Actor(who),
             Value::Text(v.at),
@@ -852,6 +928,7 @@ impl Core {
             // stand after the fields code reads by name (`host::action_id_at`).
             Value::Int(i64::from(v.count)),
             Value::Actor(owner),
+            Value::Text(line),
             Value::Text(v.action),
             Value::Text(v.change),
         ]))
@@ -918,7 +995,22 @@ impl Core {
         of: &ResourceRef,
         viewer: &Actor,
     ) -> String {
-        let info = self.type_of_ref(&of.ty).ok().map(|(_, info)| info);
+        let told = v.count > 1
+            || v.kind != crate::store::VersionKind::Changed
+            || !self.declared_did(v, 1).is_empty();
+        let changes = match self.type_of_ref(&of.ty).ok().map(|(_, info)| info) {
+            Some(info) if !told => self
+                .changes_value((v, None), of, &info, Some(viewer))
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        self.line_of(v, of, &changes)
+    }
+
+    /// [`Self::version_line`] of `v`, the fields it changed read already (`changes`, each a
+    /// `host.Change`): the one sentence a history entry, a title bar's mark and a row's mark say
+    /// it with, so the three never read apart.
+    fn line_of(&self, v: &crate::store::Version, of: &ResourceRef, changes: &[Value]) -> String {
         if v.count > 1 {
             // The items' name in the reader's language, from the type's own catalogue: never an
             // English plural inside a sentence of another language.
@@ -939,25 +1031,41 @@ impl Core {
             return declared;
         }
         match v.kind {
-            crate::store::VersionKind::Created => {
-                return self.word("tilolang-did-created", "created it");
-            }
+            crate::store::VersionKind::Created => return self.created_words(of),
             crate::store::VersionKind::Removed => {
                 return self.word("tilolang-did-removed", "removed it");
             }
             crate::store::VersionKind::Changed => {}
         }
-        let Some(info) = info else {
-            return self.action_label(&v.action);
-        };
-        let said: Vec<String> = self
-            .changes_value((v, None), of, &info, Some(viewer))
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|change| {
-                let Value::Tuple(parts) = change else {
-                    return None;
-                };
+        let parts: Vec<&[Value]> = changes
+            .iter()
+            .filter_map(|change| match change {
+                Value::Tuple(parts) => Some(parts.as_slice()),
+                _ => None,
+            })
+            .collect();
+        // More than a sentence reads well: the first two fields it changed, then how many more
+        // stand under the entry for the person to open.
+        if parts.len() > 3 {
+            let name = |at: usize| {
+                parts
+                    .get(at)
+                    .and_then(|parts| parts.first())
+                    .and_then(Value::as_text)
+                    .map(field_of_sentence)
+                    .unwrap_or_default()
+            };
+            let names = format!("{}, {}", name(0), name(1));
+            let count = parts.len().saturating_sub(2).to_string();
+            return self.word_args(
+                "tilolang-did-changed-list",
+                &[("names".to_owned(), names), ("count".to_owned(), count)],
+                "changed { $names } and { $count } more",
+            );
+        }
+        let said: Vec<String> = parts
+            .iter()
+            .filter_map(|parts| {
                 let words = parts.get(4).and_then(Value::as_text)?.to_owned();
                 let held = match parts.get(5).and_then(Value::as_text) {
                     Some("after") => parts.get(3),
@@ -974,6 +1082,19 @@ impl Core {
             self.action_label(&v.action)
         } else {
             said.join(" ")
+        }
+    }
+
+    /// What making `of` reads as: the thing it made, by the title its page shows
+    /// ("created Design review"), or that it made it, where it has no title yet.
+    fn created_words(&self, of: &ResourceRef) -> String {
+        match self.program_title(of) {
+            Some(title) if !title.trim().is_empty() => self.word_args(
+                "tilolang-did-created-record",
+                &[("title".to_owned(), title.clone())],
+                &format!("created {title}"),
+            ),
+            _ => self.word("tilolang-did-created", "created it"),
         }
     }
 
@@ -1015,6 +1136,8 @@ impl Core {
                 kind: crate::meta::FieldKind::Register,
                 default: None,
                 secret: false,
+                register: false,
+                label: None,
             };
             let named = field_of_sentence(&param.name);
             // A suggestion is read against nothing: as a change that sets the value.
@@ -1149,14 +1272,14 @@ impl Core {
                 kind: f.kind,
             })
             .collect();
-        if specs.is_empty() {
-            return Ok(Vec::new());
-        }
-        let written = self
-            .store
-            .borrow()
-            .written(of, &specs, (since.unwrap_or(&v.change), &v.change))
-            .map_err(|e| crate::engine::HostFail::Trap(e.to_string()))?;
+        let written = if specs.is_empty() {
+            Vec::new()
+        } else {
+            self.store
+                .borrow()
+                .written(of, &specs, (since.unwrap_or(&v.change), &v.change))
+                .map_err(|e| crate::engine::HostFail::Trap(e.to_string()))?
+        };
         // Each field it wrote, with what it held before and after as its type shows it. The field
         // a record is named by reads, while empty, as every surface names the record then: the
         // words its type gives it while untitled, as the field's placeholder stands, dimmed.
@@ -1192,41 +1315,313 @@ impl Core {
         // the person, never the bookkeeping. So a change's sentence and notes name no hidden
         // field; one that wrote only hidden fields reads as the action's own words instead.
         held.retain(|entry| !info.hidden.contains(&entry.0.id));
+        // A write by an outside service's sync holds what the service last said: its register
+        // fields are the service's own bookkeeping (an address, a version tag), so history names
+        // none of them. What a person's own change wrote reads whole, register or not.
+        let synced = v.action == crate::store::ORIGIN_ACTION;
+        held.retain(|entry| !(synced && entry.0.register));
         let mut out = Vec::with_capacity(held.len());
-        let mut first = true;
+        // A group's fields read as one fact (`group when: start, end`): the first of them the
+        // change wrote stands for the group, and the rest say nothing of their own.
+        let mut told: Vec<&str> = Vec::new();
+        let changes = (since.unwrap_or(&v.change), v.change.as_str());
         for (field, before, after, changed) in &held {
-            let said = crate::did::renamed(info, &field.id).unwrap_or_else(|| {
-                crate::did::said(field, &field_of_sentence(&field.name), before, after)
-            });
-            let (before, after) = self.change_sides(changed.as_ref(), before, after, viewer)?;
-            let args: Vec<(String, String)> = said
-                .field
-                .iter()
-                .map(|name| ("field".to_owned(), name.clone()))
-                .collect();
-            let source = match &said.field {
-                Some(name) => said.source.replace("{ $field }", name),
-                None => said.source.to_owned(),
+            let one = match info.group_of(&field.id) {
+                Some(group) if told.contains(&group.name.as_str()) => continue,
+                Some(group) => {
+                    told.push(group.name.as_str());
+                    self.group_change(of, info, group, changes, viewer)?
+                }
+                None => self
+                    .one_change(info, field, before, after, changed.as_ref(), viewer)?
+                    .map(|(before, after, said, voices)| {
+                        (field_label(field), before, after, said, voices)
+                    }),
             };
-            let voices = self.word_args(said.key, &args, &source);
-            // One sentence for the whole version: who made it stands once, in the version's own
-            // row, and "and" goes on with what a later change of the same version did.
-            let words = if first {
-                voices
-            } else {
-                format!("{} {voices}", self.word("tilolang-did-and", "and"))
-            };
-            first = false;
-            out.push(Value::Tuple(vec![
-                Value::Text(field.name.clone()),
-                Value::Text(sentence(&field.name)),
-                before.clone(),
-                after.clone(),
-                Value::Text(words),
-                Value::Text(said.shows.word().to_owned()),
-            ]));
+            if let Some(fact) = one {
+                self.state(&mut out, fact);
+            }
+        }
+        // What it put into a collection or took out of one, named: the items are resources of
+        // their own, so no field of this one holds them either side.
+        let collections: Vec<&crate::registry::FieldInfo> = v
+            .fields
+            .iter()
+            .filter_map(|id| info.field(id))
+            .filter(|f| f.kind == crate::meta::FieldKind::Collection)
+            .filter(|f| !info.hidden.contains(&f.id))
+            .collect();
+        for field in collections {
+            if let Some(fact) = self.collection_change(of, field, changes, viewer)? {
+                self.state(&mut out, fact);
+            }
         }
         Ok(out)
+    }
+
+    /// `fact` as the next `host.Change` of a version's `out`: one sentence for the whole
+    /// version, who made it standing once in the version's own row and "and" going on with what
+    /// a later change of it did. One version may write the same thing twice (two fields that
+    /// moved to the same day): to a person that is one change, and it stands once.
+    fn state(&self, out: &mut Vec<Value>, (named, before, after, said, voices): Fact) {
+        let and = format!("{} {voices}", self.word("tilolang-did-and", "and"));
+        let stated = |change: &Value| {
+            matches!(change, Value::Tuple(parts)
+                if parts.get(4).and_then(Value::as_text).is_some_and(|w| w == voices || w == and))
+        };
+        if out.iter().any(stated) {
+            return;
+        }
+        let words = if out.is_empty() { voices } else { and };
+        out.push(Value::Tuple(vec![
+            Value::Text(named.clone()),
+            Value::Text(sentence(&named)),
+            before,
+            after,
+            Value::Text(words),
+            Value::Text(said.shows.word().to_owned()),
+        ]));
+    }
+
+    /// A change of the fields of `group` between the changes `first` and `last`, as history reads
+    /// it: one fact named by the group, what it was either side read whole. A group of times
+    /// reads as the span they make (`Today 2:00–3:00 PM`, `Tomorrow, all day`); any other as its
+    /// fields' values one after another. `None` where the group reads the same either side.
+    fn group_change(
+        &self,
+        of: &ResourceRef,
+        info: &crate::registry::TypeInfo,
+        group: &tilolang::meta::GroupMeta,
+        (first, last): (&str, &str),
+        viewer: Option<&Actor>,
+    ) -> HResult<Option<Fact>> {
+        let trapped = |e: crate::store::StoreError| crate::engine::HostFail::Trap(e.to_string());
+        let members: Vec<&crate::registry::FieldInfo> = group
+            .fields
+            .iter()
+            .filter_map(|id| info.field(id))
+            .collect();
+        let mut sides: [Vec<(&crate::registry::FieldInfo, Value)>; 2] = [Vec::new(), Vec::new()];
+        for field in &members {
+            let spec = crate::store::FieldSpec {
+                id: field.id.clone(),
+                kind: field.kind,
+            };
+            let (was, now) = {
+                let store = self.store.borrow();
+                (
+                    store.read_before(of, &spec, first).map_err(trapped)?,
+                    store.read_at(of, &spec, last).map_err(trapped)?,
+                )
+            };
+            for (side, held) in sides.iter_mut().zip([was, now]) {
+                let value = self
+                    .field_value(of, field, held, None)
+                    .map_err(crate::engine::HostFail::Trap)?;
+                side.push((field, value));
+            }
+        }
+        let [was, now] = sides;
+        let named = sentence(&group.name);
+        let (before, after, said) =
+            if let (Some(before), Some(after)) = (span_of(&was), span_of(&now)) {
+                (
+                    Value::Tuple(vec![
+                        Value::text("span"),
+                        Value::Text(before),
+                        Value::none(),
+                    ]),
+                    Value::Tuple(vec![Value::text("span"), Value::Text(after), Value::none()]),
+                    crate::did::rescheduled(),
+                )
+            } else {
+                let read = |side: &[(&crate::registry::FieldInfo, Value)]| -> HResult<Value> {
+                    let mut said = Vec::with_capacity(side.len());
+                    for (field, value) in side {
+                        let shown = self.change_shown(&field.ty, value, viewer)?;
+                        if !shows_nothing(&shown) {
+                            said.push(self.said(&shown));
+                        }
+                    }
+                    Ok(Value::Tuple(vec![
+                        Value::text("text"),
+                        Value::Text(said.join(", ")),
+                        Value::none(),
+                    ]))
+                };
+                let (before, after) = (read(&was)?, read(&now)?);
+                (
+                    before,
+                    after,
+                    crate::did::changed(&field_of_sentence(&named)),
+                )
+            };
+        if before == after {
+            return Ok(None);
+        }
+        let voices = self.voiced(&said, &[]);
+        Ok(Some((named, before, after, said, voices)))
+    }
+
+    /// One field a version wrote, as history reads it: what it held either side, the words the
+    /// change reads with, and those words as the reader's catalogue has them. `None` for a change
+    /// that shows nothing either side: no change a person reads.
+    fn one_change(
+        &self,
+        info: &crate::registry::TypeInfo,
+        field: &crate::registry::FieldInfo,
+        before: &Value,
+        after: &Value,
+        words: Option<&(String, String)>,
+        viewer: Option<&Actor>,
+    ) -> HResult<Option<(Value, Value, crate::did::Said, String)>> {
+        let named = field_of_sentence(&field_label(field));
+        let mut said = crate::did::renamed(info, &field.id)
+            .unwrap_or_else(|| crate::did::said(field, &named, before, after));
+        let (before, after) = self.change_sides(words, before, after, viewer)?;
+        // A change that shows nothing either side (a value written and written back, or a part
+        // this record copies as it stands) is no change a person reads.
+        if shows_nothing(&before) && shows_nothing(&after) {
+            return Ok(None);
+        }
+        // Words that go on with a value say nothing where that side shows nothing to read
+        // ("moved it out of" no place it names): the field changed, and the sentence stops there
+        // rather than leaving a hole.
+        if said.shows != crate::did::Shows::None {
+            let shown = match said.shows {
+                crate::did::Shows::Before => &before,
+                _ => &after,
+            };
+            if shows_nothing(shown) {
+                said = crate::did::changed(&named);
+            }
+        }
+        // What went into a set or came out of it is named, the way a person says it ("added
+        // Friends to groups"), rather than the whole set either side.
+        if let (Value::List(was), Value::List(now)) = (&before, &after) {
+            let put: Vec<&Value> = now.iter().filter(|item| !was.contains(item)).collect();
+            let taken: Vec<&Value> = was.iter().filter(|item| !now.contains(item)).collect();
+            let what = |items: &[&Value]| {
+                items
+                    .iter()
+                    .map(|item| self.said(item))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let named_change = match (put.is_empty(), taken.is_empty()) {
+                (false, true) => Some(crate::did::added(&named, &what(&put))),
+                (true, false) => Some(crate::did::removed(&named, &what(&taken))),
+                _ => None,
+            };
+            if let Some((said, args)) = named_change {
+                let voices = self.voiced(&said, &args);
+                return Ok(Some((before, after, said, voices)));
+            }
+        }
+        let voices = self.voiced(&said, &[]);
+        Ok(Some((before, after, said, voices)))
+    }
+
+    /// The words `said` reads with in the reader's language, the field it names and `args`
+    /// filled in.
+    fn voiced(&self, said: &crate::did::Said, args: &[(String, String)]) -> String {
+        let mut filled: Vec<(String, String)> = said
+            .field
+            .iter()
+            .map(|name| ("field".to_owned(), name.clone()))
+            .collect();
+        filled.extend(args.iter().cloned());
+        let mut source = said.source.to_owned();
+        for (name, value) in &filled {
+            source = source.replace(&format!("{{ ${name} }}"), value);
+        }
+        self.word_args(said.key, &filled, &source)
+    }
+
+    /// What a change did to the collection `field` of `of` between the changes `first` and
+    /// `last`: the items it put in or took out, named by their titles ("added Sam Rivera to
+    /// guests"), or, where it changed one of them in place, that it changed the collection.
+    fn collection_change(
+        &self,
+        of: &ResourceRef,
+        field: &crate::registry::FieldInfo,
+        (first, last): (&str, &str),
+        viewer: Option<&Actor>,
+    ) -> HResult<Option<Fact>> {
+        let trapped = |e: crate::store::StoreError| crate::engine::HostFail::Trap(e.to_string());
+        let spec = crate::store::FieldSpec {
+            id: field.id.clone(),
+            kind: field.kind,
+        };
+        // What it held before the first change: what it held at the change before it, and
+        // nothing before the change that made the resource.
+        let before_first = {
+            let store = self.store.borrow();
+            let versions = store.versions(of).map_err(trapped)?;
+            versions
+                .iter()
+                .position(|v| v.change == first)
+                .and_then(|at| at.checked_sub(1))
+                .and_then(|at| versions.get(at))
+                .map(|v| v.change.clone())
+        };
+        let items = |held: crate::store::FieldValue| -> HResult<Vec<Value>> {
+            let value = self
+                .field_value(of, field, held, None)
+                .map_err(crate::engine::HostFail::Trap)?;
+            Ok(if let Value::List(items) = value {
+                items
+            } else {
+                Vec::new()
+            })
+        };
+        let was = match &before_first {
+            Some(change) => {
+                let held = self.store.borrow().read_at(of, &spec, change);
+                items(held.map_err(trapped)?)?
+            }
+            None => Vec::new(),
+        };
+        let held = self.store.borrow().read_at(of, &spec, last);
+        let now = items(held.map_err(trapped)?)?;
+        let item_ty = match &field.ty {
+            tilolang::types::Ty::Collection(inner) => inner.as_ref().clone(),
+            other => other.clone(),
+        };
+        // An item reads by its title; one whose title cannot be read any more reads as nothing,
+        // and the change is then told as one of the collection.
+        let titles = |items: &[&Value]| -> String {
+            items
+                .iter()
+                .filter_map(|item| self.change_shown(&item_ty, item, viewer).ok())
+                .map(|shown| self.said(&shown))
+                .filter(|title| !title.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let put: Vec<&Value> = now.iter().filter(|item| !was.contains(item)).collect();
+        let taken: Vec<&Value> = was.iter().filter(|item| !now.contains(item)).collect();
+        let named = field_of_sentence(&field_label(field));
+        let (said, args) = match (put.is_empty(), taken.is_empty()) {
+            (false, true) if !titles(&put).is_empty() => crate::did::added(&named, &titles(&put)),
+            (true, false) if !titles(&taken).is_empty() => {
+                crate::did::removed(&named, &titles(&taken))
+            }
+            _ => {
+                let mut said = crate::did::changed(&named);
+                said.shows = crate::did::Shows::Words;
+                (said, Vec::new())
+            }
+        };
+        let voices = self.voiced(&said, &args);
+        let nothing = Value::Tuple(vec![Value::text("none"), Value::Unit, Value::none()]);
+        Ok(Some((
+            field_label(field),
+            nothing.clone(),
+            nothing,
+            said,
+            voices,
+        )))
     }
 
     /// The words a change of the rich text `field` took away and put there; `None` for a field
@@ -1484,6 +1879,18 @@ impl Core {
             // A rich text a change made: its paragraphs, the runs it inserted marked and the
             // runs it deleted struck, shown by the shared rich text component.
             (_, Value::Rich(rich)) => one("rich", Value::Rich(rich.clone()), None),
+            // Text that holds a day or a moment (a wall time a calendar keeps, an instant a
+            // service sent) reads as a person reads a time, never as its ISO words.
+            (_, Value::Text(text))
+                if jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", text).is_ok() =>
+            {
+                one("time", Value::Text(text.clone()), None)
+            }
+            (_, Value::Text(text))
+                if text.len() == 10 && jiff::civil::Date::strptime("%Y-%m-%d", text).is_ok() =>
+            {
+                one("date", Value::Text(text.clone()), None)
+            }
             (_, Value::Text(text)) => one("text", Value::Text(text.clone()), None),
             (_, other) => {
                 return trap(format!(
@@ -1662,6 +2069,13 @@ impl Core {
                 };
                 let since = (first.change != last.change).then(|| first.change.clone());
                 let mut whole = last.clone();
+                // An act that made the resource made it, whatever it wrote of it after.
+                if act
+                    .iter()
+                    .any(|v| v.kind == crate::store::VersionKind::Created)
+                {
+                    whole.kind = crate::store::VersionKind::Created;
+                }
                 for v in act {
                     for field in &v.fields {
                         if !whole.fields.contains(field) {
@@ -2504,7 +2918,12 @@ impl Core {
         if id == crate::store::EDIT_TEXT_ACTION || id == crate::store::EDIT_FLAG_ACTION {
             return self.word("tilolang-did-edited", "edited it");
         }
-        sentence(id.trim_start_matches('$'))
+        // A write the platform itself makes (a service's sync, a fixture's data, a view's state)
+        // names no words of its own: what changed says what happened, never the write's name.
+        if id.starts_with('$') {
+            return String::new();
+        }
+        sentence(id)
     }
 
     /// Take a view state slot read into the running view's reads, when a view runs.
@@ -3760,7 +4179,9 @@ impl Core {
                 [Value::Text(kind), _, Value::Opt(Some(name))] if kind == "actor" => {
                     said_value(name)
                 }
-                [Value::Text(kind), held, _] if kind == "date" || kind == "time" => {
+                [Value::Text(kind), held, _]
+                    if kind == "date" || kind == "time" || kind == "span" =>
+                {
                     let text = said_value(held);
                     self.read_person();
                     self.shown

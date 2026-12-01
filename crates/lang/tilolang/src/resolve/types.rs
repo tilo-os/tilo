@@ -216,6 +216,7 @@ impl Resolver<'_> {
             });
         }
         self.check_title(&decls);
+        self.check_groups(&decls);
         self.check_untitled(&decls);
         self.check_readers(&decls);
         self.check_held_readers(&decls);
