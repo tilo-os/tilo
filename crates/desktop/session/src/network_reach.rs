@@ -227,16 +227,15 @@ impl PolicyHold {
     }
 }
 
-/// [`PolicyHold`] for `workspace` as `view` holds it. A session with no workspace view at all has
-/// nothing but its shell, which is where its own launches read the grant; a view that does not
-/// hold the workspace is never "not arrived": the answer is refused in words rather than written
-/// into the shell, where no launcher reads it.
+/// [`PolicyHold`] for `workspace` as `view` holds it. A view that does not hold the workspace is
+/// never "not arrived": the answer is refused in words rather than written into the shell, where
+/// no launcher reads it.
 pub(crate) fn policy_hold(
     view: Option<&crate::workspace_view::WorkspaceView>,
     workspace: &str,
 ) -> PolicyHold {
     let Some(view) = view else {
-        return PolicyHold::Held;
+        return PolicyHold::of(false, None);
     };
     let Some(id) = WorkspaceId::parse(workspace) else {
         return PolicyHold::of(false, None);
@@ -275,10 +274,8 @@ mod tests {
     fn a_workspace_the_view_does_not_hold_is_refused_not_waited_on() {
         assert_eq!(
             policy_hold(None, "0b7c7a52-6f7e-4a55-9a51-1c2f4b3f7e10"),
-            PolicyHold::Held,
-            "a session with no workspace view writes its own launches' grants into its shell"
+            PolicyHold::NotHere
         );
-        assert_eq!(PolicyHold::of(false, None), PolicyHold::NotHere);
         assert_eq!(PolicyHold::of(false, None), PolicyHold::NotHere);
         assert_eq!(PolicyHold::of(false, Some(true)), PolicyHold::NotHere);
         assert_eq!(PolicyHold::of(true, None), PolicyHold::NotYet);
