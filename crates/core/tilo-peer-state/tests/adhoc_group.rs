@@ -77,6 +77,18 @@ impl Desktop {
     /// The desktop `name`, with its workspace service open on an endpoint
     /// bound to its own key, and its owner kept in `directory`.
     async fn start(directory: &Path, name: &str, key: SigningKey, cert: DeviceCert) -> Self {
+        Self::start_taking(directory, name, key, cert, None).await
+    }
+
+    /// [`Self::start`], taking the work `work` names from others where it names any: a server
+    /// someone runs to keep other people's workspaces.
+    async fn start_taking(
+        directory: &Path,
+        name: &str,
+        key: SigningKey,
+        cert: DeviceCert,
+        work: Option<tilo_server_protocol::WorkSetting>,
+    ) -> Self {
         let endpoint = localhost_endpoint(&key).await;
         // The service and the key service beside it open as every device's do, and write as the
         // desktop, whose key its endpoint is bound with: one device, one key. Its key service
@@ -97,6 +109,7 @@ impl Desktop {
                 // machine names where they are reached.
                 reaching: Reaching::OnItsOwn,
                 founding_registries: tilo_workspace_service::service::RegistriesFile::default(),
+                work: work.unwrap_or(config.work),
                 ..config
             },
         )
@@ -756,6 +769,250 @@ async fn a_desktop_handed_the_workspace_keeps_all_of_it_when_the_one_that_handed
     until(&[&after], "the restarted desktop serves all of it", has_all).await;
     after.leaves().await;
     a2.leaves().await;
+}
+
+/// The reader set of `desktop`'s person alone: what their own records seal under.
+fn own_readers(desktop: &Desktop) -> String {
+    collab_types::Readers::people([desktop.cert.user_public_key])
+        .expect("a person")
+        .text()
+}
+
+/// Whether `desktop`'s key service holds the keys of `readers`' group in `workspace` now.
+async fn holds_keys_of(desktop: &Desktop, workspace: &str, readers: &str) -> bool {
+    let keys = desktop
+        .service
+        .workspaces()
+        .device_keys()
+        .expect("the desktop keeps keys");
+    // A lookup alone: it founds nothing and asks no one.
+    matches!(keys.group_keys(workspace, readers, false).await, Some(Ok(_)))
+}
+
+/// A copy a device keeps of a workspace made on another device founds no group of its own
+/// beside the one the person's devices hold: asked to, it refuses in words. The device the
+/// workspace was made on founds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_copy_of_a_workspace_made_elsewhere_refuses_to_found_its_persons_group() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = SigningKey::from_bytes(&[0x91; 32]);
+    let (a1_key, a1_cert) = certify(&root, 0x92, DeviceCapabilities::member());
+    let (a2_key, a2_cert) = certify(&root, 0x93, DeviceCapabilities::member());
+    let a1 = Desktop::start(directory.path(), "a1", a1_key, a1_cert).await;
+    let a2 = Desktop::start(directory.path(), "a2", a2_key, a2_cert).await;
+    a1.founds().await;
+    a1.service
+        .workspaces()
+        .attach_server(
+            WORKSPACE,
+            a2.id(),
+            a2.service.node_addr(),
+            CopyRole::KeyHolder,
+        )
+        .await
+        .expect("the person's other desktop keeps the workspace");
+    assert!(
+        a2.service.workspaces().hosts_here(workspace()).await,
+        "the desktop handed the workspace keeps a copy of it"
+    );
+    let refused = a2
+        .service
+        .workspaces()
+        .found_own_group(WORKSPACE)
+        .await
+        .expect_err("a kept copy of a workspace made elsewhere founds no group");
+    assert!(
+        refused.contains("never founds a second one"),
+        "the refusal says why: {refused}"
+    );
+    a1.service
+        .workspaces()
+        .found_own_group(WORKSPACE)
+        .await
+        .expect("the desktop the workspace was made on founds its person's group");
+    let readers = own_readers(&a1);
+    tilo_test_env::within("the kept copy is let into the person's group", async {
+        while !holds_keys_of(&a2, WORKSPACE, &readers).await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    a1.leaves().await;
+    a2.leaves().await;
+}
+
+/// A server someone else runs keeps the person's workspace: its certificate is signed by no root
+/// of the person's, so it is no device of theirs. It keeps the workspace's sealed records, and
+/// never asks for, founds or holds the keys of the group the person's own record seals under,
+/// nor is that record handed to it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_keeper_another_root_certified_keeps_the_workspace_and_reads_none_of_the_persons_own() {
+    const OWN: &str = "test.own";
+    let directory = tempfile::tempdir().unwrap();
+    let root = SigningKey::from_bytes(&[0xa1; 32]);
+    let operator = SigningKey::from_bytes(&[0xb1; 32]);
+    let (a1_key, a1_cert) = certify(&root, 0xa2, DeviceCapabilities::member());
+    let (site_key, site_cert) = certify(&operator, 0xb2, DeviceCapabilities::member());
+    let a1 = Desktop::start(directory.path(), "a1", a1_key, a1_cert).await;
+    let site = Desktop::start_taking(
+        directory.path(),
+        "site",
+        site_key,
+        site_cert,
+        Some(tilo_server_protocol::WorkSetting {
+            from: tilo_server_protocol::WorkFrom::Anyone,
+            ..tilo_server_protocol::WorkSetting::own_person()
+        }),
+    )
+    .await;
+    a1.founds().await;
+    let readers = own_readers(&a1);
+    let workspaces = a1.service.workspaces();
+    let kind = tilo_workspace_service::workspaces::fixtures::declare_naming_kind(workspaces, OWN);
+    tilo_workspace_service::workspaces::fixtures::write_store(
+        workspaces,
+        WORKSPACE,
+        OWN,
+        tilo_workspace_service::workspaces::fixtures::names_content(
+            &kind,
+            "private",
+            "blob",
+            &"ab".repeat(32),
+            &readers,
+            &hex::encode(a1.cert.user_public_key),
+        ),
+    )
+    .await
+    .expect("the person writes a record only they read");
+    assert!(
+        holds_keys_of(&a1, WORKSPACE, &readers).await,
+        "the device the workspace was made on holds its person's group"
+    );
+    a1.service
+        .workspaces()
+        .attach_server(
+            WORKSPACE,
+            site.id(),
+            site.service.node_addr(),
+            CopyRole::KeyHolder,
+        )
+        .await
+        .expect("the server someone else runs keeps the workspace");
+
+    // What a copy keeps sealed, by app and document; the person's own record is filed under
+    // their reader set.
+    let sealed = |desktop: &Desktop| {
+        let workspaces = desktop.service.workspaces().clone();
+        async move {
+            workspaces
+                .state(WORKSPACE)
+                .await
+                .map(|peer| peer.sealed_routes())
+                .unwrap_or_default()
+        }
+    };
+    let filed = format!("{}/", collab_types::reader_set_name(&readers));
+    let persons_own = |routes: &[(String, String)]| {
+        routes
+            .iter()
+            .any(|(app, document)| app == OWN && document.starts_with(&filed))
+    };
+    let written = sealed(&a1).await;
+    assert!(persons_own(&written), "the person's record is sealed");
+    let workspace_own: Vec<_> = written
+        .iter()
+        .filter(|(app, _)| app == "tilo.workspace")
+        .cloned()
+        .collect();
+    assert!(!workspace_own.is_empty(), "the workspace keeps sealed records of its own");
+    let kept = site.service.workspaces();
+    tilo_test_env::within("the server keeps the workspace's sealed records", async {
+        loop {
+            let routes = sealed(&site).await;
+            if workspace_own.iter().all(|route| routes.contains(route)) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        !persons_own(&sealed(&site).await),
+        "the person's own record is not handed to a server that is no device of theirs"
+    );
+    assert!(
+        !holds_keys_of(&site, WORKSPACE, &readers).await,
+        "the server holds no keys of the person's own group"
+    );
+    assert!(
+        kept.still_arriving().waits.is_empty(),
+        "the server waits on no device for the person's keys: it never asks for them"
+    );
+    let refused = kept
+        .found_own_group(WORKSPACE)
+        .await
+        .expect_err("the server founds no group in the person's workspace");
+    assert!(refused.contains("never founds"), "{refused}");
+    a1.leaves().await;
+    site.leaves().await;
+}
+
+/// A server someone else runs keeps the person's own workspace: the workspace certifies it under
+/// no root of the person's, so it never asks for, founds or holds the keys of the group the
+/// person's own records seal under there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_keeper_another_root_certified_reads_none_of_the_persons_own_workspace() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = SigningKey::from_bytes(&[0xc1; 32]);
+    let operator = SigningKey::from_bytes(&[0xd1; 32]);
+    let (a1_key, a1_cert) = certify(&root, 0xc2, DeviceCapabilities::member());
+    let (site_key, site_cert) = certify(&operator, 0xd2, DeviceCapabilities::member());
+    let a1 = Desktop::start(directory.path(), "a1", a1_key, a1_cert).await;
+    let site = Desktop::start_taking(
+        directory.path(),
+        "site",
+        site_key,
+        site_cert,
+        Some(tilo_server_protocol::WorkSetting {
+            from: tilo_server_protocol::WorkFrom::Anyone,
+            ..tilo_server_protocol::WorkSetting::own_person()
+        }),
+    )
+    .await;
+    a1.founds().await;
+    let own = tilo_server_protocol::servers::person_workspace_id(&a1.cert.user_public_key);
+    let readers = own_readers(&a1);
+    tilo_test_env::within("the person's device holds their own group", async {
+        while !holds_keys_of(&a1, &own, &readers).await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    a1.service
+        .workspaces()
+        .attach_server(&own, site.id(), site.service.node_addr(), CopyRole::KeyHolder)
+        .await
+        .expect("the server someone else runs keeps the person's own workspace");
+    let kept = site.service.workspaces();
+    assert!(
+        kept.state(&own).await.is_some(),
+        "the server keeps the person's own workspace"
+    );
+    assert!(
+        !holds_keys_of(&site, &own, &readers).await,
+        "the server holds no keys of the person's own group"
+    );
+    assert!(
+        kept.still_arriving().waits.is_empty(),
+        "the server waits on no device for the person's keys: it never asks for them"
+    );
+    let refused = kept
+        .found_own_group(&own)
+        .await
+        .expect_err("the server founds no group in the person's own workspace");
+    assert!(refused.contains("never founds"), "{refused}");
+    a1.leaves().await;
+    site.leaves().await;
 }
 
 /// A holder that hears why its hold dials no holder of the workspace, and
