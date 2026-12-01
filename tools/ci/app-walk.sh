@@ -16,6 +16,13 @@
 # check keeps. Each version's session state is
 # temporary: it is the sessions' installed apps, not what a person reads the walk by.
 set -euo pipefail
+# A command that fails under `set -e` exits before the walk says anything — the seat's, the
+# wrapper's, a step's — and a walk that fails without a word keeps no evidence and names no
+# cause. `set -E` carries the report into the functions and subshells that fail; the exit hook
+# prints it, outside whatever redirection the failing command had.
+set -E
+stopped_at=
+trap 'stopped_at="${FUNCNAME[0]:-the script} at ${BASH_SOURCE:-?}:${LINENO}: $BASH_COMMAND"' ERR
 
 # Every line the walk says is stamped with the seconds since the job began, so a slow walk says
 # where its time went: the seat, the packages it builds, the session's start, each step.
@@ -92,7 +99,8 @@ keep() {
     done
     rm -rf -- "$base"
 }
-trap keep EXIT
+# What a walk that stopped short says: where, before the seat's own logs are collected.
+trap 'status=$?; if ((status)) && [[ -n ${stopped_at:-} ]]; then printf "app-walk: stopped with status %d: %s\n" "$status" "$stopped_at" >&2; fi; keep' EXIT
 
 args=()
 [[ -n ${T_INPUT_ONLY:-} ]] && args+=(--only "$T_INPUT_ONLY")

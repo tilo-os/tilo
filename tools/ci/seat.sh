@@ -26,7 +26,11 @@ record_block_devices() {
         [[ -b $node ]] || continue
         record=/run/udev/data/b$(<"$sys/dev")
         [[ -e $record ]] && continue
-        { echo "I:1000000"; blkid -o udev "$node" 2>/dev/null | sed 's/^/E:/'; } >"$record"
+        # blkid exits 2 for a device no signature was found on, which is a fact to record (the
+        # `I:` line alone), not a failure: under the walk's `set -euo pipefail` it ended the
+        # seat there, before the walk said its first word. The seat runs in a guest that carries
+        # loop devices no filesystem sits on.
+        { echo "I:1000000"; blkid -o udev "$node" 2>/dev/null | sed 's/^/E:/' || true; } >"$record"
     done
 }
 
