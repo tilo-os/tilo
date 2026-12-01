@@ -52,9 +52,9 @@ const FRAME_PIECE_BYTES: usize = 384 * 1024;
 /// budget, and one frame past it at the most.
 const ROUND_BYTES_AT_MOST: usize = 80 * 1024 * 1024;
 
-/// How long a device handing a workspace over waits for the server to keep the
+/// How long a device handing a workspace over waits without progress for the server to keep the
 /// content it pushed ([`Workspaces::hand_content_to`]).
-pub(super) const CONTENT_SETTLES_WITHIN: Duration = Duration::from_secs(60);
+pub(super) const CONTENT_SETTLES_WITHIN: Duration = Duration::from_secs(300);
 
 /// A piece of a round of a workspace's frames a device keeping it sends ([`HOST_FRAMES`]).
 pub(crate) struct FramePiece {
@@ -799,29 +799,60 @@ impl Workspaces {
         let piece_bytes = self.frame_piece_bytes();
         let started = tilo_clock::unix_now_ns();
         let mut rounds: u64 = 0;
+        let mut reconnected: Option<OtherHost> = None;
         while let Some(round) = export.next_round()? {
             rounds = rounds.saturating_add(1);
             let bytes = postcard::to_stdvec(&round).map_err(|error| error.to_string())?;
-            let upload = format!("{started}-{rounds}");
             let mut taken = false;
-            for (index, piece) in bytes.chunks(piece_bytes).enumerate() {
-                let offset = index.saturating_mul(piece_bytes);
-                let mut arguments = Map::new();
-                arguments.insert("workspace".into(), Value::String(workspace.to_owned()));
-                arguments.insert("upload".into(), Value::String(upload.clone()));
-                arguments.insert("offset".into(), Value::from(offset));
-                arguments.insert("bytes".into(), Value::String(hex::encode(piece)));
-                arguments.insert(
-                    "last".into(),
-                    Value::Bool(offset.saturating_add(piece.len()) == bytes.len()),
-                );
-                let answer = reached.ask(HOST_FRAMES, arguments).await.map_err(|error| {
-                    format!(
-                        "the server {} did not take in the changes this device keeps: {error}",
-                        hex::encode(server)
-                    )
-                })?;
-                taken = answer.get("taken").and_then(Value::as_bool) == Some(true);
+            for attempt in 1_u8..=3 {
+                let upload = format!("{started}-{rounds}-{attempt}");
+                let target = reconnected.as_ref().unwrap_or(reached);
+                let mut round_err = None;
+                taken = false;
+                for (index, piece) in bytes.chunks(piece_bytes).enumerate() {
+                    let offset = index.saturating_mul(piece_bytes);
+                    let mut arguments = Map::new();
+                    arguments.insert("workspace".into(), Value::String(workspace.to_owned()));
+                    arguments.insert("upload".into(), Value::String(upload.clone()));
+                    arguments.insert("offset".into(), Value::from(offset));
+                    arguments.insert("bytes".into(), Value::String(hex::encode(piece)));
+                    arguments.insert(
+                        "last".into(),
+                        Value::Bool(offset.saturating_add(piece.len()) == bytes.len()),
+                    );
+                    match target.ask(HOST_FRAMES, arguments).await {
+                        Ok(answer) => {
+                            taken = answer.get("taken").and_then(Value::as_bool) == Some(true);
+                        }
+                        Err(error) => {
+                            round_err = Some(error);
+                            break;
+                        }
+                    }
+                }
+                let Some(error) = round_err else {
+                    break;
+                };
+                let transient =
+                    error.contains("remote actions are unavailable") || error.contains("io:");
+                if attempt < 3 && transient {
+                    tracing::warn!(
+                        %workspace,
+                        server = %hex::encode(server),
+                        rounds,
+                        attempt,
+                        %error,
+                        "reconnecting to retry a hand-over frame round after a transport drop"
+                    );
+                    if let Ok(fresh) = self.reach_host(server, reached.addr.clone()).await {
+                        reconnected = Some(fresh);
+                        continue;
+                    }
+                }
+                return Err(format!(
+                    "the server {} did not take in the changes this device keeps: {error}",
+                    hex::encode(server)
+                ));
             }
             if !taken {
                 return Err(format!(
@@ -1628,6 +1659,7 @@ impl Workspaces {
         let (signer, signing) = host.endpoint_identity();
         Ok(OtherHost {
             certificate,
+            addr,
             actions,
             signer,
             signing,
@@ -1668,6 +1700,8 @@ pub(super) struct Asked {
 pub(super) struct OtherHost {
     /// Its certificate, as its dispatch handed it.
     certificate: DeviceCert,
+    /// Where to re-dial the host if a long transfer drops its transport.
+    addr: EndpointAddr,
     /// Its actions, asked over the link this host holds to it.
     actions: Arc<RemoteDevice>,
     /// What this host signs each operation it asks with: its own key.
