@@ -1317,6 +1317,62 @@ fn a_hosted_toolbar_stands_in_the_row_and_folds_only_what_does_not_fit() {
     }
 }
 
+/// A hosted toolbar longer than the whole row (a word processor's formatting) gives way, not the
+/// row's own menu beside it: the File menu stands, and the strip folds what does not fit into its
+/// own menu in the room the File menu leaves.
+#[test]
+fn a_hosted_toolbar_longer_than_the_row_leaves_the_row_its_own_menus() {
+    for theme in [Theme::light(), Theme::dark()] {
+        let mut toolbar = tilo_ui_app::widget::toolbar::Toolbar::new(
+            tilo_ui_app::widget::toolbar::Orientation::Horizontal,
+        );
+        for index in 0..60 {
+            toolbar = toolbar
+                .push_button(&format!("Command {index}"), || {})
+                .with_priority(60 - index);
+        }
+        let shell = NavShell::new()
+            .content(TestLeaf::fill("content").boxed().0)
+            .content_header(
+                "A document",
+                vec![
+                    Box::new(toolbar) as Element,
+                    Box::new(Spacer::new()) as Element,
+                    labelled("file", "File", Icon::FileText),
+                ],
+            );
+        let mut h = harness(shell, 1280, 700, theme.clone());
+        settle(&mut h, 1280, 700);
+        let shell = h.root::<NavShell>();
+        assert!(
+            !shell.test_part_hidden(Part::Action(Column::Content, 2)),
+            "the File menu stands in the row beside the strip"
+        );
+        let file = part_rect(&h, Part::Action(Column::Content, 2));
+        let strip = part_rect(&h, Part::Action(Column::Content, 0));
+        assert!(
+            file.width() > 0.0 && strip.x1 <= file.x0 + 0.5,
+            "the strip ends before the File menu: {strip:?} {file:?}"
+        );
+        let toolbar = shell
+            .test_part(Part::Action(Column::Content, 0))
+            .and_then(Widget::as_any)
+            .and_then(|any| any.downcast_ref::<tilo_ui_app::widget::toolbar::Toolbar>())
+            .expect("the row hosts the toolbar");
+        let drawn = (0..60).filter(|i| toolbar.item_rect(*i).is_some()).count();
+        assert!(
+            drawn > 1 && toolbar.has_overflow(),
+            "the strip draws what fits in the room left and folds the rest: {drawn}"
+        );
+        h.relayout_at((1280, 700)).expect("layout settles");
+        assert_eq!(
+            part_rect(&h, Part::Action(Column::Content, 0)),
+            strip,
+            "the row settles: a second layout moves nothing"
+        );
+    }
+}
+
 // The row's menu keeps its room beside the primary action: where the two cannot stand
 // together the primary takes the line under the row. Nothing the row stands is covered by
 // the menu's own button, which is what a press by name would land on instead.

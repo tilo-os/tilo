@@ -4052,25 +4052,26 @@ fn menu_button_of(action: &dyn Widget) -> Option<&tilo_ui_controls::widget::Menu
     }
 }
 
-/// Whether a header action is a strip the app hosts that folds what it holds (a toolbar): the row
-/// gives it the room its buttons leave it, rather than the narrow width its own fold measured
-/// while the row asked what it could use.
-pub fn hosted_toolbar(action: &dyn Widget) -> bool {
-    if action
+/// The strip a header action is where the app hosts one that folds what it holds (a toolbar): the
+/// row weighs it by the least it stands in ([`tilo_ui::widget::Toolbar::least_length`]) and gives
+/// it the room its buttons leave, where it folds the rest into its own menu.
+pub fn hosted_toolbar(action: &dyn Widget) -> Option<&tilo_ui::widget::Toolbar> {
+    if let Some(toolbar) = action
         .as_any()
-        .is_some_and(|any| any.is::<tilo_ui::widget::Toolbar>())
+        .and_then(|any| any.downcast_ref::<tilo_ui::widget::Toolbar>())
     {
-        return true;
+        return Some(toolbar);
     }
-    if tilo_ui_base::widget::capability::capability::<dyn tilo_ui_base::widget::Decorated>(action)
-        .is_some_and(|inner| hosted_toolbar(inner.decorated()))
+    if let Some(inner) =
+        tilo_ui_base::widget::capability::capability::<dyn tilo_ui_base::widget::Decorated>(action)
+        && let Some(toolbar) = hosted_toolbar(inner.decorated())
     {
-        return true;
+        return Some(toolbar);
     }
     let mut children = action.children().into_iter();
     match (children.next(), children.next()) {
         (Some(only), None) => hosted_toolbar(only),
-        _ => false,
+        _ => None,
     }
 }
 

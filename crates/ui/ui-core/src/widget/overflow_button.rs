@@ -36,11 +36,9 @@ pub(crate) fn give_way(
         if used(&hidden) <= budget {
             break;
         }
-        let candidate = (0..count)
-            .filter(|index| !hidden.get(*index).copied().unwrap_or(true))
-            .filter_map(|index| priority(index).map(|rank| (rank, index)))
-            .min_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
-        let Some((_, index)) = candidate else { break };
+        let Some(index) = next_to_give_way(&hidden, &priority) else {
+            break;
+        };
         for member in group(index) {
             if let Some(slot) = hidden.get_mut(member) {
                 *slot = true;
@@ -48,6 +46,19 @@ pub(crate) fn give_way(
         }
     }
     hidden
+}
+
+/// The item that gives way next among those `hidden` still shows: the least important, and of
+/// equals the last.
+pub(crate) fn next_to_give_way(
+    hidden: &[bool],
+    priority: impl Fn(usize) -> Option<i32>,
+) -> Option<usize> {
+    (0..hidden.len())
+        .filter(|index| !hidden.get(*index).copied().unwrap_or(true))
+        .filter_map(|index| priority(index).map(|rank| (rank, index)))
+        .min_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)))
+        .map(|(_, index)| index)
 }
 
 /// How many of a row's items, `widths` wide in the row's order with `gap` between them, stand

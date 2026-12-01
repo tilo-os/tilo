@@ -804,6 +804,39 @@ impl Toolbar {
         )
     }
 
+    /// The least length along its axis the strip stands in and still draws a command: every
+    /// command but its most important (with those joined to it) waits in its menu, whose chip
+    /// stands beside them. A strip whose commands all fit in less is that long. A row that hosts
+    /// the strip weighs it by this, and gives it whatever room its other buttons leave, where
+    /// [`Self::fit`] folds the rest by the same rule.
+    #[must_use]
+    pub fn least_length(&self) -> f64 {
+        let mut hidden = vec![false; self.items.len()];
+        let whole = self.used(&hidden);
+        let priority = |index: usize| self.command(index).map(|command| command.priority);
+        while let Some(index) = super::overflow_button::next_to_give_way(&hidden, priority) {
+            let group = self.joined_group(index);
+            let last = (0..hidden.len()).all(|other| {
+                hidden.get(other).copied().unwrap_or(true)
+                    || priority(other).is_none()
+                    || group.contains(&other)
+            });
+            if last {
+                break;
+            }
+            for member in group {
+                if let Some(slot) = hidden.get_mut(member) {
+                    *slot = true;
+                }
+            }
+        }
+        if !hidden.contains(&true) {
+            return whole;
+        }
+        let least = self.used(&hidden) + f64::from(self.gap) + self.axis(self.chip_extent);
+        least.min(whole)
+    }
+
     fn joined_group(&self, index: usize) -> Vec<usize> {
         let commands: Vec<usize> = self
             .items

@@ -207,12 +207,20 @@ fn place_header(
     for i in 0..count {
         if let Some(index) = index_of(Part::Action(column, i)) {
             let widget = ctx.widget(index);
-            let strip = widget.is_some_and(super::hosted_toolbar);
+            let strip = widget.and_then(super::hosted_toolbar).is_some();
             let control = widget.is_some_and(|action| {
                 (super::button_of(action).is_none() || super::change_mark(action))
                     && !super::link_action(action)
             });
             let (w, h) = measure(ctx, index, Some(avail))?;
+            // A strip the app hosts folds its own commands into its own menu: the row weighs it by
+            // the least it stands in, its most important command beside its menu's chip, so the
+            // row's own buttons (a File menu) keep their place beside a strip longer than the row,
+            // and the strip takes the room they leave it below.
+            let w = match ctx.widget(index).and_then(super::hosted_toolbar) {
+                Some(toolbar) if w > 0.0 => w.min(toolbar.least_length()),
+                _ => w,
+            };
             // A row weighs an action it has no face for by nothing: one measured before its
             // label's metrics arrive answers nothing, and folding it on that width is a press
             // no person can make and no reader can name. Such an action stands as the row's
@@ -484,7 +492,7 @@ fn place_header(
             let Some((part, natural, _)) = items.get(*control) else {
                 continue;
             };
-            let hosted = ctx.widget(*part).is_some_and(super::hosted_toolbar);
+            let hosted = ctx.widget(*part).and_then(super::hosted_toolbar).is_some();
             let narrow = ctx
                 .widget(*part)
                 .and_then(|widget| {
