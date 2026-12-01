@@ -338,16 +338,22 @@ pub(super) async fn serve_broker_thread(
         tilo_identity::policy_change::Watch::new(move || turn.notify_one())
     };
     let mut policy = crate::policy_schedule::PolicySchedule::default();
+    // A policy check under way beside the turn: when it finished, the epoch it read before it,
+    // and whether what it read includes an input nothing announces.
+    let mut checking: Option<tokio::task::JoinHandle<(std::time::Instant, u64, bool)>> = None;
     loop {
         let now = tilo_clock::now();
         let epoch = tilo_identity::policy_change::epoch();
-        if policy.due(now, epoch).is_some_and(|due| due <= now) {
-            let clocked = state.refresh_policy_surfaces();
-            // The next check is measured from when this one finished, never from `now` sampled
-            // before it: a check that ran at least the interval long would otherwise be due
-            // again the instant it ended, and the turn would run it over and over without ever
-            // parking, holding every app's answer behind it.
-            policy.checked(tilo_clock::now(), epoch, clocked);
+        if checking.is_none() && policy.due(now, epoch).is_some_and(|due| due <= now) {
+            // The check reads the device's keys, the installed apps and the workspaces' governance, and
+            // tells every window: a device with many windows may take longer at it than the
+            // interval between checks. It runs beside the turn, which goes on answering every
+            // app; the turn records it, from the instant it finished, when it reports.
+            let checked = Arc::clone(&state);
+            checking = Some(tokio::task::spawn_blocking(move || {
+                let clocked = checked.refresh_policy_surfaces();
+                (tilo_clock::now(), epoch, clocked)
+            }));
         }
         serve_admitted_workers(&state, &directories);
         state.take_turn(&directories);
@@ -356,6 +362,7 @@ pub(super) async fn serve_broker_thread(
         if quit.load(Ordering::Relaxed) {
             break;
         }
+        let waiting_for_check = checking.is_some();
         // Sleep until something here is due: the next policy re-check, or an
         // invocation about to expire. Everything else the turn handles wakes
         // it at once: queued directory work, in-process api calls and quit
@@ -364,9 +371,15 @@ pub(super) async fn serve_broker_thread(
         // `policy_turn`; connected apps run as
         // tasks of this LocalSet.
         let now = tilo_clock::now();
-        let mut recheck = policy.due(now, tilo_identity::policy_change::epoch());
+        // While a check runs beside the turn, the turn waits for it rather than for a deadline
+        // that is already due: waking for it now would re-check it every turn until it reports.
+        let mut recheck = if waiting_for_check {
+            None
+        } else {
+            policy.due(now, tilo_identity::policy_change::epoch())
+        };
         let armed = policy_watch.arm();
-        if recheck.is_none() && armed != policy.epoch() {
+        if recheck.is_none() && !waiting_for_check && armed != policy.epoch() {
             // Announced between the checks above and arming: nothing will
             // wake the turn for it.
             recheck = Some(now);
@@ -374,6 +387,21 @@ pub(super) async fn serve_broker_thread(
         let deadline = broker_turn_deadline(recheck, state.next_invocation_deadline());
         let stream = tokio::select! {
             biased;
+            checked = async {
+                match checking.as_mut() {
+                    Some(check) => (&mut *check).await,
+                    None => std::future::pending().await,
+                }
+            }, if waiting_for_check => {
+                checking = None;
+                match checked {
+                    Ok((finished, epoch, clocked)) => policy.checked(finished, epoch, clocked),
+                    Err(error) => {
+                        tracing::warn!(%error, "the policy check stopped before it answered");
+                    }
+                }
+                continue;
+            },
             () = sleep_until(deadline), if deadline.is_some() => {
                 // Expiration must not depend on a caller polling
                 // status: completion waiters deserve a terminal
@@ -631,7 +659,13 @@ impl AppBrokerState {
         let opens = self.workspace_opens.next_deadline();
         let pending = self.pending_invocations.lock().ok()?;
         pending
-            .values()
+            .iter()
+            // An outcome whose journal write is under way is left in place by expiry
+            // ([`Self::expire_stale_invocations_at`]), so its deadline is none the turn acts
+            // on: a turn woken for one that has already passed would wake again the moment it
+            // ended, over and over, never parking.
+            .filter(|(id, _)| !self.committing(**id))
+            .map(|(_, invocation)| invocation)
             .filter(|invocation| !self.held_by_job(&invocation.update.invocation()))
             .filter_map(|invocation| {
                 let idle_at = invocation
