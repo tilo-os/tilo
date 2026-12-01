@@ -1,4 +1,28 @@
 {
+  "so.tilo.activity activity.window#activate-window": {
+    "to": "so.tilo.activity tl.so.tilo.activity#activate-window",
+    "test": "crates/desktop/session/tests/shell.rs::a_press_on_a_launcher_row_brings_its_window_front"
+  },
+  "so.tilo.activity activity.window#checkpoint": {
+    "to": "so.tilo.activity tl.so.tilo.activity#checkpoint",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.activity activity.window#diff": {
+    "to": "so.tilo.activity tl.so.tilo.activity#diff",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.activity activity.window#history": {
+    "to": "so.tilo.activity tl.so.tilo.activity#history",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.activity activity.window#read": {
+    "to": "so.tilo.activity tl.so.tilo.activity.Window#read",
+    "test": "crates/lang/tilolang-tilo/tests/activity.rs::a_history_it_could_not_read_says_which_records_and_how_many_it_left_out"
+  },
+  "so.tilo.activity activity.window#redo": {
+    "to": "so.tilo.activity tl.so.tilo.activity#redo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/undo.rs::a_note_window_offers_the_undo_its_instance_can_take_back"
+  },
   "so.tilo.activity activity.window#refresh-source": {
     "to": "so.tilo.activity workspace.activity#source",
     "test": "crates/lang/tilolang-tilo/tests/activity.rs::a_morning_source_opens_refreshes_and_is_removed"
@@ -6,6 +30,26 @@
   "so.tilo.activity activity.window#remove-source": {
     "to": "so.tilo.activity workspace.activity#source",
     "test": "crates/lang/tilolang-tilo/tests/activity.rs::a_morning_source_opens_refreshes_and_is_removed"
+  },
+  "so.tilo.activity activity.window#restore": {
+    "to": "so.tilo.activity tl.so.tilo.activity#restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.activity activity.window#restore-reviewed": {
+    "to": "so.tilo.activity tl.so.tilo.activity#restore-reviewed",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.activity activity.window#review-restore": {
+    "to": "so.tilo.activity tl.so.tilo.activity#review-restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.activity activity.window#share-link": {
+    "to": "so.tilo.activity tl.so.tilo.activity.Window#share-link",
+    "test": "crates/lang/tilolang-tilo/tests/chat_copylink.rs::a_messages_menu_copies_its_link"
+  },
+  "so.tilo.activity activity.window#undo": {
+    "to": "so.tilo.activity tl.so.tilo.activity#undo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
   },
   "so.tilo.agent applications.app#open": {
     "to": "so.tilo.chat tl.so.tilo.chat.Conversations#show-sub_agents",
@@ -19,6 +63,10 @@
     "to": "so.tilo.chat tl.so.tilo.chat.Conversations#show-sub_agents",
     "test": "crates/lang/tilolang-process/tests/window/hosted/chat.rs::a_first_workspace_lists_the_workspaces_agent"
   },
+  "so.tilo.browser browser.application#activate-window": {
+    "to": "so.tilo.browser tl.so.tilo.browser#activate-window",
+    "test": "crates/desktop/session/tests/shell.rs::a_press_on_a_launcher_row_brings_its_window_front"
+  },
   "so.tilo.browser browser.application#add-bookmark": {
     "to": "so.tilo.browser tl.so.tilo.browser.Browser#bookmark",
     "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_4"
@@ -27,9 +75,417 @@
     "to": "so.tilo.browser tl.so.tilo.browser.Browser#bookmark",
     "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_4"
   },
+  "so.tilo.browser browser.application#checkpoint": {
+    "to": "so.tilo.browser tl.so.tilo.browser#checkpoint",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.browser browser.application#diff": {
+    "to": "so.tilo.browser tl.so.tilo.browser#diff",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.browser browser.application#history": {
+    "to": "so.tilo.browser tl.so.tilo.browser#history",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.browser browser.application#open": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#open",
+    "test": "crates/core/session-client/tests/voice_browsers.rs::holds_call_keys"
+  },
+  "so.tilo.browser browser.application#redo": {
+    "to": "so.tilo.browser tl.so.tilo.browser#redo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/undo.rs::a_note_window_offers_the_undo_its_instance_can_take_back"
+  },
+  "so.tilo.browser browser.application#restore": {
+    "to": "so.tilo.browser tl.so.tilo.browser#restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.browser browser.application#restore-reviewed": {
+    "to": "so.tilo.browser tl.so.tilo.browser#restore-reviewed",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.browser browser.application#review-restore": {
+    "to": "so.tilo.browser tl.so.tilo.browser#review-restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.browser browser.application#share-link": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#share-link",
+    "test": "crates/lang/tilolang-tilo/tests/chat_copylink.rs::a_messages_menu_copies_its_link"
+  },
+  "so.tilo.browser browser.application#undo": {
+    "to": "so.tilo.browser tl.so.tilo.browser#undo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
+  },
   "so.tilo.browser browser.page#bookmark-personal-page": {
     "to": "so.tilo.browser tl.so.tilo.browser.Browser#bookmark",
     "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_4"
+  },
+  "so.tilo.browser browser.page#find-page-element": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#find_page_element",
+    "test": "crates/core/tilo-runtime/tests/keep/hosted_browser.rs::receipt_of"
+  },
+  "so.tilo.browser browser.page#scroll-page": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#scroll_page",
+    "test": "crates/core/tilo-runtime/tests/keep/hosted_browser.rs::receipt_of"
+  },
+  "so.tilo.calendar calendar.calendar#activate-window": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar#activate-window",
+    "test": "crates/desktop/session/tests/shell.rs::a_press_on_a_launcher_row_brings_its_window_front"
+  },
+  "so.tilo.calendar calendar.calendar#checkpoint": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar#checkpoint",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.calendar calendar.calendar#diff": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar#diff",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.calendar calendar.calendar#history": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar#history",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.calendar calendar.calendar#open": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#open",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/calendar.rs::a_new_events_title_takes_the_keys_typed_after_a_click_in_it"
+  },
+  "so.tilo.calendar calendar.calendar#read": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#read",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::assistant_of"
+  },
+  "so.tilo.calendar calendar.calendar#redo": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar#redo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/undo.rs::a_note_window_offers_the_undo_its_instance_can_take_back"
+  },
+  "so.tilo.calendar calendar.calendar#restore": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar#restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.calendar calendar.calendar#restore-reviewed": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar#restore-reviewed",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.calendar calendar.calendar#review-restore": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar#review-restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.calendar calendar.calendar#share-link": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#share-link",
+    "test": "crates/lang/tilolang-tilo/tests/chat_copylink.rs::a_messages_menu_copies_its_link"
+  },
+  "so.tilo.calendar calendar.calendar#undo": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar#undo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
+  },
+  "so.tilo.calendar calendar.collection#open": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendar#open",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/calendar.rs::a_new_events_title_takes_the_keys_typed_after_a_click_in_it"
+  },
+  "so.tilo.chat chat.messages#checkpoint": {
+    "to": "so.tilo.chat tl.so.tilo.chat#checkpoint",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.chat chat.messages#redo": {
+    "to": "so.tilo.chat tl.so.tilo.chat#redo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/undo.rs::a_note_window_offers_the_undo_its_instance_can_take_back"
+  },
+  "so.tilo.chat chat.messages#restore": {
+    "to": "so.tilo.chat tl.so.tilo.chat#restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.chat chat.messages#undo": {
+    "to": "so.tilo.chat tl.so.tilo.chat#undo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
+  },
+  "so.tilo.chat chat.workspace#activate-window": {
+    "to": "so.tilo.chat tl.so.tilo.chat#activate-window",
+    "test": "crates/desktop/session/tests/shell.rs::a_press_on_a_launcher_row_brings_its_window_front"
+  },
+  "so.tilo.chat chat.workspace#checkpoint": {
+    "to": "so.tilo.chat tl.so.tilo.chat#checkpoint",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.chat chat.workspace#delete-category": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#delete_category",
+    "test": "crates/lang/tilolang-tilo/tests/chat.rs::what_each_change_did_is_a_sentence_the_history_reads"
+  },
+  "so.tilo.chat chat.workspace#delete-channel": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#delete_channel",
+    "test": "crates/lang/tilolang-tilo/tests/chat.rs::what_each_change_did_is_a_sentence_the_history_reads"
+  },
+  "so.tilo.chat chat.workspace#diff": {
+    "to": "so.tilo.chat tl.so.tilo.chat#diff",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.chat chat.workspace#history": {
+    "to": "so.tilo.chat tl.so.tilo.chat#history",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.chat chat.workspace#open": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#open",
+    "test": "crates/desktop/session/tests/chat_2x2.rs::choose"
+  },
+  "so.tilo.chat chat.workspace#read": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#read",
+    "test": "crates/lang/tilolang-tilo/tests/chat.rs::the_conversations_of_chat_before_channels_open_as_channels_saying_what_they_said"
+  },
+  "so.tilo.chat chat.workspace#redo": {
+    "to": "so.tilo.chat tl.so.tilo.chat#redo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/undo.rs::a_note_window_offers_the_undo_its_instance_can_take_back"
+  },
+  "so.tilo.chat chat.workspace#restore": {
+    "to": "so.tilo.chat tl.so.tilo.chat#restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.chat chat.workspace#restore-reviewed": {
+    "to": "so.tilo.chat tl.so.tilo.chat#restore-reviewed",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.chat chat.workspace#review-restore": {
+    "to": "so.tilo.chat tl.so.tilo.chat#review-restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.chat chat.workspace#share-link": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#share-link",
+    "test": "crates/lang/tilolang-tilo/tests/chat_copylink.rs::a_messages_menu_copies_its_link"
+  },
+  "so.tilo.chat chat.workspace#undo": {
+    "to": "so.tilo.chat tl.so.tilo.chat#undo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
+  },
+  "so.tilo.chat chat.workspace.channels#delete-channel": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#delete_channel",
+    "test": "crates/lang/tilolang-tilo/tests/chat.rs::what_each_change_did_is_a_sentence_the_history_reads"
+  },
+  "so.tilo.chat chat.workspace.channels#open": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#open",
+    "test": "crates/desktop/session/tests/chat_2x2.rs::choose"
+  },
+  "so.tilo.chat chat.workspace.channels#read": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#read",
+    "test": "crates/lang/tilolang-tilo/tests/chat.rs::the_conversations_of_chat_before_channels_open_as_channels_saying_what_they_said"
+  },
+  "so.tilo.chat chat.workspace.channels#share-link": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#share-link",
+    "test": "crates/lang/tilolang-tilo/tests/chat_copylink.rs::a_messages_menu_copies_its_link"
+  },
+  "so.tilo.code-editor code_editor.project#activate-window": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor#activate-window",
+    "test": "crates/desktop/session/tests/shell.rs::a_press_on_a_launcher_row_brings_its_window_front"
+  },
+  "so.tilo.code-editor code_editor.project#checkpoint": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor#checkpoint",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.code-editor code_editor.project#diff": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor#diff",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.code-editor code_editor.project#history": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor#history",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.code-editor code_editor.project#open": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#open",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/code_editor.rs::key_by_key_typing_into_a_files_code_reaches_the_file_around_an_edit_from_elsewhere"
+  },
+  "so.tilo.code-editor code_editor.project#read": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#read",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/code_editor.rs::read_field"
+  },
+  "so.tilo.code-editor code_editor.project#redo": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor#redo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/undo.rs::a_note_window_offers_the_undo_its_instance_can_take_back"
+  },
+  "so.tilo.code-editor code_editor.project#restore": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor#restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.code-editor code_editor.project#restore-reviewed": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor#restore-reviewed",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.code-editor code_editor.project#review-restore": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor#review-restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.code-editor code_editor.project#share-link": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#share-link",
+    "test": "crates/lang/tilolang-tilo/tests/chat_copylink.rs::a_messages_menu_copies_its_link"
+  },
+  "so.tilo.code-editor code_editor.project#undo": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor#undo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
+  },
+  "so.tilo.file-explorer files.entry#open": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Session#open",
+    "test": "crates/desktop/session/tests/clipboard_files.rs::a_file_that_cannot_be_read_is_reported_and_the_rest_of_the_paste_lands"
+  },
+  "so.tilo.file-explorer files.entry#rename": {
+    "to": "so.tilo.file-explorer files.folder#rename",
+    "test": "crates/os/daemon/tests/language/files_paths.rs::a_devices_agent_keeps_a_folder_for_a_task_by_paths_in_the_workspace"
+  },
+  "so.tilo.file-explorer files.entry#trash": {
+    "to": "so.tilo.file-explorer files.folder#trash",
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::a_file_is_offered_the_saved_shortcuts_that_run_on_it_and_one_runs_on_it"
+  },
+  "so.tilo.file-explorer files.folder#activate-window": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer#activate-window",
+    "test": "crates/desktop/session/tests/shell.rs::a_press_on_a_launcher_row_brings_its_window_front"
+  },
+  "so.tilo.file-explorer files.folder#back": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#back",
+    "test": "crates/core/fs/tests/files_mount.rs::the_mount_serves_the_workspace_the_session_shows"
+  },
+  "so.tilo.file-explorer files.folder#checkpoint": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer#checkpoint",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.file-explorer files.folder#diff": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer#diff",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.file-explorer files.folder#empty-trash": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#empty_trash",
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::copy_all"
+  },
+  "so.tilo.file-explorer files.folder#history": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer#history",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.file-explorer files.folder#paste": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#paste",
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::an_entry_cut_from_one_folder_moves_to_another_and_keeps_its_name"
+  },
+  "so.tilo.file-explorer files.folder#read": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#read",
+    "test": "crates/core/fs/tests/files_mount.rs::the_mount_serves_the_workspace_the_session_shows"
+  },
+  "so.tilo.file-explorer files.folder#redo": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer#redo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/undo.rs::a_note_window_offers_the_undo_its_instance_can_take_back"
+  },
+  "so.tilo.file-explorer files.folder#restore-reviewed": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer#restore-reviewed",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.file-explorer files.folder#review-restore": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer#review-restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.file-explorer files.folder#select-all": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#select_all",
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::a_name_the_folder_holds_is_asked_about_and_answered"
+  },
+  "so.tilo.file-explorer files.folder#share-link": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#share-link",
+    "test": "crates/lang/tilolang-tilo/tests/chat_copylink.rs::a_messages_menu_copies_its_link"
+  },
+  "so.tilo.file-explorer files.folder.places#open": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Session#open",
+    "test": "crates/desktop/session/tests/clipboard_files.rs::a_file_that_cannot_be_read_is_reported_and_the_rest_of_the_paste_lands"
+  },
+  "so.tilo.file-explorer files.folder.places#read": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#read",
+    "test": "crates/core/fs/tests/files_mount.rs::the_mount_serves_the_workspace_the_session_shows"
+  },
+  "so.tilo.file-explorer files.folder.places#share-link": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#share-link",
+    "test": "crates/lang/tilolang-tilo/tests/chat_copylink.rs::a_messages_menu_copies_its_link"
+  },
+  "so.tilo.file-explorer files.place#open": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Session#open",
+    "test": "crates/desktop/session/tests/clipboard_files.rs::a_file_that_cannot_be_read_is_reported_and_the_rest_of_the_paste_lands"
+  },
+  "so.tilo.file-explorer files.tree#trash": {
+    "to": "so.tilo.file-explorer files.folder#trash",
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::a_file_is_offered_the_saved_shortcuts_that_run_on_it_and_one_runs_on_it"
+  },
+  "so.tilo.file-explorer tilo.host.zoom#zoom-in": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#zoom_in",
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::a_picture_shows_the_preview_the_device_made_and_the_entries_draw_larger_or_smaller"
+  },
+  "so.tilo.file-explorer tilo.host.zoom#zoom-out": {
+    "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#zoom_out",
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::a_picture_shows_the_preview_the_device_made_and_the_entries_draw_larger_or_smaller"
+  },
+  "so.tilo.lang.chat applications.app#open": {
+    "to": "so.tilo.chat applications.app#open",
+    "test": "crates/desktop/session/tests/chat_2x2.rs::choose"
+  },
+  "so.tilo.lang.chat tl.host#catalogue": {
+    "to": "so.tilo.chat tl.host#catalogue",
+    "test": "crates/lang/tilolang-tilo/tests/chat_calls.rs::how_loud_someone_plays_is_this_devices_own_and_plays_at_once_and_on_joining"
+  },
+  "so.tilo.lang.chat tl.so.tilo.lang.chat#activate-window": {
+    "to": "so.tilo.chat tl.so.tilo.chat#activate-window",
+    "test": "crates/desktop/session/tests/shell.rs::a_press_on_a_launcher_row_brings_its_window_front"
+  },
+  "so.tilo.lang.chat tl.so.tilo.lang.chat#delete": {
+    "to": "so.tilo.chat tl.so.tilo.chat#delete",
+    "test": "crates/lang/tilolang-tilo/tests/chat.rs::two_people_reacting_at_once_both_stay_and_a_second_press_takes_yours_back"
+  },
+  "so.tilo.lang.chat tl.so.tilo.lang.chat#history": {
+    "to": "so.tilo.chat tl.so.tilo.chat#history",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.lang.chat tl.so.tilo.lang.chat#read": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#read",
+    "test": "crates/lang/tilolang-tilo/tests/chat.rs::the_conversations_of_chat_before_channels_open_as_channels_saying_what_they_said"
+  },
+  "so.tilo.lang.chat tl.so.tilo.lang.chat#redo": {
+    "to": "so.tilo.chat tl.so.tilo.chat#redo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/undo.rs::a_note_window_offers_the_undo_its_instance_can_take_back"
+  },
+  "so.tilo.lang.chat tl.so.tilo.lang.chat#send": {
+    "to": "so.tilo.chat tl.so.tilo.chat#send",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/chat.rs::a_message_a_signed_press_sends_is_its_persons_and_theirs_to_edit"
+  },
+  "so.tilo.lang.chat tl.so.tilo.lang.chat#send_view": {
+    "to": "so.tilo.chat tl.so.tilo.chat#send_view",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/chat.rs::agent_sends_view"
+  },
+  "so.tilo.lang.chat tl.so.tilo.lang.chat#start_thread": {
+    "to": "so.tilo.chat tl.so.tilo.chat#start_thread",
+    "test": "crates/lang/tilolang-tilo/tests/chat.rs::a_channel_lists_its_threads_and_opening_one_opens_it"
+  },
+  "so.tilo.lang.chat tl.so.tilo.lang.chat#undo": {
+    "to": "so.tilo.chat tl.so.tilo.chat#undo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
+  },
+  "so.tilo.lang.chat tl.so.tilo.lang.chat.Conversations#message_person": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#message_person",
+    "test": "crates/desktop/session/tests/chat_2x2.rs::refusal"
+  },
+  "so.tilo.lang.chat tl.so.tilo.lang.chat.Conversations#new_category": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#new_category",
+    "test": "crates/lang/tilolang-tilo/tests/chat.rs::a_channels_name_topic_and_place_are_the_moderators_to_change"
+  },
+  "so.tilo.lang.chat tl.so.tilo.lang.chat.Conversations#new_channel": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#new_channel",
+    "test": "crates/lang/tilolang-process/tests/process/chat.rs::a_members_picture_reaches_another_members_view_of_an_earlier_message"
+  },
+  "so.tilo.lang.chat tl.so.tilo.lang.chat.Conversations#open": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#open",
+    "test": "crates/desktop/session/tests/chat_2x2.rs::choose"
+  },
+  "so.tilo.lang.chat tl.so.tilo.lang.chat.Conversations#read": {
+    "to": "so.tilo.chat tl.so.tilo.chat.Conversations#read",
+    "test": "crates/lang/tilolang-tilo/tests/chat.rs::the_conversations_of_chat_before_channels_open_as_channels_saying_what_they_said"
+  },
+  "so.tilo.lang.tasks tl.so.tilo.lang.tasks#activate-window": {
+    "to": "so.tilo.tasks tl.so.tilo.tasks#activate-window",
+    "test": "crates/desktop/session/tests/shell.rs::a_press_on_a_launcher_row_brings_its_window_front"
+  },
+  "so.tilo.lang.tasks tl.so.tilo.lang.tasks#history": {
+    "to": "so.tilo.tasks tl.so.tilo.tasks#history",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.lang.tasks tl.so.tilo.lang.tasks#redo": {
+    "to": "so.tilo.tasks tl.so.tilo.tasks#redo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/undo.rs::a_note_window_offers_the_undo_its_instance_can_take_back"
+  },
+  "so.tilo.lang.tasks tl.so.tilo.lang.tasks#undo": {
+    "to": "so.tilo.tasks tl.so.tilo.tasks#undo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
   },
   "so.tilo.mail mail.mailbox#cancel-send": {
     "to": "so.tilo.mail tl.so.tilo.mail.Draft#undo_send",
@@ -163,6 +619,98 @@
     "to": "so.tilo.notes tl.so.tilo.notes.Note#tag",
     "test": "crates/lang/tilolang-tilo/tests/notes.rs::e2e_notes_1"
   },
+  "so.tilo.pdf-viewer pdf.document#activate-window": {
+    "to": "so.tilo.pdf-viewer tl.so.tilo.pdf-viewer#activate-window",
+    "test": "crates/desktop/session/tests/shell.rs::a_press_on_a_launcher_row_brings_its_window_front"
+  },
+  "so.tilo.pdf-viewer pdf.document#checkpoint": {
+    "to": "so.tilo.pdf-viewer tl.so.tilo.pdf-viewer#checkpoint",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.pdf-viewer pdf.document#diff": {
+    "to": "so.tilo.pdf-viewer tl.so.tilo.pdf-viewer#diff",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.pdf-viewer pdf.document#history": {
+    "to": "so.tilo.pdf-viewer tl.so.tilo.pdf-viewer#history",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.pdf-viewer pdf.document#redo": {
+    "to": "so.tilo.pdf-viewer tl.so.tilo.pdf-viewer#redo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/undo.rs::a_note_window_offers_the_undo_its_instance_can_take_back"
+  },
+  "so.tilo.pdf-viewer pdf.document#restore": {
+    "to": "so.tilo.pdf-viewer tl.so.tilo.pdf-viewer#restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.pdf-viewer pdf.document#restore-reviewed": {
+    "to": "so.tilo.pdf-viewer tl.so.tilo.pdf-viewer#restore-reviewed",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.pdf-viewer pdf.document#review-restore": {
+    "to": "so.tilo.pdf-viewer tl.so.tilo.pdf-viewer#review-restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.pdf-viewer pdf.document#share-link": {
+    "to": "so.tilo.pdf-viewer tl.so.tilo.pdf-viewer.Library#share-link",
+    "test": "crates/lang/tilolang-tilo/tests/chat_copylink.rs::a_messages_menu_copies_its_link"
+  },
+  "so.tilo.pdf-viewer pdf.document#undo": {
+    "to": "so.tilo.pdf-viewer tl.so.tilo.pdf-viewer#undo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
+  },
+  "so.tilo.pdf-viewer pdf.signature-profile#redo": {
+    "to": "so.tilo.pdf-viewer tl.so.tilo.pdf-viewer#redo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/undo.rs::a_note_window_offers_the_undo_its_instance_can_take_back"
+  },
+  "so.tilo.pdf-viewer pdf.signature-profile#undo": {
+    "to": "so.tilo.pdf-viewer tl.so.tilo.pdf-viewer#undo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
+  },
+  "so.tilo.photos photos.library#activate-window": {
+    "to": "so.tilo.photos tl.so.tilo.photos#activate-window",
+    "test": "crates/desktop/session/tests/shell.rs::a_press_on_a_launcher_row_brings_its_window_front"
+  },
+  "so.tilo.photos photos.library#checkpoint": {
+    "to": "so.tilo.photos tl.so.tilo.photos#checkpoint",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.photos photos.library#diff": {
+    "to": "so.tilo.photos tl.so.tilo.photos#diff",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.photos photos.library#history": {
+    "to": "so.tilo.photos tl.so.tilo.photos#history",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.photos photos.library#read": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#read",
+    "test": "crates/lang/tilolang-process/tests/process/photos_remove.rs::photos"
+  },
+  "so.tilo.photos photos.library#redo": {
+    "to": "so.tilo.photos tl.so.tilo.photos#redo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/undo.rs::a_note_window_offers_the_undo_its_instance_can_take_back"
+  },
+  "so.tilo.photos photos.library#restore": {
+    "to": "so.tilo.photos tl.so.tilo.photos#restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.photos photos.library#restore-reviewed": {
+    "to": "so.tilo.photos tl.so.tilo.photos#restore-reviewed",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.photos photos.library#review-restore": {
+    "to": "so.tilo.photos tl.so.tilo.photos#review-restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.photos photos.library#share-link": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#share-link",
+    "test": "crates/lang/tilolang-tilo/tests/chat_copylink.rs::a_messages_menu_copies_its_link"
+  },
+  "so.tilo.photos photos.library#undo": {
+    "to": "so.tilo.photos tl.so.tilo.photos#undo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
+  },
   "so.tilo.session activities.layer#activate-window": {
     "to": "so.tilo.session tl.so.tilo.shell.Shell#open_item",
     "description": "the open on a live card in quick settings",
@@ -218,9 +766,77 @@
     "description": "a live row is its resource (`tl:<app>:<id>`): its link is that resource's own",
     "test": "crates/lang/tilolang-service/tests/share.rs::every_resource_with_a_view_offers_its_link_and_the_host_mints_it"
   },
+  "so.tilo.session desktop:captures#open": {
+    "to": "so.tilo.session captures#open",
+    "test": "crates/desktop/session/tests/session.rs::a_desktop_chord_works_while_a_window_has_the_keyboard_and_the_window_never_sees_it"
+  },
+  "so.tilo.session desktop:captures#record": {
+    "to": "so.tilo.session captures#record",
+    "test": "crates/core/session-client/tests/session_store.rs::keeps_parts"
+  },
+  "so.tilo.session desktop:captures#screenshot": {
+    "to": "so.tilo.session captures#screenshot",
+    "test": "crates/desktop/session/tests/session.rs::a_login_the_daemon_did_not_start_says_so_and_logs_out"
+  },
   "so.tilo.session notifications.banners#open": {
     "to": "so.tilo.session notifications.banners#open-banner",
     "test": "crates/desktop/session/src/notifications/tests.rs::a_banner_dismisses_and_opens_through_its_published_actions"
+  },
+  "so.tilo.session notifications.banners#share-link": {
+    "to": "so.tilo.session tl.so.tilo.shell.Shell#share-link",
+    "test": "crates/lang/tilolang-tilo/tests/chat_copylink.rs::a_messages_menu_copies_its_link"
+  },
+  "so.tilo.session session#act": {
+    "to": "so.tilo.session so.tilo.session.notifications#act",
+    "test": "crates/desktop/session/tests/session.rs::taken_actions"
+  },
+  "so.tilo.session session#clear": {
+    "to": "so.tilo.session so.tilo.session.notifications#clear",
+    "test": "crates/integrations/mail-session/tests/host_mail_session.rs::a_message_leaves_though_its_copy_cannot_be_filed"
+  },
+  "so.tilo.session session#copy": {
+    "to": "so.tilo.session so.tilo.session.clipboard#copy",
+    "test": "crates/desktop/session/tests/session.rs::a_copy_is_kept_across_a_restart_and_pasted_into_the_app_in_front"
+  },
+  "so.tilo.session session#lock": {
+    "to": "so.tilo.session so.tilo.session.screen#lock",
+    "test": "crates/desktop/session/tests/session.rs::a_session_in_a_window_takes_no_power_on_its_host"
+  },
+  "so.tilo.session session#log-out": {
+    "to": "so.tilo.session so.tilo.session.screen#log-out",
+    "test": "crates/desktop/session/tests/session.rs::a_session_in_a_window_takes_no_power_on_its_host"
+  },
+  "so.tilo.session session#paste": {
+    "to": "so.tilo.session so.tilo.session.clipboard#paste",
+    "test": "crates/desktop/session/tests/session.rs::a_copy_is_kept_across_a_restart_and_pasted_into_the_app_in_front"
+  },
+  "so.tilo.session session#pin": {
+    "to": "so.tilo.session so.tilo.session.clipboard#pin",
+    "test": "crates/core/tilo-live/tests/live_session.rs::keys"
+  },
+  "so.tilo.session session#power-menu": {
+    "to": "so.tilo.session so.tilo.session.screen#power-menu",
+    "test": "crates/desktop/session/tests/session.rs::a_session_in_a_window_takes_no_power_on_its_host"
+  },
+  "so.tilo.session session#remove": {
+    "to": "so.tilo.session so.tilo.session.clipboard#remove",
+    "test": "crates/core/tilo-live/tests/live_session.rs::admitted"
+  },
+  "so.tilo.session session#toggle": {
+    "to": "so.tilo.session so.tilo.session.magnifier#toggle",
+    "test": "crates/desktop/session/tests/session.rs::the_magnifier_zooms_the_screen_about_the_pointer_by_its_actions"
+  },
+  "so.tilo.session session#toggle-touchpad": {
+    "to": "so.tilo.session so.tilo.session.input#toggle-touchpad",
+    "test": "crates/desktop/session/tests/session.rs::displays_reading"
+  },
+  "so.tilo.session session#zoom-in": {
+    "to": "so.tilo.session so.tilo.session.magnifier#zoom-in",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
+  },
+  "so.tilo.session session#zoom-out": {
+    "to": "so.tilo.session so.tilo.session.magnifier#zoom-out",
+    "test": "crates/lang/tilolang-tilo/tests/code_editor.rs::e2e_code_editor_3"
   },
   "so.tilo.session tilo.control#invoke": {
     "to": "tilo.invocations workspace.invocations#resolve",
@@ -254,6 +870,114 @@
   "so.tilo.settings settings.mcp-server#undo": {
     "to": "tilo.invocations workspace.invocations#resolve",
     "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
+  },
+  "so.tilo.settings settings.root#activate-window": {
+    "to": "so.tilo.settings tl.so.tilo.settings#activate-window",
+    "test": "crates/desktop/session/tests/shell.rs::a_press_on_a_launcher_row_brings_its_window_front"
+  },
+  "so.tilo.settings settings.root#checkpoint": {
+    "to": "so.tilo.settings tl.so.tilo.settings#checkpoint",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.settings settings.root#diff": {
+    "to": "so.tilo.settings tl.so.tilo.settings#diff",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.settings settings.root#history": {
+    "to": "so.tilo.settings tl.so.tilo.settings#history",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.settings settings.root#open": {
+    "to": "so.tilo.settings tl.so.tilo.settings.Settings#open",
+    "test": "crates/desktop/session/tests/display_settings.rs::asking"
+  },
+  "so.tilo.settings settings.root#outline": {
+    "to": "so.tilo.settings tl.so.tilo.settings#outline",
+    "test": "crates/lang/tilolang-tilo/tests/settings_input.rs::publish_keyboard"
+  },
+  "so.tilo.settings settings.root#read": {
+    "to": "so.tilo.settings tl.so.tilo.settings.Settings#read",
+    "test": "crates/lang/tilolang-tilo/tests/settings_workspace.rs::me"
+  },
+  "so.tilo.settings settings.root#restore": {
+    "to": "so.tilo.settings tl.so.tilo.settings#restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.settings settings.root#restore-reviewed": {
+    "to": "so.tilo.settings tl.so.tilo.settings#restore-reviewed",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.settings settings.root#review-restore": {
+    "to": "so.tilo.settings tl.so.tilo.settings#review-restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.settings settings.root#share-link": {
+    "to": "so.tilo.settings tl.so.tilo.settings.Settings#share-link",
+    "test": "crates/lang/tilolang-tilo/tests/chat_copylink.rs::a_messages_menu_copies_its_link"
+  },
+  "so.tilo.settings settings.root#show-setting": {
+    "to": "so.tilo.settings tl.so.tilo.settings#show_setting",
+    "test": "crates/lang/tilolang-tilo/tests/settings_panes.rs::a_setting_opens_the_pane_it_is_on_and_a_page_its_own"
+  },
+  "so.tilo.sheets sheets.workbook#activate-window": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets#activate-window",
+    "test": "crates/desktop/session/tests/shell.rs::a_press_on_a_launcher_row_brings_its_window_front"
+  },
+  "so.tilo.sheets sheets.workbook#checkpoint": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets#checkpoint",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.sheets sheets.workbook#diff": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets#diff",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.sheets sheets.workbook#history": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets#history",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.sheets sheets.workbook#open": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets.Workbook#open",
+    "test": "crates/desktop/session/tests/sheets.rs::up"
+  },
+  "so.tilo.sheets sheets.workbook#read": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets.Workbook#read",
+    "test": "crates/desktop/session/tests/app_sheets.rs::a_registry_that_does_not_read_back_says_nothing_was_removed"
+  },
+  "so.tilo.sheets sheets.workbook#redo": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets#redo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/undo.rs::a_note_window_offers_the_undo_its_instance_can_take_back"
+  },
+  "so.tilo.sheets sheets.workbook#restore": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets#restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.sheets sheets.workbook#restore-reviewed": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets#restore-reviewed",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.sheets sheets.workbook#review-restore": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets#review-restore",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back"
+  },
+  "so.tilo.sheets sheets.workbook#share-link": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets.Workbook#share-link",
+    "test": "crates/lang/tilolang-tilo/tests/chat_copylink.rs::a_messages_menu_copies_its_link"
+  },
+  "so.tilo.sheets sheets.workbook#undo": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets#undo",
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
+  },
+  "so.tilo.sheets sheets.workbook.sheets#open": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets.Sheet#open",
+    "test": "crates/desktop/session/tests/sheets.rs::up"
+  },
+  "so.tilo.sheets sheets.workbook.sheets#read": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets.Workbook#read",
+    "test": "crates/desktop/session/tests/app_sheets.rs::a_registry_that_does_not_read_back_says_nothing_was_removed"
+  },
+  "so.tilo.sheets sheets.workbook.sheets#share-link": {
+    "to": "so.tilo.sheets tl.so.tilo.sheets.Workbook#share-link",
+    "test": "crates/lang/tilolang-tilo/tests/chat_copylink.rs::a_messages_menu_copies_its_link"
   },
   "so.tilo.tasks tasks.issues#activate-window": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#activate-window",
