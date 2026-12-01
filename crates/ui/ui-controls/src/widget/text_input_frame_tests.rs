@@ -530,3 +530,333 @@ tilo_test_env::scenario! {
     }
 
 }
+
+/// A field's edge is what a person finds before they type in it, so it clears the non-text floor
+/// against the field's own fill and the ground it stands on, in every non-forced theme and on
+/// every ground a host re-points (content, sidebar, inspector, overlay). The ratios are read from
+/// the painted frame in RGB, not recomputed from the tokens.
+///
+/// Each state takes exactly one edge: a rejected value takes danger ink, a focused field the focus
+/// ring, a theme that declares its own border that border; otherwise an enabled, editable field
+/// takes the rest hairline. A disabled or read-only field takes none of its own, so where the
+/// hairline would sit the pixel is the fill: no edge at the non-text floor, and no hairline drawn
+/// over a ring, a danger border or a declared border. The hairline is measured against the ground
+/// and both faces the well can show, resolved opaque on the ground from the resting fill, so it
+/// reads at the floor in rest and hover alike and hover draws exactly the same edge pixels while
+/// only the well beneath lifts.
+#[test]
+fn a_fields_edge_reads_on_its_fill_and_ground_in_every_theme() {
+    use tilo_ui_base::a11y::contrast_ratio;
+    use tilo_ui_base::offscreen::OffscreenRenderer;
+    use tilo_ui_base::surface::border;
+    use tilo_ui_base::theme::ALL_PRESETS_FOR_TEST;
+    use tilo_ui_base::tokens::colors::{NON_TEXT_MIN_CONTRAST as FLOOR, composite};
+    const WIDTH: u32 = 160;
+    const HEIGHT: u32 = 48;
+    // A field with ground on every side, so an edge pixel and the ground beside it sit clear of
+    // the rounded corners.
+    const FIELD: Rect = Rect::new(8.0, 8.0, 152.0, 40.0);
+    // The rim a stroke paints, one pixel inside each side an edge stands on.
+    const EDGES: [(u32, u32); 4] = [(8, 24), (151, 24), (80, 8), (80, 39)];
+    const FILL: (u32, u32) = (80, 24);
+    const GROUND: (u32, u32) = (2, 24);
+    // A rasterizer may round a fully covered pixel by a step; anything larger is a different ink.
+    const TOLERANCE: u8 = 2;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut renderer = OffscreenRenderer::new(WIDTH, HEIGHT);
+    let mut failures = Vec::new();
+    println!(
+        "{:<22} {:<8} rest fill/ground  hover fill/ground  focus  invalid disabled read-only",
+        "theme", "ground"
+    );
+    for theme in ALL_PRESETS_FOR_TEST.iter().map(|f| f()) {
+        if theme.colors_are_forced() {
+            continue;
+        }
+        let s = &theme.tokens.colors.surfaces;
+        for (ground_name, ground) in [
+            ("content", s.content),
+            ("sidebar", s.sidebar),
+            ("inspector", s.inspector),
+            ("overlay", s.overlay),
+        ] {
+            let on = theme.on_ground(ground);
+            let colors = &on.tokens.colors;
+            let rest = colors.surfaces.raised;
+            let bordered = border(&on).is_some();
+            let shape = RoundedRect::from_rect(FIELD, f64::from(on.tokens.radii.control));
+            let mut paint = |state: FieldState| {
+                let mut scene = Scene::new();
+                paint_field_chrome(&mut scene, Affine::IDENTITY, &on, &shape, state);
+                renderer.render(&scene, ground)
+            };
+            let pixel = |rgba: &[u8], (x, y): (u32, u32)| {
+                let (red, green, blue, _) = OffscreenRenderer::sample(rgba, WIDTH, x, y);
+                vello::peniko::Color::from_rgb8(red, green, blue)
+            };
+            let channel_gap = |a: vello::peniko::Color, b: vello::peniko::Color| {
+                a.r()
+                    .abs_diff(b.r())
+                    .max(a.g().abs_diff(b.g()))
+                    .max(a.b().abs_diff(b.b()))
+            };
+            // The hairline is resolved on the ground and left opaque; every other edge a field
+            // can take is opaque too, so a state's ink can be compared to the painted rim.
+            let hairline = composite(
+                tilo_ui_base::surface::edge_between(rest, colors.lift_on(rest, 0.5), ground),
+                ground,
+            );
+            let danger = colors.ink_on_any(&[rest, ground], colors.semantic.danger, FLOOR);
+            let declared = border(&on).map(|(_, ink)| ink);
+            let states = [
+                ("rest", FieldState::default()),
+                (
+                    "hover",
+                    FieldState {
+                        hovered: true,
+                        ..FieldState::default()
+                    },
+                ),
+                (
+                    "focus",
+                    FieldState {
+                        focused: true,
+                        ..FieldState::default()
+                    },
+                ),
+                (
+                    "invalid",
+                    FieldState {
+                        invalid: true,
+                        ..FieldState::default()
+                    },
+                ),
+                (
+                    "disabled",
+                    FieldState {
+                        disabled: true,
+                        ..FieldState::default()
+                    },
+                ),
+                (
+                    "read-only",
+                    FieldState {
+                        read_only: true,
+                        ..FieldState::default()
+                    },
+                ),
+            ];
+            let mut rest_seen: Option<Vec<vello::peniko::Color>> = None;
+            let mut printed_rest = Vec::new();
+            let mut printed_hover = Vec::new();
+            let mut printed_focus = 0.0_f64;
+            let mut printed_invalid = 0.0_f64;
+            let mut printed_disabled = 0.0_f64;
+            let mut printed_read_only = 0.0_f64;
+            for (state_name, state) in states {
+                let frame = paint(state);
+                let fill = pixel(&frame, FILL);
+                let ground_px = pixel(&frame, GROUND);
+                let seen: Vec<_> = EDGES.iter().map(|&at| pixel(&frame, at)).collect();
+                let edge_on_fill = seen
+                    .iter()
+                    .map(|edge| contrast_ratio(*edge, fill))
+                    .fold(f64::INFINITY, f64::min);
+                let edge_on_ground = seen
+                    .iter()
+                    .map(|edge| contrast_ratio(*edge, ground_px))
+                    .fold(f64::INFINITY, f64::min);
+                // The single arm `paint_field_chrome` takes for this state; a theme that
+                // declares its own border has that border standing under every state.
+                enum Arm {
+                    Hairline,
+                    Focus,
+                    Danger,
+                    Declared,
+                    DeclaredDimmed,
+                    None,
+                }
+                let arm = if state.invalid && !state.disabled {
+                    Arm::Danger
+                } else if state.focused && !state.disabled {
+                    Arm::Focus
+                } else if bordered && !state.disabled {
+                    Arm::Declared
+                } else if bordered {
+                    Arm::DeclaredDimmed
+                } else if !state.disabled && !state.read_only {
+                    Arm::Hairline
+                } else {
+                    Arm::None
+                };
+                match arm {
+                    Arm::Hairline => {
+                        // The line reads at the floor against the well it outlines and the
+                        // ground it stands on, and hover is the well lifting beneath the same
+                        // line, which the state below pins to the same pixels as rest.
+                        for (what, ratio) in
+                            [("its fill", edge_on_fill), ("its ground", edge_on_ground)]
+                        {
+                            if ratio < FLOOR {
+                                failures.push(format!(
+                                    "{} on {ground_name}, {state_name}: edge on {what} reads only {ratio:.2}:1",
+                                    theme.name
+                                ));
+                            }
+                        }
+                        for edge in &seen {
+                            if channel_gap(*edge, hairline) > TOLERANCE {
+                                failures.push(format!(
+                                    "{} on {ground_name}, {state_name}: edge is not the rest hairline {edge:?}",
+                                    theme.name
+                                ));
+                                break;
+                            }
+                        }
+                        if state_name == "rest" {
+                            rest_seen = Some(seen.clone());
+                            printed_rest = vec![edge_on_fill, edge_on_ground];
+                        } else {
+                            // Hover derives no edge of its own: the line holds still while the
+                            // well beneath it lifts, so both states paint the same rim pixels.
+                            if let Some(rest_edges) = &rest_seen {
+                                let moved = seen
+                                    .iter()
+                                    .zip(rest_edges)
+                                    .map(|(hover, rest)| channel_gap(*hover, *rest))
+                                    .max()
+                                    .unwrap_or(0);
+                                if moved > TOLERANCE {
+                                    failures.push(format!(
+                                        "{} on {ground_name}: the edge moves under the pointer ({moved})",
+                                        theme.name
+                                    ));
+                                }
+                            }
+                            printed_hover = vec![edge_on_fill, edge_on_ground];
+                        }
+                    }
+                    Arm::Focus | Arm::Danger | Arm::Declared => {
+                        let expected = match arm {
+                            Arm::Focus => colors.border_focus,
+                            Arm::Danger => danger,
+                            _ => declared.expect("a bordered theme declares an edge"),
+                        };
+                        if let Some(edge) = seen
+                            .iter()
+                            .find(|edge| channel_gap(**edge, expected) > TOLERANCE)
+                        {
+                            failures.push(format!(
+                                "{} on {ground_name}, {state_name}: {edge:?} is not the state's edge {expected:?}",
+                                theme.name
+                            ));
+                        }
+                        match state_name {
+                            "rest" => printed_rest = vec![edge_on_fill, edge_on_ground],
+                            "hover" => printed_hover = vec![edge_on_fill, edge_on_ground],
+                            "focus" => printed_focus = edge_on_ground,
+                            "invalid" => printed_invalid = edge_on_ground,
+                            "read-only" => printed_read_only = edge_on_ground,
+                            _ => {}
+                        }
+                    }
+                    Arm::DeclaredDimmed | Arm::None => {
+                        if edge_on_ground >= FLOOR {
+                            failures.push(format!(
+                                "{} on {ground_name}, {state_name}: shows an edge at the floor ({edge_on_ground:.2}:1)",
+                                theme.name
+                            ));
+                        }
+                        match state_name {
+                            "disabled" => printed_disabled = edge_on_ground,
+                            "read-only" => printed_read_only = edge_on_ground,
+                            "rest" => {
+                                printed_rest = vec![edge_on_fill, edge_on_ground];
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            println!(
+                "{:<22} {ground_name:<8} {:>5.2}/{:<5.2}      {:>5.2}/{:<5.2}      {:>5.2}  {:>5.2}  {:>5.2}   {:>5.2}",
+                theme.name,
+                printed_rest[0],
+                printed_rest[1],
+                printed_hover[0],
+                printed_hover[1],
+                printed_focus,
+                printed_invalid,
+                printed_disabled,
+                printed_read_only,
+            );
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "fields whose edge does not read:\n  {}",
+        failures.join("\n  ")
+    );
+}
+
+/// A read-only field's value invites no typing, so the widget drops the rest hairline it gives an
+/// editable one: where the edge would be, the read-only field shows its fill on the ground.
+#[test]
+fn a_read_only_field_draws_no_type_here_edge() {
+    use tilo_ui_base::a11y::contrast_ratio;
+    use tilo_ui_base::offscreen::OffscreenRenderer;
+    use tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST as FLOOR;
+    const WIDTH: u32 = 160;
+    const HEIGHT: u32 = 48;
+    const FIELD: Rect = Rect::new(8.0, 8.0, 152.0, 40.0);
+    const EDGE: (u32, u32) = (8, 24);
+    const FILL: (u32, u32) = (80, 24);
+    const GROUND: (u32, u32) = (2, 24);
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let presence = tilo_ui_base::presence::PresenceCtx::empty();
+    let mut renderer = OffscreenRenderer::new(WIDTH, HEIGHT);
+    for theme in [
+        Theme::dark(),
+        Theme::light(),
+        tilo_ui_base::theme_document::finish_theme("glass"),
+    ] {
+        let ground = theme.tokens.colors.surfaces.content;
+        let mut paint = |read_only: bool| {
+            let mut field = TextInput::local().with_initial_value("read me");
+            field.set_read_only(read_only);
+            field.apply_layout_external(FIELD);
+            let mut text = TextRenderer::new();
+            text.set_text_scale(theme.text_scale);
+            let mut scene = Scene::new();
+            Widget::draw(
+                &mut field,
+                &mut tilo_ui_base::draw::DrawCtx::new(
+                    &mut scene,
+                    Affine::IDENTITY,
+                    &mut text,
+                    &theme,
+                    presence.draw_env(),
+                ),
+            );
+            renderer.render(&scene, ground)
+        };
+        let pixel = |rgba: &[u8], (x, y): (u32, u32)| {
+            let (red, green, blue, _) = OffscreenRenderer::sample(rgba, WIDTH, x, y);
+            vello::peniko::Color::from_rgb8(red, green, blue)
+        };
+        let editable = paint(false);
+        let read_only = paint(true);
+        let editable_edge = contrast_ratio(pixel(&editable, EDGE), pixel(&editable, FILL));
+        let read_only_edge = contrast_ratio(pixel(&read_only, EDGE), pixel(&read_only, GROUND));
+        assert!(
+            editable_edge >= FLOOR,
+            "{}: an editable field keeps its edge ({editable_edge:.2}:1)",
+            theme.name
+        );
+        assert!(
+            read_only_edge < FLOOR,
+            "{}: a read-only field shows no type-here edge ({read_only_edge:.2}:1)",
+            theme.name
+        );
+    }
+}

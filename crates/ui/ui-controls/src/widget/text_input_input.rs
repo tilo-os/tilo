@@ -31,6 +31,7 @@ impl TextInput {
                 focused: shown.focused,
                 invalid: self.invalid,
                 disabled: shown.disabled,
+                read_only: self.read_only,
             },
         );
     }

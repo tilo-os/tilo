@@ -385,6 +385,11 @@ view states(g: Gallery) {
                         }
                     }
                 }
+                sample("Read-only") {
+                    ui.InState(.rest) {
+                        ui.TextInput(text: "Ada Lovelace")
+                    }
+                }
             }
         }
         part("Slider", "A value along a range, dragged or stepped.") {

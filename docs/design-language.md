@@ -87,7 +87,7 @@ coloured wall.
 | Ground (desktop) | `surfaces.base` | 0.175 | 0.935 | — | — |
 | Window (app content) | `surfaces.content` | 0.218 | 0.995 | the window edge hairline | soft: y 2, blur 16, 0.28 dark / 0.10 light |
 | Region (sidebar, inspector) | `surfaces.sidebar`, `surfaces.inspector` | 0.198 (recessed) | 0.971 | none: the step separates | — |
-| Raised (field wells, segmented tracks, secondary buttons, objects) | `surfaces.raised` | 0.262 | 0.952 (a darker well on light) | none | — |
+| Raised (field wells, segmented tracks, secondary buttons, objects) | `surfaces.raised` | 0.262 | 0.952 (a darker well on light) | a field: a 1 px rest edge measured to 3:1 on the ground and on its rest and hover fills (`surface::edge_between`), resolved opaque and drawn from the rest fill, none when read-only or disabled; a secondary button: a translucent 1 px edge measured to 3:1 on the ground (`surface::edge_on_ground`); a segmented track or an object: the rule on its own fill (`surface::edge_on`) | — |
 | Floating (menu, popover, palette, sheet, Quick Settings, tooltip) | `surfaces.overlay` | 0.25, material when blurred | 1.0 | 1 px inner hairline, white 7 % dark / black 8 % light | two layers: y 1 blur 2 (0.30 / 0.08) and y 12 blur 32 (0.38 / 0.14) |
 
 These are Tilo's own steps; every look keeps the same gaps between levels

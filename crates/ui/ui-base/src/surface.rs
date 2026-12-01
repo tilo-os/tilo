@@ -523,10 +523,36 @@ pub fn derive_edge_on(surface: Color) -> Color {
 /// control's rest boundary needs (WCAG 1.4.11), measured where it is painted: over the ground.
 #[must_use]
 pub fn edge_on_ground(fill: Color, ground: Color) -> Color {
-    use crate::a11y::{contrast_ratio, relative_luminance};
-    let own = edge_on(fill);
+    use crate::a11y::contrast_ratio;
     const CONTROL_EDGE: f64 = 3.0;
-    if contrast_ratio(crate::tokens::colors::composite(own, ground), ground) >= CONTROL_EDGE {
+    clearing(edge_on(fill), ground, |candidate| {
+        contrast_ratio(crate::tokens::colors::composite(candidate, ground), ground) >= CONTROL_EDGE
+    })
+}
+
+/// The edge of a surface standing on `ground` whose body is `fill` at rest and `lifted` under the
+/// pointer: it clears the non-text floor against the ground and against both bodies, so a hover
+/// that lifts the fill under the line cannot carry the line below the floor. Measured where it is
+/// painted, resolved over `ground`.
+#[must_use]
+pub fn edge_between(fill: Color, lifted: Color, ground: Color) -> Color {
+    use crate::a11y::contrast_ratio;
+    const CONTROL_EDGE: f64 = 3.0;
+    let bodies = [fill, lifted];
+    clearing(edge_on(fill), ground, |candidate| {
+        let seen = crate::tokens::colors::composite(candidate, ground);
+        contrast_ratio(seen, ground) >= CONTROL_EDGE
+            && bodies
+                .iter()
+                .all(|body| contrast_ratio(seen, *body) >= CONTROL_EDGE)
+    })
+}
+
+/// The first rule among `own` and the ascending near-black or near-white alphas that `clears`,
+/// chosen once and returned as the paint colour; the extreme where none does.
+fn clearing(own: Color, ground: Color, clears: impl Fn(Color) -> bool) -> Color {
+    use crate::a11y::relative_luminance;
+    if clears(own) {
         return own;
     }
     let on_light = relative_luminance(ground) > 0.5;
@@ -536,7 +562,7 @@ pub fn edge_on_ground(fill: Color, ground: Color) -> Color {
         } else {
             Color::from_rgba8(255, 255, 255, alpha)
         };
-        if contrast_ratio(crate::tokens::colors::composite(rule, ground), ground) >= CONTROL_EDGE {
+        if clears(rule) {
             return rule;
         }
     }

@@ -4856,6 +4856,7 @@ struct FieldState {
     focused: bool,
     invalid: bool,
     disabled: bool,
+    read_only: bool,
 }
 
 fn paint_field_chrome(
@@ -4881,10 +4882,12 @@ fn paint_field_chrome(
         crate::widget::paint_disabled(scene, transform, shape);
     }
     let bordered = tilo_ui_base::surface::control_face(scene, transform, shape, bg_color, theme);
-    // A field is a raised well: no edge at rest (the level step separates
-    // it), and no ring when focused (the caret is the focus). A value the
-    // form rejected edges the field in danger ink, the one status colour a
-    // field takes; forced colours keep the declared contrast edge.
+    // One edge per state, in this order: a value the form rejected takes danger ink; a focused
+    // field the focus ring every focused control wears; forced colours and a theme that declares
+    // its own border take that declared edge. Otherwise an enabled, editable field takes a rest
+    // hairline measured against the ground it stands on, while a disabled or read-only field
+    // takes none: the level step separates a value that invites no typing. The hairline comes
+    // from the resting fill, so it holds still when the pointer lifts the field beneath it.
     let colors = &theme.tokens.colors;
     let edge = if state.invalid && !disabled {
         Some((
@@ -4910,6 +4913,21 @@ fn paint_field_chrome(
             } else {
                 colors.border_standard
             },
+        ))
+    } else if !bordered && !disabled && !state.read_only {
+        // Measured against the ground and both faces the well can show (rest and its hover
+        // lift), then resolved opaque on the ground, so lifting the fill under the pointer moves
+        // the well and not the line a person reads.
+        Some((
+            1.0,
+            tilo_ui_base::tokens::colors::composite(
+                tilo_ui_base::surface::edge_between(
+                    rest,
+                    colors.lift_on(rest, 0.5),
+                    colors.surfaces.content,
+                ),
+                colors.surfaces.content,
+            ),
         ))
     } else {
         None
@@ -4977,6 +4995,11 @@ impl<'a> FieldFace<'a> {
     #[must_use]
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.state.disabled = disabled;
+        self
+    }
+    #[must_use]
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.state.read_only = read_only;
         self
     }
 
