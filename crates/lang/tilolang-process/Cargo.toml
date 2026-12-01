@@ -285,6 +285,14 @@ path = "tests/it.rs"
 name = "window"
 path = "tests/window/it.rs"
 
+[[test]]
+name = "window_hosted"
+path = "tests/window/it_hosted.rs"
+
+[[test]]
+name = "window_views"
+path = "tests/window/it_views.rs"
+
 [lints]
 workspace = true
 
