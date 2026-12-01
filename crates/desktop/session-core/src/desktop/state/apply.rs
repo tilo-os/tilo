@@ -314,8 +314,9 @@ fn apply(
     }
 }
 
-/// The window the person chose: it comes to the front of its strip with the keyboard, and a window
-/// maximized over it stands beside it again so the chosen one shows.
+/// The window the person chose: it comes to the front of its strip with the keyboard and its strip
+/// scrolls to it — a window the row had scrolled out of view shows again, as opening it asks — and
+/// a window maximized over it stands beside it again so the chosen one shows.
 fn select(shared: &mut Shared, ids: RouteIds, ops: &mut Vec<RowOp>) -> bool {
     let tree = &mut shared.tree;
     tree.active = ids.workspace;
@@ -326,16 +327,13 @@ fn select(shared: &mut Shared, ids: RouteIds, ops: &mut Vec<RowOp>) -> bool {
     }
     // Another window of the strip maximized would hide the one focused: it stands beside it again.
     let covering = restore_covering(tree, ids.strip, ids.group);
-    let restored = !covering.is_empty();
     ops.extend(
         covering
             .into_iter()
             .map(|group| RowOp::ToggleMaximized(ids.strip, group)),
     );
     ops.push(RowOp::Show(ids.strip, ids.group, ids.tab));
-    if restored {
-        ops.push(RowOp::Reveal(ids.strip, ids.group));
-    }
+    ops.push(RowOp::Reveal(ids.strip, ids.group));
     true
 }
 

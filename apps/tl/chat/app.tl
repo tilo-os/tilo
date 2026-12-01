@@ -1911,7 +1911,12 @@ view start_sub_agent(all: Conversations) {
                     role: .caption,
                     secondary: true,
                 )
-                ui.TextInput(bind: job, lines: 3, placeholder: "What the sub-agent should do") {
+                ui.TextInput(
+                    bind: job,
+                    lines: 3,
+                    placeholder: "What the sub-agent should do",
+                    autofocus: true,
+                ) {
                     // The request stands in the conversation with the assistant, so the window
                     // follows it there: the person sees what they started and the sub-agent's
                     // reports where they arrive.

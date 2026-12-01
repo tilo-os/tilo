@@ -3287,8 +3287,9 @@ impl Device {
         let answer = self.ask(&json!({"op": "click_named", "name": named}));
         assert!(
             answer.get("err").is_none(),
-            "{} presses {named}: {answer}",
-            self.label
+            "{} presses {named}: {answer}\n{}",
+            self.label,
+            self.diagnostic()
         );
     }
 

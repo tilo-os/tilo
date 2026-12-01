@@ -29,6 +29,8 @@ use crate::common::people::{Device, Person, set_setting};
 const CHAT: &str = "so.tilo.chat";
 /// The app the start surface's own card opens.
 const TASKS: &str = "so.tilo.tasks";
+/// Another app beside the ones a test opens, to scroll a window out of the run the shell shows.
+const SETTINGS: &str = "so.tilo.settings";
 /// The launcher's field: what a person sees when the surface is up, and nothing when it is not.
 const LAUNCHER: &str = "Search apps, windows, actions and files";
 /// The start surface's way into the launcher.
@@ -166,6 +168,84 @@ fn choosing_an_app_in_the_launcher_dismisses_it_and_brings_the_app_forward() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let device = device("launcher launch");
     launch_from_the_launcher(&device, CHAT, "Chat");
+}
+
+/// Opening an app whose window is already shown, but stood off the run the shell shows, brings
+/// that window back to the person: opening Chat shows Chat.
+#[test]
+fn opening_an_app_already_shown_brings_its_window_back_into_view() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let device = device("open brings its window back");
+    launch_from_the_launcher(&device, CHAT, "Chat");
+    for app in [TASKS, SETTINGS] {
+        device.open(app);
+        device.wait_for_window(app);
+    }
+    assert!(
+        !window_in_front(&device, CHAT),
+        "the windows opened after Chat stand in front of its own: {:?}",
+        windows_of(&device, CHAT)
+    );
+    device.open(CHAT);
+    // In front is not enough: the strip had scrolled Chat off the row's view, so opening it again
+    // must pan the row until the window stands on the display the person looks at.
+    let on_screen = |control: &Value| -> bool {
+        let Some(rect) = control["rect"].as_array() else {
+            return false;
+        };
+        let at = |index: usize| rect.get(index).and_then(Value::as_f64);
+        let (Some(x), Some(y), Some(width), Some(height)) = (at(0), at(1), at(2), at(3)) else {
+            return false;
+        };
+        x >= 0.0
+            && x < f64::from(crate::common::WIDTH)
+            && y >= 0.0
+            && y < f64::from(crate::common::HEIGHT)
+            && x + width > 0.0
+            && y + height > 0.0
+    };
+    waited(&device, "Chat's window on the display", || {
+        windows_of(&device, CHAT)
+            .into_iter()
+            .find(|window| window["active"].as_bool() == Some(true) && on_screen(window))
+    });
+}
+
+/// Starting a sub-agent from Chat's form sends the request to the assistant and follows it into
+/// the conversation the assistant answers in: the person sees what they started, where the
+/// sub-agent reports, instead of the form or a list that says nothing was started.
+#[test]
+fn starting_a_sub_agent_follows_the_request_into_its_conversation() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let device = device("chat's sub-agent");
+    launch_from_the_launcher(&device, CHAT, "Chat");
+    // A strip too narrow for the window's places keeps them behind its bar's toggle.
+    if !shows(&device, "Start a sub-agent") {
+        device.press("Show sidebar");
+    }
+    appear(&device, "Start a sub-agent");
+    device.press("Start a sub-agent");
+    // A workspace with no assistant yet: the way to make it stands where the form would.
+    appear(&device, "Create assistant");
+    device.press("Create assistant");
+    appear(&device, "Start");
+    device.type_text("Read the build logs");
+    device.press("Start");
+    let request = "Start a sub-agent for this job: Read the build logs";
+    waited(
+        &device,
+        "the request in the conversation with the assistant",
+        || {
+            controls(&device)
+                .iter()
+                .any(|control| {
+                    control["name"]
+                        .as_str()
+                        .is_some_and(|name| name.contains(request))
+                })
+                .then_some(())
+        },
+    );
 }
 
 /// The same launch with the person's motion reduced: the theme takes the setting, and the
