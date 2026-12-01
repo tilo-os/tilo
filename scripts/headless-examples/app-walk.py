@@ -4454,18 +4454,25 @@ class Walk:
         """Run an action the app publishes, found by the app and the operation
         rather than by a resource id that changes every run:
         `{"app": "so.tilo.settings", "operation": "open-pane", "args": {"pane":
-        "power"}}`. A refusal fails the step."""
+        "power"}}`. The listing is read after a step that moved the window may still
+        hold the actions of the page before: the rows are waited for as a press waits
+        for the control it names. A refusal fails the step."""
         app, operation = value["app"], value["operation"]
         args = value.get("args")
         names = set(args or ())
-        rows = [a for a in self.session.actions(operation, app=app)
-                if a.get("app_id") == app and address(a) and address(a)[1] == operation]
-        if names:
-            rows = [a for a in rows if names <= {p.get("name") for p in
-                                                 (a.get("action") or {}).get("params") or []}]
-        if not rows:
-            raise Failed(f"{app} publishes no {operation!r} taking {sorted(names)}")
-        answer = self.session.invoke_row(rows[0], args)
+
+        def rows():
+            found = [a for a in self.session.actions(operation, app=app)
+                     if a.get("app_id") == app and address(a) and address(a)[1] == operation]
+            if names:
+                found = [a for a in found if names <= {p.get("name") for p in
+                                                       (a.get("action") or {}).get("params") or []}]
+            return found
+
+        listed = until_value(
+            f"{app} to publish {operation!r} taking {sorted(names)}",
+            rows, self.PRESS_ANY_WITHIN, 0.05)
+        answer = self.session.invoke_row(listed[0], args)
         if isinstance(answer, dict) and ("Failed" in answer or "Refused" in answer):
             raise Failed(f"{app} {operation} answered {json.dumps(answer)[:500]}")
         return {"did": f"{app} {operation}", "args": args, "answered": json.dumps(answer)[:2000]}
