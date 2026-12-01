@@ -2079,15 +2079,25 @@ fn workspace_place(place: Text) -> Bool {
     folder_place(place) and not place.starts_with("/") and not place.starts_with("~")
 }
 
-/// The folder this computer mounts the workspace in front at: the place a path pasted from
-/// outside names that workspace's tree by. Empty where it is mounted nowhere.
-fn workspace_mount() -> Text {
+/// The folder this computer mounts a workspace at, when `path` names something in it: the place
+/// a path pasted from outside names that workspace's tree by. The workspace this window shows
+/// comes first, by the governance its access reading names. Before that reading arrives, the one
+/// workspace this computer mounts is the one in front, so a path pasted then is still read as a
+/// path of its tree; with several mounted here and none named, nothing says which this window
+/// shows. Empty where no mounted workspace holds `path`.
+fn workspace_mount(path: Text) -> Text {
+    let mounted = device.folders.folders
+        .filter(f -> f.path != "" and below(f.path, path) != path)
     let key = workspace_key()
-    if key == "" {
+    if key != "" {
+        if let folder = mounted.find(f -> f.workspace == key) { return folder.path }
         return ""
     }
-    let found = device.folders.folders.find(f -> f.workspace == key and f.path != "")
-    if let folder = found { folder.path } else { "" }
+    let workspaces = device.folders.folders.filter(f -> f.path != "").len()
+    if workspaces == 1 {
+        if let folder = mounted.first() { return folder.path }
+    }
+    ""
 }
 
 /// What `path` names below `prefix`, as a path of the tree: empty for `prefix` itself, and
@@ -2104,7 +2114,7 @@ fn below(prefix: Text, path: Text) -> Text {
 /// or a device path inside the folder this computer mounts the workspace at, which is that
 /// same tree seen from outside.
 fn workspace_form(path: Text) -> Text {
-    let mount = workspace_mount()
+    let mount = workspace_mount(path)
     if mount == "" {
         return path
     }

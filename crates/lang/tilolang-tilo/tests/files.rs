@@ -1373,6 +1373,42 @@ fn a_device_path_in_the_workspaces_mount_opens_that_folder() {
     );
 }
 
+/// The governance that names this window's workspace arrives after the window opens. A device
+/// path under the one workspace mounted here is still read as a path of its tree before then,
+/// never as a device path nobody chose.
+#[test]
+fn a_device_path_opens_before_the_governance_reading_arrives() {
+    let app = Files::new();
+    let mount = app.disk.home.join("Studio");
+    set_workspace_folder(
+        &app,
+        "Plans",
+        r#"{"id": "record:trip", "name": "trip.md", "path": "Plans/trip.md", "kind": "file",
+            "size": 3, "changed": "2026-01-01T00:00:00Z"}"#,
+    );
+    app.call("arrive", vec![app.root_value()]);
+    let inside = mount.join("Plans/trip.md");
+    app.call(
+        "show",
+        vec![app.root_value(), Files::text(&inside.display().to_string())],
+    );
+
+    let mut window = app.window();
+    let words = shown(&mut window);
+    assert!(
+        words.iter().any(|text| text == "Plans"),
+        "the mounted folder opens in the workspace's tree: {words:?}"
+    );
+    assert!(
+        words.iter().any(|text| text == "trip.md"),
+        "the file inside it stands in its folder: {words:?}"
+    );
+    assert!(
+        !words.iter().any(|text| text.contains("Couldn’t look at")),
+        "nothing was refused: {words:?}"
+    );
+}
+
 /// A path under another workspace's mount is still not this workspace's tree; the notice names
 /// that workspace as a person knows it, never by the id its folder carries on this device.
 #[test]
