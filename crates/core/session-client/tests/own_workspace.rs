@@ -736,10 +736,10 @@ async fn an_agent_held_to_one_workspace_makes_another_only_at_its_persons_root()
     .expect("Bob's computer lists itself with his person's devices as it keeps their workspace");
     // Opening the site and entering the workspace it made for him writes no choice of it: only
     // his press of make there lists the site among his servers.
-    let listed =
-        tilo_workspace_service::workspaces::servers::read_on(bob_workspaces, &own.workspace)
-            .await
-            .expect("his servers record reads");
+    let his = person_workspace_id(&bob_person);
+    let listed = tilo_workspace_service::workspaces::servers::read_on(bob_workspaces, &his)
+        .await
+        .expect("his servers record reads");
     assert!(
         listed
             .servers
@@ -852,14 +852,13 @@ async fn an_agent_held_to_one_workspace_makes_another_only_at_its_persons_root()
         .answer_of(&plans, FOLLOWING)
         .await
         .expect("his yes makes it, and the key reads it");
-    // His yes is his choice of the site: it is listed among his servers, as his own device's
-    // change.
+    // His yes is his choice of the site: it is listed among his servers, in his person's own
+    // workspace where every device of his reads them, as his own device's change.
     let site =
         tilo_workspace_service::workspaces::servers::device_id(&host_device.cert.device_public_key);
-    let listed =
-        tilo_workspace_service::workspaces::servers::read_on(bob_workspaces, &own.workspace)
-            .await
-            .expect("his servers record reads");
+    let listed = tilo_workspace_service::workspaces::servers::read_on(bob_workspaces, &his)
+        .await
+        .expect("his servers record reads");
     assert!(
         listed.servers.get(&site).is_some(),
         "his yes lists the site among his servers: {:?}",
@@ -867,7 +866,7 @@ async fn an_agent_held_to_one_workspace_makes_another_only_at_its_persons_root()
     );
     let bytes = tilo_workspace_service::workspaces::person_workspace::document_on(
         bob_workspaces,
-        &own.workspace,
+        &his,
         tilo_workspace_service::workspaces::servers::SERVERS,
     )
     .await
