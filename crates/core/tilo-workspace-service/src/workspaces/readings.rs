@@ -471,8 +471,23 @@ impl Workspaces {
     pub(super) async fn keep_reading(&self, workspace: &Arc<tokio::sync::Mutex<HostedWorkspace>>) {
         let held = workspace.lock().await;
         let (workspace_id, reading) = (held.workspace_id(), held.reading());
+        let (name, peer) = (held.workspace().to_owned(), held.peer().clone());
         drop(held);
         self.inner.readings.keep(workspace_id, workspace, reading);
+        #[cfg(not(target_arch = "wasm32"))]
+        // The device's key service settles a workspace's group from the governance this keeps:
+        // a pass that ran before this point read no workspace here, and a record waiting for
+        // its keys would wait for another pass. It is told the workspace reads now, which wakes
+        // the pass that reads it again.
+        if let Some(sink) = self
+            .inner
+            .host
+            .channels
+            .as_ref()
+            .and_then(|channels| channels.sink.as_ref())
+        {
+            sink.settled(&name, peer);
+        }
     }
 
     /// `answer` of the governance of the workspace `workspace` hosted here,
