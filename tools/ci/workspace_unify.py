@@ -268,7 +268,8 @@ def lines(packages: dict, members: set[str], root: Path, features_of) -> dict[st
             where = f'path = "{UP}/{directory}"'
         elif source.startswith("registry+"):
             key = f"{name}-{package['version']}"
-            where = f'version = "^{package["version"]}"'
+            req = package["version"].split("+", 1)[0]
+            where = f'version = "^{req}"'
         else:
             raise SystemExit(f"{name} {package['version']} comes from {source}, which workspace_unify.py can't name")
         key = mangled(key)
@@ -300,7 +301,8 @@ def retargeted(line: str, name: str, version: str) -> str:
     """`line`, naming `name` at `version`: one lock resolves one version of a package for every
     architecture, so a line a version moved past takes that version without a machine of its own."""
     renamed = re.sub(r'^"[^"]+"', lambda _: json.dumps(mangled(f"{name}-{version}")), line, count=1)
-    return VERSION.sub(lambda _: f'version = "^{version}"', renamed, count=1)
+    req = version.split("+", 1)[0]
+    return VERSION.sub(lambda _: f'version = "^{req}"', renamed, count=1)
 
 
 def header(arch: str, kind: str) -> str:
@@ -333,7 +335,9 @@ def lock_versions(root: Path) -> dict[str, set[str]]:
     lock = tomllib.loads((root / "Cargo.lock").read_text())
     versions: dict[str, set[str]] = {}
     for package in lock["package"]:
-        versions.setdefault(package["name"], set()).add(package["version"])
+        v = package["version"]
+        versions.setdefault(package["name"], set()).add(v)
+        versions[package["name"]].add(v.split("+", 1)[0])
     return versions
 
 

@@ -64,7 +64,7 @@ doc = false
 "arrayref-0_3_9" = { package = "arrayref", version = "^0.3.9", default-features = false, features = [] }
 "arrayvec-0_7_6" = { package = "arrayvec", version = "^0.7.6", default-features = false, features = ["default", "std"] }
 "as-raw-xcb-connection-1_0_1" = { package = "as-raw-xcb-connection", version = "^1.0.1", default-features = false, features = ["alloc", "default"] }
-"ash-0_38_0_1_3_281" = { package = "ash", version = "^0.38.0+1.3.281", default-features = false, features = ["debug", "default", "libloading", "loaded", "std"] }
+"ash-0_38_0_1_3_281" = { package = "ash", version = "^0.38.0", default-features = false, features = ["debug", "default", "libloading", "loaded", "std"] }
 "ashpd-0_13_13" = { package = "ashpd", version = "^0.13.13", default-features = false, features = ["file_chooser", "location", "open_uri", "screencast", "tokio", "wallpaper"] }
 "asn1-rs-0_7_1" = { package = "asn1-rs", version = "^0.7.1", default-features = false, features = ["datetime", "default", "std", "time"] }
 "async-broadcast-0_7_2" = { package = "async-broadcast", version = "^0.7.2", default-features = false, features = [] }
@@ -538,7 +538,7 @@ doc = false
 "libcrux-secrets-0_0_6" = { package = "libcrux-secrets", version = "^0.0.6", default-features = false, features = [] }
 "libcrux-sha3-0_0_10" = { package = "libcrux-sha3", version = "^0.0.10", default-features = false, features = [] }
 "libcrux-traits-0_0_8" = { package = "libcrux-traits", version = "^0.0.8", default-features = false, features = [] }
-"libgit2-sys-0_18_5_1_9_4" = { package = "libgit2-sys", version = "^0.18.5+1.9.4", default-features = false, features = ["vendored"] }
+"libgit2-sys-0_18_5_1_9_4" = { package = "libgit2-sys", version = "^0.18.5", default-features = false, features = ["vendored"] }
 "libloading-0_8_9" = { package = "libloading", version = "^0.8.9", default-features = false, features = [] }
 "libloading-0_9_0" = { package = "libloading", version = "^0.9.0", default-features = false, features = ["default", "std"] }
 "libm-0_2_16" = { package = "libm", version = "^0.2.16", default-features = false, features = ["arch", "default"] }
@@ -903,7 +903,7 @@ doc = false
 "serde_spanned-1_1_1" = { package = "serde_spanned", version = "^1.1.1", default-features = false, features = ["alloc", "serde", "std"] }
 "serde_urlencoded-0_7_1" = { package = "serde_urlencoded", version = "^0.7.1", default-features = false, features = [] }
 "serde_with-3_21_0" = { package = "serde_with", version = "^3.21.0", default-features = false, features = ["alloc", "macros"] }
-"serde_yaml-0_9_34_deprecated" = { package = "serde_yaml", version = "^0.9.34+deprecated", default-features = false, features = [] }
+"serde_yaml-0_9_34_deprecated" = { package = "serde_yaml", version = "^0.9.34", default-features = false, features = [] }
 "serdect-0_4_3" = { package = "serdect", version = "^0.4.3", default-features = false, features = [] }
 "serial2-0_2_37" = { package = "serial2", version = "^0.2.37", default-features = false, features = [] }
 "serial_test-3_4_0" = { package = "serial_test", version = "^3.4.0", default-features = false, features = ["async", "default", "logging"] }
@@ -955,7 +955,7 @@ doc = false
 "spin-0_10_1" = { package = "spin", version = "^0.10.1", default-features = false, features = ["mutex", "spin_mutex"] }
 "spin-0_9_9" = { package = "spin", version = "^0.9.9", default-features = false, features = ["barrier", "default", "lazy", "lock_api", "lock_api_crate", "mutex", "once", "rwlock", "spin_mutex", "std"] }
 "spinning_top-0_3_0" = { package = "spinning_top", version = "^0.3.0", default-features = false, features = [] }
-"spirv-0_4_0_sdk-1_4_341_0" = { package = "spirv", version = "^0.4.0+sdk-1.4.341.0", default-features = false, features = [] }
+"spirv-0_4_0_sdk-1_4_341_0" = { package = "spirv", version = "^0.4.0", default-features = false, features = [] }
 "spki-0_7_3" = { package = "spki", version = "^0.7.3", default-features = false, features = ["alloc", "pem", "std"] }
 "spki-0_8_0" = { package = "spki", version = "^0.8.0", default-features = false, features = ["alloc", "pem", "std"] }
 "sponge-cursor-0_1_0" = { package = "sponge-cursor", version = "^0.1.0", default-features = false, features = [] }
@@ -1401,13 +1401,13 @@ doc = false
 "tokio-util-0_7_20" = { package = "tokio-util", version = "^0.7.20", default-features = false, features = ["codec", "compat", "default", "futures-io", "futures-util", "io", "io-util", "libc", "rt"] }
 "tokio-websockets-0_13_3" = { package = "tokio-websockets", version = "^0.13.3", default-features = false, features = ["client", "getrandom", "rand", "ring", "rustls-bring-your-own-connector", "server", "sha1_smol"] }
 "toml-0_8_23" = { package = "toml", version = "^0.8.23", default-features = false, features = ["display", "parse"] }
-"toml-1_0_6_spec-1_1_0" = { package = "toml", version = "^1.0.6+spec-1.1.0", default-features = false, features = ["default", "display", "parse", "serde", "std"] }
+"toml-1_0_6_spec-1_1_0" = { package = "toml", version = "^1.0.6", default-features = false, features = ["default", "display", "parse", "serde", "std"] }
 "toml_datetime-0_6_11" = { package = "toml_datetime", version = "^0.6.11", default-features = false, features = ["serde"] }
-"toml_datetime-1_1_1_spec-1_1_0" = { package = "toml_datetime", version = "^1.1.1+spec-1.1.0", default-features = false, features = ["alloc", "serde", "std"] }
+"toml_datetime-1_1_1_spec-1_1_0" = { package = "toml_datetime", version = "^1.1.1", default-features = false, features = ["alloc", "serde", "std"] }
 "toml_edit-0_22_27" = { package = "toml_edit", version = "^0.22.27", default-features = false, features = ["display", "parse", "serde"] }
-"toml_parser-1_0_9_spec-1_1_0" = { package = "toml_parser", version = "^1.0.9+spec-1.1.0", default-features = false, features = ["alloc", "default", "std"] }
+"toml_parser-1_0_9_spec-1_1_0" = { package = "toml_parser", version = "^1.0.9", default-features = false, features = ["alloc", "default", "std"] }
 "toml_write-0_1_2" = { package = "toml_write", version = "^0.1.2", default-features = false, features = ["alloc", "default", "std"] }
-"toml_writer-1_1_1_spec-1_1_0" = { package = "toml_writer", version = "^1.1.1+spec-1.1.0", default-features = false, features = ["alloc", "std"] }
+"toml_writer-1_1_1_spec-1_1_0" = { package = "toml_writer", version = "^1.1.1", default-features = false, features = ["alloc", "std"] }
 "totp-engine" = { path = "../../crates/engines/totp-engine", default-features = false, features = [] }
 "tower-0_5_3" = { package = "tower", version = "^0.5.3", default-features = false, features = ["futures-core", "futures-util", "pin-project-lite", "retry", "sync_wrapper", "timeout", "tokio", "util"] }
 "tower-http-0_6_8" = { package = "tower-http", version = "^0.6.8", default-features = false, features = ["async-compression", "decompression-br", "decompression-gzip", "follow-redirect", "futures-core", "futures-util", "iri-string", "tokio", "tokio-util", "tower"] }
@@ -1597,7 +1597,7 @@ doc = false
 "zmij-1_0_21" = { package = "zmij", version = "^1.0.21", default-features = false, features = [] }
 "zstd-0_14_3" = { package = "zstd", version = "^0.14.3", default-features = false, features = ["arrays", "default", "legacy", "zdict_builder"] }
 "zstd-safe-8_2_0" = { package = "zstd-safe", version = "^8.2.0", default-features = false, features = ["arrays", "legacy", "std", "zdict_builder"] }
-"zstd-sys-2_1_2_zstd_1_5_7" = { package = "zstd-sys", version = "^2.1.2+zstd.1.5.7", default-features = false, features = ["legacy", "std", "zdict_builder"] }
+"zstd-sys-2_1_2_zstd_1_5_7" = { package = "zstd-sys", version = "^2.1.2", default-features = false, features = ["legacy", "std", "zdict_builder"] }
 "zune-core-0_5_1" = { package = "zune-core", version = "^0.5.1", default-features = false, features = ["std"] }
 "zune-jpeg-0_5_12" = { package = "zune-jpeg", version = "^0.5.12", default-features = false, features = ["default", "neon", "std", "x86"] }
 "zvariant-5_12_0" = { package = "zvariant", version = "^5.12.0", default-features = false, features = ["default", "enumflags2"] }
@@ -2099,7 +2099,7 @@ doc = false
 "proc-macro-crate-3_4_0" = { package = "proc-macro-crate", version = "^3.4.0", default-features = false, features = [] }
 "proc-macro-error-attr2-2_0_0" = { package = "proc-macro-error-attr2", version = "^2.0.0", default-features = false, features = [] }
 "proc-macro-error2-2_0_1" = { package = "proc-macro-error2", version = "^2.0.1", default-features = false, features = ["default", "syn-error"] }
-"proc-macro-hack-0_5_20_deprecated" = { package = "proc-macro-hack", version = "^0.5.20+deprecated", default-features = false, features = [] }
+"proc-macro-hack-0_5_20_deprecated" = { package = "proc-macro-hack", version = "^0.5.20", default-features = false, features = [] }
 "proc-macro2-1_0_106" = { package = "proc-macro2", version = "^1.0.106", default-features = false, features = ["default", "proc-macro", "span-locations"] }
 "profiling-procmacros-1_0_17" = { package = "profiling-procmacros", version = "^1.0.17", default-features = false, features = [] }
 "prost-derive-0_14_4" = { package = "prost-derive", version = "^0.14.4", default-features = false, features = [] }
@@ -2225,7 +2225,7 @@ doc = false
 "spellbook-0_4_2" = { package = "spellbook", version = "^0.4.2", default-features = false, features = ["default", "default-hasher"] }
 "spez-0_1_2" = { package = "spez", version = "^0.1.2", default-features = false, features = [] }
 "spin-0_9_9" = { package = "spin", version = "^0.9.9", default-features = false, features = ["barrier", "default", "lazy", "lock_api", "lock_api_crate", "mutex", "once", "rwlock", "spin_mutex", "std"] }
-"spirv-0_4_0_sdk-1_4_341_0" = { package = "spirv", version = "^0.4.0+sdk-1.4.341.0", default-features = false, features = [] }
+"spirv-0_4_0_sdk-1_4_341_0" = { package = "spirv", version = "^0.4.0", default-features = false, features = [] }
 "spki-0_7_3" = { package = "spki", version = "^0.7.3", default-features = false, features = ["alloc", "pem", "std"] }
 "spki-0_8_0" = { package = "spki", version = "^0.8.0", default-features = false, features = ["alloc", "pem", "std"] }
 "sponge-cursor-0_1_0" = { package = "sponge-cursor", version = "^0.1.0", default-features = false, features = [] }
@@ -2376,12 +2376,12 @@ doc = false
 "tokio-tungstenite-0_28_0" = { package = "tokio-tungstenite", version = "^0.28.0", default-features = false, features = ["__rustls-tls", "connect", "handshake", "rustls", "rustls-native-certs", "rustls-pki-types", "rustls-tls-native-roots", "stream", "tokio-rustls"] }
 "tokio-util-0_7_20" = { package = "tokio-util", version = "^0.7.20", default-features = false, features = ["codec", "compat", "default", "futures-io", "futures-util", "io", "io-util", "libc", "rt"] }
 "tokio-websockets-0_13_3" = { package = "tokio-websockets", version = "^0.13.3", default-features = false, features = ["client", "getrandom", "rand", "ring", "rustls-bring-your-own-connector", "server", "sha1_smol"] }
-"toml-1_0_6_spec-1_1_0" = { package = "toml", version = "^1.0.6+spec-1.1.0", default-features = false, features = ["default", "display", "parse", "serde", "std"] }
-"toml_datetime-0_7_5_spec-1_1_0" = { package = "toml_datetime", version = "^0.7.5+spec-1.1.0", default-features = false, features = ["alloc", "default", "std"] }
-"toml_datetime-1_1_1_spec-1_1_0" = { package = "toml_datetime", version = "^1.1.1+spec-1.1.0", default-features = false, features = ["alloc", "serde", "std"] }
-"toml_edit-0_23_10_spec-1_0_0" = { package = "toml_edit", version = "^0.23.10+spec-1.0.0", default-features = false, features = ["parse"] }
-"toml_parser-1_0_9_spec-1_1_0" = { package = "toml_parser", version = "^1.0.9+spec-1.1.0", default-features = false, features = ["alloc", "default", "std"] }
-"toml_writer-1_1_1_spec-1_1_0" = { package = "toml_writer", version = "^1.1.1+spec-1.1.0", default-features = false, features = ["alloc", "std"] }
+"toml-1_0_6_spec-1_1_0" = { package = "toml", version = "^1.0.6", default-features = false, features = ["default", "display", "parse", "serde", "std"] }
+"toml_datetime-0_7_5_spec-1_1_0" = { package = "toml_datetime", version = "^0.7.5", default-features = false, features = ["alloc", "default", "std"] }
+"toml_datetime-1_1_1_spec-1_1_0" = { package = "toml_datetime", version = "^1.1.1", default-features = false, features = ["alloc", "serde", "std"] }
+"toml_edit-0_23_10_spec-1_0_0" = { package = "toml_edit", version = "^0.23.10", default-features = false, features = ["parse"] }
+"toml_parser-1_0_9_spec-1_1_0" = { package = "toml_parser", version = "^1.0.9", default-features = false, features = ["alloc", "default", "std"] }
+"toml_writer-1_1_1_spec-1_1_0" = { package = "toml_writer", version = "^1.1.1", default-features = false, features = ["alloc", "std"] }
 "tower-0_5_3" = { package = "tower", version = "^0.5.3", default-features = false, features = ["futures-core", "futures-util", "pin-project-lite", "retry", "sync_wrapper", "timeout", "tokio", "util"] }
 "tower-http-0_6_8" = { package = "tower-http", version = "^0.6.8", default-features = false, features = ["async-compression", "decompression-br", "decompression-gzip", "follow-redirect", "futures-core", "futures-util", "iri-string", "tokio", "tokio-util", "tower"] }
 "tower-layer-0_3_3" = { package = "tower-layer", version = "^0.3.3", default-features = false, features = [] }
@@ -2505,7 +2505,7 @@ doc = false
 "zmij-1_0_21" = { package = "zmij", version = "^1.0.21", default-features = false, features = [] }
 "zstd-0_14_3" = { package = "zstd", version = "^0.14.3", default-features = false, features = ["arrays", "default", "legacy", "zdict_builder"] }
 "zstd-safe-8_2_0" = { package = "zstd-safe", version = "^8.2.0", default-features = false, features = ["arrays", "legacy", "std", "zdict_builder"] }
-"zstd-sys-2_1_2_zstd_1_5_7" = { package = "zstd-sys", version = "^2.1.2+zstd.1.5.7", default-features = false, features = ["legacy", "std", "zdict_builder"] }
+"zstd-sys-2_1_2_zstd_1_5_7" = { package = "zstd-sys", version = "^2.1.2", default-features = false, features = ["legacy", "std", "zdict_builder"] }
 "zune-core-0_5_1" = { package = "zune-core", version = "^0.5.1", default-features = false, features = ["std"] }
 "zune-jpeg-0_5_12" = { package = "zune-jpeg", version = "^0.5.12", default-features = false, features = ["default", "neon", "std", "x86"] }
 "zvariant-5_12_0" = { package = "zvariant", version = "^5.12.0", default-features = false, features = ["default", "enumflags2"] }
@@ -5594,10 +5594,10 @@ doc = false
 "tokio-stream-0_1_19" = { package = "tokio-stream", version = "^0.1.19", default-features = false, features = ["default", "sync", "time", "tokio-util"] }
 "tokio-util-0_7_20" = { package = "tokio-util", version = "^0.7.20", default-features = false, features = ["codec", "default", "futures-util", "io", "io-util", "libc", "rt"] }
 "tokio-websockets-0_13_3" = { package = "tokio-websockets", version = "^0.13.3", default-features = false, features = ["getrandom", "rand", "ring", "rustls-bring-your-own-connector", "server", "sha1_smol"] }
-"toml-1_0_6_spec-1_1_0" = { package = "toml", version = "^1.0.6+spec-1.1.0", default-features = false, features = ["default", "display", "parse", "serde", "std"] }
-"toml_datetime-1_1_1_spec-1_1_0" = { package = "toml_datetime", version = "^1.1.1+spec-1.1.0", default-features = false, features = ["alloc", "serde", "std"] }
-"toml_parser-1_0_9_spec-1_1_0" = { package = "toml_parser", version = "^1.0.9+spec-1.1.0", default-features = false, features = ["alloc", "std"] }
-"toml_writer-1_1_1_spec-1_1_0" = { package = "toml_writer", version = "^1.1.1+spec-1.1.0", default-features = false, features = ["alloc", "std"] }
+"toml-1_0_6_spec-1_1_0" = { package = "toml", version = "^1.0.6", default-features = false, features = ["default", "display", "parse", "serde", "std"] }
+"toml_datetime-1_1_1_spec-1_1_0" = { package = "toml_datetime", version = "^1.1.1", default-features = false, features = ["alloc", "serde", "std"] }
+"toml_parser-1_0_9_spec-1_1_0" = { package = "toml_parser", version = "^1.0.9", default-features = false, features = ["alloc", "std"] }
+"toml_writer-1_1_1_spec-1_1_0" = { package = "toml_writer", version = "^1.1.1", default-features = false, features = ["alloc", "std"] }
 "tracing-0_1_44" = { package = "tracing", version = "^0.1.44", default-features = false, features = ["attributes", "default", "release_max_level_off", "std", "tracing-attributes"] }
 "tracing-core-0_1_36" = { package = "tracing-core", version = "^0.1.36", default-features = false, features = ["default", "once_cell", "std"] }
 "tracing-log-0_2_0" = { package = "tracing-log", version = "^0.2.0", default-features = false, features = ["log-tracer", "std"] }
@@ -6045,7 +6045,7 @@ doc = false
 "primeorder-0_13_6" = { package = "primeorder", version = "^0.13.6", default-features = false, features = [] }
 "primeorder-0_14_0" = { package = "primeorder", version = "^0.14.0", default-features = false, features = ["alloc", "basepoint-table", "std"] }
 "proc-macro-crate-3_4_0" = { package = "proc-macro-crate", version = "^3.4.0", default-features = false, features = [] }
-"proc-macro-hack-0_5_20_deprecated" = { package = "proc-macro-hack", version = "^0.5.20+deprecated", default-features = false, features = [] }
+"proc-macro-hack-0_5_20_deprecated" = { package = "proc-macro-hack", version = "^0.5.20", default-features = false, features = [] }
 "proc-macro2-1_0_106" = { package = "proc-macro2", version = "^1.0.106", default-features = false, features = ["default", "proc-macro", "span-locations"] }
 "psl-2_1_190" = { package = "psl", version = "^2.1.190", default-features = false, features = ["default", "helpers"] }
 "psl-types-2_0_11" = { package = "psl-types", version = "^2.0.11", default-features = false, features = [] }
@@ -6199,12 +6199,12 @@ doc = false
 "tokio-tungstenite-0_28_0" = { package = "tokio-tungstenite", version = "^0.28.0", default-features = false, features = ["__rustls-tls", "connect", "handshake", "rustls", "rustls-native-certs", "rustls-pki-types", "rustls-tls-native-roots", "stream", "tokio-rustls"] }
 "tokio-util-0_7_20" = { package = "tokio-util", version = "^0.7.20", default-features = false, features = ["codec", "compat", "default", "futures-io", "futures-util", "io", "libc", "rt"] }
 "tokio-websockets-0_13_3" = { package = "tokio-websockets", version = "^0.13.3", default-features = false, features = ["client", "getrandom", "ring", "rustls-bring-your-own-connector", "server"] }
-"toml-1_0_6_spec-1_1_0" = { package = "toml", version = "^1.0.6+spec-1.1.0", default-features = false, features = ["default", "display", "parse", "serde", "std"] }
-"toml_datetime-0_7_5_spec-1_1_0" = { package = "toml_datetime", version = "^0.7.5+spec-1.1.0", default-features = false, features = ["alloc", "default", "std"] }
-"toml_datetime-1_1_1_spec-1_1_0" = { package = "toml_datetime", version = "^1.1.1+spec-1.1.0", default-features = false, features = ["alloc", "serde", "std"] }
-"toml_edit-0_23_10_spec-1_0_0" = { package = "toml_edit", version = "^0.23.10+spec-1.0.0", default-features = false, features = ["parse"] }
-"toml_parser-1_0_9_spec-1_1_0" = { package = "toml_parser", version = "^1.0.9+spec-1.1.0", default-features = false, features = ["alloc", "default", "std"] }
-"toml_writer-1_1_1_spec-1_1_0" = { package = "toml_writer", version = "^1.1.1+spec-1.1.0", default-features = false, features = ["alloc", "std"] }
+"toml-1_0_6_spec-1_1_0" = { package = "toml", version = "^1.0.6", default-features = false, features = ["default", "display", "parse", "serde", "std"] }
+"toml_datetime-0_7_5_spec-1_1_0" = { package = "toml_datetime", version = "^0.7.5", default-features = false, features = ["alloc", "default", "std"] }
+"toml_datetime-1_1_1_spec-1_1_0" = { package = "toml_datetime", version = "^1.1.1", default-features = false, features = ["alloc", "serde", "std"] }
+"toml_edit-0_23_10_spec-1_0_0" = { package = "toml_edit", version = "^0.23.10", default-features = false, features = ["parse"] }
+"toml_parser-1_0_9_spec-1_1_0" = { package = "toml_parser", version = "^1.0.9", default-features = false, features = ["alloc", "default", "std"] }
+"toml_writer-1_1_1_spec-1_1_0" = { package = "toml_writer", version = "^1.1.1", default-features = false, features = ["alloc", "std"] }
 "tower-0_5_3" = { package = "tower", version = "^0.5.3", default-features = false, features = ["futures-core", "futures-util", "pin-project-lite", "retry", "sync_wrapper", "timeout", "tokio", "util"] }
 "tower-http-0_6_8" = { package = "tower-http", version = "^0.6.8", default-features = false, features = ["async-compression", "decompression-br", "decompression-gzip", "follow-redirect", "futures-core", "futures-util", "iri-string", "tokio", "tokio-util", "tower"] }
 "tower-layer-0_3_3" = { package = "tower-layer", version = "^0.3.3", default-features = false, features = [] }
