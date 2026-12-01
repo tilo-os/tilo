@@ -2564,6 +2564,65 @@ mod tests {
         );
     }
 
+    /// The calculator's result field is a target a finger reaches at a phone's width with the
+    /// text grown 1.5×: an icon-only button beside it stands as its icon's square, never as wide
+    /// as a shortcut hint it does not paint, so the field keeps a finger's width.
+    #[test]
+    fn a_calculators_calculation_field_keeps_its_target_with_the_text_grown() {
+        tilo_app_window::i18n::ensure();
+        let packages = app_packages("calculator");
+        let app = packages.compiled.last().expect("the app").meta.app.clone();
+        let (width, height) = (320_u32, 568_u32);
+        let layouts: Vec<crate::layout_check::Layout> = crate::layout_check::layouts()
+            .into_iter()
+            .filter(|layout| layout.size.width == width && layout.size.height == height)
+            .filter(|layout| (layout.text_scale - 1.5).abs() < f32::EPSILON)
+            .collect();
+        assert!(
+            !layouts.is_empty(),
+            "the phone's width is laid out with the text grown"
+        );
+        let mut short = Vec::new();
+        for layout in layouts {
+            let mut staged = Staged::over(
+                &app,
+                &packages,
+                "a working morning",
+                (width, height),
+                layout.theme(),
+                None,
+                &[],
+            )
+            .expect("the scenario stages");
+            staged
+                .lay_out(
+                    (width, height),
+                    layout.theme(),
+                    layout.input(),
+                    layout.display_scale,
+                )
+                .expect("lays out");
+            let root = &staged.harness().inspection().root;
+            for problem in crate::layout_check::audit::inspect(
+                root,
+                (width, height),
+                Some(48.0),
+                layout.display_scale,
+            )
+            .into_iter()
+            .filter(|problem| problem.kind == crate::layout_check::Kind::SmallHitTarget)
+            .filter(|problem| problem.widget == "TextInput")
+            {
+                short.push(format!("{layout}: {} {}", problem.widget, problem.detail));
+            }
+        }
+        assert!(
+            short.is_empty(),
+            "a calculation field a finger cannot reach:\n  {}",
+            short.join("\n  ")
+        );
+    }
+
     /// A service that cannot be reached says so in the page's one content
     /// gutter: the notice stands as far under its column's header row as the
     /// list under it stands below the notice, in every app and at every

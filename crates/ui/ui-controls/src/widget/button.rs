@@ -1441,7 +1441,9 @@ impl FaceContent<'_> {
     /// an icon-only face is a square, a group of faces is as wide as the faces it shows, and a
     /// labelled one is at least twice its height, so a one-word label still reads as a button.
     fn intrinsic_width(&self, metrics: &FaceMetrics, text: &mut TextRenderer, height: f64) -> f64 {
-        if self.label.is_empty() && self.hint.is_none() && self.detail.is_none() {
+        // A face with no label draws its icon alone (see `paint`): a shortcut hint or a detail
+        // beside it is never painted, so it must not hold room the row could give a field.
+        if self.label.is_empty() {
             if !self.faces.is_empty() {
                 let pad = if self.flush { 0.0 } else { metrics.pad_x };
                 let group = tilo_ui_base::presence::FaceStack::in_face(height)
