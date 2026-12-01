@@ -798,3 +798,50 @@ fn only_an_owners_device_hands_the_workspace_over() {
         );
     }
 }
+
+/// The workspace the person's own device founds names that person its owner and a member, and the
+/// founding device a device of theirs: what a further device of theirs is admitted by, the
+/// layout's gate and the workspace's own alike.
+#[test]
+fn a_founded_workspace_names_its_owner_a_member_and_its_founder_their_device() {
+    let (founder_key, founder) = device(7, 1);
+    let person = hex::encode(founder.user_public_key);
+    let workspace = uuid::Uuid::new_v4().to_string();
+    let now = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let seed = crate::workspace_seed(
+        &workspace,
+        &founder,
+        std::slice::from_ref(&founder),
+        "Studio",
+        now,
+    )
+    .expect("a workspace seed");
+    let mut peer = StatePeer::new(
+        &workspace,
+        founder.clone(),
+        vec![founder.clone()],
+        tilo_user_identity::RevocationList::new(),
+        now,
+    )
+    .expect("the owner's replica");
+    peer.install_seed(seed, &founder_key, now)
+        .expect("the seed is taken in");
+    let list = peer
+        .governance()
+        .member_list(now)
+        .expect("the member list reads");
+    assert!(
+        list.members
+            .iter()
+            .any(|member| !member.removed && member.id.person_id() == Some(person.as_str())),
+        "the owner is a member by their root: {list:?}"
+    );
+    let access = peer
+        .governance()
+        .member_list_access(now)
+        .expect("the access reads");
+    assert!(
+        access.member_devices.contains(&founder.device_public_key),
+        "the founding device is a device of theirs"
+    );
+}

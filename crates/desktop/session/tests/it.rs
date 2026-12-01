@@ -33,6 +33,8 @@ mod common;
 
 #[path = "a11y_export.rs"]
 mod a11y_export;
+#[path = "added_device.rs"]
+mod added_device;
 #[path = "app_documents.rs"]
 mod app_documents;
 #[path = "app_open_budget.rs"]
