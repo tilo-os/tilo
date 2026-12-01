@@ -125,7 +125,7 @@ fn the_page_a_new_event_opens_stands_still_from_its_first_frame() {
 /// the window runs it.
 fn a_weeks_tree(size: (u32, u32)) -> tilolang_runtime::UiNode {
     let mut session = Session::in_window(CALENDAR, "ada", size);
-    let resource = format!("tl:{CALENDAR}:{}", root_id(&mut session, CALENDAR));
+    let resource = format!("tl:{CALENDAR}:{}", root_id(&session, CALENDAR));
     session
         .invoke(None, None, &resource, "show-week", &serde_json::Map::new())
         .expect("the window goes to its week");
