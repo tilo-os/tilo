@@ -1259,14 +1259,25 @@ fn files(who: &str, details: Value, workspace: Option<&str>) -> Kind {
             })
             .collect(),
         name: asked.current_name.clone(),
-        folder: files_folder(workspace),
+        folder: files_folder_for(workspace, asked.save),
     });
     Some((facts, Reply::Files))
 }
 
-/// The folder a files question opens in: the workspace's own folder in the mount this device
-/// serves its files at, and the person's home where it serves none. A file written there is the
-/// workspace's, which is the one the app asks it for.
+/// The folder a files question opens in: for a place to save a file, the workspace's own folder
+/// in the mount this device serves its files at (a file written there is the workspace's, which
+/// is the one the app asks it for), and the person's home for a file or a folder they pick. A
+/// folder picked is read by the app that asked, and the workspace's mount is the session's to
+/// serve: an app reading it by itself finds nothing.
+fn files_folder_for(workspace: Option<&str>, save: bool) -> Option<String> {
+    if !save {
+        return tilo_paths::home().map(|home| home.display().to_string());
+    }
+    files_folder(workspace)
+}
+
+/// The workspace's own folder in the mount this device serves its files at, and the person's
+/// home where it serves none, for a place to save a file.
 fn files_folder(workspace: Option<&str>) -> Option<String> {
     workspace
         .and_then(|workspace| {
@@ -1534,6 +1545,16 @@ fn code_on_show(details: Value) -> Option<Shown> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file or folder question opens in the person's home, which the app that asked can read;
+    /// only a place to save opens in the workspace's own mount, whose files the session serves.
+    #[test]
+    fn only_a_save_question_opens_in_the_workspaces_folder() {
+        let home = tilo_paths::home().map(|home| home.display().to_string());
+        assert_eq!(files_folder_for(Some("a-workspace"), false), home);
+        assert_eq!(files_folder_for(None, false), home);
+        assert_eq!(files_folder_for(None, true), home);
+    }
 
     #[test]
     fn a_declared_domain_is_shown_as_the_reach_it_is() {
