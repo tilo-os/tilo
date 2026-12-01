@@ -215,6 +215,65 @@ pub fn launch_continued(key: impl Into<String>) -> u64 {
     launch_requested(key)
 }
 
+/// The person's newest press on the system's own surfaces, and the steps of the session's loop
+/// since: a launch asked within [`PRESS_FOLLOWED`] of it says how long the way from the press to
+/// its request took, and where the loop spent it ([`launch_requested`]).
+struct Press {
+    at: Instant,
+    phases: Vec<(&'static str, Instant)>,
+}
+
+/// How long after a press a launch is still taken for its answer.
+const PRESS_FOLLOWED: std::time::Duration = std::time::Duration::from_secs(3);
+
+static PRESS: Mutex<Option<Press>> = Mutex::new(None);
+
+/// Whether a press is followed ([`PRESS`]): read at every step of every pass.
+static PRESSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The person pressed a key or a button on the system's own surfaces at `at` (when it changed at
+/// the device): a launch it asks reports the way from it to the request.
+pub fn pressed(at: Instant) {
+    *PRESS.lock_recover() = Some(Press {
+        at,
+        phases: Vec::new(),
+    });
+    PRESSING.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The loop reached `phase` at `now`, for the press followed; one older than [`PRESS_FOLLOWED`]
+/// is let go.
+fn press_phase(phase: &'static str, now: Instant) {
+    if !PRESSING.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let mut press = PRESS.lock_recover();
+    if let Some(held) = press
+        .as_mut()
+        .filter(|held| now.saturating_duration_since(held.at) <= PRESS_FOLLOWED)
+    {
+        if held.phases.len() < LAUNCH_PHASES_MAX {
+            held.phases.push((phase, now));
+        }
+        return;
+    }
+    *press = None;
+    drop(press);
+    PRESSING.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The press a launch requested at `now` answers, taken: how long ago it was, and the loop's
+/// steps since, as [`format_launch_phases`] says them.
+fn take_press(now: Instant) -> Option<(u128, String)> {
+    let press = PRESS.lock_recover().take()?;
+    PRESSING.store(false, std::sync::atomic::Ordering::Relaxed);
+    let waited = now.checked_duration_since(press.at)?;
+    (waited <= PRESS_FOLLOWED).then(|| {
+        let phases = format_launch_phases(press.at, &press.phases, "requested", now);
+        (waited.as_micros(), phases)
+    })
+}
+
 /// Begin timing one user-requested launch; same-app launches are FIFO.
 pub fn launch_requested(key: impl Into<String>) -> u64 {
     let key = key.into();
@@ -243,13 +302,25 @@ pub fn launch_requested(key: impl Into<String>) -> u64 {
             "application launch timing retired for a newer launch",
         );
     }
-    tracing::info!(
-        target: LAUNCH_LATENCY_TARGET,
-        launch_id = id,
-        launch_generation = launch_generation(),
-        package_id = %key,
-        "application launch requested"
-    );
+    if let Some((press_to_request_us, press_phases)) = take_press(Instant::now()) {
+        tracing::info!(
+            target: LAUNCH_LATENCY_TARGET,
+            launch_id = id,
+            launch_generation = launch_generation(),
+            package_id = %key,
+            press_to_request_us,
+            press_phases,
+            "application launch requested"
+        );
+    } else {
+        tracing::info!(
+            target: LAUNCH_LATENCY_TARGET,
+            launch_id = id,
+            launch_generation = launch_generation(),
+            package_id = %key,
+            "application launch requested"
+        );
+    }
     id
 }
 
@@ -275,10 +346,12 @@ pub fn launch_phase(key: &str, phase: &'static str) {
 pub fn launch_present_phase(phase: &'static str) {
     if AWAITING_FIRST_PRESENT.load(std::sync::atomic::Ordering::Relaxed) == 0
         && !DISPATCHING.load(std::sync::atomic::Ordering::Relaxed)
+        && !PRESSING.load(std::sync::atomic::Ordering::Relaxed)
     {
         return;
     }
     let now = Instant::now();
+    press_phase(phase, now);
     for launch in launch_table()
         .iter_mut()
         .filter(|launch| launch.mapped_at.is_some() || launch.spawned_at.is_none())

@@ -117,6 +117,7 @@ impl ShellSurface for ShellPart {
         self.took_press();
         if pressed {
             self.pressed_at = self.pointer;
+            tilo_startup_metrics::pressed(std::time::Instant::now());
         }
         self.widgets.pointer_button(button, pressed);
     }
@@ -289,6 +290,9 @@ impl ShellSurface for ShellPart {
     fn key(&mut self, key: &SurfaceKey) {
         self.input = true;
         self.took_press();
+        if key.pressed && !key.repeat {
+            tilo_startup_metrics::pressed(key.at);
+        }
         // Enter and Escape on a surface that keeps typing are its view's to answer.
         if self.answers_typing(key) {
             self.widgets.key(key);
