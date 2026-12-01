@@ -117,9 +117,9 @@ fn said(session: &mut Session) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn a_heading_typed_into_a_document_is_listed_in_its_outline() {
-    let _settled = ui::motion::testing::settled();
+/// A new document whose source holds the heading `= A letter` over `body`, typeset as the
+/// app's own trigger would, its window showing the outline.
+fn a_document_with_a_heading(body: &str) -> Session {
     let engine: Arc<dyn EngineHost> = Arc::new(Typesetting);
     Session::running_engines_with(&engine);
     let mut session = Session::open(TYPST, "ada", Window::in_harness);
@@ -138,7 +138,7 @@ fn a_heading_typed_into_a_document_is_listed_in_its_outline() {
     session
         .window
         .press_key(ui::winit::keyboard::NamedKey::Enter);
-    session.window.type_text("Hello from Typst.");
+    session.window.type_text(body);
     session.settle();
     // The app's own trigger fires: the next second its `typeset_on_change` covers comes, and the
     // app typesets as it does in a window, rather than the test asking for the action. The
@@ -153,9 +153,29 @@ fn a_heading_typed_into_a_document_is_listed_in_its_outline() {
     session.settle();
     press_anywhere(&mut session, "Outline");
     session.settle();
+    session
+}
+
+#[test]
+fn a_heading_typed_into_a_document_is_listed_in_its_outline() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = a_document_with_a_heading("Hello from Typst.");
     let said = said(&mut session);
     assert!(
         said.iter().any(|label| label == "A letter"),
         "the outline lists the heading the source holds: {said:?}"
+    );
+}
+
+/// The outline is read from the source's syntax, not from the pages a compile made: a heading
+/// above an undefined name is still a heading.
+#[test]
+fn a_document_that_does_not_typeset_still_lists_its_headings() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = a_document_with_a_heading("#undefined_thing");
+    let said = said(&mut session);
+    assert!(
+        said.iter().any(|label| label == "A letter"),
+        "the outline lists the heading though the document does not typeset: {said:?}"
     );
 }

@@ -757,11 +757,13 @@ action typeset(d: Document) (
                     } else {
                         d.pdf = ""
                     }
-                    read_outline(d)
                 } else {
                     d.stale = d.pages.len() > 0
                     d.pdf = ""
                 }
+                // The outline is read from the source's syntax, not from the pages a compile
+                // made: a document that does not typeset still lists its headings.
+                read_outline(d)
             }
             .err(why) => {
                 d.trouble = why
