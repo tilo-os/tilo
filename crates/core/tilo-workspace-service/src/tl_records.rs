@@ -709,14 +709,8 @@ impl Workspaces {
     /// chunk, and its chunks are read as the tree).
     #[must_use]
     pub fn search_slot(&self, app: &str, record: &str) -> String {
-        #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
-        if app == fs_protocol::tree::FILES_APP
-            && fs_protocol::tree::chunk_of_record(record).is_some()
-        {
-            return fs_protocol::tree::document_id();
-        }
-        let _ = (app, record);
-        record.to_owned()
+        let _ = self;
+        search_slot_for(app, record)
     }
 
     /// What `app` keeps in the store document `document` of `workspace` publishes to search,
@@ -1069,5 +1063,53 @@ impl Workspaces {
         self.tilolang()
             .map(|tilolang| tilolang.records)
             .ok_or_else(|| runs_elsewhere(app))
+    }
+}
+
+fn search_slot_for(app: &str, record: &str) -> String {
+    #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+    if app == fs_protocol::tree::FILES_APP {
+        let is_tree_content =
+            tilo_resource_store::content_resource(record).is_some_and(|(kind, id)| {
+                kind == fs_protocol::tree::TREE_KIND
+                    && fs_protocol::tree::chunk_of_record(id).is_some()
+            });
+        let is_tree_store_doc = record
+            .split_once('/')
+            .and_then(|(_, rest)| rest.split_once('#').or_else(|| rest.split_once('~')))
+            .is_some_and(|(kind, _)| kind == fs_protocol::tree::TREE_KIND);
+        if is_tree_content
+            || is_tree_store_doc
+            || fs_protocol::tree::chunk_of_record(record).is_some()
+        {
+            return fs_protocol::tree::document_id();
+        }
+    }
+    let _ = (app, record);
+    record.to_owned()
+}
+
+#[cfg(all(test, feature = "files", not(target_arch = "wasm32")))]
+mod search_slot_tests {
+    use super::search_slot_for;
+
+    #[test]
+    fn files_tree_chunks_and_store_docs_collapse_to_one_slot() {
+        let app = fs_protocol::tree::FILES_APP;
+        let tree = fs_protocol::tree::document_id();
+        let chunk = fs_protocol::tree::chunk_document_id(38);
+        assert_eq!(search_slot_for(app, &tree), tree);
+        assert_eq!(search_slot_for(app, &chunk), tree);
+        assert_eq!(
+            search_slot_for(app, &format!("*/files.tree/{tree}~0")),
+            tree
+        );
+        assert_eq!(
+            search_slot_for(app, &format!("*/files.tree/{chunk}~0")),
+            tree
+        );
+        assert_eq!(search_slot_for(app, "*/files.tree#0"), tree);
+        assert_eq!(search_slot_for(app, "*/files.tree~0"), tree);
+        assert_eq!(search_slot_for("so.tilo.notes", &chunk), chunk);
     }
 }

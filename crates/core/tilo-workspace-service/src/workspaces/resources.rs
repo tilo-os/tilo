@@ -3347,7 +3347,16 @@ impl Workspaces {
         // Each document is copied out with the store held for that copy alone: a whole files
         // tree read with it held kept every write to the workspace waiting for most of a minute.
         let mut entries = Vec::new();
+        #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+        let mut read_tree = false;
         for (kind, id) in named {
+            #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+            if super::system_records::of(app, &kind).is_some_and(|declared| declared.tree) {
+                if read_tree {
+                    continue;
+                }
+                read_tree = true;
+            }
             entries.extend(
                 super::system_records::entries(&|| reading.store(), app, &kind, &id)?
                     .unwrap_or_default(),

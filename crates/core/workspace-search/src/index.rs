@@ -453,10 +453,20 @@ impl AppContentIndex {
             if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
                 continue;
             }
+            // Check the slot form before materialising entries so retired slots (such as per-chunk
+            // files.tree duplicates from form 1) are deleted without allocating their entries.
+            match serde_json::from_slice::<SlotHeader>(&bytes) {
+                Ok(header) if header.form < SLOT_FORM => {
+                    let _ = std::fs::remove_file(&path);
+                    continue;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, path = %path.display(), "unreadable app content key");
+                    continue;
+                }
+            }
             match serde_json::from_slice::<StoredSlot>(&bytes) {
-                // Entries kept before apps published text as each person reads it may say the
-                // title a reference was written with: they wait for their app to publish again.
-                Ok(stored) if stored.form < SLOT_FORM => {}
                 Ok(stored) => entries_by_key.push(stored),
                 Err(error) => {
                     tracing::warn!(%error, path = %path.display(), "unreadable app content key");
@@ -488,9 +498,18 @@ impl AppContentIndex {
 /// The file the apps' lock reports are kept in.
 const SECRETS_FILE: &str = "secrets.json";
 
-/// The form `entries_by_key` are kept in: 1 since apps publish the text of rich text as the person
-/// reads it (a reference to a resource they cannot read never by its title).
-const SLOT_FORM: u32 = 1;
+/// The form `entries_by_key` are kept in:
+/// - 1: apps publish the text of rich text as the person reads it.
+/// - 2: chunked store documents (such as `files.tree` chunks) collapse into one slot; form-1
+///   files are removed on load so per-chunk duplicates do not stay pinned in memory.
+const SLOT_FORM: u32 = 2;
+
+/// Only the form version of a [`StoredSlot`], read before deserialising its entries.
+#[derive(serde::Deserialize)]
+struct SlotHeader {
+    #[serde(default)]
+    form: u32,
+}
 
 /// One key as kept on disk.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -871,14 +890,29 @@ mod tests {
                 "key": key,
                 "entries": [entry("tl:so.tilo.lang.board:p1", "The notes are in Acquisition plan")],
             });
+            let stale = dir.path().join(format!("{:016x}.json", fnv1a(&key)));
+            std::fs::write(&stale, serde_json::to_vec(&old).unwrap()).unwrap();
+            let form1_key = IndexKey::new(
+                "so.tilo.file-explorer",
+                WORKSPACE,
+                "*/files.tree/derived:chunk.38@derived:files.tree@tab:0000000000000000~0",
+            );
+            let form1 = dir.path().join(format!("{:016x}.json", fnv1a(&form1_key)));
             std::fs::write(
-                dir.path().join(format!("{:016x}.json", fnv1a(&key))),
-                serde_json::to_vec(&old).unwrap(),
+                &form1,
+                serde_json::to_vec(&serde_json::json!({
+                    "key": form1_key,
+                    "entries": [entry("file:a", "a")],
+                    "form": 1,
+                }))
+                .unwrap(),
             )
             .unwrap();
             let reopened = AppContentIndex::in_memory();
             reopened.load(dir.path());
             assert!(reopened.contents().visible.is_empty());
+            assert!(!stale.exists(), "form-0 file is removed on load");
+            assert!(!form1.exists(), "form-1 file is removed on load");
             // What the app publishes now is kept and found again.
             reopened.apply(
                 &key,
