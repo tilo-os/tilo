@@ -396,10 +396,21 @@ mod tests {
                     tilo_desktop_search::providers::settings::SETTINGS_APP
                 );
                 assert_eq!(open.workspace, "workspace");
-                // The page is the row's own resource, which its `open-pane` action shows: the
-                // anchor is not a second argument carried along beside it.
-                assert_eq!(open.address.resource, PROVIDERS_ANCHOR);
-                assert!(open.arguments.is_empty(), "the page needs no argument");
+                // The row asks Settings' own `open_pane` to show the providers' page, by its
+                // slug, as every other way to a Settings page does.
+                assert_eq!(
+                    open.address.resource,
+                    tilo_desktop_search::providers::settings::SETTINGS_RESOURCE
+                );
+                assert_eq!(
+                    open.address.action,
+                    tilo_desktop_search::providers::settings::OPEN_PANE_ACTION
+                );
+                assert_eq!(
+                    open.arguments.get("page").and_then(|page| page.as_str()),
+                    PROVIDERS_ANCHOR.strip_prefix("settings.section:"),
+                    "the row names the providers' page"
+                );
             }
         }
 
