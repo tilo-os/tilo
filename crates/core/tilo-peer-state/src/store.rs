@@ -103,11 +103,11 @@ pub enum StoreError {
     /// A stored frame is not one a store keeps.
     #[error("frame: {0}")]
     Refused(#[from] Refusal),
-    /// The store's frames were kept by another build, in a layout this one does not read: one
-    /// after [`FRAMES_VERSION`].
+    /// The store's frames were kept by another build, in a layout this one does not read: any
+    /// but [`PREVIOUS_FRAMES_VERSION`] and [`FRAMES_VERSION`].
     #[error(
-        "the store's frames are version {0}; this build reads versions 1 to \
-         {FRAMES_VERSION}"
+        "the store's frames are version {0}; this build reads only versions \
+         {PREVIOUS_FRAMES_VERSION} and {FRAMES_VERSION}"
     )]
     Version(u32),
     /// A stored frame claims the record's storage migration as a history move: bytes of a
@@ -3623,11 +3623,11 @@ mod tests {
             );
         }
 
-        phase a_store_newer_than_this_build_reads_is_refused_and_left_whole;
+        phase a_store_of_a_version_this_build_does_not_read_is_refused_and_left_whole;
         {
-            // A store of a version this build does not write is refused by its version as it
+            // A store of a version this build does not read is refused by its version as it
             // opens: not one frame of it is read.
-            for version in [0_u32, FRAMES_VERSION + 1] {
+            for version in [0_u32, 1, PREVIOUS_FRAMES_VERSION - 1, FRAMES_VERSION + 1] {
                 let dir = tempfile::tempdir().unwrap();
                 let key = device(4);
                 let store = Store::open(dir.path(), Appetite::StoreAll).unwrap();
@@ -3647,8 +3647,8 @@ mod tests {
                 assert_eq!(
                     refused.err().unwrap().to_string(),
                     format!(
-                        "the store's frames are version {version}; this build reads versions 1 \
-                         to {FRAMES_VERSION}"
+                        "the store's frames are version {version}; this build reads only \
+                         versions {PREVIOUS_FRAMES_VERSION} and {FRAMES_VERSION}"
                     )
                 );
                 assert_eq!(
