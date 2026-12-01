@@ -112,7 +112,7 @@ APPS = ["notes", "chat", "tasks", "today"]
 # window's instance to its host (`tilo::launch_latency`) and what a host its apps run in says
 # (`tilo::app_output`, the probe's routes among it) are asked for here.
 SESSION_LOG = ("warn,tilo::launch_latency=info,tilo::app_output=info,"
-               "tilo_session::apps::spares=info")
+               "tilo_session::apps::spares=info,tilo::publications=debug")
 PROBE_RUNTIME = "0.1.0+probe"
 # The routes the probe tries as each app: Today declares that it reads Notes'
 # kinds; Chat declares no read of them.
@@ -1051,13 +1051,23 @@ def check_actions(session: Session) -> dict:
     out = {}
     news = {name: action for name, action in
             [("notes", "new_note"), ("chat", "new_channel"), ("tasks", "new_task")]}
-    for name in APPS:
-        published = until(
-            f"{app_id(name)}'s actions",
-            lambda: [a for a in session.actions(app_id(name))
-                     if a.get("app_id") == app_id(name) and address(a)],
-        )
-        out[app_id(name)] = {"published": len(published)}
+    try:
+        for name in APPS:
+            published = until(
+                f"{app_id(name)}'s actions",
+                lambda: [a for a in session.actions(app_id(name))
+                         if a.get("app_id") == app_id(name) and address(a)],
+            )
+            out[app_id(name)] = {"published": len(published)}
+    except Failed as failed:
+        # A listing that never settles is a catalogue whose revision moves under every page: the
+        # broker's own log says how often and where the action directory roots moved.
+        moved = log_lines(session, "action directory roots changed")
+        causes = {}
+        for line in moved:
+            causes[line.get("cause")] = causes.get(line.get("cause"), 0) + 1
+        raise Failed(f"{failed}\n  the catalogue's directory roots moved {len(moved)} times: "
+                     f"{causes}") from None
     for name, title in news.items():
         action = until(f"{app_id(name)}'s {title!r}",
                        lambda: app_action(session, app_id(name), title, "Document"))
