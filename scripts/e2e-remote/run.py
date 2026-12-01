@@ -586,7 +586,11 @@ class Run:
         a.vm.vm_cmd("create", a.name, "--image", str(self.args.work / "box-a.qcow2"), "--heads", "1",
                     "--resolution", OUTPUT, "--memory-mb", str(MEMORY_MB), "--cpus", str(CPUS),
                     timeout=900)
-        a.vm.vm_cmd("start", a.name, timeout=900)
+        try:
+            a.vm.vm_cmd("start", a.name, timeout=900)
+        except VmError:
+            self.boot_journal(a)
+            raise
         self.running.add("a")
         self.log_server(a)
         self.make_person(a, res)
@@ -595,6 +599,21 @@ class Run:
         res.facts["identity"] = status
         if not (status.get("this_device") or {}).get("device"):
             raise Failed(f"A's person has no certified device after its first login: {status}")
+
+    def boot_journal(self, box: Box) -> None:
+        """What `box`'s daemon and its account's session said this boot, into the log, for a box
+        tilo-vm could not reach after it started: a failed run keeps no outputs."""
+        try:
+            journal = box.vm.root_exec(
+                "journalctl -b --no-pager -o short-monotonic -u tilo-runtime "
+                f"-u tilo-account-session@tds-{SLOT} | grep -av 'FRAME-LIFECYCLE\\|paint-stats\\|"
+                "HEAP-MILESTONE\\|DEVICE-MEMORY' | tail -n 300", timeout=120, check=False)
+        except VmError as exc:
+            journal = f"journalctl failed: {exc}"
+        self.write(f"boot-journal-{box.letter}.txt", journal)
+        print(f"--- {box.name}: its daemon and session this boot ---", flush=True)
+        for line in journal.splitlines():
+            print("  " + line[:600], flush=True)
 
     def log_server(self, box: Box) -> None:
         """Have `box` 's session log its MCP server and questions at debug from its next start

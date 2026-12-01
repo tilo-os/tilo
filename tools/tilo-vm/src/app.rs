@@ -72,6 +72,10 @@ struct ForeignRect {
     h: f64,
 }
 
+/// What asks the guest's daemon its status from inside the guest: one line on its native
+/// endpoint, the answer printed as it came.
+const GUEST_STATUS: &str = r#"import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(20); s.connect("/run/tilo-runtime/native.sock"); s.sendall(b'{"jsonrpc": "2.0", "id": 1, "method": "tilo/peer"}\n'); print(s.makefile().readline().strip())"#;
+
 impl ForeignRect {
     fn center_x(self) -> f64 {
         self.x + self.w / 2.0
@@ -655,6 +659,25 @@ impl App {
         let said = said.map(|output| output.stdout).unwrap_or_default();
         let said = said.trim();
         (!said.is_empty()).then(|| format!("; the guest's daemon said: {said}"))
+    }
+
+    /// The workspaces the guest's daemon holds, as it answers its status on its native endpoint
+    /// (answered to anyone who asks, before any admission): what a refusal naming a workspace
+    /// the guest does not have is read against.
+    fn guest_holds(&mut self, vm: &Resolved) -> Option<String> {
+        let ask = crate::vmbuild::sh_quote(GUEST_STATUS);
+        let words = [format!("python3 -I -c {ask}")];
+        let endpoint = self.endpoint(vm).ok()?;
+        let line = sshkey::ssh_command(&endpoint, vm.entry.key.as_deref(), &words, false);
+        let said = self.runner.output(&line).ok()?.stdout;
+        let status: Value = serde_json::from_str(said.trim()).ok()?;
+        let status = status.get("result")?;
+        Some(format!(
+            "; the guest's daemon holds workspaces {} (complete: {}, failed: {})",
+            status.get("workspaces").unwrap_or(&Value::Null),
+            status.get("workspaces_complete").unwrap_or(&Value::Null),
+            status.get("failed").unwrap_or(&Value::Null),
+        ))
     }
 
     fn connect(&mut self, vm: &Resolved) -> Result<Remote, CliError> {
@@ -2525,12 +2548,20 @@ impl App {
         }
         self.receipt.record("boot", started.elapsed().as_secs_f64());
         let Some(remote) = remote else {
+            let holds = self.guest_holds(&vm).unwrap_or_default();
             let said = self.guest_said(&vm).unwrap_or_default();
+            let addressed = vm
+                .entry
+                .device
+                .as_ref()
+                .map_or("no workspace", |route| route.workspace.as_str());
             return Err(CliError::Unreachable {
                 vm: vm.name.clone(),
                 detail: format!(
-                    "its device did not answer within 180s of starting{}{said}",
-                    last_refusal.map_or_else(String::new, |why| format!(" (last attempt: {why})"))
+                    "its device did not answer within 180s of starting{}{holds}{said}",
+                    last_refusal.map_or_else(String::new, |why| format!(
+                        " (last attempt, addressed to workspace {addressed}: {why})"
+                    ))
                 ),
                 debug: Self::debug_commands(adapter.as_ref(), &vm.name),
             });
