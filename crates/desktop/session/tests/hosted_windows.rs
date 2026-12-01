@@ -293,6 +293,60 @@ fn host_frames(
     frames
 }
 
+/// A window that only stays open is bound once and stays: the session starts one spare for it,
+/// hands it its instance one time, and neither starts another nor binds it again while nothing
+/// about the window changes. A window that reconnects on a timer spends the machine it stands on
+/// and retires every listing of what the app offers.
+#[test]
+fn a_window_that_only_stays_open_is_bound_once_and_stays() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut home = tilo_test_env::TestHome::new().unwrap();
+    installed_windowed(&mut home);
+    let told = home.home().join("told");
+    let launcher = launcher_as_spares(&home, &told);
+    let _collaboration = collaboration_socket();
+    let apps = apps_at(&home, launcher.path().to_owned());
+    let started: Arc<Launches> = Arc::new(Launches::default());
+    let mut session = session_on(apps.clone(), Arc::clone(&started));
+
+    apps.open(&Launch::Package {
+        app: APP.to_owned(),
+        open: None,
+    })
+    .expect("the app is opened");
+    let (pid, instance) = bound(&mut session, &told, APP, 0);
+    let workspace = front(&session);
+    session.desktop().with_policy(|policy| {
+        policy
+            .map(a_bound_window(1, pid, APP, &workspace, instance))
+            .unwrap();
+    });
+    crate::common::until(
+        &mut session,
+        "the app's window is on the shell",
+        |session| tabs_of(session, APP).contains(&instance),
+    );
+
+    // Nothing happens to the window: what a person leaves open while they look elsewhere.
+    for _ in 0..60 {
+        session.step(Duration::from_millis(16)).unwrap();
+    }
+    assert_eq!(
+        spares_started(&told),
+        vec![pid],
+        "one spare was started for the window"
+    );
+    assert_eq!(
+        bindings(&told).len(),
+        1,
+        "the window's one binding was not sent again"
+    );
+    assert!(
+        Path::new(&format!("/proc/{pid}")).exists(),
+        "the spare keeps running while its window stays open"
+    );
+}
+
 /// A hosted app's window says what its content offers by what each control does, and a press on
 /// one by that name reaches the app on the connection that described it: what a person's tools,
 /// an agent and a test press a tilolang window's bar by.
