@@ -503,6 +503,36 @@ def keep_actions(run: Run, name: str, tag: str) -> None:
         run.write(f"{tag}-{name}-actions.txt", f"could not list: {exc}")
 
 
+# What the person's session said about its link to the device's service: the session redeems the
+# one-use secret its sign-in handed it and says once whether that made it its person's shell.
+# Asked from root, since any other process dialing the service is served as nobody by design.
+SESSION_LINK = (f"journalctl -b --no-pager -o cat -t tilo-session-tds-{ACCOUNT} | grep -a -E "
+                "'^tilo-session: (linked to|started with no shell link|the link this computer)'")
+LINKED = "tilo-session: linked to this computer's service as its person's shell"
+
+
+def session_is_linked(run: Run) -> None:
+    """The signed-in person's session was linked as their shell; said in words when it was not."""
+    box = run.vm(SOURCE)
+    said = [""]
+
+    def linked() -> bool:
+        said[0] = box.root_exec(SESSION_LINK, timeout=60, check=False).strip()
+        return bool(said[0])
+
+    wait_until(linked, 60, interval=2.0)
+    run.write("S02-box-session-link.txt", said[0])
+    last = said[0].splitlines()[-1] if said[0] else ""
+    if last != LINKED:
+        # What the sign-in's PAM module said when it asked the device's service for the link.
+        pam = box.root_exec("journalctl -b --no-pager -o cat | grep -a -i 'pam_tilo' | tail -n 5",
+                            timeout=60, check=False).strip()
+        run.write("S02-box-pam.txt", pam)
+        raise Failed(f"{ACCOUNT}'s session on {SOURCE} is not its person's shell after the sign-in: "
+                     + (f"it said {last!r}" if last else "it said nothing about its link")
+                     + (f"; the sign-in said {pam[-400:]!r}" if pam else ""))
+
+
 def sign_in(facts: dict, run: Run) -> None:
     box = run.vm(SOURCE)
     try:
@@ -510,7 +540,9 @@ def sign_in(facts: dict, run: Run) -> None:
                       "--identity", "device", timeout=900, account=False)
     except VmError:
         keep_session(run, SOURCE, "S02")
+        session_is_linked(run)
         raise
+    session_is_linked(run)
     run.write("S02-account-create.json", out)
     wait_session(box)
     p = person_facts(run, SOURCE, "S02-box")
