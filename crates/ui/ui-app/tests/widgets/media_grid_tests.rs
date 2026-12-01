@@ -177,7 +177,7 @@ fn settle(window: &mut Driver) {
 }
 
 #[test]
-fn ten_thousand_cards_stand_in_columns_and_cost_what_shows() {
+fn ten_thousand_cards_lay_out_in_columns_and_cost_what_shows() {
     let library = Rc::new(RefCell::new(Library {
         keys: (0..10_000).map(|card| format!("card {card}")).collect(),
         asked: Vec::new(),
