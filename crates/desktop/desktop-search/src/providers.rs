@@ -682,17 +682,99 @@ impl Source for Published {
             let Some(score) = score.max(by_type) else {
                 continue;
             };
-            hits.push(Self::row(
-                self.id(),
-                published,
-                action,
-                score,
-                serde_json::Map::new(),
-            ));
+            let set = set_values(action);
+            if set.is_empty() {
+                hits.push(Self::row(
+                    self.id(),
+                    published,
+                    action,
+                    score,
+                    serde_json::Map::new(),
+                ));
+            }
+            for value in set {
+                let mut row = Self::row(
+                    self.id(),
+                    published,
+                    action,
+                    score,
+                    serde_json::Map::from_iter([(value.param, value.value)]),
+                );
+                row.id = format!("{}\u{1f}{}", row.id, value.label);
+                row.title = format!("{}: {}", row.title, value.label);
+                hits.push(row);
+            }
         }
         strongest_first(&mut hits);
         hits
     }
+}
+
+/// One value a row of a choosing action sets: the parameter, its value, and the name the row
+/// gives it in its title.
+struct SetValue {
+    param: String,
+    value: serde_json::Value,
+    label: String,
+}
+
+/// The values `action`'s rows set, when what it asks for is one value among three or more named
+/// ones ([`tilo_actions::ActionParam::choice_label`]): "Light or dark" sets light, dark or
+/// automatic. A row that asks nothing would run the action without the one thing it needs, so
+/// there is a row for each value it does not hold now, named by it. Empty for an action that
+/// asks for anything else, which runs as it is. A switch between two is not among them: the
+/// source that keeps it (Settings, or [`Switches`] for a search source) offers the row that flips
+/// it in place, and a second row of the same title here would stand in for it and close search.
+fn set_values(action: &tilo_actions::ActionDescriptor) -> Vec<SetValue> {
+    let mut choosing = action
+        .params
+        .iter()
+        .filter_map(|param| Some((param, labelled_values(param)?)));
+    let (Some((param, values)), None) = (choosing.next(), choosing.next()) else {
+        return Vec::new();
+    };
+    // Every other parameter must be one the action can go without.
+    if action
+        .params
+        .iter()
+        .any(|other| other.required && other.name != param.name)
+    {
+        return Vec::new();
+    }
+    let now = action.state.badge.as_deref();
+    let json = |value: &str| match param.ty {
+        tilo_actions::ParamType::Boolean
+        | tilo_actions::ParamType::Integer
+        | tilo_actions::ParamType::Number => {
+            serde_json::from_str(value).unwrap_or_else(|_| value.into())
+        }
+        _ => serde_json::Value::String(value.to_owned()),
+    };
+    let name = param.name.to_string();
+    values
+        .into_iter()
+        .filter(|(_, label)| Some(label.as_str()) != now)
+        .map(|(value, label)| SetValue {
+            param: name.clone(),
+            value: json(&value),
+            label,
+        })
+        .collect()
+}
+
+/// The values `param` takes, each with the name a person reads it by, in the order it declares
+/// them; `None` for a parameter that names fewer than three.
+fn labelled_values(param: &tilo_actions::ActionParam) -> Option<Vec<(String, String)>> {
+    let labels = param
+        .schema
+        .as_deref()?
+        .get(tilo_actions::CHOICE_LABELS_ANNOTATION)?
+        .as_object()?;
+    let values: Vec<(String, String)> = labels
+        .iter()
+        .filter_map(|(value, label)| Some((value.clone(), label.as_str()?.to_owned())))
+        .collect();
+    (values.len() > 2).then_some(values)
 }
 
 impl Source for Captures {
@@ -3037,6 +3119,95 @@ mod tests {
         assert_eq!(
             action.preset,
             Some(("preset".to_owned(), "openrouter".to_owned()))
+        );
+    }
+    /// A setting's setter takes its value or an edit inside it, and the palette's row asked for
+    /// neither: pressing "Light or dark" ran it with nothing and was refused. Each row of an
+    /// action choosing among named values carries the value it sets: a switch between two
+    /// is left to the row that flips it in place, among more each value not held now is a row.
+    #[test]
+    fn a_row_of_an_action_choosing_a_value_sets_one() {
+        fn setter(
+            name: &str,
+            values: &[(&'static str, &'static str)],
+            now: &str,
+        ) -> PublishedActions {
+            let mut section =
+                ResourceSpec::new("settings/appearance", "settings.section", "Appearance");
+            let mut spec = tilo_actions::ActionSpec::typed_operation(
+                "set_mode",
+                name,
+                "",
+                tilo_actions::OperationKind::Effect,
+                "test.set",
+                vec![
+                    tilo_actions::ActionParam::optional("value", tilo_actions::ParamType::Text, "")
+                        .with_labelled_choices(values.iter().copied()),
+                    tilo_actions::ActionParam::optional(
+                        "edit",
+                        tilo_actions::ParamType::Object,
+                        "An edit inside the field",
+                    ),
+                ],
+                |_| tilo_actions::EncodedAction {
+                    type_id: "test.set".into(),
+                    payload: Vec::new(),
+                },
+            );
+            spec.type_mut().state = tilo_actions::ActionState::badge(now);
+            section.actions.push(spec);
+            PublishedActions::of("so.tilo.settings", "ws", &[section])
+        }
+        let rows =
+            |published: PublishedActions, needle: &str| -> Vec<(String, serde_json::Value)> {
+                Published(vec![published])
+                    .query(needle)
+                    .into_iter()
+                    .map(|hit| {
+                        let Target::Invoke(target) = hit.target else {
+                            panic!("a published action runs by address");
+                        };
+                        (hit.title, serde_json::Value::Object(target.arguments))
+                    })
+                    .collect()
+            };
+
+        let style = setter(
+            "Light or dark",
+            &[
+                ("light", "Light"),
+                ("dark", "Dark"),
+                ("automatic", "Automatic"),
+            ],
+            "Dark",
+        );
+        assert_eq!(
+            rows(style, "light or dark"),
+            [
+                (
+                    "Light or dark: Light".to_owned(),
+                    serde_json::json!({"value": "light"})
+                ),
+                (
+                    "Light or dark: Automatic".to_owned(),
+                    serde_json::json!({"value": "automatic"})
+                ),
+            ],
+            "pressing the first switches from dark to light"
+        );
+
+        let banners = setter(
+            "Notification banners",
+            &[("true", "On"), ("false", "Off")],
+            "On",
+        );
+        assert_eq!(
+            rows(banners, "banners"),
+            [(
+                "Notification banners".to_owned(),
+                serde_json::json!({})
+            )],
+            "an on-off setting is left to the row that flips it in place"
         );
     }
 }
