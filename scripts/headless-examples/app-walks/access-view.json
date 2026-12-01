@@ -118,7 +118,14 @@
           ]
         },
         {
-          "click": "Shared plan.md"
+          "press_any": [
+            "Show inspector"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": "Access"
+          }
         },
         {
           "must": [

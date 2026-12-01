@@ -374,3 +374,56 @@ fn the_sheet_stands_off_the_content_above_it_in_both_themes() {
         );
     }
 }
+
+/// The window's own inspector toggle, named by the toolkit's words, opens the inspector the
+/// window has: a sheet where the window cannot dock it, the docked panel where it can. A person
+/// choosing an entry presses it rather than the details opening by themselves.
+#[test]
+fn the_shared_inspector_toggle_opens_a_sheet_when_narrow_and_the_panel_when_wide() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let name = tilo_ui_base::i18n::widget_text("window-toolbar-show-inspector");
+    for (w, h, docked) in [(W, H, false), (1024, 700, true)] {
+        let (content, _) = TestLeaf::fill("content").boxed();
+        let (inspector, _) = TestLeaf::fill("inspector").boxed();
+        let shell = NavShell::new().content(content).inspector(inspector);
+        let mut harness = harness(shell, w, h, Theme::light());
+        settle(&mut harness, w, h);
+        if docked {
+            // A docked inspector opens with the window; the toggle stands for the person who put
+            // it away.
+            harness.root_mut::<NavShell>().close_inspector();
+            settle(&mut harness, w, h);
+        }
+        let id = harness
+            .a11y_node_named(&name)
+            .unwrap_or_else(|| panic!("the window offers {name:?}"));
+        let bounds = harness
+            .a11y_nodes()
+            .into_iter()
+            .find(|(node, _)| *node == id)
+            .and_then(|(_, node)| node.bounds())
+            .expect("the toggle is drawn");
+        harness.click_at(bounds.x0.midpoint(bounds.x1), bounds.y0.midpoint(bounds.y1));
+        settle(&mut harness, w, h);
+        assert!(
+            harness.root::<NavShell>().is_inspector_open(),
+            "pressing {name:?} opens the inspector"
+        );
+        let placed = geometry(&harness).inspector;
+        assert_eq!(
+            placed,
+            if docked {
+                InspectorPlacement::Docked
+            } else {
+                InspectorPlacement::Sheet
+            },
+            "the inspector stands where the window has room for it"
+        );
+        if !docked {
+            assert!(
+                geometry(&harness).inspector_column.height() > 0.0,
+                "the sheet stands on the window"
+            );
+        }
+    }
+}
