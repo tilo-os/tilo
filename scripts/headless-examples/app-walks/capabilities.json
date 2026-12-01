@@ -185,6 +185,18 @@
       "shot": true
     },
     {
+      "id": "open-tl-word-processor",
+      "said": "Open the tilolang Writer",
+      "ops": [
+        {
+          "open": {
+            "app": "so.tilo.word-processor",
+            "deadline": 30
+          }
+        }
+      ]
+    },
+    {
       "id": "open-tl-sheets",
       "said": "Open the tilolang sheets",
       "ops": [
