@@ -1094,6 +1094,7 @@ heavy = true
 name = "member-write-cost"
 on = ["dispatch", "idle", "stable"]
 requires = ["arch=any"]
+cargo = "test --no-run --locked --profile fast -p tilo-workspace-service --features device-keys,test-support --lib"
 run = "cargo test --locked --profile fast -p tilo-workspace-service --features device-keys,test-support --lib -- --ignored --exact --nocapture workspaces::tests::write_cost::a_member_write_costs_the_same_at_four_thousand_as_at_five_hundred\n"
 timeout_secs = 1800
 needs = ["font-seed", "test-assets"]
@@ -1108,6 +1109,7 @@ heavy = true
 name = "client-write-cost"
 on = ["dispatch", "idle", "stable"]
 requires = ["arch=any"]
+cargo = "test --no-run --locked --profile fast -p tilo-peer-state --lib"
 run = "cargo test --locked --profile fast -p tilo-peer-state --lib -- --ignored --exact --nocapture owner::tests::sealed_history::a_clients_write_costs_the_same_at_a_long_history_as_at_a_short\n"
 timeout_secs = 1800
 needs = ["font-seed", "test-assets"]
@@ -1124,6 +1126,7 @@ heavy = true
 name = "contact-import-cost"
 on = ["dispatch", "idle", "stable"]
 requires = ["arch=any"]
+cargo = "test --no-run --locked --profile fast -p tilolang-tilo --lib"
 run = "cargo test --locked --profile fast -p tilolang-tilo --lib -- --ignored --exact --nocapture import_cost::a_card_costs_the_same_at_twenty_thousand_as_at_one_thousand\n"
 timeout_secs = 1800
 heavy = true
@@ -1210,6 +1213,7 @@ git = true
 [[check]]
 name = "vm-test-binaries"
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "build --locked -p tilo-image-policy-check -p tilo-crypto -p tilo-esp-write -p tilo-board-successor -p tilo-install-helpers --bin tilo-image-policy-check --bin tilo-crypto --bin tilo-esp-write --bin tilo-board-successor --bin tilo-staging-handoff"
 run = "cargo build --locked -p tilo-image-policy-check -p tilo-crypto -p tilo-esp-write -p tilo-board-successor \\\n  -p tilo-install-helpers --bin tilo-image-policy-check --bin tilo-crypto --bin tilo-esp-write \\\n  --bin tilo-board-successor --bin tilo-staging-handoff\n"
 requires = ["arch=x86_64"]
 outputs = ["/target/debug/tilo-image-policy-check", "/target/debug/tilo-crypto", "/target/debug/tilo-esp-write", "/target/debug/tilo-board-successor", "/target/debug/tilo-staging-handoff"]
@@ -1432,6 +1436,7 @@ timeout_secs = 1800
 [[check]]
 name = "web-peer-store"
 on = ["dispatch", "idle", "stable"]
+cargo = "build --locked --lib -p tilo-browser-runtime --target wasm32-unknown-unknown --profile wasm-dev"
 run = "cargo build --locked --lib -p tilo-browser-runtime --target wasm32-unknown-unknown --profile wasm-dev\nnode --test crates/core/tilo-browser-runtime/web/peer-files-page.test.mjs\n"
 requires = ["arch=x86_64"]
 timeout_secs = 1800
@@ -1493,7 +1498,9 @@ default = false
 # first, so a generator that fails to build or run leaves the committed file whole.
 [[check]]
 name = "ui-graph"
+requires = ["arch=x86_64"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "build --locked -p tilo-app-window --example component-catalogue"
 run = "cargo run --locked -q -p tilo-app-window --example component-catalogue > \"$TMPDIR/components.json\"\ncmp -s \"$TMPDIR/components.json\" crates/ui/ui-graph/components.json || { echo 'crates/ui/ui-graph/components.json is stale: t fix ui-graph writes it'; exit 1; }\n"
 fix = "cargo run --locked -q -p tilo-app-window --example component-catalogue > \"$TMPDIR/components.json\"\nmv \"$TMPDIR/components.json\" crates/ui/ui-graph/components.json\n"
 default = false
@@ -8492,6 +8499,7 @@ fix = "python3 tools/ci/workspace_unify.py --write"
 # a cargo in the run checks' VM job has none of its own, and run from there in the nested sandbox.
 [[check]]
 name = "tilo-local-binaries"
+cargo = "build --locked -p tilo-local"
 run = "cargo build --locked -p tilo-local"
 outputs = ["/target/debug/tilo-local"]
 # A native binary its x86_64 consumers run: built on an aarch64 worker, none of them could exec it.
@@ -8502,6 +8510,7 @@ default = false
 # registry, as tilo-local-binaries is.
 [[check]]
 name = "collab-probe-binary"
+cargo = "build --locked -p collab-probe --bin tilo-collab-probe"
 run = "cargo build --locked -p collab-probe --bin tilo-collab-probe"
 outputs = ["/target/debug/tilo-collab-probe"]
 # A native binary its x86_64 consumers run: built on an aarch64 worker, none of them could exec it.
@@ -9120,6 +9129,7 @@ default = false
 [[check]]
 name = "lounge-check-tools"
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "build --locked -p tilo-crypto --bin tilo-crypto"
 run = "cargo build --locked -p tilo-crypto --bin tilo-crypto\nrm -rf /target/publish/lounge/check-tools\nmkdir -p /target/publish/lounge/check-tools\ncp \"$CARGO_TARGET_DIR/debug/tilo-crypto\" /target/publish/lounge/check-tools/\n"
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/lounge/check-tools/**"]
