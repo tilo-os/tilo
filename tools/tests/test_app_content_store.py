@@ -38,7 +38,7 @@ class AppContentStoreTests(unittest.TestCase):
                 "apps/paint/tests/app.rs": call,
                 "crates/core/content/src/lib.rs": local,
                 "crates/core/content-device/src/lib.rs": call,
-                "crates/sdk/tilo-app/src/framework/app.rs": call,
+                "crates/sdk/tilo-app/src/framework/mount.rs": call,
                 "crates/core/fs/src/main.rs": call,
                 "crates/ui/ui-core/src/lib.rs": "\n" + call,
             }
