@@ -258,6 +258,54 @@ fn a_grant_carried_over_from_another_key_gives_a_development_build_nothing() {
     );
 }
 
+/// Uninstalling a development build takes back its person's consent with it, as a withdrawal the
+/// workspace's history records: the same build installed again, by its id and its key, is not
+/// admitted until its person consents again.
+#[test]
+#[allow(
+    clippy::significant_drop_tightening,
+    reason = "the workspaces and their service stay up until the test ends"
+)]
+fn uninstalling_a_development_build_takes_back_its_persons_consent() {
+    let placed = WorkspaceId::new();
+    let (workspaces, _directory, _key, _cert, _lock) = tilo_rt::app()
+        .block_on(ServiceWorkspaces::test_hosting_person(placed))
+        .unwrap();
+    let device = SigningIdentity::from_seed(&[0x42; 32]);
+    let dev = tilo_app_package::dev_app_id(OF, &device.public_key_bytes());
+    let workspace = placed.to_string();
+    let builds = DevBuilds::new(Arc::clone(&workspaces), workspace.clone());
+    builds.install(&dev_build(&device)).unwrap();
+    let consented = tilo_action_policy::roles::dev_build_consent_grant(
+        &workspace,
+        &dev,
+        &hex::encode(device.public_key_bytes()),
+        &hex::encode(workspaces.device_cert().user_public_key),
+    );
+    consent(&workspaces, &workspace, consented.clone());
+    assert!(
+        keeps_records(&workspaces, placed, &dev),
+        "the person consents"
+    );
+
+    uninstall(&workspaces, &workspace, &dev);
+    let log = tilo_rt::app()
+        .block_on(workspaces.copies().membership_log(&workspace))
+        .unwrap()
+        .expect("the workspace's membership log");
+    assert!(
+        log.iter()
+            .any(|line| line.contains("Revoke") && line.contains(consented.id.0.as_str())),
+        "the workspace's history records the consent's withdrawal: {log:#?}"
+    );
+
+    builds.install(&dev_build(&device)).unwrap();
+    assert!(
+        !keeps_records(&workspaces, placed, &dev),
+        "the same build installed again is not admitted until its person consents again"
+    );
+}
+
 /// `grant`, written into `workspace` as the device's person signs it.
 fn consent(workspaces: &ServiceWorkspaces, workspace: &str, grant: tilo_action_policy::Grant) {
     tilo_rt::app()

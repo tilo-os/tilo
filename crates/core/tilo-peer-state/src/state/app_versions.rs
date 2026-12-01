@@ -336,7 +336,7 @@ impl StatePeer {
 
     /// The change of the workspace's authority uninstalling `app` makes, as `caller`, a member the workspace lets
     /// install apps: its records grant revoked where the workspace's operations keep one
-    /// ([`Self::revoke_app_records`]), and its connection's delegation ended, in the same change,
+    /// ([`Self::revoke_app_records`]), and a person's consent to it as a development build, and its connection's delegation ended, in the same change,
     /// so no moment is left where its program still acts for the person who held it. Whether it
     /// changed anything.
     ///
@@ -370,10 +370,34 @@ impl StatePeer {
                 changes.insert(0, Change::Revoke(id));
             }
         }
+        // A person's consent to a development build goes with it: one who installs the same
+        // build again is asked again.
+        for id in self.stored_consents(app) {
+            changes.insert(0, Change::Revoke(id));
+        }
         if changes.is_empty() {
             return Ok(false);
         }
         self.write_app_changes(changes, key, now)
+    }
+
+    /// The consents to development builds of `app` the workspace's operations keep
+    /// ([`roles::dev_build_consent_grant`]), whichever key each names.
+    fn stored_consents(&self, app: &str) -> Vec<tilo_action_policy::GrantId> {
+        self.core
+            .workspace_doc
+            .as_ref()
+            .map_or_else(Vec::new, |doc| {
+                crate::members::stored(doc, &self.core.workspace)
+                    .grants
+                    .into_iter()
+                    .filter(|grant| {
+                        grant.grantee.app_id() == Some(app)
+                            && roles::dev_build_consent_key(grant).is_some()
+                    })
+                    .map(|grant| grant.id)
+                    .collect()
+            })
     }
 
     /// Whether the workspace's operations keep the grant of `app`'s own records: as they keep it,
