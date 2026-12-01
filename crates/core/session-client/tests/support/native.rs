@@ -97,11 +97,7 @@ pub async fn connect(
 /// # Panics
 ///
 /// As [`connect`].
-pub async fn connect_from(
-    server: &Server,
-    device: &Device,
-    state: StatePeer,
-) -> DeviceLink {
+pub async fn connect_from(server: &Server, device: &Device, state: StatePeer) -> DeviceLink {
     let workspaces = server.workspaces().expect("the host serves workspaces");
     let host = workspaces.host_device();
     let host_cert = workspaces.device_cert().clone();

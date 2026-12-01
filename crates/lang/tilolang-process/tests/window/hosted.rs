@@ -132,6 +132,8 @@ mod marks;
 mod members;
 #[path = "hosted/narrow.rs"]
 mod narrow;
+#[path = "hosted/notes_edit.rs"]
+mod notes_edit;
 #[path = "hosted/personal.rs"]
 mod personal;
 #[path = "hosted/places.rs"]
@@ -151,8 +153,6 @@ mod terminal_shell;
 mod ticking;
 #[path = "hosted/two_windows.rs"]
 mod two_windows;
-#[path = "hosted/notes_edit.rs"]
-mod notes_edit;
 #[path = "hosted/window.rs"]
 mod window;
 #[path = "hosted/workspaces.rs"]

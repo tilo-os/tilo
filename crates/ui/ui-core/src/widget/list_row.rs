@@ -890,7 +890,10 @@ impl<'a> ListRowFace<'a> {
         // what it shows: "Find the number, in Call the landlord" is the row a person, a voice or
         // an agent asks for, as the row draws that under its title.
         if titled
-            && let Some(within) = self.within.map(str::trim).filter(|within| !within.is_empty())
+            && let Some(within) = self
+                .within
+                .map(str::trim)
+                .filter(|within| !within.is_empty())
         {
             name.push_str(", ");
             name.push_str(within);

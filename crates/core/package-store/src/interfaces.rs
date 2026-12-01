@@ -118,7 +118,9 @@ pub fn system_interfaces() -> Option<ProvidedInterfaces> {
         static CARRIED: std::sync::OnceLock<ProvidedInterfaces> = std::sync::OnceLock::new();
         return Some(
             CARRIED
-                .get_or_init(|| parse_interfaces(DECLARATION).expect("the carried declaration parses"))
+                .get_or_init(|| {
+                    parse_interfaces(DECLARATION).expect("the carried declaration parses")
+                })
                 .clone(),
         );
     }

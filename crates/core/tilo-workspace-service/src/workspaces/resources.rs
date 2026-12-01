@@ -1478,7 +1478,11 @@ impl Arrived {
         if document.change_hashes().len().checked_sub(self.held) != Some(applied.clone().count()) {
             return None;
         }
-        Some(applied.flat_map(|(_, bytes)| bytes.iter().copied()).collect())
+        Some(
+            applied
+                .flat_map(|(_, bytes)| bytes.iter().copied())
+                .collect(),
+        )
     }
 }
 
