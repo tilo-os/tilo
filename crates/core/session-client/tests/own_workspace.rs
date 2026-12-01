@@ -725,6 +725,15 @@ async fn an_agent_held_to_one_workspace_makes_another_only_at_its_persons_root()
         .unwrap();
     assert_eq!(device.join(&own.workspace).await.unwrap(), own.workspace_id);
     take_in(bob_workspaces, workspaces, &own.workspace).await;
+    // A computer that starts keeping its person's workspace lists itself with their devices, as
+    // the device's own start does through the same keep: a device of theirs writes their records
+    // only once it is one of their listed devices.
+    tilo_workspace_service::workspaces::person_workspace::devices::keep(
+        bob_workspaces,
+        &bob_computer.cert,
+    )
+    .await
+    .expect("Bob's computer lists itself with his person's devices as it keeps their workspace");
     // Opening the site and entering the workspace it made for him writes no choice of it: only
     // his press of make there lists the site among his servers.
     let listed =
