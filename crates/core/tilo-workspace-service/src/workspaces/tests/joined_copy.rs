@@ -512,3 +512,279 @@ async fn a_recall_reads_only_what_arrived_since_the_last() {
     desk.shutdown().await;
     home.shutdown().await;
 }
+
+/// A joined device reads the app versions its workspace runs from its own store, once the
+/// records reach it by sync: the apps it was founded with and the one installed since.
+#[tokio::test]
+async fn a_joined_device_sees_the_workspaces_app_versions_by_sync() {
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, desk_keys).await;
+    let home_versions = home
+        .workspaces()
+        .app_versions(&workspace)
+        .await
+        .expect("the home device's app versions");
+    assert!(
+        home_versions
+            .iter()
+            .any(|installed| installed.release.app == APP),
+        "the home device runs the app it installed"
+    );
+    tilo_test_env::within("the joined device reads the app versions", async {
+        while desk
+            .workspaces()
+            .app_versions(&workspace)
+            .await
+            .unwrap_or_default()
+            != home_versions
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(
+        desk.workspaces()
+            .earlier_app_versions_of(&workspace, APP)
+            .await
+            .expect("the joined device's history"),
+        home.workspaces()
+            .earlier_app_versions_of(&workspace, APP)
+            .await
+            .expect("the home device's history")
+    );
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
+/// A compiled surface declaring the one kind `kind` of `app`, whose records say `text`.
+fn surface_of(kind: &str) -> Vec<u8> {
+    let file = serde_json::json!({
+        "format": 2,
+        "resources": [{
+            "kind": kind,
+            "label": kind.rsplit('.').next(),
+            "version": 1,
+            "fields": [{"path": "text", "type": "text"}],
+            "verbs": [{"id": "type", "kind": "undoable"}],
+        }],
+    });
+    collab_types::surface::canonical(&file).into_bytes()
+}
+
+/// Write the record `id` of `kind` as `app` writes it, read by its author alone: what a record
+/// whose kind the writing device declared reaches the workspace as.
+async fn write_record_of(
+    workspaces: &Workspaces,
+    workspace: &str,
+    app: &str,
+    (kind, id): (&str, &str),
+    text: &str,
+) {
+    let state = workspaces
+        .workspace(workspace)
+        .await
+        .expect("the workspace");
+    let command = Command::Put {
+        kind: kind.to_owned(),
+        id: id.to_owned(),
+        resource: Resource {
+            readers: own_readers(workspaces),
+            parent: None,
+            order: None,
+            fields: BTreeMap::from([("text".to_owned(), Cell::One(Value::from(text)))]),
+            read: None,
+        },
+        stamp: tilo_resource_store::Stamp {
+            verb: "type".to_owned(),
+            invoker: hex::encode(workspaces.signing_device().cert.user_public_key),
+            ..tilo_resource_store::Stamp::default()
+        },
+    };
+    let command = &command;
+    crate::workspaces::wanted_keys::write_with_keys(&state, move |mut hosted| async move {
+        let writes = tilo_resource_store::wire::draft(
+            &mut workspaces.store_of(&mut hosted),
+            command.clone(),
+        )
+        .map_err(|refused| refused.error.to_string())?;
+        workspaces
+            .keep_writes(hosted, workspaces.signing_device(), app, writes, None)
+            .await
+            .map(|_| ())
+    })
+    .await
+    .expect("the record is written");
+}
+
+/// Whether `workspaces` keeps a frame of `app`'s records in `workspace`: a record it holds for
+/// the app record that has not arrived here.
+async fn retains_app(workspaces: &Workspaces, workspace: &str, app: &str) -> bool {
+    let Some(id) = WorkspaceId::parse(workspace) else {
+        return false;
+    };
+    workspaces
+        .workspace_documents()
+        .retained(id)
+        .await
+        .is_ok_and(|frames| {
+            frames.iter().any(|frame| {
+                matches!(
+                    neighbour_wire::NeighbourMsg::decode(&frame.body),
+                    Ok(neighbour_wire::NeighbourMsg::AppDocument { app_id, .. }) if app_id == app
+                )
+            })
+        })
+}
+
+/// A record whose kind the joined device has not been told yet waits for the workspace's app
+/// record of its app: it is kept and applied once that arrives, never dropped.
+#[tokio::test]
+async fn a_joined_device_holds_a_record_until_its_app_record_arrives() {
+    const WAITING: &str = "test.waits";
+    const KEPT: &str = "tl.test.waits.Kept";
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    // The kind is declared on the device that writes, which installs no version of its app: the
+    // workspace names no app record of it yet.
+    declare_app(&home, WAITING, &surface_of(KEPT));
+    write_record_of(
+        home.workspaces(),
+        &workspace,
+        WAITING,
+        (KEPT, "early"),
+        "early",
+    )
+    .await;
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
+    // The copy keeps the frame, and reads none of it: nothing here declares its kind.
+    tilo_test_env::within("the copy keeps the record it cannot read yet", async {
+        while !retains_app(desk.workspaces(), &workspace, WAITING).await {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        !reads_record(desk.workspaces(), &workspace, (KEPT, "early")).await,
+        "the copy reads no record whose app record has not arrived"
+    );
+    // The app record arrives: the workspace installs the app, and the copy runs it.
+    crate::workspaces::fixtures::install_app(home.workspaces(), &workspace, WAITING)
+        .await
+        .expect("the person installs the app");
+    tilo_test_env::within("the copy runs the app its app record names", async {
+        while !desk
+            .workspaces()
+            .app_versions(&workspace)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|installed| installed.release.app == WAITING)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        !reads_record(desk.workspaces(), &workspace, (KEPT, "early")).await,
+        "the app record alone declares nothing: the copy still reads none of it"
+    );
+    // The copy runs the package the record's app ships, and the declaration arrives: the record
+    // written before either is applied, not dropped.
+    declare_app(&desk, WAITING, &surface_of(KEPT));
+    // The surface's arrival replays the writes it declares, as a device that runs the package
+    // does: the same replay asked for here, so the wait does not depend on the arrival's watch.
+    desk.workspaces().replay_soon(workspace.clone());
+    let applied = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while !reads_record(desk.workspaces(), &workspace, (KEPT, "early")).await {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        applied.is_ok(),
+        "the copy applies the record once its app is declared"
+    );
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
+/// A record whose kind the app record really excludes is refused on the joined copy, though the
+/// copy keeps its frame: it waits for nothing, because the declaration it waits for is here and
+/// names no such kind.
+#[tokio::test]
+async fn a_joined_device_refuses_a_record_of_a_kind_its_app_record_excludes() {
+    const EXCLUDES: &str = "test.excludes";
+    const EXCLUDED: &str = "tl.test.excludes.Excluded";
+    const ITS: &str = "tl.test.excludes.Its";
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    // The version that writes the record declares its kind, so the write is admitted here.
+    declare_app(&home, EXCLUDES, &surface_of(EXCLUDED));
+    write_record_of(
+        home.workspaces(),
+        &workspace,
+        EXCLUDES,
+        (EXCLUDED, "excluded"),
+        "excluded",
+    )
+    .await;
+    crate::workspaces::fixtures::install_app(home.workspaces(), &workspace, EXCLUDES)
+        .await
+        .expect("the person installs the app");
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    let desk = desk_joins(
+        desk_dir.path(),
+        &home,
+        &workspace,
+        Arc::clone(&desk_keys),
+    )
+    .await;
+    tilo_test_env::within("the copy keeps the record it refuses", async {
+        while !retains_app(desk.workspaces(), &workspace, EXCLUDES).await {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    // The copy runs the version of the app that the workspace's app record names, and that
+    // version declares no such kind: the record is refused, not applied.
+    declare_app(&desk, EXCLUDES, &surface_of(ITS));
+    tilo_test_env::within("the copy runs the app its app record names", async {
+        while !desk
+            .workspaces()
+            .app_versions(&workspace)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|installed| installed.release.app == EXCLUDES)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let reads = async {
+        while !reads_record(desk.workspaces(), &workspace, (EXCLUDED, "excluded")).await {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(2), reads)
+            .await
+            .is_err(),
+        "a record of a kind the app record excludes is refused"
+    );
+    desk.shutdown().await;
+    home.shutdown().await;
+}
