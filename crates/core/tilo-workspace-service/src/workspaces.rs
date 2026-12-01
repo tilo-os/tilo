@@ -106,6 +106,7 @@ mod returning_person_tests;
 pub(crate) use holding::{HostWorkspaceRequest, decode_hex, owner, work_takes};
 mod links;
 mod member;
+mod own_group;
 pub use member::describe;
 pub use member::{AdmittedWrite, CONFINED_HOLDS_NONE, MemberDevice, MemberMaterial, holds_copies};
 pub mod remake;

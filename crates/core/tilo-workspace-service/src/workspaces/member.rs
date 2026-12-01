@@ -577,6 +577,13 @@ pub(super) struct Member {
     continuity: u64,
 }
 
+impl Member {
+    /// The device serving this copy.
+    pub(super) fn serving(&self) -> [u8; 32] {
+        *self.addr.id.as_bytes()
+    }
+}
+
 /// The material a run admitted to a member copy is pinned to: the device the
 /// copy acts as, the device serving it, and the enrollment that admitted this
 /// device there.
@@ -2861,11 +2868,12 @@ impl Workspaces {
     /// reopened or handed over — replays what this host retains
     /// ([`Self::replay`]). A member of a workspace whose group rotates its keys takes in again
     /// each time they advance: a write kept sealed under an epoch not held yet is decided as it
-    /// arrives, and the next pass takes it in once its key comes. Once the device holds the
-    /// workspace's keys, the group of its person's own reader set is founded or joined as well
-    /// ([`own_group_founded`]). Each time its keys change, a document it made again under keys it
+    /// arrives, and the next pass takes it in once its key comes. The group of its person's own
+    /// reader set is joined from the start when the person's devices hold it, or founded once the
+    /// device holds the workspace's keys when this device made the workspace
+    /// ([`super::own_group`]). Each time its keys change, a document it made again under keys it
     /// no longer writes with is made again ([`Self::remake_under_new_keys`]). Started once, as
-    /// the workspace comes to be held here
+    /// the workspace comes to be kept here
     /// ([`Self::keep_held`]), at the device's start and as it first comes to the workspace; it
     /// ends once the workspace is held here no more.
     pub(super) fn take_part_in_keys(&self, workspace: &str) {
@@ -2875,7 +2883,7 @@ impl Workspaces {
         let workspace = workspace.to_owned();
         let workspaces = self.downgrade();
         // The person this device is one of, when it is a person's: whose own reader set's group
-        // is founded below.
+        // is joined or founded below.
         let person = self
             .inner
             .member
@@ -2888,28 +2896,40 @@ impl Workspaces {
             let Ok(state) = service.workspace(&workspace).await else {
                 return;
             };
-            let joined = {
+            // Followed from before the copy is read, so a governance change after the read is
+            // never missed by a copy that waits for its certificates.
+            let moved = service.governance_changes();
+            let own_group = {
                 let hosted = state.lock().await;
                 // A store of the workspace's ciphertext is never let into its group.
                 if service.holds_as_store(&hosted) {
                     return;
                 }
-                person.and_then(|person| served_by_persons_device(&hosted, person))
+                person.map(|person| (person, service.own_group_of(&hosted, person)))
             };
             let held = Arc::downgrade(&state);
-            // A copy that arrived by join asks for its person's own reader group from the start,
-            // and never founds it: the device that made the workspace founded it, and its frames
-            // may still be on their way. Asked before anything here reads or writes under it, so
-            // neither founds a second genesis meanwhile.
-            if let (Some(person), Some(serving)) = (person, joined) {
-                service.own_group_joined(&keys, &workspace, person, serving);
+            // A copy whose person's devices hold the workspace asks for their own reader group
+            // from the start, and never founds it: the device that made the workspace founded it,
+            // and its frames may still be on their way. Asked before anything here reads or
+            // writes under it, so neither founds a second genesis meanwhile.
+            match own_group {
+                Some((person, super::own_group::OwnGroup::Joins(keeper))) => {
+                    service.own_group_joined(&keys, &workspace, person, keeper);
+                }
+                Some((person, super::own_group::OwnGroup::Waits)) => {
+                    service.own_group_certified(&keys, &workspace, person, moved);
+                }
+                _ => {}
             }
             drop((service, state));
             if !super::sealed_documents::wait_for_group_keys(&keys, &workspace).await {
                 return;
             }
-            if let (Some(person), None) = (person, joined) {
-                own_group_founded(&keys, &workspace, person);
+            if let Some((_, super::own_group::OwnGroup::Founds)) = own_group
+                && let Some(service) = workspaces.upgrade()
+                && let Err(refused) = service.found_own_group(&workspace).await
+            {
+                tracing::warn!(%workspace, %refused, "the person's own reader group was not founded");
             }
             // Where the keys stood at the last look, and what the last replay left waiting: a pass
             // waits for a change after it, never for one that already happened, and replays again
@@ -3622,96 +3642,6 @@ fn named_copy(reading: &super::readings::Reading) -> (String, StatePeer) {
     let name = peer.governance().workspace_name().unwrap_or_default();
     (name, peer)
 }
-
-/// Whether `hosted` is a copy that arrived by join from a device of `person`'s own: their own
-/// workspace, which only their devices hold, or one whose serving device their root certified.
-/// That device founds the person's own reader group as it comes to hold the workspace, so this
-/// copy joins it and never founds one. A copy another person's device serves founds its person's
-/// group as before: no device of that person holds the workspace to found it.
-/// Answers that serving device's key.
-fn served_by_persons_device(hosted: &HostedWorkspace, person: [u8; 32]) -> Option<[u8; 32]> {
-    let serving = *hosted.member.as_ref()?.addr.id.as_bytes();
-    let own = hosted.workspace() == collab_types::person_workspace(&person).to_string()
-        || hosted
-            .peer()
-            .certificates()
-            .iter()
-            .any(|cert| cert.device_public_key == serving && cert.user_public_key == person);
-    own.then_some(serving)
-}
-
-/// Ask to be let into the group of `person`'s own reader set in `workspace`, never founding it, on
-/// a task of its own: what a copy that arrived by join does as it comes to hold the workspace
-/// ([`super::GroupKeys::join_group`]). The device that made the workspace founded the group; its
-/// key holders let this device in once its frames and its own ask meet. Asked again each time the
-/// device's keys of the workspace change while the group cannot be named yet (the workspace's
-/// policy does not name this device so far), never on a timer.
-///
-/// Until the keys are here this device waits on `serving`, the device serving the copy, for them
-/// ([`super::still_arriving`]), and what it writes of the person's own waits with them.
-impl Workspaces {
-    fn own_group_joined(
-        &self,
-        keys: &super::DeviceKeys,
-        workspace: &str,
-        person: [u8; 32],
-        serving: [u8; 32],
-    ) {
-        let Some(readers) = collab_types::Readers::people([person]).map(|set| set.text()) else {
-            return;
-        };
-        let keys = Arc::clone(keys);
-        let workspace = workspace.to_owned();
-        let workspaces = self.downgrade();
-        let keys_wait = super::still_arriving::WaitingFor::Keys;
-        self.inner
-            .arrivals
-            .hold(&workspace, serving, keys_wait, &readers);
-        tokio::spawn(async move {
-            let mut seen = 0;
-            loop {
-                match keys.join_group(&workspace, &readers).await {
-                    Some(Ok(_)) => break,
-                    Some(Err(error)) => {
-                        tracing::debug!(%workspace, %error, "the person's own reader group is not held");
-                        break;
-                    }
-                    None => {}
-                }
-                match keys.keys_changed(&workspace, seen).await {
-                    Some(next) => seen = next,
-                    None => break,
-                }
-            }
-            if let Some(workspaces) = workspaces.upgrade() {
-                workspaces
-                    .inner
-                    .arrivals
-                    .arrived(&workspace, keys_wait, &readers);
-            }
-        });
-    }
-}
-
-/// Found, or join, the group of `person`'s own reader set in `workspace`
-/// ([`collab_types::reader_group`]), on a task of its own: what a record only its author reads
-/// (`readers: author`) seals under. A device founds it as it comes to hold the workspace, so the
-/// person's first private write looks its keys up and never founds the group or waits for it.
-/// The group is read by the person's devices the workspace admits, as it is whoever founds it
-/// and whenever: founding it early gives no one anything to read.
-fn own_group_founded(keys: &super::DeviceKeys, workspace: &str, person: [u8; 32]) {
-    let Some(readers) = collab_types::Readers::people([person]).map(|set| set.text()) else {
-        return;
-    };
-    let keys = Arc::clone(keys);
-    let workspace = workspace.to_owned();
-    tokio::spawn(async move {
-        if let Some(Err(error)) = keys.group_keys(&workspace, &readers, true).await {
-            tracing::debug!(%workspace, %error, "the person's own reader group is not held yet");
-        }
-    });
-}
-
 /// How many frames each recall of a member copy read, for a test to say a recall reads only what
 /// arrived since the one before.
 #[cfg(test)]
