@@ -313,10 +313,10 @@ from_check() {
     mkdir -p "$cache" "$target/session-parts"
     echo "==> $check from t" >&2
     # What t says it waits on goes to the person; the files it placed, one a line ("PATH" or
-    # "PATH (unchanged)"), are this build's list.
+    # "PATH (unchanged)"), are this build's list: plain text, even where T_OUTPUT asks t for JSON.
     (
         flock 8
-        t outputs "$check" --to "$cache" > "$listing" \
+        t outputs --human "$check" --to "$cache" > "$listing" \
             || { echo "t gave no $check; see \`t log $check\`" >&2; exit 1; }
     ) 8>"$cache.lock" || return 1
     sed -i 's/ (unchanged)$//' "$listing"
