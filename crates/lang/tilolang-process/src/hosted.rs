@@ -2378,6 +2378,10 @@ fn launch_verdicts(spec: &Spec, bundle: &Bundle, connection: &Connection) -> Ver
 /// The instance `spec` runs in, on the device services `kept` holds, its words read by `phrases`
 /// and written in `formats`: its platform and its access set, inside the
 /// document's scope.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered opening of an app run: its used apps, the person's state, checks, platform and verdicts"
+)]
 fn open_instance(
     spec: &Spec,
     bundle: &Arc<Bundle>,
@@ -2412,15 +2416,23 @@ fn open_instance(
         );
     }
     let in_scope = scope.enter();
+    // Where an app run's open spends its time, in the window's own log: what a person waits for
+    // between a window's first frame and its app's content.
+    let opening = std::time::Instant::now();
     let used = used_apps(spec, bundle, store);
+    let used_us = opening.elapsed().as_micros();
+    let opening = std::time::Instant::now();
     let personal = PersonalDocument::open(&spec.app, &spec.person, store);
+    let personal_us = opening.elapsed().as_micros();
     let watches = Rc::new(crate::files::Watches::new(Arc::clone(wake)));
     let roots = Rc::new(RefCell::new(Roots::default()));
     // A check goes out on the route the instance joined, the one its invocations arrive on; an
     // instance with no broker runs none.
+    let opening = std::time::Instant::now();
     let checks = Rc::new(crate::approved_checks::Checks::new(
         (!connection.is_local()).then(|| connection.shared_manager()),
     ));
+    let checks_us = opening.elapsed().as_micros();
     let platform = HostPlatform {
         bundle: Arc::clone(bundle),
         host: RefCell::new(None),
@@ -2449,6 +2461,7 @@ fn open_instance(
         #[cfg(feature = "app-launch")]
         step_jobs: RefCell::default(),
     };
+    let opening = std::time::Instant::now();
     let mut instance = Instance::new(
         Config {
             app: spec.app.clone(),
@@ -2465,6 +2478,7 @@ fn open_instance(
         Rc::new(tilolang_tilo::names::Installed),
         window,
     );
+    let run_us = opening.elapsed().as_micros();
     if spec.shows == Shows::Nothing {
         instance.without_window();
     }
@@ -2474,7 +2488,19 @@ fn open_instance(
     let content = Rc::new(RefCell::new(spec.content.clone()));
     let reading = Rc::clone(&content);
     instance.set_content_source(Rc::new(move || reading.borrow().clone()));
+    let opening = std::time::Instant::now();
     let verdicts = launch_verdicts(spec, bundle, connection);
+    let verdicts_us = opening.elapsed().as_micros();
+    tracing::info!(
+        target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
+        app = %spec.app,
+        used_us,
+        personal_us,
+        checks_us,
+        run_us,
+        verdicts_us,
+        "an app run's open, stage by stage"
+    );
     let read = verdicts.permissions.clone();
     instance.set_verdicts(Rc::new(move |node, kind| {
         read.borrow()
