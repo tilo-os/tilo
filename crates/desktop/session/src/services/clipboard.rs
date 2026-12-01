@@ -10,6 +10,7 @@
 
 use std::os::unix::net::UnixListener;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -18,6 +19,7 @@ use tilo_compositor::clipboard_history::{Pull, Pulled};
 use tilo_compositor::{Compositor, Selection};
 use tilo_lock::MutexRecover as _;
 
+use super::SocketAcceptor;
 use crate::clipboard::Clipboard;
 
 /// How long an app's paste waits for the answer the loop gives it: a read waits on the app that
@@ -31,6 +33,7 @@ type Sides = Arc<Mutex<Vec<Weak<Side>>>>;
 /// The clipboard service, served until the session ends.
 pub(crate) struct Served {
     sides: Sides,
+    _acceptor: SocketAcceptor,
 }
 
 impl Served {
@@ -74,20 +77,26 @@ fn serve_at(path: &Path, wake: tilo_service::Wake) -> Result<Served, String> {
         .map_err(|error| format!("bind the clipboard socket {}: {error}", path.display()))?;
     let sides = Arc::new(Mutex::new(Vec::new()));
     let accepting = Arc::clone(&sides);
-    std::thread::Builder::new()
-        .name("tilo-clipboard".into())
-        .spawn(move || accept(&listener, &accepting, &wake))
-        .map_err(|error| format!("start the clipboard service: {error}"))?;
+    let acceptor = SocketAcceptor::spawn("tilo-clipboard", path.to_path_buf(), move |stopped| {
+        accept(&listener, &accepting, &wake, &stopped);
+    })
+    .map_err(|error| format!("start the clipboard service: {error}"))?;
     tracing::info!(path = %path.display(), "serving the clipboard to the apps");
-    Ok(Served { sides })
+    Ok(Served {
+        sides,
+        _acceptor: acceptor,
+    })
 }
 
 #[allow(
     clippy::disallowed_methods,
     reason = "session helper: the clipboard service accepts and serves on its own threads"
 )]
-fn accept(listener: &UnixListener, sides: &Sides, wake: &tilo_service::Wake) {
+fn accept(listener: &UnixListener, sides: &Sides, wake: &tilo_service::Wake, stopped: &AtomicBool) {
     for stream in listener.incoming() {
+        if stopped.load(Ordering::Acquire) {
+            return;
+        }
         match stream {
             Ok(stream) => {
                 let side = Arc::new(Side {

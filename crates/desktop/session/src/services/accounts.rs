@@ -8,7 +8,7 @@
 
 use std::io::ErrorKind;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,6 +18,8 @@ use tilo_account_probe::connect::SignInPages;
 
 use tilo_lock::MutexRecover as _;
 
+use super::SocketAcceptor;
+
 /// How long a sign-in waits for the session's loop to ask for its page's window before Settings
 /// opens the page itself.
 const SHOW_WAIT: Duration = Duration::from_secs(5);
@@ -26,6 +28,7 @@ const SHOW_WAIT: Duration = Duration::from_secs(5);
 /// pages its connections leave for the session's loop.
 pub(crate) struct Served {
     pages: Arc<Pages>,
+    _acceptor: SocketAcceptor,
 }
 
 impl Served {
@@ -114,20 +117,26 @@ pub(crate) fn serve(wake: tilo_service::Wake) -> Result<Served, String> {
         wake,
     });
     let accepting = Arc::clone(&pages);
-    std::thread::Builder::new()
-        .name("tilo-accounts".into())
-        .spawn(move || accept(&listener, &accepting))
-        .map_err(|error| format!("start the accounts service: {error}"))?;
+    let acceptor = SocketAcceptor::spawn("tilo-accounts", path.clone(), move |stopped| {
+        accept(&listener, &accepting, &stopped);
+    })
+    .map_err(|error| format!("start the accounts service: {error}"))?;
     tracing::info!(path = %path.display(), "connecting to accounts' servers for Settings");
-    Ok(Served { pages })
+    Ok(Served {
+        pages,
+        _acceptor: acceptor,
+    })
 }
 
 #[allow(
     clippy::disallowed_methods,
     reason = "session helper: the accounts service accepts and serves on its own threads"
 )]
-fn accept(listener: &UnixListener, pages: &Arc<Pages>) {
+fn accept(listener: &UnixListener, pages: &Arc<Pages>, stopped: &AtomicBool) {
     for stream in listener.incoming() {
+        if stopped.load(Ordering::Acquire) {
+            return;
+        }
         match stream {
             Ok(stream) => {
                 let pages = Arc::clone(pages);

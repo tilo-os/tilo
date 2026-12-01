@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 use std::os::unix::net::UnixListener;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -26,6 +27,8 @@ use tilo_notifications_service::{
 };
 use tilo_notify::service::{AlarmRequest, Channel, NotifySide, Refusal};
 use tilo_notify::{CalendarAlarm, PriorityContact};
+
+use super::SocketAcceptor;
 
 /// The daemon's key for a notification's default action, as the notifications service names it.
 const DEFAULT_ACTION: &str = "default";
@@ -40,7 +43,9 @@ const MAX_BODY_CHARS: usize = 16 * 1024;
 const MAX_URI_BYTES: usize = 2048;
 
 /// The notification service, served until the session ends.
-pub(crate) struct Served;
+pub(crate) struct Served {
+    _acceptor: SocketAcceptor,
+}
 
 /// One notification the daemon is showing, as the app that showed it knows it.
 struct Open {
@@ -114,12 +119,15 @@ fn serve_at(path: &Path, notifications: Notifications) -> Result<Served, String>
         channel.closed(&open.tag, close_reason(reason));
     });
     let accepting = Arc::clone(&shown);
-    std::thread::Builder::new()
-        .name("tilo-notify-session".into())
-        .spawn(move || accept(&listener, &accepting, &notifications))
+    let acceptor =
+        SocketAcceptor::spawn("tilo-notify-session", path.to_path_buf(), move |stopped| {
+            accept(&listener, &accepting, &notifications, &stopped);
+        })
         .map_err(|error| format!("start the notification service: {error}"))?;
     tracing::info!(path = %path.display(), "serving notifications to the apps");
-    Ok(Served)
+    Ok(Served {
+        _acceptor: acceptor,
+    })
 }
 
 fn close_reason(reason: tilo_notifications_service::CloseReason) -> tilo_notify::CloseReason {
@@ -134,8 +142,16 @@ fn close_reason(reason: tilo_notifications_service::CloseReason) -> tilo_notify:
     clippy::disallowed_methods,
     reason = "session helper: the notification service accepts and serves on its own threads"
 )]
-fn accept(listener: &UnixListener, shown: &Shown, notifications: &Notifications) {
+fn accept(
+    listener: &UnixListener,
+    shown: &Shown,
+    notifications: &Notifications,
+    stopped: &AtomicBool,
+) {
     for stream in listener.incoming() {
+        if stopped.load(Ordering::Acquire) {
+            return;
+        }
         match stream {
             Ok(mut stream) => {
                 // The launcher names the app before the app can write: everything it shows is
@@ -406,15 +422,15 @@ mod tests {
 
     /// The service at a socket of its own, and an app's connection to it that the launcher
     /// named `app`.
-    fn session(app: &str) -> (Notifications, ServiceNotifier, tempfile::TempDir) {
+    fn session(app: &str) -> (Notifications, ServiceNotifier, (Served, tempfile::TempDir)) {
         let directory = tempfile::tempdir().expect("a scratch directory");
         let path = directory.path().join("notify.sock");
         let notifications = Notifications::new();
-        serve_at(&path, notifications.clone()).expect("the service serves");
+        let served = serve_at(&path, notifications.clone()).expect("the service serves");
         let mut stream = tilo_socket::connect(&path).expect("the socket is there");
         runtime_portal::session_services::write_app_id(&mut stream, app).expect("the handshake");
         let client = ServiceNotifier::connect(stream).expect("the connection is usable");
-        (notifications, client, directory)
+        (notifications, client, (served, directory))
     }
 
     fn shown(notifications: &Notifications) -> Vec<tilo_notifications_service::Notification> {
@@ -603,7 +619,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("a scratch directory");
         let path = directory.path().join("notify.sock");
         let notifications = Notifications::new();
-        serve_at(&path, notifications.clone()).expect("the service serves");
+        let _served = serve_at(&path, notifications.clone()).expect("the service serves");
         let mut stream = tilo_socket::connect(&path).expect("the socket is there");
         let frame = serde_json::to_vec(&serde_json::json!({ "protocol": 1 })).expect("the frame");
         runtime_portal::session_services::APP_ID_FRAMING

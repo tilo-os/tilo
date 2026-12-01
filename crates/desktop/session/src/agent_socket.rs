@@ -132,6 +132,7 @@ pub(crate) struct AgentSocket {
     asking: Askings,
     environments: environments::Sockets,
     programs: Arc<Programs>,
+    _acceptor: crate::services::SocketAcceptor,
 }
 
 impl AgentSocket {
@@ -336,10 +337,14 @@ pub(crate) fn serve(path: &std::path::Path, taking: Taking) -> io::Result<AgentS
     std::thread::Builder::new()
         .name("tilo-agent-hand".into())
         .spawn(move || hand(entered, &handing, agent_key))?;
-    std::thread::Builder::new()
-        .name("tilo-agent-socket".into())
-        .spawn(move || {
+    let acceptor = crate::services::SocketAcceptor::spawn(
+        "tilo-agent-socket",
+        path.to_path_buf(),
+        move |stopped| {
             for stream in listener.incoming() {
+                if stopped.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
                 match stream {
                     Ok(stream) => {
                         let entrance = entrance.clone();
@@ -355,12 +360,14 @@ pub(crate) fn serve(path: &std::path::Path, taking: Taking) -> io::Result<AgentS
                     }
                 }
             }
-        })?;
+        },
+    )?;
     Ok(AgentSocket {
         seen,
         asking,
         environments,
         programs,
+        _acceptor: acceptor,
     })
 }
 

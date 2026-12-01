@@ -10,6 +10,7 @@ use std::io::{BufRead, BufReader, ErrorKind, Read as _, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::time::Duration;
 
@@ -96,6 +97,7 @@ struct Now {
 /// The tools service, served until the session ends.
 pub(crate) struct Tools {
     handle: Handle,
+    _acceptor: crate::services::SocketAcceptor,
 }
 
 impl Inner {
@@ -201,12 +203,16 @@ impl Tools {
         let listener = tilo_files::native::socket::bind(&path)
             .map_err(|error| format!("bind the tools socket {}: {error}", path.display()))?;
         let accepting = handle.clone();
-        std::thread::Builder::new()
-            .name("tilo-tools".into())
-            .spawn(move || accept(&listener, &accepting))
+        let acceptor =
+            crate::services::SocketAcceptor::spawn("tilo-tools", path.clone(), move |stopped| {
+                accept(&listener, &accepting, &stopped);
+            })
             .map_err(|error| format!("start the tools service: {error}"))?;
         tracing::info!(path = %path.display(), "serving an app's typed opens");
-        Ok(Self { handle })
+        Ok(Self {
+            handle,
+            _acceptor: acceptor,
+        })
     }
 
     /// What the loop and the broker reach of the service.
@@ -220,8 +226,11 @@ impl Tools {
     clippy::disallowed_methods,
     reason = "session helper: the tools service accepts and serves on its own threads"
 )]
-fn accept(listener: &UnixListener, handle: &Handle) {
+fn accept(listener: &UnixListener, handle: &Handle, stopped: &AtomicBool) {
     for stream in listener.incoming() {
+        if stopped.load(Ordering::Acquire) {
+            return;
+        }
         match stream {
             Ok(stream) => {
                 let handle = handle.clone();

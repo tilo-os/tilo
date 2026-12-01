@@ -44,6 +44,50 @@ pub(crate) mod chooser;
 pub(crate) mod clipboard;
 pub(crate) mod notify;
 
+/// Keeps a socket-accepting thread alive while its service is held and stops it on drop: sets the
+/// stop flag, wakes the blocking `accept` call with a throwaway connection to `path`, and joins
+/// the thread so sessions do not leak background threads across tests.
+pub(crate) struct SocketAcceptor {
+    path: std::path::PathBuf,
+    stopped: Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl SocketAcceptor {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "session helper: each session socket accepts connections on its own thread"
+    )]
+    pub(crate) fn spawn(
+        name: &str,
+        path: std::path::PathBuf,
+        f: impl FnOnce(Arc<std::sync::atomic::AtomicBool>) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = Arc::clone(&stopped);
+        let thread = std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || f(stop))?;
+        Ok(Self {
+            path,
+            stopped,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for SocketAcceptor {
+    fn drop(&mut self) {
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::Release);
+        if tilo_files::native::socket::connect(&self.path).is_ok()
+            && let Some(thread) = self.thread.take()
+        {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// How a client reaches a service of this session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reach {
