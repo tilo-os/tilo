@@ -117,10 +117,12 @@ pub fn read(bytes: &[u8]) -> Result<Book, CodecError> {
         if total > MAX_TOTAL_SPINE_BYTES {
             return Err(BookProblem::TooLong.into());
         }
-        let title = toc
-            .get(name)
-            .cloned()
-            .unwrap_or_else(|| format!("Chapter {}", chapters.len().saturating_add(1)));
+        let title = toc.get(name).cloned().unwrap_or_else(|| {
+            // A contents page names the chapters; a book without one is read by the heading each
+            // chapter's own document sets.
+            chapter_heading(&xhtml)
+                .unwrap_or_else(|| format!("Chapter {}", chapters.len().saturating_add(1)))
+        });
         chapters.push(Chapter { title, xhtml });
     }
     if chapters.is_empty() {
@@ -149,6 +151,58 @@ pub fn read(bytes: &[u8]) -> Result<Book, CodecError> {
         chapters,
         cover,
     })
+}
+
+/// What a chapter's document calls itself: the words of its first heading, or of its title
+/// element, for a book whose contents page names no title for the chapter.
+fn chapter_heading(xhtml: &str) -> Option<String> {
+    let lower = xhtml.to_ascii_lowercase();
+    for tag in ["h1", "h2", "h3", "title"] {
+        let Some(open) = lower.find(&format!("<{tag}")) else {
+            continue;
+        };
+        let Some(body) = lower
+            .get(open..)
+            .and_then(|rest| rest.find('>'))
+            .map(|at| open.saturating_add(at).saturating_add(1))
+        else {
+            continue;
+        };
+        let Some(end) = lower
+            .get(body..)
+            .and_then(|rest| rest.find(&format!("</{tag}>")))
+            .map(|at| body.saturating_add(at))
+        else {
+            continue;
+        };
+        let text = words_of(xhtml.get(body..end).unwrap_or_default());
+        if !text.is_empty() {
+            return Some(text);
+        }
+    }
+    None
+}
+
+/// `markup`'s words: its tags left out and the characters a page escapes written as they read.
+fn words_of(markup: &str) -> String {
+    let mut text = String::with_capacity(markup.len());
+    let mut in_tag = false;
+    for character in markup.chars() {
+        match character {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => text.push(character),
+            _ => {}
+        }
+    }
+    text.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+        .trim()
+        .to_owned()
 }
 
 /// The media type of a cover image by its name, for the file a reader shows it as.
@@ -260,6 +314,31 @@ mod tests {
         let book = read(&bytes).unwrap();
         assert_eq!(book.chapters[0].title, "The Tide");
         assert!(book.chapters[0].xhtml.contains("Two."));
+    }
+
+    #[test]
+    fn a_book_without_contents_names_its_chapters_by_their_headings() {
+        let bytes = archive(&[
+            ("META-INF/container.xml", CONTAINER),
+            (
+                "OEBPS/content.opf",
+                &package(r#"<itemref idref="c1"/><itemref idref="c2"/>"#),
+            ),
+            (
+                "OEBPS/c1.xhtml",
+                "<html><body><h1>The Glass</h1><p>One.</p></body></html>",
+            ),
+            ("OEBPS/c2.xhtml", "<html><body><p>Two.</p></body></html>"),
+        ]);
+        let book = read(&bytes).unwrap();
+        assert_eq!(
+            book.chapters[0].title, "The Glass",
+            "the heading the chapter sets, not a number"
+        );
+        assert_eq!(
+            book.chapters[1].title, "Chapter 2",
+            "a chapter with no heading keeps its place's number"
+        );
     }
 
     #[test]
