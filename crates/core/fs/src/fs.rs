@@ -97,6 +97,12 @@ pub const SYNC_WINDOW: Duration = Duration::from_millis(200);
 /// request was answered for then outlives the process, killed or not, however long the
 /// namespace's own copy on disk lags. It takes the lock itself for what it reads, and writes
 /// once it has let the lock go: a write to the disk is the writer's wait, never a reader's.
+///
+/// One request is kept with the one after it: a file `create` makes is the open file's until it
+/// is closed, as the bytes written to it are, and is kept with the close (or with any change,
+/// `fsync` or `fsyncdir` before it). A copy's file is then one change, made and written, rather
+/// than an empty file and an edit, each journaled; a process killed while a file is open loses
+/// the file it had not closed, and nothing it had.
 pub type ChangeJournal = Arc<dyn Fn(&Mutex<Namespace>) -> io::Result<()> + Send + Sync>;
 
 /// The namespace, locked for one step of the mount; what the step changed is handed to the
@@ -105,6 +111,9 @@ pub(crate) struct NamespaceGuard<'a> {
     /// Dropped by hand in [`Drop`], which lets the namespace go before its journal writes.
     namespace: std::mem::ManuallyDrop<std::sync::MutexGuard<'a, Namespace>>,
     journal: Option<&'a Journaled>,
+    /// Whether what the step changed is kept with the next step that journals rather than now
+    /// ([`ChangeJournal`]: a created file, kept with its close).
+    held: bool,
 }
 
 /// A [`ChangeJournal`] and the announcements of the namespace it keeps, which say whether a
@@ -114,9 +123,20 @@ pub(crate) struct Journaled {
     /// The namespace the journal locks itself, once the step that changed it has let it go.
     namespace: Arc<Mutex<Namespace>>,
     changes: Mutex<tokio::sync::watch::Receiver<()>>,
+    /// Whether a step changed the namespace and left its change to be kept with a later one.
+    held: AtomicBool,
 }
 
 impl Journaled {
+    /// Keep what the namespace changed: every step's change made so far, held ones too.
+    fn keep(&self) {
+        self.held.store(false, Ordering::Release);
+        let _journals = tracing::trace_span!("namespace.journal").entered();
+        if let Err(error) = (self.journal)(&self.namespace) {
+            eprintln!("the namespace's change could not be kept on disk: {error}");
+        }
+    }
+
     /// Whether the namespace announced a change since this was last asked.
     fn announced(&self) -> bool {
         let mut announcements = self.changes.lock_recover();
@@ -153,14 +173,15 @@ impl Drop for NamespaceGuard<'_> {
         if !journaled.announced() {
             return;
         }
+        if self.held {
+            journaled.held.store(true, Ordering::Release);
+            return;
+        }
         // Let the namespace go before the journal writes: what it keeps is computed under the
         // lock and written after it, so a read of settled content beside a fresh write waits for
         // the change, never for the write that puts it on disk.
         drop(namespace);
-        let _journals = tracing::trace_span!("namespace.journal").entered();
-        if let Err(error) = (journaled.journal)(&journaled.namespace) {
-            eprintln!("the namespace's change could not be kept on disk: {error}");
-        }
+        journaled.keep();
     }
 }
 
@@ -749,6 +770,28 @@ impl QuickFS {
         NamespaceGuard {
             namespace: std::mem::ManuallyDrop::new(self.namespace.lock_recover()),
             journal: self.journal.as_ref(),
+            held: false,
+        }
+    }
+
+    /// [`Self::ns`] for a step whose change is kept with the next step that journals, not before
+    /// it is answered ([`ChangeJournal`]).
+    fn ns_held(&self) -> NamespaceGuard<'_> {
+        let _waits = tracing::trace_span!("namespace.lock").entered();
+        NamespaceGuard {
+            namespace: std::mem::ManuallyDrop::new(self.namespace.lock_recover()),
+            journal: self.journal.as_ref(),
+            held: true,
+        }
+    }
+
+    /// Keep a change a step left for later ([`Self::ns_held`]), if one did: what a close, an
+    /// `fsync` and an `fsyncdir` answer for.
+    fn keep_held(&self) {
+        if let Some(journaled) = &self.journal
+            && journaled.held.load(Ordering::Acquire)
+        {
+            journaled.keep();
         }
     }
 
@@ -758,6 +801,7 @@ impl QuickFS {
         NamespaceGuard {
             namespace: std::mem::ManuallyDrop::new(self.namespace.lock_recover()),
             journal: None,
+            held: false,
         }
     }
 
@@ -770,6 +814,7 @@ impl QuickFS {
             journal,
             namespace: Arc::clone(&self.namespace),
             changes: Mutex::new(changes),
+            held: AtomicBool::new(false),
         });
         self
     }
@@ -1371,7 +1416,11 @@ impl QuickFS {
     /// Create the file `name` in `parent` with `mode` as a FUSE `create` does, open for
     /// writing with an empty stage. Returns its inode.
     fn create_for_write(&self, parent: u64, name: &[u8], mode: u32) -> Result<u64, i32> {
-        let ino = self.create_empty_file(parent, name)?;
+        // The file is the open file's until it is closed: kept with its close.
+        let ino = self
+            .ns_held()
+            .create_file(parent, name, None, 0, now_ms())
+            .ok_or(ENOENT)?;
         self.set_mode(ino, mode)?;
         let stage = self
             .empty_stage()
@@ -1444,6 +1493,7 @@ impl QuickFS {
     /// directory promises for the names in it. Without a hook there is nothing to make
     /// durable.
     fn sync_namespace(&self) -> Result<(), i32> {
+        self.keep_held();
         let Some(hook) = self.durability_hook.get() else {
             return Ok(());
         };

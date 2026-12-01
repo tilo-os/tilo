@@ -1080,7 +1080,10 @@ impl QuickFS {
             return Ok(());
         };
         let _writer = self.note_writer(pid);
-        self.flush_inode(ino)
+        let flushed = self.flush_inode(ino);
+        // A file created and closed with nothing written is kept as the close answers.
+        self.keep_held();
+        flushed
     }
 
     /// `release` of the handle `fh` of `ino`, once no descriptor holds it.
@@ -1097,7 +1100,9 @@ impl QuickFS {
         if let Some(passthrough) = &self.passthrough {
             passthrough.release(fh);
         }
-        self.release_handle(ino, fh)
+        let released = self.release_handle(ino, fh);
+        self.keep_held();
+        released
     }
 }
 

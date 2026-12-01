@@ -504,3 +504,90 @@ async fn every_change_the_mount_answered_for_outlives_a_kill() {
     }
     assert!(fs.ns().lookup(crate::namespace::ROOT_INO, "refs").is_some());
 }
+
+/// A file `cp` makes is kept with its close: each file created, written in parts and closed
+/// through the requests a mount answers is journaled once, as the close answers, and every file
+/// closed, the folder made and a file created and kept by `fsyncdir` before it was closed are
+/// all there after a kill.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copied_file_is_journaled_once_and_outlives_a_kill_once_closed() {
+    let mut fixture = Fixture::new();
+    let kept_at = fixture.dir.path().join("tree");
+    let (kept, _) = crate::kept_documents::KeptDocuments::open(&kept_at).unwrap();
+    kept.opened(
+        &mut fixture.namespace.lock().unwrap(),
+        std::collections::BTreeMap::new(),
+    )
+    .unwrap();
+    let kept = Arc::new(kept);
+    let journals = Arc::new(AtomicU64::new(0));
+    let pid = std::process::id();
+    let bytes_of = |n: u32| format!("copied bytes of file {n}, ").repeat(50);
+    {
+        let fs = fixture.mount(true).with_change_journal({
+            let (kept, journals) = (Arc::clone(&kept), Arc::clone(&journals));
+            Arc::new(move |namespace: &Mutex<Namespace>| {
+                journals.fetch_add(1, Ordering::Relaxed);
+                kept.journal(namespace)
+            })
+        });
+        let folder = fs
+            .mkdir_request(pid, crate::namespace::ROOT_INO, b"copied", 0o755)
+            .unwrap()
+            .ino
+            .0;
+        let before = journals.load(Ordering::Relaxed);
+        for n in 0..300_u32 {
+            let name = format!("file-{n}");
+            let (attr, fh) = fs
+                .create_request(pid, folder, name.as_bytes(), 0o644, libc::O_WRONLY)
+                .unwrap();
+            let ino = attr.ino.0;
+            let mut offset = 0_u64;
+            for part in bytes_of(n).as_bytes().chunks(512) {
+                let written = fs.write_request(ino, fh, offset, part).unwrap();
+                offset += u64::from(written);
+            }
+            assert_eq!(fs.flush_request(pid, ino), Ok(()));
+            assert_eq!(fs.release_request(ino, fh), Ok(()));
+        }
+        assert_eq!(
+            journals.load(Ordering::Relaxed) - before,
+            300,
+            "each copied file is journaled once, as its close answers"
+        );
+        // Created and kept by `fsyncdir`, never closed.
+        let _open = fs
+            .create_request(pid, folder, b"synced-open", 0o644, libc::O_WRONLY)
+            .unwrap();
+        assert_eq!(fs.sync_namespace(), Ok(()));
+    }
+
+    // Killed: nothing saved the namespace; only what the journal kept is on disk.
+    let (_, documents) = crate::kept_documents::KeptDocuments::open(&kept_at).unwrap();
+    fixture.namespace = Arc::new(Mutex::new(
+        Namespace::from_documents_read("restarted", documents)
+            .unwrap()
+            .0,
+    ));
+    let fs = fixture.mount(true);
+    let folder = fs
+        .ns()
+        .lookup(crate::namespace::ROOT_INO, "copied")
+        .expect("the folder outlived the kill")
+        .ino
+        .0;
+    for n in [0_u32, 1, 150, 299] {
+        let ino = fs
+            .ns()
+            .lookup(folder, format!("file-{n}"))
+            .unwrap_or_else(|| panic!("file-{n} outlived the kill"))
+            .ino
+            .0;
+        assert_eq!(committed_bytes(&fs, ino).await, bytes_of(n).as_bytes());
+    }
+    assert!(
+        fs.ns().lookup(folder, "synced-open").is_some(),
+        "a file kept by fsyncdir outlived the kill"
+    );
+}
