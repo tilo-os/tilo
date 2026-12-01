@@ -447,6 +447,10 @@ impl Workspaces {
     /// [`Self::keep_record_change`], under a hold of the workspace's copy the caller already
     /// has: what a caller that builds the change itself holds from the read the change is built
     /// on to keeping it, so two writes of one record never start from the same heads.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "keeps a record change under the workspace lock"
+    )]
     async fn keep_record_change_locked(
         &self,
         mut hosted: tokio::sync::OwnedMutexGuard<HostedWorkspace>,
