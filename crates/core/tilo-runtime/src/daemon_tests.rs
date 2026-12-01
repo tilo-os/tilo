@@ -3618,6 +3618,10 @@ fn an_unclaimed_system_daemon_answers_roots_sign_in_then_has_a_person() {
 
 /// The account's person's part names its shell secret; the seat that made the person links
 /// before its key is certified, and another account's seat or another start of a pid is refused.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one sign-in's whole walk: what it is answered, the link it makes and the seat it becomes"
+)]
 #[test]
 fn the_accounts_person_answers_the_token_and_the_seat_that_made_them_links() {
     use serde_json::json;
