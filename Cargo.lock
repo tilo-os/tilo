@@ -16070,7 +16070,6 @@ dependencies = [
  "tilo-server-protocol",
  "tilo-session-actions",
  "tilo-session-client",
- "tilo-ui",
  "tilo-user-identity",
  "tilo-workspace-directory",
  "tilo-workspace-join",

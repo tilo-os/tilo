@@ -52,7 +52,6 @@ core = [
     "tilo-broker-core -> tilo-settings-store",
     "tilo-browser-runtime -> tilo-accounts",
     "tilo-browser-runtime -> tilo-desktop-model",
-    "tilo-browser-runtime -> tilo-ui",
     "tilo-cli -> install-plan",
     "tilo-cli -> install-profile-model",
     "tilo-cli -> tilo-control",
