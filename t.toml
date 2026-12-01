@@ -8625,6 +8625,50 @@ dispatch_inputs = { only = "", discover = "", walk = "" }
 [check.matrix]
 app = ["access-view", "api-tester", "backups", "backups-phone", "capabilities", "capabilities-unused", "capabilities-unused-agent", "capabilities-unused-styles", "capture", "clocks", "code-editor", "devices", "displays-across-devices", "file-explorer", "git-client", "maps", "music", "notes", "osk", "passwords", "remote", "scratchpad", "settings", "settings-model", "shell", "shortcuts", "store", "tl-apps", "totp", "tube", "video-player"]
 
+# A tilolang package that carries Rust (`rust:`), built and signed where Cargo has its crates: the
+# build image with its Cargo cache, which a walk's machine, reaching no network, does not hold.
+# The runtime it names is the one the session build bakes, read from a state prepared here as a
+# walk's is, and the package is signed with that state's key, written beside it (`publisher`) for
+# the device that installs it to list. A walk of the package installs what this signed and builds
+# nothing (`TILO_WALK_PACKAGES`, scripts/headless-examples/app-walk.py): it walks what ships.
+[[check]]
+name = "package-build/{package}"
+run = """set -euo pipefail
+work=$(mktemp -d "${TMPDIR:-/tmp}/package-build.XXXXXX")
+out=/target/package-build/{package}
+rm -rf "$out"
+mkdir -p "$out"
+bash dist/dev/nested-session.sh --no-build --prepare-only --headless --apps "" --state "$work/state"
+runtime=$(<"$work/state/apps/runtimes/.version")
+/target/nested-session/bin/tilolang build --locked {package} --search apps/tl --out "$out" \
+    --tilo-runtime "tilo-runtime/$runtime" --identity "$work/state/keys/publisher.json"
+read -r key _ < "$work/state/keys/runtime-publishers.txt"
+printf '%s\n' "$key" > "$out/publisher"
+rm -rf "$out"/*/ "$work"
+ls "$out"
+"""
+needs = ["font-seed", "nested-session"]
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_NESTED_SESSION_ON_T = "1" }
+requires = ["arch=x86_64"]
+outputs = ["/target/package-build/{package}/**"]
+on = ["dispatch", "idle", "stable"]
+[check.matrix]
+package = ["examples/rust-tally"]
+
+# The walk of the example package written in Rust, over the package its check built and signed
+# (`package-build/examples/rust-tally`): a walk of its own, since no other walk needs that check.
+[[check]]
+name = "app-walk/rust-tally"
+run = "bash tools/test-env.sh bash tools/ci/app-walk.sh /target/app-walk/rust-tally rust-tally"
+needs = ["font-seed", "nested-session", "package-build/examples/rust-tally"]
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_NESTED_SESSION_ON_T = "1", TILO_WALK_PACKAGES = "/target/package-build" }
+requires = ["arch=x86_64"]
+isolation = "vm"
+outputs = ["/target/app-walk/rust-tally/**"]
+evidence = ["/target/app-walk/rust-tally/**"]
+timeout_secs = 2400
+on = ["dispatch", "idle", "stable"]
+
 # The apps family's walks, one t job each: a slow or failing app costs its own job and no other
 # walk, and a change to one app's walk or package reruns that app alone (t keys each job by what
 # it read). The family's walk input still names one walk; the check's own walk is the input's

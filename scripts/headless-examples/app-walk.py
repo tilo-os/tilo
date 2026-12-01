@@ -957,6 +957,8 @@ class MachineDaemon:
                 "--apps", self.apps, "--state", str(self.state)]
         for tapp in self.tapps:
             argv += ["--install-tapp", str(tapp)]
+        for key in prebuilt_publishers():
+            argv += ["--app-publisher", key]
         run(argv, cwd=real_apps.REPO)
         for source, target in ((self.state / "apps", user),
                                (self.state / "system", system)):
@@ -1158,7 +1160,8 @@ def start_signed_in(session: Session, state: Path, out: Path, *, apps: str, tapp
         return {**machine.start(), **added}, fds
     try:
         session.start(apps=apps, fresh=True, out=out / "logs", tag=tag, tapps=tapps,
-                      session_args=session_args, env=env, abort=trouble, prepare=logged_in)
+                      session_args=session_args, env=env, abort=trouble, prepare=logged_in,
+                      app_publishers=prebuilt_publishers())
         through_setup(session)
         if then is not None:
             then()
@@ -5130,21 +5133,57 @@ def runtime_publisher(state: Path) -> Path:
     return identity
 
 
+def carries_rust(package: str) -> bool:
+    """Whether the package `package` carries a Rust crate (`app ... (rust: "...")`), which only a
+    machine holding the crate's dependencies builds."""
+    header = (package_dir(package) / "app.tl").read_text().split("\n", 1)[0]
+    return re.search(r"\brust:\s*\"", header) is not None
+
+
+def prebuilt_tapp(package: str) -> Path | None:
+    """The signed package `package-build/<package>` built for this walk, when the walk is handed
+    that check's output (`TILO_WALK_PACKAGES`, the directory holding `<package>/`)."""
+    root = os.environ.get("TILO_WALK_PACKAGES")
+    if not root:
+        return None
+    built = Path(root) / package / f"{tapp_name(package)}.tapp"
+    return built if built.is_file() else None
+
+
+def prebuilt_publishers() -> list[str]:
+    """The public keys the packages `package-build` checks built were signed with: each check
+    signs with the key of the session state it baked its runtime in, and the walk's device lists
+    it as an app publisher of its own, as a device lists its image's."""
+    root = os.environ.get("TILO_WALK_PACKAGES")
+    if not root:
+        return []
+    return sorted({path.read_text().strip() for path in Path(root).rglob("publisher")
+                   if path.is_file()})
+
+
 def build_tapp(name: str, out: Path, state: Path) -> Path:
     """`tilolang build` the package `name` ([`package_dir`]) against the session's runtime:
     its signed package, which the session installs as an app."""
+    built = prebuilt_tapp(name)
+    if built is not None:
+        # A package that carries Rust is built where Cargo has its crates, by its own check
+        # (`package-build/<path>`), and the walk installs what that check signed: what ships.
+        out.mkdir(parents=True, exist_ok=True)
+        print(f"==> {name}: the package its check built", file=sys.stderr)
+        return Path(shutil.copy2(built, out / built.name))
+    if carries_rust(name):
+        raise Failed(f"{name} carries Rust, which its own check builds (package-build/{name}): "
+                     "the walk names that check's output in TILO_WALK_PACKAGES, and builds no "
+                     "Rust in a machine with no network")
     tool = tilolang_tool()
     runtime = (state / "apps/runtimes/.version").read_text().strip()
     print(f"==> tilolang build {name}", file=sys.stderr)
     # `--locked`: a walk builds what is committed, and fails on a stale ids lock or catalogue
     # rather than writing one mid-walk, which the session would see as a package no commit has.
-    # A package carrying Rust (`rust:`) builds its crate with Cargo from the crates the machine
-    # holds: a walk reaches no network, so Cargo never asks a registry.
     run([str(tool), "build", "--locked", str(package_dir(name)),
          "--search", str(REPO / "apps/tl"),
          "--out", str(out), "--tilo-runtime", f"tilo-runtime/{runtime}",
-         "--identity", str(real_apps.publisher_identity(state))],
-        env={**os.environ, "CARGO_NET_OFFLINE": "true"})
+         "--identity", str(real_apps.publisher_identity(state))])
     tapp = out / f"{tapp_name(name)}.tapp"
     if not tapp.is_file():
         raise Failed(f"tilolang build made no {tapp}")

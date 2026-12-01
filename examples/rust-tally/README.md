@@ -19,4 +19,7 @@ tilolang run examples/rust-tally
 cargo test --manifest-path examples/rust-tally/rust/Cargo.toml
 ```
 
-Its tests are in `crates/lang/tilolang-tilo/tests/example_rust_tally.rs`.
+Its tests are in `crates/lang/tilolang-tilo/tests/example_rust_tally.rs`. Its walk in a Tilo
+session (`scripts/headless-examples/app-walks/rust-tally.json`, `t test app-walk/rust-tally`)
+installs the package `package-build/examples/rust-tally` built and signed, as a device installs
+what ships.

@@ -124,7 +124,7 @@ class TheStepFiles(unittest.TestCase):
 
     def test_every_walk_is_a_check_t_runs(self):
         """A walk t does not run guards nothing: each walk is run by exactly one check — a walk
-        in no family under its own name in the `app-walk/{app}` matrix, a member of a family
+        in no family under its own name in the `app-walk/{app}` matrix (or a check of its own), a member of a family
         under that family's check, and the apps family split into one check per walk in
         `app-walk/apps/{walk}` — each baseline belongs to a walk, and the walks of one family
         start their sessions the same way, so one session per version can walk them all."""
@@ -133,6 +133,10 @@ class TheStepFiles(unittest.TestCase):
         block = toml[toml.index('name = "app-walk/{app}"'):]
         listed = set(re.findall(r'"([a-z0-9-]+)"',
                                 re.search(r"^app = \[(.*?)\]", block, re.M).group(1)))
+        # A walk that needs a check no other walk does (a package that carries Rust, built by its
+        # own check) is a check of its own.
+        listed |= {name for name in re.findall(r'^name = "app-walk/([a-z0-9-]+)"$', toml, re.M)
+                   if (HERE / "app-walks" / f"{name}.json").is_file()}
         split = toml[toml.index('name = "app-walk/apps/{walk}"'):]
         walked = set(re.findall(r'"([a-z0-9-]+)"',
                                 re.search(r"^walk = \[(.*?)\]", split, re.M).group(1)))

@@ -1,0 +1,108 @@
+{
+  "app": "rust-tally",
+  "said": "Rust Tally",
+  "tl": {
+    "id": "so.tilo.example.rust-tally",
+    "package": "examples/rust-tally"
+  },
+  "steps": [
+    {
+      "id": "open",
+      "said": "Open the tally its Rust draws: a count of zero, its buttons and the person's step",
+      "ops": [
+        {
+          "theme": false
+        },
+        {
+          "launch": true
+        },
+        {
+          "wait_for": "actions"
+        },
+        {
+          "targets": true
+        },
+        {
+          "must": [
+            "Add one",
+            "Spell it",
+            "Reset"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "press",
+      "said": "Press Add one three times and spell the count: the Rust actions write the tally",
+      "ops": {
+        "tl": [
+          {
+            "press": "Add one"
+          },
+          {
+            "press": "Add one"
+          },
+          {
+            "press": "Add one"
+          },
+          {
+            "press": "Spell it"
+          },
+          {
+            "says": "three"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agent",
+      "said": "An agent adds 39 through the action the app publishes, as `tilo do` does, and the person spells it",
+      "ops": {
+        "tl": [
+          {
+            "do_app": {
+              "app": "so.tilo.example.rust-tally",
+              "operation": "add",
+              "args": {
+                "amount": 39
+              }
+            }
+          },
+          {
+            "press": "Spell it"
+          },
+          {
+            "says": "forty-two"
+          }
+        ]
+      }
+    },
+    {
+      "id": "undo",
+      "said": "Undo takes the spelling back: the words read three again",
+      "ops": {
+        "tl": [
+          {
+            "chord": [
+              "Control",
+              "z"
+            ]
+          },
+          {
+            "says": "three"
+          }
+        ]
+      }
+    },
+    {
+      "id": "dark",
+      "said": "The same tally in the dark theme",
+      "ops": [
+        {
+          "theme": true
+        }
+      ],
+      "dark": true
+    }
+  ]
+}
