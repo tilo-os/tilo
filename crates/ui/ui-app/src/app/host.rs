@@ -1303,6 +1303,10 @@ mod place_all_tests;
 mod pointer_broadcast_tests;
 
 #[cfg(test)]
+#[path = "caret_presence_tests.rs"]
+mod caret_presence_tests;
+
+#[cfg(test)]
 #[path = "rebuild_focus_tests.rs"]
 mod rebuild_focus_tests;
 

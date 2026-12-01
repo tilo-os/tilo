@@ -147,6 +147,19 @@ impl App {
         event: WindowEvent,
         synthesized_touch: bool,
     ) -> bool {
+        // The person is at this window once their own input reaches it: a control a window hands
+        // the keyboard to as it opens holds a caret nobody put there, and it is not where they
+        // are until they press or type. An input method turning on with the keyboard is not
+        // their typing.
+        if matches!(
+            &event,
+            WindowEvent::MouseInput { .. }
+                | WindowEvent::KeyboardInput { .. }
+                | WindowEvent::Ime(winit::event::Ime::Commit(_) | winit::event::Ime::Preedit(..))
+                | WindowEvent::Touch(_)
+        ) {
+            self.input.caret_placed = true;
+        }
         // What the shell wrote into this window since the last frame (a press in its bar, a
         // control of its content a tool or an assistive technology pressed) is run before the
         // input that follows it: what a bar's New event opens is where the person's typing lands,
@@ -1334,6 +1347,7 @@ impl App {
     /// it, so the host redraws the frame the caret stands in.
     pub(crate) fn took_keyboard(&mut self) -> bool {
         self.input.window_focused = true;
+        self.input.caret_placed = false;
         self.root_widget.window_focus_changed(true);
         let caret = !std::mem::replace(&mut self.input.keyboard_held, true);
         if caret {
@@ -1348,6 +1362,7 @@ impl App {
     /// with the keyboard. Whether the caret went, so the host redraws the frame it stood in.
     pub(crate) fn lost_keyboard(&mut self) -> bool {
         self.input.window_focused = false;
+        self.input.caret_placed = false;
         self.input.keyboard_entry_owed = false;
         self.root_widget.window_focus_changed(false);
         self.root_widget.release_scene_cache();

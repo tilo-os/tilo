@@ -394,6 +394,10 @@ pub(super) struct InputRuntime {
     /// Whether this window holds the keyboard: its fields keep their text and
     /// selection without it, and paint no caret ([`tilo_ui_base::caret_owner`]).
     pub(super) keyboard_held: bool,
+    /// Whether the person's own input has placed a caret in this window since it took the
+    /// keyboard: the control a window hands the keyboard to as it opens holds a caret at 0
+    /// nobody put there, and that caret is not where the person is.
+    pub(super) caret_placed: bool,
     /// Whether the widgets last painted their carets: the window held the
     /// keyboard and nothing over them took it.
     pub(super) widget_carets: bool,
@@ -408,6 +412,7 @@ impl InputRuntime {
             keyboard_layout: None,
             window_focused: false,
             keyboard_held: true,
+            caret_placed: false,
             widget_carets: true,
             keyboard_entry_owed: false,
             interaction: tilo_ui_base::interaction::InteractionEnvironment::default(),

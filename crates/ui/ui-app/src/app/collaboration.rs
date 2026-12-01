@@ -461,6 +461,11 @@ impl App {
 
     fn broadcast_focus_presence(&mut self) {
         use ::collaboration::PresencePayload;
+        // No input has placed a caret here yet: the focused control holds the caret a window
+        // hands the keyboard to as it opens, which is not where the person is.
+        if !self.input.caret_placed {
+            return;
+        }
         let current = self.focus_presence();
         if current != self.presence.last_focus {
             // When the caret advances forward under the same scope, publish
