@@ -284,7 +284,7 @@ fn absolute(value: Option<OsString>) -> Option<PathBuf> {
 
 pub mod xdg {
     use std::ffi::{OsStr, OsString};
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     use super::{absolute, home};
 
@@ -350,7 +350,7 @@ pub mod xdg {
     /// runtime).
     #[cfg(any(unix, windows))]
     #[must_use]
-    pub fn services_dir_in(runtime_dir: impl AsRef<Path>) -> PathBuf {
+    pub fn services_dir_in(runtime_dir: impl AsRef<std::path::Path>) -> PathBuf {
         runtime_dir.as_ref().join("tilo/services")
     }
 
@@ -363,7 +363,7 @@ pub mod xdg {
     /// [`service_socket`] for the login whose runtime directory is `runtime_dir`.
     #[cfg(any(unix, windows))]
     #[must_use]
-    pub fn service_socket_in(runtime_dir: impl AsRef<Path>, name: &str) -> PathBuf {
+    pub fn service_socket_in(runtime_dir: impl AsRef<std::path::Path>, name: &str) -> PathBuf {
         services_dir_in(runtime_dir).join(format!("{name}.sock"))
     }
 
