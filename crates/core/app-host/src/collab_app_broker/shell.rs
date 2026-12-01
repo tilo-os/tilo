@@ -1186,10 +1186,12 @@ async fn served_reply(
 }
 
 /// The frame the device's services publish the action of `request` as, where they publish the
-/// record it names (its app, and the record's path), changed by that app as its own action:
-/// `None` where they do not, or publish it only to be read, and the dispatch answers instead.
+/// record it names (its app, and the record's path), changed as an action of the app that
+/// invokes it ([`acting_app`]): `None` where they do not, or publish it only to be read, and the
+/// dispatch answers instead.
 async fn published_invoke_answer(
     services: &ShellServices,
+    named: Option<&Caller>,
     workspace: Option<String>,
     request: &tilo_actions::remote::InvokeRequest,
 ) -> Result<Option<RemoteActionMessage>, String> {
@@ -1203,17 +1205,12 @@ async fn published_invoke_answer(
     if !tilo_actions::remote::names_app(app) || !published.takes_actions(record) {
         return Ok(None);
     }
-    if !published_publishes(
-        published,
-        &ServiceCaller {
-            app_id: app.to_owned(),
-            workspace: workspace.clone().unwrap_or_default(),
-            opened_for: None,
-        },
-        record,
-    )
-    .await?
-    {
+    let invoker = ServiceCaller {
+        app_id: acting_app(named, app),
+        workspace: workspace.unwrap_or_default(),
+        opened_for: None,
+    };
+    if !published_publishes(published, &invoker, record).await? {
         return Ok(None);
     }
     let arguments = match &request.argument {
@@ -1228,11 +1225,7 @@ async fn published_invoke_answer(
         request.invocation,
         published_action(
             published,
-            &ServiceCaller {
-                app_id: app.to_owned(),
-                workspace: workspace.unwrap_or_default(),
-                opened_for: None,
-            },
+            &invoker,
             record,
             &request.target.address.action,
             arguments,
@@ -1290,7 +1283,8 @@ async fn dispatch(
             // request names, as its own action.
             if let RemoteActionMessage::Invoke(request) = &message
                 && let Some(answer) =
-                    published_invoke_answer(services, workspace.clone(), request).await?
+                    published_invoke_answer(services, named.as_ref(), workspace.clone(), request)
+                        .await?
             {
                 return Ok(answer);
             }
@@ -1409,22 +1403,26 @@ fn named_caller(
     Ok(caller.in_new_execution())
 }
 
-/// Who reads `read` of what the device's services publish: the app or agent the shell names on
-/// its link (`named`), which the session that runs it attests, as the app it acts through, or no
-/// app for an agent acting through none; the shell itself, the person's own session, only where
-/// it names nobody. A read names whose records it reads (`read.app`), never who reads them, so
-/// no caller borrows an app's standing by naming it.
-fn published_reader(named: Option<&Caller>, read: &ResourceReadRequest) -> ServiceCaller {
-    let app_id = match named {
+/// The app a call relayed on the shell's link is decided as, whatever app it names (`claimed`,
+/// whose published resource it reads or changes): the app the session names on the link
+/// (`named`), which the session that runs it attests, or no app for an agent acting through none.
+/// Only the shell itself, the person's own session, naming nobody, is decided as the app it
+/// names. So no caller borrows an app's standing by naming it.
+fn acting_app(named: Option<&Caller>, claimed: &str) -> String {
+    match named {
         Some(named) => named
             .acting()
             .app()
             .map(|app| app.as_str().to_owned())
             .unwrap_or_default(),
-        None => read.app.clone(),
-    };
+        None => claimed.to_owned(),
+    }
+}
+
+/// Who reads `read` of what the device's services publish: [`acting_app`].
+fn published_reader(named: Option<&Caller>, read: &ResourceReadRequest) -> ServiceCaller {
     ServiceCaller {
-        app_id,
+        app_id: acting_app(named, &read.app),
         workspace: read.workspace.clone(),
         opened_for: None,
     }

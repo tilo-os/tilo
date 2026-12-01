@@ -1663,25 +1663,27 @@ impl PublishedResources for SettingsOnly {
     fn unwatch(&self, _: ResourceWatch) {}
     fn invoke(
         &self,
-        _: &Caller,
+        caller: &Caller,
         _: &str,
         _: &str,
         _: Vec<u8>,
     ) -> tokio::sync::oneshot::Receiver<Receipt> {
         let (reply, answered) = tokio::sync::oneshot::channel();
-        let _ = reply.send(Receipt::Accepted);
+        let _ = reply.send(if caller.app_id == "so.tilo.settings" {
+            Receipt::Accepted
+        } else {
+            Receipt::Refused {
+                code: "not_permitted".to_owned(),
+                message: format!("{} does not change Settings' own", caller.app_id),
+            }
+        });
         answered
     }
 }
 
-/// A read the session relays on the shell's link is decided as the app it relays it for, as the
-/// session names it on the link: an app that names Settings, or any other app, as the one whose
-/// reading it reads is refused, while Settings, and the person's own shell, read it.
-#[tokio::test(flavor = "current_thread")]
-async fn a_read_relayed_for_an_app_is_decided_as_that_app_whatever_app_it_names() {
-    use tilo_actions::remote::{RemoteActionMessage, ResourceReads as _};
-    let host = device_publishing(Arc::new(SettingsOnly)).await;
-    // The link the daemon makes for the shell of the person whose device it is.
+/// The shell link the daemon makes for the person whose device `host` is, and that device's
+/// certificate.
+async fn own_shell(host: &Device) -> (runtime_collab::ShellClient, tilo_user_identity::DeviceCert) {
     let own = host.record_host.workspaces().device_cert().clone();
     let secret = host.links.make(ShellCaller {
         person: own.user_public_key,
@@ -1694,6 +1696,97 @@ async fn a_read_relayed_for_an_app_is_decided_as_that_app_whatever_app_it_names(
             .stream,
     )
     .0;
+    (shell, own)
+}
+
+/// An action the session relays on the shell's link, of a resource the device publishes, is
+/// decided as the app it relays it for: an app invoking it on Settings' reading, or on any other
+/// app's, is refused as itself, while Settings, and the person's own shell, change it.
+#[tokio::test(flavor = "current_thread")]
+async fn an_action_relayed_for_an_app_is_decided_as_that_app_whatever_app_it_names() {
+    use tilo_actions::remote::ActionProvider as _;
+    let host = device_publishing(Arc::new(SettingsOnly)).await;
+    let (shell, own) = own_shell(&host).await;
+    let dispatch = shell.dispatch();
+    let workspace = host.workspace.clone();
+    let invoke = |app: &str| tilo_actions::remote::InvokeRequest {
+        asks: false,
+        invocation: tilo_actions::InvocationId::new(),
+        // A published resource's action names the app whose resource it is as its provider.
+        target: tilo_actions::remote::RemoteActionTarget {
+            provider: app.to_owned(),
+            address: tilo_actions::ActionAddress::new("server", "set_listening"),
+        },
+        argument: tilo_actions::remote::InvokeArgument::Json(serde_json::Map::from_iter([(
+            "listening".to_owned(),
+            serde_json::Value::from(false),
+        )])),
+        context: None,
+        confirmation: None,
+        revision: None,
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    let through = |app: &str| {
+        tilo_actions::remote::Caller::authenticated(own.user_public_key, [21; 32])
+            .in_workspace(workspace.clone())
+            .through_app(app)
+    };
+    // Refused as the app it is: its receipt, or the call itself, names it.
+    let refused_as =
+        |answer: &Result<tilo_actions::remote::InvocationReceipt, _>, app: &str| match answer {
+            Ok(receipt) => matches!(&receipt.status,
+                tilo_actions::remote::ReceiptStatus::Rejected { error }
+                    if error.to_string().contains(app)),
+            Err(error) => tilo_actions::remote::ActionCallError::to_string(error).contains(app),
+        };
+    for named in ["so.tilo.settings", "so.tilo.vault"] {
+        let answer = dispatch
+            .invoke(&through("so.tilo.notes"), invoke(named))
+            .await
+            .expect("the dispatch answers");
+        assert!(
+            refused_as(&answer, "so.tilo.notes"),
+            "Notes invoking an action of {named} is refused as Notes: {answer:?}"
+        );
+    }
+    let settings = dispatch
+        .invoke(&through("so.tilo.settings"), invoke("so.tilo.settings"))
+        .await
+        .expect("the dispatch answers");
+    assert!(
+        settings.as_ref().is_ok_and(|receipt| !matches!(
+            receipt.status,
+            tilo_actions::remote::ReceiptStatus::Rejected { .. }
+        )),
+        "Settings changes its own: {settings:?}"
+    );
+    let person =
+        tilo_actions::remote::Caller::authenticated(own.user_public_key, own.device_public_key)
+            .in_workspace(workspace.clone());
+    let shell_own = dispatch
+        .invoke(&person, invoke("so.tilo.settings"))
+        .await
+        .expect("the dispatch answers");
+    assert!(
+        shell_own.as_ref().is_ok_and(|receipt| !matches!(
+            receipt.status,
+            tilo_actions::remote::ReceiptStatus::Rejected { .. }
+        )),
+        "the person's own shell changes it: {shell_own:?}"
+    );
+}
+
+/// A read the session relays on the shell's link is decided as the app it relays it for, as the
+/// session names it on the link: an app that names Settings, or any other app, as the one whose
+/// reading it reads is refused, while Settings, and the person's own shell, read it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_read_relayed_for_an_app_is_decided_as_that_app_whatever_app_it_names() {
+    use tilo_actions::remote::{RemoteActionMessage, ResourceReads as _};
+    let host = device_publishing(Arc::new(SettingsOnly)).await;
+    let (shell, own) = own_shell(&host).await;
     let dispatch = Arc::new(shell.dispatch());
     let workspace = host.workspace.clone();
     let read = |app: &str| tilo_actions::remote::ResourceReadRequest {
