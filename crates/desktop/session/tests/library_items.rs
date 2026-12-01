@@ -72,7 +72,10 @@ impl std::fmt::Display for Explained<'_> {
 fn document(device: &Device, name: &str) -> String {
     let mut found = None;
     tilo_test_env::wait_until(
-        Explained(device, format!("{} lists the document {name}", device.label)),
+        Explained(
+            device,
+            format!("{} lists the document {name}", device.label),
+        ),
         || {
             found = device
                 .actions()

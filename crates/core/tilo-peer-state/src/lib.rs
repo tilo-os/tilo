@@ -71,28 +71,26 @@ pub mod store;
 pub mod transport;
 mod verified_certificate;
 pub mod workspace;
-pub use state::admit_dev_builds_of;
-pub use state::ChangeRefused;
 pub use state::BaseCoverage;
+pub use state::ChangeRefused;
 pub use state::DocumentKeysBasis;
 pub use state::WorkspaceApps;
-pub use state::{
-    CLOCK_SKEW_NS, COPY_POLICY_KEY, CopyPolicy, CopyRole, CopyStatus, DONE_KEY,
-    DelegateInactive, DelegatedAgent, Done, HELD_COPIES_KEY, HeldCopy, HeldDocument,
-    HolderCopy, InstalledApp, KeptDocument, LEASES_KEY, Lease, LeaseClaim, MAX_HELD_BYTES,
-    MAX_HELD_FOR_GOVERNANCE_PER_WRITER, MAX_HELD_INPUTS, MemberListAccess, MembershipError,
-    Missing, NotAdmitted, OpenSealedError, OpenedDocument, OpenedHistory,
-    OpenedWrite, PeerDocumentCapture, PeerDocumentReadError, PeerGovernance, PeerGovernanceMut,
-    PeerOutboxMut, PeerPublication, PeerPublicationMut, PeerWorkspace,
-    PeerWorkspaceMut, PlacedDevice, ReceiveOutcome, SCHEDULES_KEY,
-    SeedDocument, SeedState, Shortfall, StatePeer, TransportOrigin, UnmergedReason,
-    WORKSPACE_KEEPING_DEVICES_KEY, committed_document_revision,
-    decide_with_surfaces, default_surfaces, entry_digest, holder_role, peer_handle,
-    seed_workspace, trigger_mark, unranked, workspace_device_actor_at, workspace_host_actor,
-    workspace_host_actor_at,
-    workspace_seed,
-};
+pub use state::admit_dev_builds_of;
 pub use state::{CHANNELS as REGISTRY_CHANNELS, PackageRegistry, RevokedPublisher, TrustAttestor};
+pub use state::{
+    CLOCK_SKEW_NS, COPY_POLICY_KEY, CopyPolicy, CopyRole, CopyStatus, DONE_KEY, DelegateInactive,
+    DelegatedAgent, Done, HELD_COPIES_KEY, HeldCopy, HeldDocument, HolderCopy, InstalledApp,
+    KeptDocument, LEASES_KEY, Lease, LeaseClaim, MAX_HELD_BYTES,
+    MAX_HELD_FOR_GOVERNANCE_PER_WRITER, MAX_HELD_INPUTS, MemberListAccess, MembershipError,
+    Missing, NotAdmitted, OpenSealedError, OpenedDocument, OpenedHistory, OpenedWrite,
+    PeerDocumentCapture, PeerDocumentReadError, PeerGovernance, PeerGovernanceMut, PeerOutboxMut,
+    PeerPublication, PeerPublicationMut, PeerWorkspace, PeerWorkspaceMut, PlacedDevice,
+    ReceiveOutcome, SCHEDULES_KEY, SeedDocument, SeedState, Shortfall, StatePeer, TransportOrigin,
+    UnmergedReason, WORKSPACE_KEEPING_DEVICES_KEY, committed_document_revision,
+    decide_with_surfaces, default_surfaces, entry_digest, holder_role, peer_handle, seed_workspace,
+    trigger_mark, unranked, workspace_device_actor_at, workspace_host_actor,
+    workspace_host_actor_at, workspace_seed,
+};
 pub use state::{Captured, changes_since, saved_whole};
 /// The durable layout a replica's state is written in ([`StatePeer::durable`]).
 pub use state::{DURABLE_VERSION, DurableLayout, LayoutChange, PartRun};

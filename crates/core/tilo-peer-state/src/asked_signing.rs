@@ -84,8 +84,8 @@ pub async fn signed_again(
         _ => serde_json::Map::new(),
     };
     if let Some(asked) = tilo_server_protocol::ended::DeletionAsked::of(&facts.change) {
-        let deletion = deletion_signed(request, &arguments, facts, &asked, (cert, signer), now)
-            .await?;
+        let deletion =
+            deletion_signed(request, &arguments, facts, &asked, (cert, signer), now).await?;
         arguments.insert(
             SIGNED_ARGUMENT.to_owned(),
             serde_json::Value::Array(vec![serde_json::Value::String(deletion)]),
@@ -198,7 +198,9 @@ async fn deletion_signed(
     }
     let at = now
         .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |since| u64::try_from(since.as_nanos()).unwrap_or(u64::MAX));
+        .map_or(0, |since| {
+            u64::try_from(since.as_nanos()).unwrap_or(u64::MAX)
+        });
     let bytes = WorkspaceDeletion::signing_bytes(asked.delete_workspace, at, cert)
         .map_err(|error| error.to_string())?;
     let signature = signer

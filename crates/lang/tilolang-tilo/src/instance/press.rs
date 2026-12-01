@@ -112,8 +112,9 @@ pub(super) fn address(host: &Host, app: &str, aref: &ActionRef) -> Option<Action
         })
     };
     let resource = match aref.args.first() {
-        Some(Value::Ref(on)) => published_root(&on.target)
-            .unwrap_or_else(|| crate::call::address_of(app, &on.target)),
+        Some(Value::Ref(on)) => {
+            published_root(&on.target).unwrap_or_else(|| crate::call::address_of(app, &on.target))
+        }
         _ => crate::naming::package_resource_id(app),
     };
     Some(ActionAddress::new(resource, name))
@@ -148,7 +149,10 @@ pub(crate) fn arguments(
     let address = address(host, app, aref)?;
     let package = host.loaded(app)?;
     let meta = &package.meta;
-    let declared = meta.actions.iter().find(|action| action.id == aref.action)?;
+    let declared = meta
+        .actions
+        .iter()
+        .find(|action| action.id == aref.action)?;
     let owner = |other: &str| {
         host.loaded(other)
             .map(|package| package.meta.clone())
@@ -318,11 +322,11 @@ default view items for Item
 view items(i: Item) { text("Items") }
 action rename(i: Item, name: Text) { i.name = name }
 "#;
-        let host = crate::host::Host::new(
-            crate::runtime::Actor::from(MemberId::person("ada")),
-            || None,
-        )
-        .unwrap();
+        let host =
+            crate::host::Host::new(crate::runtime::Actor::from(MemberId::person("ada")), || {
+                None
+            })
+            .unwrap();
         let compiled = tilolang::compile_package(SOURCE, &IdsLock::new(), &[])
             .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"));
         host.load_compiled(&compiled).unwrap();
@@ -335,7 +339,8 @@ action rename(i: Item, name: Text) { i.name = name }
             .id
             .clone();
         let root = host.root_of("test.press").unwrap();
-        let aref = crate::runtime::ActionRef::new(action, vec![crate::runtime::Value::resource(&root)]);
+        let aref =
+            crate::runtime::ActionRef::new(action, vec![crate::runtime::Value::resource(&root)]);
         let address = super::address(&host, "test.press", &aref).unwrap();
         let ty = compiled
             .meta

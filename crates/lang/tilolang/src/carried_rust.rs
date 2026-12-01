@@ -38,7 +38,14 @@ pub fn build(crate_dir: &Path) -> Result<Vec<u8>, String> {
         // from: the manifest is named from there, so a package named by a relative path builds.
         // The library alone is the module: a crate that also runs the package on this machine
         // (`tilolang new --rust-app`) has a program beside it, which is not built for wasm.
-        .args(["build", "--lib", "--release", "--target", TARGET, "--manifest-path"])
+        .args([
+            "build",
+            "--lib",
+            "--release",
+            "--target",
+            TARGET,
+            "--manifest-path",
+        ])
         .arg("Cargo.toml")
         .arg("--message-format=json-render-diagnostics")
         .stdout(Stdio::piped())
@@ -252,9 +259,7 @@ pub fn declared(section: &[u8], crate_dir: &str) -> Result<String, String> {
             surface.version
         ));
     }
-    let mut out = format!(
-        "{SURFACE_HEADER}, in `{crate_dir}/`: change the Rust, not this file.\n"
-    );
+    let mut out = format!("{SURFACE_HEADER}, in `{crate_dir}/`: change the Rust, not this file.\n");
     for ty in &surface.types {
         out.push('\n');
         doc(&mut out, "", &ty.doc);
@@ -399,7 +404,11 @@ fn declare_view(out: &mut String, types: &[Type], view: &View) -> Result<(), Str
         .iter()
         .map(|param| format!("{}: {}", param.name, param.ty))
         .collect();
-    let places: Vec<&str> = view.params.iter().map(|param| param.name.as_str()).collect();
+    let places: Vec<&str> = view
+        .params
+        .iter()
+        .map(|param| param.name.as_str())
+        .collect();
     doc(out, "", &view.doc);
     out.push_str(&format!(
         "view {}({}) {{\n    engine.view(\"{}\", \"{input}\", places: [{}]",

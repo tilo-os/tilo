@@ -171,7 +171,11 @@ fn spawn(
     // each connection, and the launch names them to take them.
     let handing = host
         .map(|_| Handing::for_launch(app, workspace, sockets, shows == super::Shows::Connection));
-    run.handed_services = handing.iter().flat_map(Handing::names).map(str::to_owned).collect();
+    run.handed_services = handing
+        .iter()
+        .flat_map(Handing::names)
+        .map(str::to_owned)
+        .collect();
     command.args(run.to_argv());
     start(
         host,
@@ -598,7 +602,11 @@ pub(super) fn connector(
     // ([`runtime_portal::origin_connector::ORIGIN_ENV`]).
     run.tilolang_connector = Some(origin.to_owned());
     let handing = host.map(|_| Handing::for_launch(app, workspace, sockets, false));
-    run.handed_services = handing.iter().flat_map(Handing::names).map(str::to_owned).collect();
+    run.handed_services = handing
+        .iter()
+        .flat_map(Handing::names)
+        .map(str::to_owned)
+        .collect();
     command.args(run.to_argv());
     let socket = socket
         .try_clone_to_owned()
@@ -629,7 +637,15 @@ fn command(
     workspace: &str,
     sockets: &Sockets,
     original: &super::original::OriginalLaunch,
-) -> Result<(Command, launcher::command::RunArgs, PathBuf, Option<PathBuf>), String> {
+) -> Result<
+    (
+        Command,
+        launcher::command::RunArgs,
+        PathBuf,
+        Option<PathBuf>,
+    ),
+    String,
+> {
     let launcher = resolve_launcher(&apps.launcher_candidates)?;
     let runtime_dir = service_directory(sockets)
         .map_err(|error| format!("refusing to launch: the launcher's services: {error}"))?;

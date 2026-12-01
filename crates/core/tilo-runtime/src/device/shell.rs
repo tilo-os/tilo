@@ -32,7 +32,9 @@ use tilo_actions::remote::{
     InvocationState, InvokeArgument, InvokeRequest, MAX_REMOTE_WAIT, Pending, ReceiptStatus,
 };
 use tilo_app_host::services::{PublishedResources, Reading, ResourceWatch};
-use tilo_app_host::shell::{AdmittedLaunch, ShellActions, ShellCaller, ShellDispatch, ShellLinks, ShellServices};
+use tilo_app_host::shell::{
+    AdmittedLaunch, ShellActions, ShellCaller, ShellDispatch, ShellLinks, ShellServices,
+};
 use tilo_desktop_model::WorkspaceId;
 use tilo_server_protocol::servers::person_workspace_id;
 use tilo_user_identity::DeviceCert;

@@ -288,11 +288,13 @@ mod tests {
             }
         };
         // An app it does not run keeps nothing there.
-        assert!(!grants(&workspaces, workspace.clone())
-            .await
-            .iter()
-            .any(|grant| grant.id
-                == tilo_action_policy::roles::app_records_grant_id("test.never-installed")));
+        assert!(
+            !grants(&workspaces, workspace.clone())
+                .await
+                .iter()
+                .any(|grant| grant.id
+                    == tilo_action_policy::roles::app_records_grant_id("test.never-installed"))
+        );
         fixtures::install_app(&workspaces, &workspace, APP)
             .await
             .expect("the person installs the app");
@@ -300,8 +302,7 @@ mod tests {
             grants(&workspaces, workspace.clone())
                 .await
                 .iter()
-                .any(|grant| grant.id
-                    == tilo_action_policy::roles::app_records_grant_id(APP)),
+                .any(|grant| grant.id == tilo_action_policy::roles::app_records_grant_id(APP)),
             "an app the workspace runs keeps its own records there"
         );
         server.shutdown().await;
@@ -336,8 +337,7 @@ mod tests {
         .await
         .expect("the install records the grant it names");
         let installed = InstalledApp {
-            release: fixtures::dev_release(APP)
-                .expect("this build carries a release of the app"),
+            release: fixtures::dev_release(APP).expect("this build carries a release of the app"),
             installed_by,
             installed_at_ns: 1,
         };

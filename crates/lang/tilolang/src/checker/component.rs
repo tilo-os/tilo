@@ -304,12 +304,7 @@ impl Checker<'_> {
     /// A tab has one way to be chosen (E155): the tabs' `on change(i)` reports the one a person
     /// picks, and their `selected:` says which shows. A tab's own `on press` or `chosen:` would be
     /// a second way, and one the tabs never run: the tab would light without its page.
-    fn tab_reports_nothing(
-        &mut self,
-        c: &UiCall,
-        given: &HashSet<String>,
-        span: Span,
-    ) {
+    fn tab_reports_nothing(&mut self, c: &UiCall, given: &HashSet<String>, span: Span) {
         let pressed = c
             .block
             .iter()

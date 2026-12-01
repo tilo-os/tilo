@@ -455,15 +455,8 @@ mod cases {
     fn opening_an_audio_file_the_person_chose_plays_it_on_the_band() {
         let shelf = Shelf::new();
         let files = Files::default();
-        let file = Value::file(files.keeping(
-            "First Light.wav",
-            "audio/wav",
-            b"a song's bytes",
-        ));
-        shelf.call(
-            "open_audio_file",
-            vec![Value::resource(&shelf.lib), file],
-        );
+        let file = Value::file(files.keeping("First Light.wav", "audio/wav", b"a song's bytes"));
+        shelf.call("open_audio_file", vec![Value::resource(&shelf.lib), file]);
         let window = shelf.window();
         let shown = format!("{:?}", window.tree());
         assert!(

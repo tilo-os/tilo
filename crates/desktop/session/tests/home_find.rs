@@ -122,7 +122,10 @@ fn home_session(root: &Path, home: &Path) -> (Session, DaemonSearch) {
                 app_socket: tilo_session::AppSocket::At(root.join("app_wire.sock")),
                 api_socket: Some(root.join("api.sock")),
                 search: tilo_session::search::SearchOptions {
-                    home: Some(HomeFiles::open_in(home.to_owned(), &root.join("files-index"))),
+                    home: Some(HomeFiles::open_in(
+                        home.to_owned(),
+                        &root.join("files-index"),
+                    )),
                     ..tilo_session::search::SearchOptions::default()
                 },
                 ..tilo_session::Options::default()
@@ -216,7 +219,12 @@ fn a_file_written_edited_and_removed_while_the_session_runs_is_found_by_what_it_
 
     // Removed: found by neither its name nor what it held.
     std::fs::remove_file(&journal).unwrap();
-    found_once(&mut session, &search, EDITED_TO, |found| !the_journal(found));
+    found_once(&mut session, &search, EDITED_TO, |found| {
+        !the_journal(found)
+    });
     let by_name = looked(&mut session, &search, "journal");
-    assert!(!the_journal(&by_name), "a removed file is not found: {by_name:?}");
+    assert!(
+        !the_journal(&by_name),
+        "a removed file is not found: {by_name:?}"
+    );
 }

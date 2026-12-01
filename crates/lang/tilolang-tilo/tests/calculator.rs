@@ -111,7 +111,8 @@ mod cases {
         fn choose_mode(&self, mode: i64) {
             let mut view = self.window();
             let modes = modes_key(&view);
-            view.fire_with(&modes, "change", Some(&Value::Int(mode))).unwrap();
+            view.fire_with(&modes, "change", Some(&Value::Int(mode)))
+                .unwrap();
             view.poll_patches().unwrap();
         }
 

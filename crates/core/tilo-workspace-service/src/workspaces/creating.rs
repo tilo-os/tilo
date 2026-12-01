@@ -500,7 +500,10 @@ impl super::Workspaces {
                     (app, Some(installed))
                 })
                 .collect();
-            if let Err(error) = workspaces.write_app_records(&workspace, records, true).await {
+            if let Err(error) = workspaces
+                .write_app_records(&workspace, records, true)
+                .await
+            {
                 tracing::error!(%workspace, %error, "the apps the workspace starts with were not written to its store");
                 return;
             }

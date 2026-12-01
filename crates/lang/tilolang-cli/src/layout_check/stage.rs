@@ -2903,15 +2903,21 @@ mod tests {
             let here = node.semantics.as_ref().is_some_and(|access| {
                 matches!(access.role, Role::Button | Role::TextInput) && access.answers_to(label)
             });
-            usize::from(here) + node.children.iter().map(|child| named(child, label)).sum::<usize>()
+            usize::from(here)
+                + node
+                    .children
+                    .iter()
+                    .map(|child| named(child, label))
+                    .sum::<usize>()
         }
 
         let (_, mut staged) = staged_over("contacts", "a contact", (1280, 800));
         staged.freshen().expect("the window comes to rest");
         // The card's own phone row, already there: a new one is what the press adds.
         let removes_before = named(&staged.harness().inspection().root, "Remove phone");
-        let id = crate::layout_check::button_named(&staged.harness().inspection().root, "Add phone")
-            .expect("the starred card offers Add phone");
+        let id =
+            crate::layout_check::button_named(&staged.harness().inspection().root, "Add phone")
+                .expect("the starred card offers Add phone");
         staged.press(&id, true).expect("the button presses");
         staged.freshen().expect("the window comes to rest");
         assert_eq!(

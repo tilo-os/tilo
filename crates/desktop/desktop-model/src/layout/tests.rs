@@ -5,13 +5,13 @@
     reason = "test fixtures: a failed step is the assertion"
 )]
 
-use automerge::AutoCommit;
-use tilo_automerge::ApplyIncoming as _;
 use crate::ownership::{OpenedBy, SharedDesktop};
 use crate::{
     Layout, Strip, StripId, Tab, TileContent, WindowGroup, WindowWidth, Workspace, WorkspaceId,
     shared_resource,
 };
+use automerge::AutoCommit;
+use tilo_automerge::ApplyIncoming as _;
 
 use crate::person_view::PersonView;
 

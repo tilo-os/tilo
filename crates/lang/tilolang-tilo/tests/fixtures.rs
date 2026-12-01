@@ -349,8 +349,10 @@ fn compile_packages(packages: &[(&str, &str)]) -> Vec<tilolang::Compiled> {
     let mut compiled: Vec<tilolang::Compiled> = Vec::with_capacity(packages.len());
     for (source, ids) in packages {
         let ids = tilolang::IdsLock::parse(ids).expect("a package's ids parse");
-        let provided: Vec<tilolang::PackageMeta> =
-            compiled.iter().map(|package| package.meta.clone()).collect();
+        let provided: Vec<tilolang::PackageMeta> = compiled
+            .iter()
+            .map(|package| package.meta.clone())
+            .collect();
         let imports = imports_for(source, &provided);
         compiled.push(
             tilolang::compile_package(source, &ids, &imports)

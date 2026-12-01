@@ -186,8 +186,8 @@ fn held<T: Send + 'static, Done: std::future::Future<Output = Outcome> + Send + 
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Outcome> + Send>> {
     match answered {
         Ok(crate::session::Held::Now(value)) => Box::pin(done(value)),
-        Ok(crate::session::Held::Awaiting(ask, decided)) => Box::pin(std::future::ready(
-            Outcome::Awaiting(
+        Ok(crate::session::Held::Awaiting(ask, decided)) => {
+            Box::pin(std::future::ready(Outcome::Awaiting(
                 ask,
                 Box::pin(async move {
                     match decided.await {
@@ -195,8 +195,8 @@ fn held<T: Send + 'static, Done: std::future::Future<Output = Outcome> + Send + 
                         Err(error) => refused(&error),
                     }
                 }),
-            ),
-        )),
+            )))
+        }
         Err(error) => Box::pin(std::future::ready(refused(&error))),
     }
 }
@@ -745,11 +745,14 @@ impl Account {
             Asked::Workspaces(WorkspaceAction::Delete { workspace }) => {
                 let workspace = workspace.trim().to_owned();
                 let (server, person) = (Arc::clone(&server), grant.person.clone());
-                held(host.delete(key, workspace.clone()).await, move |()| async move {
-                    // Every key that reached only that workspace goes with it.
-                    let revoked = server.revoke_keys_for(&person, &workspace).await;
-                    Outcome::Ok(json!({"deleted": workspace, "revoked_keys": revoked}))
-                })
+                held(
+                    host.delete(key, workspace.clone()).await,
+                    move |()| async move {
+                        // Every key that reached only that workspace goes with it.
+                        let revoked = server.revoke_keys_for(&person, &workspace).await;
+                        Outcome::Ok(json!({"deleted": workspace, "revoked_keys": revoked}))
+                    },
+                )
                 .await
             }
             Asked::Workspaces(WorkspaceAction::Unattended { workspace, on }) => {
@@ -2758,7 +2761,13 @@ mod awaiting_tests {
             panic!("the revocation waits for its person");
         };
         assert!(
-            matches!(decided.await, Outcome::Failed { code: "declined", .. }),
+            matches!(
+                decided.await,
+                Outcome::Failed {
+                    code: "declined",
+                    ..
+                }
+            ),
             "after their no, the agent reads that they declined"
         );
         assert!(

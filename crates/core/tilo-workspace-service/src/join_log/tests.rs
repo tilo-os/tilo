@@ -1,11 +1,11 @@
 use super::*;
+use ed25519_dalek::SigningKey;
 use tilo_peer_state::fixture::seeded;
+use tilo_user_identity::{DeviceCapabilities, EndpointDelegation, RevocationList};
 use tilo_workspace_join::{
     JoinChallengeRequest, JoinCompleteRequest, MembershipCompleteRequest, sign_join_proof,
     sign_membership_proof,
 };
-use ed25519_dalek::SigningKey;
-use tilo_user_identity::{DeviceCapabilities, EndpointDelegation, RevocationList};
 
 use tilo_peer_state::fixture::{labelled_with, ns};
 fn guest() -> (SigningKey, DeviceCert) {
@@ -107,9 +107,9 @@ fn a_join_through_the_log_admits_once_and_replays_its_answer() {
         .unwrap(),
         issued.signed_invitation
     );
-    let bearer = tilo_workspace_join::native::parse_bearer(&tilo_workspace_join::native::bearer_text(
-        &issued.signed_invitation,
-    ))
+    let bearer = tilo_workspace_join::native::parse_bearer(
+        &tilo_workspace_join::native::bearer_text(&issued.signed_invitation),
+    )
     .unwrap();
     assert_eq!(
         log.invitation_by_bearer(&bearer, now_ns),
@@ -556,9 +556,9 @@ fn a_cancelled_invitation_is_not_redeemable_and_cancelling_again_changes_nothing
         .inspect(&workspace, &issued.signed_invitation, now_ns)
         .unwrap();
     let reference = tilo_workspace_join::native::InvitationRef::of(&verified);
-    let bearer = tilo_workspace_join::native::parse_bearer(&tilo_workspace_join::native::bearer_text(
-        &issued.signed_invitation,
-    ))
+    let bearer = tilo_workspace_join::native::parse_bearer(
+        &tilo_workspace_join::native::bearer_text(&issued.signed_invitation),
+    )
     .unwrap();
     assert_eq!(
         log.invitation_by_bearer(&bearer, now_ns),

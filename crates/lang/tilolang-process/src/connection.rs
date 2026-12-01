@@ -598,13 +598,11 @@ mod cost_tests {
                     let result = serde_json::from_slice::<Command>(&command)
                         .map_err(|error| error.to_string())
                         .and_then(|_command| {
-                            serde_json::to_vec(&Reply::Count(0))
-                                .map_err(|error| error.to_string())
+                            serde_json::to_vec(&Reply::Count(0)).map_err(|error| error.to_string())
                         });
-                    self.inbox.borrow_mut().push_back(CollabEvent::ResourceCommandResult {
-                        request_id,
-                        result,
-                    });
+                    self.inbox
+                        .borrow_mut()
+                        .push_back(CollabEvent::ResourceCommandResult { request_id, result });
                 }
                 _ => {}
             }

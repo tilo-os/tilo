@@ -10,12 +10,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tilo_clock::time::Instant;
 
+use crate::KeysNow;
 use crate::{Access, ContentKeys, GroupPeer, PeerEvent, VaultKey, WelcomeRefusal};
 use collab_types::signer::{DeviceSigner, SignFuture};
 use collab_types::{
     Ed25519PublicKey, EncryptionMetadata, MlsAccessRequestV1, MlsGovernanceFrame, SignedOp,
 };
-use crate::KeysNow;
 use neighbour_wire::{KeyScope, NeighbourMsg};
 
 use crate::schedule::{PolicySchedule, RECHECK_INTERVAL};
@@ -2729,10 +2729,9 @@ impl SharedKeys {
         };
         let group = match &scope {
             KeyScope::Workspace(workspace) => service.reader_group(*workspace, readers),
-            KeyScope::Document {
-                readers: named,
-                ..
-            } if readers == named.as_deref().unwrap_or(collab_types::EVERY_MEMBER) => {
+            KeyScope::Document { readers: named, .. }
+                if readers == named.as_deref().unwrap_or(collab_types::EVERY_MEMBER) =>
+            {
                 service.remember_scope(scope.clone())
             }
             KeyScope::Document { .. } => None,

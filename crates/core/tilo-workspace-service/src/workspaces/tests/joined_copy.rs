@@ -364,11 +364,14 @@ async fn a_write_made_again_before_its_author_holds_the_keys_that_won_is_made_ag
     let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
     // The desk cannot open what the home device made again either, and asks for that too: the
     // home device made the note already under the keys it holds.
-    tilo_test_env::within("the home device made the note again under its own keys", async {
-        while home.workspaces().remake_answers() != [Remade::Made, Remade::Already] {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
+    tilo_test_env::within(
+        "the home device made the note again under its own keys",
+        async {
+            while home.workspaces().remake_answers() != [Remade::Made, Remade::Already] {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        },
+    )
     .await;
     assert!(
         !reads_note(desk.workspaces(), &workspace, "home").await,
@@ -488,7 +491,10 @@ async fn a_recall_reads_only_what_arrived_since_the_last() {
         .iter()
         .sum::<usize>()
         + recalled(&desk, &workspace).await;
-    assert!(history > 0, "the copy's store keeps the home device's writes");
+    assert!(
+        history > 0,
+        "the copy's store keeps the home device's writes"
+    );
     assert_eq!(
         recalled(&desk, &workspace).await,
         0,
@@ -745,13 +751,7 @@ async fn a_joined_device_refuses_a_record_of_a_kind_its_app_record_excludes() {
     let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
     desk_keys.hand_every_member_of(&home_keys, &workspace);
     desk_keys.hand_group_of(&home_keys, &workspace, &readers);
-    let desk = desk_joins(
-        desk_dir.path(),
-        &home,
-        &workspace,
-        Arc::clone(&desk_keys),
-    )
-    .await;
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
     tilo_test_env::within("the copy keeps the record it refuses", async {
         while !retains_app(desk.workspaces(), &workspace, EXCLUDES).await {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;

@@ -218,7 +218,11 @@ fn a_native_part_starts_once_the_person_allows_it_and_ends_when_they_take_it_bac
     });
     let again = opened_and_asked(&mut session, &apps);
     assert_eq!(again.app_id.as_deref(), Some(APP));
-    assert_eq!(native_starts(&native).len(), 1, "nothing runs before the answer");
+    assert_eq!(
+        native_starts(&native).len(),
+        1,
+        "nothing runs before the answer"
+    );
 }
 
 #[test]

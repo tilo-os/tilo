@@ -471,7 +471,9 @@ fn deletion_of(
     args.text("deletion")?
         .map(|signed| {
             tilo_server_protocol::ended::WorkspaceDeletion::from_hex(signed).ok_or_else(|| {
-                ActionCallError::invalid_request("`deletion` is a signed workspace deletion, as hex")
+                ActionCallError::invalid_request(
+                    "`deletion` is a signed workspace deletion, as hex",
+                )
             })
         })
         .transpose()
@@ -518,12 +520,12 @@ impl Workspaces {
         workspace: &str,
         deletion: &tilo_server_protocol::ended::WorkspaceDeletion,
     ) -> Result<(), ActionCallError> {
-        let id = WorkspaceId::parse(workspace).ok_or_else(|| {
-            ActionCallError::refused("this device does not have that workspace")
-        })?;
-        let held = self.held(id).await.ok_or_else(|| {
-            ActionCallError::refused("this device does not have that workspace")
-        })?;
+        let id = WorkspaceId::parse(workspace)
+            .ok_or_else(|| ActionCallError::refused("this device does not have that workspace"))?;
+        let held = self
+            .held(id)
+            .await
+            .ok_or_else(|| ActionCallError::refused("this device does not have that workspace"))?;
         let (owner, revocations, taken_back) = {
             let peer = held.lock().await.peer().clone();
             let governance = peer.governance();

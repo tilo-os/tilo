@@ -95,13 +95,19 @@ fn a_package_file_installs_by_the_app_hosts_rule() {
     let yes = asked.last().expect("the workspace was asked to install it");
     assert_eq!(yes["publisher"], publisher.as_str(), "{yes}");
     assert!(yes["file"].is_string(), "the file is handed over: {yes}");
-    assert_ne!(yes["dev"], true, "a handed file is no development build: {yes}");
+    assert_ne!(
+        yes["dev"], true,
+        "a handed file is no development build: {yes}"
+    );
 
     let removed = app(&["remove", ID]);
     assert!(removed.status.success(), "{}", text(&removed));
     let expected = app(&["install", &first, "--require-publisher", &publisher]);
     assert!(expected.status.success(), "{}", text(&expected));
-    let required = daemon.asked_installs().pop().expect("the workspace was asked again");
+    let required = daemon
+        .asked_installs()
+        .pop()
+        .expect("the workspace was asked again");
     assert_eq!(
         required, *yes,
         "`--yes` and `--require-publisher` ask the workspace for the same install"

@@ -82,11 +82,11 @@ impl Apps {
         let hands_over = self.runs_in_process(app) && self.device_processes().is_ok();
         let hosted = !hands_over
             || self
-            .native
-            .hosted
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&key);
+                .native
+                .hosted
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(&key);
         if hosted {
             self.start_native_part(app, workspace);
         } else {

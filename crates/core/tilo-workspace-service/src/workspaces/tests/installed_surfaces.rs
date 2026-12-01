@@ -200,7 +200,10 @@ async fn a_self_signed_file_keeps_its_own_records_and_only_its_key_updates_it() 
         .into_iter()
         .find(|installed| installed.release.app == app)
         .expect("the version is recorded");
-    assert!(!running.release.dev, "a handed file is no development build");
+    assert!(
+        !running.release.dev,
+        "a handed file is no development build"
+    );
     let policy = workspaces
         .policy_of(&workspace)
         .await

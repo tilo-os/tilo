@@ -7,8 +7,12 @@
 //! here, against the workspace's [`JoinLog`] and its committed governance, so
 //! a workspace is joined the same way whichever device answers.
 
+use crate::join_log::{JoinLog, Listed, Redeeming, request_digest};
 use crate::workspaces::Workspaces;
+use std::time::{Duration, SystemTime};
+use tilo_delivery_protocol::workspace_join::WorkspaceJoinService;
 use tilo_peer_state::StatePeer;
+use tilo_user_identity::DeviceCert;
 use tilo_workspace_join::WorkspaceId;
 use tilo_workspace_join::{
     JoinBootstrap, JoinChallengeRequest, JoinChallengeResponse, JoinCompleteRequest,
@@ -16,10 +20,6 @@ use tilo_workspace_join::{
     MembershipChallengeResponse, MembershipCompleteRequest,
 };
 use tilo_workspace_join::{JoinError, invitation_workspace};
-use crate::join_log::{JoinLog, Listed, Redeeming, request_digest};
-use std::time::{Duration, SystemTime};
-use tilo_delivery_protocol::workspace_join::WorkspaceJoinService;
-use tilo_user_identity::DeviceCert;
 
 /// One workspace as its holder keeps it while it decides: locked, so nothing
 /// else changes it meanwhile.

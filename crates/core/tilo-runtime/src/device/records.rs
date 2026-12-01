@@ -373,7 +373,9 @@ pub(crate) mod held {
 
     /// Hold every setting's write until the guard is dropped.
     pub(crate) fn hold() -> RwLockWriteGuard<'static, ()> {
-        KEEPING.write().unwrap_or_else(std::sync::PoisonError::into_inner)
+        KEEPING
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// How many writes reached the hold.
@@ -383,7 +385,11 @@ pub(crate) mod held {
 
     pub(super) fn keeping() {
         WAITING.fetch_add(1, Ordering::AcqRel);
-        drop(KEEPING.read().unwrap_or_else(std::sync::PoisonError::into_inner));
+        drop(
+            KEEPING
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
         WAITING.fetch_sub(1, Ordering::AcqRel);
     }
 }

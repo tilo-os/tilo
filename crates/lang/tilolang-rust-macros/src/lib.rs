@@ -45,7 +45,9 @@ pub fn components(args: TokenStream) -> TokenStream {
         .and_then(|source| source.parse::<Tokens>().map_err(|why| why.to_string()));
     match written {
         Ok(tokens) => tokens.into(),
-        Err(why) => syn::Error::new(Span::call_site(), why).to_compile_error().into(),
+        Err(why) => syn::Error::new(Span::call_site(), why)
+            .to_compile_error()
+            .into(),
     }
 }
 
@@ -165,7 +167,10 @@ fn expand(args: &Tokens, mut module: ItemMod) -> syn::Result<Tokens> {
             _ => {}
         }
     }
-    let shown = surface.views.iter().flat_map(|v| v.shows.iter().map(|(_, ty)| ty));
+    let shown = surface
+        .views
+        .iter()
+        .flat_map(|v| v.shows.iter().map(|(_, ty)| ty));
     let taken = surface.actions.iter().flat_map(|a| {
         a.params.iter().filter_map(|p| match &p.takes {
             Takes::Resource { ty, .. } => Some(ty),
@@ -209,7 +214,12 @@ fn doc(attrs: &[Attribute]) -> Vec<String> {
             },
             _ => None,
         })
-        .map(|line| line.strip_prefix(' ').unwrap_or(&line).trim_end().to_owned())
+        .map(|line| {
+            line.strip_prefix(' ')
+                .unwrap_or(&line)
+                .trim_end()
+                .to_owned()
+        })
         .collect()
 }
 
@@ -304,9 +314,11 @@ fn resource(attr: &Attribute, item: &mut ItemStruct, prefs: bool) -> syn::Result
 /// A bare word: `counter`, or `"counter"`.
 fn word(expr: &Expr) -> syn::Result<String> {
     match expr {
-        Expr::Path(path) if path.path.get_ident().is_some() => {
-            Ok(path.path.get_ident().map(ToString::to_string).unwrap_or_default())
-        }
+        Expr::Path(path) if path.path.get_ident().is_some() => Ok(path
+            .path
+            .get_ident()
+            .map(ToString::to_string)
+            .unwrap_or_default()),
         Expr::Lit(ExprLit {
             lit: Lit::Str(text),
             ..
@@ -332,7 +344,10 @@ fn action(attr: &Attribute, item: &ItemFn) -> syn::Result<Action> {
     for arg in attr_args(attr)? {
         match &arg {
             Meta::Path(path) => {
-                let word = path.get_ident().map(ToString::to_string).unwrap_or_default();
+                let word = path
+                    .get_ident()
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
                 if !ROLES.contains(&word.as_str()) {
                     return Err(syn::Error::new(
                         path.span(),
@@ -382,7 +397,10 @@ fn action(attr: &Attribute, item: &ItemFn) -> syn::Result<Action> {
     let mut params = Vec::new();
     for input in &sig.inputs {
         let FnArg::Typed(typed) = input else {
-            return Err(syn::Error::new(input.span(), "an action is a free function"));
+            return Err(syn::Error::new(
+                input.span(),
+                "an action is a free function",
+            ));
         };
         let Pat::Ident(name) = &*typed.pat else {
             return Err(syn::Error::new(typed.pat.span(), "name the parameter"));
@@ -468,9 +486,7 @@ fn view(attr: &Attribute, item: &ItemFn) -> syn::Result<View> {
             return Err(syn::Error::new(typed.pat.span(), "name the parameter"));
         };
         let resource = match &*typed.ty {
-            Type::Reference(reference) if reference.mutability.is_none() => {
-                viewed(&reference.elem)
-            }
+            Type::Reference(reference) if reference.mutability.is_none() => viewed(&reference.elem),
             _ => None,
         };
         let Some(ty) = resource else {
@@ -559,7 +575,10 @@ fn tl_type(ty: &Type) -> syn::Result<String> {
                 Some(GenericArgument::Type(inner)) if args.args.len() == 1 => tl_type(inner),
                 _ => Err(syn::Error::new(args.span(), "one type between `<` and `>`")),
             },
-            _ => Err(syn::Error::new(last.span(), "the type it holds, between `<` and `>`")),
+            _ => Err(syn::Error::new(
+                last.span(),
+                "the type it holds, between `<` and `>`",
+            )),
         }
     };
     Ok(match last.ident.to_string().as_str() {
@@ -584,7 +603,13 @@ fn tl_type(ty: &Type) -> syn::Result<String> {
 fn tl_expr(expr: &Expr) -> syn::Result<String> {
     Ok(match expr {
         Expr::Path(path) if path.path.get_ident().is_some() => {
-            format!(".{}", path.path.get_ident().map(ToString::to_string).unwrap_or_default())
+            format!(
+                ".{}",
+                path.path
+                    .get_ident()
+                    .map(ToString::to_string)
+                    .unwrap_or_default()
+            )
         }
         Expr::Lit(ExprLit { lit, .. }) => match lit {
             Lit::Str(text) => tl_text(&text.value()),

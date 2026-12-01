@@ -183,7 +183,10 @@ mod tests {
     /// and write its words.
     #[test]
     fn the_board_s_controls_run_the_tally_s_actions() {
-        fn walk(node: &tilolang_rust::serde_json::Value, found: &mut Vec<tilolang_rust::serde_json::Value>) {
+        fn walk(
+            node: &tilolang_rust::serde_json::Value,
+            found: &mut Vec<tilolang_rust::serde_json::Value>,
+        ) {
             for key in ["on", "bind"] {
                 if let Some(held) = node.get(key) {
                     found.push(held.clone());
@@ -199,7 +202,8 @@ mod tests {
         let on_the_tally = |action: &str| tilolang_rust::serde_json::json!({ "run": action, "args": [{ "place": 0 }] });
         for action in ["increment", "spell", "reset"] {
             assert!(
-                found.contains(&tilolang_rust::serde_json::json!({ "press": on_the_tally(action) })),
+                found
+                    .contains(&tilolang_rust::serde_json::json!({ "press": on_the_tally(action) })),
                 "{action} in {found:?}"
             );
         }

@@ -3,8 +3,8 @@
 //! the giver, so this server signs only its own person's shares, and the windows of a device it
 //! placed in the workspace: every other member shares from their own device.
 
-use tilo_action_policy::{Change, Context, Grantee, Role, TreePath};
 use crate::join_log::request_digest;
+use tilo_action_policy::{Change, Context, Grantee, Role, TreePath};
 use tilo_user_identity::DeviceCert;
 
 use super::{CollaborationError, Workspaces, system_time};

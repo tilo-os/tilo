@@ -192,9 +192,7 @@ impl DeviceGrants {
             let this = Self::this_device(store);
             for kept in (store.kept)() {
                 let key = (kept.app.clone(), kept.cap);
-                if kept.device == this
-                    && written.get(&key) == Some(&(kept.answer, kept.lifetime))
-                {
+                if kept.device == this && written.get(&key) == Some(&(kept.answer, kept.lifetime)) {
                     written.remove(&key);
                 }
             }
@@ -258,8 +256,8 @@ impl DeviceGrants {
         };
         let kept = written
             || (store.kept)()
-            .iter()
-            .any(|kept| kept.device == device && kept.app == app && kept.cap == cap);
+                .iter()
+                .any(|kept| kept.device == device && kept.app == app && kept.cap == cap);
         if !kept {
             return session;
         }

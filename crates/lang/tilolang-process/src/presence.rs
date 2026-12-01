@@ -446,7 +446,10 @@ mod tests {
         let mut presence = Presence::new(APP, "bo");
         let pointer = PresencePayload::Pointer { x: 10.0, y: 20.0 };
         heard(&mut presence, "bo", &pointer);
-        assert!(sent(&mut presence).is_empty(), "Bo's own pointer is not someone here");
+        assert!(
+            sent(&mut presence).is_empty(),
+            "Bo's own pointer is not someone here"
+        );
         heard(&mut presence, "ada", &pointer);
         let heard = sent(&mut presence);
         let [Shown::Presence(word)] = heard.as_slice() else {

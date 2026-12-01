@@ -2107,7 +2107,9 @@ mod tests {
             .as_array()
             .expect("the manifest lists the capabilities it may use");
         assert!(
-            optional.iter().any(|name| name.as_str() == Some("settings.system")),
+            optional
+                .iter()
+                .any(|name| name.as_str() == Some("settings.system")),
             "{optional:?}"
         );
         let other = manifest_text(
@@ -2119,7 +2121,10 @@ mod tests {
             &BuildOptions::default(),
             Some("00"),
         );
-        assert!(!other.contains("settings.system"), "only a declared package asks: {other}");
+        assert!(
+            !other.contains("settings.system"),
+            "only a declared package asks: {other}"
+        );
     }
 
     /// A package's held connections run in its connection process, launched once per kind, and

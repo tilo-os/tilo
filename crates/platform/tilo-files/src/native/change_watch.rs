@@ -355,10 +355,7 @@ mod inotify_watch {
         fn watching(&self, subscriber: u64, wd: &WatchDescriptor) -> bool {
             let routes = self.routes.lock_recover();
             routes.by_wd.get(wd).is_some_and(|interest| {
-                interest
-                    .subscribers
-                    .iter()
-                    .any(|(id, _)| *id == subscriber)
+                interest.subscribers.iter().any(|(id, _)| *id == subscriber)
             })
         }
 

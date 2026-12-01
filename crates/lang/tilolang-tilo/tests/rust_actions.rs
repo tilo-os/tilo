@@ -151,7 +151,11 @@ fn rust_actions_change_the_record_and_undo_takes_them_back() {
 
     // The crate refuses an addition past what a count keeps: the action is refused with its
     // words and writes nothing.
-    let refused = invoke(&ada, "add", vec![Value::resource(&at), Value::Int(i64::MAX)]);
+    let refused = invoke(
+        &ada,
+        "add",
+        vec![Value::resource(&at), Value::Int(i64::MAX)],
+    );
     assert!(!done(&refused), "{refused:?}");
     assert_eq!(count(&ada, &at), 42, "a refusal changes nothing");
 
@@ -179,7 +183,9 @@ fn a_press_in_the_window_runs_the_rust_action() {
     assert_eq!(count(&ada, &at), 1);
     assert_eq!(words(&ada, &at), "one");
     assert!(
-        crate::fixtures::texts(&view).iter().any(|text| text == "one"),
+        crate::fixtures::texts(&view)
+            .iter()
+            .any(|text| text == "one"),
         "the window shows what the action wrote: {:?}",
         crate::fixtures::texts(&view)
     );
@@ -262,7 +268,9 @@ fn the_board_s_field_writes_the_tally_s_words() {
     )));
     view.poll_patches().unwrap();
     assert!(
-        crate::fixtures::texts(&view).iter().any(|text| text == "41"),
+        crate::fixtures::texts(&view)
+            .iter()
+            .any(|text| text == "41"),
         "the board draws the count it is handed now: {:?}",
         crate::fixtures::texts(&view)
     );
@@ -279,8 +287,12 @@ fn the_board_s_words_read_in_the_person_s_language() {
     let german = tilolang::messages::module_catalogue(&format!(
         "{board} = Tafel\n    .w-add-one = Eins dazu\n    .w-spell-it = Ausschreiben\n"
     ));
-    I18nManager::install("en-US", "de-DE", &[("en-US", ""), ("de-DE", german.as_str())])
-        .expect("the words");
+    I18nManager::install(
+        "en-US",
+        "de-DE",
+        &[("en-US", ""), ("de-DE", german.as_str())],
+    )
+    .expect("the words");
     ada.host.set_words(crate::words::Toolkit);
     let view = ada.view(APP);
     let shown = texts_props_held(&view, &["label", "placeholder", "title"], true);

@@ -55,7 +55,10 @@ fn press(window: &mut tilolang_window::Window, name: &str) {
     window
         .harness
         .click_at(f64::midpoint(at.x0, at.x1), f64::midpoint(at.y0, at.y1));
-    settle_motion(window, tilo_process_services::time::Duration::from_millis(400));
+    settle_motion(
+        window,
+        tilo_process_services::time::Duration::from_millis(400),
+    );
 }
 
 /// The words' menu the keyboard opens on a slide's text lies wholly inside the window: the page
@@ -72,7 +75,10 @@ fn the_words_menu_a_slide_opens_from_the_keyboard_stands_inside_the_window() {
     press(&mut window, "Add slide");
     press(&mut window, "Text");
     window.harness.key("Shift+F10");
-    settle_motion(&mut window, tilo_process_services::time::Duration::from_millis(400));
+    settle_motion(
+        &mut window,
+        tilo_process_services::time::Duration::from_millis(400),
+    );
 
     let controls = published(&window);
     for name in ROWS {
@@ -115,7 +121,10 @@ fn press_prefix(window: &mut tilolang_window::Window, prefix: &str) {
     window
         .harness
         .click_at(f64::midpoint(at.x0, at.x1), f64::midpoint(at.y0, at.y1));
-    settle_motion(window, tilo_process_services::time::Duration::from_millis(400));
+    settle_motion(
+        window,
+        tilo_process_services::time::Duration::from_millis(400),
+    );
 }
 
 /// A placed text control is published where it is drawn at two zoom levels: the page is laid out
@@ -161,7 +170,10 @@ fn a_placed_text_control_stands_where_it_is_drawn_at_two_zoom_levels() {
             f64::midpoint(visible.0, visible.2),
             f64::midpoint(visible.1, visible.3),
         );
-        settle_motion(&mut window, tilo_process_services::time::Duration::from_millis(400));
+        settle_motion(
+            &mut window,
+            tilo_process_services::time::Duration::from_millis(400),
+        );
         let update = window.harness.a11y_tree_update();
         let focused = update
             .nodes

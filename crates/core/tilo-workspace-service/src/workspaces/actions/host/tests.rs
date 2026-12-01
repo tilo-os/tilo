@@ -744,7 +744,8 @@ async fn the_servers_person_asks_for_their_workspace_by_no_id_and_is_answered_th
 async fn an_owners_delete_lets_an_away_members_copy_go_as_deleted() {
     use crate::workspaces::fixtures::{member_service, shared};
     use crate::workspaces::sync::Status;
-    let (serving_state, member_state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (serving_state, member_state) =
+        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (serving, device, created, invitation) = shared(serving_state.path(), "Plans", 48).await;
     let member = member_service(member_state.path(), device.clone()).await;
     member
@@ -787,7 +788,10 @@ async fn an_owners_delete_lets_an_away_members_copy_go_as_deleted() {
         "the member's copy stands as the host's answer makes it",
         standing.wait_for(|standing| {
             standing.get(&workspace).is_some_and(|stood| {
-                matches!(stood, Status::NotAdmitted | Status::Deleted | Status::Removed)
+                matches!(
+                    stood,
+                    Status::NotAdmitted | Status::Deleted | Status::Removed
+                )
             })
         }),
     )
@@ -795,7 +799,11 @@ async fn an_owners_delete_lets_an_away_members_copy_go_as_deleted() {
     .expect("the copies' standing is followed")
     .get(&workspace)
     .expect("the copy stands");
-    assert_eq!(stood, Status::Deleted, "the copy goes as deleted by its owner");
+    assert_eq!(
+        stood,
+        Status::Deleted,
+        "the copy goes as deleted by its owner"
+    );
     let copies = member.workspaces().clone();
     tilo_test_env::within("the copy is let go", async move {
         while copies.state(&workspace).await.is_some() {
@@ -859,7 +867,8 @@ async fn an_agents_delete_waits_for_its_persons_yes_and_their_device_signs_it() 
         "and nothing ended it"
     );
 
-    let approve = agents_delete_approve(workspaces, &host, (&agent, &agents_caller), delete()).await;
+    let approve =
+        agents_delete_approve(workspaces, &host, (&agent, &agents_caller), delete()).await;
     // Said yes on the host itself, a device of theirs: it signs the deletion.
     let on_the_host = Caller::authenticated(owner, workspaces.device_cert().device_public_key);
     crate::workspaces::fixtures::settled(workspaces.resolve_asked(&on_the_host, &approve))
@@ -907,7 +916,8 @@ async fn a_yes_on_the_persons_device_signs_the_deletion_a_member_lets_go_on() {
     use crate::workspaces::fixtures::{device_cert, member_service, settled, shared};
     use crate::workspaces::sync::Status;
     use tilo_server_protocol::ended::{Ended, Endings};
-    let (serving_state, member_state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (serving_state, member_state) =
+        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (serving, device, created, invitation) = shared(serving_state.path(), "Plans", 51).await;
     let workspaces = serving.workspaces();
     crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
@@ -994,7 +1004,10 @@ async fn a_yes_on_the_persons_device_signs_the_deletion_a_member_lets_go_on() {
         "the member's copy stands as the host's answer makes it",
         standing.wait_for(|standing| {
             standing.get(&workspace).is_some_and(|stood| {
-                matches!(stood, Status::NotAdmitted | Status::Deleted | Status::Removed)
+                matches!(
+                    stood,
+                    Status::NotAdmitted | Status::Deleted | Status::Removed
+                )
             })
         }),
     )
@@ -1002,7 +1015,11 @@ async fn a_yes_on_the_persons_device_signs_the_deletion_a_member_lets_go_on() {
     .expect("the copies' standing is followed")
     .get(&workspace)
     .expect("the copy stands");
-    assert_eq!(stood, Status::Deleted, "the copy goes as deleted by its owner");
+    assert_eq!(
+        stood,
+        Status::Deleted,
+        "the copy goes as deleted by its owner"
+    );
     member.shutdown().await;
     serving.shutdown().await;
 }
@@ -1079,7 +1096,8 @@ async fn a_yes_signs_no_deletion_of_a_workspace_its_card_did_not_show() {
 async fn an_approve_carries_no_deletion_its_signature_does_not_make() {
     use crate::workspaces::fixtures::{approved, device_cert, member_service, shared};
     use tilo_server_protocol::ended::WorkspaceDeletion;
-    let (serving_state, member_state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (serving_state, member_state) =
+        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (serving, device, created, invitation) = shared(serving_state.path(), "Plans", 53).await;
     let workspaces = serving.workspaces();
     let member = member_service(member_state.path(), device.clone()).await;
@@ -1094,7 +1112,10 @@ async fn an_approve_carries_no_deletion_its_signature_does_not_make() {
         .wait_member_link(id)
         .await
         .expect("the member copy's link is up");
-    let other = workspaces.create("Archive").await.expect("another workspace");
+    let other = workspaces
+        .create("Archive")
+        .await
+        .expect("another workspace");
     let elsewhere = WorkspaceId::parse(&other.workspace).expect("a workspace id");
     let (agent_key, agent) = device_cert(
         &SigningKey::from_bytes(&[1; 32]),
@@ -1106,7 +1127,10 @@ async fn an_approve_carries_no_deletion_its_signature_does_not_make() {
     let agents_caller = tilo_workspace_join::key_caller::caller_of_key_here(&agent);
     let (laptop, now) = (owners_laptop(), tilo_clock::unix_now_ns());
     let forged = [
-        ("an agent's grant", WorkspaceDeletion::signed(id, now, agent.clone(), &agent_key)),
+        (
+            "an agent's grant",
+            WorkspaceDeletion::signed(id, now, agent.clone(), &agent_key),
+        ),
         (
             "another key than the laptop's",
             WorkspaceDeletion::signed(id, now, laptop.clone(), &SigningKey::from_bytes(&[6; 32])),
@@ -1135,9 +1159,16 @@ async fn an_approve_carries_no_deletion_its_signature_does_not_make() {
         "nothing is deleted"
     );
     let owner = SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes();
-    assert!(workspaces.endings_for(owner).await.is_none(), "nothing ended it");
     assert!(
-        member.workspaces().state(&created.workspace).await.is_some(),
+        workspaces.endings_for(owner).await.is_none(),
+        "nothing ended it"
+    );
+    assert!(
+        member
+            .workspaces()
+            .state(&created.workspace)
+            .await
+            .is_some(),
         "the member keeps its copy"
     );
     member.shutdown().await;
@@ -1153,15 +1184,16 @@ async fn agents_delete_approve(
     delete: InvokeRequest,
 ) -> InvokeRequest {
     use tilo_actions::remote::asked::{Offer, RESOLVE, Resolve};
-    let first = crate::workspaces::fixtures::settled(
-        host.as_host(agent).invoke(caller, delete.clone()),
-    )
-    .await;
+    let first =
+        crate::workspaces::fixtures::settled(host.as_host(agent).invoke(caller, delete.clone()))
+            .await;
     assert!(
         matches!(&first, Ok(receipt) if !receipt.status.is_terminal()),
         "the agent's delete waits for its person: {first:?}"
     );
-    let store = workspaces.asked_store().expect("this host keeps what it asks");
+    let store = workspaces
+        .asked_store()
+        .expect("this host keeps what it asks");
     let record = delete.invocation.0.to_string();
     let at = tilo_test_env::within("the delete waits in its asked record", async {
         loop {

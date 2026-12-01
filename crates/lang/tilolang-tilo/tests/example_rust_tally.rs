@@ -180,7 +180,11 @@ fn the_tally_s_actions_run_from_a_press_and_an_agent_and_undo_takes_them_back() 
     assert!(ada.undo_last());
     assert_eq!(count(&ada, &at), 1, "undo takes the last addition back");
 
-    let refused = invoke(&ada, "add", vec![Value::resource(&at), Value::Int(i64::MAX)]);
+    let refused = invoke(
+        &ada,
+        "add",
+        vec![Value::resource(&at), Value::Int(i64::MAX)],
+    );
     assert!(!done(&refused), "{refused:?}");
     assert_eq!(count(&ada, &at), 1, "a refusal changes nothing");
 

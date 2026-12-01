@@ -5,8 +5,8 @@ use vello::kurbo::{Affine, Rect, RoundedRect, Stroke};
 use vello::peniko::Fill;
 
 use tilo_ui_base::theme::Theme;
-use tilo_ui_base::widget::capability::capability_mut;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_base::widget::capability::capability_mut;
 
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,

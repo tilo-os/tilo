@@ -740,7 +740,9 @@ mod tests {
         let socket = dir.path().join("native.sock");
         let answer = |stream: &mut std::os::unix::net::UnixStream, typed: &str| {
             let mut asked = String::new();
-            std::io::BufReader::new(&*stream).read_line(&mut asked).unwrap();
+            std::io::BufReader::new(&*stream)
+                .read_line(&mut asked)
+                .unwrap();
             assert!(asked.contains("devices#found"), "{asked}");
             writeln!(
                 stream,
@@ -754,7 +756,10 @@ mod tests {
             std::thread::spawn(move || {
                 // The founding is taken, and answered as under way.
                 let (mut first, _) = listener.accept().unwrap();
-                answer(&mut first, r#"{"status":"pending","invocation_id":"founding-1"}"#);
+                answer(
+                    &mut first,
+                    r#"{"status":"pending","invocation_id":"founding-1"}"#,
+                );
                 // The daemon stops: the follow it took is closed unanswered, and its socket goes.
                 drop(listener.accept().unwrap());
                 drop(listener);
@@ -763,7 +768,10 @@ mod tests {
                 // The daemon that starts next answers the follow.
                 let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
                 let (mut next, _) = listener.accept().unwrap();
-                answer(&mut next, r#"{"status":"ok","result":{"person":"founded"}}"#);
+                answer(
+                    &mut next,
+                    r#"{"status":"ok","result":{"person":"founded"}}"#,
+                );
             })
         };
         let answered = DeviceActions::at(&socket).ask_followed("found", serde_json::json!({}));

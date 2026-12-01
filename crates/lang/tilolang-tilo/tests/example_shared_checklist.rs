@@ -195,7 +195,13 @@ fn a_run_of_typing_is_one_undo_while_the_others_letters_arrive() {
     type_into(&ada, &ada_view, "Item", "title", "OBuy milk and bread to");
     type_into(&ada, &ada_view, "Item", "title", "OBuy milk and bread tod");
     type_into(&ada, &ada_view, "Item", "title", "OBuy milk and bread toda");
-    type_into(&ada, &ada_view, "Item", "title", "OBuy milk and bread today");
+    type_into(
+        &ada,
+        &ada_view,
+        "Item",
+        "title",
+        "OBuy milk and bread today",
+    );
     ada.sync_with(&grace);
     assert_eq!(title(&ada, &item), "OBuy milk and bread today");
     // One undo takes back Ada's whole run, and only that: grace's word stays.

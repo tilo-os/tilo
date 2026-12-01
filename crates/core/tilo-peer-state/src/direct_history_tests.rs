@@ -5,9 +5,6 @@
 
 use super::{DIRECT_ALPN, DirectSync, Replica};
 use crate::StatePeer;
-use tilo_workspace_service::workspaces::fixtures::{
-    loopback_addr as addr, loopback_endpoint as endpoint,
-};
 use crate::owner::testing::{APP, WORKSPACE, finalize, hosted_fixture_at, member_key};
 use crate::owner::{DeviceWorkspaces, open_file};
 use crate::store::{Appetite, Store};
@@ -17,6 +14,9 @@ use ed25519_dalek::SigningKey;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tilo_desktop_model::WorkspaceId;
+use tilo_workspace_service::workspaces::fixtures::{
+    loopback_addr as addr, loopback_endpoint as endpoint,
+};
 
 /// The bytes of one part's text: eighty of them are more than a link takes
 /// in one frame, as the parts of a tracker of 16,000 issues are.

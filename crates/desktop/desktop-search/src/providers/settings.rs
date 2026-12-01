@@ -10,10 +10,10 @@ use ui::search::system::ResourceKind;
 
 use crate::model::{Hit, InvokeTarget, Source, Target};
 
+use settings_store::search;
 pub use settings_store::search::{
     OPEN_PANE_ACTION, SETTINGS_APP, SETTINGS_RESOURCE, SHOW_SETTING_ACTION,
 };
-use settings_store::search;
 
 /// The kind Settings' rows are grouped under, in the desktop's language.
 #[must_use]

@@ -168,7 +168,10 @@ fn a_rust_app_runs_as_a_program_keeps_its_tally_and_undoes() {
         new.arg("--ui-path").arg(checkout.join("crates/ui/ui-core"));
     }
     run(&mut new, "tilolang new --rust-app");
-    assert!(app.join("rust/src/main.rs").is_file(), "the crate has its program");
+    assert!(
+        app.join("rust/src/main.rs").is_file(),
+        "the crate has its program"
+    );
 
     // The program, built for this machine as any Cargo program is.
     let mut build = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
@@ -205,7 +208,10 @@ fn a_rust_app_runs_as_a_program_keeps_its_tally_and_undoes() {
         ]),
         &app.join("target/first.json"),
     );
-    assert!(says(&first, "three"), "the crate spelled the count: {first}");
+    assert!(
+        says(&first, "three"),
+        "the crate spelled the count: {first}"
+    );
     let published: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(app.join("target/first.resources.json"))
             .expect("the resources the window published"),
@@ -224,7 +230,10 @@ fn a_rust_app_runs_as_a_program_keeps_its_tally_and_undoes() {
         ]),
         &app.join("target/second.json"),
     );
-    assert!(says(&second, "42"), "the agent's addition is shown: {second}");
+    assert!(
+        says(&second, "42"),
+        "the agent's addition is shown: {second}"
+    );
     assert!(
         says(&second, "three") && !says(&second, "forty-two"),
         "undo took the spelling back: {second}"

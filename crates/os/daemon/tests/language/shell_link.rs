@@ -1105,21 +1105,13 @@ fn an_agent_its_person_starts_here_reaches_this_device_until_they_keep_it_off() 
         let page = offered(SETTINGS, ui::apps::SETTINGS, APPEARANCE, "set-mode");
         let settings = echoing(page.clone());
         let _settings = shell
-            .provide(
-                SETTINGS,
-                &page,
-                Arc::clone(&settings) as _,
-            )
+            .provide(SETTINGS, &page, Arc::clone(&settings) as _)
             .await
             .unwrap();
         let board_page = offered(BOARD, "so.tilo.shell", "board/notes", "pin-note");
         let board = echoing(board_page.clone());
         let _board = shell
-            .provide(
-                BOARD,
-                &board_page,
-                Arc::clone(&board) as _,
-            )
+            .provide(BOARD, &board_page, Arc::clone(&board) as _)
             .await
             .unwrap();
         let agent = host.agent();
@@ -1203,21 +1195,13 @@ fn an_agent_cannot_let_itself_onto_the_device() {
         }
         let access = echoing(page.clone());
         let _access = shell
-            .provide(
-                ACCESS,
-                &page,
-                Arc::clone(&access) as _,
-            )
+            .provide(ACCESS, &page, Arc::clone(&access) as _)
             .await
             .unwrap();
         let board_page = offered(BOARD, "so.tilo.shell", "board/notes", "pin-note");
         let board = echoing(board_page.clone());
         let _board = shell
-            .provide(
-                BOARD,
-                &board_page,
-                Arc::clone(&board) as _,
-            )
+            .provide(BOARD, &board_page, Arc::clone(&board) as _)
             .await
             .unwrap();
         let agent = host.agent();
@@ -1238,7 +1222,10 @@ fn an_agent_cannot_let_itself_onto_the_device() {
             "the agent reaches the session's own actions: {pinned}"
         );
         let (refused, failed) = call("shell/access/agents#set-agent-device").await;
-        assert!(failed, "an agent does not answer for its own reach: {refused}");
+        assert!(
+            failed,
+            "an agent does not answer for its own reach: {refused}"
+        );
         assert!(access.asked().is_empty(), "the provider was never asked");
 
         let device = host.daemon().workspaces().device_cert().device_public_key;
@@ -1298,11 +1285,7 @@ fn an_agent_reaches_this_device_only_by_its_persons_grant_here() {
         let page = offered(SETTINGS, ui::apps::SETTINGS, APPEARANCE, "set-mode");
         let settings = echoing(page.clone());
         let _settings = shell
-            .provide(
-                SETTINGS,
-                &page,
-                Arc::clone(&settings) as _,
-            )
+            .provide(SETTINGS, &page, Arc::clone(&settings) as _)
             .await
             .unwrap();
         // The person's agent, made in the workspace as the Assistant app makes one.

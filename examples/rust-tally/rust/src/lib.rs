@@ -71,7 +71,11 @@ pub mod tally {
     #[view]
     pub fn board(t: &Viewed<Tally>, p: &Viewed<Preferences>) -> ui::Node {
         let step = if p.in_tens { 10 } else { 1 };
-        let adds = if p.in_tens { say("Add ten") } else { say("Add one") };
+        let adds = if p.in_tens {
+            say("Add ten")
+        } else {
+            say("Add one")
+        };
         let count = ui::stack()
             .child(
                 ui::Text::new(t.count.to_string())

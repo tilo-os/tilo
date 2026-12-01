@@ -506,11 +506,7 @@ fn the_home_folder_is_asked_with_the_callers_grant_and_a_caller_without_one_find
         let shell = ShellClient::open(tokio::net::UnixStream::from_std(link).unwrap()).0;
         let page = CataloguePage::from_rows("1".into(), Vec::new(), &CatalogueQuery::default());
         let _served = shell
-            .provide(
-                tilo_app_host::seat::PROVIDER,
-                &page,
-                Arc::clone(&seat) as _,
-            )
+            .provide(tilo_app_host::seat::PROVIDER, &page, Arc::clone(&seat) as _)
             .await
             .expect("the seat is served over the shell's link");
         let asked = |seat: &TestProvider| -> Vec<HomeFind> {

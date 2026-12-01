@@ -35,9 +35,10 @@ fn placed_links_shots() {
                 let mut session = Session::in_window(app, "ada", (width, height));
                 session.window.harness().set_theme(theme);
                 session.settle();
-                session.window.harness().render_png(
-                    &dir.join(format!("{name}-{width}x{height}-{shade}.png")),
-                );
+                session
+                    .window
+                    .harness()
+                    .render_png(&dir.join(format!("{name}-{width}x{height}-{shade}.png")));
             }
         }
     }

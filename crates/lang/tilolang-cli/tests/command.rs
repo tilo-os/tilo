@@ -316,7 +316,10 @@ fn a_package_anywhere_is_pictured_in_light_and_dark_at_each_size() {
         }
     }
     let printed = String::from_utf8_lossy(&shot.stdout);
-    assert!(printed.contains("390x844"), "it names what it wrote: {printed}");
+    assert!(
+        printed.contains("390x844"),
+        "it names what it wrote: {printed}"
+    );
 
     let refused = tilolang(&["shot", &path, "--viewport", "100x100"]);
     assert!(!refused.status.success());

@@ -176,15 +176,12 @@ pub fn make(asked: Change) -> Result<Report, String> {
     };
     match asked {
         Change::Install { dry_run: true, .. } => not_offline("an install"),
-        Change::Install {
-            file,
-            pinned,
-            ..
-        } => install_file(Path::new(&file.source), pinned).map(said),
+        Change::Install { file, pinned, .. } => {
+            install_file(Path::new(&file.source), pinned).map(said)
+        }
         Change::Update { dry_run: true, .. } => not_offline("an update"),
         Change::Update {
-            file: Some(file),
-            ..
+            file: Some(file), ..
         } => install_file(Path::new(&file.source), false).map(said),
         Change::Update {
             app: Some(app),

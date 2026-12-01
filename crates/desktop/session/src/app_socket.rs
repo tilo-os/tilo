@@ -626,11 +626,17 @@ async fn hand_native(
                 return;
             };
             let Some(ticket) = launches.ticket_of(pid) else {
-                tracing::error!(pid, "a native part's link comes from no launch this session started");
+                tracing::error!(
+                    pid,
+                    "a native part's link comes from no launch this session started"
+                );
                 return;
             };
             if !launches.recorded(ticket).await {
-                tracing::error!(ticket, "a native part's link is vouched for by no launch the daemon recorded");
+                tracing::error!(
+                    ticket,
+                    "a native part's link is vouched for by no launch the daemon recorded"
+                );
                 return;
             }
             let connection = match stream.into_std() {

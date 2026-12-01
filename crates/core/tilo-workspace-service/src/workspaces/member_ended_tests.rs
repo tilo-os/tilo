@@ -10,9 +10,7 @@ use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::ended::WorkspaceDeletion;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert};
 
-use super::super::fixtures::{
-    TestHost, commit_member_change, device_cert, member_service, shared,
-};
+use super::super::fixtures::{TestHost, commit_member_change, device_cert, member_service, shared};
 use super::super::sync::Status;
 
 /// The root of the person whose device serves every workspace [`shared`] makes: its owner.
@@ -105,7 +103,10 @@ async fn stands(member: &TestHost, away: &Away, status: Status) {
         "the copy stands as the serving device's answer makes it",
         standing.wait_for(|standing| {
             standing.get(&workspace).is_some_and(|stood| {
-                matches!(stood, Status::NotAdmitted | Status::Deleted | Status::Removed)
+                matches!(
+                    stood,
+                    Status::NotAdmitted | Status::Deleted | Status::Removed
+                )
             })
         }),
     )
@@ -113,7 +114,10 @@ async fn stands(member: &TestHost, away: &Away, status: Status) {
     .unwrap_or_else(|_| panic!("the copies' standing closed before {workspace} stood"))
     .get(&workspace)
     .expect("the copy stands");
-    assert_eq!(stood, status, "the copy of {workspace} stands as its host's answer makes it");
+    assert_eq!(
+        stood, status,
+        "the copy of {workspace} stands as its host's answer makes it"
+    );
 }
 
 /// Wait until `member` keeps nothing of `workspace`.
@@ -207,8 +211,11 @@ fn revoked(phone: &DeviceCert) -> tilo_user_identity::RevocationEntry {
         reason: tilo_user_identity::RevocationReason::Stolen,
         signature: [0; 64],
     };
-    tilo_user_identity::sign_revocation_entry(&mut revocation, &SigningKey::from_bytes(&OWNER_ROOT))
-        .expect("the owner's root signs the revocation");
+    tilo_user_identity::sign_revocation_entry(
+        &mut revocation,
+        &SigningKey::from_bytes(&OWNER_ROOT),
+    )
+    .expect("the owner's root signs the revocation");
     revocation
 }
 

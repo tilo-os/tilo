@@ -137,8 +137,10 @@ fn the_apps_new_control_is_its_primary_once_in_the_bar_the_palette_and_on_its_ke
     assert!(
         fields(&mut session)
             .iter()
-            .any(|(name, value)| name.as_deref().map(str::trim) == Some("Name")
-                && value.as_deref() == Some("")),
+            .any(
+                |(name, value)| name.as_deref().map(str::trim) == Some("Name")
+                    && value.as_deref() == Some("")
+            ),
         "the key opens the app's own form, empty: {:?}",
         fields(&mut session)
     );

@@ -6470,10 +6470,9 @@ impl tilo_api::session::AccountHere for Daemon {
                     .await?
                 {
                     Held::Now(answered) => Held::Now(unattended(answered)),
-                    Held::Awaiting(ask, decided) => Held::Awaiting(
-                        ask,
-                        Box::pin(async move { decided.await.map(unattended) }),
-                    ),
+                    Held::Awaiting(ask, decided) => {
+                        Held::Awaiting(ask, Box::pin(async move { decided.await.map(unattended) }))
+                    }
                 },
             )
         })

@@ -37,8 +37,12 @@ fn package() -> tempfile::TempDir {
 #[test]
 fn a_package_in_rust_runs_as_a_program_with_its_crate_linked_in() {
     let package = package();
-    let app = rust_app::install(package.path(), example::tally::SURFACE, example::tally::Answers)
-        .expect("the package installs");
+    let app = rust_app::install(
+        package.path(),
+        example::tally::SURFACE,
+        example::tally::Answers,
+    )
+    .expect("the package installs");
     assert_eq!(app, "so.tilo.example.rust-tally");
     assert_eq!(
         std::fs::read_to_string(package.path().join("rust.tl")).expect("rust.tl is written"),
@@ -52,7 +56,10 @@ fn a_package_in_rust_runs_as_a_program_with_its_crate_linked_in() {
     settle(&mut window);
     let shown = said(&mut window);
     for control in ["Add one", "Spell it", "Reset"] {
-        assert!(shown.iter().any(|text| text == control), "{control} in {shown:?}");
+        assert!(
+            shown.iter().any(|text| text == control),
+            "{control} in {shown:?}"
+        );
     }
     let spec = ui::headless::parse_spec(
         r#"{"actions": [
@@ -76,7 +83,10 @@ fn a_package_in_rust_runs_as_a_program_with_its_crate_linked_in() {
         .map(ui::headless::resource_json)
         .collect();
     let tally = published_with(&resources, "add").unwrap_or_else(|| {
-        panic!("the tally publishes `add`: {}", serde_json::Value::Array(resources.clone()))
+        panic!(
+            "the tally publishes `add`: {}",
+            serde_json::Value::Array(resources.clone())
+        )
     });
     let spec = ui::headless::parse_spec(
         &serde_json::json!({"actions": [

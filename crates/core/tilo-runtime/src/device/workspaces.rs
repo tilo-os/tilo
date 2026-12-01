@@ -554,11 +554,8 @@ impl ServiceWorkspaces {
         within: std::time::Duration,
     ) -> bool {
         matches!(
-            tokio::time::timeout(
-                within,
-                self.copies().workspace_kept(&workspace.to_string()),
-            )
-            .await,
+            tokio::time::timeout(within, self.copies().workspace_kept(&workspace.to_string()),)
+                .await,
             Ok(Ok(()))
         )
     }

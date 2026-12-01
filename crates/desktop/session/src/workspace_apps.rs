@@ -251,7 +251,7 @@ fn ask(workspace: &str) -> bool {
 mod tests {
     use super::*;
     use tilo_actions::remote::{
-        CatalogueRow, APPLICATION_RESOURCE_KIND, APPLICATION_RESOURCE_PREFIX,
+        APPLICATION_RESOURCE_KIND, APPLICATION_RESOURCE_PREFIX, CatalogueRow,
     };
     use tilo_actions::{
         ActionAddress, ActionContract, ActionDescriptor, ActionState, ExecutionLocus, InputSpec,

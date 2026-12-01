@@ -2447,10 +2447,7 @@ impl Widget for VirtualRows {
         // A list that hugs its rows inside a scroll view around it gives that view every row: it
         // is not the scroller. One held to its own most height is the scroller, and its height is
         // the band it shows.
-        if self.fit_rows
-            && self.most.is_none()
-            && (self.viewport.viewport() - extent).abs() > 0.5
-        {
+        if self.fit_rows && self.most.is_none() && (self.viewport.viewport() - extent).abs() > 0.5 {
             self.viewport.set_viewport(extent);
         }
         if remeasured {
@@ -2463,8 +2460,7 @@ impl Widget for VirtualRows {
         // than a fill list says it holds ([`NATURAL_MOST`]): then it says so again.
         if let Some(laid) = self.natural.and_then(|natural| taffy.layout(natural).ok()) {
             let at = f64::from(laid.location.y);
-            if (self.rect.height() - at).abs() < 0.5 && (at - self.natural_end()).abs() > 0.5
-            {
+            if (self.rect.height() - at).abs() < 0.5 && (at - self.natural_end()).abs() > 0.5 {
                 self.remount = true;
             }
         }

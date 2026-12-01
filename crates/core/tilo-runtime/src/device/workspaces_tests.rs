@@ -1025,7 +1025,11 @@ async fn an_owners_computer_deletes_with_the_deletion_it_signed() {
         &own,
         &cert,
         &cert,
-        ("Plans".to_owned(), std::collections::BTreeMap::default(), None),
+        (
+            "Plans".to_owned(),
+            std::collections::BTreeMap::default(),
+            None,
+        ),
     )
     .await
     .expect("the person's computer makes a workspace of theirs");
@@ -1085,11 +1089,9 @@ async fn answer_as_the_person(
         },
         arguments,
     );
-    let person = tilo_actions::remote::Caller::authenticated(
-        cert.user_public_key,
-        cert.device_public_key,
-    )
-    .in_workspace(ask.workspace.clone());
+    let person =
+        tilo_actions::remote::Caller::authenticated(cert.user_public_key, cert.device_public_key)
+            .in_workspace(ask.workspace.clone());
     let answered = tilo_test_env::within(
         "the device takes the person's answer",
         own.copies().resolve_asked(&person, &request),
@@ -1181,7 +1183,10 @@ async fn an_agents_delete_waits_for_its_person_and_is_followed_to_their_answer()
             matches!(ended, tilo_server_protocol::ended::Ended::Deleted(deletion)
                 if deletion.workspace.to_string() == workspace && deletion.signer == cert)
         });
-        assert!(signed, "the person's device signed the deletion on their yes");
+        assert!(
+            signed,
+            "the person's device signed the deletion on their yes"
+        );
     }
 }
 

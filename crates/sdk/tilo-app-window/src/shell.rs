@@ -477,7 +477,11 @@ fn draws_rows(node: &UiNode) -> bool {
 /// detail column's "‹" would say the person came from somewhere.
 #[must_use]
 pub fn mirror_in_list(mut shell: UiNode) -> UiNode {
-    let name = if has_overview(&shell) { "overview" } else { "sidebar" };
+    let name = if has_overview(&shell) {
+        "overview"
+    } else {
+        "sidebar"
+    };
     let Some(state) = first_state(part_children(&shell, "content")).cloned() else {
         return shell;
     };
@@ -507,7 +511,9 @@ fn first_mut<'a>(node: &'a mut UiNode, want: &dyn Fn(&UiNode) -> bool) -> Option
     if want(node) {
         return Some(node);
     }
-    node.children.iter_mut().find_map(|child| first_mut(child, want))
+    node.children
+        .iter_mut()
+        .find_map(|child| first_mut(child, want))
 }
 
 /// Whether `key` names a node in `tree`.

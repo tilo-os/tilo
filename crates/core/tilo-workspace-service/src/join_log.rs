@@ -13,9 +13,9 @@
 //! Nothing here draws randomness or reads a clock; the host passes nonces
 //! and `now`, so the log runs wherever the workspace engine does.
 
-use tilo_peer_state::replica::PeerGuard;
 use std::collections::BTreeSet;
 use std::ops::Deref;
+use tilo_peer_state::replica::PeerGuard;
 
 use serde::{Deserialize, Serialize};
 use tilo_user_identity::{DeviceCert, RevocationList};
@@ -664,7 +664,9 @@ impl JoinLog {
                 recipient_user_public_key: record.grant.recipient_user_public_key,
                 invitee_name: record.grant.invitee_name.clone(),
                 expires_at_ns: record.grant.expires_at_ns,
-                administrator: tilo_workspace_join::makes_administrator(&record.issued.signed_invitation),
+                administrator: tilo_workspace_join::makes_administrator(
+                    &record.issued.signed_invitation,
+                ),
                 owner: record.grant.makes_owner(),
             })
             .collect::<Vec<_>>();
@@ -699,10 +701,9 @@ impl JoinLog {
     /// invitation; redeeming it still checks for whom it was issued.
     #[must_use]
     pub fn invitation_by_bearer(&self, bearer: &[u8; 32], now: u64) -> Option<Vec<u8>> {
-        let record = self
-            .invitations
-            .iter()
-            .find(|record| tilo_workspace_join::native::bears(&record.issued.signed_invitation, bearer))?;
+        let record = self.invitations.iter().find(|record| {
+            tilo_workspace_join::native::bears(&record.issued.signed_invitation, bearer)
+        })?;
         self.open_invitation(record.issued.invite_id, now)
             .map(|(issued, _)| issued.signed_invitation)
     }
@@ -1144,7 +1145,13 @@ impl JoinLog {
         remote_endpoint: [u8; 32],
         request: &MembershipCompleteRequest,
         now: u64,
-    ) -> Result<(&MembershipChallengeRecord, tilo_workspace_join::VerifiedMembership), JoinError> {
+    ) -> Result<
+        (
+            &MembershipChallengeRecord,
+            tilo_workspace_join::VerifiedMembership,
+        ),
+        JoinError,
+    > {
         let issued = self
             .membership_challenges
             .iter()

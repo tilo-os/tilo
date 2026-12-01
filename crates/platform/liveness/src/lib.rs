@@ -1485,7 +1485,10 @@ mod tests {
         );
         assert_eq!(
             line.split(" | ").count(),
-            mine.backtrace.lines().filter(|frame| !frame.trim().is_empty()).count(),
+            mine.backtrace
+                .lines()
+                .filter(|frame| !frame.trim().is_empty())
+                .count(),
             "{line}"
         );
     }

@@ -116,7 +116,10 @@ fn a_click_on_the_pickers_tile_over_the_comment_field_picks_the_tile() {
         .filter(|(_, node)| node.role() == ui::accesskit::Role::Button)
         .filter_map(|(_, node)| Some((node.label()?.to_owned(), node.bounds()?)))
         .find(|(_, bounds)| {
-            let (x, y) = (f64::midpoint(bounds.x0, bounds.x1), f64::midpoint(bounds.y0, bounds.y1));
+            let (x, y) = (
+                f64::midpoint(bounds.x0, bounds.x1),
+                f64::midpoint(bounds.y0, bounds.y1),
+            );
             x > field.x0 && x < field.x1 && y > field.y0 && y < field.y1
         });
     let (name, bounds) = tile.expect("the picker stands over the comment field");

@@ -143,7 +143,10 @@ fn a_preference_set_from_its_window_is_kept_by_the_settings_service_and_shown() 
     session_for("ada");
     let mut app = super::Session::new(STEPS, "ada");
     settle(&mut app);
-    assert!(shows(&mut app, "13 steps"), "a preference nobody set reads as declared");
+    assert!(
+        shows(&mut app, "13 steps"),
+        "a preference nobody set reads as declared"
+    );
     assert!(shows(&mut app, "Counting in ones"));
 
     let tens = control_named(&mut app, "Count in tens");

@@ -6,19 +6,19 @@
 //! owns who may ask what of this server's workspaces, and the durability barrier
 //! before each answer.
 
+use crate::join_answer::WorkspaceTxn;
+pub use crate::join_log::Redeeming;
+use crate::join_log::{Administered, Listed, Signer};
 use collab_types::signer::DeviceSigner;
 use collab_types::workspace_grant::WorkspaceGrant;
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
-use crate::join_answer::WorkspaceTxn;
-use crate::join_log::{Administered, Listed, Signer};
-pub use crate::join_log::Redeeming;
-pub use tilo_workspace_join::JoinError as CollaborationError;
 use tilo_server_protocol::workspaces::{
     CancelInvitationRequest, IssueInvitationRequest, IssuedInvitation, PendingInvitation,
     PreAdmission,
 };
 use tilo_user_identity::DeviceCert;
+pub use tilo_workspace_join::JoinError as CollaborationError;
 use tilo_workspace_join::{JoinBootstrap, JoinCompleteRequest};
 
 use tilo_action_policy::Role;

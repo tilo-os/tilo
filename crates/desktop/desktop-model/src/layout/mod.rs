@@ -6,18 +6,18 @@
 //! document then holds settles it. Both go through [`apply`], so the two never disagree on what an
 //! action does.
 
-mod model;
 mod asked;
 mod document;
+mod model;
 mod tree;
 mod window;
 
 #[cfg(test)]
 mod tests;
 
-pub use model::*;
 pub use asked::place_asked;
 pub use document::{NotApplied, Written, apply_to_document, written_view};
+pub use model::*;
 pub use tree::{clamp_coord, clamp_side, locate};
 
 use crate::ownership::OpenedBy;

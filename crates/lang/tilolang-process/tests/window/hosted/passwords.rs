@@ -86,9 +86,13 @@ fn one_offer(session: &mut Session, width: u32) {
     let bar_overview = bar_buttons(&shell, "overview_actions");
     let total = offering.len()
         + bar.iter().filter(|label| *label == "New item").count()
-        + bar_overview.iter().filter(|label| *label == "New item").count();
+        + bar_overview
+            .iter()
+            .filter(|label| *label == "New item")
+            .count();
     assert_eq!(
-        total, 1,
+        total,
+        1,
         "at {width} px the window offers New item once: {} empty-state offers in {shown}, bar \
          {bar:?} and {bar_overview:?}",
         offering.len()

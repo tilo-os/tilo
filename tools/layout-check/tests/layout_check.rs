@@ -1072,7 +1072,10 @@ fn a_scenario_without_the_providers_grant_is_refused() {
     copy_tree(&manifest().join("tests/layout_check/themes"), &themes).expect("the fixture copies");
     std::fs::remove_file(themes.join("tilo-app.toml")).expect("the grant is taken away");
     let (passed, doc) = themes_run(&themes);
-    assert!(!passed, "a scenario refused its calls lays nothing out:\n{doc}");
+    assert!(
+        !passed,
+        "a scenario refused its calls lays nothing out:\n{doc}"
+    );
     assert!(
         doc.contains("does not ask for `settings.system`"),
         "the run names the grant the package lacks:\n{doc}"

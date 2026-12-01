@@ -609,10 +609,17 @@ mod tests {
         tilo_ui_base::workspace_emoji::current()
             .expect("the window offers the workspace's emoji")
             .choose_and_add();
-        assert_eq!(chooser.pick_requests().len(), 1, "the chooser is asked once");
+        assert_eq!(
+            chooser.pick_requests().len(),
+            1,
+            "the chooser is asked once"
+        );
         source.settle();
 
-        assert!(source.emoji().get("dot").is_some(), "the picture is the emoji :dot:");
+        assert!(
+            source.emoji().get("dot").is_some(),
+            "the picture is the emoji :dot:"
+        );
         assert_eq!(source.last_added().1, Some(Adding::Added("dot".into())));
     }
 }

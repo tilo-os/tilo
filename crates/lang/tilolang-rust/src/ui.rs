@@ -116,7 +116,9 @@ impl From<Words> for Prop {
 
 impl<T: Into<Self>> From<Vec<T>> for Prop {
     fn from(items: Vec<T>) -> Self {
-        Self(Value::Array(items.into_iter().map(|item| item.into().0).collect()))
+        Self(Value::Array(
+            items.into_iter().map(|item| item.into().0).collect(),
+        ))
     }
 }
 
@@ -187,7 +189,9 @@ impl Node {
             .find(|held| held.kind == "part" && held.props.get("name") == Some(&named))
         {
             Some(held) => held.children.push(child.into()),
-            None => self.children.push(Self::new("part").prop("name", part).child(child)),
+            None => self
+                .children
+                .push(Self::new("part").prop("name", part).child(child)),
         }
         self
     }
@@ -254,10 +258,6 @@ pub fn spacer() -> Node {
 pub fn divider() -> Node {
     Node::new("divider")
 }
-
-
-
-
 
 /// What a prop of words shows: text as it is (a name, a count, what a resource holds), or words
 /// the view says ([`say`]), which the person reads in their language.
@@ -492,9 +492,11 @@ mod tests {
                     .on_press(Run::new("add").place(&t).value(Arg::Value(5_i64)))
                     .keyed("add"),
             )
-            .child(TextInput::new().bind(&t.bind(WORDS)).on_submit(
-                Run::new("rename").place(&t).value(event::<String>()),
-            ));
+            .child(
+                TextInput::new()
+                    .bind(&t.bind(WORDS))
+                    .on_submit(Run::new("rename").place(&t).value(event::<String>())),
+            );
         assert_eq!(
             board.to_value(),
             serde_json::json!({
@@ -517,10 +519,7 @@ mod tests {
     fn every_value_a_component_takes_is_written() {
         struct Card;
         let shown = Viewed::new(1, Card);
-        let pie = PieChart::new([
-            Slice::new(say("Rent"), 1200.0),
-            Slice::new("Food", 400.0),
-        ]);
+        let pie = PieChart::new([Slice::new(say("Rent"), 1200.0), Slice::new("Food", 400.0)]);
         assert_eq!(
             Node::from(pie).to_value()["props"]["slices"][0],
             serde_json::json!({

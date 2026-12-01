@@ -1148,7 +1148,10 @@ mod tests {
                 Some("feed~this~all-time~resource:tl:so.tilo.tally:root-x~0")
             ))
         );
-        assert_eq!(split_id("workspace.activity/feed~this~all-time~-~0").map(|(_, item)| item), Some(Some("feed~this~all-time~-~0")));
+        assert_eq!(
+            split_id("workspace.activity/feed~this~all-time~-~0").map(|(_, item)| item),
+            Some(Some("feed~this~all-time~-~0"))
+        );
     }
 
     use super::*;

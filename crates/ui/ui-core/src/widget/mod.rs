@@ -350,8 +350,8 @@ pub use {
 pub mod find_bar;
 pub use {
     find_bar::FindAbilities, find_bar::FindMatch, find_bar::FindMode, find_bar::FindOptions,
-    find_bar::FindSession, find_bar::Findable,
-    find_bar::OwnFind, find_bar::paint_find_match, find_bar::with_findable,
+    find_bar::FindSession, find_bar::Findable, find_bar::OwnFind, find_bar::paint_find_match,
+    find_bar::with_findable,
 };
 pub mod in_place;
 pub use {in_place::InPlace, in_place::Queryable, in_place::with_queryable};

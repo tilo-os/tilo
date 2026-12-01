@@ -1247,9 +1247,9 @@ impl Core {
                 {
                     return trap(format!("`{kind}` has no prop `{prop}`"));
                 }
-                let value = self.carried_prop(value, drawn, &key).map_err(|why| {
-                    HostFail::Trap(format!("`{kind}`'s prop `{prop}`: {why}"))
-                })?;
+                let value = self
+                    .carried_prop(value, drawn, &key)
+                    .map_err(|why| HostFail::Trap(format!("`{kind}`'s prop `{prop}`: {why}")))?;
                 props.insert(prop.clone(), value);
             }
         }
@@ -1334,7 +1334,9 @@ impl Core {
                 .map_err(fail);
         }
         if let Some(place) = object.get("place").and_then(serde_json::Value::as_u64) {
-            return drawn.arg(json, at).map_err(|_| format!("no resource {place} of the view"));
+            return drawn
+                .arg(json, at)
+                .map_err(|_| format!("no resource {place} of the view"));
         }
         if let Some(moment) = object.get("time").and_then(serde_json::Value::as_str) {
             return Ok(Value::text(moment.to_owned()));
@@ -1483,7 +1485,9 @@ impl Carried<'_> {
             .iter()
             .find(|action| action.name == name && !action.scenario)
             .ok_or_else(|| {
-                HostFail::Trap(format!("the node at {at} runs `{name}`, which its package does not declare"))
+                HostFail::Trap(format!(
+                    "the node at {at} runs `{name}`, which its package does not declare"
+                ))
             })?;
         let given = run
             .get("args")
@@ -1540,9 +1544,12 @@ fn carried_value(json: &serde_json::Value) -> Option<Value> {
             Some(whole) => Value::Int(whole),
             None => Value::Float(number.as_f64()?),
         },
-        serde_json::Value::Array(items) => {
-            Value::List(items.iter().map(carried_value).collect::<Option<Vec<_>>>()?)
-        }
+        serde_json::Value::Array(items) => Value::List(
+            items
+                .iter()
+                .map(carried_value)
+                .collect::<Option<Vec<_>>>()?,
+        ),
         _ => return None,
     })
 }

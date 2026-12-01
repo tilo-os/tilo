@@ -672,7 +672,10 @@ impl Workspaces {
                 "app",
                 tilo_actions::field_type::label_of(app.rsplit('.').next().unwrap_or(app)),
             );
-            words.set("key", tilo_app_package::trust::short_fingerprint(&publisher));
+            words.set(
+                "key",
+                tilo_app_package::trust::short_fingerprint(&publisher),
+            );
             words.set(
                 "installed",
                 tilo_app_package::trust::short_fingerprint(&installed),
@@ -815,7 +818,6 @@ impl Workspaces {
         .await?;
         Ok(invocation)
     }
-
 }
 
 /// The one command that writes `apps` into `store`'s app records, each verb `stamp` notes, or
@@ -846,10 +848,10 @@ fn apps_command(
                     stamp: stamp(apps::INSTALL),
                 }),
                 None => present.then(|| Command::Remove {
-                        kind: apps::KIND.to_owned(),
-                        id,
-                        stamp: stamp(apps::UNINSTALL),
-                    }),
+                    kind: apps::KIND.to_owned(),
+                    id,
+                    stamp: stamp(apps::UNINSTALL),
+                }),
             }
         })
         .collect();
@@ -1013,7 +1015,10 @@ mod tests {
             }
         })
         .await;
-        assert!(landed.is_ok(), "the app records land once the keys are here");
+        assert!(
+            landed.is_ok(),
+            "the app records land once the keys are here"
+        );
         server.shutdown().await;
     }
 
@@ -1048,7 +1053,10 @@ mod tests {
         let workspace = workspaces.create("Team").await.unwrap().workspace;
         let founded = tokio::time::timeout(std::time::Duration::from_secs(30), async {
             loop {
-                let versions = workspaces.app_versions(&workspace).await.unwrap_or_default();
+                let versions = workspaces
+                    .app_versions(&workspace)
+                    .await
+                    .unwrap_or_default();
                 if !versions.is_empty() {
                     return versions;
                 }

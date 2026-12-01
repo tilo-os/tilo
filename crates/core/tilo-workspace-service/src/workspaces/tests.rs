@@ -39,8 +39,8 @@ mod one_copy_two_writers;
 mod person_records;
 #[cfg(all(feature = "apps", feature = "test-support"))]
 mod reads_beside_writes;
-mod replacing;
 mod renewed_membership;
+mod replacing;
 mod replay_bursts;
 mod sent_message;
 mod stopped_writer;
@@ -66,9 +66,7 @@ async fn a_join_to_a_stopped_part_is_refused_at_once() {
     workspaces.stop();
     let refused = tokio::time::timeout(
         std::time::Duration::from_secs(1),
-        workspaces.with_workspace(&workspace, |_| {
-            Ok::<(), tilo_workspace_join::JoinError>(())
-        }),
+        workspaces.with_workspace(&workspace, |_| Ok::<(), tilo_workspace_join::JoinError>(())),
     )
     .await
     .expect("a part that has stopped answers at once");

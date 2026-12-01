@@ -3201,7 +3201,8 @@ impl QuickFS {
                 if !data.is_empty()
                     && previous.is_none()
                     && self.hydrator.stores_plainly(workspace)
-                    && let Some(hash) = self.hydrator.write_new_content_inline(data).map_err(wrap)?
+                    && let Some(hash) =
+                        self.hydrator.write_new_content_inline(data).map_err(wrap)?
                 {
                     return Ok((Some((hash, len)), false));
                 }

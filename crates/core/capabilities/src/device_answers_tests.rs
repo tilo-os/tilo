@@ -61,18 +61,29 @@ fn a_kept_answer_holds_from_the_moment_it_is_given_not_once_the_record_catches_u
     let (grants, catch_up, shown) = lagging_record();
     let app = "com.example.shapes";
 
-    grants.answer(app, DeviceCap::Native, Answer::Allow, Lifetime::UntilRevoked);
+    grants.answer(
+        app,
+        DeviceCap::Native,
+        Answer::Allow,
+        Lifetime::UntilRevoked,
+    );
     assert_eq!(
         grants.decide(app, Some("workspace"), DeviceCap::Native),
         Answer::Allow,
         "the app was just allowed, before the record shows it",
     );
-    assert_eq!(grants.allowed_here(), vec![(app.to_owned(), DeviceCap::Native)]);
+    assert_eq!(
+        grants.allowed_here(),
+        vec![(app.to_owned(), DeviceCap::Native)]
+    );
 
     catch_up();
     assert_eq!(shown.lock().unwrap().len(), 1);
     assert_eq!(grants.decide(app, None, DeviceCap::Native), Answer::Allow);
-    assert_eq!(grants.allowed_here(), vec![(app.to_owned(), DeviceCap::Native)]);
+    assert_eq!(
+        grants.allowed_here(),
+        vec![(app.to_owned(), DeviceCap::Native)]
+    );
 
     assert!(grants.revoke_here(app, DeviceCap::Native));
     assert_eq!(grants.decide(app, None, DeviceCap::Native), Answer::Ask);
@@ -84,7 +95,12 @@ fn an_answer_taken_back_before_the_record_shows_it_stands_no_more() {
     let (grants, _, _) = lagging_record();
     let app = "com.example.shapes";
 
-    grants.answer(app, DeviceCap::Native, Answer::Allow, Lifetime::UntilRevoked);
+    grants.answer(
+        app,
+        DeviceCap::Native,
+        Answer::Allow,
+        Lifetime::UntilRevoked,
+    );
     assert!(grants.revoke_here(app, DeviceCap::Native));
     assert_eq!(grants.decide(app, None, DeviceCap::Native), Answer::Ask);
     assert!(grants.allowed_here().is_empty());

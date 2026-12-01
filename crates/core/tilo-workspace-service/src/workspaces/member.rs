@@ -2826,7 +2826,9 @@ impl Workspaces {
                         backoff = next_redial(backoff);
                     }
                 }
-                if !backoff.is_zero() { tokio::time::sleep(backoff).await; }
+                if !backoff.is_zero() {
+                    tokio::time::sleep(backoff).await;
+                }
             }
         });
         let syncing = MemberSyncing {
@@ -3121,7 +3123,11 @@ impl Workspaces {
     ) -> Result<(), String> {
         // A link starting fills its catch-up history with every frame of this device's the store
         // keeps, so its start reads them all.
-        let after = if link.is_some() { &[][..] } else { &hosted.recalled[..] };
+        let after = if link.is_some() {
+            &[][..]
+        } else {
+            &hosted.recalled[..]
+        };
         let retained = self
             .inner
             .records
@@ -3158,7 +3164,10 @@ impl Workspaces {
                 waiting.push(frame.lineage);
             }
             if !waiting.contains(&frame.lineage) {
-                tilo_peer_state::store::advance(&mut hosted.recalled, std::slice::from_ref(&message));
+                tilo_peer_state::store::advance(
+                    &mut hosted.recalled,
+                    std::slice::from_ref(&message),
+                );
             }
         }
         Ok(())

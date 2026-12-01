@@ -35,9 +35,9 @@ use tilo_device_identity::login::{
     Approval, Approved, Approver, Asked, Declined, Entry, PLANNED_TICKET_LIFETIME_NS, Reached,
     TICKET_LIFETIME_NS, Ticket,
 };
+use tilo_device_identity::new_device::{Keeping, ServedTicket};
 use tilo_lock::MutexRecover as _;
 use tilo_peer_state::actions::ActionService;
-use tilo_device_identity::new_device::{Keeping, ServedTicket};
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList, StatementSigner};
 use tilo_workspace_records::vault_items::{SecretId, SecretItem, SecretItemKind, VaultChange};
 

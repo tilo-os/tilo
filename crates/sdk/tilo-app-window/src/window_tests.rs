@@ -7179,17 +7179,18 @@ fn only_a_command_the_person_picked_is_signed_as_their_press() {
         _ => None,
     };
     let sent = super::signed_presses(vec![invoke()], &mut *sign, &picked, &mut Vec::new());
-    assert_eq!(sent.len(), 3, "the pick goes out served under its act: {sent:?}");
+    assert_eq!(
+        sent.len(),
+        3,
+        "the pick goes out served under its act: {sent:?}"
+    );
     let act = acts.borrow()[0].clone();
     let press: PressArguments =
         serde_json::from_value(act["press"].clone()).expect("the act signs the call");
     assert_eq!(press.address, address);
     assert_eq!(
         press.slots,
-        vec![(
-            "to".to_owned(),
-            PressSlot::Fixed(serde_json::json!("done"))
-        )],
+        vec![("to".to_owned(), PressSlot::Fixed(serde_json::json!("done")))],
         "the call is what the person picked"
     );
     let sent = super::signed_presses(vec![invoke()], &mut *sign, &picked, &mut vec![invoke()]);

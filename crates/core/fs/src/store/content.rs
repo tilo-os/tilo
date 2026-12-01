@@ -143,7 +143,9 @@ impl ContentStore {
                 )?;
             }
         } else {
-            let stored = self.persist_owned_batch(loose_batch(&manifest, data)).await?;
+            let stored = self
+                .persist_owned_batch(loose_batch(&manifest, data))
+                .await?;
             return stored_manifest(&manifest, &stored).map(Some);
         }
         self.persist_manifest(&manifest).await.map(Some)

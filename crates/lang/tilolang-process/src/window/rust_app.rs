@@ -62,12 +62,9 @@ fn compile(dir: &Path, surface: &str) -> Result<Bundle, String> {
     tilolang::source::write_rust_declarations(dir, &rust, Some(declared))
         .map_err(|error| said(error.to_string()))?;
     let platform = tilolang_tilo::platform::platform_packages().map_err(said)?;
-    let dirs: Vec<PathBuf> = tilolang::source::dependency_order_with(
-        dir,
-        &[],
-        &tilolang::source::apps_of(&platform),
-    )
-    .map_err(said)?;
+    let dirs: Vec<PathBuf> =
+        tilolang::source::dependency_order_with(dir, &[], &tilolang::source::apps_of(&platform))
+            .map_err(said)?;
     let built =
         tilolang::source::compile_dirs(&dirs, &platform, &mut tilolang::OsEntropy::default())
             .map_err(|error| said(error.to_string()))?;

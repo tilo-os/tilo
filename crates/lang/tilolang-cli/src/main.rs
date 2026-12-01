@@ -551,11 +551,13 @@ fn shot_command(args: &[String]) -> Result<(), String> {
             "-o" | "--output" => output = Some(PathBuf::from(value(&mut iter, arg)?)),
             "--viewport" => {
                 let size = value(&mut iter, arg)?;
-                let parsed = size.split_once(['x', 'X']).and_then(|(w, h)| {
-                    Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
-                });
+                let parsed = size
+                    .split_once(['x', 'X'])
+                    .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)));
                 let Some(size) = parsed.filter(|(w, h)| {
-                    SIZES.iter().any(|known| known.width == *w && known.height == *h)
+                    SIZES
+                        .iter()
+                        .any(|known| known.width == *w && known.height == *h)
                 }) else {
                     let known: Vec<String> = SIZES
                         .iter()

@@ -3863,8 +3863,8 @@ impl Checker<'_> {
             return self.dead_node();
         };
         let input = self.expr_as(input, &Ty::Text);
-        let places = places
-            .unwrap_or_else(|| Ex::host(Imp::ListNew, vec![], Ty::List(Box::new(Ty::Unit))));
+        let places =
+            places.unwrap_or_else(|| Ex::host(Imp::ListNew, vec![], Ty::List(Box::new(Ty::Unit))));
         let words = words.unwrap_or_else(|| self.text_pairs(Vec::new()));
         let node = self.fresh(Ty::View);
         self.emit(Stmt::Set(
@@ -3893,7 +3893,10 @@ impl Checker<'_> {
         };
         let ty = Ty::List(Box::new(Ty::Unit));
         let tmp = self.fresh(ty.clone());
-        let mut stmts = vec![Stmt::Set(tmp, Ex::host(Imp::ListNew, Vec::new(), ty.clone()))];
+        let mut stmts = vec![Stmt::Set(
+            tmp,
+            Ex::host(Imp::ListNew, Vec::new(), ty.clone()),
+        )];
         for item in items {
             let place = self.expr(item, None);
             if !place.ty.is_error() && !Self::resource_ty(&place.ty) {
@@ -3905,7 +3908,10 @@ impl Checker<'_> {
                 );
                 continue;
             }
-            stmts.push(Stmt::Eval(Self::push_item(Ex::local(tmp, ty.clone()), place)));
+            stmts.push(Stmt::Eval(Self::push_item(
+                Ex::local(tmp, ty.clone()),
+                place,
+            )));
         }
         Ex::new(Ek::Seq(stmts, Box::new(Ex::local(tmp, ty.clone()))), ty)
     }

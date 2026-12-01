@@ -1083,7 +1083,15 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
         let mut ak = AkNode::new(map_role(access.role));
         apply_semantics_common(&mut ak, access);
         let clip = parent.clip.filter(|_| row_role(access.role));
-        apply_synthetic_bounds(&mut ak, access, owner, path, self.scale, clip, parent.transform);
+        apply_synthetic_bounds(
+            &mut ak,
+            access,
+            owner,
+            path,
+            self.scale,
+            clip,
+            parent.transform,
+        );
 
         let in_focused_widget = parent.in_focused_widget;
         if in_focused_widget && access.state.focused && self.active_descendant.is_none() {
@@ -1095,7 +1103,10 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
         {
             self.owned_active_descendant = Some(id);
         }
-        (ak, AkScope::under(id, in_focused_widget, parent.clip, parent.transform))
+        (
+            ak,
+            AkScope::under(id, in_focused_widget, parent.clip, parent.transform),
+        )
     }
 
     fn close_synthetic(

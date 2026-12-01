@@ -1379,8 +1379,7 @@ fn a_windows_program_stays_open_through_an_in_place_restart() {
     );
     // The real launcher takes the session's command line: Wine needs no X11, so neither the
     // session's launch nor the keeper it names asks for one.
-    let handed =
-        rig.program_handed();
+    let handed = rig.program_handed();
     assert!(
         !handed.contains(&"--x11".to_owned()),
         "the launch asks its keeper for no X11 display: {handed:?}"
@@ -1668,17 +1667,21 @@ fn govern_sandbox(
         workspace,
         tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Settings(change),
     );
-    crate::common::wait_for(session, "the workspace's grants on the desktop", |session| {
-        session
-            .handle()
-            .read(|tree| {
-                tree.workspaces
-                    .iter()
-                    .find(|held| held.id().to_string() == workspace)
-                    .is_some_and(|held| shown(&held.sandbox))
-            })
-            .then_some(())
-    });
+    crate::common::wait_for(
+        session,
+        "the workspace's grants on the desktop",
+        |session| {
+            session
+                .handle()
+                .read(|tree| {
+                    tree.workspaces
+                        .iter()
+                        .find(|held| held.id().to_string() == workspace)
+                        .is_some_and(|held| shown(&held.sandbox))
+                })
+                .then_some(())
+        },
+    );
 }
 
 /// Grant the program `capability` in `workspace` as the person ([`govern_sandbox`]), under the id
@@ -1914,8 +1917,7 @@ fn a_proton_program_shows_through_its_keepers_x11_display_and_stays_open() {
     let mut first = rig.start(false);
     let answers = first.manage(&rig, "first", &["launch"]);
     assert_eq!(answers[0]["result"], "launched", "{answers:?}");
-    let handed =
-        rig.program_handed();
+    let handed = rig.program_handed();
     assert!(
         handed.contains(&"--x11".to_owned()),
         "the launch asks its keeper for an X11 display"
@@ -1997,8 +1999,7 @@ fn an_administrator_opens_a_wine_program_with_proton_and_it_stays_open() {
     assert_eq!(program["explanation"]["route"], "proton", "{answers:?}");
     assert_eq!(program["recommended_route"], "wine", "{answers:?}");
     assert_eq!(answers[3]["result"], "launched", "{answers:?}");
-    let handed =
-        rig.program_handed();
+    let handed = rig.program_handed();
     assert!(
         handed.contains(&"--x11".to_owned()),
         "a program opened with Proton asks its keeper for an X11 display: {handed:?}"
@@ -2085,15 +2086,12 @@ fn closed_and_not_started(rig: &KeptRig, desktop: &mut KeptDesktop, tab: u64, st
 /// The tab `tab` of a program that failed while no desktop was there stays, and says the program
 /// stopped working, with Reopen; the program is not started again: `starts` stays the number of
 /// its starts.
-fn told_stopped_and_not_started(
-    rig: &KeptRig,
-    desktop: &mut KeptDesktop,
-    tab: u64,
-    starts: usize,
-) {
+fn told_stopped_and_not_started(rig: &KeptRig, desktop: &mut KeptDesktop, tab: u64, starts: usize) {
     let tells = |session: &tilo_session::Session| {
         let labels = session.accessible_labels();
-        labels.iter().any(|label| label.ends_with(" stopped working"))
+        labels
+            .iter()
+            .any(|label| label.ends_with(" stopped working"))
             && labels.iter().any(|label| label == "Reopen")
             && crate::layout::tabs(session)
                 .iter()
@@ -2481,8 +2479,7 @@ fn a_remote_app_window_stays_open_through_an_in_place_restart() {
     let mut first = rig.start(false);
     let answers = first.manage(&rig, "first", &["launch-vm", "list"]);
     assert_eq!(answers[0]["result"], "launched", "{answers:?}");
-    let launched =
-        rig.program_handed();
+    let launched = rig.program_handed();
     assert!(
         launched.contains(&"--x11".to_owned()),
         "the presentation asks its keeper for an X11 display: {launched:?}"

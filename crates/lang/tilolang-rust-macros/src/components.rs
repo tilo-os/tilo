@@ -75,10 +75,13 @@ impl Names<'_> {
             }))
         };
         match ty {
-            Type::Text if !data => plain("impl Into<Words>", "Prop::from(Into::<Words>::into(VALUE))"),
-            Type::Text | Type::Icon => {
-                plain("impl Into<String>", "Prop::from(Into::<String>::into(VALUE))")
+            Type::Text if !data => {
+                plain("impl Into<Words>", "Prop::from(Into::<Words>::into(VALUE))")
             }
+            Type::Text | Type::Icon => plain(
+                "impl Into<String>",
+                "Prop::from(Into::<String>::into(VALUE))",
+            ),
             Type::Bool => plain("bool", "Prop::from(VALUE)"),
             Type::Int => plain("i64", "Prop::from(VALUE)"),
             Type::Float => plain("f64", "Prop::from(VALUE)"),
@@ -139,7 +142,9 @@ impl Names<'_> {
         }
         let enums = self.enums;
         let Some(set) = enums.iter().find(|set| set.name == name) else {
-            return Err(format!("the catalogue names the set of cases `{name}` but declares none"));
+            return Err(format!(
+                "the catalogue names the set of cases `{name}` but declares none"
+            ));
         };
         for case in &set.cases {
             for field in &case.fields {
@@ -251,7 +256,9 @@ fn component(out: &mut String, c: &Description, names: &mut Names<'_>) -> Result
     let mut taken: Vec<String> = BUILDER.iter().map(|s| (*s).to_owned()).collect();
     let mut method = |wanted: String| {
         if taken.contains(&wanted) {
-            return Err(format!("`{name}`: `{wanted}` names two things its builder has"));
+            return Err(format!(
+                "`{name}`: `{wanted}` names two things its builder has"
+            ));
         }
         taken.push(wanted.clone());
         Ok(ident(&wanted))
@@ -354,9 +361,12 @@ fn cases(out: &mut String, set: &EnumDescription, names: &mut Names<'_>) -> Resu
         let mut held = Vec::new();
         let mut body = String::new();
         for field in case.fields.iter().filter(|field| field.default.is_none()) {
-            let set = names
-                .setter(&field.ty, false)?
-                .ok_or_else(|| format!("`{name}.{}` takes `{}`, which Rust does not give", case.name, field.name))?;
+            let set = names.setter(&field.ty, false)?.ok_or_else(|| {
+                format!(
+                    "`{name}.{}` takes `{}`, which Rust does not give",
+                    case.name, field.name
+                )
+            })?;
             let (param, value) = param(&field.name, &set, &mut held);
             params.push(param);
             let _ = writeln!(
@@ -428,9 +438,8 @@ pub fn written(catalogue: &Catalogue) -> Result<String, String> {
     for set in sets {
         cases(&mut out, set, &mut names)?;
     }
-    let taken = |name: &str| {
-        catalogue.components.iter().any(|c| c.name == name) || UI.contains(&name)
-    };
+    let taken =
+        |name: &str| catalogue.components.iter().any(|c| c.name == name) || UI.contains(&name);
     for name in names.cases.keys() {
         if taken(name) {
             return Err(format!("the set of cases `{name}` is named as a component"));

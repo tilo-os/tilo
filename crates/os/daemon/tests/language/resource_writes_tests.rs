@@ -2758,9 +2758,13 @@ async fn an_app_writes_no_kind_of_another() {
         resource: Resource::default(),
         stamp: stamp(word, "personal"),
     };
-    let personal = ours.clone().decide(personal).await.unwrap_or_else(|refusal| {
-        panic!("{word} keeps its own kind: {}", refused_because(refusal))
-    });
+    let personal = ours
+        .clone()
+        .decide(personal)
+        .await
+        .unwrap_or_else(|refusal| {
+            panic!("{word} keeps its own kind: {}", refused_because(refusal))
+        });
     workspaces
         .resource_command(personal)
         .await

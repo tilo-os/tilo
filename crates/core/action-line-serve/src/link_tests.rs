@@ -8,8 +8,8 @@ use tilo_actions::api::ActionAddress;
 use tilo_actions::outcome::{ActionOutput, InvocationId};
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, Completer,
-    InvocationReceipt, InvocationState, InvokeRequest, Pending, ReceiptStatus,
-    RemoteActionTarget, TestProvider, pending,
+    InvocationReceipt, InvocationState, InvokeRequest, Pending, ReceiptStatus, RemoteActionTarget,
+    TestProvider, pending,
 };
 use tilo_lock::MutexRecover as _;
 
@@ -501,15 +501,13 @@ fn a_frame_too_large_fails_its_call_and_keeps_the_link() {
     let large = "x".repeat(tilo_actions::remote::MAX_REMOTE_ACTION_FRAME_BYTES + 1);
     let (daemon, session) = UnixStream::pair().unwrap();
     let answered_large = large.clone();
-    let session_provider = Arc::new(TestProvider::new().completing(move |request| {
-        ActionOutput {
-            value: Some(if request.target.address.action == "large" {
-                json!(answered_large)
-            } else {
-                json!({ "end": "session", "asked": request.target.address.action })
-            }),
-            resources: Vec::new(),
-        }
+    let session_provider = Arc::new(TestProvider::new().completing(move |request| ActionOutput {
+        value: Some(if request.target.address.action == "large" {
+            json!(answered_large)
+        } else {
+            json!({ "end": "session", "asked": request.target.address.action })
+        }),
+        resources: Vec::new(),
     }));
     let daemon = end(daemon, named("daemon"), Caller::local_person("ada"));
     let session = end(session, session_provider, Caller::local_system());

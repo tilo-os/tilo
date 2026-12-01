@@ -14,7 +14,9 @@ use vello::kurbo::{Point, Rect};
 use crate::floating_surface::FloatingSurfaceHostMessage;
 use crate::window_targets::TargetAction;
 use tilo_ui_base::{
-    synthetic_input::char_key, synthetic_input::cursor_moved, synthetic_input::mouse_press,
+    synthetic_input::char_key,
+    synthetic_input::cursor_moved,
+    synthetic_input::mouse_press,
     synthetic_input::mouse_release,
     widget::{TaffyTreeExt as _, Widget},
 };

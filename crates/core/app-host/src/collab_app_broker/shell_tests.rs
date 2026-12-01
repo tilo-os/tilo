@@ -1730,9 +1730,7 @@ fn own_pidfd() -> std::os::fd::OwnedFd {
 /// The native parts a device serves, as the launches it served each as: each link answered with
 /// what it was sent, so a test hears it reached the part's server.
 #[cfg(target_os = "linux")]
-fn echoed_parts(
-    served: Arc<Mutex<Vec<(String, String)>>>,
-) -> crate::shell::ShellNativeParts {
+fn echoed_parts(served: Arc<Mutex<Vec<(String, String)>>>) -> crate::shell::ShellNativeParts {
     Arc::new(move |launch, stream| {
         served
             .lock()
@@ -1784,7 +1782,10 @@ async fn a_native_part_the_shell_started_is_served_as_its_launchs_package() {
     part.write_all(b"read the shape").unwrap();
     let mut heard = [0_u8; 14];
     part.read_exact(&mut heard).unwrap();
-    assert_eq!(&heard, b"read the shape", "the link reaches the part's server");
+    assert_eq!(
+        &heard, b"read the shape",
+        "the link reaches the part's server"
+    );
 }
 
 /// A native part's link vouched for by a ticket no launch the daemon decided holds is refused, and
@@ -1809,7 +1810,10 @@ async fn a_native_part_of_no_decided_launch_is_refused() {
         )
         .await
         .unwrap_err();
-    assert!(refused.to_string().contains("no launch with ticket 999"), "{refused}");
+    assert!(
+        refused.to_string().contains("no launch with ticket 999"),
+        "{refused}"
+    );
     assert!(served.lock().unwrap().is_empty(), "nothing serves it");
 }
 
@@ -1837,5 +1841,8 @@ async fn a_device_serving_no_native_part_refuses_its_link() {
         )
         .await
         .unwrap_err();
-    assert!(refused.to_string().contains("serves no native part"), "{refused}");
+    assert!(
+        refused.to_string().contains("serves no native part"),
+        "{refused}"
+    );
 }

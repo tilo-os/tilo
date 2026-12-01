@@ -1357,8 +1357,11 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     // her services do): the daemon answers it as her, with the secret her session redeems for
     // her link once they serve her.
     let early_sign_in = || {
-        let (failed, early) =
-            act(ROOT, "seats#signed-in", json!({"uid": ADA, "importing": true}));
+        let (failed, early) = act(
+            ROOT,
+            "seats#signed-in",
+            json!({"uid": ADA, "importing": true}),
+        );
         assert!(!failed && early.contains(&hex::encode(person)), "{early}");
         let answer: Value =
             serde_json::from_str(early.strip_prefix("ok\n").unwrap_or(&early)).unwrap();
@@ -1371,7 +1374,12 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
-        writeln!(&stream, "{}", json!({"native": "shells#link", "token": token})).unwrap();
+        writeln!(
+            &stream,
+            "{}",
+            json!({"native": "shells#link", "token": token})
+        )
+        .unwrap();
         stream
     };
     let answered = |stream: &std::os::unix::net::UnixStream| {
@@ -1390,7 +1398,10 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     assert_eq!(who(ADA)["person"], Value::Null, "{}", who(ADA));
     assert_eq!(status(ADA)["workspace"], "", "nobody is served her yet");
     let (taken, fd) = answered(&present(BOB, &early));
-    assert!(refused_for(&taken, "another account") && fd.is_none(), "{taken}");
+    assert!(
+        refused_for(&taken, "another account") && fd.is_none(),
+        "{taken}"
+    );
     native.seats.follow_launches(std::sync::Arc::new(|pid| {
         (pid == APP_PROCESS).then(|| {
             (
@@ -1412,18 +1423,31 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     // any other program of hers is her. Shown twice at once, it is taken once.
     let (first, second) = (present(ADA, &early), present(ADA, &early));
     assert_eq!(who(ADA)["person"], Value::Null, "{}", who(ADA));
-    assert_eq!(status(ADA)["workspace"], "", "a waiting secret serves nobody");
+    assert_eq!(
+        status(ADA)["workspace"],
+        "",
+        "a waiting secret serves nobody"
+    );
     // Her services do not start: both are answered why, and the secret is spent.
-    native.seats.did_not_start("her services did not start".to_owned());
+    native
+        .seats
+        .did_not_start("her services did not start".to_owned());
     for waiting in [&first, &second] {
         let (answer, fd) = answered(waiting);
-        assert!(refused_for(&answer, "did not start") && fd.is_none(), "{answer}");
+        assert!(
+            refused_for(&answer, "did not start") && fd.is_none(),
+            "{answer}"
+        );
     }
     // One such secret stands per account, and it lives as long as her sign-in: it ends with it.
     assert_eq!(native.seats.arrivals_held(), 0, "a secret shown is spent");
     early_sign_in();
     early_sign_in();
-    assert_eq!(native.seats.arrivals_held(), 1, "a sign-in replaces the one before");
+    assert_eq!(
+        native.seats.arrivals_held(),
+        1,
+        "a sign-in replaces the one before"
+    );
     let (failed, why) = act(ROOT, "seats#left", json!({"uid": ADA}));
     assert!(!failed, "{why}");
     assert_eq!(native.seats.arrivals_held(), 0, "it ends with her sign-in");
@@ -1489,7 +1513,11 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     assert_eq!(who(ADA)["person"], hex::encode(person), "{}", who(ADA));
     // Her session hands over the workspaces its desktop kept, as its sign-in said: none is
     // found for her.
-    assert_eq!(shells.arrivals.load(Ordering::SeqCst), 0, "her desktop's are hers");
+    assert_eq!(
+        shells.arrivals.load(Ordering::SeqCst),
+        0,
+        "her desktop's are hers"
+    );
     let (again, fd) = answered(&present(ADA, &early));
     assert!(again["error"].is_string() && fd.is_none(), "{again}");
     let mut importing = signing_in.clone();

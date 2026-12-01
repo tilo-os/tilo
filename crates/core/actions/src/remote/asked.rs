@@ -830,7 +830,10 @@ pub fn shown(asked: &Asked) {
 #[must_use]
 pub fn shown_of(record: &str) -> Option<CardShown> {
     use tilo_lock::MutexRecover as _;
-    SHOWN.lock_recover().get(record).map(|(_, shown)| shown.clone())
+    SHOWN
+        .lock_recover()
+        .get(record)
+        .map(|(_, shown)| shown.clone())
 }
 
 /// The dispatch that keeps a call waiting in its asked record, as the person's answer reaches

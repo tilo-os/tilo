@@ -2983,7 +2983,12 @@ impl Workspaces {
     /// store keeps with others of its kind is written as that document, so whoever follows the
     /// record follows its writes. `None` for a record the store holds nothing of, or a workspace
     /// not kept here.
-    pub async fn resource_holder(&self, workspace: &str, app: &str, record: &str) -> Option<String> {
+    pub async fn resource_holder(
+        &self,
+        workspace: &str,
+        app: &str,
+        record: &str,
+    ) -> Option<String> {
         if collab_types::is_store_document(record) {
             return None;
         }

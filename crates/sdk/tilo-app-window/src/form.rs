@@ -425,7 +425,10 @@ mod tests {
         let mut reconciler = Reconciler::new(Rc::default());
         let (mut shown, mut sheet) = Shown::build(&tags_form(""), &mut reconciler);
         shown
-            .edit(&UiEvent::Edit("form~tags".to_owned(), "k8s, deploy".to_owned()))
+            .edit(&UiEvent::Edit(
+                "form~tags".to_owned(),
+                "k8s, deploy".to_owned(),
+            ))
             .expect("the typing is the field's edit");
         // The field's own widget holds what the person typed, as every key lands in it.
         reconciler.set_text("form~tags", "k8s, deploy");
@@ -443,7 +446,11 @@ mod tests {
             Some("k8s, deploy")
         );
         // A choice the person has not touched shows what the app read.
-        shown.update(&tags_form("changed by the app"), &mut sheet, &mut reconciler);
+        shown.update(
+            &tags_form("changed by the app"),
+            &mut sheet,
+            &mut reconciler,
+        );
         assert_eq!(
             reconciler.shown_text("form~tags").as_deref(),
             Some("changed by the app"),

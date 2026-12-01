@@ -550,11 +550,14 @@ async fn dialled_device_hears_the_relays_own(authority: Arc<Authority>) {
     )
     .await
     .unwrap();
-    wait_until("the relay admits the device", || relay.counters().accepted == 1);
+    wait_until("the relay admits the device", || {
+        relay.counters().accepted == 1
+    });
     // Presence repeats: one sent before the dialled device's reader attached is not owed.
     let mut sequence = 1;
     wait_until("the relay's own device is heard by the dialled one", || {
-        own.publish(Track::Presence, sequence, b"relay=own").unwrap();
+        own.publish(Track::Presence, sequence, b"relay=own")
+            .unwrap();
         sequence = sequence.saturating_add(1);
         heard(&a, Track::Presence)
             .iter()

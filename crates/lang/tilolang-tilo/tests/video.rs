@@ -62,13 +62,8 @@ mod cases {
 
     impl Shelf {
         fn new() -> Self {
-            let host = Host::open(
-                ResourceStore::in_memory(),
-                ada(),
-                Some("laptop"),
-                || None,
-            )
-            .expect("the device opens");
+            let host = Host::open(ResourceStore::in_memory(), ada(), Some("laptop"), || None)
+                .expect("the device opens");
             let (session, app) = ids();
             host.load_builtin(PLAYBACK, session)
                 .expect("the session loads");
@@ -108,7 +103,11 @@ mod cases {
 
         /// The references `field` of `at` lists, as the app's package declares it.
         fn listed(&self, at: &ResourceRef, ty: &str, field: &str) -> Vec<ResourceRef> {
-            match self.host.runtime().read(at, &field_id(&self.meta(), ty, field)) {
+            match self
+                .host
+                .runtime()
+                .read(at, &field_id(&self.meta(), ty, field))
+            {
                 Ok(Value::List(items)) => items
                     .into_iter()
                     .filter_map(|item| match item {
@@ -130,7 +129,11 @@ mod cases {
 
         /// What the session plays, as the playback package declares it.
         fn session_field(&self, at: &ResourceRef, field: &str) -> Value {
-            let meta = &self.host.package("so.tilo.playback").expect("the session").meta;
+            let meta = &self
+                .host
+                .package("so.tilo.playback")
+                .expect("the session")
+                .meta;
             self.host
                 .runtime()
                 .read(at, &field_id(meta, "Playback", field))
@@ -139,11 +142,20 @@ mod cases {
 
         /// The id of the session's `case` of the enum `name`.
         fn variant(&self, name: &str, case: &str) -> String {
-            let meta = &self.host.package("so.tilo.playback").expect("the session").meta;
+            let meta = &self
+                .host
+                .package("so.tilo.playback")
+                .expect("the session")
+                .meta;
             meta.enums
                 .iter()
                 .find(|declared| declared.name == name)
-                .and_then(|declared| declared.variants.iter().find(|variant| variant.name == case))
+                .and_then(|declared| {
+                    declared
+                        .variants
+                        .iter()
+                        .find(|variant| variant.name == case)
+                })
                 .unwrap_or_else(|| panic!("{name}.{case}"))
                 .id
                 .clone()
@@ -172,7 +184,10 @@ mod cases {
         let shelf = Shelf::new();
         let opened = shelf.call(
             "open_video",
-            vec![Value::resource(&shelf.lib), Shelf::chosen("Sunset Timelapse.mp4")],
+            vec![
+                Value::resource(&shelf.lib),
+                Shelf::chosen("Sunset Timelapse.mp4"),
+            ],
         );
         assert!(
             matches!(opened, InvokeOutcome::Done(_)),
@@ -300,7 +315,8 @@ mod cases {
     fn sent(far: &mut End) -> Vec<ToUi> {
         let mut messages = Vec::new();
         while let Ok(Some(batch)) = far.recv() {
-            messages.extend(patch::decode_batch::<ToUi>(&batch).expect("the window is sent batches"));
+            messages
+                .extend(patch::decode_batch::<ToUi>(&batch).expect("the window is sent batches"));
         }
         messages
     }
@@ -314,11 +330,8 @@ mod cases {
         let meta = host.package(APP).expect("the app").meta;
         let lib = host.root_of(APP).expect("the library");
         let files = Files::default();
-        let file = Value::file(files.keeping(
-            "Sunset Timelapse.mp4",
-            "video/mp4",
-            b"a video's bytes",
-        ));
+        let file =
+            Value::file(files.keeping("Sunset Timelapse.mp4", "video/mp4", b"a video's bytes"));
         let mut outcome = host
             .runtime()
             .invoke_action(
@@ -380,7 +393,10 @@ mod cases {
     }
 
     /// Every node of `node`'s subtree whose kind is `kind`, depth first.
-    fn of_kind<'a>(node: &'a tilolang_runtime::UiNode, kind: &str) -> Vec<&'a tilolang_runtime::UiNode> {
+    fn of_kind<'a>(
+        node: &'a tilolang_runtime::UiNode,
+        kind: &str,
+    ) -> Vec<&'a tilolang_runtime::UiNode> {
         let mut found: Vec<&tilolang_runtime::UiNode> = Vec::new();
         if node.kind == kind {
             found.push(node);

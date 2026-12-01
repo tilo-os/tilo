@@ -55,10 +55,7 @@ pub(super) fn capture_directory(
 /// `--first-frame`: the app constructed as a live launch constructs it, then its first frame synced,
 /// composed, laid out and drawn as its window would draw it ([`App::surface_frame`]), with no window,
 /// GPU or runtime.
-#[allow(
-    clippy::print_stdout,
-    reason = "the measurement is this mode's output"
-)]
+#[allow(clippy::print_stdout, reason = "the measurement is this mode's output")]
 #[cfg(feature = "native")]
 pub(super) fn first_frame(spec: &LaunchSpec, args: &LaunchArgs) -> Result<(), LaunchError> {
     struct Offscreen((u32, u32));

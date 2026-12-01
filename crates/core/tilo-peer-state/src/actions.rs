@@ -600,7 +600,8 @@ impl ActionService {
         self.0
             .tickets
             .get_or_init(|| {
-                let tickets = tilo_device_identity::new_device::Tickets::new(self.0.runtime.clone());
+                let tickets =
+                    tilo_device_identity::new_device::Tickets::new(self.0.runtime.clone());
                 self.admit_uncertified(tilo_device_identity::login::SCOPE, tickets.uncertified());
                 self.add_provider(tickets.certified());
                 tickets

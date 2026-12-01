@@ -39,7 +39,9 @@ fn picking_if_in_the_add_a_step_sheet_adds_the_step_and_closes_the_sheet() {
     session.window.press_named("Add step");
     session.settle();
     let if_row = node(&mut session, "If");
-    session.window.a11y_action(if_row, &ui::a11y::Action::Activate);
+    session
+        .window
+        .a11y_action(if_row, &ui::a11y::Action::Activate);
     session.settle();
     let shown = drawn(&mut session);
     assert!(

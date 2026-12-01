@@ -817,22 +817,15 @@ mod tests {
         for name in burst {
             store.install(name);
         }
-        tilo_test_env::wait_for_within(
-            "the burst of installs to show in the lists",
-            soon,
-            || {
-                let listed: std::collections::BTreeSet<String> = lists
-                    .latest()
-                    .applications
-                    .iter()
-                    .map(|app| app.title.clone())
-                    .collect();
-                burst
-                    .iter()
-                    .all(|name| listed.contains(name))
-                    .then_some(())
-            },
-        );
+        tilo_test_env::wait_for_within("the burst of installs to show in the lists", soon, || {
+            let listed: std::collections::BTreeSet<String> = lists
+                .latest()
+                .applications
+                .iter()
+                .map(|app| app.title.clone())
+                .collect();
+            burst.iter().all(|name| listed.contains(name)).then_some(())
+        });
 
         // The machine's own apps are followed the same way, an entry at a time.
         for name in ["Meld", "Diffmerge", "Text Editor"] {
@@ -882,14 +875,18 @@ mod tests {
             AppLists::read,
         )
         .unwrap();
-        tilo_test_env::wait_for_within("the first store's reading", Duration::from_secs(10), || {
-            lists
-                .latest()
-                .applications
-                .iter()
-                .any(|app| app.title == "Notes")
-                .then_some(())
-        });
+        tilo_test_env::wait_for_within(
+            "the first store's reading",
+            Duration::from_secs(10),
+            || {
+                lists
+                    .latest()
+                    .applications
+                    .iter()
+                    .any(|app| app.title == "Notes")
+                    .then_some(())
+            },
+        );
 
         // The store replaced whole, as a device's image is: the old directory goes, and another
         // takes its place with the apps the new image ships.

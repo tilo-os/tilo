@@ -61,14 +61,14 @@ mod availability;
 mod blank;
 #[path = "hosted/clipboard.rs"]
 mod clipboard;
+#[path = "hosted/contacts_rows.rs"]
+mod contacts_rows;
 #[path = "hosted/packages.rs"]
 mod packages;
 #[path = "hosted/place_switch.rs"]
 mod place_switch;
 #[path = "hosted/remote_form.rs"]
 mod remote_form;
-#[path = "hosted/contacts_rows.rs"]
-mod contacts_rows;
 
 use packages::{package, package_of};
 
@@ -110,14 +110,12 @@ mod emoji;
 mod api;
 #[path = "hosted/books.rs"]
 mod books;
+#[path = "hosted/calculator.rs"]
+mod calculator;
 #[path = "hosted/calendar.rs"]
 mod calendar;
 #[path = "hosted/code_editor.rs"]
 mod code_editor;
-#[path = "hosted/calculator.rs"]
-mod calculator;
-#[path = "hosted/shortcuts.rs"]
-mod shortcuts;
 #[path = "hosted/counter.rs"]
 mod counter;
 #[path = "hosted/history.rs"]
@@ -142,6 +140,8 @@ mod places;
 mod presence;
 #[path = "hosted/selection.rs"]
 mod selection;
+#[path = "hosted/shortcuts.rs"]
+mod shortcuts;
 #[path = "hosted/tasks_board.rs"]
 mod tasks_board;
 #[cfg(target_os = "linux")]

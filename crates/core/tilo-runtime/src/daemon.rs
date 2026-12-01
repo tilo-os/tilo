@@ -918,7 +918,11 @@ fn joined(
         let Some(by) = deadline else {
             // Woken at once by a stop, and every moment to see the thread end by itself.
             if stop.wait(Duration::from_millis(100)) {
-                deadline = Some(Instant::now().checked_add(takes).unwrap_or_else(Instant::now));
+                deadline = Some(
+                    Instant::now()
+                        .checked_add(takes)
+                        .unwrap_or_else(Instant::now),
+                );
             }
             continue;
         };

@@ -19,7 +19,8 @@ use crate::settings_panes::{invoke, open_window, settings};
 
 /// What the service says when it refuses the add: the words the person has to read to know what
 /// to fix.
-const REASON: &str = "No mail server was found for story.tilo.test: say the name of its incoming (IMAP) server";
+const REASON: &str =
+    "No mail server was found for story.tilo.test: say the name of its incoming (IMAP) server";
 
 /// A service that refuses the add, in its own words.
 struct Refusing;
@@ -66,7 +67,10 @@ fn filled(view: &mut ViewInstance) {
     view.press(&connect).expect("Connect opens the form");
     view.poll_patches().expect("the form draws");
     for (placeholder, text) in [
-        ("The address, such as you@example.com", "lab@story.tilo.test"),
+        (
+            "The address, such as you@example.com",
+            "lab@story.tilo.test",
+        ),
         ("Its password or app password", "walks-stand-in"),
     ] {
         let field = control(view, "ui.TextInput", "placeholder", placeholder);

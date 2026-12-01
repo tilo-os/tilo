@@ -840,11 +840,7 @@ fn show_at(
 }
 
 /// Float the place `group` at `float` , when the place asked to float at all.
-fn float_new(
-    workspace: &mut crate::Workspace,
-    group: GroupId,
-    float: Option<FloatPlace>,
-) {
+fn float_new(workspace: &mut crate::Workspace, group: GroupId, float: Option<FloatPlace>) {
     if let Some(float) = float {
         workspace.layout.set_float(group, Some(float));
     }

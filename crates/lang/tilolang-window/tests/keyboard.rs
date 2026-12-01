@@ -38,9 +38,9 @@ fn drawn<'a>(nodes: &'a [AccessNode], name: &str) -> &'a AccessNode {
         .iter()
         .find(|node| {
             node.name.as_deref() == Some(name)
-                && node.bounds.is_some_and(|bounds| {
-                    bounds.x1 > bounds.x0 && bounds.y1 > bounds.y0
-                })
+                && node
+                    .bounds
+                    .is_some_and(|bounds| bounds.x1 > bounds.x0 && bounds.y1 > bounds.y0)
         })
         .unwrap_or_else(|| {
             let shown: Vec<String> = nodes
@@ -61,11 +61,17 @@ fn press(window: &mut Window, name: &str) {
     window
         .harness
         .click_at(f64::midpoint(at.x0, at.x1), f64::midpoint(at.y0, at.y1));
-    settle_motion(window, tilo_process_services::time::Duration::from_millis(400));
+    settle_motion(
+        window,
+        tilo_process_services::time::Duration::from_millis(400),
+    );
     window.exchange();
     window.harness.relayout();
     window.exchange();
-    settle_motion(window, tilo_process_services::time::Duration::from_millis(400));
+    settle_motion(
+        window,
+        tilo_process_services::time::Duration::from_millis(400),
+    );
 }
 
 /// The keys stand, the emoji key opens a picker that takes the room its card holds in the band,

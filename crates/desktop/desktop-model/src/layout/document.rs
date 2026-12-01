@@ -5,9 +5,9 @@
 //! action brings in front is kept. Which window a person looks at is theirs: every device of theirs
 //! shows it, and no one else's layout moves.
 
-use automerge::AutoCommit;
 use crate::person_view::{self, PersonView};
 use crate::shared_resource;
+use automerge::AutoCommit;
 
 use super::{Applying, LayoutAction};
 

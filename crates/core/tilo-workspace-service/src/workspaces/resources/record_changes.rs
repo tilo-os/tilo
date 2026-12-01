@@ -1442,7 +1442,6 @@ impl Workspaces {
     }
 }
 
-
 /// The threads this device's own record changes were kept on, so a test can say a change asked
 /// on one thread was kept on another.
 #[cfg(test)]

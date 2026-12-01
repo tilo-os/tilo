@@ -2584,9 +2584,12 @@ mod tests {
             toml::from_str(&std::fs::read_to_string(directory.join("rust/Cargo.toml")).unwrap())
                 .unwrap();
         assert_eq!(manifest["bin"][0]["name"].as_str(), Some("tally"));
-        let runtime = &manifest["target"]["cfg(not(target_arch = \"wasm32\"))"]["dependencies"]
-            ["tilolang-process"];
-        assert_eq!(runtime["features"][0].as_str(), Some("app-launch"), "{runtime}");
+        let runtime = &manifest["target"]["cfg(not(target_arch = \"wasm32\"))"]["dependencies"]["tilolang-process"];
+        assert_eq!(
+            runtime["features"][0].as_str(),
+            Some("app-launch"),
+            "{runtime}"
+        );
         assert!(
             !manifest["dependencies"]
                 .as_table()

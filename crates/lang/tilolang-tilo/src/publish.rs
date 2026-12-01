@@ -481,7 +481,10 @@ fn naming_of(action: &ActionMeta, given: usize, words: &dyn Words) -> (String, S
         .unbound(action.params.len().saturating_sub(given))
         .next()
         .is_some();
-    (tilolang_runtime::platform::command_label(label, asks), placeholder)
+    (
+        tilolang_runtime::platform::command_label(label, asks),
+        placeholder,
+    )
 }
 
 /// The action's spec, under the name its declaration keeps: planned when it runs when it takes

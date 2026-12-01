@@ -155,10 +155,11 @@ impl VirtualRows {
             let top = tilo_ui_base::widget::layout::snap_to_device_pixels(top + band);
             // A row opening or closing is laid at the height it comes to, and takes the room it
             // shows so far: the rows after it stand on from there.
-            let shown = self.growth.iter().find(|(grown, _)| *grown == key).map_or(
-                item - band,
-                |(_, motion)| motion.target() - band,
-            );
+            let shown = self
+                .growth
+                .iter()
+                .find(|(grown, _)| *grown == key)
+                .map_or(item - band, |(_, motion)| motion.target() - band);
             let Some(current) = taffy.style_of(child) else {
                 continue;
             };

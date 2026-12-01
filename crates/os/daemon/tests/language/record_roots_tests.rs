@@ -293,4 +293,3 @@ async fn a_device_that_does_not_keep_a_workspace_makes_none_of_its_apps_roots() 
     member.shutdown().await;
     owner.shutdown().await;
 }
-

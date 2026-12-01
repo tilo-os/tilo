@@ -30,9 +30,8 @@ use rustix::net::{
 use tilo_action_line::LineClient;
 use tilo_actions::outcome::{ActionOutput, InvocationId};
 use tilo_actions::remote::{
-    ActionCallError, ActionProvider, Caller, Completer,
-    MAX_REMOTE_ACTION_FRAME_BYTES, Pending, ReceiptStatus, RemoteActionFrame, RemoteActionMessage,
-    UpdateMark, pending, refuse,
+    ActionCallError, ActionProvider, Caller, Completer, MAX_REMOTE_ACTION_FRAME_BYTES, Pending,
+    ReceiptStatus, RemoteActionFrame, RemoteActionMessage, UpdateMark, pending, refuse,
 };
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 
@@ -188,7 +187,12 @@ impl<H: ActionProvider + Clone + Send + Sync + 'static> Calls<H> {
 
     fn took(&self, invocation: InvocationId, served: (H, Caller)) {
         self.running.lock_recover().insert(invocation);
-        if self.made.lock_recover().insert(invocation, served).is_some() {
+        if self
+            .made
+            .lock_recover()
+            .insert(invocation, served)
+            .is_some()
+        {
             return;
         }
         let mut order = self.order.lock_recover();
@@ -214,7 +218,10 @@ impl<H: ActionProvider + Clone + Send + Sync + 'static> Calls<H> {
 }
 
 /// `message` refused with `refusal`, or never answered when it asks nothing.
-fn refused(message: &RemoteActionMessage, refusal: ActionCallError) -> Pending<RemoteActionMessage> {
+fn refused(
+    message: &RemoteActionMessage,
+    refusal: ActionCallError,
+) -> Pending<RemoteActionMessage> {
     match refuse(message, refusal) {
         Some(answer) => Pending::ready(answer),
         None => pending().1,

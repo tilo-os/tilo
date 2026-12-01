@@ -1304,7 +1304,10 @@ mod tests {
             listeners.push(
                 std::os::unix::net::UnixListener::bind(root.join(format!("{name}.sock"))).unwrap(),
             );
-            services.insert(name.clone(), ServiceReq::parse(&name, "required@1").unwrap());
+            services.insert(
+                name.clone(),
+                ServiceReq::parse(&name, "required@1").unwrap(),
+            );
         }
         let resolved = resolve_service_binds(&services, false).unwrap();
         drop(listeners);

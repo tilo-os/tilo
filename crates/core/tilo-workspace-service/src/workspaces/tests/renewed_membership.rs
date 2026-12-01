@@ -226,11 +226,7 @@ async fn a_device_whose_certificate_expires_while_it_runs_keeps_its_membership()
         panic!("the host answers the slot's renewed membership");
     };
     assert_eq!(renewal.device_cert, renewed);
-    assert_eq!(
-        renewal.role,
-        Role::Editor,
-        "the same member, with its role"
-    );
+    assert_eq!(renewal.role, Role::Editor, "the same member, with its role");
     member
         .renew_membership(workspace_id, &renewed, &renewal, later)
         .unwrap();

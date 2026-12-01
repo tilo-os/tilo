@@ -1514,7 +1514,9 @@ impl crate::PersonServices {
 
     /// Whether `workspace`, kept here, admits `person` on a device now.
     async fn admits_person(&self, workspace: WorkspaceId, person: [u8; 32]) -> bool {
-        self.newest_device_of(workspace, &person, None).await.is_some()
+        self.newest_device_of(workspace, &person, None)
+            .await
+            .is_some()
     }
 }
 

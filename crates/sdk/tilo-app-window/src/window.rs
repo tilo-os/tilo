@@ -358,7 +358,6 @@ enum PageArrival {
     Arriving,
 }
 
-
 pub struct AppWindow {
     transport: Box<dyn Transport>,
     limits: PatchLimits,
@@ -640,7 +639,10 @@ pub fn press_of(message: &ToApp) -> Option<serde_json::Map<String, serde_json::V
 /// What a press signs of the call it makes, as the person saw it: the call
 /// ([`tilo_actions::remote::press_arguments::PressArguments`]) and the text each of its fields
 /// showed, by key.
-type Pressed = (serde_json::Value, std::collections::BTreeMap<String, String>);
+type Pressed = (
+    serde_json::Value,
+    std::collections::BTreeMap<String, String>,
+);
 
 /// `messages` with each press in them served under the call `sign` signs for it: the instance
 /// serves it while it carries the press out, and serves none right after. A press names the call
@@ -712,7 +714,10 @@ fn pressed_call(
             let press = reconciler
                 .adapter()
                 .pressed(&composed_key(*level, key), event)?;
-            Some((serde_json::from_str(&press).ok()?, std::collections::BTreeMap::new()))
+            Some((
+                serde_json::from_str(&press).ok()?,
+                std::collections::BTreeMap::new(),
+            ))
         }
         ToApp::FormSubmit { form: id } => form.filter(|form| form.id == *id)?.signed(reconciler),
         ToApp::Invoke { address, argument } => {
@@ -720,7 +725,10 @@ fn pressed_call(
                 address.clone(),
                 &InvokeArgument::from_slot(argument.as_deref()),
             )?;
-            Some((serde_json::to_value(press).ok()?, std::collections::BTreeMap::new()))
+            Some((
+                serde_json::to_value(press).ok()?,
+                std::collections::BTreeMap::new(),
+            ))
         }
         _ => None,
     }
@@ -2206,7 +2214,6 @@ impl AppWindow {
         self.select_shown();
         self.refresh_bound();
     }
-
 
     /// The page the window just opened comes with the banners it shows: until it has been drawn,
     /// they stand at rest in the frame they are first built in, rather than opening into place
@@ -4247,8 +4254,7 @@ fn with_front(mut shell: UiNode, pane: NavPane) -> UiNode {
 /// the banners it shows, so the page a person opens shows as it will stay.
 fn arrivals_in_place(tree: &mut UiNode) {
     if tree.kind == crate::adapter::kind("Banner") {
-        tree.props
-            .insert("in_place".to_owned(), Value::Bool(true));
+        tree.props.insert("in_place".to_owned(), Value::Bool(true));
     }
     for child in &mut tree.children {
         arrivals_in_place(child);

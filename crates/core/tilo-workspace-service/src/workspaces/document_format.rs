@@ -6,12 +6,12 @@
 //! a record of the log ([`LoggedReceipts::change`]), its join receipts those
 //! added since the change before.
 
-use serde::{Deserialize, Serialize};
-use tilo_files::native::migration::Format;
 use crate::join_log::{
     AdministrationRecord, InvitationEntry, JoinChallengeRecord, JoinCompletionRecord, JoinLog,
     MembershipChallengeRecord,
 };
+use serde::{Deserialize, Serialize};
+use tilo_files::native::migration::Format;
 use tilo_server_protocol::WorkspaceId;
 use tilo_user_identity::DeviceCert;
 

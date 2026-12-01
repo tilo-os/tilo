@@ -287,25 +287,36 @@ fn tabs_show_their_pages(drawn_first: bool) {
             .expect("the session hosts the workspace settings sheet")
             .settings()
     };
-    assert_eq!(shown(&session).tab, Tab::General, "the settings open on General");
+    assert_eq!(
+        shown(&session).tab,
+        Tab::General,
+        "the settings open on General"
+    );
     // The sheet is drawn, as the person sees it before pressing anything.
     snapshot(&mut session, &socket, &root.path().join("sheet.png"));
 
     // People: the page names the people sharing the workspace, which General does not.
     let people = tilo_session_core::desktop::i18n::t("workspace-settings-tab-people");
     press_tab(&mut session, &socket, &people);
-    crate::common::until(&mut session, "the People tab to be the one shown", |session| {
-        shown(session).tab == Tab::People
-    });
+    crate::common::until(
+        &mut session,
+        "the People tab to be the one shown",
+        |session| shown(session).tab == Tab::People,
+    );
     // Words only the People page says: how many share the workspace.
     let count = shown(&session).people.count;
-    assert!(!count.is_empty(), "the People page says how many share the workspace");
+    assert!(
+        !count.is_empty(),
+        "the People page says how many share the workspace"
+    );
     crate::common::until(&mut session, "the People page under the strip", |session| {
         says(session, &socket, &count)
     });
-    crate::common::until(&mut session, "the People tab lit with its page", |session| {
-        settings_tab(session, &socket, &people).is_some_and(|(_, lit)| lit)
-    });
+    crate::common::until(
+        &mut session,
+        "the People tab lit with its page",
+        |session| settings_tab(session, &socket, &people).is_some_and(|(_, lit)| lit),
+    );
     let general = shown(&session).general;
     assert!(
         !says(&mut session, &socket, &general.identity.title),
@@ -316,11 +327,16 @@ fn tabs_show_their_pages(drawn_first: bool) {
     // Emoji: its own control, Add emoji, stands where People's page was.
     let emoji = tilo_session_core::desktop::i18n::t("workspace-settings-tab-emoji");
     press_tab(&mut session, &socket, &emoji);
-    crate::common::until(&mut session, "the Emoji tab to be the one shown", |session| {
-        shown(session).tab == Tab::Emoji
-    });
+    crate::common::until(
+        &mut session,
+        "the Emoji tab to be the one shown",
+        |session| shown(session).tab == Tab::Emoji,
+    );
     let emoji_count = shown(&session).emoji.count;
-    assert!(!emoji_count.is_empty(), "the Emoji page says how many it holds");
+    assert!(
+        !emoji_count.is_empty(),
+        "the Emoji page says how many it holds"
+    );
     crate::common::until(&mut session, "the Emoji page under the strip", |session| {
         says(session, &socket, &emoji_count)
     });

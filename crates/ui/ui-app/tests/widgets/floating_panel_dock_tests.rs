@@ -833,7 +833,10 @@ fn a_card_a_region_measures_first_stops_at_the_room_it_is_placed_in() {
                 height: MeasureConstraint::Exact(900.0),
             },
         )?;
-        ctx.place(0, vello::kurbo::Rect::new(0.0, 0.0, f64::from(width), 360.0))?;
+        ctx.place(
+            0,
+            vello::kurbo::Rect::new(0.0, 0.0, f64::from(width), 360.0),
+        )?;
         Ok(taffy::Size {
             width,
             height: 360.0,
@@ -925,7 +928,11 @@ fn card_scroll_and_page(driver: &Driver) -> ([f64; 4], [f64; 4], [f64; 4]) {
         .iter()
         .map(|rect| rect[0] + rect[2])
         .fold(f64::MIN, f64::max);
-    (card.rect, scroll.rect, [left, top, right - left, foot - top])
+    (
+        card.rect,
+        scroll.rect,
+        [left, top, right - left, foot - top],
+    )
 }
 
 /// What a question over the shell says: a sentence that wraps. At its narrowest it stands a word
@@ -969,7 +976,10 @@ fn a_question_card_measured_at(measured: f32, placed: f64) -> Driver {
                 height: MeasureConstraint::Exact(measured),
             },
         )?;
-        ctx.place(0, vello::kurbo::Rect::new(0.0, 0.0, f64::from(width), placed))?;
+        ctx.place(
+            0,
+            vello::kurbo::Rect::new(0.0, 0.0, f64::from(width), placed),
+        )?;
         Ok(taffy::Size {
             width,
             height: tilo_ui_base::num::f32_of_f64(placed),

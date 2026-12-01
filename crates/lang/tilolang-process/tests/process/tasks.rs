@@ -202,8 +202,9 @@ fn the_submit_signs_the_moment(window: &Window, held: &str) {
     )
     .expect("the call reads");
     let shown: std::collections::BTreeMap<String, String> = form.fields.iter().cloned().collect();
-    let tilo_actions::remote::InvokeArgument::Json(filled) =
-        press.fill(&shown).expect("the call fills with what the form shows")
+    let tilo_actions::remote::InvokeArgument::Json(filled) = press
+        .fill(&shown)
+        .expect("the call fills with what the form shows")
     else {
         panic!("the reminder is given when");
     };

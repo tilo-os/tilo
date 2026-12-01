@@ -320,10 +320,7 @@ impl HomeFiles {
         Self::with_content(home, content)
     }
 
-    fn with_content(
-        home: PathBuf,
-        content: Result<FilesIndex, tilo_search::TantivyError>,
-    ) -> Self {
+    fn with_content(home: PathBuf, content: Result<FilesIndex, tilo_search::TantivyError>) -> Self {
         let content = content
             .inspect_err(|error| tracing::warn!(%error, "files are found by name alone"))
             .ok()

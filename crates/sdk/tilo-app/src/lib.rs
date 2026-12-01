@@ -355,10 +355,9 @@ pub mod prelude {
         widget::Banner, widget::Button, widget::Card, widget::Checkbox, widget::Column,
         widget::Container, widget::Dropdown, widget::EmptyState, widget::FilterCount,
         widget::Filterable, widget::Filtered, widget::FindMatch, widget::FindOptions,
-        widget::Findable, widget::ModelView,
-        widget::NavItem, widget::NavList, widget::NavSection, widget::QrWidget, widget::Row,
-        widget::Scrollable, widget::SearchField, widget::Slider, widget::Spinner, widget::Stack,
-        widget::Text, widget::TextInput, widget::Toggle, widget::labeled_check,
-        widget::labeled_field,
+        widget::Findable, widget::ModelView, widget::NavItem, widget::NavList, widget::NavSection,
+        widget::QrWidget, widget::Row, widget::Scrollable, widget::SearchField, widget::Slider,
+        widget::Spinner, widget::Stack, widget::Text, widget::TextInput, widget::Toggle,
+        widget::labeled_check, widget::labeled_field,
     };
 }

@@ -661,7 +661,7 @@ impl Seats {
         let held = *arriving.get(token)?;
         if is_app || held.uid != uid {
             return Some(Err(
-                "this shell link was made for another account's sign-in".to_owned()
+                "this shell link was made for another account's sign-in".to_owned(),
             ));
         }
         arriving.remove(token);
@@ -1285,7 +1285,9 @@ impl Seats {
             .lock_recover()
             .retain(|(held, _, _), _| *held != uid);
         // A sign-in's secret lives as long as the sign-in: it ends with it, redeemed or not.
-        self.arriving.lock_recover().retain(|_, held| held.uid != uid);
+        self.arriving
+            .lock_recover()
+            .retain(|_, held| held.uid != uid);
         let Some(dir) = self
             .seat_record(uid, 0)
             .and_then(|path| path.parent().map(std::path::Path::to_owned))

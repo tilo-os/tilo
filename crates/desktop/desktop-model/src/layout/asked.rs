@@ -1,9 +1,9 @@
 //! The views asked of a layout ([`crate::asked`]), placed by the device that holds it:
 //! each is a window opened ([`LayoutAction::OpenWindow`]) as any other is.
 
+use crate::asked::asked;
 use automerge::{AutoCommit, ROOT, transaction::Transactable as _};
 use tilo_automerge::ApplyIncoming as _;
-use crate::asked::asked;
 
 use super::{Applying, LayoutAction, NotApplied, apply_to_document};
 

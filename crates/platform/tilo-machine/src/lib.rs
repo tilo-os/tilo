@@ -19,9 +19,9 @@
 use std::ffi::OsString;
 
 mod system_profile;
+pub use system_profile::{DAEMON_ACCOUNT, SystemProfile};
 #[cfg(unix)]
 pub use system_profile::{account_shown, daemon_account};
-pub use system_profile::{DAEMON_ACCOUNT, SystemProfile};
 
 /// The variable a session declares itself with: `owned` for a session that
 /// reaches the machine's own daemons, `hosted` for one that must not.

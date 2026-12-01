@@ -60,7 +60,9 @@ pub async fn asked_or_answered(
     receipt: Pending<RemoteActionMessage>,
 ) -> Result<Held, OwnError> {
     let Some(RemoteActionMessage::Receipt(receipt)) = receipt.await else {
-        return Err(OwnError::Failed("the workspace service dropped the request".into()));
+        return Err(OwnError::Failed(
+            "the workspace service dropped the request".into(),
+        ));
     };
     match receipt.status {
         ReceiptStatus::Completed { output } => Ok(Held::Answered(output.value.unwrap_or_default())),
@@ -111,7 +113,9 @@ async fn followed(
             state: Some(state), ..
         }) = answer
         else {
-            return Err(OwnError::Failed("the workspace service no longer knows the request".into()));
+            return Err(OwnError::Failed(
+                "the workspace service no longer knows the request".into(),
+            ));
         };
         if let Some(ask) = RecordRef::waited_in(&state.update)
             && until_asked
