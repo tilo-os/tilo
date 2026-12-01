@@ -865,9 +865,20 @@ pub fn declare_built_in_app(host: &TestHost, app: &str) {
     declare_app(host, app, &surface);
 }
 
-/// The release of `app` a test's host installs it at: a development version, at the surface this
+/// The release of `app` a test's host installs it at: an ordinary package, at the surface this
 /// device declares for it ([`declare_app`]) or none where it declares none. What
-/// [`install_app`] records.
+/// [`install_app`] records, and what the workspace gives an app's own records for.
+#[must_use]
+pub fn release(app: &str) -> Option<tilo_peer_state::workspace_membership::AppRelease> {
+    let mut release = dev_release(app)?;
+    release.dev = false;
+    Some(release)
+}
+
+/// A development build of `app`: what a device signs for itself, at the surface this device
+/// declares for it. Installing one gives it no records of its own, so a test that installs an app
+/// whose records it writes uses [`release`]; this is for the tests that prove what a development
+/// build reaches.
 #[must_use]
 pub fn dev_release(app: &str) -> Option<tilo_peer_state::workspace_membership::AppRelease> {
     let surface = collab_types::app_surface::hash_of(app)
@@ -897,7 +908,7 @@ pub async fn install_app(
     workspace: &str,
     app: &str,
 ) -> Result<(), String> {
-    let release = dev_release(app).expect("a test's host has a release of every app");
+    let release = release(app).expect("a test's host has a release of every app");
     let installed = tilo_peer_state::InstalledApp {
         release,
         installed_by: hex::encode(workspaces.signing_device().cert.user_public_key),

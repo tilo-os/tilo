@@ -296,21 +296,6 @@ mod tests {
         fixtures::install_app(&workspaces, &workspace, APP)
             .await
             .expect("the person installs the app");
-        // A development build keeps no records of its own, so the workspace runs the app as a
-        // release build: the record its install wrote, without the development state.
-        let release = AppRelease {
-            dev: false,
-            ..fixtures::dev_release(APP).expect("this build carries a release of the app")
-        };
-        let installed = InstalledApp {
-            release,
-            installed_by: hex::encode(cert.user_public_key),
-            installed_at_ns: 2,
-        };
-        workspaces
-            .write_app_records(&workspace, vec![(APP.to_owned(), Some(installed))], false)
-            .await
-            .expect("the release build is installed");
         assert!(
             grants(&workspaces, workspace.clone())
                 .await
@@ -318,6 +303,73 @@ mod tests {
                 .any(|grant| grant.id
                     == tilo_action_policy::roles::app_records_grant_id(APP)),
             "an app the workspace runs keeps its own records there"
+        );
+        server.shutdown().await;
+    }
+
+    /// A development build is an untrusted package: installing it hands it no records of its
+    /// own, so the grant its install records is withheld and the workspace lets it change none.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_development_build_installed_keeps_no_records_of_its_own() {
+        const APP: &str = "test.founded-dev";
+        let dir = tempfile::tempdir().unwrap();
+        let (key, cert) = hosting_device();
+        let server = fixtures::test_host(dir.path(), &key, &cert).await;
+        let workspaces = server.workspaces().clone();
+        workspaces.set_member_device(Arc::new(MemberDevice {
+            cert: cert.clone(),
+            signer: Arc::new(key),
+        }));
+        let workspace = workspaces.create("Team").await.unwrap().workspace;
+        let installed_by = hex::encode(cert.user_public_key);
+        // Its install records the grant an ordinary install gives, and the record of the build
+        // the workspace runs.
+        fixtures::commit_member_change(
+            &workspaces,
+            &workspace,
+            tilo_action_policy::Change::Grant(tilo_action_policy::roles::app_records_grant(
+                &workspace,
+                APP,
+                &installed_by,
+            )),
+        )
+        .await
+        .expect("the install records the grant it names");
+        let installed = InstalledApp {
+            release: fixtures::dev_release(APP)
+                .expect("this build carries a release of the app"),
+            installed_by,
+            installed_at_ns: 1,
+        };
+        workspaces
+            .write_app_records(&workspace, vec![(APP.to_owned(), Some(installed))], false)
+            .await
+            .expect("the development build is installed");
+        let state = workspaces.workspace(&workspace).await.unwrap();
+        let policy = {
+            let hosted = state.lock().await;
+            crate::workspaces::describe(
+                WorkspaceId::parse(&workspace).unwrap(),
+                "Team",
+                &hosted.peer(),
+            )
+            .unwrap()
+            .policy
+        };
+        assert!(
+            !policy
+                .grants
+                .iter()
+                .any(|grant| grant.id == tilo_action_policy::roles::app_records_grant_id(APP)),
+            "a development build's install gives it no records of its own"
+        );
+        assert!(
+            !tilo_action_policy::roles::app_keeps_its_records(
+                &policy,
+                APP,
+                &tilo_action_policy::Context::at_time(tilo_clock::wall()),
+            ),
+            "a write of its own records is refused, as the rule says"
         );
         server.shutdown().await;
     }
