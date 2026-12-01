@@ -56,6 +56,9 @@ pub enum Launch {
 )]
 pub fn take_launch_link() -> Launch {
     let Ok(token) = std::env::var(runtime_collab::wire::shell::SHELL_TOKEN_ENV) else {
+        // Said once at the start, so a sign-in whose session never got its link reads as that in
+        // the session's log, rather than as a person the device later names nobody for.
+        eprintln!("tilo-session: started with no shell link from this computer's service");
         return Launch::None;
     };
     // SAFETY: the session takes its link before it starts any thread of its own; the variable
@@ -70,9 +73,13 @@ pub fn take_launch_link() -> Launch {
     };
     match tilo_session_client::daemon_documents::link_with(&socket, Some(&token)) {
         Ok(tilo_session_client::daemon_documents::ShellLinkAnswer::Shell(link)) => {
+            eprintln!("tilo-session: linked to this computer's service as its person's shell");
             Launch::Shell(link)
         }
-        Ok(tilo_session_client::daemon_documents::ShellLinkAnswer::Founding) => Launch::Founding,
+        Ok(tilo_session_client::daemon_documents::ShellLinkAnswer::Founding) => {
+            eprintln!("tilo-session: linked to this computer's service to found its person");
+            Launch::Founding
+        }
         Err(error) => {
             eprintln!("tilo-session: the link this computer's service gave this session: {error}");
             Launch::Refused { why: error }
