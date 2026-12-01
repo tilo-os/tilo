@@ -55,11 +55,14 @@ def writes_catalogues(binary: str) -> bool:
     return result.returncode == 0
 
 
-REBUILD = "cargo build -p tilolang-cli --bin tilolang"
+REBUILD = "cargo build -p tilolang-cli --no-default-features --bin tilolang"
 
 # The compiler each tree was built with, once per process: a check asks for a package's words
 # package after package, and the build answers its fingerprint the second time.
 _BUILT: dict[Path, str] = {}
+# Named `--tilolang` / `$TILOLANG` binaries already verified to support `catalogue`: avoids
+# spawning `tilolang catalogue --help` once per package.
+_VERIFIED: set[str] = set()
 
 
 def binary(asked: str | None, root: Path = ROOT) -> str:
@@ -76,7 +79,10 @@ def binary(asked: str | None, root: Path = ROOT) -> str:
     what this returns is this tree's compiler; `$CARGO` is what a t job's tree builds with."""
     named = asked or os.environ.get("TILOLANG")
     if named:
+        if named in _VERIFIED:
+            return named
         if Path(named).is_file() and os.access(named, os.X_OK) and writes_catalogues(named):
+            _VERIFIED.add(named)
             return named
         raise Unread(
             f"{named} is not a tilolang that writes a package's source catalogue: build this "
@@ -91,7 +97,8 @@ def binary(asked: str | None, root: Path = ROOT) -> str:
             "no Cargo to build this tree's tilolang with: build it "
             f"(`{REBUILD}`) and name it with --tilolang")
     result = subprocess.run(
-        [cargo, "build", "--locked", "--quiet", "-p", "tilolang-cli", "--bin", "tilolang"],
+        [cargo, "build", "--locked", "--quiet", "-p", "tilolang-cli", "--no-default-features",
+         "--bin", "tilolang"],
         cwd=root, capture_output=True, text=True, check=False)
     compiled = target / "debug" / "tilolang"
     if result.returncode == 0 and compiled.is_file() and writes_catalogues(str(compiled)):

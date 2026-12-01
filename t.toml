@@ -644,17 +644,17 @@ when = { step = "copy-language" }
 on = ["idle", "stable"]
 
 # Two steps read every package's words through `tilolang catalogue`, which otherwise builds the
-# compiler for each job. They read the run's build of it instead, as the app lints do.
+# compiler for each job. They read the headless `app-surfaces-tool` build instead (no UI deps).
 [[check.matrix.set]]
 when = { step = "copy-language" }
 run = "python3 tools/policy/check_copy_language.py --tilolang /target/debug/tilolang"
-needs = ["tilolang-cli-binary"]
+needs = ["app-surfaces-tool"]
 requires = ["arch=x86_64"]
 
 [[check.matrix.set]]
 when = { step = "catalogue-coverage" }
 run = "python3 tools/policy/check_catalogue_coverage.py --tilolang /target/debug/tilolang"
-needs = ["tilolang-cli-binary"]
+needs = ["app-surfaces-tool"]
 requires = ["arch=x86_64"]
 
 # The policy suite's own tests, one check per test file: `policy/unit/<file>`. A failed test is

@@ -2573,17 +2573,36 @@ def scan(root: Path, glossary: list[Term]) -> dict[str, list[tuple[str, Message,
 def package_violations(root: Path, glossary: list[Term]) -> list[tuple[str, str, Message, str, str]]:
     """Per (unit, where, message, rule, detail), the copy of a tilolang package's own words: the
     compiler writes its source catalogue from the package's sources, so it is read here."""
-    found: list[tuple[str, str, Message, str, str]] = []
-    for package in derived_catalogue.packages(root):
-        relative = package.relative_to(root)
-        if "tests" in relative.parts:
-            continue
-        unit = relative.as_posix().replace("/", "-")
+    from concurrent.futures import ThreadPoolExecutor
+    import os
+
+    pkgs = [
+        package for package in derived_catalogue.packages(root)
+        if "tests" not in package.relative_to(root).parts
+    ]
+    if not pkgs:
+        return []
+    # Resolve/verify the tilolang binary once on the main thread before fanning out.
+    tilolang = derived_catalogue.binary(TILOLANG, root=ROOT)
+
+    def read_one(package: Path) -> tuple[Path, str | None, str | None]:
         try:
-            source = derived_catalogue.catalogue(package, TILOLANG, root=ROOT)
+            return (package, derived_catalogue.catalogue(package, tilolang, root=ROOT), None)
         except derived_catalogue.CannotRead as error:
+            return (package, None, str(error))
+
+    workers = min(len(pkgs), max(1, os.cpu_count() or 4))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        outcomes = list(pool.map(read_one, pkgs))
+
+    found: list[tuple[str, str, Message, str, str]] = []
+    for package, source, error in outcomes:
+        if error is not None:
             print(error, file=sys.stderr)
             continue
+        assert source is not None
+        relative = package.relative_to(root)
+        unit = relative.as_posix().replace("/", "-")
         for message in messages(source):
             for rule, detail in violations(SOURCE_LOCALE, message, glossary):
                 found.append((unit, relative.as_posix(), message, rule, detail))
