@@ -384,6 +384,7 @@ imports! {
     SeenBy = "seen_by" ([H, H] -> [H]);
     Mentions = "mentions" ([H, H, H] -> [I64]);
     Steps = "steps" ([H] -> [H]);
+    ReviewRestore = "review_restore" ([H, H] -> [H]);
     // `ranked(items)`: the resources of a list, the ones the person looking chose most often and
     // most lately first, as their histories say.
     Ranked = "ranked" ([H] -> [H]);

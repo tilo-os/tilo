@@ -658,7 +658,8 @@ impl Core {
             | Imp::FieldChanged
             | Imp::RunChanges
             | Imp::Unseen
-            | Imp::Steps => {
+            | Imp::Steps
+            | Imp::ReviewRestore => {
                 let value = self.versions_import(imp, a)?;
                 self.ret_h(value)
             }
@@ -1927,6 +1928,9 @@ impl Core {
         // The history of a resource of an app this runtime does not run is kept where that app
         // runs, and its reading carries none of it: nothing of it is held here.
         if crate::foreign::is_foreign(at) {
+            if imp == Imp::ReviewRestore {
+                return trap("this kind keeps no history to restore");
+            }
             return Ok(match imp {
                 Imp::VersionEnd | Imp::FieldChanged => Value::none(),
                 _ => Value::List(Vec::new()),
@@ -1966,6 +1970,7 @@ impl Core {
                 )
             }
             Imp::Steps => self.steps_value(at)?,
+            Imp::ReviewRestore => self.review_restore_value(at, a.h(1)?)?,
             _ => {
                 let versions = self.store.borrow().versions(at).map_err(trapped)?;
                 self.read_versions_of(at);
@@ -2022,6 +2027,30 @@ impl Core {
         Ok(Value::List(
             weighed.into_iter().map(|(_, item)| item).collect(),
         ))
+    }
+
+    /// `review_restore(of, version)`: what restoring `of` to `version` (a change, a checkpoint's
+    /// change, or a checkpoint's name) would change, as a `host.Review`: the version asked for,
+    /// the heads of the documents it reads, pinned, and the resources that differ. It writes
+    /// nothing; the review is what a person confirms.
+    fn review_restore_value(&self, at: &ResourceRef, version: i32) -> HResult<Value> {
+        let trapped = |e: crate::store::StoreError| crate::engine::HostFail::Trap(e.to_string());
+        let version = self.text(version)?;
+        let review = self
+            .store
+            .borrow()
+            .review_restore(at, &version)
+            .map_err(trapped)?;
+        // What it read is the resource's history, and the documents whose heads it pinned: a
+        // view that reviewed it reads again when either moves.
+        self.read_versions_of(at);
+        self.read_versions_of(&ResourceRef::root(at.doc.clone(), String::new()));
+        Ok(Value::Tuple(vec![
+            Value::resource(at),
+            Value::Text(version),
+            Value::List(review.live.into_iter().map(Value::Text).collect()),
+            Value::List(review.differing.into_iter().map(Value::Text).collect()),
+        ]))
     }
 
     /// `steps(at)`: the changes made to a resource, newest first, each with the versions one

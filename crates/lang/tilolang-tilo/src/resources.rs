@@ -7280,6 +7280,14 @@ impl Store for ResourceStore {
         Ok(end)
     }
 
+    fn review_restore(
+        &self,
+        at: &ResourceRef,
+        version: &str,
+    ) -> Result<tilo_resource_store::Review, StoreError> {
+        ResourceStore::review_restore(self, std::slice::from_ref(at), version)
+    }
+
     fn run_changes(&self, run: &str) -> Result<Vec<Version>, StoreError> {
         let reply = self.command(Command::Grouped {
             group: run.to_owned(),

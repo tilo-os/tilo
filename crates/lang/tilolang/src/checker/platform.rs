@@ -320,6 +320,49 @@ impl Checker<'_> {
         Ex::host(Imp::Steps, vec![r], Ty::List(Box::new(host_ty("Step"))))
     }
 
+    /// `review_restore(of, version)`: what restoring `of` to `version` would change, as a
+    /// `host.Review`: the version, the heads of its documents pinned, and the resources that
+    /// differ. It writes nothing; what it answers is what a person confirms.
+    pub(super) fn builtin_review_restore(&mut self, args: &[ast::Arg], span: Span) -> Ex {
+        let [r, version] = args else {
+            self.err(
+                "E022",
+                span,
+                "`review_restore` takes a resource and a version: \
+                 `review_restore(n, change_of(v))`",
+            );
+            for a in args {
+                let _ = self.expr(&a.value, None);
+            }
+            return Ex::error();
+        };
+        if r.name.is_some() || version.name.is_some() {
+            self.err(
+                "E022",
+                span,
+                "`review_restore` takes the resource and the version by position: \
+                 `review_restore(n, change_of(v))`",
+            );
+        }
+        let r_span = r.value.span;
+        let r = self.expr(&r.value, None);
+        match &r.ty {
+            Ty::Record(_) | Ty::Union(_) => {}
+            Ty::Error => return Ex::error(),
+            other => {
+                let t = self.show(other);
+                self.err(
+                    "E020",
+                    r_span,
+                    format!("`review_restore` takes a resource; this is {t}"),
+                );
+                return Ex::error();
+            }
+        }
+        let version = self.expr_as(&version.value, &Ty::Text);
+        Ex::host(Imp::ReviewRestore, vec![r, version], host_ty("Review"))
+    }
+
     /// `unseen(r)`: the versions of `r` the person looking has not seen, oldest first: those someone
     /// else made after their seen mark and their own last change.
     pub(super) fn builtin_unseen(&mut self, args: &[ast::Arg], span: Span) -> Ex {

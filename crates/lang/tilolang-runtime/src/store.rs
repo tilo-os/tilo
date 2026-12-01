@@ -2365,6 +2365,25 @@ pub trait Store {
         })
     }
 
+    /// What restoring the resource `at` to `version` (a change id [`Version::change`], a
+    /// checkpoint's change, or a checkpoint's name) would change: the heads of the documents it
+    /// reads, which the restore is refused once any moved, and the resources that differ. It
+    /// writes nothing, so a person reads it before they confirm.
+    ///
+    /// # Errors
+    ///
+    /// The store did not read the version, or a store that keeps no versions says so.
+    fn review_restore(
+        &self,
+        at: &ResourceRef,
+        version: &str,
+    ) -> Result<tilo_resource_store::Review, StoreError> {
+        let _ = (at, version);
+        Err(StoreError::Invalid(
+            "this store answers no review of a restore".into(),
+        ))
+    }
+
     /// The last version of the resource `at` that changed the field `field` (`changed(r,
     /// .field)`), or the version that made it when none after it changed that field; `None`
     /// while the log of `at` is not at hand, and for a store whose versions name no fields.

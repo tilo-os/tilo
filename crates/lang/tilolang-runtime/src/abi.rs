@@ -320,6 +320,7 @@ imports! {
     (SeenBy, "seen_by", "ii", "i"),
     (Mentions, "mentions", "iii", "l"),
     (Steps, "steps", "i", "i"),
+    (ReviewRestore, "review_restore", "ii", "i"),
     (Ranked, "ranked", "i", "i"),
     (CollOrdered, "coll_ordered", "ii", "i"),
     (CollWhereWith, "coll_where_with", "iii", "i"),

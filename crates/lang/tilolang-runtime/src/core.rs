@@ -60,10 +60,10 @@ use Imp::{
     PrintRows, ProposalNote, Query, QueueBlock, Quoted, RandomChoice, RandomFloat, RandomId,
     RandomInt, RandomShuffle, Ranked, Reach, ReadText, ReadWith, RecNew, RecOwn, RecSetF, RecSetH,
     RecSetI, RecordAt, RefEq, RefId, RefIs, RefLit, RelativeAgo, ResAddF, ResAddI, ResGetF,
-    ResGetH, ResGetI, ResSetF, ResSetH, ResSetI, ResTextSet, ResourceRef, RichAppended,
-    RichCellWritten, RichEmbed, RichEmpty, RichFromDocument, RichFromHtml, RichFromMarkdown,
-    RichMarkdown, RichMarked, RichNew, RichPart, RichRelinked, RichReplaced, RichResolved,
-    RichStyleCopied, RichStyleLook, RichStyleNames, RichStyleRemoved, RichStyleSet,
+    ResGetH, ResGetI, ResSetF, ResSetH, ResSetI, ResTextSet, ResourceRef, ReviewRestore,
+    RichAppended, RichCellWritten, RichEmbed, RichEmpty, RichFromDocument, RichFromHtml,
+    RichFromMarkdown, RichMarkdown, RichMarked, RichNew, RichPart, RichRelinked, RichReplaced,
+    RichResolved, RichStyleCopied, RichStyleLook, RichStyleNames, RichStyleRemoved, RichStyleSet,
     RichTableEdited, RichTime, RowKey, RowOpen, RunChanges, SeenBy, SetAdd, SetRemove, Sha256,
     SheetEdit, SheetEntry, SheetFile, SheetNumbers, SheetOfFile, SheetRanges, SheetRecords,
     SheetValues, Single, SomeB, SomeF, SomeH, SomeI, SortLit, SpaceF, SpaceI, Speakers,
@@ -966,8 +966,8 @@ impl Core {
             EventValue | EventPart | EventPress | Actions | Lenses | Spots | CallMembers
             | CallInputs | Invoked | LinesRun | Delivery | Reach | MetaOf | Versions
             | VersionChange | Links | RunChanges | Unreadable | Unseen | FirstUnseen | SeenBy
-            | Mentions | Steps | Ranked | VersionEnd | FieldChanged | Phrase | Word
-            | EntryParts => self.platform_import(imp, a),
+            | Mentions | Steps | ReviewRestore | Ranked | VersionEnd | FieldChanged | Phrase
+            | Word | EntryParts => self.platform_import(imp, a),
             Members | MayRead | Speakers | ActorId | ActorPerson | ActorAgent | ActorKind
             | ActorRole | ActorApp | ActorHoldsConnection | ActorPrincipal => {
                 self.members_import(imp, a)

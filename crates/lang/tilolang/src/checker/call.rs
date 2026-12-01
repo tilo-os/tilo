@@ -385,6 +385,7 @@ impl Checker<'_> {
             "mentions" => return self.builtin_mentions(args, span),
             "undo" => return self.builtin_undo(args, span),
             "steps" => return self.builtin_steps(args, span),
+            "review_restore" => return self.builtin_review_restore(args, span),
             "changes" => return self.builtin_changes(args, span),
             "meta" => return self.builtin_meta(args, span),
             "cases" => return self.builtin_cases(args, span),

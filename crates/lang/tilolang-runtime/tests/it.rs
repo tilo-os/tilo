@@ -49,6 +49,8 @@ mod filters;
 mod foreign_readings;
 #[path = "held_records.rs"]
 mod held_records;
+#[path = "history_review.rs"]
+mod history_review;
 #[path = "image.rs"]
 mod image;
 #[path = "interpolation.rs"]

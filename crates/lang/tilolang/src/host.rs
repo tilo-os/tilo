@@ -457,6 +457,29 @@ pub const VALUE_TYPES: &[ValueType] = &[
         ],
     },
     ValueType {
+        name: "Review",
+        id: "host-review",
+        doc: "What restoring a version would change, read before the person confirms it: the version, the heads it pinned, and the resources that differ.",
+        fields: &[
+            ("of", "Resource", "The resource the restore would change."),
+            (
+                "version",
+                "Text",
+                "The version it goes back to, as history names it.",
+            ),
+            (
+                "heads",
+                "List<Text>",
+                "The heads of the documents it read, pinned: the restore is refused once any of them moved, and reviewed again.",
+            ),
+            (
+                "paths",
+                "List<Text>",
+                "The resources that differ from that version, by id: what the restore would change.",
+            ),
+        ],
+    },
+    ValueType {
         name: "Change",
         id: "host-change",
         doc: "A field a version changed: which, what it held before and after, each shown as the field's type shows it, and the words history says it with.",
