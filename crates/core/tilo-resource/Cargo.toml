@@ -48,9 +48,15 @@ tilo-action-policy = { version = "0.1.0", path = "../action-policy" }
 tilo-content = { version = "0.1.0", path = "../content", default-features = false }
 tilo-resource-macros = { version = "0.1.0", path = "../tilo-resource-macros" }
 
+# Parallel integration test binaries: split into balanced harnesses so rustc
+# compiles and clippy lints them concurrently without per-file link overhead.
 [[test]]
 name = "it"
 path = "tests/it.rs"
+
+[[test]]
+name = "it_queries"
+path = "tests/it_queries.rs"
 
 [lints]
 workspace = true
