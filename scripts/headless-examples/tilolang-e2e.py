@@ -915,7 +915,9 @@ def check_today(session: Session, out: Path, before: bytes) -> dict:
 
     def ran():
         shown = named(session)
-        if note in shown:
+        # The cleanup either runs — the note it files is said, or the tasks it cleared left the
+        # windows that listed them — or it asks the person's leave first.
+        if note in shown or not any(title in shown for title in held):
             return "answered"
         return "consent" if any(words in shown for words in asking) else None
     how = until("Today's cleanup to run", ran, 30)
