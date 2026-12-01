@@ -380,7 +380,7 @@ struct Device {
 }
 
 async fn device_with_shell() -> Device {
-    device_carrying(Some(echoed_live())).await
+    device_carrying(Some(echoed_live()), None).await
 }
 
 /// The device's live session as the daemon carries a shell's link into it: each byte the link
@@ -394,8 +394,12 @@ fn echoed_live() -> crate::shell::LiveLinks {
     })
 }
 
-/// A device whose daemon carries its shell's live links with `live`, or runs no live session.
-async fn device_carrying(live: Option<crate::shell::LiveLinks>) -> Device {
+/// A device whose daemon carries its shell's live links with `live`, or runs no live session, and
+/// serves its packages' native parts with `native_parts`, or none.
+async fn device_carrying(
+    live: Option<crate::shell::LiveLinks>,
+    native_parts: Option<crate::shell::ShellNativeParts>,
+) -> Device {
     let dir = tempfile::tempdir().unwrap();
     super::tests::secure_socket_parent(dir.path()).unwrap();
     let (key, cert) = tilo_workspace_service::workspaces::fixtures::hosting_device();
@@ -447,7 +451,7 @@ async fn device_carrying(live: Option<crate::shell::LiveLinks>) -> Device {
                 device_itself: crate::services::DeviceSelf::for_tests(),
                 identity: None,
                 api: None,
-                native_parts: None,
+                native_parts,
                 live,
                 vpn: None,
                 speakers: None,
@@ -466,18 +470,7 @@ async fn device_carrying(live: Option<crate::shell::LiveLinks>) -> Device {
         Arc::new(FanoutState::new()),
     )
     .unwrap();
-    // The device's person, whom every app it launched acts as.
-    assert!(
-        daemon
-            .fanout
-            .app_broker()
-            .unwrap()
-            .certificate_authority
-            .set(Arc::new(super::tests::DeviceOf(
-                super::tests::device_certificate(&root(3), &device(3))
-            )))
-            .is_ok()
-    );
+    acting_as_the_person(&daemon);
 
     // The link the daemon makes for the shell it starts.
     let secret = links.make(ShellCaller {
@@ -503,6 +496,21 @@ async fn device_carrying(live: Option<crate::shell::LiveLinks>) -> Device {
         launched,
         reached_processes,
     }
+}
+
+/// The device's person, whom every app `daemon` launched acts as.
+fn acting_as_the_person(daemon: &crate::collab_broker::BrokerHandle) {
+    assert!(
+        daemon
+            .fanout
+            .app_broker()
+            .unwrap()
+            .certificate_authority
+            .set(Arc::new(super::tests::DeviceOf(
+                super::tests::device_certificate(&root(3), &device(3))
+            )))
+            .is_ok()
+    );
 }
 
 impl Device {
@@ -767,7 +775,7 @@ async fn the_daemon_carries_a_live_link_the_shell_hands_over() {
 /// A device that runs no live session refuses a live link, saying so.
 #[tokio::test(flavor = "current_thread")]
 async fn a_live_link_is_refused_where_no_live_session_runs() {
-    let device = device_carrying(None).await;
+    let device = device_carrying(None, None).await;
     let refused = device.shell.live().await.unwrap_err();
     assert!(
         refused.to_string().contains("runs no live session"),
@@ -1702,4 +1710,132 @@ async fn a_link_that_ends_leaves_no_launch_it_never_started() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert_eq!(*launched.1.lock().unwrap(), vec![order.ticket]);
+}
+
+/// A pidfd of this test's own process: what the session hands with a process it attested.
+#[cfg(target_os = "linux")]
+fn own_pidfd() -> std::os::fd::OwnedFd {
+    use std::os::fd::FromRawFd as _;
+    // SAFETY: pidfd_open takes a pid and flags and returns a new descriptor or -1; this process
+    // is alive.
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, std::process::id(), 0) };
+    let fd = i32::try_from(raw)
+        .ok()
+        .filter(|fd| *fd >= 0)
+        .expect("pidfd_open");
+    // SAFETY: pidfd_open returned a new descriptor nothing else owns.
+    unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) }
+}
+
+/// The native parts a device serves, as the launches it served each as: each link answered with
+/// what it was sent, so a test hears it reached the part's server.
+#[cfg(target_os = "linux")]
+fn echoed_parts(
+    served: Arc<Mutex<Vec<(String, String)>>>,
+) -> crate::shell::ShellNativeParts {
+    Arc::new(move |launch, stream| {
+        served
+            .lock()
+            .unwrap()
+            .push((launch.app.clone(), launch.workspace.clone()));
+        std::thread::spawn(move || {
+            let mut stream = stream;
+            let _ = stream.set_nonblocking(false);
+            let mut read = stream.try_clone().unwrap();
+            let _ = std::io::copy(&mut read, &mut stream);
+        });
+        Ok(())
+    })
+}
+
+/// A package's native part, started by the shell as a launch the daemon decided, has its link
+/// served by the daemon as that launch's package: the app and workspace the daemon recorded for
+/// the ticket, whatever else the part's process says.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "current_thread")]
+async fn a_native_part_the_shell_started_is_served_as_its_launchs_package() {
+    use std::io::{Read as _, Write as _};
+    let served = Arc::new(Mutex::new(Vec::new()));
+    let device = device_carrying(None, Some(echoed_parts(Arc::clone(&served)))).await;
+    device
+        .launched
+        .record(std::process::id(), APP, &device.workspace);
+    let ticket = device
+        .launched
+        .ticket_of(std::process::id(), APP, &device.workspace)
+        .unwrap();
+    let (mut part, link) = std::os::unix::net::UnixStream::pair().unwrap();
+    device
+        .shell
+        .hand_native(
+            std::os::fd::OwnedFd::from(link),
+            (
+                runtime_collab::wire::shell::VouchedApp { ticket, process: 0 },
+                own_pidfd(),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        *served.lock().unwrap(),
+        vec![(APP.to_owned(), device.workspace.clone())],
+        "served as the launch's package, in its workspace"
+    );
+    part.write_all(b"read the shape").unwrap();
+    let mut heard = [0_u8; 14];
+    part.read_exact(&mut heard).unwrap();
+    assert_eq!(&heard, b"read the shape", "the link reaches the part's server");
+}
+
+/// A native part's link vouched for by a ticket no launch the daemon decided holds is refused, and
+/// nothing serves it: a process the device never started is no package's part.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "current_thread")]
+async fn a_native_part_of_no_decided_launch_is_refused() {
+    let served = Arc::new(Mutex::new(Vec::new()));
+    let device = device_carrying(None, Some(echoed_parts(Arc::clone(&served)))).await;
+    let (_part, link) = std::os::unix::net::UnixStream::pair().unwrap();
+    let refused = device
+        .shell
+        .hand_native(
+            std::os::fd::OwnedFd::from(link),
+            (
+                runtime_collab::wire::shell::VouchedApp {
+                    ticket: 999,
+                    process: 0,
+                },
+                own_pidfd(),
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("no launch with ticket 999"), "{refused}");
+    assert!(served.lock().unwrap().is_empty(), "nothing serves it");
+}
+
+/// A device that serves no native part refuses a part's link, saying so.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "current_thread")]
+async fn a_device_serving_no_native_part_refuses_its_link() {
+    let device = device_carrying(None, None).await;
+    device
+        .launched
+        .record(std::process::id(), APP, &device.workspace);
+    let ticket = device
+        .launched
+        .ticket_of(std::process::id(), APP, &device.workspace)
+        .unwrap();
+    let (_part, link) = std::os::unix::net::UnixStream::pair().unwrap();
+    let refused = device
+        .shell
+        .hand_native(
+            std::os::fd::OwnedFd::from(link),
+            (
+                runtime_collab::wire::shell::VouchedApp { ticket, process: 0 },
+                own_pidfd(),
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("serves no native part"), "{refused}");
 }
