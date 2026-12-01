@@ -6823,6 +6823,85 @@ fn a_declared_modal_inserted_by_a_press_holds_its_body() {
     assert_fields_in_sheet(&harness, &["name", "engine", "host"]);
 }
 
+/// A row a patch brought into the window is pressed by assistive technology: the node an
+/// `Insert` brought resolves to the row's own event, as one the window opened with does.
+#[test]
+fn a_row_an_insert_patch_brought_is_pressed_by_assistive_technology() {
+    let mut state = UiNode::empty("ui.EmptyState", "none");
+    state
+        .props
+        .insert("title".to_owned(), Value::text("No steps yet"));
+    let mut body = UiNode::empty("stack", "body~stack");
+    body.children.push(state);
+    let (mut app, mut harness) = drawn(&[ToUi::Open {
+        level: Level::Root,
+        target: doc(),
+        tree: shell_showing(body),
+        front: None,
+        capture_protected: false,
+    }]);
+    // The sheet a press adds: its rows run the app's action on `activate`.
+    let mut row = UiNode::empty(&kind("ListRow"), "sheet#if");
+    row.props.insert("title".to_owned(), Value::text("If"));
+    row.events.insert(
+        "activate".to_owned(),
+        crate::Event {
+            invokes: Some(crate::Invocation {
+                resource: "doc".to_owned(),
+                key: None,
+                action: "add_step".to_owned(),
+                press: None,
+                whole: false,
+            }),
+            ..crate::Event::default()
+        },
+    );
+    let mut column = UiNode::empty("stack", "sheet~rows");
+    column.children.push(row);
+    let mut body = UiNode::empty(PART, "body");
+    body.props.insert("name".to_owned(), Value::text("body"));
+    body.children.push(column);
+    let mut sheet = UiNode::empty(&kind("ModalDialog"), "sheet");
+    sheet
+        .props
+        .insert("title".to_owned(), Value::text("Add a step"));
+    sheet.props.insert("open".to_owned(), Value::Bool(true));
+    sheet.children.push(body);
+    send(
+        &mut app,
+        &[ToUi::Patch {
+            level: Level::Root,
+            patches: vec![tilo_render_protocol::patch::Patch::Insert {
+                parent: vec!["content".to_owned(), "body~stack".to_owned()],
+                index: 1,
+                node: sheet,
+            }],
+        }],
+    );
+    assert!(
+        window_of(&mut harness).receive(),
+        "the window takes the sheet"
+    );
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    // The row stands drawn; an assistive technology presses it.
+    let target = node_named(&harness, "If");
+    harness
+        .perform_a11y_action(target, &tilo_ui_base::a11y::Action::Activate)
+        .expect("the row a press brought presses");
+    drawn_window(&mut harness).flush();
+    let told = sent(&mut app);
+    assert!(
+        told.iter().any(|message| match message {
+            ToApp::Invoke { address, .. } => address.action == "add_step",
+            ToApp::Fire { key, event, .. } => key == "sheet#if" && event == "activate",
+            _ => false,
+        }),
+        "the row an insert brought runs its action: {told:?}"
+    );
+}
+
 /// A window shorter than the sheet's own chrome still measures the body its part holds: the
 /// room estimate has no answer there, and the body is not taken away for it.
 #[test]

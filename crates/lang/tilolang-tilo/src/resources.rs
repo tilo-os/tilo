@@ -6706,25 +6706,32 @@ impl Store for ResourceStore {
     }
 
     fn abort_run(&mut self, run: &str) {
-        let saved = {
+        let (saved, taken) = {
             let mut runs = self.inner.runs.borrow_mut();
             let Some(at) = runs.iter().rposition(|(open, _, _)| open == run) else {
                 return;
             };
             let saved = runs.get(at).map(|(_, saved, _)| (saved.clone(), at));
             runs.truncate(at);
-            // What the failed run wrote is taken back, so nothing of it is told.
-            self.inner
-                .heard
-                .borrow_mut()
-                .retain(|heard| heard.depth <= at);
-            saved
+            // What the failed run wrote is taken back: of what it told the views while it
+            // waited, none stands.
+            let (taken, kept): (Vec<steps::Heard>, Vec<steps::Heard>) =
+                std::mem::take(&mut *self.inner.heard.borrow_mut())
+                    .into_iter()
+                    .partition(|heard| heard.depth > at);
+            *self.inner.heard.borrow_mut() = kept;
+            (saved, taken)
         };
         let Some((saved, at)) = saved else { return };
         // What the failed run wrote is gone with it, its keys with it: a lookup goes on to the
         // index, which holds only what the workspace kept.
         self.inner.keys.borrow_mut().clear();
         self.restore(saved);
+        // What the run told the views before it failed is told again, as the store holds those
+        // fields now that its writes are taken back.
+        if !taken.is_empty() {
+            self.tell(taken, Vec::new());
+        }
         let mut finished = self.inner.finished.borrow_mut();
         for (depth, commands) in finished.iter_mut().filter(|(depth, _)| *depth > at) {
             self.inner.unsent.borrow_mut().extend_from_slice(commands);

@@ -29,6 +29,7 @@ pub(super) struct Stepping {
 
 /// What a run's commits changed, held until the run ends: the views hear of a run's writes once
 /// the store holds them, as one change of each document.
+#[derive(Clone)]
 pub(super) struct Heard {
     /// How many runs were open when it was committed: what a run that fails takes back.
     pub depth: usize,
@@ -77,6 +78,18 @@ impl ResourceStore {
             }
         }
         out
+    }
+
+    /// Tell the views the fields the runs still open have written, without ending them: a run
+    /// that waits on an answer is one action still, and what it wrote stands on screen while it
+    /// waits — the store already reads it — as a run that fails takes it back and the views are
+    /// told again.
+    pub fn tell_written(&self) {
+        let heard = self.inner.heard.borrow();
+        if heard.is_empty() {
+            return;
+        }
+        self.tell(heard.clone(), Vec::new());
     }
 
     /// Tell the views what `heard` changed, now that the store holds it, with the steps

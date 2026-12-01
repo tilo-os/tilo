@@ -2551,11 +2551,12 @@ impl Instance {
         };
         let pressed = matches!(message, ToApp::Fire { .. });
         self.carried(message);
-        // A press may have run one of the app's actions in the view: what it wrote is a change
-        // of the store, and what the window shows of the records it changed is read again on the
-        // next frame.
+        // A press may run one of the app's actions: the frame after it takes in what the action
+        // wrote, which the store told the views of, and what is published of it. The store is not
+        // what moved — a press that only sets view state writes nothing, and a press that writes
+        // names what it changed — so nothing is read again but what the change reached.
         if pressed {
-            self.store_moved();
+            self.moved = true;
         }
         if pressed {
             let _phase = tilo_resource::profiling::Phase::start("instance.event.pressed");
@@ -2926,11 +2927,18 @@ impl Instance {
             }
             // It waits on a call it made through the dispatch, or on a person's yes to one: the
             // record it waits in is drawn by the shell's one asking view, and the answer runs it.
+            // What it wrote before it waits stands on screen while it waits — the sheet a step's
+            // pick closes — so the views hear those fields now; one that fails takes the writes
+            // back and tells them again.
             Ok(
                 InvokeOutcome::Waits { .. }
                 | InvokeOutcome::WaitsJob { .. }
                 | InvokeOutcome::Asked(_),
-            ) => Ok(()),
+            ) => {
+                self.store.tell_written();
+                self.moved = true;
+                Ok(())
+            }
             Ok(InvokeOutcome::Denied) => Err(Words::phrase("tilolang-ask-denied")),
             Err(error) => Err(Words::Plain(error.to_string())),
         }

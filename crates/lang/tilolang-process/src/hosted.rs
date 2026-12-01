@@ -6097,11 +6097,11 @@ impl Hosted {
             );
         }
         let ran = self.invoke(&address, argument.as_deref(), &invoker, None);
-        // The press ran: what it wrote is a change of the store, and what the window shows of
-        // the records it changed — a picker that closes, a row that appears beside it — is read
-        // again on the next frame, as after any other write.
-        if ran.is_ok() {
-            self.store_moved();
+        // What the press wrote before its action waits on an answer stands on screen while it
+        // waits: the views hear those fields now, and a run that fails tells them again as it
+        // takes the writes back.
+        if matches!(&ran, Ok(Ran::Waits { .. })) {
+            self.store.tell_written();
         }
         if call.is_some() {
             self.press_line().end();
