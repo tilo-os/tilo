@@ -340,14 +340,12 @@ fn answer(
     maximum: usize,
 ) -> Result<Answer, String> {
     let heads: Vec<[u8; 32]> = document.get_heads().iter().map(|head| head.0).collect();
-    let revision = tilo_peer_state::committed_document_revision(&document.get_heads());
+    let revision = collab_types::document::revision(&document.get_heads());
     // A reader already at the document's heads has nothing to take: answered from the heads
     // alone, since looking each of them up in the history builds the history's change index,
     // which for a large record costs a tenth of a second or more on every read that follows a
     // landing that changed nothing it reads, as a member's admission is for every record.
-    if !since.is_empty()
-        && revision == tilo_peer_state::committed_document_revision(&since_hashes(since))
-    {
+    if !since.is_empty() && revision == collab_types::document::revision(&since_hashes(since)) {
         return Ok(Answer::Read(DocumentRead::Unchanged(revision)));
     }
     // A reader's heads this device does not hold are answered with the whole document: the

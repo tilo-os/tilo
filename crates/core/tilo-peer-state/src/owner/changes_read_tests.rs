@@ -65,7 +65,7 @@ fn changes(
 ) -> Result<DocumentRead, String> {
     let held: Vec<_> = heads.iter().copied().map(automerge::ChangeHash).collect();
     let holding = Holding {
-        revision: Some(crate::committed_document_revision(&held)),
+        revision: Some(collab_types::document::revision(&held)),
         heads,
     };
     joined.owner.with_current(joined.workspace, |view| {

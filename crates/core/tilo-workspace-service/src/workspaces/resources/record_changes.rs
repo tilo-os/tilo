@@ -30,15 +30,29 @@ pub(super) fn written_afresh(
     stamp: Option<&Stamp>,
     founding: Option<Vec<AmChange>>,
 ) -> Result<automerge::AutoCommit, String> {
+    let held = held
+        .map(automerge::AutoCommit::load)
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    written_afresh_from(held.as_ref(), stamp, founding)
+}
+
+/// [`written_afresh`] of a document already read.
+///
+/// # Errors
+/// `held`'s content does not copy, or the founding does not apply.
+fn written_afresh_from(
+    held: Option<&automerge::AutoCommit>,
+    stamp: Option<&Stamp>,
+    founding: Option<Vec<AmChange>>,
+) -> Result<automerge::AutoCommit, String> {
     let mut moved = automerge::AutoCommit::new();
     if let Some(founding) = founding {
         tilo_automerge::ApplyIncoming::apply_incoming(&mut moved, founding)
             .map_err(|error| error.to_string())?;
     }
     if let Some(held) = held {
-        let held = automerge::AutoCommit::load(held).map_err(|error| error.to_string())?;
-        tilo_resource::evolution::copy_into(&held, &mut moved)
-            .map_err(|error| error.to_string())?;
+        tilo_resource::evolution::copy_into(held, &mut moved).map_err(|error| error.to_string())?;
     }
     let options = automerge::transaction::CommitOptions::default();
     moved.commit_with(match stamp {
@@ -950,7 +964,7 @@ impl Workspaces {
     ///
     /// # Errors
     /// The workspace is not held here, or its store refuses the record.
-    #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "agents", not(target_arch = "wasm32")))]
     pub(in crate::workspaces) async fn found_record(
         &self,
         workspace: &str,
@@ -1006,16 +1020,7 @@ impl Workspaces {
                 .store_of(&mut hosted)
                 .founding(kind, id)
                 .map_err(|error| error.to_string())?;
-            let mut moved = automerge::AutoCommit::new();
-            if let Some(founding) = founding {
-                tilo_automerge::ApplyIncoming::apply_incoming(&mut moved, founding)
-                    .map_err(|error| error.to_string())?;
-            }
-            tilo_resource::evolution::copy_into(held, &mut moved)
-                .map_err(|error| error.to_string())?;
-            moved.commit_with(
-                automerge::transaction::CommitOptions::default().with_message(stamp.message()),
-            );
+            let mut moved = written_afresh_from(Some(held), Some(&stamp), founding)?;
             let content = moved.get_changes(&[]).into_iter().collect();
             let writes = tilo_resource_store::wire::found(
                 &mut self.store_of(&mut hosted),

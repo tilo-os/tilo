@@ -50,32 +50,6 @@ pub struct History<'a> {
     pub kept: &'a mut KeptDocument,
 }
 
-fn sorted(heads: &[automerge::ChangeHash]) -> Vec<[u8; 32]> {
-    let mut heads = heads.iter().map(|head| head.0).collect::<Vec<_>>();
-    heads.sort_unstable();
-    heads
-}
-
-fn revision_of(heads: &[automerge::ChangeHash]) -> [u8; 32] {
-    crate::committed_document_revision(heads)
-}
-
-/// The revision a record at the sorted `heads` reads at, as a read names it.
-#[must_use]
-pub fn revision_of_heads(heads: &[[u8; 32]]) -> [u8; 32] {
-    revision_of_sorted(heads)
-}
-
-fn revision_of_sorted(heads: &[[u8; 32]]) -> [u8; 32] {
-    revision_of(
-        &heads
-            .iter()
-            .copied()
-            .map(automerge::ChangeHash)
-            .collect::<Vec<_>>(),
-    )
-}
-
 /// The changes a read hands out from this size on are also kept as the document they bring the
 /// reader to ([`tilo_automerge::shared::hold_at`]): applying them takes milliseconds or more.
 const HELD_CHANGES_BYTES: usize = 16 * 1024;
@@ -162,7 +136,9 @@ impl NativeCommittedView {
                 Err(PeerDocumentReadError::Incomplete) => return Ok(None),
                 document => document.map_err(|error| refusal(app, record, error))?,
             };
-        Ok(Some(revision_of(&document.get_heads())))
+        Ok(Some(collab_types::document::revision(
+            &document.get_heads(),
+        )))
     }
 
     fn read_document_inner(
@@ -182,7 +158,7 @@ impl NativeCommittedView {
         if let Some(known) = holding.revision
             && let Some(heads) = self.peer.plaintext_complete_heads(app, record)
         {
-            let revision = crate::committed_document_revision(&heads);
+            let revision = collab_types::document::revision(&heads);
             if revision == known {
                 self.peer.check_document_read(reader, app, record, now)?;
                 return Ok(DocumentRead::Unchanged(revision));
@@ -205,8 +181,10 @@ impl NativeCommittedView {
             Err(PeerDocumentReadError::Incomplete) => return Ok(DocumentRead::Arriving),
             document => document.map_err(|error| refusal(app, record, error))?,
         };
-        let heads = sorted(&document.get_heads());
-        let revision = revision_of_sorted(&heads);
+        let standing = document.get_heads();
+        let revision = collab_types::document::revision(&standing);
+        let mut heads = standing.iter().map(|head| head.0).collect::<Vec<_>>();
+        heads.sort_unstable();
         if holding.revision == Some(revision) {
             return Ok(DocumentRead::Unchanged(revision));
         }

@@ -209,7 +209,7 @@ pub fn with_own_writes(
     }
     let mut heads = document.get_heads();
     heads.sort();
-    let revision = crate::committed_document_revision(&heads);
+    let revision = collab_types::document::revision(&heads);
     Ok(OwnRead {
         bytes: document.save(),
         heads: heads.into_iter().map(|head| head.0).collect(),

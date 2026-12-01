@@ -84,10 +84,9 @@ pub use state::{
     PeerDocumentReadError, PeerGovernance, PeerGovernanceMut, PeerOutboxMut, PeerPublication,
     PeerPublicationMut, PeerWorkspace, PeerWorkspaceMut, PlacedDevice, ReceiveOutcome,
     SCHEDULES_KEY, SeedDocument, SeedState, Shortfall, StatePeer, TransportOrigin, UnmergedReason,
-    WORKSPACE_KEEPING_DEVICES_KEY, committed_document_revision, decide_with_surfaces,
-    default_surfaces, entry_digest, holder_role, peer_handle, seed_workspace, trigger_mark,
-    unranked, workspace_device_actor_at, workspace_host_actor, workspace_host_actor_at,
-    workspace_seed,
+    WORKSPACE_KEEPING_DEVICES_KEY, decide_with_surfaces, default_surfaces, entry_digest,
+    holder_role, peer_handle, seed_workspace, trigger_mark, unranked, workspace_device_actor_at,
+    workspace_host_actor, workspace_host_actor_at, workspace_seed,
 };
 pub use state::{Captured, changes_since, saved_whole};
 /// The durable layout a replica's state is written in ([`StatePeer::durable`]).

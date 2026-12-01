@@ -139,7 +139,7 @@ impl DocumentPort for ServiceDocuments {
                 // A reader that keeps up is handed what came after what it holds, not the whole
                 // record again for each change.
                 Ok(Some(KeptDocument::After { heads, changes })) => {
-                    let revision = tilo_peer_state::committed_document_revision(&heads);
+                    let revision = collab_types::document::revision(&heads);
                     let (mut now, mut was) = (heads.clone(), held);
                     now.sort_unstable();
                     was.sort_unstable();
@@ -155,14 +155,13 @@ impl DocumentPort for ServiceDocuments {
                 Ok(Some(KeptDocument::Whole(bytes))) => {
                     let mut document =
                         automerge::AutoCommit::load(&bytes).map_err(|error| error.to_string())?;
-                    let revision =
-                        tilo_peer_state::committed_document_revision(&document.get_heads());
+                    let revision = collab_types::document::revision(&document.get_heads());
                     let heads: Vec<[u8; 32]> =
                         document.get_heads().iter().map(|head| head.0).collect();
                     let since = since.as_deref().unwrap_or_default();
                     if !since.is_empty()
                         && revision
-                            == tilo_peer_state::committed_document_revision(
+                            == collab_types::document::revision(
                                 &since
                                     .iter()
                                     .map(|head| automerge::ChangeHash(*head))

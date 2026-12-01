@@ -27,8 +27,7 @@ mod backend;
 mod document_capture;
 mod documents;
 pub use document_capture::{
-    Captured, KeptDocument, PeerDocumentCapture, PeerDocumentReadError, changes_since,
-    committed_document_revision, saved_whole,
+    Captured, KeptDocument, PeerDocumentCapture, PeerDocumentReadError, changes_since, saved_whole,
 };
 #[cfg(test)]
 pub(crate) mod json_resource_tests;

@@ -100,14 +100,9 @@ impl StatePeer {
     }
 }
 
-/// Stable revision of the exact committed graph, shared by native owners.
-pub fn committed_document_revision(heads: &[ChangeHash]) -> [u8; 32] {
-    collab_types::document::revision(heads)
-}
-
 impl PeerDocumentCapture {
     pub fn revision(&self) -> [u8; 32] {
-        committed_document_revision(&self.heads)
+        collab_types::document::revision(&self.heads)
     }
     pub fn heads(&self) -> &[ChangeHash] {
         &self.heads
