@@ -213,8 +213,11 @@ template view prompt(
                     // The pad stands as tall as its own rows, directly under the prompt, and
                     // takes no share of the room: what the window has to spare is the prompt's,
                     // which stays centred in it. It stands outside the prompt's gutter, so a
-                    // phone's ten columns reach the width a finger presses.
-                    touch_keys(l, typed, keyboard, shifted, symbols)
+                    // phone's ten columns reach the width a finger presses; a wider screen holds
+                    // it at a hand's span, centred under the prompt it types into.
+                    row(distribute: .center) {
+                        touch_keys(l, typed, keyboard, shifted, symbols)
+                    }
                 }
             }
         }
@@ -603,6 +606,7 @@ template view touch_keys(
         secret: true,
         label: .some("On-screen keyboard"),
         max: 40rem,
+        fill,
     ) {
         on press(i): touch_asks(l, i, typed, shifted, symbols)
             .then(set(typed, field_after(typed, shifted, symbols, i)))
