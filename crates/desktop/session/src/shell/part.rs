@@ -157,6 +157,31 @@ pub fn installed_shell() -> Result<Option<Vec<Compiled>>, String> {
 /// is drawn as it is: a press, the action it ran, the change it committed, the effect settled.
 const EXCHANGES: usize = 8;
 
+/// How long the turn answering a press may take before it says where it went: past it, the
+/// person sees the press wait.
+const SLOW_PRESS_TURN: std::time::Duration = std::time::Duration::from_millis(30);
+
+/// The scopes a turn ran, longest first, as `name:ms×calls`: the twelve that took the most.
+/// Scopes nest, so their times overlap.
+fn slowest_scopes(mut scopes: Vec<tilo_actions::profiling::Sample>) -> String {
+    scopes.sort_by_key(|scope| std::cmp::Reverse(scope.elapsed_ns));
+    scopes
+        .iter()
+        .take(12)
+        .map(|scope| {
+            let tenths = scope.elapsed_ns / 100_000;
+            format!(
+                "{}:{}.{}x{}",
+                scope.phase,
+                tenths / 10,
+                tenths % 10,
+                scope.calls
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// Between the session and the shell's origin: the readings the session last published, what the
 /// shell asked of the API, and the API's answers. The session serves it every turn
 /// of its loop ([`SessionLink::serve`]); the origin reads and writes the rest.
@@ -1696,7 +1721,24 @@ impl ShellPart {
             .press
             .take()
             .or_else(tilo_session_core::surface::handled_press);
-        tilo_session_core::surface::handling_press(press, || self.turn_once())
+        // The turn that answers a press is what the person waits on: one past the bar says which
+        // of the views' scopes it went to.
+        let observing = press.is_some() && tilo_actions::profiling::begin_live();
+        let began = std::time::Instant::now();
+        let shown = tilo_session_core::surface::handling_press(press, || self.turn_once());
+        if observing {
+            let scopes = tilo_actions::profiling::take_live();
+            let took = began.elapsed();
+            if took >= SLOW_PRESS_TURN {
+                tracing::info!(
+                    target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
+                    took_us = took.as_micros(),
+                    scopes = %slowest_scopes(scopes),
+                    "the shell's turn for a press"
+                );
+            }
+        }
+        shown
     }
 
     fn turn_once(&mut self) -> bool {
