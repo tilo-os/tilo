@@ -531,9 +531,22 @@ impl PackageCache {
         let root = cache_root().ok_or("this account has no data directory to keep packages in")?;
         let content = Arc::new(DeviceContent::at(&device_content(&root)));
         let personal = !tilo_api::daemon::system_daemon();
-        Ok(Arc::clone(CACHE.get_or_init(|| {
+        let cache = Arc::clone(CACHE.get_or_init(|| {
             Arc::new(Self::new(device, personal, &root, content))
-        })))
+        }));
+        // The packages installed here before this daemon ran are compiled now, on a thread of
+        // their own: an app a test device or another process installed opens on machine code,
+        // as one this daemon installed does, and the start waits for no compile.
+        if COMPILED_AT_START.set(()).is_ok() {
+            let installed = Arc::clone(&cache);
+            if let Err(error) = std::thread::Builder::new()
+                .name("tilolang-installed".into())
+                .spawn(move || super::compiled::compile_installed(&installed.writer.root))
+            {
+                tracing::warn!(%error, "no thread compiles the packages installed before this start");
+            }
+        }
+        Ok(cache)
     }
 
     /// Install each development build this device installs from now on in the workspace
@@ -665,6 +678,10 @@ pub fn compile_installed_at(root: &Path, data_home: &Path) {
 
 /// The cache this computer's daemon keeps ([`PackageCache::this_device`]).
 static CACHE: OnceLock<Arc<PackageCache>> = OnceLock::new();
+
+/// Whether the packages installed here before this daemon started were compiled for it: once
+/// the cache exists, every caller shares the one pass.
+static COMPILED_AT_START: OnceLock<()> = OnceLock::new();
 
 /// Record in this daemon's cache that `app` was opened: the one place last use is recorded. A
 /// daemon that keeps no cache records nothing.

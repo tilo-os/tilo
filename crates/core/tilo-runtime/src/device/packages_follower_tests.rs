@@ -879,6 +879,61 @@ fn an_install_compiles_the_modules_the_app_runs() {
     }
 }
 
+/// A device that starts over packages already installed — a test device's apps, another
+/// process's install — compiles them as it starts: the cache is filled with no install to fill
+/// it, and the app that opens first reads machine code it never compiled.
+#[test]
+fn a_start_compiles_the_packages_installed_before_it() {
+    const APP: &str = "so.tilo.start-compiled";
+    let dir = tempfile::tempdir().unwrap();
+    for sub in ["apps", "config", "cache", "installed-data", "start-data"] {
+        std::fs::create_dir_all(dir.path().join(sub)).unwrap();
+    }
+    let mut env = tilo_test_env::ScopedEnv::new();
+    let configure = |env: &mut tilo_test_env::ScopedEnv, data: &str| {
+        env.remove("TILO_APPS_SYSTEM_DIR")
+            .set("TILO_APPS_DATA_DIR", dir.path().join("apps"))
+            .set("TILO_STORE_CONFIG_DIR", dir.path().join("config"))
+            .set("TILO_STORE_CACHE_DIR", dir.path().join("cache"))
+            .set("XDG_DATA_HOME", dir.path().join(data));
+    };
+    // The install, compiled into the device that made it.
+    configure(&mut env, "installed-data");
+    let root = dir.path().join("apps");
+    let cache = PackageCache::new(
+        &ed25519_dalek::SigningKey::from_bytes(&[9; 32]),
+        true,
+        &root,
+        Arc::new(DeviceContent::at(&dir.path().join("content"))),
+    );
+    let tapp = author_tilolang(APP, "1.0.0");
+    let release = release_of(APP, "1.0.0", &tapp);
+    let registries = Registry::start(APP, "1.0.0", &tapp, tapp.clone()).listed();
+    cache.fetch_offered(&release, &TrustLists::default(), &registries);
+    let installed = package_store::Catalog::at(&root, None)
+        .find(APP)
+        .unwrap()
+        .expect("the app installed");
+    let modules = super::super::compiled::payload_modules(&installed.payload_root);
+    assert_eq!(modules.len(), 2, "its module and its import");
+    // A device that starts over that store has a cache of its own, holding none of them.
+    configure(&mut env, "start-data");
+    let start = dir.path().join("start-data").join(super::super::compiled::DIR);
+    for module in &modules {
+        assert!(
+            tilo_wasm_aot::kept_in(&start, module).is_none(),
+            "the device that starts over the store compiled nothing yet"
+        );
+    }
+    super::super::compiled::compile_installed(&root);
+    for module in &modules {
+        assert!(
+            tilo_wasm_aot::kept_in(&start, module).is_some(),
+            "the start compiled every module the installed app runs, its import among them"
+        );
+    }
+}
+
 /// The runtime package of `runtime`, sealed as `pack-runtime-package.sh` seals one: a signed
 /// bundle of the program a runtime is, in a `kind = "runtime"` package named by its root.
 fn runtime_package(dir: &std::path::Path, runtime: &str) -> Vec<u8> {

@@ -115,6 +115,42 @@ pub(crate) fn module_parts(manifest: &Path, payload: &Path, runtimes: &Path) -> 
     modules
 }
 
+/// Compile every package the store at `root` holds into this device's cache, as an install
+/// does: what was installed while no daemon ran — a test device's apps, another process's
+/// install, a store carried in — is machine code by the time its first open asks, rather than a
+/// parse the running app pays for. A module the cache already holds is a lookup.
+pub(crate) fn compile_installed(root: &Path) {
+    let Some(compiler) = compiler() else {
+        return;
+    };
+    let catalog = package_store::Catalog::at(root, package_store::SystemStore::from_env());
+    let Ok(packages) = catalog.list() else {
+        return;
+    };
+    let runtimes = runtime_bundle::bundle_root().unwrap_or_default();
+    let listed = packages.len();
+    let (mut modules, mut cold) = (0_usize, 0_usize);
+    for package in packages {
+        let (total, lacked) = compile_package(
+            &compiler,
+            &package.id,
+            &package.manifest_path,
+            &package.payload_root,
+            &runtimes,
+        );
+        modules = modules.saturating_add(total);
+        cold = cold.saturating_add(lacked);
+    }
+    tracing::info!(
+        root = %root.display(),
+        system = ?package_store::layout::system_data_dir(),
+        listed,
+        modules,
+        cold,
+        "the packages installed before this start are compiled"
+    );
+}
+
 /// Compile `package`'s modules into `cache`: the ones it does not hold yet, side by side. A
 /// module that does not compile is said and left to run interpreted. Answers how many modules
 /// the package carries and how many the cache lacked, so a caller can say what an install or an
