@@ -26,6 +26,7 @@ that declares it and builds for wasm32 (the page's lints) is planned apart, for 
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import platform
@@ -94,10 +95,27 @@ MAIN = "fn main() {}\n"
 BUILD = "fn main() {}\n"
 
 
+@functools.lru_cache(maxsize=1)
+def local_cargo() -> str:
+    """Real local cargo binary for offline metadata and `--unit-graph` queries.
+
+    Bypass any PATH shim (such as `~/.local/bin/cargo` forwarding `cargo check`/`cargo test` to
+    `t cargo`) so `--unit-graph` resolves locally in ~1s instead of queuing remotely on `t`.
+    """
+    if shutil.which("rustup"):
+        found = subprocess.run(
+            ["rustup", "which", "cargo"],
+            capture_output=True, text=True, check=False,
+        )
+        if found.returncode == 0 and found.stdout.strip():
+            return found.stdout.strip()
+    return "cargo"
+
+
 def workspace(root: Path) -> set[str]:
     """The names of the workspace's members at `root`."""
     meta = json.loads(subprocess.run(
-        ["cargo", "metadata", "--offline", "--no-deps", "--format-version", "1"],
+        [local_cargo(), "metadata", "--offline", "--no-deps", "--format-version", "1"],
         cwd=root, check=True, capture_output=True, text=True).stdout)
     members = set(meta["workspace_members"])
     return {p["name"] for p in meta["packages"] if p["id"] in members}
@@ -135,7 +153,7 @@ def planned(root: Path) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     selected, and gives tilo-media those features where it is built for the host as well, so a
     member resolved differently whether tilo-media was selected beside it or not."""
     members = workspace(root)
-    command = ["cargo", "test", "--no-run", "--offline", "--workspace"]
+    command = [local_cargo(), "test", "--no-run", "--offline", "--workspace"]
     for name in sorted(members - unified(members) - {NAME}):
         command += ["--exclude", name]
     command += ["--unit-graph", "-Z", "unstable-options"]
@@ -183,7 +201,7 @@ def planned_wasm(root: Path, members: set[str]) -> tuple[dict[str, set[str]], di
     `cargo check --target wasm32-unknown-unknown` over their packages: those built for wasm32, and
     those built for the host. This package's manifest is the bare one while it plans, so what it
     enabled before never counts as resolved."""
-    command = ["cargo", "check", "--offline", "--target", WASM, "--workspace"]
+    command = [local_cargo(), "check", "--offline", "--target", WASM, "--workspace"]
     for name in sorted(members - page_packages()):
         command += ["--exclude", name]
     command += ["--unit-graph", "-Z", "unstable-options"]
@@ -203,7 +221,7 @@ def planned_wasm(root: Path, members: set[str]) -> tuple[dict[str, set[str]], di
 def resolved_wasm(root: Path) -> tuple[dict[str, str], dict[str, str]]:
     """The dependency lines of the wasm32 families' whole build, as [`resolved`] writes the host's."""
     meta = json.loads(subprocess.run(
-        ["cargo", "metadata", "--offline", "--format-version", "1"],
+        [local_cargo(), "metadata", "--offline", "--format-version", "1"],
         cwd=root, check=True, capture_output=True, text=True).stdout)
     packages = {p["id"]: p for p in meta["packages"]}
     members = set(meta["workspace_members"])
@@ -220,7 +238,7 @@ def resolved(root: Path, target: str) -> tuple[dict[str, str], dict[str, str]]:
     resolves them with only its own packages' dev-dependencies, which the whole workspace has all
     of."""
     meta = json.loads(subprocess.run(
-        ["cargo", "metadata", "--offline", "--format-version", "1", "--filter-platform", target],
+        [local_cargo(), "metadata", "--offline", "--format-version", "1", "--filter-platform", target],
         cwd=root, check=True, capture_output=True, text=True).stdout)
     packages = {p["id"]: p for p in meta["packages"]}
     members = set(meta["workspace_members"])
