@@ -336,11 +336,14 @@ async fn a_page_fetches_the_surface_the_history_it_holds_was_written_with_and_de
     );
 }
 
-/// The server's agents join a workspace as the server's own device, with nothing kept from
-/// before it last started. A note an older version of its app wrote is decided once that device
-/// has the version's surface, which the server's content keeps and answers its own device with.
+/// A device of the person's joins a workspace on their server with nothing kept from before,
+/// as one the server's agents run on does. A note an older version of its app wrote is decided
+/// once that device has the version's compiled declaration, which the server's content keeps
+/// and answers it with. The device dials under a key of its own: a session under the server's own key would dial
+/// the server's own endpoint, which no device does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_server_s_own_device_decides_what_an_older_version_wrote_from_its_server_s_surfaces() {
+async fn a_device_of_the_persons_decides_what_an_older_version_wrote_once_the_servers_content_answers()
+ {
     let started = started().await;
     let laptop = enrol(&started.root, "laptop", DeviceCapabilities::primary());
     let laptop = Box::pin(joined(&started, laptop)).await;
@@ -356,13 +359,12 @@ async fn the_server_s_own_device_decides_what_an_older_version_wrote_from_its_se
         .map(|note| write_history(&laptop, note, &started.surface))
         .collect();
 
-    // The server's own device joins with an empty replica, handed the workspace's keys, as
-    // the server's agents are.
-    let device = &started.server_device;
+    // The agents' device joins with an empty copy, handed the workspace's keys.
+    let device = enrol(&started.root, "agents", DeviceCapabilities::member());
     let agents = start_peer(
         started.server.iroh(),
         device.cert.clone(),
-        device.cert.clone(),
+        started.server_device.cert.clone(),
         device.key.clone(),
     );
     agents
