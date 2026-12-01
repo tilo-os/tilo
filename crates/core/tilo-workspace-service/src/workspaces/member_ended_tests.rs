@@ -173,6 +173,31 @@ async fn a_deletion_the_owner_did_not_sign_keeps_the_copy() {
     );
 }
 
+/// A deletion signed with an agent's grant the owner certified, even one reaching all their
+/// workspaces, acts for the owner and ends nothing: the device keeps its copy, readable, marked as
+/// one its host no longer admits it to.
+#[tokio::test]
+async fn a_deletion_an_agents_grant_signed_keeps_the_copy() {
+    let away = away("Asked", 49).await;
+    let grant = device_cert(
+        &SigningKey::from_bytes(&OWNER_ROOT),
+        "agent",
+        DeviceCapabilities::agent_grant(tilo_user_identity::AgentScope::AllWorkspaces),
+    );
+    let by_grant = deletion_at(grant, &away.workspace, tilo_clock::unix_now_ns());
+    away.serving
+        .workspaces()
+        .delete(&away.workspace, Some(by_grant))
+        .await
+        .expect("the host keeps what it was handed");
+
+    let member = back(&away, Status::NotAdmitted).await;
+    assert!(
+        still_readable(&member, &away.workspace, "Asked").await,
+        "the copy stays, and what it holds reads"
+    );
+}
+
 /// A revocation of `phone`, the owner's device, signed by the owner's root now.
 fn revoked(phone: &DeviceCert) -> tilo_user_identity::RevocationEntry {
     let mut revocation = tilo_user_identity::RevocationEntry {

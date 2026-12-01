@@ -460,21 +460,13 @@ impl Server {
         workspace: &str,
         invocation: tilo_actions::InvocationId,
     ) -> Result<(), ServerError> {
-        let Some(id) = tilo_server_protocol::WorkspaceId::parse(workspace) else {
+        if tilo_server_protocol::WorkspaceId::parse(workspace).is_none() {
             return Err(ServerError::NotFound);
-        };
+        }
+        // A key signs no deletion: it acts for the person, who is asked, and a device of theirs
+        // signs the deletion their members' devices act on.
         let mut arguments = Map::new();
         arguments.insert("workspace".into(), json!(workspace));
-        // Signed by the person's key, which the server's owner check stands behind: the delete
-        // of a workspace that is not the person's own is refused, and the deletion with it.
-        let deletion = connection
-            .key
-            .deletion(id, tilo_clock::unix_now_ns())
-            .map_err(ServerError::Unavailable)?;
-        let deletion = deletion
-            .to_hex()
-            .map_err(|error| ServerError::Unavailable(error.to_string()))?;
-        arguments.insert("deletion".into(), json!(deletion));
         connection
             .device
             .server_action_as(

@@ -263,6 +263,11 @@ impl PeerGovernance<'_> {
         if self.signer_revoked(&op.author) {
             return Err("its author's device was revoked".into());
         }
+        // Only a device of the author's own ends a membership another device acts on: an agent's
+        // grant or a key confined to some of what its person holds does not.
+        if !op.author.signs_endings() {
+            return Err("its author is not a device of its person's own".into());
+        }
         self.peer
             .core
             .workspace_doc

@@ -123,26 +123,6 @@ impl GrantKey {
         })
     }
 
-    /// The person deleting `workspace` at `at_ns`, signed by this key: what their workspace's
-    /// members' devices check against the owner their copies name, so only the owner's deletion
-    /// ends their copies.
-    ///
-    /// # Errors
-    /// The certificate does not encode.
-    pub fn deletion(
-        &self,
-        workspace: tilo_server_protocol::WorkspaceId,
-        at_ns: u64,
-    ) -> Result<tilo_server_protocol::ended::WorkspaceDeletion, String> {
-        tilo_server_protocol::ended::WorkspaceDeletion::signed(
-            workspace,
-            at_ns,
-            self.cert.clone(),
-            &self.key,
-        )
-        .map_err(|error| error.to_string())
-    }
-
     /// A grant as the store keeps it: the key's 32 secret bytes and the
     /// certificate's canonical encoding. Not checked against the clock: a
     /// kept grant that expired is still read, to be refused where it is used.

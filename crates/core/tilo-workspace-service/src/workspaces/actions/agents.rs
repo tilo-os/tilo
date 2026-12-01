@@ -286,36 +286,51 @@ impl Workspaces {
         operation: &Operation<'_>,
         (arguments, approved): (&serde_json::Map<String, Value>, bool),
     ) -> Result<(), ActionCallError> {
-        if is_the_person(caller, certificate, workspace_id) {
+        // A workspace's deletion ends every member's copy of it, which only a device of the
+        // person's own signs: a key they made for their programs acts as them, and still asks
+        // them, so the device they answer on signs it.
+        let the_person = is_the_person(caller, certificate, workspace_id);
+        if the_person
+            && (certificate.signs_endings()
+                || operation.action != tilo_server_protocol::workspaces::DELETE_WORKSPACE)
+        {
             return Ok(());
         }
-        if caller.acting().agent_id().is_none() {
+        if !the_person && caller.acting().agent_id().is_none() {
             return Err(ActionCallError::UnknownAction);
         }
         let now = tilo_clock::unix_now_ns();
-        let granted = match self
-            .agent_grants(workspace_id, caller)
-            .await
-            .answer(operation, now)
-        {
-            Answer::Allow => true,
-            Answer::Deny => {
-                return Err(ActionCallError::Refused {
-                    reason: format!(
-                        "this agent may not {} here; its person allows it in the workspace's \
-                         settings, under Agents",
-                        operation.label.to_lowercase()
-                    ),
-                });
-            }
-            Answer::Ask => certificate_grants(caller, certificate, workspace_id, operation),
-        };
+        let granted = !the_person
+            && match self
+                .agent_grants(workspace_id, caller)
+                .await
+                .answer(operation, now)
+            {
+                Answer::Allow => true,
+                Answer::Deny => {
+                    return Err(ActionCallError::Refused {
+                        reason: format!(
+                            "this agent may not {} here; its person allows it in the workspace's \
+                             settings, under Agents",
+                            operation.label.to_lowercase()
+                        ),
+                    });
+                }
+                Answer::Ask => certificate_grants(caller, certificate, workspace_id, operation),
+            };
         // What its contract has confirmed first waits for the person's yes, whatever the agent's
         // grants allow it.
         if approved || (granted && !operation.confirms) {
             return Ok(());
         }
-        let place = match workspace_id {
+        // A delete is on the workspace it deletes, not the one it was asked in: the person
+        // reads which one goes.
+        let named = arguments
+            .get("workspace")
+            .and_then(Value::as_str)
+            .filter(|_| operation.action == tilo_server_protocol::workspaces::DELETE_WORKSPACE)
+            .and_then(WorkspaceId::parse);
+        let place = match named.or(workspace_id) {
             Some(id) => self.workspace_name(id).await,
             None => None,
         };

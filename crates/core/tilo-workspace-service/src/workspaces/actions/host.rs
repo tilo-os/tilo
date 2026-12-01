@@ -477,6 +477,82 @@ fn deletion_of(
         .transpose()
 }
 
+impl Workspaces {
+    /// Delete the workspace `args` names, as `device` asked in `request`, already permitted to:
+    /// with the deletion its members' devices act on, carried or signed here.
+    async fn delete_invoke(
+        &self,
+        device: &DeviceCert,
+        request: &InvokeRequest,
+        args: &Args,
+    ) -> Result<Value, ActionCallError> {
+        let workspace = args.required_text("workspace")?;
+        let deletion = match deletion_of(args)? {
+            Some(deletion) if !deletion.signer.signs_endings() => {
+                return Err(ActionCallError::refused(
+                    tilo_server_protocol::ended::DeletionError::NotADevice.to_string(),
+                ));
+            }
+            Some(deletion) => Some(deletion),
+            // This device deletes it itself, or its person said yes to a delete asked for them:
+            // it signs the deletion when it is a device of theirs.
+            None if request.approval().is_some()
+                || device.device_public_key == self.device_cert().device_public_key =>
+            {
+                self.deletion_signed_here(workspace).await?
+            }
+            None => None,
+        };
+        self.delete(workspace, deletion)
+            .await
+            .map_err(ActionCallError::refused)?;
+        Ok(serde_json::json!({ "deleted": workspace }))
+    }
+
+    /// The deletion of `workspace` this device signs, as its person deletes it here or says yes
+    /// to a delete asked for them: `None` where this device is not one of the workspace's owner's
+    /// own, whose deletion its members' devices act on. Its members then keep their copies,
+    /// marked as ones the host no longer admits them to.
+    async fn deletion_signed_here(
+        &self,
+        workspace: &str,
+    ) -> Result<Option<tilo_server_protocol::ended::WorkspaceDeletion>, ActionCallError> {
+        let device = self.device_cert();
+        let Some(id) = WorkspaceId::parse(workspace) else {
+            return Ok(None);
+        };
+        let Some(held) = self.held(id).await else {
+            return Ok(None);
+        };
+        let owner = held
+            .lock()
+            .await
+            .peer()
+            .governance()
+            .owner_user_public_key();
+        if owner != device.user_public_key
+            || !device.signs_endings()
+            || !device.capabilities.can_own_workspaces
+        {
+            return Ok(None);
+        }
+        let at = tilo_clock::unix_now_ns();
+        let bytes = tilo_server_protocol::ended::WorkspaceDeletion::signing_bytes(id, at, device)
+            .map_err(|error| ActionCallError::unavailable(error.to_string()))?;
+        let signature = self
+            .signer()
+            .sign(bytes)
+            .await
+            .map_err(|error| ActionCallError::unavailable(error.0))?;
+        Ok(Some(tilo_server_protocol::ended::WorkspaceDeletion {
+            workspace: id,
+            deleted_at_ns: at,
+            signer: device.clone(),
+            signature,
+        }))
+    }
+}
+
 /// Deleting a workspace: the workspace, and the deletion its owner's device signed, which the host
 /// keeps and hands to the devices of the people it had.
 fn delete_params() -> Vec<ActionParam> {
@@ -847,11 +923,7 @@ impl Workspaces {
             ServiceOperation::DeleteOwnWorkspace => {
                 self.authorize(device, None, WorkspaceOp::Host(operation), now)
                     .map_err(|error| ActionCallError::refused(error.to_string()))?;
-                let workspace = args.required_text("workspace")?;
-                self.delete(workspace, deletion_of(&args)?)
-                    .await
-                    .map_err(ActionCallError::refused)?;
-                Ok(serde_json::json!({ "deleted": workspace }))
+                self.delete_invoke(device, request, &args).await
             }
             ServiceOperation::BranchOwnWorkspace => {
                 self.authorize(device, None, WorkspaceOp::Host(operation), now)

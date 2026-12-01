@@ -2021,6 +2021,16 @@ impl DeviceCert {
             && !self.capabilities.workspace_service
     }
 
+    /// Whether this certificate signs an ending of a workspace (its deletion, or a removal from
+    /// its membership) that other devices act on: a device of the person's own the root signed
+    /// ([`Self::is_root_signed_device`]). An agent's grant, a key the person made for their
+    /// programs, a stand-in or any key confined to some of what the person holds acts for them
+    /// within its reach, and ends nothing a device of theirs keeps.
+    #[must_use]
+    pub fn signs_endings(&self) -> bool {
+        self.is_root_signed_device()
+    }
+
     /// Whether `self` is `held` reissued for the same device by the same
     /// person's root, later, granting nothing more: the one certificate that
     /// replaces another instead of adding a device. Validity and signature

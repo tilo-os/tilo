@@ -60,6 +60,11 @@ pub enum DeletionError {
     /// Its signer is no device of the workspace's owner.
     #[error("the deletion is not signed by a device of the workspace's owner")]
     NotTheOwner,
+    /// Its signer is a key the owner certified for less than a device of theirs: an agent's
+    /// grant, a key for their programs, or one confined to some of what they hold. Only a device
+    /// of the owner's own ends a workspace for its members.
+    #[error("the deletion is not signed by a device of the workspace's owner's own")]
+    NotADevice,
     /// Its signer's device was revoked: whenever the deletion says it was made, a device that
     /// was stolen or lost signs whatever time it likes.
     #[error("the deletion's signer device was revoked")]
@@ -134,8 +139,8 @@ impl WorkspaceDeletion {
 
     /// Whether this deletion ends `workspace`, whose owner's root is `owner`, as a device holding
     /// a copy of it judges at `now_ns` with the revocations it holds: it names the workspace, its
-    /// signer is a device of the owner's, certified when it deleted and never revoked, and the
-    /// signature is that device's.
+    /// signer is a device of the owner's own that may delete their workspaces, certified when it
+    /// deleted and never revoked, and the signature is that device's.
     ///
     /// # Errors
     ///
@@ -152,6 +157,9 @@ impl WorkspaceDeletion {
         }
         if self.signer.user_public_key != *owner {
             return Err(DeletionError::NotTheOwner);
+        }
+        if !self.signer.signs_endings() || !self.signer.capabilities.can_own_workspaces {
+            return Err(DeletionError::NotADevice);
         }
         // Refused at any time, not as of when it says it deleted: that time is the signer's word.
         if revocations.refuses(&self.signer) {
@@ -211,14 +219,21 @@ mod tests {
     use super::*;
 
     fn device(root: &ed25519_dalek::SigningKey) -> (ed25519_dalek::SigningKey, DeviceCert) {
+        certified(root, tilo_user_identity::DeviceCapabilities::member())
+    }
+
+    fn certified(
+        root: &ed25519_dalek::SigningKey,
+        capabilities: tilo_user_identity::DeviceCapabilities,
+    ) -> (ed25519_dalek::SigningKey, DeviceCert) {
         let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
         let mut cert = DeviceCert {
             user_public_key: root.verifying_key().to_bytes(),
             device_public_key: key.verifying_key().to_bytes(),
             device_label: "phone".into(),
-            capabilities: tilo_user_identity::DeviceCapabilities::member(),
+            capabilities,
             issued_at_ns: 1,
-            expires_at_ns: None,
+            expires_at_ns: Some(3_600_000_000_000),
             signature: [0; 64],
             issuer: None,
         };
@@ -301,6 +316,41 @@ mod tests {
                 ahead.verify(workspace, &owners_root, &RevocationList::new(), now),
                 Err(DeletionError::Future)
             );
+        }
+
+        phase nor_a_key_the_owner_certified_for_less_than_a_device;
+        {
+            use tilo_user_identity::{AgentScope, DeviceCapabilities};
+            let Setting { owners_root, workspace, now, .. } = setting();
+            let owner = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+            for (capabilities, what) in [
+                (DeviceCapabilities::agent_grant(AgentScope::AllWorkspaces), "an agent's grant"),
+                (
+                    DeviceCapabilities::agent_grant(AgentScope::Workspace(*workspace.as_uuid().as_bytes())),
+                    "an agent's grant for that one workspace",
+                ),
+                (DeviceCapabilities::server_key_grant(), "a key the owner made for their programs"),
+                (
+                    DeviceCapabilities { stand_in: true, ..DeviceCapabilities::nothing() },
+                    "a stand-in",
+                ),
+                (
+                    DeviceCapabilities {
+                        workspace: Some(*workspace.as_uuid().as_bytes()),
+                        ..DeviceCapabilities::nothing()
+                    },
+                    "a device confined to that workspace",
+                ),
+                (DeviceCapabilities::nothing(), "a device that may not delete workspaces"),
+            ] {
+                let (key, cert) = certified(&owner, capabilities);
+                let deletion = WorkspaceDeletion::signed(workspace, now, cert, &key).unwrap();
+                assert_eq!(
+                    deletion.verify(workspace, &owners_root, &RevocationList::new(), now),
+                    Err(DeletionError::NotADevice),
+                    "{what} ends nothing of the owner's"
+                );
+            }
         }
 
         phase nor_a_device_its_owner_revoked;
