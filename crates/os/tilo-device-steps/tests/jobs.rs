@@ -54,6 +54,7 @@ fn setup() -> (tempfile::TempDir, String) {
         "os/components.toml",
         "os/scripts/install-components.py",
         "os/usr/libexec/tilo-session",
+        "os/usr/lib/systemd/system/tilo-account-session@.service",
         "os/usr/share/tilo/system-interfaces.toml",
         "tools/font-catalog.py",
     ] {

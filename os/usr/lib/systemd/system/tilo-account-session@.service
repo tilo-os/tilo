@@ -1,0 +1,40 @@
+# One account's desktop without a person at a greeter: a PAM login for the
+# account %i through greetd's PAM stack, then the session entry point greetd
+# runs. pam_tilo tells the device's daemon who signed in, exactly as for a
+# greetd login, so the session is linked to that person.
+#
+# A board runs it while no display is connected (tilo-seat-session), and the
+# device's steps run one for each account they make. It starts headless; the
+# device's steps move it to a seat with a drop-in that sets
+# TILO_SESSION_BACKEND=drm and XDG_SEAT (and VT 1 for seat0). Every image ships
+# this file unchanged: what a dev image adds to a session, tilo-session reads
+# from the image itself.
+[Unit]
+Description=Tilo session for %i
+After=systemd-user-sessions.service systemd-logind.service tilo-runtime.service
+Wants=systemd-logind.service
+
+[Service]
+Type=simple
+User=%i
+PAMName=greetd
+# Match a greetd session, which runs with no ambient capabilities: greetd's
+# worker calls setuid() after pam_open_session, and that uid switch clears
+# the ambient set pam_systemd grants. A PAMName= unit re-raises it after its
+# own uid switch, so drop the one capability pam_systemd adds (it also makes
+# bwrap refuse to start apps directly from the compositor).
+CapabilityBoundingSet=~CAP_WAKE_ALARM
+# A greetd session runs in a login user's domain; a system unit would otherwise
+# run as unconfined_service_t.
+SELinuxContext=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023
+Environment=TILO_SESSION_BACKEND=headless
+Environment=XDG_SESSION_TYPE=wayland
+Environment=XDG_SESSION_CLASS=user
+Environment=XDG_SESSION_DESKTOP=tilo
+Environment=LIBSEAT_BACKEND=logind
+# PAM moves the process into session-N.scope, so `journalctl -u` does not
+# see its output; the session's log is read by this identifier instead.
+SyslogIdentifier=tilo-session-%i
+ExecStart=/usr/libexec/tilo-session --backend ${TILO_SESSION_BACKEND}
+Restart=always
+RestartSec=2

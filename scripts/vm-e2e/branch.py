@@ -795,7 +795,7 @@ SYNC_LOG = ("info,tilo_session::sync=debug,tilo_session::layout=debug,"
 def log_sync(vm: TiloVm) -> None:
     """Have the person's session log its sync at debug from its next start on."""
     vm.root_exec(
-        "d=/etc/systemd/system/tilo-vm-session@me.service.d; mkdir -p $d && "
+        "d=/etc/systemd/system/tilo-account-session@tds-me.service.d; mkdir -p $d && "
         f"printf '[Service]\\nEnvironment=RUST_LOG={SYNC_LOG}\\n' > $d/90-e2e-sync-log.conf && "
         "systemctl daemon-reload", timeout=60, check=False)
 

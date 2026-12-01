@@ -18,15 +18,9 @@ pub const LAYERS_DROPIN: &str = "50-tilo-vm-layers.conf";
 pub const SEAT_DROPIN: &str = "50-tilo-vm-seat.conf";
 pub const GREETER_UNIT: &str = "greetd.service";
 
-pub fn session_unit(account: &str) -> String {
-    format!("tilo-vm-session@{account}.service")
-}
-
-/// Where an account session's control socket is: the `RuntimeDirectory=` of `tilo-vm-session@<account>`.
-pub fn control_socket(account: &str) -> PathBuf {
-    std::path::Path::new("/run/tilo-vm")
-        .join(account)
-        .join("control.sock")
+/// The session the image runs for `user` without a greeter: the same PAM login a greetd sign-in is.
+pub fn session_unit(user: &str) -> String {
+    format!("tilo-account-session@{user}.service")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +31,9 @@ pub struct Session {
     /// Units besides `unit` and the user manager that run the session's processes; they get the
     /// layers too.
     pub units: Vec<String>,
-    pub control_socket: PathBuf,
+    /// The compositor's control socket; `None` where a dev image's login puts it, in the user's
+    /// runtime directory, which is known once the user is.
+    pub control_socket: Option<PathBuf>,
     /// An account's session stands in for a greetd login and is checked to be equivalent to one; the
     /// device's own session is the production one.
     pub stand_in: bool,
@@ -74,16 +70,16 @@ impl AccountEntry {
                 unit: device.unit.clone(),
                 user,
                 units: device.units.clone(),
-                control_socket: device.control_socket.clone(),
+                control_socket: Some(device.control_socket.clone()),
                 stand_in: false,
                 login: device.login.clone(),
             },
             _ => Session {
                 account: self.name.clone(),
-                unit: session_unit(&self.name),
+                unit: session_unit(&user),
                 user,
                 units: Vec::new(),
-                control_socket: control_socket(&self.name),
+                control_socket: None,
                 stand_in: true,
                 login: None,
             },
@@ -468,14 +464,14 @@ pub fn seat_dropin(record: &AccountEntry) -> Option<String> {
     if record.seat0.is_some() {
         return Some(format!(
             "{header}[Unit]\nConflicts={GREETER_UNIT}\nAfter={GREETER_UNIT}\n\n[Service]\n\
-             Environment=TILO_VM_BACKEND=drm XDG_SEAT=seat0 XDG_VTNR=1\n\
+             Environment=TILO_SESSION_BACKEND=drm XDG_SEAT=seat0 XDG_VTNR=1\n\
              TTYPath=/dev/tty1\nTTYReset=yes\nTTYVHangup=yes\nTTYVTDisallocate=yes\n\
              StandardInput=tty-fail\nStandardOutput=journal\nStandardError=journal\n"
         ));
     }
     match (&record.seat, record.kind) {
         (Some(seat), AccountKind::Headful) => Some(format!(
-            "{header}[Service]\nEnvironment=TILO_VM_BACKEND=drm XDG_SEAT={seat}\n"
+            "{header}[Service]\nEnvironment=TILO_SESSION_BACKEND=drm XDG_SEAT={seat}\n"
         )),
         _ => None,
     }
@@ -501,10 +497,9 @@ pub fn identity_environment(
     if !record.device_identity {
         return apply.account_identity_environment(&session.user);
     }
-    // A compositor with a control socket skips first use unless told to keep it, and the account unit
-    // hands every session that socket, so `tilo-session` does not add the marker it gives a dev
-    // image's own login. This VM's person is that login: its first session goes through onboarding,
-    // which the step then presses through.
+    // A compositor with a control socket skips first use unless told to keep it. This VM's person is
+    // the machine's own login: its first session goes through onboarding, which the step then
+    // presses through, so its drop-in says to keep it whatever the image's wrapper sets.
     Ok(DEVICE_FIRST_USE_ENVIRONMENT.to_owned())
 }
 
@@ -907,7 +902,10 @@ impl RecordingApply {
             device: Some(DeviceSession {
                 unit: format!("tilo-board-headless-session@{account}.service"),
                 account: account.to_owned(),
-                units: vec!["tilo-board-drm-session.service".into()],
+                units: vec![
+                    "tilo-board-drm-session.service".into(),
+                    session_unit(account),
+                ],
                 control_socket: PathBuf::from("/run/user/1000/tilo-session/test-control.sock"),
                 login: None,
             }),
@@ -1445,7 +1443,7 @@ mod tests {
             }
             assert!(check_scope(&account, "music", info).is_err());
             let layers = [PathBuf::from("/var/lib/tilo-vm/layers/h1")];
-            let key = (session_unit("cpu"), LAYERS_DROPIN.into());
+            let key = (session_unit("tds-cpu"), LAYERS_DROPIN.into());
             for (g, enabled) in [(&traced, true), (&plain, false), (&traced, true)] {
                 activate(
                     &mut apply,
@@ -1465,7 +1463,7 @@ mod tests {
                     !apply.dropins[&(user_unit(60_001), LAYERS_DROPIN.into())]
                         .contains("TILO_VM_FRAME_CPU_TRACE")
                 );
-                for unit in [session_unit("cpu"), user_unit(60_001)] {
+                for unit in [session_unit("tds-cpu"), user_unit(60_001)] {
                     assert!(apply.dropins[&(unit, LAYERS_DROPIN.into())].contains(
                         "Environment=\"TILO_IDENTITY_ROOT=/home/tds-cpu/.local/share/tilo/test-identity\"\n"
                     ));
@@ -1491,7 +1489,7 @@ mod tests {
                     SessionChange::Ensure,
                 )
                 .unwrap();
-                let dropin = &apply.dropins[&(session_unit("a"), LAYERS_DROPIN.into())];
+                let dropin = &apply.dropins[&(session_unit("tds-a"), LAYERS_DROPIN.into())];
                 assert_eq!(dropin.contains("TILO_IDENTITY_ROOT"), private, "{dropin}");
                 // Only the person's session keeps the onboarding a control
                 // socket would otherwise skip.
@@ -1833,22 +1831,22 @@ mod tests {
                 [
                     "ensure_user tds-a",
                     "write_dropin user@60001.service 50-tilo-vm-layers.conf",
-                    "write_dropin tilo-vm-session@a.service 50-tilo-vm-layers.conf",
+                    "write_dropin tilo-account-session@tds-a.service 50-tilo-vm-layers.conf",
                     "reload",
-                    "stop tilo-vm-session@a.service",
+                    "stop tilo-account-session@tds-a.service",
                     "restart user@60001.service",
-                    "start tilo-vm-session@a.service",
+                    "start tilo-account-session@tds-a.service",
                 ]
             );
             assert!(actions.contains(&Action::StartUnit {
-                unit: "tilo-vm-session@a.service".into()
+                unit: "tilo-account-session@tds-a.service".into()
             }));
             let dropin =
                 &apply.dropins[&("user@60001.service".to_string(), LAYERS_DROPIN.to_string())];
             assert!(dropin.contains(
                 "ExtensionDirectories=\nExtensionDirectories=/var/lib/tilo-vm/layers/h1\n"
             ));
-            for unit in ["user@60001.service", "tilo-vm-session@a.service"] {
+            for unit in ["user@60001.service", "tilo-account-session@tds-a.service"] {
                 assert!(apply.dropins[&(unit.into(), LAYERS_DROPIN.into())].contains(
                     "Environment=\"TILO_IDENTITY_ROOT=/home/tds-a/.local/share/tilo/test-identity\"\n"
                 ));
@@ -1863,7 +1861,12 @@ mod tests {
             let unit = "tilo-board-headless-session@tester.service";
             // An earlier activation bound a view into these units; a bound view
             // would keep the merged `/usr` from reaching the compositor.
-            for bound in ["user@1000.service", unit, "tilo-board-drm-session.service"] {
+            for bound in [
+                "user@1000.service",
+                unit,
+                "tilo-board-drm-session.service",
+                "tilo-account-session@tester.service",
+            ] {
                 apply.dropins.insert(
                     (bound.to_string(), LAYERS_DROPIN.to_string()),
                     "BindReadOnlyPaths=-/var/lib/tilo-vm/views/device/usr:/usr\n".into(),
@@ -1888,6 +1891,7 @@ mod tests {
                     "remove_dropin user@1000.service 50-tilo-vm-layers.conf",
                     &format!("remove_dropin {unit} 50-tilo-vm-layers.conf"),
                     "remove_dropin tilo-board-drm-session.service 50-tilo-vm-layers.conf",
+                    "remove_dropin tilo-account-session@tester.service 50-tilo-vm-layers.conf",
                     "reload",
                     &format!("stop {unit}"),
                     "restart user@1000.service",
@@ -1907,7 +1911,9 @@ mod tests {
             assert_eq!(session.user, "tester");
             assert_eq!(
                 session.control_socket,
-                PathBuf::from("/run/user/1000/tilo-session/test-control.sock")
+                Some(PathBuf::from(
+                    "/run/user/1000/tilo-session/test-control.sock"
+                ))
             );
             device.device = None;
             assert_eq!(device.session(), None);
@@ -2076,10 +2082,10 @@ mod tests {
                 2
             );
             let seat = &apply.dropins[&(
-                "tilo-vm-session@b.service".to_string(),
+                "tilo-account-session@tds-b.service".to_string(),
                 SEAT_DROPIN.to_string(),
             )];
-            assert!(seat.contains("TILO_VM_BACKEND=drm XDG_SEAT=seat-b"));
+            assert!(seat.contains("TILO_SESSION_BACKEND=drm XDG_SEAT=seat-b"));
         }
         {
             let mut apply = RecordingApply::default();
@@ -2099,7 +2105,7 @@ mod tests {
             let stop = apply
                 .calls
                 .iter()
-                .position(|c| c == "stop tilo-vm-session@b.service")
+                .position(|c| c == "stop tilo-account-session@tds-b.service")
                 .unwrap();
             let release = apply
                 .calls

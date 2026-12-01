@@ -1,7 +1,7 @@
 """The account's session unit, and a restart of it nobody asked for.
 
-The account's desktop runs as the system unit `tilo-vm-session@<account>.service`
-(crates/os/tilo-device-steps/data/tilo-vm-session@.service): its main process is
+The account's desktop runs as the system unit `tilo-account-session@tds-<account>.service`
+(os/usr/lib/systemd/system/tilo-account-session@.service): its main process is
 `tilo-session`, the wrapper that runs the compositor and exits when it does.
 `Restart=always` starts a fresh session two seconds later, with every window gone.
 Nothing else in the run would notice: the user journal P03 reads does not hold a
@@ -28,7 +28,7 @@ SHOW_FIELDS = ("NRestarts", "Result", "ExecMainCode", "ExecMainStatus", "MainPID
 
 
 def unit(account: str) -> str:
-    return f"tilo-vm-session@{account}.service"
+    return f"tilo-account-session@tds-{account}.service"
 
 
 def parse_show(text: str) -> dict[str, str]:
@@ -107,7 +107,7 @@ def dump_script(account: str) -> str:
     names the exit status), its panic reports, and the kernel's (a `segfault at` line names
     the faulting library), coredump's and the user manager's view of the same seconds."""
     u = shlex.quote(unit(account))
-    ident = shlex.quote(f"tilo-session-{account}")
+    ident = shlex.quote(f"tilo-session-tds-{account}")
     noise = r"tilo-sandbox-exec\|MESA\|tilo::launch_latency"
     return (
         f"u={u}; user=$(systemctl show -p User --value $u); uid=$(id -u \"$user\" 2>/dev/null); "
@@ -139,7 +139,7 @@ def dump_script(account: str) -> str:
         "echo '=== systemd-oomd'; journalctl -b -u systemd-oomd --no-pager -o short-precise 2>/dev/null "
         "| tail -n 20 | cut -c1-400; "
         "echo '=== system journal'; journalctl -b --no-pager -o short-precise 2>/dev/null "
-        "| grep -aE 'tilo-vm-session|systemd-coredump|oom|logind.*(Removed|Session)|tilo-device-' "
+        "| grep -aE 'tilo-account-session|systemd-coredump|oom|logind.*(Removed|Session)|tilo-device-' "
         "| tail -n 60 | cut -c1-400; "
         "echo '=== user manager'; journalctl -b _UID=$uid --no-pager -o short-precise 2>/dev/null "
         "| grep -aiE 'graphical-session|tilo-graphical|stopp|fail|killed|signal|dumped' | tail -n 60 | cut -c1-400; true"

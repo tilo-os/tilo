@@ -3,11 +3,13 @@
 #
 #   tilo-seat-session ACCOUNT SESSION_BIN
 #
-# With no display sink connected, SESSION_BIN runs with --backend headless as
-# a unit of the account's lingering user manager. When a sink connects, that
-# unit is stopped and SESSION_BIN runs with --backend drm as a PAM login on
-# seat0 and VT 1, with the properties tilo-vm-session@.service gives a seat0
-# slot. When the last sink disconnects, the session goes back to headless.
+# With no display sink connected, the account's session is
+# tilo-account-session@ACCOUNT.service: the image's PAM login for an account
+# without a greeter, headless, which tells the device's daemon who signed in as
+# every login does. When a sink connects, that unit is stopped and SESSION_BIN
+# runs with --backend drm as a PAM login on seat0 and VT 1, with the properties
+# tilo-account-session@.service gives a seat0 slot. When the last sink
+# disconnects, the session goes back to headless.
 # The compositor never changes backends itself, and the next session starts
 # only after the previous one is gone.
 #
@@ -50,7 +52,7 @@ poll_sec=${TILO_SEAT_POLL_SEC:-1}
 drm_retry_sec=${TILO_SEAT_DRM_RETRY_SEC:-30}
 drm_retry_max_sec=${TILO_SEAT_DRM_RETRY_MAX_SEC:-600}
 drm_stable_sec=${TILO_SEAT_DRM_STABLE_SEC:-60}
-headless_unit=tilo-board-session
+headless_unit="tilo-account-session@$account.service"
 drm_unit=tilo-board-drm-session
 
 home=$("$getent_bin" passwd "$account" | cut -d: -f6 || true)
@@ -64,7 +66,7 @@ esac
 uid=$("$id_bin" -u "$account")
 gid=$("$id_bin" -g "$account")
 
-# The user manager sets no XDG base directories. Without XDG_STATE_HOME the
+# The drm login's unit sets no XDG base directories. Without XDG_STATE_HOME the
 # compositor keeps collaboration history in memory only. Created as the
 # account, not as root: `install -d` follows a symlinked `.local` or
 # `.config`, and this runs again on every restart of a session the account
@@ -115,7 +117,7 @@ start_backend() {
   # was stopped while it was starting one) holds the unit name, and
   # systemd-run would refuse the new one: it ends first.
   "$systemctl_bin" stop "$drm_unit.service" 2>/dev/null || true
-  "$systemctl_bin" --user --machine="$account@" stop "$headless_unit.service" 2>/dev/null || true
+  "$systemctl_bin" stop "$headless_unit" 2>/dev/null || true
   if [ "$current" = drm ]; then
     drm_started=$SECONDS
     # The PAM login takes VT 1, which the console getty holds while the
@@ -139,10 +141,9 @@ start_backend() {
       "${session_env[@]}" \
       -- "$session_bin" --backend drm &
   else
-    "$systemd_run" --quiet --wait --collect --unit="$headless_unit" \
-      --machine="$account@" --user \
-      "${session_env[@]}" \
-      -- "$session_bin" --backend headless &
+    # --wait returns when the unit stops; its own Restart= brings back a
+    # session that ends on its own.
+    "$systemctl_bin" --wait start "$headless_unit" &
   fi
   run_pid=$!
 }
@@ -152,7 +153,7 @@ stop_backend() {
   if [ "$current" = drm ]; then
     "$systemctl_bin" stop "$drm_unit.service" || true
   else
-    "$systemctl_bin" --user --machine="$account@" stop "$headless_unit.service" || true
+    "$systemctl_bin" stop "$headless_unit" || true
   fi
   local i=0
   while child_running && [ "$i" -lt 50 ]; do

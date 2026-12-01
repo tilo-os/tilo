@@ -308,8 +308,9 @@ turns EEE off whenever `end0` comes up.
 The profile is `"always_on": true`. `os/dev/install-board-layer.sh` gives such
 a board image a session instead of a greeter:
 `tilo-board-headless-session@<account>.service`, enabled by the disk step for
-the account it creates, runs the person's Tilo session headless, and on the
-display while a sink is connected (`tilo-seat-session`). greetd and sleep are
+the account it creates, runs the person's Tilo session headless (the image's
+`tilo-account-session@<account>.service`, a PAM login through greetd's stack),
+and on the display while a sink is connected (`tilo-seat-session`). greetd and sleep are
 masked, chrony accepts the first NTS certificate before the clock can be
 checked against it (the board has no battery-backed clock), and
 `tilo-boot-health` judges the boot by that session.

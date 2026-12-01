@@ -600,7 +600,7 @@ class Run:
         """Have `box` 's session log its MCP server and questions at debug from its next start
         on; B, branched from A, inherits it. Read back only when a step fails."""
         box.vm.root_exec(
-            f"d=/etc/systemd/system/tilo-vm-session@{SLOT}.service.d; mkdir -p $d && "
+            f"d=/etc/systemd/system/tilo-account-session@tds-{SLOT}.service.d; mkdir -p $d && "
             f"printf '[Service]\\nEnvironment=RUST_LOG={SERVER_LOG}\\n' > $d/90-e2e-server-log.conf && "
             "systemctl daemon-reload", timeout=60, check=False)
 

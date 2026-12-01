@@ -3,8 +3,6 @@
 //! `devices/<device>/vm` resource; the device's daemon admits the caller and runs the step as
 //! its own oneshot unit ([`step`]).
 
-#[cfg(test)]
-mod account_community_tests;
 pub mod accounts;
 pub mod apply;
 pub mod awake;

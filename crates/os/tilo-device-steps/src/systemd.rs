@@ -103,11 +103,8 @@ impl SystemdApply {
 const DEVICE_SESSION_MARKER: &str = "/usr/share/tilo/board-headless-session";
 const DEVICE_SESSION_TEMPLATE: &str = "tilo-board-headless-session@";
 /// The unit `tilo-seat-session` runs the compositor in while a display is connected, a PAM login on
-/// seat0. The headless compositor runs in the account's user manager, which gets the layers anyway.
-const DEVICE_SESSION_UNITS: &[&str] = &["tilo-board-drm-session.service"];
-/// The unit the account's own user manager runs the compositor in while the seat has no display
-/// sink, so it is reached through that manager rather than the system one.
-const DEVICE_HEADLESS_UNIT: &str = "tilo-board-session.service";
+/// seat0. Without a display it runs the account's [`crate::apply::session_unit`].
+const DEVICE_DRM_UNIT: &str = "tilo-board-drm-session.service";
 
 /// The board session's unit among `systemctl list-units --plain --no-legend` lines: the active
 /// instance, else the first one listed.
@@ -251,22 +248,14 @@ fn compositor_of(wrapper: u32) -> Option<u32> {
 /// login's is its compositor, else the `tilo-session` around it. A device's session unit supervises
 /// a seat that runs as root and starts the compositor in a unit of its own, so the supervisor is
 /// the machine's, not the session's. A stand-in account's unit runs the compositor itself.
-fn session_process_pid(
-    session: &Session,
-    unit_pid: impl Fn(&str) -> Option<u32>,
-    headless_pid: impl Fn() -> Option<u32>,
-) -> Option<u32> {
+fn session_process_pid(session: &Session, unit_pid: impl Fn(&str) -> Option<u32>) -> Option<u32> {
     if let Some(login) = &session.login {
         let wrapper = login.wrapper?;
         return compositor_of(wrapper)
             .or_else(|| (comm(wrapper).as_deref() == Some(LOGIN_WRAPPER)).then_some(wrapper));
     }
     if !session.stand_in {
-        return session
-            .units
-            .iter()
-            .find_map(|unit| unit_pid(unit))
-            .or_else(headless_pid);
+        return session.units.iter().find_map(|unit| unit_pid(unit));
     }
     unit_pid(&session.unit)
 }
@@ -292,22 +281,6 @@ fn wait_session_process(mut find: impl FnMut() -> Option<u32>) -> Option<u32> {
 fn unit_main_pid(unit: &str) -> Option<u32> {
     let output = Command::new("systemctl")
         .args(["show", "--property=MainPID", "--value", unit])
-        .output()
-        .ok()?;
-    main_pid_of(&output.stdout)
-}
-
-/// A user unit's main process, through `user`'s own user manager.
-fn user_unit_main_pid(user: &str, unit: &str) -> Option<u32> {
-    let output = Command::new("systemctl")
-        .args([
-            "--user",
-            &format!("--machine={user}@"),
-            "show",
-            "--property=MainPID",
-            "--value",
-            unit,
-        ])
         .output()
         .ok()?;
     main_pid_of(&output.stdout)
@@ -376,10 +349,23 @@ fn login_session() -> Option<DeviceSession> {
     })
 }
 
-/// The compositor's control socket in the board session (set by `tilo-seat-session`) and in a dev
-/// image's greetd login (set by `tilo-session`).
+/// The compositor's control socket in a dev image's login, greetd's or an account session's (set by
+/// `tilo-session`), and in the board's drm session (set by `tilo-seat-session`).
 fn device_control_socket(uid: u32) -> PathBuf {
     PathBuf::from(format!("/run/user/{uid}/tilo-session/test-control.sock"))
+}
+
+/// Where `session`'s compositor listens: where it was found, else in its user's runtime directory.
+fn control_socket_of(session: &Session) -> Result<PathBuf, DaemonError> {
+    match &session.control_socket {
+        Some(socket) => Ok(socket.clone()),
+        None => uid_of(&session.user)
+            .map(device_control_socket)
+            .ok_or_else(|| DaemonError::Apply {
+                step: "tilo-control".into(),
+                detail: format!("the account's user {} does not exist", session.user),
+            }),
+    }
 }
 
 /// A component update preserves the operator's service activation state, so validate the installed
@@ -674,11 +660,11 @@ impl Apply for SystemdApply {
         let uid = uid_of(&account)?;
         Some(DeviceSession {
             unit,
+            units: vec![
+                DEVICE_DRM_UNIT.to_owned(),
+                crate::apply::session_unit(&account),
+            ],
             account,
-            units: DEVICE_SESSION_UNITS
-                .iter()
-                .map(|u| (*u).to_owned())
-                .collect(),
             control_socket: device_control_socket(uid),
             login: None,
         })
@@ -1030,7 +1016,8 @@ impl Apply for SystemdApply {
             return Err(DaemonError::ControlMissing(TILO_CONTROL.into()));
         }
         let env = self.session_environment(session);
-        let output = control_command(pid, &session.user, &session.control_socket, env, args)
+        let socket = control_socket_of(session)?;
+        let output = control_command(pid, &session.user, &socket, env, args)
             .output()
             .map_err(|e| DaemonError::Apply {
                 step: "tilo-control".into(),
@@ -1084,9 +1071,7 @@ impl Apply for SystemdApply {
     }
 
     fn session_pid(&mut self, session: &Session) -> Option<u32> {
-        session_process_pid(session, unit_main_pid, || {
-            user_unit_main_pid(&session.user, DEVICE_HEADLESS_UNIT)
-        })
+        session_process_pid(session, unit_main_pid)
     }
 
     fn session_environment(&mut self, session: &Session) -> Vec<(String, String)> {
@@ -1148,8 +1133,7 @@ impl Apply for SystemdApply {
 
     fn shot(&mut self, session: &Session) -> Result<Vec<u8>, DaemonError> {
         // Beside the control socket: a directory the compositor writes to.
-        let path = session
-            .control_socket
+        let path = control_socket_of(session)?
             .parent()
             .unwrap_or_else(|| Path::new("/run"))
             .join(format!("shot-{}.png", uuid::Uuid::new_v4().simple()));
@@ -1931,7 +1915,7 @@ mod tests {
                 unit: "tilo-test-missing-install-session.service".into(),
                 user: "missing-user".into(),
                 units: vec![],
-                control_socket: root.path().join("control"),
+                control_socket: Some(root.path().join("control")),
                 stand_in: true,
                 login: None,
             };
@@ -2146,24 +2130,23 @@ mod userspace_tests {
             account: "device".into(),
             user: "quickuser".into(),
             unit: "tilo-board-headless-session@quickuser.service".into(),
-            units: vec!["tilo-board-drm-session.service".into()],
-            control_socket: PathBuf::from("/run/user/1000/tilo-session/control.sock"),
+            units: vec![
+                "tilo-board-drm-session.service".into(),
+                "tilo-account-session@quickuser.service".into(),
+            ],
+            control_socket: Some(PathBuf::from("/run/user/1000/tilo-session/control.sock")),
             stand_in: false,
             login: None,
         };
-        let drm = |unit: &str| {
-            assert_eq!(unit, "tilo-board-drm-session.service");
-            Some(700)
-        };
-        assert_eq!(session_process_pid(&session, drm, || None), Some(700));
-        let no_drm = |_: &str| None;
-        assert_eq!(
-            session_process_pid(&session, no_drm, || Some(800)),
-            Some(800)
-        );
+        let drm = |unit: &str| (unit == "tilo-board-drm-session.service").then_some(700);
+        assert_eq!(session_process_pid(&session, drm), Some(700));
+        // Without a display the board's account session runs the compositor.
+        let headless =
+            |unit: &str| (unit == "tilo-account-session@quickuser.service").then_some(800);
+        assert_eq!(session_process_pid(&session, headless), Some(800));
         // Neither runs the session: its supervisor is the machine's, so no
         // process here is the session's.
-        assert_eq!(session_process_pid(&session, no_drm, || None), None);
+        assert_eq!(session_process_pid(&session, |_: &str| None), None);
         // A stand-in account's own unit runs the compositor.
         let stand_in = Session {
             stand_in: true,
@@ -2172,10 +2155,7 @@ mod userspace_tests {
             ..session
         };
         let own = |unit: &str| (unit == "tilo-vm-account-review.service").then_some(900);
-        assert_eq!(
-            session_process_pid(&stand_in, own, || panic!("no seat")),
-            Some(900)
-        );
+        assert_eq!(session_process_pid(&stand_in, own), Some(900));
     }
 
     tilo_test_env::scenario! {
@@ -2223,7 +2203,7 @@ mod userspace_tests {
                 user: "existing-person".into(),
                 unit: "session-3.scope".into(),
                 units: Vec::new(),
-                control_socket: PathBuf::from("/run/owned/control"),
+                control_socket: Some(PathBuf::from("/run/owned/control")),
                 stand_in: false,
                 login: None,
             };

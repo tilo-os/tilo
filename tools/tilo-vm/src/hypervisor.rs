@@ -2,6 +2,7 @@
 //! stop, destroy, the SSH endpoint, and optional debugging for when SSH is not
 //! reachable. Adapters only build command lines; [`Runner`] executes them.
 
+use base64::Engine as _;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -482,19 +483,32 @@ impl Libvirt {
     }
 }
 
-/// The systemd credentials a VM's device daemon reads: `tilo.port`, the UDP port it binds, which
-/// the hypervisor forwards a host port to; and, until the VM has joined, `tilo.ticket`, the
-/// `tilo device add` ticket it spends at its first boot to join this machine's person as one of
-/// their devices.
+/// The machine configuration a dev VM is given, as `systemd-tmpfiles` lines its boot applies once
+/// (`f` leaves a file that is there alone): the VM joins no community site, whatever the image's
+/// own `community.toml` names. Its people are throwaway test identities, and they joined the
+/// public site every few minutes before this. It is the VM's administrator setting, in the place
+/// any administrator sets it, so no image or unit differs for a VM.
+pub const GUEST_CONFIG: &str = "d /etc/tilo 0755 root root -\n\
+                                f /etc/tilo/community.toml 0644 root root - site = \"\"\n";
+
+/// The systemd credentials a VM is booted with: `tilo.port`, the UDP port its device daemon
+/// binds, which the hypervisor forwards a host port to; until the VM has joined, `tilo.ticket`,
+/// the `tilo device add` ticket it spends at its first boot to join this machine's person as one
+/// of their devices; and `tmpfiles.extra`, its [`GUEST_CONFIG`].
 pub fn device_credentials(ticket: Option<&str>) -> Vec<(&'static str, String)> {
     let mut credentials = vec![("tilo.port", crate::config::DAEMON_PORT.to_string())];
     credentials.extend(ticket.map(|ticket| ("tilo.ticket", ticket.to_owned())));
+    credentials.push(("tmpfiles.extra", GUEST_CONFIG.to_owned()));
     credentials
 }
 
-/// A credential as an SMBIOS type 11 OEM string.
+/// A credential as an SMBIOS type 11 OEM string. Base64, so a value with spaces, quotes or
+/// commas passes every command line and XML file it goes through unchanged.
 pub fn credential_smbios((name, value): &(&str, String)) -> String {
-    format!("io.systemd.credential:{name}={value}")
+    format!(
+        "io.systemd.credential.binary:{name}={}",
+        base64::engine::general_purpose::STANDARD.encode(value)
+    )
 }
 
 /// QEMU's arguments that pass the device credentials as SMBIOS type 11 OEM strings.
@@ -512,7 +526,10 @@ pub fn smbios_args(ticket: Option<&str>) -> Vec<String> {
 
 /// A credential on a kernel command line, for a VM booted from its kernel directly.
 pub fn credential_kernel((name, value): &(&str, String)) -> String {
-    format!("systemd.set_credential={name}:{value}")
+    format!(
+        "systemd.set_credential_binary={name}:{}",
+        base64::engine::general_purpose::STANDARD.encode(value)
+    )
 }
 
 pub fn domain_xml_path(disk: &str) -> String {
@@ -1808,6 +1825,62 @@ impl Hypervisor for HyperV {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_vm_is_told_it_joins_no_community_site() {
+        use base64::Engine as _;
+        let decode = |encoded: &str| {
+            String::from_utf8(
+                base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        let args = super::smbios_args(Some("tilo1ticket"));
+        let given: Vec<(String, String)> = args
+            .iter()
+            .filter_map(|arg| arg.strip_prefix("type=11,value=io.systemd.credential.binary:"))
+            .map(|credential| {
+                let (name, value) = credential.split_once('=').unwrap();
+                (name.to_owned(), decode(value))
+            })
+            .collect();
+        assert_eq!(
+            given
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            ["tilo.port", "tilo.ticket", "tmpfiles.extra"],
+            "{args:?}"
+        );
+        assert_eq!(
+            given[1].1, "tilo1ticket",
+            "the ticket arrives as it was given"
+        );
+        // systemd-tmpfiles writes the file once, as root, in the guest's own /etc, which wins
+        // over the image's vendor file.
+        let lines: Vec<Vec<&str>> = given[2]
+            .1
+            .lines()
+            .map(|line| line.splitn(7, ' ').collect())
+            .collect();
+        let file = lines
+            .iter()
+            .find(|fields| fields[0] == "f" && fields[1] == "/etc/tilo/community.toml")
+            .expect("the VM's community file");
+        assert_eq!(&file[2..6], ["0644", "root", "root", "-"]);
+        let community: toml::Table = toml::from_str(file[6]).unwrap();
+        assert_eq!(community["site"].as_str(), Some(""), "it names no site");
+        assert!(lines.iter().any(|fields| fields[..2] == ["d", "/etc/tilo"]));
+        // A VM booted from its kernel directly gets the same credentials on its command line.
+        let kernel = super::credential_kernel(&("tmpfiles.extra", super::GUEST_CONFIG.to_owned()));
+        let encoded = kernel
+            .strip_prefix("systemd.set_credential_binary=tmpfiles.extra:")
+            .unwrap();
+        assert!(!encoded.contains(' '));
+        assert_eq!(decode(encoded), given[2].1);
+    }
+
     tilo_test_env::scenario! {
         fn utm_vms_are_imported_and_found_without_guessing;
 

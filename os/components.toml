@@ -133,6 +133,9 @@ files = [
   # The PAM entry point and compositor share the session-recovery contract.
   # A fresh account login must run this source's wrapper, not the base image's.
   { from = "@manifest/usr/libexec/tilo-session", to = "/usr/libexec/tilo-session", mode = "0755" },
+  # An account's session without a greeter (a board without a display, an account the device's
+  # steps make) logs in through the same PAM stack and wrapper.
+  { from = "@manifest/usr/lib/systemd/system/tilo-account-session@.service", to = "/usr/lib/systemd/system/tilo-account-session@.service", mode = "0644", layer = "desktop-files" },
   # The interface versions this image serves: what the image record, `tilo-vm` and
   # the policy checks read. Every component that judges apps carries its build's
   # own declaration (crates/core/package-store/src/interfaces.rs), and the device

@@ -51,18 +51,13 @@ echo "runuser $*" >>"$SEAT_LOG"
 shift 2; [ "$1" = -- ] && shift
 exec "$@"
 EOF
-# Stopping a board session ends the one running, if any.
-cat >"$bin/systemctl" <<'EOF'
-#!/bin/sh
-echo "systemctl $*" >>"$SEAT_LOG"
-case "$*" in *"stop tilo-board-"*) [ -e "$SEAT_STOP.running" ] && : >"$SEAT_STOP" ;; esac
-exit 0
-EOF
 # Each session runs until its stop file appears or for SESSION_TENTHS
-# (DRM_TENTHS for a drm session) tenths of a second.
-cat >"$bin/systemd-run" <<'EOF'
+# (DRM_TENTHS for a drm session) tenths of a second: the drm login through
+# systemd-run, the headless one as the account session unit, which
+# `systemctl --wait start` runs until it stops.
+cat >"$bin/session" <<'EOF'
 #!/bin/bash
-backend=${*: -1}
+backend=$1; shift
 limit=${SESSION_TENTHS:-30}
 [ "$backend" = drm ] && limit=${DRM_TENTHS:-$limit}
 rm -f "$SEAT_STOP"
@@ -76,6 +71,18 @@ while [ "$n" -lt "$limit" ]; do
   sleep 0.1; n=$((n + 1))
 done
 exit "${SESSION_STATUS:-0}"
+EOF
+cat >"$bin/systemd-run" <<'EOF'
+#!/bin/bash
+exec "$(dirname "$0")/session" "${*: -1}" "$@"
+EOF
+# Stopping a board session ends the one running, if any.
+cat >"$bin/systemctl" <<'EOF'
+#!/bin/sh
+case "$*" in "--wait start tilo-account-session@"*) exec "$(dirname "$0")/session" headless "$@" ;; esac
+echo "systemctl $*" >>"$SEAT_LOG"
+case "$*" in *"stop tilo-board-"*|*"stop tilo-account-session@"*) [ -e "$SEAT_STOP.running" ] && : >"$SEAT_STOP" ;; esac
+exit 0
 EOF
 chmod 755 "$bin"/*
 cat >"$bin/display" <<'EOF'
@@ -117,7 +124,7 @@ kill -TERM "$pid"; wait "$pid"
 backends="$(awk '$1 == "run" { print $2 }' "$work/seat.log" | tr '\n' ' ')"
 if [ "$backends" = 'headless drm headless ' ] \
    && grep -q 'run drm .*--property=PAMName=greetd.*--setenv=XDG_SEAT=seat0' "$work/seat.log" \
-   && grep -q 'run headless .*--machine=you@ --user' "$work/seat.log" \
+   && grep -q 'run headless --wait start tilo-account-session@you.service' "$work/seat.log" \
    && grep -q 'systemctl stop getty@tty1.service' "$work/seat.log" \
    && grep -q 'systemctl start getty@tty1.service' "$work/seat.log"; then
   ok 'the session follows the display: headless, drm, headless'
@@ -320,6 +327,12 @@ for step in 'user-manager %i' network clock; do
 done
 grep -Fqx 'ExecStart=/usr/libexec/tilo-seat-session %i /usr/libexec/tilo-session' "$unit" \
   || bad 'the board unit does not run tilo-seat-session'
+grep -Fqx 'headless_unit="tilo-account-session@$account.service"' "$libexec/tilo-seat-session" \
+  || bad 'tilo-seat-session does not run the account session while headless'
+grep -Fqx 'PAMName=greetd' "$repo/os/usr/lib/systemd/system/tilo-account-session@.service" \
+  || bad "the account session is not a PAM login through greetd's stack"
+grep -Eq '^session +optional +pam_tilo\.so' "$repo/os/etc/pam.d/greetd" \
+  || bad "greetd's stack does not tell the daemon who signed in (pam_tilo)"
 grep -Fq 'tilo-board-headless-session@$u_name.service' "$repo/os/dev/disk-image.sh" \
   || bad 'disk-image.sh does not enable the board session for its account'
 grep -Fq 'install-board-layer.sh /run/tilo-board' "$repo/os/Containerfile.board" \

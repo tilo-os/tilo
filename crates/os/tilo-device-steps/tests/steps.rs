@@ -133,7 +133,7 @@ fn account_and_kernel_lifecycles_through_steps() {
             .unwrap();
         assert!(created.created);
         assert!(created.actions.contains(&Action::StartUnit {
-            unit: "tilo-vm-session@agent-a.service".into()
+            unit: "tilo-account-session@tds-agent-a.service".into()
         }));
         let again = client
             .call(AccountCreate {
@@ -243,7 +243,7 @@ fn account_and_kernel_lifecycles_through_steps() {
             unit: "fs.service".into()
         }));
         assert!(vm.actions.contains(&Action::StartUnit {
-            unit: "tilo-vm-session@agent-a.service".into()
+            unit: "tilo-account-session@tds-agent-a.service".into()
         }));
 
         // seat0 is a lease: a second claimant is told who holds it, unless it steals.
@@ -770,7 +770,7 @@ tilo_test_env::scenario! {
                 })
                 .unwrap();
             assert!(created.actions.contains(&Action::StartUnit {
-                unit: "tilo-vm-session@agent-a.service".into()
+                unit: "tilo-account-session@tds-agent-a.service".into()
             }));
         }
     }

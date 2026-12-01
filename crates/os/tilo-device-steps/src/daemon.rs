@@ -642,7 +642,7 @@ impl Daemon {
                     .journal(
                         &[
                             format!("_SYSTEMD_UNIT={}", session.unit),
-                            format!("SYSLOG_IDENTIFIER=tilo-session-{}", session.account),
+                            format!("SYSLOG_IDENTIFIER=tilo-session-{}", session.user),
                         ],
                         12,
                     )
@@ -2165,7 +2165,7 @@ impl Daemon {
             // units it starts, so everything its account runs is the session's.
             let uid = apply::session_uid(self.apply.as_mut(), &session)?;
             if session.stand_in {
-                matches.push(format!("SYSLOG_IDENTIFIER=tilo-session-{}", record.name));
+                matches.push(format!("SYSLOG_IDENTIFIER=tilo-session-{}", session.user));
             } else {
                 matches.push(format!("_SYSTEMD_UNIT={}", session.unit));
             }

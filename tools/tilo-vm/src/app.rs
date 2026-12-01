@@ -462,7 +462,7 @@ pub fn describe_apply(result: &ApplyResult) -> String {
         .iter()
         .filter_map(|a| match a {
             Action::StartUnit { unit } => unit
-                .strip_prefix("tilo-vm-session@")?
+                .strip_prefix("tilo-account-session@tds-")?
                 .strip_suffix(".service"),
             _ => None,
         })

@@ -698,7 +698,7 @@ def first_line_mentioning(text: str, words: tuple[str, ...]) -> str:
 
 @check("A17", "apps", "After the desktop session ends abruptly, Files opens on the first request")
 def files_after_session_crash(ctx, res):
-    """The account's desktop runs as `tilo-vm-session@<account>`; when its compositor dies,
+    """The account's desktop runs as `tilo-account-session@tds-<account>`; when its compositor dies,
     `Restart=` brings up a fresh session. After such a restart in A15 every later Files open
     was refused ("filesystem authority changed while the application launch was pending")
     until the session ended again. That crash came while an app was opening: open and close

@@ -47,7 +47,8 @@ branch many" says more). A branch tilo-vm has not seen taken in is marked
 `awaits_host = "<source>"` in `vms.toml`.
 
 **Account.** Your private piece of a VM: Linux user `tds-<account>`, session unit
-`tilo-vm-session@<account>`, and an ordered list of layers. Your default account
+`tilo-account-session@tds-<account>` (the image's own login for an account
+without a greeter), and an ordered list of layers. Your default account
 is named after your branch; `TILO_VM_ACCOUNT` or `account = "<name>"` in the
 worktree's `.tilo-vm` picks another. An account's layers
 overlay `/usr` for its session and its user services only; other accounts and

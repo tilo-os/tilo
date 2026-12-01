@@ -267,12 +267,10 @@ FROM dev-toolchain AS dev
 COPY --from=dev-component-files /image/ /
 COPY os/components.toml /usr/share/tilo/components.toml
 COPY crates/os/tilo-device-steps/data/72-vkms-seat.rules crates/os/tilo-device-steps/data/73-uinput-seat.rules /usr/lib/udev/rules.d/
-COPY crates/os/tilo-device-steps/data/tilo-vm-session@.service /usr/lib/systemd/system/tilo-vm-session@.service
 COPY crates/os/tilo-device-steps/data/tilo-vm-restore.service /usr/lib/systemd/system/tilo-vm-restore.service
 COPY crates/os/tilo-device-steps/data/tilo-vm-incoming.service /usr/lib/systemd/system/tilo-vm-incoming.service
 COPY crates/os/tilo-device-steps/data/tilo-vm-reconcile-image.service /usr/lib/systemd/system/tilo-vm-reconcile-image.service
 COPY crates/os/tilo-device-steps/data/tilo-vm-vkms.conf /usr/lib/modprobe.d/tilo-vm-vkms.conf
-COPY crates/os/tilo-device-steps/data/tilo-vm-community.toml /usr/share/tilo/tilo-vm-community.toml
 COPY os/dev-image/ /
 # The development key: the dev channel's images (registry.tilo.so/tilo/tilo-vm) are signed with
 # it, from main only, and the update policy below takes them only with that signature.

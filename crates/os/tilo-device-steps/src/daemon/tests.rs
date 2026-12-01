@@ -1114,7 +1114,7 @@ tilo_test_env::scenario! {
                 device_identity: false,
             }
         };
-        let session = session_unit("a");
+        let session = session_unit("tds-a");
         {
             let result: AccountCreateResult =
                 serde_json::from_value(daemon.call(create(true)).unwrap()).unwrap();
@@ -1200,7 +1200,7 @@ tilo_test_env::scenario! {
             .unwrap();
         accounts.set_current(&mut me, generation.number).unwrap();
         assert!(restore_accounts(&accounts, &layers, &locks, &mut apply).is_empty());
-        for unit in ["user@60001.service", "tilo-vm-session@proof.service"] {
+        for unit in ["user@60001.service", "tilo-account-session@tds-proof.service"] {
             let dropin = &apply.dropins[&(unit.into(), apply::LAYERS_DROPIN.into())];
             assert!(!dropin.contains("TILO_IDENTITY_ROOT"), "{unit}: {dropin}");
             assert!(
@@ -1298,7 +1298,7 @@ tilo_test_env::scenario! {
             before,
             "candidate view preparation must not commit a generation before readiness"
         );
-        for unit in ["user@60001.service", "tilo-vm-session@proof.service"] {
+        for unit in ["user@60001.service", "tilo-account-session@tds-proof.service"] {
             assert!(apply.dropins[&(unit.into(), apply::LAYERS_DROPIN.into())].contains("Environment=\"TILO_IDENTITY_ROOT=/home/tds-proof/.local/share/tilo/test-identity\"\n"));
         }
     }
@@ -1343,7 +1343,7 @@ tilo_test_env::scenario! {
             apply.prepared_session_layers,
             [("proof".into(), expected.clone())]
         );
-        for unit in ["user@60001.service", "tilo-vm-session@proof.service"] {
+        for unit in ["user@60001.service", "tilo-account-session@tds-proof.service"] {
             assert!(apply.dropins[&(unit.into(), apply::LAYERS_DROPIN.into())].contains(
                 "Environment=\"TILO_IDENTITY_ROOT=/home/tds-proof/.local/share/tilo/test-identity\"\n"
             ));
@@ -1356,7 +1356,7 @@ tilo_test_env::scenario! {
         let start = apply
             .calls
             .iter()
-            .position(|call| call == &format!("start {}", session_unit("proof")))
+            .position(|call| call == &format!("start {}", session_unit("tds-proof")))
             .unwrap();
         assert!(reload < start);
         let held = locks.account("proof").unwrap();
@@ -1464,11 +1464,11 @@ fn daemon_sessions_and_seats_are_restored_and_required_for_exec() {
         let seat = calls.iter().position(|c| c == "allocate_seat a").unwrap();
         let session = calls
             .iter()
-            .position(|c| c == &format!("start {}", session_unit("a")))
+            .position(|c| c == &format!("start {}", session_unit("tds-a")))
             .unwrap();
         assert!(seat < session, "{calls:?}");
         assert!(
-            calls.contains(&format!("start {}", session_unit("b"))),
+            calls.contains(&format!("start {}", session_unit("tds-b"))),
             "{calls:?}"
         );
     }
@@ -1720,7 +1720,7 @@ fn account_create_device_identity_on_a_joined_machine_is_its_persons_session() {
         .unwrap_or_else(|| panic!("the daemon was never told whose account it is: {calls:?}"));
     let started = calls
         .iter()
-        .position(|call| call == "start tilo-vm-session@me.service")
+        .position(|call| call == "start tilo-account-session@tds-me.service")
         .unwrap_or_else(|| panic!("the session never started: {calls:?}"));
     assert!(joined < started, "{calls:?}");
 
@@ -1802,7 +1802,7 @@ tilo_test_env::scenario! {
             .expect("the unit that held the panel is stopped");
         let claimed = calls
             .iter()
-            .rposition(|call| call == "start tilo-vm-session@kh.service")
+            .rposition(|call| call == "start tilo-account-session@tds-kh.service")
             .expect("the claimed account starts on the panel");
         assert!(
             supervisor < display && display < claimed,
@@ -1854,7 +1854,7 @@ tilo_test_env::scenario! {
             .expect("the machine's own session starts again");
         let on_its_display = calls
             .iter()
-            .rposition(|call| call == "start tilo-vm-session@kh.service")
+            .rposition(|call| call == "start tilo-account-session@tds-kh.service")
             .expect("the account is back on its own display");
         assert!(
             on_its_display < back,
@@ -1904,7 +1904,7 @@ tilo_test_env::scenario! {
             .expect("the unit that held the panel is stopped");
         let claimed = at_boot
             .iter()
-            .position(|call| call == "start tilo-vm-session@kh.service")
+            .position(|call| call == "start tilo-account-session@tds-kh.service")
             .expect("the claimed account starts on the panel again");
         assert!(
             supervisor < display && display < claimed,

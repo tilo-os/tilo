@@ -299,7 +299,7 @@ run here on every full run instead, on the dev disk under KVM:
   request→spawn→map→first-present split. An open without either is unobservable.
   After the series Files opens and closes twenty times more, unmeasured: each of those
   must draw its first frame, and the session must outlive all of them (below).
-- Every check: the account's desktop runs as the system unit `tilo-vm-session@<account>`, whose
+- Every check: the account's desktop runs as the system unit `tilo-account-session@tds-<account>`, whose
   `Restart=always` brings a fresh session up two seconds after its compositor ends, with
   every window gone. `run_check` reads the unit's last exit of its main process and
   `NRestarts` after each check (A15 after each open) and fails the check in which the

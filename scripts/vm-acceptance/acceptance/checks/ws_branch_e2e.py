@@ -1115,7 +1115,7 @@ def ensure_debug_switch(ctx) -> str:
 def restart_evidence(ctx, since: str) -> str:
     """Why the account session did not come back after a restart at `since`: its unit's state and
     journal, the kernel's word on a crash or kill, core dumps, and the session's own log."""
-    unit = f"tilo-vm-session@{ctx.vm.account}.service"
+    unit = f"tilo-account-session@tds-{ctx.vm.account}.service"
     noise = "FRAME-LIFECYCLE|paint-stats|HEAP-MILESTONE|DEVICE-MEMORY|PUMP-PHASE"
     return ctx.vm.root_exec(
         f"echo '== {unit}'; systemctl status --no-pager -n 0 {unit} 2>&1 | head -n 12; "

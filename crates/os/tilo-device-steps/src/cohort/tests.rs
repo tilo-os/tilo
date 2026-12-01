@@ -549,7 +549,7 @@ fn check_selection(cohort: &VerifiedCohort) {
         unit: "session-3.scope".into(),
         user: "owner".into(),
         units: Vec::new(),
-        control_socket: PathBuf::from("/run/owner/control"),
+        control_socket: Some(PathBuf::from("/run/owner/control")),
         stand_in: false,
         login: None,
     };

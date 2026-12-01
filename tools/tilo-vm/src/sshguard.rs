@@ -293,7 +293,7 @@ mod tests {
             for line in [
                 "systemctl status tilo-device-key-init --no-pager",
                 "systemctl is-active tilo-device-key-init",
-                "systemctl is-enabled tilo-vm-session@a.service",
+                "systemctl is-enabled tilo-account-session@tds-a.service",
                 "command -v tilo-runtime",
                 "tilo-runtime --version",
                 "tilo-runtime --help",
