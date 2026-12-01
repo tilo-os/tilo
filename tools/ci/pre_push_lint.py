@@ -411,7 +411,10 @@ def builder_licenses_range(root: Path, push: "Push") -> int:
             base = push.comparisons[0][0]
             base_pkgs = _base_manifest_packages(root, base, metadata, changed_manifests)
             if base_pkgs is not None:
-                base_reached = module.manifest_closure(base_pkgs, policy["builder_roots"])
+                # A crate the push adds (or moves) was no root at the base.
+                base_names = {pkg["name"] for pkg in base_pkgs if pkg["source"] is None}
+                base_roots = [name for name in policy["builder_roots"] if name in base_names]
+                base_reached = module.manifest_closure(base_pkgs, base_roots)
                 base_findings = set(
                     module.manifest_findings(base_reached, allowed)
                     + module.publishable_findings(base_reached)
