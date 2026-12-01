@@ -590,6 +590,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         if let Some(said) = &walked.unread {
             let _ = write!(text, "\nthe installed apps could not be read: {said}");
         }
+        unread_services(&mut text, &listing.unread);
         if walked.unopened {
             text.push_str("\nthe person decides which apps an agent may open in this workspace");
         }
@@ -1294,4 +1295,15 @@ fn stopped(failed: Option<&Value>, index: usize, total: usize) -> Value {
         index.saturating_add(1),
         said("message")
     )})
+}
+
+/// The services of an app a listing could not read, a line each: what they offer is not in it.
+fn unread_services(text: &mut String, unread: &[tilo_actions::tree::answers::UnreadService]) {
+    for service in unread {
+        let _ = write!(
+            text,
+            "\nthe app's service {} could not be read, so what it offers is not listed: {}",
+            service.service, service.error
+        );
+    }
 }

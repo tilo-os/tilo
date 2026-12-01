@@ -530,6 +530,10 @@ pub struct Tree<P> {
     /// The paths listings resolved, by the path as written and the directory revision they
     /// were resolved at.
     listings: Arc<Mutex<HashMap<(String, String), ListingResolution>>>,
+    /// What each service of an app lists on the app's own level beside the service a path
+    /// resolved at, by the service, the app as the path named it and how far it was read: kept
+    /// with the catalogue revision every level of it was read at ([`Self::service_listed`]).
+    services: Arc<Mutex<ServicesKept>>,
     /// The language its caller reads, stamped onto every catalogue page it asks for one that
     /// names none: a listing names its actions in it.
     language: Option<String>,
@@ -547,6 +551,7 @@ impl<P> Tree<P> {
             dirs: Arc::default(),
             apps: Arc::default(),
             listings: Arc::default(),
+            services: Arc::default(),
             language: None,
         }
     }
@@ -826,6 +831,9 @@ pub struct Resolved {
     /// the service the path resolved at: the listing shows the action from that service, and a
     /// call of it runs there.
     pub offered_by: HashMap<crate::ActionAddress, String>,
+    /// The services of the app that could not be read, each with why: the listing holds what
+    /// the others publish, and a name found nowhere says these may hold it.
+    pub unread: Vec<(String, String)>,
     /// Its children (the app's resources for the app itself).
     pub children: Vec<Node>,
     /// The nodes this resolution passed through, root first.
@@ -845,6 +853,32 @@ impl Resolved {
     pub fn offering(&self, address: &crate::ActionAddress) -> Option<&str> {
         self.offered_by.get(address).map(String::as_str)
     }
+
+    /// The services of the app that could not be read, said as a sentence a caller reads: `None`
+    /// when every one was.
+    #[must_use]
+    pub fn unread_words(&self) -> Option<String> {
+        (!self.unread.is_empty()).then(|| {
+            self.unread
+                .iter()
+                .map(|(service, why)| format!("{service} could not be read: {why}"))
+                .collect::<Vec<_>>()
+                .join("; ")
+        })
+    }
+}
+
+/// What each service of an app listed, by the service, the app as a path named it and how far it
+/// was read.
+type ServicesKept = HashMap<(String, String, usize), ServiceListed>;
+
+/// What one service of an app lists on the app's own level, and the catalogue revision it was
+/// read at ([`Tree::service_listed`]).
+#[derive(Clone)]
+struct ServiceListed {
+    revision: String,
+    children: Vec<Node>,
+    actions: Vec<ActionDescriptor>,
 }
 
 /// Whether `page` says of itself that it is not all there is and cannot be gone on from: it
@@ -930,6 +964,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             Looked::Refused(_) => false,
         });
         self.dirs.lock_recover().clear();
+        self.services.lock_recover().clear();
     }
 
     /// The app `name` means: a running one by its id or last part, else an
@@ -1807,7 +1842,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
         forms: Option<&dyn TypeNames>,
         reaching: usize,
     ) -> Result<Resolved, Unresolved> {
-        let providers = self.providers().await?.1;
+        let (revision, providers) = self.providers().await?;
         // A window, or a record a device serves, is the app live: it lists what it shows.
         if (providers.iter()).any(|(peer, app)| *peer == found.provider && is_window(peer, app)) {
             return Ok(found);
@@ -1846,18 +1881,30 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             .map(|action| action.address.clone())
             .collect();
         for provider in services {
-            let (app_id, mut levels) = (found.app_id.clone(), Levels::new());
-            let other = self
-                .resolve_in(
+            // One service that cannot be read is not the app: what the others publish is
+            // listed and called, and the service is named where a name is found nowhere.
+            let other = match self
+                .service_listed(
                     parsed,
-                    app_id,
-                    provider.clone(),
-                    true,
+                    (&found.app_id, &provider),
+                    &revision,
                     forms,
-                    &mut levels,
                     reaching,
                 )
-                .await?;
+                .await
+            {
+                Ok(other) => other,
+                Err(why) => {
+                    tracing::warn!(
+                        app = %found.app_id,
+                        service = %provider,
+                        error = %why,
+                        "a service of the app could not be read; the app is read without it"
+                    );
+                    found.unread.push((provider, why.to_string()));
+                    continue;
+                }
+            };
             let mut children: Vec<Node> = other
                 .children
                 .into_iter()
@@ -1883,6 +1930,65 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             found.actions.extend(actions);
         }
         Ok(found)
+    }
+
+    /// What `service` of `app_id` lists on the app's own level, for [`Self::with_services`] to
+    /// merge. A service whose every level answered at the catalogue's own revision `revision`
+    /// is kept from that read until the catalogue's revision moves: the revision moves with any
+    /// change to what it publishes, so what is kept is never stale. A service answering at a
+    /// revision of its own is read on every call.
+    async fn service_listed(
+        &self,
+        parsed: &Address,
+        (app_id, service): (&str, &str),
+        revision: &str,
+        forms: Option<&dyn TypeNames>,
+        reaching: usize,
+    ) -> Result<ServiceListed, Unresolved> {
+        let key = (service.to_owned(), app_of(parsed).to_lowercase(), reaching);
+        let kept = self
+            .services
+            .lock_recover()
+            .get(&key)
+            .filter(|kept| !revision.is_empty() && kept.revision == revision)
+            .cloned();
+        if let Some(kept) = kept {
+            return Ok(kept);
+        }
+        let mut levels = Levels::new();
+        let other = self
+            .resolve_in(
+                parsed,
+                app_id.to_owned(),
+                service.to_owned(),
+                true,
+                forms,
+                &mut levels,
+                reaching,
+            )
+            .await?;
+        let listed = ServiceListed {
+            revision: revision.to_owned(),
+            children: other.children,
+            actions: other.actions,
+        };
+        let at_revision = !revision.is_empty()
+            && !other.levels.is_empty()
+            && other
+                .levels
+                .values()
+                .all(|level| level.revision == revision);
+        let mut kept = self.services.lock_recover();
+        if at_revision {
+            if kept.len() >= RESOLVED_PATHS && !kept.contains_key(&key) {
+                kept.clear();
+            }
+            kept.insert(key, listed.clone());
+        } else {
+            kept.remove(&key);
+        }
+        drop(kept);
+        Ok(listed)
     }
 
     /// The titles the app's own level holds in what `newest` and the services listed before
@@ -2049,6 +2155,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             levels: levels.clone(),
             revision,
             offered_by: HashMap::new(),
+            unread: Vec::new(),
         })
     }
 }
@@ -2955,22 +3062,37 @@ mod tests {
         }
     }
 
-    /// An app three services publish: two offer one action by the same name on the same
-    /// resource, told apart only by the words they say and the service answering for them, and
-    /// the newest offers something else — an action of its own, or a container holding that
-    /// action.
+    /// An app three services publish, `alpha`, `bravo` and the newest, `charlie`, each laid out
+    /// as a case says: its copy of an action on the app's root, or on a resource a container of
+    /// its root holds. Every copy is on the same resource, so copies share an address and are
+    /// told apart by their labels and the service answering for them.
     #[derive(Clone, Default)]
     struct Duet {
-        ran: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-        /// What the newest service publishes at its root: a container holding the action the
-        /// two others offer, or an action of its own.
-        holds: bool,
+        ran: Arc<std::sync::Mutex<Vec<String>>>,
+        /// What each service publishes under each parent resource (`""` its root).
+        rows: Arc<std::sync::Mutex<Vec<(String, String, crate::remote::CatalogueRow)>>>,
+        /// How many times the workspace's catalogue was read.
+        asked: Arc<std::sync::atomic::AtomicUsize>,
+        /// The catalogue's revision, which every page answers at, as the workspace's broker
+        /// answers every host service's: it moves with any change to what a service publishes.
+        version: Arc<std::sync::atomic::AtomicU64>,
+        /// A service whose every read fails.
+        unreadable: Option<&'static str>,
     }
 
     const DUET: &str = "duet.duet";
     const DUET_ALPHA: &str = "duet.alpha";
     const DUET_BRAVO: &str = "duet.bravo";
     const DUET_CHARLIE: &str = "duet.charlie";
+
+    /// Where a service of [`Duet`] offers its copy of an action.
+    #[derive(Clone, Copy)]
+    enum Offers {
+        /// On its one root resource, so the action is the service's own.
+        Root,
+        /// On a resource a container at its root holds, beside another root resource.
+        Held,
+    }
 
     fn duet_action(action: &str, label: &str) -> crate::ActionDescriptor {
         crate::ActionDescriptor {
@@ -3018,15 +3140,99 @@ mod tests {
         }
     }
 
+    impl Duet {
+        /// The app with each service offering `(service, action id, label, where)`.
+        fn of(offers: &[(&str, &str, &str, Offers)]) -> Self {
+            let mut rows = Vec::new();
+            for &(provider, action, label, offers) in offers {
+                let action = Some(duet_action(action, label));
+                let row = |parent: &str, resource: &str, container, action| {
+                    (
+                        provider.to_owned(),
+                        parent.to_owned(),
+                        duet_row(provider, resource, parent, container, action),
+                    )
+                };
+                match offers {
+                    Offers::Root => rows.push(row("", "duet.board", false, action)),
+                    Offers::Held => {
+                        let desk = format!("{provider}.desk");
+                        rows.push(row("", &desk, true, None));
+                        rows.push(row("", &format!("{provider}.lounge"), false, None));
+                        rows.push(row(&desk, "duet.board", false, action));
+                    }
+                }
+            }
+            Self {
+                rows: Arc::new(std::sync::Mutex::new(rows)),
+                ..Self::default()
+            }
+        }
+
+        /// The app with `service` answering no read.
+        fn unreadable(self, service: &'static str) -> Self {
+            Self {
+                unreadable: Some(service),
+                ..self
+            }
+        }
+
+        /// `service` labels its action `id` `label` now, and the catalogue's revision moves.
+        fn relabel(&self, service: &str, id: &str, label: &str) {
+            let mut rows = self
+                .rows
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (offering, _, row) in rows.iter_mut() {
+                if let Some(action) = row.action.as_mut()
+                    && offering == service
+                    && action.address.action == id
+                {
+                    action.action_label = label.into();
+                }
+            }
+            drop(rows);
+            self.version
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+
+        fn asked(&self) -> usize {
+            self.asked.load(std::sync::atomic::Ordering::Relaxed)
+        }
+
+        /// The service publishing the copy of an action with this id and label.
+        fn service_of(&self, id: &str, label: &str) -> String {
+            self.rows
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .find_map(|(provider, _, row)| {
+                    row.action
+                        .as_ref()
+                        .is_some_and(|action| {
+                            action.address.action == id && action.action_label == label
+                        })
+                        .then(|| provider.clone())
+                })
+                .unwrap_or_else(|| panic!("no service offers {id} labelled {label}"))
+        }
+    }
+
     impl ActionProvider for Duet {
         fn query(
             &self,
             _caller: &Caller,
             query: CatalogueQuery,
         ) -> Pending<Result<CataloguePage, ActionCallError>> {
+            self.asked
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let revision = format!(
+                "v{}",
+                self.version.load(std::sync::atomic::Ordering::Relaxed)
+            );
             let Some(provider) = query.provider.clone() else {
                 return Pending::ready(Ok(CataloguePage {
-                    revision: "1".into(),
+                    revision,
                     providers: [DUET_ALPHA, DUET_BRAVO, DUET_CHARLIE]
                         .map(|provider| CatalogueProvider {
                             provider: provider.into(),
@@ -3039,49 +3245,20 @@ mod tests {
                     ..CataloguePage::default()
                 }));
             };
-            let mut rows = match (
-                &provider[..],
-                query.parent_resource.as_deref().unwrap_or_default(),
-            ) {
-                // One resource at the root, so it is the service itself: what it offers is the
-                // service's own action.
-                (DUET_ALPHA, "") => vec![duet_row(
-                    &provider,
-                    "duet.board",
-                    "",
-                    false,
-                    Some(duet_action("announce", "alpha's announce")),
-                )],
-                (DUET_BRAVO, "") => vec![duet_row(
-                    &provider,
-                    "duet.board",
-                    "",
-                    false,
-                    Some(duet_action("announce", "bravo's announce")),
-                )],
-                // The newest offers an action of its own, or nothing at its root but a
-                // container and a resource beside it: what the container holds is read when
-                // the app is listed.
-                (DUET_CHARLIE, "") if self.holds => vec![
-                    duet_row(&provider, "duet.desk", "", true, None),
-                    duet_row(&provider, "duet.lounge", "", false, None),
-                ],
-                (DUET_CHARLIE, "") => vec![duet_row(
-                    &provider,
-                    "duet.board",
-                    "",
-                    false,
-                    Some(duet_action("convene", "charlie convenes")),
-                )],
-                (DUET_CHARLIE, "duet.desk") if self.holds => vec![duet_row(
-                    &provider,
-                    "duet.board",
-                    "duet.desk",
-                    false,
-                    Some(duet_action("announce", "charlie's announce")),
-                )],
-                _ => Vec::new(),
-            };
+            if self.unreadable == Some(provider.as_str()) {
+                return Pending::ready(Err(ActionCallError::Unavailable {
+                    reason: "it stopped answering".into(),
+                }));
+            }
+            let parent = query.parent_resource.clone().unwrap_or_default();
+            let mut rows: Vec<crate::remote::CatalogueRow> = self
+                .rows
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .filter(|(offering, under, _)| *offering == provider && *under == parent)
+                .map(|(.., row)| row.clone())
+                .collect();
             if let Some(target) = &query.target {
                 rows.retain(|row| {
                     row.action
@@ -3090,7 +3267,7 @@ mod tests {
                 });
             }
             Pending::ready(Ok(CataloguePage {
-                revision: "r1".into(),
+                revision,
                 rows,
                 exhausted: true,
                 ..CataloguePage::default()
@@ -3127,43 +3304,30 @@ mod tests {
         }
     }
 
-    fn duet_tree(duet: &Duet) -> Tree<Duet> {
-        Tree::new(
-            duet.clone(),
-            Caller::authenticated([1; 32], [2; 32]),
-            "acme".to_owned(),
-            Arc::new(NoPause),
-        )
-    }
-
-    fn duet_walk(duet: &Duet) -> Walk<Duet> {
-        Walk::new(duet_tree(duet))
-    }
-
-    async fn duet_call(walk: &Walk<Duet>, action: &str) -> crate::tree::Calling {
-        let parsed = crate::tree::Address::parse(&format!("{DUET}#{action}")).unwrap();
-        let arguments = serde_json::Map::new();
-        walk.call(crate::tree::CallAsk {
-            parsed: &parsed,
-            action,
-            arguments: &arguments,
-            wait_ms: None,
-            forms: None,
-            acting: None,
-        })
-        .await
-        .expect("the action is called")
-    }
-
-    /// Two services of an app offer an action by the same name and the newest offers none of
-    /// them: the app's listing shows the first service's copy, and a call of that name runs at
-    /// that service, not the older one publishing it too.
-    #[tokio::test]
-    async fn an_action_two_services_of_an_app_publish_is_called_where_the_listing_shows_it() {
-        let duet = Duet::default();
-        let ran = duet.ran.clone();
-        let walk = duet_walk(&duet);
-        let listed = walk
+    /// `name` called on the app, as a person's call and `tilo do` call it: the service the app's
+    /// listing shows it from, which must be the service the call is made at and the one the
+    /// workspace is asked to run it.
+    async fn called_where_listed(duet: &Duet, name: &str) -> String {
+        let walk = duet_walk(duet);
+        let named = format!("{DUET}#{name}");
+        let shown = walk
+            .ls(
+                LsAsk {
+                    path: Some(&named),
+                    ..LsAsk::default()
+                },
+                std::future::ready(None::<PlainForms>),
+            )
+            .await
+            .expect("the action lists")
+            .listing
+            .expect("the action is a listing");
+        let [shown] = shown.actions.as_slice() else {
+            panic!("{named} lists one action: {:?}", shown.actions);
+        };
+        let listed = duet.service_of(&shown.id, &shown.label);
+        // The app's own listing shows the same copy under that id.
+        let app = walk
             .ls(
                 LsAsk {
                     path: Some(DUET),
@@ -3176,97 +3340,264 @@ mod tests {
             .expect("the app lists")
             .listing
             .expect("the app is a listing");
-        let shown = listed
-            .actions
-            .iter()
-            .find(|row| row.id == "announce")
-            .unwrap_or_else(|| panic!("announce is listed: {:?}", listed.actions));
-        assert_eq!(
-            shown.label, "alpha's announce",
-            "the listing shows the first service's copy"
-        );
-        let crate::tree::Calling::At(call) = duet_call(&walk, "announce").await else {
-            panic!("announce is called, not launched or left unnamed");
+        if let Some(row) = app.actions.iter().find(|row| row.id == name) {
+            assert_eq!(
+                row.label, shown.label,
+                "{DUET} lists {name} as {named} does"
+            );
+        }
+        let parsed = Address::parse(&named).unwrap();
+        let arguments = serde_json::Map::new();
+        let crate::tree::Calling::At(call) = walk
+            .call(crate::tree::CallAsk {
+                parsed: &parsed,
+                action: name,
+                arguments: &arguments,
+                wait_ms: None,
+                forms: None,
+                acting: None,
+            })
+            .await
+            .unwrap_or_else(|why| panic!("{named} is called: {why}"))
+        else {
+            panic!("{named} is called, not launched or left unnamed");
         };
         assert_eq!(
             (call.provider.as_str(), call.action.action_label.as_str()),
-            (DUET_ALPHA, "alpha's announce"),
-            "announce is called where the listing shows it, at the first service offering it"
+            (listed.as_str(), shown.label.as_str()),
+            "{named} is called at the service its listing shows it from"
         );
         walk.invoke(
             RemoteActionTarget {
                 provider: call.provider.clone(),
                 address: call.action.address.clone(),
             },
-            InvokeArgument::Json(serde_json::Map::new()),
+            InvokeArgument::Json(arguments),
             InvocationId::new(),
             None,
             None,
         )
         .await
-        .expect("announce runs");
+        .expect("the action runs");
         assert_eq!(
-            ran.lock()
+            duet.ran
+                .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .as_slice(),
-            [DUET_ALPHA],
-            "the first service offering it runs it"
+            std::slice::from_ref(&listed),
+            "the workspace runs {named} at the service listed"
+        );
+        listed
+    }
+
+    /// The newest service and another both offer the action on the app's root: the newest's
+    /// copy is listed and called.
+    #[tokio::test]
+    async fn an_action_two_services_offer_at_the_root_runs_at_the_newest() {
+        let duet = Duet::of(&[
+            (DUET_ALPHA, "announce", "alpha's announce", Offers::Root),
+            (DUET_CHARLIE, "announce", "charlie's announce", Offers::Root),
+        ]);
+        assert_eq!(called_where_listed(&duet, "announce").await, DUET_CHARLIE);
+    }
+
+    /// The newest service holds the action in a container and another offers it on the app's
+    /// root under the same address. The app's own actions come before what its containers hold,
+    /// so the id names the other service's root copy, listed and called alike; the label of the
+    /// newest's copy names that one.
+    #[tokio::test]
+    async fn an_action_the_newest_holds_and_another_offers_at_the_root_runs_where_listed() {
+        let layout = [
+            (DUET_ALPHA, "announce", "alpha's announce", Offers::Root),
+            (DUET_CHARLIE, "announce", "charlie's announce", Offers::Held),
+        ];
+        assert_eq!(
+            called_where_listed(&Duet::of(&layout), "announce").await,
+            DUET_ALPHA
+        );
+        assert_eq!(
+            called_where_listed(&Duet::of(&layout), "charlie's announce").await,
+            DUET_CHARLIE
         );
     }
 
-    /// The newest service keeps the action in a container, and another service offers a root
-    /// action with the very same address. The app's listing reads the container, so the action
-    /// it finds is the newest service's: a call of it runs there, not at the service the
-    /// address alone names in the listing beside it.
+    /// The newest service offers the action on the app's root and another holds it in a
+    /// container: the newest's root copy is listed and called.
     #[tokio::test]
-    async fn an_action_a_container_of_the_newest_service_holds_is_called_there() {
-        let duet = Duet {
-            holds: true,
-            ..Duet::default()
-        };
-        let walk = Walk::new(duet_tree(&duet));
-        let parsed = Address::parse(DUET).unwrap();
-        let mut levels = walk.levels_kept(DUET_CHARLIE);
-        let listed = walk
-            .resolve_published(
-                &parsed,
-                DUET.to_owned(),
-                DUET_CHARLIE.to_owned(),
-                true,
-                None,
-                &mut levels,
-                crate::tree::LISTED_NEAR,
+    async fn an_action_the_newest_offers_at_the_root_and_another_holds_runs_at_the_newest() {
+        let duet = Duet::of(&[
+            (DUET_ALPHA, "announce", "alpha's announce", Offers::Held),
+            (DUET_CHARLIE, "announce", "charlie's announce", Offers::Root),
+        ]);
+        assert_eq!(called_where_listed(&duet, "announce").await, DUET_CHARLIE);
+    }
+
+    /// The newest service lacks the action and two others offer it: the first of them in the
+    /// listing's order offering it on the app's root is listed and called, whether the other
+    /// offers it on the root too or holds it in a container.
+    #[tokio::test]
+    async fn an_action_the_newest_lacks_runs_where_the_listing_shows_it() {
+        let cases = [
+            (Offers::Root, Offers::Root, DUET_ALPHA),
+            (Offers::Root, Offers::Held, DUET_ALPHA),
+            (Offers::Held, Offers::Root, DUET_BRAVO),
+        ];
+        for (alpha, bravo, runs_at) in cases {
+            let duet = Duet::of(&[
+                (DUET_ALPHA, "announce", "alpha's announce", alpha),
+                (DUET_BRAVO, "announce", "bravo's announce", bravo),
+                (DUET_CHARLIE, "convene", "charlie convenes", Offers::Root),
+            ]);
+            assert_eq!(called_where_listed(&duet, "announce").await, runs_at);
+        }
+    }
+
+    /// The newest service offers an action whose label is the id of one another service offers
+    /// on the app's root. Across the app's services an id names an action before a label does,
+    /// so the other service's copy is listed and called.
+    #[tokio::test]
+    async fn an_action_one_service_names_by_id_runs_there_over_the_newest_by_label() {
+        let duet = Duet::of(&[
+            (DUET_ALPHA, "announce", "alpha's announce", Offers::Root),
+            (DUET_CHARLIE, "herald", "announce", Offers::Root),
+        ]);
+        assert_eq!(called_where_listed(&duet, "announce").await, DUET_ALPHA);
+    }
+
+    fn duet_walk(duet: &Duet) -> Walk<Duet> {
+        Walk::new(Tree::new(
+            duet.clone(),
+            Caller::authenticated([1; 32], [2; 32]),
+            "acme".to_owned(),
+            Arc::new(NoPause),
+        ))
+    }
+
+    /// One service of the app answers no read. The app is the others: an action another
+    /// offers is listed and called there, and the listing names the one it could not read.
+    #[tokio::test]
+    async fn a_service_that_cannot_be_read_leaves_the_app_to_the_others() {
+        let duet = Duet::of(&[
+            (DUET_ALPHA, "announce", "alpha's announce", Offers::Root),
+            (DUET_BRAVO, "salute", "bravo salutes", Offers::Root),
+            (DUET_CHARLIE, "convene", "charlie convenes", Offers::Root),
+        ])
+        .unreadable(DUET_BRAVO);
+        assert_eq!(called_where_listed(&duet, "announce").await, DUET_ALPHA);
+        let listed = duet_walk(&duet)
+            .ls(
+                LsAsk {
+                    path: Some(DUET),
+                    ..LsAsk::default()
+                },
+                std::future::ready(None::<PlainForms>),
             )
             .await
-            .expect("the app lists");
-        let held = listed
-            .actions
-            .iter()
-            .find(|action| action.action_label == "alpha's announce")
-            .map(|action| action.address.clone())
-            .expect("the sibling's root action is listed");
+            .expect("the app lists")
+            .listing
+            .expect("the app is a listing");
+        let ids: Vec<&str> = listed.actions.iter().map(|row| row.id.as_str()).collect();
         assert_eq!(
-            listed.offering(&held),
-            Some(DUET_ALPHA),
-            "a service beside the newest offers a root action with the same address"
+            ids,
+            ["convene", "announce"],
+            "the others' actions are listed"
         );
-        let (named_at, found, at) = walk
-            .pick_action_in("charlie's announce", &listed)
-            .await
-            .expect("the app offers the action in its container");
         assert_eq!(
-            (at.as_str(), found.action_label.as_str()),
-            (DUET_CHARLIE, "charlie's announce"),
-            "the action found in the newest service's container runs there"
+            listed.unread,
+            [crate::tree::answers::UnreadService {
+                service: DUET_BRAVO.into(),
+                error: "unavailable: it stopped answering".into(),
+            }],
+            "the listing names the service it could not read"
         );
-        assert_eq!(named_at, "duet.duet/duet.desk/duet.board");
-        let crate::tree::Calling::At(call) = duet_call(&walk, "charlie's announce").await else {
-            panic!("charlie's announce is called, not launched or left unnamed");
+    }
+
+    /// The action only a service that answers no read offers: the call finds it nowhere and
+    /// says which service could not be read, as listing it does.
+    #[tokio::test]
+    async fn an_action_only_a_service_that_cannot_be_read_offers_names_that_service() {
+        let duet = Duet::of(&[
+            (DUET_ALPHA, "salute", "alpha salutes", Offers::Root),
+            (DUET_BRAVO, "announce", "bravo's announce", Offers::Root),
+            (DUET_CHARLIE, "convene", "charlie convenes", Offers::Root),
+        ])
+        .unreadable(DUET_BRAVO);
+        let walk = duet_walk(&duet);
+        let crate::tree::Calling::Unnamed { error, .. } = call_named(&walk, "announce").await
+        else {
+            panic!("announce is offered by no service that could be read");
         };
-        assert_eq!(
-            (call.provider.as_str(), call.action.action_label.as_str()),
-            (DUET_CHARLIE, "charlie's announce"),
-            "the call runs the action the newest service's container holds"
+        assert!(
+            error.contains("has no action announce")
+                && error.contains("duet.bravo could not be read"),
+            "{error}"
         );
+        let named = format!("{DUET}#announce");
+        let Err(Unresolved::NoAction { said, .. }) = walk
+            .ls(
+                LsAsk {
+                    path: Some(&named),
+                    ..LsAsk::default()
+                },
+                std::future::ready(None::<PlainForms>),
+            )
+            .await
+        else {
+            panic!("listing announce finds it nowhere");
+        };
+        assert!(said.contains("duet.bravo could not be read"), "{said}");
+    }
+
+    /// What the app's other services list is read once while the catalogue stands at one
+    /// revision, and again the moment it moves: a call after a service relabels its action runs
+    /// the action as it is now.
+    #[tokio::test]
+    async fn what_the_other_services_list_is_kept_until_the_catalogue_moves() {
+        let duet = Duet::of(&[
+            (DUET_ALPHA, "announce", "alpha's announce", Offers::Root),
+            (DUET_BRAVO, "salute", "bravo salutes", Offers::Root),
+            (DUET_CHARLIE, "convene", "charlie convenes", Offers::Root),
+        ]);
+        let walk = duet_walk(&duet);
+        let called = |calling: crate::tree::Calling| match calling {
+            crate::tree::Calling::At(call) => (call.provider, call.action.action_label),
+            _ => panic!("announce is called"),
+        };
+        let alpha = |label: &str| (DUET_ALPHA.to_owned(), label.to_owned());
+        assert_eq!(
+            called(call_named(&walk, "announce").await),
+            alpha("alpha's announce")
+        );
+        let before = duet.asked();
+        assert_eq!(
+            called(call_named(&walk, "announce").await),
+            alpha("alpha's announce")
+        );
+        assert_eq!(
+            duet.asked() - before,
+            1,
+            "a call at the same revision reads only which services there are"
+        );
+        duet.relabel(DUET_ALPHA, "announce", "alpha announces anew");
+        assert_eq!(
+            called(call_named(&walk, "announce").await),
+            alpha("alpha announces anew"),
+            "the call after the change runs the action as it is now"
+        );
+    }
+
+    async fn call_named(walk: &Walk<Duet>, name: &str) -> crate::tree::Calling {
+        let parsed = Address::parse(&format!("{DUET}#{name}")).unwrap();
+        let arguments = serde_json::Map::new();
+        walk.call(crate::tree::CallAsk {
+            parsed: &parsed,
+            action: name,
+            arguments: &arguments,
+            wait_ms: None,
+            forms: None,
+            acting: None,
+        })
+        .await
+        .unwrap_or_else(|why| panic!("{name} is called: {why}"))
     }
 }

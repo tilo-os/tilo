@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::answers::{ActionRow, Listing, Param, Row};
+use super::answers::{ActionRow, Listing, Param, Row, UnreadService};
 use super::pick::{pick_action_anywhere, published_on};
 use super::{
     Address, AppRef, Level, LsCursor, Names, Node, PageMark, Resolved, Titles, Tree, TypeNames,
@@ -471,7 +471,10 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                     return Err(Unresolved::NoAction {
                         app_id: listed_app,
                         action: action.clone(),
-                        said: error,
+                        said: match resolved.unread_words() {
+                            Some(unread) => format!("{error}; {unread}"),
+                            None => error,
+                        },
                     });
                 }
                 Err(error) => return Err(error.into()),
@@ -481,6 +484,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                     path: named_at,
                     kind: Some(kind_of(&resolved)),
                     actions: vec![action_row(&found)],
+                    unread: UnreadService::all(&resolved.unread),
                     ..Listing::default()
                 }),
                 declared: vec![Declared::of(&found, forms, &listed_app)],
@@ -769,6 +773,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                 kinds,
                 next_cursor: next.map(|cursor| cursor.write()),
                 left: (!unread).then(|| total.saturating_sub(page_end)),
+                unread: UnreadService::all(&resolved.unread),
             }),
             on: Some((listed_app, resolved.provider.clone())),
             declared,
@@ -805,115 +810,76 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                 opens: false,
             });
         };
-        // A path names a type the way a listing does (`tasks.Task`), so an action is found on
-        // the resource a listing showed: such a segment is read by the program form first, and
-        // a form no app declares is read plainly, as a title may be.
         let mut levels = self.levels_kept(&provider);
-        let mut resolved = if pinned {
-            self.resolve_in(
-                parsed,
-                app_id.clone(),
-                provider.clone(),
-                false,
-                ask.forms,
-                &mut levels,
-                usize::MAX,
-            )
-            .await?
-        } else {
+        let resolved = if !pinned && below_app(parsed).is_empty() {
+            // An action named on an app several services publish is the one the app's listing
+            // shows by that name: the services merged, the newest first, its own actions before
+            // what its containers hold. Resolved any other way (the newest service alone first),
+            // a copy in the newest's container or one it labels with another's id would run
+            // where the listing shows another service's.
             self.resolve_published(
                 parsed,
-                app_id.clone(),
-                provider.clone(),
-                false,
-                ask.forms,
-                &mut levels,
-                usize::MAX,
-            )
-            .await?
-        };
-        if ask.forms.is_some() && resolved.chain.is_empty() {
-            resolved = if pinned {
-                self.resolve_in(
-                    parsed,
-                    app_id.clone(),
-                    provider.clone(),
-                    false,
-                    None,
-                    &mut levels,
-                    usize::MAX,
-                )
-                .await?
-            } else {
-                self.resolve_published(
-                    parsed,
-                    app_id.clone(),
-                    provider.clone(),
-                    false,
-                    None,
-                    &mut levels,
-                    usize::MAX,
-                )
-                .await?
-            };
-        }
-        self.keep_levels(&resolved.provider, &resolved.levels);
-        self.saw_running(&resolved.app_id, &resolved.provider);
-        let calling = self
-            .in_target(parsed, action, resolved, ask.arguments)
-            .await?;
-        // An app several services publish is what all of them list: an action the service the
-        // path resolved at does not offer is looked for where the app's listing shows it,
-        // every service read and the newest first, before the call is told the app has no
-        // such action.
-        let Calling::Unnamed { resolved, error } = calling else {
-            return Ok(calling);
-        };
-        if pinned || !below_app(parsed).is_empty() {
-            return Ok(Calling::Unnamed { resolved, error });
-        }
-        match self
-            .in_listing(
-                parsed,
-                action,
-                (&app_id, &provider),
-                ask.arguments,
-                ask.forms,
-            )
-            .await
-        {
-            Some(Ok(calling)) => Ok(calling),
-            Some(Err(why @ Unresolved::Said(_))) => Err(why),
-            Some(Err(_)) | None => Ok(Calling::Unnamed { resolved, error }),
-        }
-    }
-
-    /// The action `action` at `parsed`, resolved as the app `(app_id, newest)`'s listing
-    /// resolves it: every service publishing the app merged, newest first, and the call made
-    /// at the one offering it. `None` where the app's services could not be read, so the call
-    /// keeps what it said before listing them.
-    async fn in_listing(
-        &self,
-        parsed: &Address,
-        action: &str,
-        (app_id, newest): (&str, &str),
-        arguments: &serde_json::Map<String, Value>,
-        forms: Option<&dyn TypeNames>,
-    ) -> Option<Result<Calling, Unresolved>> {
-        let mut levels = self.levels_kept(newest);
-        let listed = self
-            .resolve_published(
-                parsed,
-                app_id.to_owned(),
-                newest.to_owned(),
+                app_id,
+                provider,
                 true,
-                forms,
+                ask.forms,
                 &mut levels,
                 super::LISTED_NEAR,
             )
-            .await
-            .ok()?;
-        Some(self.in_target(parsed, action, listed, arguments).await)
+            .await?
+        } else {
+            // A path names a type the way a listing does (`tasks.Task`), so an action is found
+            // on the resource a listing showed: such a segment is read by the program form
+            // first, and a form no app declares is read plainly, as a title may be.
+            let mut resolved = self
+                .resolve_at(parsed, (&app_id, &provider), pinned, ask.forms, &mut levels)
+                .await?;
+            if ask.forms.is_some() && resolved.chain.is_empty() {
+                resolved = self
+                    .resolve_at(parsed, (&app_id, &provider), pinned, None, &mut levels)
+                    .await?;
+            }
+            resolved
+        };
+        self.keep_levels(&resolved.provider, &resolved.levels);
+        self.saw_running(&resolved.app_id, &resolved.provider);
+        // A name found nowhere says which of the app's services could not be read: one of them
+        // may hold it.
+        Ok(
+            match self
+                .in_target(parsed, action, resolved, ask.arguments)
+                .await?
+            {
+                Calling::Unnamed { resolved, error } => {
+                    let error = match resolved.unread_words() {
+                        Some(unread) => format!("{error}; {unread}"),
+                        None => error,
+                    };
+                    Calling::Unnamed { resolved, error }
+                }
+                calling => calling,
+            },
+        )
+    }
+
+    /// `parsed` resolved for a call at the app `(app_id, provider)`: only there when the path
+    /// pinned it to that one service, else at the newest service that published it.
+    async fn resolve_at(
+        &self,
+        parsed: &Address,
+        (app_id, provider): (&str, &str),
+        pinned: bool,
+        forms: Option<&dyn TypeNames>,
+        levels: &mut super::Levels,
+    ) -> Result<Resolved, Unresolved> {
+        let (app_id, provider) = (app_id.to_owned(), provider.to_owned());
+        if pinned {
+            self.resolve_in(parsed, app_id, provider, false, forms, levels, usize::MAX)
+                .await
+        } else {
+            self.resolve_published(parsed, app_id, provider, false, forms, levels, usize::MAX)
+                .await
+        }
     }
 
     /// The app and provider the action `action` on `parsed` runs in, and whether the path pinned

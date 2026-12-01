@@ -138,6 +138,31 @@ pub struct Listing {
     /// the count is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left: Option<usize>,
+    /// The services of the app that could not be read: the listing holds what the others
+    /// publish.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<UnreadService>,
+}
+
+/// A service of an app a listing could not read, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct UnreadService {
+    pub service: String,
+    pub error: String,
+}
+
+impl UnreadService {
+    /// The services `unread` names, each with why it could not be read.
+    #[must_use]
+    pub fn all(unread: &[(String, String)]) -> Vec<Self> {
+        unread
+            .iter()
+            .map(|(service, error)| Self {
+                service: service.clone(),
+                error: error.clone(),
+            })
+            .collect()
+    }
 }
 
 /// A list of what a resource holds, one entry of it.
