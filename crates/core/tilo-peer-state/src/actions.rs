@@ -1904,21 +1904,31 @@ enum Delivered {
     Replayed(Vec<u8>),
     /// This way reached no answer.
     Failed(String),
+    /// This way reaches nothing at all: its workspace's host holds no link to the device and this
+    /// endpoint uses no address of it. The other way dials the same device, so it reaches nothing
+    /// either: the request's answer is [`offline`], and the wait ends rather than calling out the
+    /// dial's deadline.
+    Nowhere,
 }
 
-/// [`Delivered::Failed`] for a device this one holds no way of reaching at all, as [`offline`]
-/// says it.
-const OFFLINE: &str = "the device has no way of reaching it";
+/// What [`settled`] came to when nothing answered.
+#[derive(Debug, PartialEq, Eq)]
+enum Unreached {
+    /// No way reaches the device ([`offline`]).
+    Nowhere,
+    /// Neither way brought an answer: each one's reason, where it said one.
+    Nothing(Option<String>, Option<String>),
+}
 
 /// Wait for `own` and `through`, the two ways one request is delivered, and answer with what it
 /// came to: the first answer; and where a way is refused as a replay, the other way's copy of the
 /// request is the one that reached the device, so its answer is the request's whichever arrives
-/// later. A replay is reported only when it is all that came, and two ways that answered nothing
-/// are both reasons.
+/// later. A replay is reported only when it is all that came; two ways that answered nothing are
+/// both reasons; and a way that reaches nothing at all ends the wait at once.
 async fn settled(
     own: impl Future<Output = Delivered>,
     through: impl Future<Output = Delivered>,
-) -> Result<Vec<u8>, (Option<String>, Option<String>)> {
+) -> Result<Vec<u8>, Unreached> {
     tokio::pin!(own, through);
     let (mut own_done, mut through_done) = (false, false);
     let (mut own_failed, mut through_failed) = (None, None);
@@ -1927,7 +1937,7 @@ async fn settled(
         if own_done && through_done {
             return match replayed {
                 Some(answer) => Ok(answer),
-                None => Err((own_failed, through_failed)),
+                None => Err(Unreached::Nothing(own_failed, through_failed)),
             };
         }
         tokio::select! {
@@ -1937,6 +1947,7 @@ async fn settled(
                     Delivered::Answered(answer) => return Ok(answer),
                     Delivered::Replayed(answer) => replayed = replayed.or(Some(answer)),
                     Delivered::Failed(why) => own_failed = Some(why),
+                    Delivered::Nowhere => return Err(Unreached::Nowhere),
                 }
             }
             delivered = &mut through, if !through_done => {
@@ -1945,6 +1956,7 @@ async fn settled(
                     Delivered::Answered(answer) => return Ok(answer),
                     Delivered::Replayed(answer) => replayed = replayed.or(Some(answer)),
                     Delivered::Failed(why) => through_failed = Some(why),
+                    Delivered::Nowhere => return Err(Unreached::Nowhere),
                 }
             }
         }
@@ -2531,7 +2543,9 @@ impl Device {
                     return Delivered::Failed(unpassed(self.target, why));
                 }
             }
-            // The host holds no link to the device: the direct way is all there is for it.
+            // The host holds no link to the device: the direct way is all there is for it. Where
+            // this endpoint uses no address of the device either, nothing reaches it, and the call
+            // ends offline instead of dialling an address no one answers at.
             if message.as_ref().ok()
                 == tilo_actions::remote::refuse(
                     asked,
@@ -2544,11 +2558,11 @@ impl Device {
                 let active = matches!(endpoint.remote_info(addr.id).await, Some(known) if known.addrs().any(|addr| {
                     matches!(addr.usage(), iroh::endpoint::TransportAddrUsage::Active)
                 }));
-                return Delivered::Failed(if active {
-                    unpassed(self.target, NO_LINK)
+                return if active {
+                    Delivered::Failed(unpassed(self.target, NO_LINK))
                 } else {
-                    OFFLINE.to_owned()
-                });
+                    Delivered::Nowhere
+                };
             }
             if replayed(&answer) {
                 Delivered::Replayed(answer)
@@ -2558,12 +2572,8 @@ impl Device {
         };
         match settled(own, through).await {
             Ok(answer) => Ok(answer),
-            Err((own_failed, through_failed)) => {
-                let offline_way = own_failed.as_deref() == Some(OFFLINE)
-                    || through_failed.as_deref() == Some(OFFLINE);
-                if offline_way {
-                    return Err(offline(self.target));
-                }
+            Err(Unreached::Nowhere) => Err(offline(self.target)),
+            Err(Unreached::Nothing(own_failed, through_failed)) => {
                 match (own_failed, through_failed) {
                     (Some(own), Some(through)) => Err(unavailable(&format!(
                         "device {} answered neither at its own address ({own}) nor through its \
@@ -3482,11 +3492,13 @@ mod exchange_tests {
             std::future::ready(Delivered::Failed("its address said nothing".to_owned())),
             std::future::ready(Delivered::Failed("its host said nothing".to_owned())),
         )
-        .await
-        .expect_err("neither way answered");
+        .await;
+        let Err(Unreached::Nothing(own, through)) = both else {
+            panic!("neither way answered, and both said why: {both:?}");
+        };
         assert!(
-            both.0.is_some() && both.1.is_some(),
-            "both ways' reasons are said: {both:?}"
+            own.is_some() && through.is_some(),
+            "both ways' reasons are said: {own:?}, {through:?}"
         );
         let replayed = settled(
             std::future::ready(Delivered::Replayed(b"already admitted".to_vec())),
@@ -3497,6 +3509,29 @@ mod exchange_tests {
             replayed,
             Ok(b"already admitted".to_vec()),
             "a replay is said only when it is all that came"
+        );
+    }
+
+    /// A way that reaches nothing at all — its host holds no link and this endpoint uses no address
+    /// of the device — ends the call at once, while the other way's dial is still calling an
+    /// address no one answers at: the caller hears the device is offline, never waits out the dial
+    /// deadline.
+    #[tokio::test]
+    async fn a_device_no_way_reaches_is_offline_at_once() {
+        let asked = std::time::Instant::now();
+        let unreached = settled(
+            std::future::pending::<Delivered>(),
+            std::future::ready(Delivered::Nowhere),
+        )
+        .await;
+        assert!(
+            matches!(unreached, Err(Unreached::Nowhere)),
+            "the caller hears it reaches nothing: {unreached:?}"
+        );
+        assert!(
+            asked.elapsed() < Duration::from_secs(1),
+            "the call does not wait out the dial: {:?}",
+            asked.elapsed()
         );
     }
 }
