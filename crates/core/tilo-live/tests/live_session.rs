@@ -527,7 +527,7 @@ async fn three_native_devices_exchange_sealed_presence_and_audio_through_a_relay
 /// session publishes reaches a device that dialled the relay, as what that device publishes reaches
 /// it, whether the relay offers the dialled device the scope's devices by name or by their prefix.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_dialled_device_hears_what_the_relays_own_device_publishes() {
+async fn a_dialled_device_hears_what_the_relay_publishes() {
     dialled_device_hears_the_relays_own(Authority::new()).await;
     dialled_device_hears_the_relays_own(Authority::prefixed()).await;
 }

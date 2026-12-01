@@ -2711,7 +2711,7 @@ impl Workspaces {
             links.insert(workspace_id, link.clone());
         }
         let following = self.follow_member(&name, &link);
-        self.keep_member_governance(&name, &link);
+        self.keep_member_state(&name, &link);
         let (up, waiting) = tokio::sync::watch::channel(false);
         drop(waiting);
         if let Ok(mut ups) = self.inner.member.up.lock() {
@@ -3081,7 +3081,7 @@ impl Workspaces {
     /// record, a governance change the copy synced was lost with a stop before then, and the copy
     /// started again read the governance before it: a member it removed, a revocation or a grant
     /// it took back, in force again on a device its host no longer reaches. Ends with the link.
-    fn keep_member_governance(&self, workspace: &str, link: &DirectSync) {
+    fn keep_member_state(&self, workspace: &str, link: &DirectSync) {
         let standing = |peer: &tilo_peer_state::StatePeer| {
             (peer.governance().heads(), peer.revocations().len())
         };

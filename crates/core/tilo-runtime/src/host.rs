@@ -302,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn an_apps_identity_connection_presents_the_version_the_broker_answers() {
+    fn an_apps_identity_connection_presents_the_version_the_app_host_answers() {
         let root = tempfile::tempdir().unwrap();
         let collab_path = root.path().join("collab.sock");
         let identity_path = root.path().join("identity.sock");
