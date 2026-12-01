@@ -155,7 +155,19 @@ impl Workspaces {
             Some(id) if self.state(id).await.is_some() => {
                 self.summary(id).await.map_err(|error| error.to_string())
             }
-            id => self.found(name, id).await,
+            id => {
+                // The device that asked kept the call and takes the workspace in from the
+                // placement before it reads the answer: it is placed there before this answers,
+                // never after, as the answer a device reads says it is where it asked.
+                let person = self.device_cert().user_public_key;
+                let at = self
+                    .persons_server(&person)
+                    .await
+                    .map(|(server, addr)| (server.host.device_public_key, addr));
+                self.found_placed(name, id, at)
+                    .await
+                    .map(|(summary, _)| summary)
+            }
         };
         let summary = match summary {
             Ok(summary) => summary,
