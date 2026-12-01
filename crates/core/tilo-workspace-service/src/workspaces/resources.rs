@@ -1452,6 +1452,39 @@ fn running_types(
     )
 }
 
+/// The types the apps this device names declare that the store has not declared yet: every
+/// app's resources `surfaces` names here, leaving out the apps whose declaration `declared`
+/// already holds. An app naming its types as it starts moves `registered()`, and declaring the
+/// whole catalogue again on the next write was every app's every kind, at every open.
+fn undeclared_surfaces(
+    surfaces: &collab_types::app_surface::Surfaces,
+    declared: &mut BTreeMap<String, [u8; 32]>,
+) -> Vec<(String, tilo_actions::surface::Surface)> {
+    let mut known: BTreeMap<String, Vec<tilo_actions::surface::Surface>> = BTreeMap::new();
+    for (app, resource) in surfaces.resources() {
+        if resource.kind != tilo_resource_store::apps::KIND {
+            known.entry(app).or_default().push(resource);
+        }
+    }
+    let mut types = Vec::new();
+    for (app, resources) in known {
+        let hash = surfaces.hash_of(&app);
+        let unchanged = hash.is_some() && declared.get(&app) == hash.as_ref();
+        if let Some(hash) = hash {
+            declared.insert(app.clone(), hash);
+        }
+        for resource in resources {
+            // A record the system keeps is declared as the system names one, whichever app's
+            // types stand beside it: those few are kept every time.
+            if unchanged && !surfaces.keeps_system(&resource.kind) {
+                continue;
+            }
+            types.push((app.clone(), resource));
+        }
+    }
+    types
+}
+
 /// The changes a member's write of a store document carries, and the reader set the document
 /// names when the write founds it.
 fn changes_of(
@@ -1605,11 +1638,7 @@ impl HostedWorkspace {
             // kind must never depend on an app having run since the start: a person's edits
             // arriving by sync after a reboot are judged by the kind their app declares, not by
             // whatever the workspace ran before it stopped.
-            let mut types: Vec<(String, tilo_actions::surface::Surface)> = surfaces
-                .resources()
-                .into_iter()
-                .filter(|(_, declared)| declared.kind != tilo_resource_store::apps::KIND)
-                .collect();
+            let mut types = undeclared_surfaces(surfaces, &mut self.resources.declared);
             let mut unresolvable: BTreeMap<String, [u8; 32]> = BTreeMap::new();
             for (app, hash) in &running {
                 if self.resources.declared.get(app) == Some(hash) {
