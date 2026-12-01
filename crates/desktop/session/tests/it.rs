@@ -125,5 +125,7 @@ mod window_layout;
 #[path = "window_notes.rs"]
 mod window_notes;
 mod window_room;
+#[path = "windows_across_devices.rs"]
+mod windows_across_devices;
 #[path = "workspace_agents.rs"]
 mod workspace_agents;

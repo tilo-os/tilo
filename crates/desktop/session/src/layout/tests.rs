@@ -275,6 +275,39 @@ fn a_window_opened_before_the_layout_is_read_stays() {
     );
 }
 
+/// A window the workspace's layout no longer holds, closed on another device of the person's, is
+/// off this shell when it reads the record again: one window in the layout, and closing it
+/// anywhere closes it everywhere.
+#[test]
+fn a_window_the_layout_no_longer_holds_leaves_this_shell_too() {
+    let (here, there) = (7, 9);
+    let mut theirs = tilo_desktop_model::IdMinter::new(there);
+    let (chat, sent) = strip_of(&mut theirs, "Chat");
+    let mut doc = automerge::AutoCommit::new();
+    lay_out(&mut doc, vec![chat]);
+
+    let desktops = Layouts::default();
+    let mut layout = Workspace::new(workspace_id(), "Layout");
+    let fold = |layout: &mut Workspace, doc: &automerge::AutoCommit| {
+        let record = shared_resource::read(doc, None).expect("the layout");
+        desktops.fold_into(workspace_id(), doc, &record.tree, layout, here, "");
+    };
+    fold(&mut layout, &doc);
+    assert!(
+        windows_of(&layout).contains(&sent),
+        "the layout's window is on this shell"
+    );
+
+    // The other device closes it: the layout it writes no longer holds the window.
+    lay_out(&mut doc, vec![]);
+    fold(&mut layout, &doc);
+    assert!(
+        !windows_of(&layout).contains(&sent),
+        "the window the layout no longer holds left this shell: {:?}",
+        windows_of(&layout)
+    );
+}
+
 /// A write of the layout under way holds the session open.
 #[test]
 fn a_layout_write_under_way_holds_the_session_open() {
