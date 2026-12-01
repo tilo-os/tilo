@@ -13,7 +13,7 @@
 //!   [`ScopeDecl`](tilo_ui_controls::widget::search_request::ScopeDecl)); `/` and Ctrl+K do the same.
 //! - **In-content narrowing** is a [`SearchField`](tilo_ui_controls::widget::SearchField) bound to a
 //!   [`Filterable`](tilo_ui_controls::widget::Filterable) list, and **find in a document** is the
-//!   [`FindBar`](tilo_ui::widget::FindBar) over a [`Findable`](tilo_ui::widget::Findable) view;
+//!   window bar's search over a [`Findable`](tilo_ui::widget::Findable) view;
 //!   neither searches the app.
 //!
 //! ```

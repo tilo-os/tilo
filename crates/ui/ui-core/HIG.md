@@ -358,7 +358,7 @@ answer:
 |---|---|---|
 | **find something the app holds** (a message, a video, a note) | a `SearchProvider` per findable kind, rows that say what a hit is (`SearchRow`), scopes (`ScopeDecl`), facets (`Facet`) | the one platform palette, opened by Ctrl+K, `/`, or the app's magnifier button (`widget::search_request::search_button`) |
 | **narrow the list already on screen** | `Filterable` on the list | `SearchField::filter()` in the navigation shell's filter slot (or `Filtered`), with a "3 of 120" count; Enter or "Search everywhere" escalates to the platform search |
-| **find in the document on screen** | `Findable` on the document view | the `FindBar` band at the top of the content region (`FindScope`), opened by Ctrl+F |
+| **find in the document on screen** | `Findable` on the document view | the window bar's search field at the top of the window, opened by Ctrl+F |
 | **narrow what the app holds** (a history, a library), as the app's own view | `Queryable` on the app widget, or `QueryView` around a view that is a function | the bar's field searches the app in place (“Search Activity”), with a “3 of 6” count; Enter or Down hands the keyboard to the results |
 
 - **In a Tilo window, the window bar searches in place.** The bar's search
@@ -381,8 +381,8 @@ answer:
   what the window offers (`window_toolbar::WindowOffer`) and runs the bar's
   query, steps and History presses on the app's widgets; the app's header
   drops its own whole-app search button (`widget::search_request::APP_SEARCH_BUTTON_ID`) while
-  the bar presents search. The `FindBar` band and the filter slot stay for
-  windows the shell does not frame.
+  the bar presents search. The filter slot stays for windows the shell
+  does not frame.
 - **An app whose view is a function is a query view.** A framework
   `ResourceApp` returns the view it draws rather than being a widget, so it
   wraps that view in `widget::QueryView`: the bar offers the app's own search
@@ -864,7 +864,7 @@ This generalises §3 (text editing) to **all** interactive primitives. Concretel
   a per-app cursor index and splice characters into a `String` on
   `Key::Character` / `Backspace`.
 - Narrowing a list → `SearchField::filter()` bound to `Filterable`; find in a
-  document → `FindBar` over `Findable`; searching the app → the platform
+  document → the window bar's search over `Findable`; searching the app → the platform
   palette (§4a). Never a hand-drawn search box.
 - Clickable → `Button` (a canvas host paints `ButtonFace` and hit-tests
   `ButtonFace::contains`). Never `draw_*_button` + a `contains()` hit-test.
@@ -890,7 +890,7 @@ the accessible / themed / clipboard-correct version stays the default. Forking a
 private copy re-earns every bug above and guarantees drift. The only sanctioned
 "hand-rolled" text surfaces are genuine document engines whose buffer *is* the
 app (the terminal grid, a code/rich-text/cell editor) — and even those must route
-their **side** fields (find bar → `FindBar`, rename box, cell entry, command
+their **side** fields (find → the window bar's search over `Findable`, rename box, cell entry, command
 line) through the shared widgets, and are themselves candidates for a shared editor primitive
 (§ toolkit gaps) rather than N private forks.
 

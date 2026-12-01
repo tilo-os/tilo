@@ -306,8 +306,6 @@ mod drag_run_tests;
 mod dropdown_tests;
 #[path = "widgets/empty_state_action_tests.rs"]
 mod empty_state_action_tests;
-#[path = "widgets/find_bar_hosted_tests.rs"]
-mod find_bar_hosted_tests;
 #[path = "widgets/form_composition_tests.rs"]
 mod form_composition_tests;
 #[path = "widgets/form_labels_tests.rs"]

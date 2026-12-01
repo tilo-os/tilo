@@ -354,8 +354,8 @@ pub mod prelude {
     pub use ui_app::{
         widget::Banner, widget::Button, widget::Card, widget::Checkbox, widget::Column,
         widget::Container, widget::Dropdown, widget::EmptyState, widget::FilterCount,
-        widget::Filterable, widget::Filtered, widget::FindBar, widget::FindMatch,
-        widget::FindOptions, widget::FindScope, widget::Findable, widget::ModelView,
+        widget::Filterable, widget::Filtered, widget::FindMatch, widget::FindOptions,
+        widget::Findable, widget::ModelView,
         widget::NavItem, widget::NavList, widget::NavSection, widget::QrWidget, widget::Row,
         widget::Scrollable, widget::SearchField, widget::Slider, widget::Spinner, widget::Stack,
         widget::Text, widget::TextInput, widget::Toggle, widget::labeled_check,
