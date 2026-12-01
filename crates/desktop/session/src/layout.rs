@@ -1244,6 +1244,25 @@ impl Layouts {
         self.held(&(workspace_id, Route::layout()), |held| held.kept.clone())
     }
 
+    /// The heads of `workspace_id`'s layout as this device last read it: what tells a look the
+    /// layout moved, without a copy of the whole record, which grows with every change made of it.
+    fn layout_heads(&self, workspace_id: WorkspaceId) -> Option<Vec<ChangeHash>> {
+        self.held(&(workspace_id, Route::layout()), |held| {
+            held.kept.as_mut().map(automerge::AutoCommit::get_heads)
+        })
+    }
+
+    /// `read` of `workspace_id`'s layout as this device last read it, in place.
+    fn read_layout<R>(
+        &self,
+        workspace_id: WorkspaceId,
+        read: impl FnOnce(&automerge::AutoCommit) -> R,
+    ) -> Option<R> {
+        self.held(&(workspace_id, Route::layout()), |held| {
+            held.kept.as_ref().map(read)
+        })
+    }
+
     /// The workspace's own document as this device holds it: its governance, and the layout it
     /// keeps at its root. `None` until the workspace is held here.
     pub(crate) fn governance(&self, workspace_id: WorkspaceId) -> Option<automerge::AutoCommit> {
@@ -3621,18 +3640,10 @@ impl tilo_session_core::layout::Layouts for Steps {
         // Each record's own heads, not any look's count: a look that read a record it already
         // had moves that count, and every pass would then read every workspace's layout again
         // for windows that never changed.
-        let mut documents = Vec::with_capacity(workspaces.len());
-        let mut read = Vec::with_capacity(workspaces.len());
-        for workspace in workspaces {
-            let mut doc = self.layouts.layout(workspace);
-            documents.push((
-                workspace,
-                doc.as_mut().map(automerge::AutoCommit::get_heads),
-            ));
-            if let Some(doc) = doc {
-                read.push(doc);
-            }
-        }
+        let documents: Vec<(WorkspaceId, Option<Vec<ChangeHash>>)> = workspaces
+            .into_iter()
+            .map(|workspace| (workspace, self.layouts.layout_heads(workspace)))
+            .collect();
         let placed = self.layouts.placed.borrow().clone();
         if let Some(was) = &*self.windows.borrow()
             && was.documents == documents
@@ -3640,14 +3651,22 @@ impl tilo_session_core::layout::Layouts for Steps {
         {
             return was.shown.clone();
         }
+        let read = documents
+            .iter()
+            .filter(|(_, heads)| heads.is_some())
+            .count();
         self.read_count.set(
             self.read_count
                 .get()
-                .wrapping_add(u64::try_from(read.len()).unwrap_or(0)),
+                .wrapping_add(u64::try_from(read).unwrap_or(0)),
         );
-        let mut shown: BTreeMap<u64, String> = read
-            .into_iter()
-            .filter_map(|doc| shared_resource::read(&doc, None))
+        let mut shown: BTreeMap<u64, String> = documents
+            .iter()
+            .filter_map(|(workspace, _)| {
+                self.layouts
+                    .read_layout(*workspace, |doc| shared_resource::read(doc, None))
+                    .flatten()
+            })
             .flat_map(|layout| layout.records)
             .collect();
         for (tab, record) in &placed {
@@ -3665,22 +3684,23 @@ impl tilo_session_core::layout::Layouts for Steps {
         // The workspace in front is the tree's: which one the person is in does not wait on the
         // windows its record keeps, which this device's shell may not have drawn yet.
         let workspace = (self.handle).read(|tree| tree.active);
-        let mut doc = self.layouts.layout(workspace);
         // The record's own heads, not any look's count: a look that read a record it already
         // had moves that count, and this would then read the whole layout once a pass for a
         // front window that never changed.
-        let heads = doc.as_mut().map(automerge::AutoCommit::get_heads);
+        let heads = self.layouts.layout_heads(workspace);
         if let Some(was) = &*self.front.borrow()
             && was.workspace == workspace
             && was.heads == heads
         {
             return was.front;
         }
-        if doc.is_some() {
+        if heads.is_some() {
             self.read_count.set(self.read_count.get().wrapping_add(1));
         }
-        let front = doc
-            .and_then(|doc| shared_resource::read(&doc, None))
+        let front = self
+            .layouts
+            .read_layout(workspace, |doc| shared_resource::read(doc, None))
+            .flatten()
             .and_then(|layout| layout.tree.tab_in_front());
         *self.front.borrow_mut() = Some(FrontRead {
             workspace,
