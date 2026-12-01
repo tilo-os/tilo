@@ -263,6 +263,19 @@ impl State {
         self.clock = self.clock.saturating_add(1);
         self.clock
     }
+
+    /// Keep `file` open for `key`, letting another entry's go once [`OPEN_FILES`] are open: a
+    /// copy of a hundred thousand small files writes an entry for each, and holding every one
+    /// open would keep a descriptor and its inode per file for as long as the area lives.
+    fn hold_open(&mut self, key: AreaKey, file: Arc<File>) {
+        if self.handles.len() >= OPEN_FILES
+            && !self.handles.contains_key(&key)
+            && let Some(victim) = self.handles.keys().next().copied()
+        {
+            self.handles.remove(&victim);
+        }
+        self.handles.insert(key, file);
+    }
 }
 
 pub struct FileArea {
@@ -1000,7 +1013,7 @@ impl FileArea {
                     generation,
                 },
             );
-            state.handles.insert(*key, Arc::new(file));
+            state.hold_open(*key, Arc::new(file));
         }
         self.index_chunks(key, chunks)?;
         self.persist(key)
@@ -1081,14 +1094,7 @@ impl FileArea {
                 .write(true)
                 .open(self.path_of(key))?,
         );
-        let mut state = self.lock();
-        if state.handles.len() >= OPEN_FILES
-            && let Some(victim) = state.handles.keys().next().copied()
-        {
-            state.handles.remove(&victim);
-        }
-        state.handles.insert(*key, Arc::clone(&file));
-        drop(state);
+        self.lock().hold_open(*key, Arc::clone(&file));
         Ok(file)
     }
 
@@ -1724,7 +1730,7 @@ impl FileArea {
                     generation,
                 },
             );
-            state.handles.insert(*key, Arc::new(file));
+            state.hold_open(*key, Arc::new(file));
             if let Some(digest) = digest {
                 state.digests.insert(digest, *key);
             }
