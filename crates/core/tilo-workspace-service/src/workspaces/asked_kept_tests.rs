@@ -235,3 +235,103 @@ async fn marks_written_at_once_by_the_asker_and_the_root_are_both_read() {
         "the end the asker wrote is on the call the asker reads"
     );
 }
+
+/// The root's device starts holding the workspace before the group lets it in, so it founds a
+/// genesis of its own, which loses: it opens nothing the asker wrote, and what the asker makes
+/// again when asked is sealed under keys the root does not hold yet. Once the keys that won reach
+/// the root, it reads the call, and the mark it writes reaches the asker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mark_reaches_the_asker_when_the_root_holds_the_keys_that_won_late() {
+    let asking_state = tempfile::tempdir().unwrap();
+    let (asking_key, asking_cert) = hosting_device();
+    let asking_keys = Arc::new(TestGroupKeys::default());
+    let asking = test_host_holding(
+        asking_state.path(),
+        &asking_key,
+        &asking_cert,
+        Arc::clone(&asking_keys),
+    )
+    .await;
+    let workspace = asking.workspaces().create("Mine").await.unwrap().workspace;
+    let id = tilo_server_protocol::WorkspaceId::parse(&workspace).unwrap();
+    let (root_key, root_cert) = device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "desk",
+        DeviceCapabilities::primary(),
+    );
+    asking
+        .workspaces()
+        .enter(&workspace, (&root_cert, &root_key))
+        .await
+        .expect("the root's device is admitted to the workspace");
+    let at = asking
+        .workspaces()
+        .hosts(&workspace)
+        .await
+        .expect("the host says where it reaches the root's device")
+        .remove(0);
+    let root_state = tempfile::tempdir().unwrap();
+    let root_keys = Arc::new(TestGroupKeys::default());
+    let root = test_host_holding_as_member(
+        root_state.path(),
+        &root_key,
+        &root_cert,
+        Arc::clone(&root_keys),
+    )
+    .await;
+    let kept = root.workspaces().hold_as_members([(id, vec![at])]).await;
+    assert!(
+        kept.is_empty(),
+        "the root's device keeps the workspace: {kept:?}"
+    );
+    root.workspaces()
+        .serve_at_root(Arc::new(RootIn(persons_root())))
+        .expect("the root's device runs what waits for it");
+    tilo_test_env::within("the root's device founds a genesis of its own", async {
+        while root_keys.founded(&workspace, collab_types::EVERY_MEMBER) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+
+    let request = asked_request();
+    let invocation = request.invocation;
+    let caller = tilo_actions::remote::Caller::authenticated(
+        asking_cert.user_public_key,
+        asking_cert.device_public_key,
+    );
+    let facts = tilo_actions::remote::asked::AskedFacts::default();
+    let waiting = {
+        let workspaces = asking.workspaces().clone();
+        let workspace = workspace.clone();
+        tokio::spawn(async move {
+            let _ = workspaces
+                .ask_at_root(
+                    &workspace,
+                    (&caller, &request),
+                    &facts,
+                    (Duration::from_secs(60), Duration::from_secs(300)),
+                )
+                .await;
+        })
+    };
+    // The root asks for writes it cannot open, and they are made again under keys it does not
+    // hold yet.
+    tilo_test_env::within("the root asks for a write to be made again", async {
+        while asking.workspaces().remake_answers().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    // The keys that won reach the root's device late.
+    root_keys.hand_every_member_of(&asking_keys, &workspace);
+    let reached = asking
+        .workspaces()
+        .reached_at_root(&workspace, invocation, Duration::from_secs(20))
+        .await;
+    waiting.abort();
+    assert!(
+        reached,
+        "the mark the root wrote reached the asker once the root held the keys that won"
+    );
+}

@@ -8,8 +8,16 @@
 //! epoch, never for a write it already holds again. The device that wrote it answers a device of
 //! the record's readers alone, and makes only its own writes again: it never seals another
 //! device's write.
+//!
+//! The device that wrote it can itself be the one whose genesis lost, not knowing yet: it makes
+//! the write again under the only keys it holds, which its readers cannot open either. Each
+//! document made again is kept with the keys it was sealed under, and when this device's keys
+//! change, every one sealed under keys it no longer writes with is made again under the ones it
+//! holds now.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+
+use key_group::ContentKeys;
 
 use neighbour_wire::NeighbourMsg;
 use tilo_lock::MutexRecover as _;
@@ -27,12 +35,19 @@ pub(super) struct Remakes {
     /// same device has been taken in since: one that has is asked for no more.
     asked: std::sync::Mutex<BTreeMap<Asked, bool>>,
     /// Each document this device made again when asked, by workspace and the epoch the lost write
-    /// was sealed under: its whole state goes at once, so another lost write of it, or another
-    /// reader's ask, makes nothing more.
-    made: std::sync::Mutex<BTreeSet<(String, String, u64)>>,
+    /// was sealed under, with the app it is of and the keys it was sealed under: its whole state
+    /// goes at once, so another lost write of it, or another reader's ask, makes nothing more
+    /// while this device writes with those keys.
+    made: std::sync::Mutex<BTreeMap<(String, String, u64), Made>>,
     /// What each ask that reached this device came to, for a test to read.
     #[cfg(any(test, feature = "test-support"))]
     answered: std::sync::Mutex<Vec<Remade>>,
+}
+
+/// A document this device made again: the app it is of, and the keys it was sealed under.
+struct Made {
+    app: String,
+    keys: Option<ContentKeys>,
 }
 
 /// What an ask to make a write again came to on the device it reached.
@@ -40,8 +55,9 @@ pub(super) struct Remakes {
 pub enum Remade {
     /// The write's document was written again under the keys its readers hold.
     Made,
-    /// Its document was made again already for that epoch: for another of its writes, or for
-    /// another reader's ask.
+    /// Its document was made again already for that epoch, under the keys this device writes
+    /// with now: for another of its writes, or for another reader's ask. Should those keys be
+    /// ones its readers cannot open, it is made again once this device's keys change.
     Already,
     /// This device did not write it, so it makes nothing: it never seals another device's write.
     NotTheAuthor,
@@ -172,9 +188,6 @@ impl Workspaces {
             return Remade::NotTheAuthor;
         }
         let key = (workspace.to_owned(), document_id.clone(), *epoch);
-        if self.inner.remakes.made.lock_recover().contains(&key) {
-            return Remade::Already;
-        }
         let Ok(state) = self.workspace(workspace).await else {
             return Remade::Refused("this device holds no such workspace".into());
         };
@@ -196,37 +209,118 @@ impl Workspaces {
                 );
             }
             let held = self.store_of(&mut hosted).document(document_id).is_some();
-            drop(hosted);
             if !held {
                 return Remade::Refused("this device holds no such record".into());
             }
+            let now = hosted.reader_keys(&readers).await.and_then(Result::ok);
+            drop(hosted);
+            if self
+                .inner
+                .remakes
+                .made
+                .lock_recover()
+                .get(&key)
+                .is_some_and(|made| same_keys(made.keys.as_ref(), now.as_ref()))
+            {
+                return Remade::Already;
+            }
         }
-        // The document's changes, written again as this device's write: sealed under the keys its
-        // readers hold now, and told to every holder as any write of it is. The changes are its
-        // own, so a reader that held some of them takes the rest.
-        let app = app_id.as_str();
-        let remade = super::wanted_keys::write_with_keys(&state, move |mut hosted| {
+        match self.make_again(&state, app_id, document_id).await {
+            Ok(keys) => {
+                let app = app_id.clone();
+                self.inner
+                    .remakes
+                    .made
+                    .lock_recover()
+                    .insert(key, Made { app, keys });
+                Remade::Made
+            }
+            Err(error) => Remade::Failed(error),
+        }
+    }
+
+    /// Write `document` of `app` again as this device's write: its changes sealed under the keys
+    /// its readers hold now, and told to every holder as any write of it is. The changes are its
+    /// own, so a reader that held some of them takes the rest. Answers the keys it was sealed
+    /// under.
+    async fn make_again(
+        &self,
+        state: &std::sync::Arc<tokio::sync::Mutex<HostedWorkspace>>,
+        app: &str,
+        document: &str,
+    ) -> Result<Option<ContentKeys>, String> {
+        let device = self.signing_device();
+        super::wanted_keys::write_with_keys(state, move |mut hosted| {
             let device = device.clone();
             async move {
                 let readers = hosted
                     .resources
-                    .readers(document_id)
+                    .readers(document)
                     .ok_or("the record is gone")?;
+                let keys = hosted.reader_keys(&readers).await.and_then(Result::ok);
                 let writes = self
-                    .document_changes(&mut hosted, document_id, &readers)
+                    .document_changes(&mut hosted, document, &readers)
                     .ok_or("the record is gone")?;
                 self.keep_writes(hosted, device, app, writes, None)
                     .await
-                    .map(|_| ())
+                    .map(|_| keys)
             }
         })
-        .await;
-        match remade {
-            Ok(()) => {
-                self.inner.remakes.made.lock_recover().insert(key);
-                Remade::Made
+        .await
+    }
+
+    /// This device's keys of `workspace` changed: every document it made again under keys it no
+    /// longer writes with is made again under the ones it holds now. A genesis of this device's
+    /// that lost sealed them where none of their readers opens them, and the readers asked
+    /// already, so nothing else would make them again.
+    pub(super) async fn remake_under_new_keys(&self, workspace: &str) {
+        let made: Vec<(String, u64, String)> = self
+            .inner
+            .remakes
+            .made
+            .lock_recover()
+            .iter()
+            .filter(|((of, ..), _)| of == workspace)
+            .map(|((_, document, epoch), made)| (document.clone(), *epoch, made.app.clone()))
+            .collect();
+        if made.is_empty() {
+            return;
+        }
+        let Ok(state) = self.workspace(workspace).await else {
+            return;
+        };
+        for (document, epoch, app) in made {
+            let now = {
+                let hosted = state.lock().await;
+                let Some(readers) = hosted.resources.readers(&document) else {
+                    continue;
+                };
+                hosted.reader_keys(&readers).await.and_then(Result::ok)
+            };
+            let key = (workspace.to_owned(), document, epoch);
+            let sealed = self
+                .inner
+                .remakes
+                .made
+                .lock_recover()
+                .get(&key)
+                .map(|made| same_keys(made.keys.as_ref(), now.as_ref()));
+            if sealed != Some(false) {
+                continue;
             }
-            Err(error) => Remade::Failed(error),
+            match self.make_again(&state, &app, &key.1).await {
+                Ok(keys) => {
+                    tracing::info!(%workspace, document = %key.1, "a write made again under keys that lost was made again under the keys held now");
+                    self.inner
+                        .remakes
+                        .made
+                        .lock_recover()
+                        .insert(key, Made { app, keys });
+                }
+                Err(error) => {
+                    tracing::warn!(%workspace, document = %key.1, %error, "a write made again under keys that lost was not made again");
+                }
+            }
         }
     }
 
@@ -268,6 +362,15 @@ impl Workspaces {
             self.inner.remakes.asked.lock_recover().len(),
             self.inner.remakes.made.lock_recover().len(),
         )
+    }
+}
+
+/// Whether a write sealed under `sealed` is one sealed under `now`.
+fn same_keys(sealed: Option<&ContentKeys>, now: Option<&ContentKeys>) -> bool {
+    match (sealed, now) {
+        (Some(sealed), Some(now)) => sealed.same_write_key(now),
+        (None, None) => true,
+        _ => false,
     }
 }
 

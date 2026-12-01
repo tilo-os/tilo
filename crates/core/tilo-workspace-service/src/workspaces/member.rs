@@ -2857,7 +2857,9 @@ impl Workspaces {
     /// each time they advance: a write kept sealed under an epoch not held yet is decided as it
     /// arrives, and the next pass takes it in once its key comes. Once the device holds the
     /// workspace's keys, the group of its person's own reader set is founded or joined as well
-    /// ([`own_group_founded`]). Started once, as the workspace comes to be held here
+    /// ([`own_group_founded`]). Each time its keys change, a document it made again under keys it
+    /// no longer writes with is made again ([`Self::remake_under_new_keys`]). Started once, as
+    /// the workspace comes to be held here
     /// ([`Self::keep_held`]), at the device's start and as it first comes to the workspace; it
     /// ends once the workspace is held here no more.
     pub(super) fn take_part_in_keys(&self, workspace: &str) {
@@ -2910,6 +2912,13 @@ impl Workspaces {
             let mut seen = 0;
             let mut waiting: Option<collab_types::EncryptionMetadata> = None;
             loop {
+                // A write this device made again under keys it no longer writes with is made
+                // again under the ones it holds now, whatever the replay below waits for.
+                let Some(service) = workspaces.upgrade() else {
+                    return;
+                };
+                service.remake_under_new_keys(&workspace).await;
+                drop(service);
                 let ready = match &waiting {
                     None => true,
                     Some(metadata) => match metadata.scheme {

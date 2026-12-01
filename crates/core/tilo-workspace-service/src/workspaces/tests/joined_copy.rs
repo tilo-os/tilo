@@ -342,6 +342,50 @@ async fn writes_sealed_under_a_genesis_that_lost_are_made_again_once_by_their_au
     home.shutdown().await;
 }
 
+/// The home device's genesis of Ada's own reader group loses, but the keys that won reach it only
+/// after the desk asked for its note: what it makes again then is sealed under the keys that lost,
+/// which the desk cannot open either, and asked again it has made it already. Once the winner's
+/// keys reach it, it makes the note again under them, and the desk reads it.
+#[tokio::test]
+async fn a_write_made_again_before_its_author_holds_the_keys_that_won_is_made_again_once_it_does() {
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let winner = TestGroupKeys::of_reader_sets();
+    GroupKeys::group_keys(&winner, &workspace, &readers, true)
+        .await
+        .expect("an answer")
+        .expect("the other genesis");
+
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&winner, &workspace, &readers);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
+    // The desk cannot open what the home device made again either, and asks for that too: the
+    // home device made the note already under the keys it holds.
+    tilo_test_env::within("the home device made the note again under its own keys", async {
+        while home.workspaces().remake_answers() != [Remade::Made, Remade::Already] {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(
+        !reads_note(desk.workspaces(), &workspace, "home").await,
+        "the note made again under keys that lost does not open on the desk"
+    );
+
+    home_keys.hand_group_of(&winner, &workspace, &readers);
+    tilo_test_env::within("the desk reads the note made again", async {
+        while !reads_note(desk.workspaces(), &workspace, "home").await {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
 /// The ask the home device would be sent for its note `note`, by the device `requester`, naming
 /// `author` as the note's writer.
 async fn ask_for(
