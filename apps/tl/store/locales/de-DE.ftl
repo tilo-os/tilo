@@ -1128,6 +1128,9 @@ d-chuviu52 = Vertrauen kurz
     .w-verified-locally = Lokal geprüft
     .w-unverified-publisher = Nicht verifizierter Herausgeber
 
+d-3f4bug34 = Fehlerworte
+    .w-your-permissions-in-this-workspace-don = Deine Berechtigungen in diesem Arbeitsbereich erlauben das nicht. Eine Person, der er gehört, kann es tun.
+
 d-yijdkrzm = Geräteworte
     .w-runs-in-the-workspace-it-is = Läuft in dem Arbeitsbereich, dem sie hinzugefügt wird
     .w-downloaded-not-running = Geladen, läuft nicht

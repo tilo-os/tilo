@@ -758,9 +758,17 @@ action change_done(s: Store, a: App, j: host.Job) {
             }
         }
     } else if j.state == .failed {
-        a.failed = j.error
+        a.failed = failure_words(j.error)
         read_app(s, a)
     }
+}
+
+/// What the person reads of a change the workspace refused: its permissions refusal in their
+/// words, without the code an agent reads it by; any other failure as the engine said it.
+fn failure_words(error: Text) -> Text {
+    if error.starts_with("not_permitted") {
+        std.say("Your permissions in this workspace don't allow this. One of its owners can do it.")
+    } else { error }
 }
 
 /// A job that changes the catalogue itself rather than one app, followed as the read is: its end

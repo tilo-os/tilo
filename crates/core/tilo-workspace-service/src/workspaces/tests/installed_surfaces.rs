@@ -290,3 +290,91 @@ async fn assert_listed_unverified(
         "{row}"
     );
 }
+
+/// A person who presses install in the Store installs a package file through it: the Store's
+/// process hands the file over and asks the install as that person through the Store, within
+/// what their press reached, and the workspace offers both steps to that caller and takes them as
+/// the person's own install, as it takes `app install FILE`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_installs_a_package_file_through_the_store() {
+    let state = tempfile::tempdir().expect("a state directory");
+    let (serving, _device, created, _invitation) =
+        fixtures::shared(state.path(), "Through the Store", 63).await;
+    let workspace = created.workspace.as_str().to_owned();
+    let workspaces = serving.workspaces().clone();
+    let app = "test.through.store";
+    let maker = ed25519_dalek::SigningKey::from_bytes(&[23; 32]);
+    let surface = collab_types::surface::canonical(&json!({"format": 2, "resources": []}));
+    let (bytes, id) = package(app, &maker, surface.as_bytes());
+    let through_store = fixtures::caller(workspaces.device_cert())
+        .in_workspace(&workspace)
+        .through_app("so.tilo.store")
+        .within(tilo_action_policy::Reach {
+            kind: tilo_actions::ActionKind::Undoable,
+            privileged: false,
+        });
+    let ask = |verb: &str, argument: serde_json::Value| {
+        let request = fixtures::request(&workspace, verb, argument);
+        let caller = through_store.clone();
+        let providers = workspaces.providers();
+        async move {
+            let receipt = providers
+                .invoke(&caller, request)
+                .expect("the device answers its workspace")
+                .await
+                .expect("the call answers")
+                .map_err(|refused| refused.said())?;
+            match receipt.status {
+                ReceiptStatus::Completed { .. } => Ok(()),
+                ReceiptStatus::Rejected { error } => Err(error.said()),
+                other => panic!("the call settles: {other:?}"),
+            }
+        }
+    };
+    for action in ["upload", "install"] {
+        let address = tilo_actions::ActionAddress::new(
+            tilo_actions::remote::workspace_governance_child(&workspace, Some("apps")),
+            action,
+        );
+        let query = tilo_actions::remote::CatalogueQuery {
+            provider: Some(tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER.into()),
+            target: Some(address.clone()),
+            max_results: tilo_actions::remote::MAX_CATALOGUE_PAGE,
+            ..tilo_actions::remote::CatalogueQuery::default()
+        };
+        let page = workspaces
+            .catalogue(
+                tilo_server_protocol::WorkspaceId::parse(&workspace),
+                &through_store,
+                Some(workspaces.device_cert()),
+                &query,
+            )
+            .await;
+        assert!(
+            page.rows
+                .iter()
+                .filter_map(|row| row.action.as_ref())
+                .any(|offered| offered.address == address),
+            "the Store's call for the person finds {action} offered"
+        );
+    }
+    let hash = blake3::hash(&bytes).to_hex().to_string();
+    ask(
+        "upload-app-file",
+        json!({"file": hash, "offset": 0, "total": bytes.len(), "data": hex::encode(&bytes)}),
+    )
+    .await
+    .expect("the Store hands the file over for the person");
+    ask(
+        "install-app",
+        json!({
+            "app": app,
+            "version": "0.1.0",
+            "package": hex::encode(id.0),
+            "publisher": hex::encode(maker.verifying_key().to_bytes()),
+            "file": hash,
+        }),
+    )
+    .await
+    .expect("the person's install through the Store installs it");
+}

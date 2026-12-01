@@ -1340,10 +1340,10 @@ impl ActionCallError {
                 Call the action again with tilo_do, which runs it against the resource as it \
                 is now, or tilo_read the resource first to see what changed"
                 .to_owned(),
-            // Refused by the workspace's permissions: said as that, with where it is
-            // changed, never as an action the caller cannot name.
+            // Refused by the workspace's permissions: said as that, never as an action the
+            // caller cannot name. A person and an agent both read it, so it names no one.
             Self::NotPermitted => {
-                format!("not_permitted: {}", crate::Availability::NOT_ALLOWED_HERE)
+                format!("not_permitted: {}", crate::Availability::NOT_PERMITTED)
             }
             // What the host could not run now is `unavailable`, the code the API
             // documents; the host's own words follow rather than a restatement.

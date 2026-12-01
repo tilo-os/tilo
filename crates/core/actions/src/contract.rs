@@ -71,10 +71,16 @@ impl Availability {
         }
     }
 
-    /// What an action refused by a check that does not say which rule refused it is told.
+    /// What an agent whose action a check refused, without saying which rule refused it, is
+    /// told where it is listed.
     pub const NOT_ALLOWED_HERE: &'static str = "this workspace's permissions don't let you do \
          this here; the person you work for can change what you may do under Workspace \
          settings → Agents";
+
+    /// What any caller a check refused is told: a person and an agent alike, so it names
+    /// nobody who could change it.
+    pub const NOT_PERMITTED: &'static str = "this workspace's permissions don't let you do this \
+         here";
 
     /// The code of an action only the person at its device invokes
     /// ([`Self::shown_here`]).
