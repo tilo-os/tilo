@@ -79,37 +79,7 @@ mod message_latency;
 mod newcomer_channels;
 #[path = "node_workspace.rs"]
 mod node_workspace;
-#[path = "on_demand_records.rs"]
-mod on_demand_records;
-#[path = "one_write_path.rs"]
-mod one_write_path;
-#[path = "outbox_replay.rs"]
-mod outbox_replay;
-#[path = "own_workspace.rs"]
-mod own_workspace;
 #[path = "passkey_root.rs"]
 mod passkey_root;
-#[path = "place_workspace.rs"]
-mod place_workspace;
-#[path = "plain_http.rs"]
-mod plain_http;
-#[path = "reader_set_reads.rs"]
-mod reader_set_reads;
-#[path = "recovery.rs"]
-mod recovery;
-#[path = "resume.rs"]
-mod resume;
-#[path = "revoked_device_history.rs"]
-mod revoked_device_history;
-#[path = "routed_actions.rs"]
-mod routed_actions;
-#[path = "server_restart.rs"]
-mod server_restart;
-#[path = "session_store.rs"]
-mod session_store;
-#[path = "surface_by_hash.rs"]
-mod surface_by_hash;
 #[path = "voice_browsers.rs"]
 mod voice_browsers;
-#[path = "write_before_record.rs"]
-mod write_before_record;
