@@ -3,13 +3,22 @@
 //! window dispatches starts a record, and the first frame submitted after it ends one: one content-free
 //! `INPUT-FRAME` line on stderr, which the session log keeps beside the compositor's `KEY-LATENCY` for
 //! the same key.
+//!
+//! An app whose sign-in screen is judged from outside the guest reads [`last_presented`] instead: the
+//! same record, kept as the last key's number and its microseconds to the frame that showed it, so a
+//! check on the host can ask the app how long its own keystroke took without parsing its log.
 
 use std::cell::{Cell, RefCell};
+use std::sync::Mutex;
 
+use crate::lock::MutexRecover as _;
 use crate::time::Instant;
 
 /// The tracing target that turns the record on.
 pub const TARGET: &str = "tilo::input_frame";
+
+/// The `EnvFilter` directive that turns the record on: an app that keeps it adds this to its filter.
+pub const DIRECTIVE: &str = "tilo::input_frame=debug";
 
 struct Pending {
     dispatched: Instant,
@@ -24,6 +33,52 @@ thread_local! {
     /// long after).
     static ENABLED: Cell<Option<bool>> = const { Cell::new(None) };
     static PENDING: RefCell<Option<Pending>> = const { RefCell::new(None) };
+}
+
+/// The last key whose frame was presented, stage by stage. One [`Mutex`] for the process: a key's
+/// frame is presented once, so nothing contends for it.
+static LAST_PRESENTED: Mutex<Option<LastFrame>> = Mutex::new(None);
+
+/// The last key's way to its frame as this process measured it, stage by stage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LastFrame {
+    /// Rises by one per presented key, so a caller tells a fresh record from the one it already read.
+    pub sequence: u64,
+    /// The window handled the key.
+    pub handle_us: u64,
+    /// The frame that answers it started.
+    pub wait_us: u64,
+    /// The frame laid out, drew and was handed to the render thread.
+    pub frame_us: u64,
+    /// The render thread presented it.
+    pub present_us: u64,
+    /// The key reaching the window to the frame presenting it.
+    pub total_us: u64,
+}
+
+/// The last key's way to its frame as this process measured it, or `None` until a key's frame
+/// presented. Content-free: it names no key and no text.
+#[must_use]
+pub fn last_presented() -> Option<LastFrame> {
+    *LAST_PRESENTED.lock_recover()
+}
+
+/// Record this key's stages as the last key's, numbered after the one before it.
+fn note_presented(handle_us: u64, wait_us: u64, frame_us: u64, present_us: u64, total_us: u64) {
+    let mut last = LAST_PRESENTED.lock_recover();
+    let sequence = (*last).map_or(1, |last| last.sequence.wrapping_add(1));
+    *last = Some(LastFrame {
+        sequence,
+        handle_us,
+        wait_us,
+        frame_us,
+        present_us,
+        total_us,
+    });
+}
+
+fn micros(duration: std::time::Duration) -> u64 {
+    u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
 }
 
 fn enabled() -> bool {
@@ -171,7 +226,12 @@ pub fn submitted(repaint: Repaint<'_>) -> Option<Box<dyn FnOnce() + Send>> {
             .flatten()
     })?;
     let submitted = crate::time::now();
-    let mut line = line_until_submit(&waiting, submitted, &tilo_actions::profiling::take_live());
+    let (handle_us, wait_us, frame_us) = stages(&waiting, submitted);
+    let mut line = line_until_submit(
+        &waiting,
+        (handle_us, wait_us, frame_us),
+        &tilo_actions::profiling::take_live(),
+    );
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -197,29 +257,32 @@ pub fn submitted(repaint: Repaint<'_>) -> Option<Box<dyn FnOnce() + Send>> {
     });
     Some(Box::new(move || {
         let presented = crate::time::now();
-        let present_us = presented.saturating_duration_since(submitted).as_micros();
-        let total_us = presented
-            .saturating_duration_since(waiting.dispatched)
-            .as_micros();
+        let present_us = micros(presented.saturating_duration_since(submitted));
+        let total_us = micros(presented.saturating_duration_since(waiting.dispatched));
+        note_presented(handle_us, wait_us, frame_us, present_us, total_us);
         crate::diag!("INPUT-FRAME {line} present_us={present_us} total_us={total_us}");
     }))
 }
 
-fn line_until_submit(
-    waiting: &Pending,
-    submitted: Instant,
-    scopes: &[tilo_actions::profiling::Sample],
-) -> String {
+/// The key's stage lengths in microseconds, from the window's dispatch to the frame's submission.
+fn stages(waiting: &Pending, submitted: Instant) -> (u64, u64, u64) {
     let handled = waiting.handled.unwrap_or(waiting.dispatched);
     let started = waiting.frame_started.unwrap_or(submitted);
+    (
+        micros(handled.saturating_duration_since(waiting.dispatched)),
+        micros(started.saturating_duration_since(handled)),
+        micros(submitted.saturating_duration_since(started)),
+    )
+}
+
+fn line_until_submit(
+    waiting: &Pending,
+    (handle_us, wait_us, frame_us): (u64, u64, u64),
+    scopes: &[tilo_actions::profiling::Sample],
+) -> String {
     let mut line = format!(
-        "keys={} handle_us={} wait_us={} frame_us={}",
+        "keys={} handle_us={handle_us} wait_us={wait_us} frame_us={frame_us}",
         waiting.keys,
-        handled
-            .saturating_duration_since(waiting.dispatched)
-            .as_micros(),
-        started.saturating_duration_since(handled).as_micros(),
-        submitted.saturating_duration_since(started).as_micros(),
     );
     for (stage, scopes) in [("key:", waiting.before_frame.as_slice()), ("", scopes)] {
         for scope in scopes {
@@ -278,13 +341,37 @@ mod tests {
             let scopes = tilo_actions::profiling::take_live();
             let line = PENDING.with(|pending| {
                 let pending = pending.borrow();
-                line_until_submit(pending.as_ref().unwrap(), crate::time::now(), &scopes)
+                let waiting = pending.as_ref().unwrap();
+                let stages = stages(waiting, crate::time::now());
+                line_until_submit(waiting, stages, &scopes)
             });
             assert!(line.starts_with("keys=1 handle_us="), "{line}");
             assert!(line.contains(" ui.frame_sync="), "{line}");
             assert!(line.ends_with("/2"), "{line}");
             assert!(submitted(Repaint::Full(RepaintWhy::default())).is_some());
             assert!(PENDING.with(|pending| pending.borrow().is_none()));
+        }
+
+        phase a_presented_key_is_kept_for_the_app_to_read;
+        {
+            on();
+            let before = last_presented().map_or(0, |last| last.sequence);
+            PENDING.with(|pending| {
+                *pending.borrow_mut() = Some(Pending {
+                    dispatched: crate::time::now(),
+                    handled: None,
+                    keys: 1,
+                    frame_started: None,
+                    before_frame: Vec::new(),
+                });
+            });
+            frame_started();
+            let hook = submitted(Repaint::Damage(&[])).expect("a started key answers with its hook");
+            hook();
+            let last = last_presented().expect("the presented key is kept");
+            assert_eq!(last.sequence, before.wrapping_add(1));
+            let sum = last.handle_us + last.wait_us + last.frame_us + last.present_us;
+            assert!(last.total_us.abs_diff(sum) <= 3, "{last:?}");
         }
     }
 }

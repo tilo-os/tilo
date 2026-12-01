@@ -12,7 +12,9 @@ changes except what the input explains. It checks, in order:
                current neighbourhood may change; no trail of earlier pointer
                positions, nothing black or stale
   typing       each passcode keystroke reaches the screen within the latency
-               bound and repaints only a small part of it
+               bound and repaints only a small part of it; the greeter's own
+               record of the same keystroke (key reaching its window to the
+               frame presenting it) is reported and held to its own bound
   wrong        a wrong passcode: the greeter's console reports the error the
                person sees, and the error frame is whole and steady
 
@@ -35,10 +37,12 @@ import argparse
 import importlib.util
 import json
 import os
+import shutil
 import socket
 import statistics
 import struct
 import sys
+import tempfile
 import time
 import zlib
 from pathlib import Path
@@ -54,10 +58,18 @@ POINTER_BOX = 48
 # A keystroke may repaint at most this fraction of the screen.
 KEY_DAMAGE_FRACTION = 0.05
 # Keystroke-to-screen bounds, in seconds, measured from QEMU accepting the
-# key to the first capture that shows it. Captures themselves take time, so
-# this is an upper bound on what the person waits.
+# key to the first capture that shows it.
 KEY_LATENCY_MEDIAN = float(os.environ.get("TILO_GREETER_KEY_LATENCY_MEDIAN", "0.35"))
 KEY_LATENCY_MAX = float(os.environ.get("TILO_GREETER_KEY_LATENCY_MAX", "0.8"))
+# The same keystroke as the greeter itself times it, from the key reaching its
+# window to the frame presenting it. This is the app's own share of the wait;
+# the screen bound above adds QEMU's keyboard, cage's composite and the scan
+# out. Measured on the machine whose screen the person waits on, so a shared
+# host's capture loop cannot stand in for a slow sign-in screen.
+KEY_TO_FRAME_MEDIAN = float(
+    os.environ.get("TILO_GREETER_KEY_TO_FRAME_MEDIAN", "0.1")
+)
+KEY_TO_FRAME_MAX = float(os.environ.get("TILO_GREETER_KEY_TO_FRAME_MAX", "0.8"))
 
 
 class Failed(Exception):
@@ -140,6 +152,12 @@ class Image:
     def changed_tiles(self, other: "Image") -> list[tuple[int, int]]:
         if (self.width, self.height) != (other.width, other.height):
             raise Failed("the display changed size between captures")
+        # Two captures of a screen that did not repaint are the same bytes:
+        # comparing them whole is one C-level pass, where walking the tiles in
+        # Python for the answer alone costs the harness tens of milliseconds
+        # per capture (and so shows up as keystroke latency it did not cause).
+        if self.rgb == other.rgb:
+            return []
         changed = []
         for tx, ty in self.tiles():
             for a, b in zip(self.tile_rows(tx, ty), other.tile_rows(tx, ty)):
@@ -147,6 +165,32 @@ class Image:
                     changed.append((tx, ty))
                     break
         return changed
+
+    def differs(self, other: "Image", ignore: set[tuple[int, int]] = frozenset()) -> bool:
+        """Whether the screen changed beyond the noise allowance, outside the
+        tiles `ignore` (a blinking caret is the one thing allowed to change on
+        its own): the same answer as `changed_tiles(other) != []` minus those
+        tiles, found row by row so a screen that never repainted costs one byte
+        comparison and a changed one only its first differing row."""
+        if (self.width, self.height) != (other.width, other.height):
+            raise Failed("the display changed size between captures")
+        if self.rgb == other.rgb:
+            return False
+        stride = self.width * 3
+        for y in range(self.height):
+            start = y * stride
+            end = start + stride
+            a, b = self.rgb[start:end], other.rgb[start:end]
+            if a == b:
+                continue
+            for at in range(0, stride, 3):
+                here, there = a[at : at + 3], b[at : at + 3]
+                if here != there and max(
+                    abs(p - q) for p, q in zip(here, there)
+                ) > TOLERANCE:
+                    if (at // 3 // TILE, y // TILE) not in ignore:
+                        return True
+        return False
 
     def distinct_colours(self, limit: int = 64) -> int:
         seen = set()
@@ -208,13 +252,18 @@ class Monitor:
                 "QEMU has no 2D surface to capture: the greeter acceptance needs "
                 "the 2D display (vm.sh boot --2d)"
             )
-        for _ in range(200):
+        # A capture is read back up to ten times a second while typing, so its
+        # own cost must not be the latency being judged: the file lands in
+        # memory-backed storage (`Run.scratch`), and it is polled every couple
+        # of milliseconds rather than in 10 ms steps.
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
             if path.exists() and path.stat().st_size > 0:
                 try:
                     return Image.read_ppm(path)
                 except (Failed, ValueError, IndexError):
                     pass
-            time.sleep(0.01)
+            time.sleep(0.002)
         raise Failed(f"screendump produced no image: {reply.strip()}")
 
     def pointer(self, x: int, y: int, width: int, height: int) -> None:
@@ -253,6 +302,21 @@ def wait_for(predicate, timeout: float, what: str, interval: float = 0.2):
 # --- the checks ---------------------------------------------------------
 
 
+def scratch_parent() -> str | None:
+    """Where captures live while they are read back: memory-backed storage when
+    the host has it, so the harness's own writes are not latency it charges to
+    the guest's screen."""
+    for candidate in ("/dev/shm", tempfile.gettempdir()):
+        try:
+            if os.path.isdir(candidate) and os.access(candidate, os.W_OK):
+                stats = os.statvfs(candidate)
+                if stats.f_bavail * stats.f_frsize >= 32 * 1024 * 1024:
+                    return candidate
+        except OSError:
+            continue
+    return None
+
+
 class Run:
     def __init__(self, args):
         self.out = Path(args.out)
@@ -263,10 +327,19 @@ class Run:
         self.console_path = args.console
         self.report: dict = {"display": [self.width, self.height]}
         self.captures = 0
+        # Every capture is a full screen read back, many times a second. It
+        # lives where writing it costs no disk I/O (and so no I/O pressure for
+        # the guest it is timing); the output directory keeps only the frames a
+        # person looks at.
+        self.scratch = Path(
+            tempfile.mkdtemp(
+                prefix="tilo-greeter-captures.", dir=scratch_parent() or self.out
+            )
+        )
 
     def capture(self, name: str | None = None) -> Image:
         self.captures += 1
-        image = self.monitor.screendump(self.out / f".capture-{self.captures % 2}.ppm")
+        image = self.monitor.screendump(self.scratch / f"capture-{self.captures % 2}.ppm")
         if name:
             image.write_png(self.out / f"{name}.png")
         return image
@@ -359,23 +432,59 @@ class Run:
             raise Failed(f"after the pointer returned, {len(stray)} tiles stayed different")
         self.report["pointer_stray_tiles"] = worst
 
+    def key_frame(self) -> dict | None:
+        """The greeter's own record of its last keystroke: its number and its stages in µs."""
+        sample = self.state().get("key_to_frame")
+        if not isinstance(sample, dict):
+            return None
+        stages = ("sequence", "us", "handle_us", "wait_us", "frame_us", "present_us")
+        if not all(isinstance(sample.get(stage), int) for stage in stages):
+            return None
+        return sample
+
     def typing(self) -> Image:
         before = self.settle(0.5)
         latencies = []
+        in_app = []
+        stages = []
+        tries = []
         damage = []
         word = "wrongpass"
+        seen = self.key_frame()
+        previous_sequence = seen["sequence"] if seen else 0
         for i, char in enumerate(word):
             reference = self.capture()
             sent = time.monotonic()
+            captures_before = self.captures
             self.monitor.key(char)
             while True:
                 image = self.capture()
-                changed = [t for t in image.changed_tiles(reference) if t not in self.blink]
-                if changed:
+                if image.differs(reference, self.blink):
                     latencies.append(time.monotonic() - sent)
                     break
                 if time.monotonic() - sent > 5:
                     raise Failed(f"keystroke {i + 1} never reached the screen")
+            # How many captures the keystroke took to show: with a fast cycle,
+            # latency / tries is the harness's own resolution.
+            tries.append(self.captures - captures_before)
+            # The screen has shown it, so the greeter's own record of the same
+            # keystroke is written: the key reaching its window, the frame it
+            # asked for, and the present that ended it. Ask until its number
+            # rises past the one before, so a stale record is never read as
+            # this key's.
+            while True:
+                sample = self.key_frame()
+                if sample and sample["sequence"] > previous_sequence:
+                    previous_sequence = sample["sequence"]
+                    in_app.append(sample["us"] / 1e6)
+                    stages.append(sample)
+                    break
+                if time.monotonic() - sent > 5:
+                    raise Failed(
+                        f"the greeter recorded no frame for keystroke {i + 1} "
+                        "(its console state carries no fresh key_to_frame sample)"
+                    )
+                time.sleep(0.01)
             # Let the frame finish, then measure what that keystroke repainted.
             time.sleep(0.15)
             image = self.capture("03-typing" if i == len(word) - 1 else None)
@@ -383,6 +492,12 @@ class Run:
             changed = image.changed_tiles(reference)
             damage.append(len(changed) * TILE * TILE / (self.width * self.height))
         self.report["key_latency_s"] = [round(v, 3) for v in latencies]
+        self.report["key_capture_tries"] = tries
+        self.report["key_to_frame_s"] = [round(v, 3) for v in in_app]
+        for stage in ("handle", "wait", "frame", "present"):
+            self.report[f"key_to_frame_{stage}_median_s"] = round(
+                statistics.median(sample[f"{stage}_us"] / 1e6 for sample in stages), 3
+            )
         self.report["key_damage_fraction"] = [round(v, 4) for v in damage]
         median = statistics.median(latencies)
         self.report["key_latency_median_s"] = round(median, 3)
@@ -391,6 +506,15 @@ class Run:
                 f"typing is slow: median {median * 1000:.0f} ms, worst "
                 f"{max(latencies) * 1000:.0f} ms (bounds {KEY_LATENCY_MEDIAN * 1000:.0f} / "
                 f"{KEY_LATENCY_MAX * 1000:.0f} ms)"
+            )
+        app_median = statistics.median(in_app)
+        self.report["key_to_frame_median_s"] = round(app_median, 3)
+        if app_median > KEY_TO_FRAME_MEDIAN or max(in_app) > KEY_TO_FRAME_MAX:
+            raise Failed(
+                f"the sign-in screen is slow to draw a keystroke: median "
+                f"{app_median * 1000:.0f} ms, worst {max(in_app) * 1000:.0f} ms from the key "
+                f"reaching its window (bounds {KEY_TO_FRAME_MEDIAN * 1000:.0f} / "
+                f"{KEY_TO_FRAME_MAX * 1000:.0f} ms)"
             )
         if max(damage) > KEY_DAMAGE_FRACTION:
             raise Failed(
@@ -480,6 +604,7 @@ def main(argv: list[str]) -> int:
     finally:
         for stale in run.out.glob(".capture-*.ppm"):
             stale.unlink(missing_ok=True)
+        shutil.rmtree(run.scratch, ignore_errors=True)
         (run.out / "greeter-acceptance.json").write_text(json.dumps(run.report, indent=2) + "\n")
         print(json.dumps(run.report, indent=2))
     return 0

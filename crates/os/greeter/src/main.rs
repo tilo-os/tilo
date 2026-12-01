@@ -41,7 +41,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _startup_metrics = tilo_startup_metrics::ScopedDumper;
     tilo_startup_metrics::mark("greeter-main-start");
     let _detached = tilo_process_services::wake::WakeScope::enter_detached();
-    tracing_subscriber::fmt::init();
+    init_logging();
 
     if greeter::boot_screen::requested(std::env::args().skip(1)) {
         return greeter::boot_screen::run(std::env::args().skip(1));
@@ -163,6 +163,24 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = proxy_slot.set(proxy);
     });
     Ok(())
+}
+
+/// The greeter's log: whatever `RUST_LOG` asks for (errors only when it is unset, as the toolkit's
+/// own `fmt::init` left it), and always the content-free record of each keystroke's way to the
+/// frame that shows it (`tilo_ui_base::input_frame`). Its last one is in the console state, so a
+/// check outside the guest asks the screen how long its own keystroke took instead of inferring it
+/// from a capture loop as slow as the host.
+fn init_logging() {
+    // `fmt::init` read `RUST_LOG` and kept errors when it names nothing; adding the keystroke's
+    // target to a filter that names something would have dropped that default, so it is kept here.
+    let filter = tracing_subscriber::EnvFilter::builder()
+        .with_default_directive(tracing_subscriber::filter::LevelFilter::ERROR.into())
+        .parse_lossy(std::env::var("RUST_LOG").unwrap_or_default());
+    let filter = match tilo_ui_base::input_frame::DIRECTIVE.parse() {
+        Ok(directive) => filter.add_directive(directive),
+        Err(_) => filter,
+    };
+    tracing_subscriber::fmt().with_env_filter(filter).init();
 }
 
 /// Wake the screen when a display is plugged, removed or rescaled, and when

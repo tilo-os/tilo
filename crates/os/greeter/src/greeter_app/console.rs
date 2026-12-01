@@ -345,6 +345,18 @@ impl GreeterApp {
                 super::Notice::Error(key) => json!({ "kind": "error", "key": key }),
             },
             "accepts_input": self.phase == AuthPhase::Idle && self.keyboard_focus,
+            // The last keystroke this screen drew: its number, the microseconds it spent at each
+            // stage (the window handling it, the wait for the frame that answers it, the frame
+            // drawing, and the render thread presenting it) and the whole way. Content-free, and
+            // measured on the machine whose screen a person waits on.
+            "key_to_frame": tilo_ui_base::input_frame::last_presented().map(|last| json!({
+                "sequence": last.sequence,
+                "handle_us": last.handle_us,
+                "wait_us": last.wait_us,
+                "frame_us": last.frame_us,
+                "present_us": last.present_us,
+                "us": last.total_us,
+            })),
             "screen_reader": self.screen_reader,
             "image": { "composefs": console_control::booted_composefs() },
         })
@@ -829,6 +841,26 @@ mod authentication_tests {
     }
 
     use super::console_tests::invoke;
+
+    tilo_test_env::scenario! {
+        fn the_console_reports_the_last_keystrokes_way_to_its_frame;
+
+        phase the_state_carries_the_record_and_its_shape;
+        {
+            let app = GreeterApp::for_shot(AuthScenario::Personal);
+            let state = app.console_state();
+            let sample = state
+                .get("key_to_frame")
+                .expect("the console state carries the key's way to its frame");
+            match sample.as_object() {
+                Some(sample) => {
+                    assert!(sample["sequence"].is_u64(), "{state}");
+                    assert!(sample["us"].is_u64(), "{state}");
+                }
+                None => assert!(sample.is_null(), "a screen that presented no key: {state}"),
+            }
+        }
+    }
 
     tilo_test_env::scenario! {
         fn session_diagnostics_are_declared_and_reach_the_session_start;
