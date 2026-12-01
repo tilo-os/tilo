@@ -79,6 +79,8 @@ type Saved = (TreeChunk, Vec<automerge::ChangeHash>, Vec<u8>);
 struct Frame {
     chunk: TreeChunk,
     heads: Vec<automerge::ChangeHash>,
+    /// The document's revision the heads were read at ([`Namespace::document_revision`]).
+    revision: Option<u64>,
     changes: Vec<u8>,
 }
 
@@ -87,6 +89,10 @@ struct Frame {
 struct Heads {
     /// The heads each document's save and journal hold together.
     journaled: BTreeMap<TreeChunk, Vec<automerge::ChangeHash>>,
+    /// The revision each document stood at when its [`Self::journaled`] heads were read from it:
+    /// a document still at it changed nothing since, and its heads are not read again. A tree
+    /// of a hundred thousand files is a hundred documents, and a write changes one.
+    revisions: BTreeMap<TreeChunk, u64>,
     /// The heads each document's save holds.
     saved: BTreeMap<TreeChunk, Vec<automerge::ChangeHash>>,
     /// Each journal a change was added to, open for appending: a copy of a photo library
@@ -275,6 +281,7 @@ impl KeptDocuments {
             let mut kept = self.heads.lock_recover();
             kept.saved.clone_from(&read);
             kept.journaled = read;
+            kept.revisions.clear();
         }
         self.journal_locked(namespace)
     }
@@ -370,10 +377,19 @@ impl KeptDocuments {
     /// The frame that carries what `namespace` changed of document `chunk` since it was last
     /// kept, if it changed.
     fn pending_of(namespace: &mut Namespace, kept: &Heads, chunk: TreeChunk) -> Option<Frame> {
+        let revision = namespace.document_revision(chunk);
+        if revision.is_some() && revision == kept.revisions.get(&chunk).copied() {
+            return None;
+        }
         let heads = namespace.document_heads_of(chunk)?;
         let known = kept.journaled.get(&chunk).cloned().unwrap_or_default();
         if known == heads {
-            return None;
+            return Some(Frame {
+                chunk,
+                heads,
+                revision,
+                changes: Vec::new(),
+            });
         }
         let changes = namespace
             .document_write(chunk, &known, usize::MAX)
@@ -381,6 +397,7 @@ impl KeptDocuments {
         Some(Frame {
             chunk,
             heads,
+            revision,
             changes,
         })
     }
@@ -394,6 +411,10 @@ impl KeptDocuments {
                 self.unsynced.store(true, Ordering::Release);
             }
             kept.journaled.insert(frame.chunk, frame.heads);
+            match frame.revision {
+                Some(revision) => kept.revisions.insert(frame.chunk, revision),
+                None => kept.revisions.remove(&frame.chunk),
+            };
         }
         Ok(())
     }
@@ -573,6 +594,9 @@ impl KeptDocuments {
         kept.journals.remove(&chunk);
         set_aside(&self.dir, chunk)?;
         kept.journaled.insert(chunk, heads.clone());
+        if let Some(revision) = namespace.document_revision(chunk) {
+            kept.revisions.insert(chunk, revision);
+        }
         Ok(Some((chunk, heads, bytes)))
     }
 }

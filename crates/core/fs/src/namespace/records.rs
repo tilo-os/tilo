@@ -284,6 +284,14 @@ impl Namespace {
         Some(self.doc.doc_mut(chunk)?.get_heads())
     }
 
+    /// Which state record `chunk` is in, if this namespace holds it: the same number read again
+    /// means the record's heads are the same, without reading them. Unique in the process, so a
+    /// record made anew or taken whole from elsewhere never answers a number an earlier one did.
+    #[must_use]
+    pub fn document_revision(&self, chunk: TreeChunk) -> Option<u64> {
+        self.doc.revision_of(chunk)
+    }
+
     /// Whether record `chunk` holds the change `hash`: what a change delivered before the record it
     /// builds on finds missing.
     pub fn holds_change(&mut self, chunk: TreeChunk, hash: &automerge::ChangeHash) -> bool {
@@ -375,7 +383,7 @@ impl Namespace {
         held: &[automerge::ChangeHash],
         budget: usize,
     ) -> Option<ResourceWrite> {
-        let (_, doc) = self.doc.each_mut().find(|(each, _)| *each == chunk)?;
+        let doc = self.doc.doc_mut(chunk)?;
         if doc.get_heads().as_slice() == held {
             return None;
         }

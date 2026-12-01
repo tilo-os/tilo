@@ -141,6 +141,15 @@ impl Chunks {
         self.held.get_mut(&chunk).map(|chunk| &mut chunk.doc)
     }
 
+    /// Which state record `chunk` is in ([`ChangeTrackedDoc::revision`]), if this namespace
+    /// holds it.
+    pub(super) fn revision_of(&self, chunk: TreeChunk) -> Option<u64> {
+        if chunk == 0 {
+            return Some(self.index.revision());
+        }
+        self.held.get(&chunk).map(|held| held.doc.revision())
+    }
+
     pub(super) fn index(&self) -> &ChangeTrackedDoc {
         &self.index
     }

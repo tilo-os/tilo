@@ -94,6 +94,18 @@ pub(super) struct ChangeTrackedDoc {
     /// subscriber learns "something may have changed since you last looked"
     /// and looks. Shared with every clone.
     changes: Arc<watch::Sender<()>>,
+    /// Which state the document is in, unique in the process: moved on with every possible
+    /// change, as [`Self::changes`] is, and the same in a copy only while neither changed. What
+    /// keeps the tree on disk compares it to tell a document it kept is unchanged without
+    /// reading the document's heads, so a write into one of a large tree's documents costs that
+    /// document and not every one ([`Self::revision`]).
+    revision: u64,
+}
+
+/// The next [`ChangeTrackedDoc::revision`] of any document in the process.
+fn next_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl ChangeTrackedDoc {
@@ -103,6 +115,7 @@ impl ChangeTrackedDoc {
             naming: None,
             person,
             changes: Arc::new(watch::Sender::new(())),
+            revision: next_revision(),
         }
     }
 
@@ -113,6 +126,7 @@ impl ChangeTrackedDoc {
             naming: None,
             person: with.person.clone(),
             changes: Arc::clone(&with.changes),
+            revision: next_revision(),
         }
     }
 
@@ -219,6 +233,7 @@ impl ChangeTrackedDoc {
     pub(super) fn found_again(&mut self, doc: AutoCommit) {
         self.doc = doc;
         self.commit_named();
+        self.revision = next_revision();
         self.announce();
     }
 
@@ -228,6 +243,7 @@ impl ChangeTrackedDoc {
     pub(super) fn replace_document(&mut self, mut doc: AutoCommit) {
         if doc.get_heads() != self.doc.get_heads() {
             self.doc = doc;
+            self.revision = next_revision();
             self.announce();
         }
     }
@@ -268,6 +284,12 @@ impl ChangeTrackedDoc {
             });
         self.doc
             .commit_with(CommitOptions::default().with_message(message));
+    }
+
+    /// Which state the document is in: two reads that answer the same revision read the same
+    /// heads, and an edit moves it on.
+    pub(super) const fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub(super) fn get_heads(&mut self) -> Vec<ChangeHash> {
@@ -383,6 +405,7 @@ impl Clone for ChangeTrackedDoc {
             naming: self.naming.clone(),
             person: self.person.clone(),
             changes: Arc::clone(&self.changes),
+            revision: self.revision,
         }
     }
 }
@@ -405,6 +428,7 @@ impl Deref for ChangeTrackedDoc {
 
 impl DerefMut for ChangeTrackedDoc {
     fn deref_mut(&mut self) -> &mut AutoCommit {
+        self.revision = next_revision();
         self.announce();
         &mut self.doc
     }
