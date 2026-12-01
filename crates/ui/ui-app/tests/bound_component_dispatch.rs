@@ -316,6 +316,7 @@ fn component_mounts_capture_their_descendants_for_dispatch_and_layout() {
             *queue = Some(tilo_actions::ControlInvocation {
                 address: tilo_actions::ActionAddress::new("missing", "probe"),
                 arguments: serde_json::Map::default(),
+                press: None,
             });
         });
         driver.send(&winit::event::WindowEvent::Focused(true));
@@ -340,6 +341,7 @@ fn component_mounts_capture_their_descendants_for_dispatch_and_layout() {
             *queue = Some(tilo_actions::ControlInvocation {
                 address: tilo_actions::ActionAddress::new("missing", "on-its-own"),
                 arguments: serde_json::Map::default(),
+                press: None,
             });
         });
         QUEUED_ORIGIN.with(|origin| origin.set(tilo_ui_base::widget::controls::Origin::App));

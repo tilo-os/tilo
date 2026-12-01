@@ -3385,6 +3385,7 @@ fn nested_control(resource: &str, alias: &str, leaf: i64) -> tilo_actions::Contr
         ]
         .into_iter()
         .collect(),
+        press: None,
     }
 }
 
@@ -5191,6 +5192,7 @@ tilo_test_env::scenario! {
             let request = tilo_actions::ControlInvocation {
                 address: tilo_actions::ActionAddress::new("fixture:control", "run"),
                 arguments: serde_json::Map::new(),
+                press: None,
             };
             let origin_key = |item: &tilo_ui_base::control_domain::OwnedControl| {
                 let crate::history_mode::pending_controls::PendingControlOrigin::Outer {

@@ -100,6 +100,16 @@ enum Window {
     Live(Box<ui::App>),
 }
 
+/// Run `act` on the display-less driver with the person's input: each press it hands the window
+/// carries the compositor's next serial, as a window process's surface says it, so a call the
+/// press makes is theirs and none a program makes inherits it.
+fn input<R>(window: &mut Driver, act: impl FnOnce(&mut Driver) -> R) -> R {
+    window.note_person_input(true);
+    let out = act(window);
+    window.note_person_input(false);
+    out
+}
+
 impl Window {
     /// The display-less driver over `hosted`.
     fn in_harness(hosted: HostedWindow) -> Self {
@@ -141,6 +151,7 @@ impl Window {
     /// input before it when it gets it.
     fn live_input(app: &mut ui::App, event: ui::winit::event::WindowEvent) {
         let before = INPUT.with(|input| input.replace(input.get().wrapping_add(1)));
+        tilo_ui_base::press::note_event(&event, before);
         app.input_handled(before);
         app.surface_input(&Region, event, false);
     }
@@ -156,7 +167,7 @@ impl Window {
     /// A click at `(x, y)`: the move, the press and the release.
     fn click_at(&mut self, x: f64, y: f64) {
         match self {
-            Self::Harness(window) => window.click_at(x, y),
+            Self::Harness(window) => input(window, |window| window.click_at(x, y)),
             Self::Live(app) => {
                 Self::live_input(app, ui::synthetic_input::cursor_moved(x, y));
                 Self::live_input(app, ui::synthetic_input::mouse_press());
@@ -169,7 +180,7 @@ impl Window {
     /// a menu on what stands there.
     fn right_click_at(&mut self, x: f64, y: f64) {
         match self {
-            Self::Harness(window) => {
+            Self::Harness(window) => input(window, |window| {
                 window.send(&ui::synthetic_input::cursor_moved(x, y));
                 window.send(&ui::synthetic_input::mouse_input(
                     ui::winit::event::ElementState::Pressed,
@@ -179,7 +190,7 @@ impl Window {
                     ui::winit::event::ElementState::Released,
                     ui::winit::event::MouseButton::Right,
                 ));
-            }
+            }),
             Self::Live(app) => {
                 Self::live_input(app, ui::synthetic_input::cursor_moved(x, y));
                 Self::live_input(
@@ -215,7 +226,7 @@ impl Window {
         use ui::winit::event::ElementState;
         use ui::winit::keyboard::{Key, NamedKey};
         match self {
-            Self::Harness(window) => window.type_text(text),
+            Self::Harness(window) => input(window, |window| window.type_text(text)),
             Self::Live(app) => {
                 for ch in text.chars() {
                     let typed = ch.to_string();
@@ -356,7 +367,7 @@ impl Window {
         use ui::winit::event::ElementState;
         use ui::winit::keyboard::Key;
         match self {
-            Self::Harness(window) => window.key(&format!("{key:?}")),
+            Self::Harness(window) => input(window, |window| window.key(&format!("{key:?}"))),
             Self::Live(app) => {
                 Self::live_input(app, ui::synthetic_input::named_key(key));
                 Self::live_input(
@@ -375,7 +386,7 @@ impl Window {
         match self {
             Self::Harness(window) => {
                 window.set_modifiers(&["shift".to_owned()]);
-                window.key(&format!("{key:?}"));
+                input(window, |window| window.key(&format!("{key:?}")));
                 window.set_modifiers(&[]);
             }
             Self::Live(app) => {
@@ -397,7 +408,7 @@ impl Window {
         use ui::winit::event::ElementState;
         use ui::winit::keyboard::{Key, ModifiersState, NamedKey};
         match self {
-            Self::Harness(window) => window.key(spec),
+            Self::Harness(window) => input(window, |window| window.key(spec)),
             Self::Live(app) => {
                 let mut held = ModifiersState::empty();
                 let mut rest = spec;
@@ -432,7 +443,9 @@ impl Window {
     /// The pointer moved to `(x, y)` without pressing anything: where a person hovers.
     fn move_to(&mut self, x: f64, y: f64) {
         match self {
-            Self::Harness(window) => window.send(&ui::synthetic_input::cursor_moved(x, y)),
+            Self::Harness(window) => input(window, |window| {
+                window.send(&ui::synthetic_input::cursor_moved(x, y));
+            }),
             Self::Live(app) => Self::live_input(app, ui::synthetic_input::cursor_moved(x, y)),
         }
     }
@@ -440,7 +453,7 @@ impl Window {
     /// The wheel turned by `(dx, dy)` lines where the pointer is, as a person's hand does.
     fn scroll(&mut self, dx: f64, dy: f64) {
         match self {
-            Self::Harness(window) => window.scroll(dx, dy),
+            Self::Harness(window) => input(window, |window| window.scroll(dx, dy)),
             Self::Live(app) => {
                 let (dx, dy) = (dx as f32, dy as f32);
                 Self::live_input(app, ui::synthetic_input::mouse_wheel(dx, dy));
@@ -457,7 +470,7 @@ impl Window {
             Self::Harness(window) => {
                 let names: Vec<String> = modifiers.iter().map(|name| (*name).to_owned()).collect();
                 window.set_modifiers(&names);
-                window.key(key);
+                input(window, |window| window.key(key));
                 window.set_modifiers(&[]);
             }
             Self::Live(app) => {
@@ -542,6 +555,9 @@ pub(crate) struct Session {
     asks: Vec<Asked>,
     /// How many of the requests the instance sent the dispatch has read.
     dispatched: usize,
+    /// The press the window's call now handed back came from, while the app runs it: the
+    /// dispatch runs a call as the person whose press it was, as the session's surface says it.
+    handed_press: Option<u32>,
     /// The other apps installed in the workspace that the host runs beside the window's: the
     /// dispatch delivers the window's calls of their actions to them, and their answers back.
     served: Vec<Served>,
@@ -1073,6 +1089,7 @@ impl Session {
             invoked: 1,
             asks: Vec::new(),
             dispatched: 0,
+            handed_press: None,
             served: Vec::new(),
         }
     }
@@ -1110,12 +1127,19 @@ impl Session {
     /// `Driver::frame_schedule` says whether the window came to rest.
     fn settle(&mut self) {
         loop {
-            settle::settle(&mut self.host, &self.woken, || {
-                let mut owes = self.window.frame();
-                for served in &mut self.served {
-                    owes |= served.window.frame();
-                }
-                owes
+            // The press of the call the dispatch handed back is the host's while it runs it; the
+            // windows are other processes, which never see it.
+            let press = self.handed_press.take();
+            tilo_actions::remote::press_points::handling(press, || {
+                settle::settle(&mut self.host, &self.woken, || {
+                    tilo_actions::remote::press_points::handling(None, || {
+                        let mut owes = self.window.frame();
+                        for served in &mut self.served {
+                            owes |= served.window.frame();
+                        }
+                        owes
+                    })
+                });
             });
             if !self.dispatch() {
                 return;
@@ -1127,12 +1151,17 @@ impl Session {
     /// before the window's next frame.
     fn settle_host(&mut self) {
         loop {
-            settle::settle(&mut self.host, &self.woken, || {
-                let mut owes = false;
-                for served in &mut self.served {
-                    owes |= served.window.frame();
-                }
-                owes
+            let press = self.handed_press.take();
+            tilo_actions::remote::press_points::handling(press, || {
+                settle::settle(&mut self.host, &self.woken, || {
+                    tilo_actions::remote::press_points::handling(None, || {
+                        let mut owes = false;
+                        for served in &mut self.served {
+                            owes |= served.window.frame();
+                        }
+                        owes
+                    })
+                });
             });
             if !self.dispatch() {
                 return;
@@ -1165,16 +1194,19 @@ impl Session {
         for request in sent.iter().skip(from) {
             match request {
                 CollabRequest::RemoteAction {
-                    message: RemoteActionMessage::Invoke(press),
-                    ..
-                } if press.target.provider == OWN_PROVIDER => {
+                    message: RemoteActionMessage::Invoke(call),
+                    press,
+                } if call.target.provider == OWN_PROVIDER => {
+                    if press.is_some() {
+                        self.handed_press = *press;
+                    }
                     let id = self.invoked;
                     self.invoked += 1;
-                    handed.push(delivery(&self.person, id, press, None));
+                    handed.push(delivery(&self.person, id, call, None));
                 }
                 CollabRequest::RemoteAction {
                     message: RemoteActionMessage::Invoke(call),
-                    ..
+                    press,
                 } if application_provider(&call.target.provider)
                     .is_some_and(|(_, app)| app == self.app)
                     && !self
@@ -1182,6 +1214,11 @@ impl Session {
                         .iter()
                         .any(|kept| kept.request.invocation == call.invocation) =>
                 {
+                    // The press the window's control reported with the call: the app runs it as
+                    // the person's, so what it asks or opens stands where they pressed.
+                    if press.is_some() {
+                        self.handed_press = *press;
+                    }
                     let waiting = ui::tilo_actions::InvocationUpdate::Progress {
                         invocation: call.invocation,
                         sequence: 1,
@@ -1780,16 +1817,33 @@ fn enter_in_a_new_notes_title_moves_to_its_body(mut session: Session) {
         body.contains("Packing") && body.contains("passport"),
         "{body:?}"
     );
-    // From that body, as a screen reader presses: the keyboard stays there until it is answered.
-    let window = &mut session.window;
-    let new_note = window.node_named("New note").expect("New note").0;
-    window.a11y_action(new_note, &ui::a11y::Action::Activate);
-    window.type_text("Lunch");
-    window.press_key(ui::winit::keyboard::NamedKey::Enter);
-    window.type_text("soup");
+    // From that body, as a screen reader presses: the activation carries no press of the
+    // person's, so the window asks them first, and their yes runs it.
+    let new_note = session.window.node_named("New note").expect("New note").0;
+    session
+        .window
+        .a11y_action(new_note, &ui::a11y::Action::Activate);
     session.settle();
+    assert_eq!(
+        session.allow_asked(),
+        1,
+        "an activation no press proves asks the person first"
+    );
+    session.window.type_text("Lunch");
+    session
+        .window
+        .press_key(ui::winit::keyboard::NamedKey::Enter);
+    session.window.type_text("soup");
+    session.settle();
+    // Their yes opened the note it made, and the keys typed after it went to its title.
     let (title, body) = open_note(&mut session);
     assert_eq!((title.as_str(), body.as_str()), ("Lunch", "soup"));
+    let titles = session.titles();
+    assert!(
+        titles.iter().any(|title| title == "Lunch")
+            && titles.iter().any(|title| title == "Trip to Lisbon"),
+        "a new note, the one before it kept: {titles:?}"
+    );
     // From that body, the window's key for a new note: what is typed next is its title.
     session.window.chord(&["ctrl"], "n");
     session.window.type_text("Dinner");

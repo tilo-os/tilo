@@ -84,6 +84,79 @@ pub fn unhandled() {
     pressing(None);
 }
 
+/// What the window's input routing is doing with the press it carries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Routing {
+    /// No input of the person's is being routed.
+    None,
+    /// The input of the press is being routed to the tree: the press is still to be named by an
+    /// invocation of one of the actions the control the input reached is bound to.
+    Carrying {
+        press: Option<u32>,
+        reached: Vec<tilo_action_types::ActionAddress>,
+    },
+    /// The press is named: a later invocation of this routing names none.
+    Named,
+}
+
+thread_local! {
+    static ROUTING: std::cell::RefCell<Routing> = const { std::cell::RefCell::new(Routing::None) };
+}
+
+/// Run `act` as the window routing the person's press of `press` to its tree. The press is named
+/// only by an invocation of an action the control the input reached is bound to
+/// ([`reached`]), and by the first one only: a sibling's emit, a program's, or one a callback the
+/// press runs makes names none.
+pub fn routing<R>(press: Option<u32>, act: impl FnOnce() -> R) -> R {
+    struct Restore(Routing);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ROUTING.with(|routing| {
+                *routing.borrow_mut() = std::mem::replace(&mut self.0, Routing::None)
+            });
+        }
+    }
+    let _restore = Restore(ROUTING.with(|routing| {
+        routing.replace(Routing::Carrying {
+            press,
+            reached: Vec::new(),
+        })
+    }));
+    act()
+}
+
+/// The person's input this window routes reached the control bound to `actions`: the hit test's
+/// answer for a pointer, the focused control for a key, the target of an assistive activation.
+/// An invocation of one of them names the press; nothing else the routing queues does. Outside
+/// a routing, or once the press is named, it changes nothing.
+pub fn reached(actions: impl IntoIterator<Item = tilo_action_types::ActionAddress>) {
+    ROUTING.with(|routing| {
+        if let Routing::Carrying { reached, .. } = &mut *routing.borrow_mut() {
+            *reached = actions.into_iter().collect();
+        }
+    });
+}
+
+/// The press an invocation of `address` queued now was made in: while the window routes the
+/// person's input, the first invocation of an action the reached control is bound to is the
+/// press's, and every other invocation of that routing names none. `None` outside such a
+/// routing: a request a program, an agent or a timer makes inherits nothing.
+#[must_use]
+pub fn routed(address: &tilo_action_types::ActionAddress) -> Option<u32> {
+    ROUTING.with(|routing| {
+        let mut routing = routing.borrow_mut();
+        let Routing::Carrying { press, reached } = &*routing else {
+            return None;
+        };
+        if !reached.contains(address) {
+            return None;
+        }
+        let press = *press;
+        *routing = Routing::Named;
+        press
+    })
+}
+
 pub fn forget() {
     pressing(None);
 }

@@ -342,7 +342,10 @@ impl ResourceOperations for AppWindow {
                 address.action
             ));
         }
-        let press = self.input_press();
+        // The press the control that chose it was made by, while the window routed that input
+        // ([`ResourceOperation::press`]); a press the shell makes for the person in the window is
+        // the window's own input, which it handled itself.
+        let press = op.press().or_else(|| self.input_press());
         self.invoke_action(address, argument, press);
         self.flush();
         Ok(Some(ResourceOperationStart::Completed(

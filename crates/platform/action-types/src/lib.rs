@@ -238,6 +238,12 @@ impl Default for ActionId {
 pub struct ControlInvocation {
     pub address: ActionAddress,
     pub arguments: serde_json::Map<String, serde_json::Value>,
+    /// The compositor's serial of the person's press this invocation was made in, while the
+    /// window routed that input to the control that made it; `None` for a request no press of
+    /// theirs made (a program's, an agent's, a timer's). It names the press the call this
+    /// invocation makes follows, and nothing else: the window it was queued in is the only one
+    /// that knows it, and it never travels back through a record or a page.
+    pub press: Option<u32>,
 }
 
 impl ControlInvocation {
@@ -256,7 +262,17 @@ impl ControlInvocation {
         Some(Self {
             address: ActionAddress::checked(resource, action)?,
             arguments,
+            press: None,
         })
+    }
+
+    /// This invocation as one the person's press of `press` made, while the window routed that
+    /// input to the control: the call it makes names it. `None` leaves it a request no press of
+    /// theirs made.
+    #[must_use]
+    pub fn with_press(mut self, press: Option<u32>) -> Self {
+        self.press = press;
+        self
     }
 }
 

@@ -1031,6 +1031,93 @@ impl App {
         }
     }
 
+    /// Name the control the person's `event` reaches to the press the window routes: the widget
+    /// under the pointer for a pointer or a finger, the focused control for a key that activates
+    /// it (Enter or Space). Only a call of an action that control is bound to names the press
+    /// ([`tilo_ui_base::press::reached`]); any other event, a typed character included, reaches
+    /// no control, and nothing it queues names one.
+    pub(super) fn note_reached_controls(&self, event: &WindowEvent) {
+        let actions = match event {
+            WindowEvent::MouseInput { .. } | WindowEvent::Touch(_) => {
+                let Some(point) = tilo_ui_base::motion::last_pointer() else {
+                    return;
+                };
+                // The window's presentations stand over one another in the order it draws them:
+                // the last that reaches a control there is the one the pointer pressed.
+                let mut reached = Vec::new();
+                for root in self.presentation_roots() {
+                    let Ok(_entry) = tilo_ui_base::widget::bound_nodes::enter_widget(root) else {
+                        continue;
+                    };
+                    if let Some(actions) =
+                        tilo_ui_base::widget::controls::bound_actions_at(root, point)
+                    {
+                        reached = actions;
+                    }
+                }
+                reached
+            }
+            WindowEvent::KeyboardInput { .. } if self.is_activation_key(event) => self
+                .tree()
+                .focused
+                .and_then(|node| {
+                    self.inspect_node(node, tilo_ui_base::widget::controls::action_addresses)
+                        .ok()
+                })
+                .unwrap_or_default(),
+            // A chord is the person's press of the actions the window declares on it, wherever
+            // the keyboard is; a typed character is no press of any.
+            WindowEvent::KeyboardInput { event: key, .. } => self.chord_actions(key),
+            _ => return,
+        };
+        tilo_ui_base::press::reached(actions);
+    }
+
+    /// The actions the window declares on the chord `key` makes with the modifiers held now: a
+    /// press with the command, Alt or Super modifier down. A key pressed alone types, and names
+    /// no action.
+    fn chord_actions(&self, key: &winit::event::KeyEvent) -> Vec<tilo_actions::ActionAddress> {
+        fn declared(
+            resources: &[tilo_actions::ResourceSpec],
+            pressed: &tilo_ui_base::platform::Shortcut,
+            into: &mut Vec<tilo_actions::ActionAddress>,
+        ) {
+            for resource in resources {
+                into.extend(
+                    resource
+                        .actions
+                        .iter()
+                        .filter(|spec| {
+                            spec.state.shortcut.as_deref().is_some_and(|shortcut| {
+                                tilo_ui_base::platform::Shortcut::from(shortcut).same_press(pressed)
+                            })
+                        })
+                        .map(|spec| {
+                            tilo_actions::ActionAddress::new(resource.id.as_str(), &spec.id)
+                        }),
+                );
+                declared(&resource.children, pressed, into);
+            }
+        }
+        let modifiers = self.modifiers().state();
+        let conventions = tilo_ui_base::platform::PlatformConventions::default();
+        if key.state != winit::event::ElementState::Pressed
+            || !(conventions.command_modifier_down(modifiers)
+                || modifiers.alt_key()
+                || modifiers.super_key())
+        {
+            return Vec::new();
+        }
+        let Some(pressed) =
+            tilo_ui_base::platform::Shortcut::pressed(&key.logical_key, modifiers, conventions)
+        else {
+            return Vec::new();
+        };
+        let mut actions = Vec::new();
+        declared(&self.collect_declared_resources(), &pressed, &mut actions);
+        actions
+    }
+
     /// `id` when its widget takes the keyboard, else the first control in the focus order laid
     /// out under it, else the nearest control it stands in, else `id`. A press on a row of a
     /// focusable list leaves the keyboard in that list: the row is no stop of its own, and the
@@ -1470,6 +1557,8 @@ impl App {
         let Some(address) = Self::find_resource_action(&resources, target) else {
             return false;
         };
+        // The node the activation reached is this action's: a press it carries is that call's.
+        tilo_ui_base::press::reached([address.clone()]);
         self.invoke_local_address(&address, argument);
         true
     }
@@ -1572,15 +1661,21 @@ impl App {
         // surfaces name theirs: a control that reports what it did meanwhile reports that press,
         // and nothing reported later inherits it.
         let result = tilo_actions::remote::press_points::handling(press, || {
-            #[cfg(feature = "model")]
-            let capture = self.begin_local_input_capture();
-            let result = self.dispatch_local_a11y_action(target, action);
-            #[cfg(feature = "model")]
-            {
-                drop(capture);
-                self.drain_local_input_capture();
-            }
-            result
+            // The control the action reaches queues its invocation while the window routes
+            // this press to it, as it does for the person's own pointer or key: a call of an
+            // action that control is bound to names the press, the first one only, so a
+            // sibling or a callback it runs cannot queue a second action under it.
+            tilo_ui_base::press::routing(press, || {
+                #[cfg(feature = "model")]
+                let capture = self.begin_local_input_capture();
+                let result = self.dispatch_local_a11y_action(target, action);
+                #[cfg(feature = "model")]
+                {
+                    drop(capture);
+                    self.drain_local_input_capture();
+                }
+                result
+            })
         });
         // A widget the action focused — a field a session pressed by name — takes the keyboard
         // now, so the input that follows the press reaches it, never a layout pass later.
@@ -1706,6 +1801,12 @@ impl App {
                 )
             })
             .flatten();
+        // The activation reached the control at this node: a press it carries names a call of
+        // the actions that control is bound to, and nothing else it queues.
+        tilo_ui_base::press::reached(
+            self.inspect_node(taffy_id, tilo_ui_base::widget::controls::action_addresses)
+                .unwrap_or_default(),
+        );
         let handled =
             self.perform_exported_action(taffy_id, semantic_target.as_deref(), &key_path, action)?;
         drop(history_frame);

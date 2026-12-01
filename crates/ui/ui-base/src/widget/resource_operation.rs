@@ -96,6 +96,10 @@ pub struct ResourceOperation<'a> {
     /// The resource the operation was resolved against: the app's own, a
     /// child, or a live row.
     resource: Option<&'a str>,
+    /// The compositor's serial of the person's press the control this operation runs queued it
+    /// in, while the window routed that input ([`crate::press::routed`]): the app the handler
+    /// lives in says its call names that press, and none for a request none of theirs made.
+    press: Option<u32>,
 }
 
 impl std::fmt::Debug for ResourceOperation<'_> {
@@ -125,6 +129,7 @@ impl<'a> ResourceOperation<'a> {
             #[cfg(feature = "model")]
             target: None,
             resource: None,
+            press: None,
         }
     }
 
@@ -139,6 +144,20 @@ impl<'a> ResourceOperation<'a> {
     pub fn with_resource(mut self, resource: &'a str) -> Self {
         self.resource = Some(resource);
         self
+    }
+
+    /// This operation as the press of `press` made, while the window routed that input to the
+    /// control.
+    #[must_use]
+    pub fn with_press(mut self, press: Option<u32>) -> Self {
+        self.press = press;
+        self
+    }
+
+    /// The press the control this operation runs was made by, when the window routed it.
+    #[must_use]
+    pub fn press(&self) -> Option<u32> {
+        self.press
     }
 
     /// The dispatching host's target, read as the `T` that host carries ([`Self::with_target`]).

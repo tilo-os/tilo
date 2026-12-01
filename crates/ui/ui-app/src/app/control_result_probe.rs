@@ -25,6 +25,7 @@ impl Observed {
             .push_back(tilo_actions::ControlInvocation {
                 address: tilo_actions::ActionAddress::new("test.control-result", action),
                 arguments: serde_json::Map::new(),
+                press: None,
             });
     }
     pub(crate) fn enqueue_text(&self, action: &str, text: &str) {
@@ -36,6 +37,7 @@ impl Observed {
                     "text".to_string(),
                     serde_json::Value::String(text.to_string()),
                 )]),
+                press: None,
             });
     }
 }

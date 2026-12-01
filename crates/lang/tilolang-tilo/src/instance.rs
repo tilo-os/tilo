@@ -1065,6 +1065,12 @@ impl Instance {
         crate::share::answer(&payload, app, self.link_home.as_ref())
     }
 
+    /// The call running now is the window's press `fired`, run once the person said yes to
+    /// it: what it makes opens for that press, as when they pressed and it ran at once.
+    pub fn answers_press(&mut self, fired: u64) {
+        self.taken_press = fired;
+    }
+
     /// Show what the person's own step made, as a press of the action that made it does: it
     /// comes to the front as their input does, and takes the keyboard.
     pub fn opens_what_it_made(&mut self, anchor: String) {
@@ -2531,7 +2537,10 @@ impl Instance {
                 self.fired = self.fired.saturating_add(1);
                 // One the host did not take yet is taken by the newer one.
                 if let Some((older, _)) = self.desktop.replace((self.fired, layout)) {
+                    // Taken outside the frame that shows what presses made: the window must not
+                    // wait for it.
                     self.press_ran(older);
+                    self.tell_took();
                 }
             }
             ToApp::Focus { at } => self.focus = at,
@@ -2774,7 +2783,9 @@ impl Instance {
 
     /// The press `at` ran: what it made was sent before, or is sent by the frame that followed
     /// it. The window hears how many presses ran in order, so what a person typed after a
-    /// press never goes to one still to run.
+    /// press never goes to one still to run: [`Self::show_ran`] tells it, once the keyboard went
+    /// to what the presses made, and a press taken outside the frame that shows them tells it
+    /// at once.
     pub fn press_ran(&mut self, at: u64) {
         if at != self.ran.saturating_add(1) {
             if at > self.ran {
@@ -2786,10 +2797,6 @@ impl Instance {
         while self.ran_ahead.remove(&self.ran.saturating_add(1)) {
             self.ran = self.ran.saturating_add(1);
         }
-        // The window hears how many of its presses ran the moment that moves, wherever it moved:
-        // a press taken outside the frame that runs the chosen presses (a form opened, a desktop
-        // taken) must not leave the window waiting for it.
-        self.tell_took();
     }
 
     /// Show what the presses the host ran this frame made ([`Self::press_ran`]) once they are
@@ -2807,6 +2814,12 @@ impl Instance {
         }
         self.tell_took();
         self.flush();
+    }
+
+    /// Whether presses ran that the window was not told of yet ([`Self::show_ran`] tells it).
+    #[must_use]
+    pub fn presses_untold(&self) -> bool {
+        self.ran != self.fired_told
     }
 
     /// Tell the window how many of its presses ran, when that changed: what they opened was
@@ -3136,6 +3149,7 @@ impl Instance {
             // The press ran: it opened the form. The window waits for every press it sent, so it
             // is told this one ran now, and what the form's answer runs is a press of its own.
             self.press_ran(fired);
+            self.tell_took();
             return;
         }
         let call = self.asked.window.clone();

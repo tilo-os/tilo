@@ -81,6 +81,16 @@ pub trait ActionControls: Widget {
         result_to_children(self, address, result);
     }
 
+    /// The actions a press at `point` in this widget reaches, where the widget draws controls
+    /// that are no widgets of their own (a menu's rows): `None` leaves it to the bindings the
+    /// widget is bound to ([`bound_actions_at`]).
+    fn action_addresses_at(
+        &self,
+        _point: crate::kurbo::Point,
+    ) -> Option<Vec<tilo_action_types::ActionAddress>> {
+        None
+    }
+
     /// Inventory action-native and explicitly legacy controls.
     fn control_action_bindings(&self) -> Vec<ControlBindingMetadata> {
         default_bindings(self)
@@ -316,6 +326,88 @@ pub fn action_control_bindings(widget: &dyn Widget) -> Vec<ControlBindingMetadat
         return controls.action_control_bindings();
     }
     children_action_control_bindings(widget)
+}
+
+/// The actions `widget`'s action-emitter bindings invoke: what a press that reaches it may run as
+/// the person's ([`crate::press::reached`]).
+pub fn action_addresses(widget: &dyn Widget) -> Vec<tilo_action_types::ActionAddress> {
+    action_control_bindings(widget)
+        .into_iter()
+        .filter_map(|binding| match binding.kind {
+            ControlBindingKind::Action(address) => Some(address),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The actions of the topmost widget at `point` in `root`'s tree bound to any: the control a
+/// pointer pressed there reaches, `None` where none is. An open modal (a menu, a dialog) takes the
+/// window's input as its [`Widget::modal_capture`] says: a press reaches only what it holds, and
+/// a press outside it reaches nothing. Elsewhere a child stands over its parent and what is drawn
+/// later over what is drawn before it: a label inside a button reaches the button holding it.
+pub fn bound_actions_at(
+    root: &dyn Widget,
+    point: crate::kurbo::Point,
+) -> Option<Vec<tilo_action_types::ActionAddress>> {
+    fn over(
+        widget: &dyn Widget,
+        point: crate::kurbo::Point,
+        found: &mut Option<Vec<tilo_action_types::ActionAddress>>,
+    ) {
+        // A widget that draws its own controls says which one stands at `point`, wherever it
+        // draws them (a menu's nested menu stands beside it).
+        if let Some(actions) = capability::<dyn ActionControls>(widget)
+            .and_then(|controls| controls.action_addresses_at(point))
+        {
+            if !actions.is_empty() {
+                *found = Some(actions);
+            }
+        } else if widget.get_rect().contains(point) {
+            let actions = own_action_addresses(widget);
+            if !actions.is_empty() {
+                *found = Some(actions);
+            }
+        }
+        // A child placed over its content may stand outside its parent's rect.
+        for child in widget.children() {
+            over(child, point, found);
+        }
+    }
+    let mut at = root;
+    if at.modal_capture().is_some() {
+        // Down to the widget that is the open modal: the child holding it, until none does.
+        while let Some(holder) = at
+            .children()
+            .into_iter()
+            .find(|child| child.modal_capture().is_some())
+        {
+            at = holder;
+        }
+    }
+    let mut found = None;
+    over(at, point, &mut found);
+    found
+}
+
+/// The actions `widget` itself is bound to, or the widget it decorates: none of its children's,
+/// which the hit test meets in their own places.
+fn own_action_addresses(widget: &dyn Widget) -> Vec<tilo_action_types::ActionAddress> {
+    let bindings = if let Some(controls) = capability::<dyn ActionControls>(widget) {
+        controls.action_control_bindings()
+    } else if let Some(inner) = capability::<dyn crate::widget::Decorated>(widget)
+        && let Some(controls) = capability::<dyn ActionControls>(inner.decorated())
+    {
+        controls.action_control_bindings()
+    } else {
+        return Vec::new();
+    };
+    bindings
+        .into_iter()
+        .filter_map(|binding| match binding.kind {
+            ControlBindingKind::Action(address) => Some(address),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The action-emitter bindings of `widget`'s exposed children, and of the widget a decorator wraps

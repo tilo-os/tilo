@@ -23,6 +23,24 @@ impl ContextMenu {
             .collect()
     }
 
+    /// The actions of the row at `point`, in the open nested menu drawn over this one first:
+    /// `None` where no row of either stands, none for a row that runs no action.
+    fn row_actions_at(&self, point: [f64; 2]) -> Option<Vec<tilo_actions::ActionAddress>> {
+        if let Some((_, nested)) = &self.submenu
+            && let Some(actions) = nested.row_actions_at(point)
+        {
+            return Some(actions);
+        }
+        let row = self.item_at(point)?;
+        Some(
+            self.items
+                .get(row)
+                .and_then(MenuItem::action_address)
+                .into_iter()
+                .collect(),
+        )
+    }
+
     /// Every press the menu's rows hold, nested rows under their parent.
     fn presses(&self) -> Vec<tilo_ui_base::widget::Press> {
         fn collect(items: &[MenuItem], into: &mut Vec<tilo_ui_base::widget::Press>) {
@@ -54,6 +72,15 @@ impl tilo_ui_base::widget::controls::ActionControls for ContextMenu {
         for press in self.presses() {
             press.attach(domain, attachment);
         }
+    }
+
+    /// The row under `point` is the control a press there reaches: the action it runs, and no
+    /// other row's.
+    fn action_addresses_at(
+        &self,
+        point: tilo_ui_base::kurbo::Point,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        self.row_actions_at([point.x, point.y])
     }
 
     /// A row pressed before the menu closed hands its invocation over here.

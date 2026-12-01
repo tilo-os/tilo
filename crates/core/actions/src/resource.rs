@@ -202,6 +202,7 @@ impl<I> ActionBinding<I> {
         Ok(ControlInvocation {
             address: self.address.clone(),
             arguments,
+            press: None,
         })
     }
 

@@ -7,6 +7,7 @@ fn request(label: &str) -> ControlInvocation {
     ControlInvocation {
         address: tilo_actions::ActionAddress::new(label, "run"),
         arguments: serde_json::Map::new(),
+        press: None,
     }
 }
 tilo_test_env::scenario! {
@@ -93,4 +94,38 @@ tilo_test_env::scenario! {
             "blocked token was not consumed"
         );
     }
+}
+
+/// A press the window routes names only the control the input reached: an invocation of an
+/// action that control is bound to carries the press, once. A sibling's handler emitting another
+/// action during the same press, a second call of the reached action, and a request made outside
+/// any routing name none.
+#[test]
+fn a_press_names_only_the_reached_controls_invocation() {
+    let domain = ControlDomain::outer();
+    let producer = domain.producer(ControlProducerDiscipline::Fifo { limit: 8 });
+    tilo_ui_base::press::routing(Some(42), || {
+        producer.emit(request("before-the-hit-test")).unwrap();
+        tilo_ui_base::press::reached([request("reached").address]);
+        producer.emit(request("sibling")).unwrap();
+        producer.emit(request("reached")).unwrap();
+        producer.emit(request("reached")).unwrap();
+    });
+    producer.emit(request("reached")).unwrap();
+    let presses: Vec<(String, Option<u32>)> = domain
+        .drain_partitioned()
+        .outer
+        .iter()
+        .map(|intent| (intent.address.resource.clone(), intent.press))
+        .collect();
+    assert_eq!(
+        presses,
+        [
+            ("before-the-hit-test".to_owned(), None),
+            ("sibling".to_owned(), None),
+            ("reached".to_owned(), Some(42)),
+            ("reached".to_owned(), None),
+            ("reached".to_owned(), None),
+        ]
+    );
 }

@@ -1167,3 +1167,90 @@ fn a_window_whose_app_connection_ended_settles_on_its_error_state() {
         "the window says its view could not be shown: {words:?}"
     );
 }
+
+/// A pointer press on New note is the person's own: the call it makes names their press, so it
+/// runs as they chose it, never asked about first, and the note it made opens.
+#[test]
+fn a_pointer_press_on_new_note_is_the_persons_and_opens_what_it_made() {
+    let mut session = Session::notes();
+    session.settle();
+    let plus = session.control(&session.doing("Notebook", "new_note"));
+    session.window.click_at(plus.0, plus.1);
+    session.settle();
+    assert!(
+        session.asked().is_empty(),
+        "the press is the person's, never asked about"
+    );
+    session.window.type_text("Proven");
+    session.settle();
+    assert_eq!(session.titles(), ["Proven"]);
+}
+
+/// Enter on the focused New note control is the person's press too: a keyboard activation makes
+/// the same call as a pointer press, and it opens the note it made.
+#[test]
+fn a_keyboard_activation_of_new_note_is_the_persons_and_opens_what_it_made() {
+    let mut session = Session::notes();
+    session.settle();
+    let plus = session.window.node_named("New note").expect("New note").0;
+    session.window.a11y_action(plus, &ui::a11y::Action::Focus);
+    session.settle();
+    session
+        .window
+        .press_key(ui::winit::keyboard::NamedKey::Enter);
+    session.settle();
+    assert!(
+        session.asked().is_empty(),
+        "the key is the person's press, never asked about"
+    );
+    session.window.type_text("Keyboard");
+    session.settle();
+    assert_eq!(session.titles(), ["Keyboard"]);
+}
+
+/// The app's New note key, typed in a note's title, is the person's press of New note: it runs as
+/// they chose it, never asked about first, and what they type next is the title of the note it
+/// made.
+#[test]
+fn the_new_note_shortcut_is_the_persons_press_and_opens_what_it_made() {
+    let mut session = Session::notes();
+    session.settle();
+    let plus = session.control(&session.doing("Notebook", "new_note"));
+    session.window.click_at(plus.0, plus.1);
+    session.settle();
+    session.window.type_text("First");
+    session.settle();
+    session.window.chord(&["ctrl"], "n");
+    session.settle();
+    assert!(
+        session.asked().is_empty(),
+        "the shortcut is the person's press, never asked about"
+    );
+    session.window.type_text("Chord");
+    session.settle();
+    let mut titles = session.titles();
+    titles.sort();
+    assert_eq!(titles, ["Chord", "First"]);
+}
+
+/// A call the window makes as no press of the person's — an assistive activation, a program's —
+/// inherits nothing from the real press just before it on the same thread: it is kept asked, and
+/// runs only once the person says yes.
+#[test]
+fn a_call_after_a_real_press_inherits_no_press() {
+    let mut session = Session::notes();
+    session.settle();
+    let plus = session.control(&session.doing("Notebook", "new_note"));
+    session.window.click_at(plus.0, plus.1);
+    // Right after the real press, before a frame settles it: a call no input routed to a control.
+    let new_note = session.window.node_named("New note").expect("New note").0;
+    session
+        .window
+        .a11y_action(new_note, &ui::a11y::Action::Activate);
+    session.settle();
+    assert_eq!(
+        session.allow_asked(),
+        1,
+        "the activation is no press of the person's, and is asked"
+    );
+}

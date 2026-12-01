@@ -2545,6 +2545,9 @@ pub struct ResourceOperation<'a> {
     /// The session's action API of the host running it: where opening another app goes
     /// ([`crate::session_api`]).
     pub api: Option<&'a mut dyn crate::session_api::SessionApi>,
+    /// The compositor's serial of the press the control queued it in, while the window routed
+    /// that input ([`tilo_actions::ControlInvocation::press`]): what the call it makes names.
+    pub press: Option<u32>,
 }
 
 /// One execution body for bound components, under the broker's admission.
@@ -2580,6 +2583,7 @@ fn perform_resource_operation(
         source_invocation,
         ambient,
         api,
+        press: op_press,
     } = operation;
     debug_assert!(
         !broker_admitted || source_invocation.is_some(),
@@ -2817,7 +2821,8 @@ fn perform_resource_operation(
                         .as_ref()
                         .map(|target| target as &(dyn std::any::Any + Send + Sync)),
                 )
-                .with_resource(resource.id.as_str());
+                .with_resource(resource.id.as_str())
+                .with_press(op_press);
             tilo_actions::with_invoking_context(ambient.cloned(), || {
                 tilo_ui_base::widget::start_operation_refused(
                     &mut *widget,
@@ -2889,6 +2894,9 @@ pub struct ResourceActionRequest<'a> {
     pub broker_admitted: bool,
     /// The person's own press made it ([`press_asks`]).
     pub pressed: bool,
+    /// The compositor's serial of the press the control queued it in, while the window routed
+    /// that input ([`tilo_actions::ControlInvocation::press`]): what the call it makes names.
+    pub press: Option<u32>,
     pub invocation: tilo_actions::InvocationId,
     pub source_invocation: Option<tilo_actions::InvocationId>,
     pub ambient: Option<&'a tilo_actions::ActionContext>,
@@ -2926,6 +2934,7 @@ fn perform_resource_action(
         approval,
         broker_admitted,
         pressed,
+        press,
         invocation,
         source_invocation,
         ambient,
@@ -3098,6 +3107,7 @@ fn perform_resource_action(
                                     Some(api) => Some(&mut **api as &mut dyn crate::session_api::SessionApi),
                                     None => None,
                                 },
+                                press,
                             },
                         ))
                     };

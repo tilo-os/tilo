@@ -3576,7 +3576,9 @@ impl Hosted {
         changed |= self.run_watches();
         let chose = self.chosen();
         changed |= chose;
-        if chose {
+        // A press that ran this turn, as it was chosen or once the person allowed it, shows what
+        // it made after the views ran.
+        if chose || self.instance.presses_untold() {
             self.instance.show_ran();
         }
         // After what the person did before asking is written: an undo takes back their last
@@ -4499,6 +4501,9 @@ impl Hosted {
             return true;
         }
         let address = ActionAddress::new(resource, action);
+        // The call the window asked the person about for a press of theirs, delivered by their
+        // yes: the window's press it finishes.
+        let asked = self.asked_ended(self.asked_call(invocation, context.as_deref()));
         // The invoker is who the broker admitted, with the member and the person it acts
         // for that the broker set in the delivery's context; nothing else is trusted.
         let invoker = ActionInvoker::delivered(&actor, context.as_deref());
@@ -4581,7 +4586,11 @@ impl Hosted {
                 // no window and moves nobody's view.
                 let windowless = self.spec.shows == Shows::Nothing;
                 let primary = self.is_primary(&address);
-                if (pressed && (windowless || !primary)) || (windowless && !primary) {
+                // The person's own act opens what it made: their press, or the call they allowed
+                // when the window asked — the action they chose through an assistive activation
+                // is theirs once they said yes, as a press of it is.
+                let shown = self.shows_asked(asked.as_ref(), &output);
+                if !shown && ((pressed && (windowless || !primary)) || (windowless && !primary)) {
                     self.show_what_it_opened(&output);
                 }
                 Some(InvocationUpdate::Succeeded { invocation, output })
@@ -4982,6 +4991,9 @@ impl Hosted {
         ) {
             return false;
         }
+        // The person declined the window's press, or it never reached them: the window hears
+        // it ended, and what it held for it goes on.
+        self.asked_ended(receipt.invocation);
         let call = receipt.invocation.0.to_string();
         // A view that waited on this call to run what follows a pressed action hears it ended
         // now: the person's yes ran it, or ended nothing.
@@ -6072,9 +6084,21 @@ impl Hosted {
             && !self.connection.is_local()
             && self.store.serving().is_none()
         {
-            self.ask_unpressed(&address, argument.as_deref());
+            let opens_what_it_made = self.is_primary(&address);
             self.instance.asked_ran();
-            self.instance.press_ran(press);
+            // The window's press waits for the person's answer: their yes delivers the call,
+            // which finishes it as the call of a press they made ([`Self::serve`]); anything else
+            // ends it here.
+            match self.ask_unpressed(&address, argument.as_deref()) {
+                Some(call) => self.presses.borrow_mut().ask(
+                    call,
+                    presses::AskedPress {
+                        fired: press,
+                        opens_what_it_made,
+                    },
+                ),
+                None => self.instance.press_ran(press),
+            }
             return true;
         }
         let opens_what_it_made = self.is_primary(&address);
@@ -6174,32 +6198,101 @@ impl Hosted {
                 return;
             }
         };
-        if !self.dispatch_own(address, InvokeArgument::Json(arguments), false, serial) {
+        if self
+            .dispatch_own(address, InvokeArgument::Json(arguments), false, serial)
+            .is_none()
+        {
             self.instance
                 .failed("The workspace could not be reached to run the check".to_owned());
         }
     }
 
+    /// The person answered the call `call` the window asked them about for a press of theirs
+    /// ([`Self::chosen`]): that press ran, or ended with nothing run, and the turn shows what it
+    /// made once it is in the document, then tells the window it ran ([`Self::turn`]). What it
+    /// adds is told from what was added before it, as for a press. The press, when it was one.
+    fn asked_ended(&mut self, call: tilo_actions::InvocationId) -> Option<presses::AskedPress> {
+        let asked = self.presses.borrow_mut().asked_ended(call)?;
+        let _ = self.store.take_inserted();
+        self.instance.press_ran(asked.fired);
+        Some(asked)
+    }
+
+    /// The call a delivery of `invocation` with `context` answers: the call the window asked the
+    /// person about, which their yes names as its record, so a delivery that comes as a call of
+    /// its own is still that press's; else `invocation` itself.
+    fn asked_call(
+        &self,
+        invocation: tilo_actions::InvocationId,
+        context: Option<&tilo_actions::ActionContext>,
+    ) -> tilo_actions::InvocationId {
+        context
+            .and_then(|context| context.approval.as_ref())
+            .and_then(|approval| {
+                let id = approval
+                    .record
+                    .record
+                    .strip_prefix(tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER)?
+                    .strip_prefix('/')?;
+                tilo_failure::ignored!(
+                    "a record that names no call is no call the window asked about",
+                    id.parse::<tilo_actions::InvocationId>().ok()
+                )
+            })
+            .filter(|call| self.presses.borrow().is_asked(*call))
+            .unwrap_or(invocation)
+    }
+
+    /// Show what the window's press `asked` made, run once the person said yes, as what a press
+    /// of theirs made shows: what it wrote is a change of the store, and it opens for that press.
+    /// Whether the call was such a press.
+    fn shows_asked(
+        &mut self,
+        asked: Option<&presses::AskedPress>,
+        output: &tilo_actions::ActionOutput,
+    ) -> bool {
+        let Some(asked) = asked else {
+            return false;
+        };
+        self.store_moved();
+        self.instance.answers_press(asked.fired);
+        for anchor in output.resources.iter().cloned() {
+            if asked.opens_what_it_made {
+                self.instance.opens_what_it_made(anchor);
+            } else {
+                self.instance.shows_what_it_made(anchor);
+            }
+        }
+        true
+    }
+
     /// Send the call of `address` with `argument` no press of the person's proves through the
     /// dispatch, as the app's own call that asks them first: it runs when the broker delivers it
     /// back, once they said yes.
-    fn ask_unpressed(&mut self, address: &ActionAddress, argument: Option<&str>) {
+    /// The call that asks, when it went.
+    fn ask_unpressed(
+        &mut self,
+        address: &ActionAddress,
+        argument: Option<&str>,
+    ) -> Option<tilo_actions::InvocationId> {
         let argument = tilo_actions::remote::InvokeArgument::from_slot(argument);
-        if !self.dispatch_own(address, argument, true, None) {
+        let call = self.dispatch_own(address, argument, true, None);
+        if call.is_none() {
             self.instance
                 .failed("The workspace could not be reached to ask you first".to_owned());
         }
+        call
     }
 
     /// Send the app's own call of its action `address` with `argument` through the dispatch,
-    /// asking the person first where `asks`, as the press of `serial`. Whether it went.
+    /// asking the person first where `asks`, as the press of `serial`. The call, when it went.
     fn dispatch_own(
         &self,
         address: &ActionAddress,
         argument: tilo_actions::remote::InvokeArgument,
         asks: bool,
         serial: Option<u32>,
-    ) -> bool {
+    ) -> Option<tilo_actions::InvocationId> {
         use tilo_actions::remote::{InvokeRequest, RemoteActionMessage};
         let request = InvokeRequest {
             asks,
@@ -6219,10 +6312,14 @@ impl Hosted {
             appearance: None,
             signed: None,
         };
-        self.connection.manager().send(CollabRequest::RemoteAction {
-            message: RemoteActionMessage::Invoke(request),
-            press: serial,
-        })
+        let call = request.invocation;
+        self.connection
+            .manager()
+            .send(CollabRequest::RemoteAction {
+                message: RemoteActionMessage::Invoke(request),
+                press: serial,
+            })
+            .then_some(call)
     }
 
     /// Whether the app declares the action `address` names `primary`: what it made opens as a

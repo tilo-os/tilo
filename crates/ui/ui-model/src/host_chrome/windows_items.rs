@@ -81,6 +81,7 @@ pub fn decode(value: &str) -> Option<ControlInvocation> {
     Some(ControlInvocation {
         address: ActionAddress::new(wire.resource, wire.action),
         arguments: wire.arguments,
+        press: None,
     })
 }
 

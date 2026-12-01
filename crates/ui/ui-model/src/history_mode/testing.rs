@@ -620,6 +620,7 @@ pub fn retained_identity_root(
         manual: Rc::new(RefCell::new(Some(tilo_actions::ControlInvocation {
             address: tilo_actions::ActionAddress::new("mutable-owner", "export"),
             arguments: serde_json::Map::new(),
+            press: None,
         }))),
         confirmation: tilo_actions::ConfirmationPolicy::None,
         prompted: false,

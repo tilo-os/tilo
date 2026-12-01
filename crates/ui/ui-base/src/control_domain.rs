@@ -458,7 +458,11 @@ impl ControlDomain {
     }
 }
 impl ControlOutbox {
-    pub fn emit(&self, invocation: ControlInvocation) -> Result<LocalEmission, EmitError> {
+    pub fn emit(&self, mut invocation: ControlInvocation) -> Result<LocalEmission, EmitError> {
+        // The press the window routed to the control whose intent this is, kept with the
+        // invocation it made when the control the input reached is bound to its action: it names
+        // that press wherever the invocation is run, a call it makes follows, and nothing else.
+        invocation.press = crate::press::routed(&invocation.address);
         let domain = self.domain.upgrade().ok_or(EmitError::Closed)?;
         if domain.closed() || domain.0.borrow().incarnation != self.owner_incarnation {
             return Err(EmitError::Closed);

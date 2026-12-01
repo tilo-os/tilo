@@ -37,6 +37,7 @@ impl tilo_ui_base::widget::controls::ActionControls for InitialHistoryProbe {
             .then(|| tilo_actions::ControlInvocation {
                 address: tilo_actions::ActionAddress::new("initial-probe", "inspect"),
                 arguments: serde_json::Map::new(),
+                press: None,
             })
     }
 }

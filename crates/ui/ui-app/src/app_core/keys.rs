@@ -138,6 +138,18 @@ impl crate::app::App {
         self.focus_tab(modifiers.shift_key())
     }
 
+    /// Whether `event` is a key that activates the focused control, as a click would: Enter or
+    /// Space pressed, without Shift or Super.
+    pub(crate) fn is_activation_key(&self, event: &WindowEvent) -> bool {
+        let modifiers = self.modifiers().state();
+        !modifiers.super_key()
+            && !modifiers.shift_key()
+            && matches!(
+                pressed_named(event),
+                Some(NamedKey::Enter | NamedKey::Space)
+            )
+    }
+
     /// Enter or Space no widget consumed activates the focused control, as a click would. Releases
     /// never activate.
     pub(crate) fn handle_unconsumed_activation_key(
@@ -145,15 +157,7 @@ impl crate::app::App {
         event: &WindowEvent,
         handled: &mut bool,
     ) {
-        let modifiers = self.modifiers().state();
-        if *handled
-            || modifiers.super_key()
-            || modifiers.shift_key()
-            || !matches!(
-                pressed_named(event),
-                Some(NamedKey::Enter | NamedKey::Space)
-            )
-        {
+        if *handled || !self.is_activation_key(event) {
             return;
         }
         if self.tree().root.name() == "Terminal"

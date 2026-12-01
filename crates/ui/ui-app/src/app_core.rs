@@ -387,6 +387,9 @@ pub(crate) struct ResourceInvocation<'a> {
     /// The person's own press made it (a control, a palette row, a menu item): it waits for their
     /// yes as [`tilo_actions::ActionContract::confirms`] says a press does.
     pub(crate) pressed: bool,
+    /// The compositor's serial of the press the control queued it in, while the window routed
+    /// that input ([`tilo_actions::ControlInvocation::press`]): what the call it makes names.
+    pub(crate) press: Option<u32>,
 }
 
 #[cfg(feature = "model")]
@@ -404,7 +407,13 @@ impl<'a> ResourceInvocation<'a> {
             invocation: None,
             ambient_context: None,
             pressed: false,
+            press: None,
         }
+    }
+
+    pub(crate) fn press(mut self, press: Option<u32>) -> Self {
+        self.press = press;
+        self
     }
 
     pub(crate) fn pressed(mut self, pressed: bool) -> Self {

@@ -26,6 +26,18 @@ use super::{SERVING, Serving};
 #[derive(Default)]
 pub(super) struct Presses {
     open: HashMap<InvocationId, Press>,
+    /// The window's presses no press of the person's proved, each asked of them by the call it
+    /// sent, by that call: the window's press waits for their answer, and the delivery their yes
+    /// sends finishes it as a pressed call finishes.
+    asked: HashMap<InvocationId, AskedPress>,
+}
+
+/// A press of the window's the person is asked about.
+pub(super) struct AskedPress {
+    /// The window's press it was.
+    pub fired: u64,
+    /// Whether what it makes opens as a page of its own, as a primary action's does.
+    pub opens_what_it_made: bool,
 }
 
 /// One press on its way through the dispatch.
@@ -60,6 +72,21 @@ impl Presses {
                 ..Press::default()
             },
         );
+    }
+
+    /// The window's press `press` is asked of the person by the call `call`.
+    pub(super) fn ask(&mut self, call: InvocationId, press: AskedPress) {
+        self.asked.insert(call, press);
+    }
+
+    /// The person answered `call`: the window's press it asked about, when it did.
+    pub(super) fn asked_ended(&mut self, call: InvocationId) -> Option<AskedPress> {
+        self.asked.remove(&call)
+    }
+
+    /// Whether the window's press asked by `call` waits for the person's answer.
+    pub(super) fn is_asked(&self, call: InvocationId) -> bool {
+        self.asked.contains_key(&call)
     }
 
     /// The serial of the input `press` began with, while it is on its way.

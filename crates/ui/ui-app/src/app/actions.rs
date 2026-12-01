@@ -1236,6 +1236,7 @@ impl App {
             broker_admitted,
             invocation,
             ambient_context,
+            press,
             ..
         } = *invocation;
         // The typed text of a prompt travels to the broker as the argument the
@@ -1309,6 +1310,7 @@ impl App {
                         source_invocation,
                         ambient: ambient_context,
                         api: Some(&mut api),
+                        press,
                     },
                 )
             },
@@ -1478,6 +1480,7 @@ impl App {
                 invocation,
                 source_invocation: None,
                 ambient: None,
+                press: None,
                 route: None,
             },
         );
@@ -1513,6 +1516,7 @@ impl App {
             invocation,
             ambient_context: ambient,
             pressed,
+            press,
             ..
         } = *request;
         let _entry = target
@@ -1565,6 +1569,7 @@ impl App {
                 approval,
                 broker_admitted,
                 pressed,
+                press,
                 invocation: id,
                 source_invocation: broker_admitted.then_some(invocation).flatten(),
                 ambient,
@@ -1841,6 +1846,7 @@ impl App {
             invocation,
             ambient_context,
             pressed,
+            press,
         } = *request;
         // Ordinary local requests use the permission-projected, cached
         // resource surface (including retained bound rows).
@@ -1936,7 +1942,8 @@ impl App {
                 .approval(approval)
                 .broker_admitted(broker_admitted)
                 .invocation(invocation)
-                .ambient_context(ambient_context);
+                .ambient_context(ambient_context)
+                .press(press);
             return self.invoke_document_resource_action(
                 &request,
                 &resources,
@@ -2124,6 +2131,7 @@ impl App {
                                 source_invocation: broker_admitted.then_some(operation_invocation),
                                 ambient: ambient_context,
                                 api: Some(&mut api),
+                                press,
                             },
                         )
                     },

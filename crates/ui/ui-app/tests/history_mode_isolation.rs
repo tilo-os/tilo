@@ -155,6 +155,7 @@ fn retained_phrase_confirmation_requires_fresh_visible_input_and_preserves_argum
         )]
         .into_iter()
         .collect(),
+        press: None,
     })));
     let starts = Rc::new(Cell::new(0));
     let owner = LiveOwner {
@@ -247,6 +248,7 @@ fn retained_phrase_confirmation_requires_fresh_visible_input_and_preserves_argum
         )]
         .into_iter()
         .collect(),
+        press: None,
     });
     driver.key("x");
     assert_eq!(

@@ -1010,6 +1010,7 @@ fn the_header_retry_button_runs_the_windows_retry() {
     let click = tilo_actions::ControlInvocation {
         address: retry.binding.address().clone(),
         arguments: serde_json::Map::new(),
+        press: None,
     };
     assert!(fixture.app.take_history_invocation(&click, None));
     assert_eq!(fixture.app.document_sync_status(), None);

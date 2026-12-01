@@ -128,7 +128,8 @@ impl crate::app::App {
         let request = ResourceInvocation::new(&pending.address, &actor)
             .argument(argument.as_deref())
             .ambient_context(Some(&pending.context))
-            .pressed(true);
+            .pressed(true)
+            .press(pending.press);
         let (target, started) = match &pending.history_target {
             // History is a window's own, and the web build draws no window.
             #[cfg(not(target_arch = "wasm32"))]
@@ -457,7 +458,8 @@ impl crate::app::App {
             &ResourceInvocation::new(&intent.address, &actor)
                 .argument(Some(&json))
                 .ambient_context(acting.as_ref().and_then(|acting| acting.context.as_ref()))
-                .pressed(acting.is_none() && says_refusal),
+                .pressed(acting.is_none() && says_refusal)
+                .press(intent.press),
         );
         drop(scopes);
         if says_refusal
@@ -559,7 +561,8 @@ impl crate::app::App {
             &ResourceInvocation::new(&target.address.address, &actor)
                 .argument(Some(&argument))
                 .ambient_context(acting.as_ref().and_then(|acting| acting.context.as_ref()))
-                .pressed(acting.is_none() && on_behalf_of.is_none() && origin.is_persons()),
+                .pressed(acting.is_none() && on_behalf_of.is_none() && origin.is_persons())
+                .press(intent.press),
         );
         drop(answering);
         drop(scopes);

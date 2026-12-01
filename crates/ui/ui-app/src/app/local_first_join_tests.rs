@@ -318,6 +318,7 @@ tilo_test_env::scenario! {
         let intent = tilo_actions::ControlInvocation {
             address: address.clone(),
             arguments: serde_json::Map::new(),
+            press: None,
         };
         let taken = probe.app.dispatch_bound_control_invocation(
             &target,

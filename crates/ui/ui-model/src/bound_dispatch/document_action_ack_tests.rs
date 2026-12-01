@@ -184,6 +184,8 @@ fn execute_mode(
             source_invocation,
             ambient: None,
             api: None,
+
+            press: None,
         },
     )
 }
@@ -401,7 +403,8 @@ tilo_test_env::scenario! {
                         source_invocation: None,
                         ambient: None,
                         api: None,
-                    },
+
+                    press: None,},
                 )
                 .unwrap();
             }

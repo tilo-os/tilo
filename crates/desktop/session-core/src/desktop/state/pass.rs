@@ -918,6 +918,7 @@ impl DesktopPass {
         self.unrouted_control = Some(ui::tilo_actions::ControlInvocation {
             address: action.address(),
             arguments,
+            press: None,
         });
     }
 

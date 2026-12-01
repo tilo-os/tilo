@@ -447,6 +447,7 @@ impl tilo_ui_base::widget::ResourceOperations for CounterCard {
                 tilo_actions::ControlInvocation {
                     address: tilo_actions::ActionAddress::new("test.counter", "bump"),
                     arguments: serde_json::Map::new(),
+                    press: None,
                 },
                 Some(request.invocation),
             ));

@@ -262,6 +262,13 @@ pub struct Driver {
     root_role: Option<accesskit::Role>,
     /// Frames run since construction.
     frames: u64,
+    /// The input handed to the window next is the person's, each press in it serialled as the
+    /// compositor does ([`Self::note_person_input`]): a call the window makes in it follows that
+    /// press. An act the window completes itself (an assistive activation) is no input and names
+    /// none.
+    person_input: bool,
+    /// The serial last issued for the person's input; the next is it after one.
+    input_serial: u32,
     /// The window's bar, once the app is shown as a window of its own presents it
     /// ([`Self::present_in_window_bar`]). Boxed: the bar is tens of kilobytes inline, and a driver
     /// a test moves by value through its helpers would carry all of it on the stack.
@@ -354,6 +361,8 @@ impl Driver {
             window_app: None,
             root_role: None,
             frames: 0,
+            person_input: false,
+            input_serial: 0,
             bar: None,
             bar_at_rest: false,
             window: None,
@@ -1411,12 +1420,41 @@ impl Driver {
         let _ = self.send_handled(event);
     }
 
+    /// Whether the input the host hands the window next is the person's (`true`): every press in
+    /// it carries the compositor's serial, and a call the window makes in it names that press. A
+    /// host that stands in for the compositor says it for the input it makes as a person does; an
+    /// act the window completes itself (an assistive activation) says `false`, and a call it makes
+    /// names no press.
+    pub fn note_person_input(&mut self, person: bool) {
+        self.person_input = person;
+    }
+
     /// [`Self::send`], and whether the tree took the event: the answer a host needs for a key its
     /// tree left over, as a shell does when a direction leaves its views.
     pub fn send_handled(&mut self, event: &WindowEvent) -> bool {
         let Some(_pen) = self.app.input.pen.route(event) else {
             return false;
         };
+        // The person's input, each press with the serial the compositor issued it: a call the
+        // control the input reached makes in it follows that press, as a window process's surface
+        // says. Whether a key activated the control it reached or typed into it is settled where
+        // the control acts: text a person types makes no control invocation, so nothing carries
+        // the press, and an Enter or Space that activates one does.
+        if self.person_input {
+            match event {
+                WindowEvent::KeyboardInput { event: key, .. }
+                    if key.state == ElementState::Pressed =>
+                {
+                    self.input_serial = self.input_serial.wrapping_add(1);
+                    tilo_ui_base::press::note_event(event, self.input_serial);
+                }
+                WindowEvent::MouseInput { .. } | WindowEvent::Touch(_) => {
+                    self.input_serial = self.input_serial.wrapping_add(1);
+                    tilo_ui_base::press::note_event(event, self.input_serial);
+                }
+                _ => {}
+            }
+        }
         // A frame the clock made due runs before the input, as a window's loop draws what is due
         // between events: the press lands on what that frame placed, not on the layout the
         // deadline found.

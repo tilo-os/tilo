@@ -7,6 +7,7 @@ fn invocation(value: bool) -> ControlInvocation {
     tilo_ui_controls::widget::test_value_action_binding::<bool>(tilo_actions::ParamType::Boolean)
         .invoke(value)
         .unwrap()
+        .with_press(None)
 }
 fn unit_binding() -> tilo_actions::ActionBinding<()> {
     let spec = tilo_actions::ActionSpec::typed_operation(
@@ -28,6 +29,7 @@ fn raw_request(resource: &str, action: &str, marker: &str) -> ControlInvocation 
     ControlInvocation {
         address: tilo_actions::ActionAddress::new(resource, action),
         arguments,
+        press: None,
     }
 }
 tilo_test_env::scenario! {

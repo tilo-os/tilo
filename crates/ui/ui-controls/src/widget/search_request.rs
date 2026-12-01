@@ -385,6 +385,7 @@ pub fn open_search_invocation(request: &SearchRequest) -> ControlInvocation {
     ControlInvocation {
         address: search_address(),
         arguments: request.arguments(),
+        press: None,
     }
 }
 

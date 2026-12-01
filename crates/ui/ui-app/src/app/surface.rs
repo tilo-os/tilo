@@ -225,7 +225,13 @@ impl App {
         #[cfg(test)]
         drop(replay_probe);
         let ends_press = crate::pointer_replay::PointerReplay::ends_press(&event);
-        let handled = self.dispatch_surface_input(window, event, synthesized_touch);
+        // The person's input this window routes now: the control it reaches queues the
+        // invocation it makes as that input's press, and nothing else a program or a sibling
+        // makes in a frame does.
+        let handled = tilo_ui_base::press::routing(tilo_ui_base::press::current(), || {
+            self.note_reached_controls(&event);
+            self.dispatch_surface_input(window, event, synthesized_touch)
+        });
         if ends_press {
             self.input.pointer_replay.end_press();
         }

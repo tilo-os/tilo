@@ -224,6 +224,9 @@ pub struct PendingOperation {
         Option<Result<crate::bound_dispatch::ControlIdentity, String>>,
     pub(crate) history_identity: Option<Result<crate::bound_dispatch::ControlIdentity, String>>,
     pub(crate) history_seen: Option<Result<crate::bound_dispatch::ControlObservation, String>>,
+    /// The compositor's serial of the person's press that chose the row, while the window routed
+    /// it to the palette: the call the row runs names it ([`tilo_ui_base::press::routed`]).
+    pub(crate) press: Option<u32>,
 }
 
 impl PendingOperation {
@@ -280,6 +283,7 @@ impl PendingOperation {
         Some(tilo_actions::ControlInvocation {
             address: self.address.clone(),
             arguments,
+            press: None,
         })
     }
 
@@ -1648,6 +1652,7 @@ impl ActionPalette {
             history_draft_identity: None,
             history_identity: None,
             history_seen: None,
+            press: None,
         });
         true
     }
@@ -1878,6 +1883,7 @@ impl ActionPalette {
                             history_draft_identity: None,
                             history_identity: None,
                             history_seen: None,
+                            press: None,
                         });
                     }
                     ActionKind::Prompted { prompt, .. } | ActionKind::Typed { prompt, .. } => {
@@ -2618,6 +2624,7 @@ impl ActionPalette {
                         history_draft_identity,
                         history_identity: None,
                         history_seen: None,
+                        press: None,
                     });
                 }
             } else {
@@ -2669,7 +2676,11 @@ impl ActionPalette {
 
     /// Keep `pending` for its host to run: an action that waits for the person's yes goes from there
     /// through the device's dispatch, which asks them over the window.
-    fn queue(&mut self, pending: PendingOperation) {
+    fn queue(&mut self, mut pending: PendingOperation) {
+        // The row the person's press chose is the control it reached: the call the row runs is
+        // that press's, and nothing else the press queues is.
+        tilo_ui_base::press::reached([pending.address.clone()]);
+        pending.press = tilo_ui_base::press::routed(&pending.address);
         if !pending.has_valid_input() {
             let message = format!(
                 "Invalid arguments: {}",
