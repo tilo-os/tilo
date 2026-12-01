@@ -1,13 +1,13 @@
-"""An image installs the language runtime packages its app set names.
+"""An image ships the language runtimes its app set names, once.
 
 An app may run a script on a runtime's interpreter (`[entrypoint] runtime =
 "bun/1.4.5+bun"`, and Python the same way). The image bakes each named
-runtime's package from its pinned upstream release
-(tools/apps/runtime_packages.sh, os/Containerfile) and stages its full tapp;
-os/scripts/pack-apps.sh installs the plan's runtimes into the image's store
-through the same `app` an app is, with the bundle landing where the
-launcher mounts it. Which runtimes are installed is read from the plan the
-compile wrote, never a hand-kept list, so a plan and the image cannot disagree.
+runtime's bundle where the launcher mounts it (tools/apps/runtime_packages.sh,
+os/Containerfile), as it bakes the tilolang runtime; os/scripts/pack-apps.sh
+requires the bundle of every runtime the plan or an app names, and installs no
+runtime package into the store, whose tree would be a second copy of the
+bundle's files. Which runtimes ship is read from the plan the compile wrote and
+the apps' own manifests, never a hand-kept list.
 """
 import json
 import os
@@ -26,23 +26,22 @@ PYTHON = 'python/3.13.18+python'
 class Packer:
     """A pack-apps.sh packing over a fixture tree with a plan of runtimes."""
 
-    def __init__(self, root: Path, runtimes: list[str], staged: list[str]):
+    def __init__(self, root: Path, runtimes: list[str], baked: list[str]):
         self.root = root
         self.repo = root / 'repo'
         self.bins = root / 'bin'
         self.store = root / 'store'
         self.scratch = root / 'scratch'
         self.runtimes = root / 'runtimes'
-        self.packages = root / 'language-runtime-packages'
         self.log = root / 'install.log'
         for directory in (self.repo / 'apps', self.bins, self.store, self.scratch,
-                          self.runtimes, self.packages):
+                          self.runtimes):
             directory.mkdir(parents=True, exist_ok=True)
         (self.store / 'registry.toml').write_text('[[entry]]\nid="existing"\n')
-        for name in staged:
-            staged_dir = self.packages / name
-            staged_dir.mkdir(parents=True)
-            (staged_dir / f'{name}.tapp').write_text('package\n')
+        for runtime in baked:
+            bundle_dir = self.runtimes / runtime.split('/', 1)[1]
+            bundle_dir.mkdir(parents=True)
+            (bundle_dir / 'bundle.toml').write_text('signed\n')
         self.plan = root / 'app-plan.json'
         self.plan.write_text(json.dumps({
             'catalog': [], 'tilolang': [], 'runtimes': runtimes,
@@ -56,25 +55,20 @@ case "$1" in
        pubkey) printf '%064d\\n' 1 ;;
        *) exit 18 ;;
       esac ;;
+ verify) test -f "$2/bundle.toml" ;;
  *) exit 18 ;;
 esac
 ''')
         verify = root / 'verify'
         verify.write_text('#!/bin/sh\nexit 0\n')
-        # `app --offline-store STORE install TAPP --allow-self-signed --pinned`, with the
-        # runtime's bundle placed where the image mounts it and the call recorded.
+        # `app --offline-store STORE install TAPP ...`, the call recorded.
         install = root / 'install'
         install.write_text(f'''#!/bin/bash
 set -eu
 test "$1" = --offline-store && test "$3" = install || exit 28
 store=$2
 tapp=$4
-printf '%s|%s|%s|%s\\n' "$tapp" "${{TILO_RUNTIME_BUNDLE_DIR:-}}" "${{5:-}}" "${{6:-}}" >> '{self.log}'
-if [ -n "${{TILO_RUNTIME_BUNDLE_DIR:-}}" ]; then
-  mkdir -p "$TILO_RUNTIME_BUNDLE_DIR/1.4.5+bun" "$TILO_RUNTIME_BUNDLE_DIR/3.13.18+python"
-  printf 'signed\\n' > "$TILO_RUNTIME_BUNDLE_DIR/1.4.5+bun/bundle.toml"
-  printf 'signed\\n' > "$TILO_RUNTIME_BUNDLE_DIR/3.13.18+python/bundle.toml"
-fi
+printf '%s\\n' "$tapp" >> '{self.log}'
 printf '[[entry]]\\nid="%s"\\n' "$(cat "$tapp")" >> "$store/registry.toml"
 ''')
         for tool in (bundle, verify, install):
@@ -86,7 +80,6 @@ printf '[[entry]]\\nid="%s"\\n' "$(cat "$tapp")" >> "$store/registry.toml"
             'PATH': os.defpath, 'HOME': str(self.root), 'TMPDIR': str(self.scratch),
             'REPO': str(self.repo), 'STORE': str(self.store), 'BIN_DIR': str(self.bins),
             'APP_PLAN': str(self.plan),
-            'LANGUAGE_RUNTIME_PACKAGES': str(self.packages),
             'BUNDLE_BIN': str(self.bundle), 'PKG_BIN': str(self.verify),
             'INSTALL_BIN': str(self.install), 'SHIM_BIN': '/missing',
             'RUNTIME_ROOT': str(self.runtimes), 'RUNTIME_ID': RUNTIME_ID,
@@ -98,45 +91,38 @@ printf '[[entry]]\\nid="%s"\\n' "$(cat "$tapp")" >> "$store/registry.toml"
         stdout, stderr = child.communicate()
         return subprocess.CompletedProcess(child.args, child.returncode, stdout, stderr)
 
-    def installed(self) -> list[tuple[str, str, str, str]]:
-        """The install calls recorded: (tapp, runtime root, flag, flag)."""
+    def installed(self) -> list[str]:
+        """The packages `app install` was called with, by file name."""
         if not self.log.exists():
             return []
-        return [tuple(line.split('|')) for line in self.log.read_text().splitlines()]
+        return [Path(line).name for line in self.log.read_text().splitlines()]
 
 
-class RuntimePackageTests(unittest.TestCase):
-    def test_the_runtimes_the_plan_names_install_with_their_bundle(self):
+class LanguageRuntimeTests(unittest.TestCase):
+    def test_the_runtimes_the_plan_names_ship_as_their_bundles_alone(self):
         with tempfile.TemporaryDirectory() as directory:
-            packer = Packer(Path(directory), [BUN, PYTHON], ['bun', 'python'])
+            packer = Packer(Path(directory), [BUN, PYTHON], [BUN, PYTHON])
             result = packer.pack()
             self.assertEqual(result.returncode, 0, result.stderr)
-            installed = {Path(tapp).name: (root, first, second)
-                         for tapp, root, first, second in packer.installed()}
-            self.assertEqual(set(installed), {'bun.tapp', 'python.tapp'})
-            for root, first, second in installed.values():
-                # The bundle goes where the launcher mounts it, and the package stays for good.
-                self.assertEqual(root, str(packer.runtimes))
-                self.assertEqual((first, second), ('--allow-self-signed', '--pinned'))
-            self.assertTrue((packer.runtimes / '1.4.5+bun/bundle.toml').is_file())
-            self.assertTrue((packer.runtimes / '3.13.18+python/bundle.toml').is_file())
-            self.assertIn('installed runtime bun/1.4.5+bun', result.stderr)
-            self.assertIn('installed runtime python/3.13.18+python', result.stderr)
-
-    def test_a_plan_with_no_language_runtime_installs_none(self):
-        with tempfile.TemporaryDirectory() as directory:
-            packer = Packer(Path(directory), [], ['bun', 'python'])
-            result = packer.pack()
-            self.assertEqual(result.returncode, 0, result.stderr)
+            # No runtime package goes into the store: its tree would copy the bundle's files.
             self.assertEqual(packer.installed(), [])
-            self.assertNotIn('installed runtime', result.stderr)
+            self.assertEqual((packer.store / 'registry.toml').read_text(),
+                             '[[entry]]\nid="existing"\n')
+            self.assertIn('ships runtime bun/1.4.5+bun', result.stderr)
+            self.assertIn('ships runtime python/3.13.18+python', result.stderr)
 
-    def test_a_packaged_app_brings_the_runtime_its_own_manifest_names(self):
+    def test_a_plan_with_no_language_runtime_ships_none(self):
+        with tempfile.TemporaryDirectory() as directory:
+            packer = Packer(Path(directory), [], [BUN])
+            result = packer.pack()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn('ships runtime', result.stderr)
+
+    def test_a_packaged_app_needs_the_runtime_its_own_manifest_names(self):
         # One rule for every app, planned or prebuilt: an app names bun in its own manifest, and
-        # the packing installs bun's package before it, with no plan to read the set from.
+        # the packing requires bun's bundle, with no plan to read the set from.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            packer = Packer(root, [], ['bun'])
             tapps = root / 'tapps'
             tapps.mkdir()
             (tapps / 'discord.tapp').write_text('so.tilo.discord\n')
@@ -159,26 +145,35 @@ optional-runtimes = ["bun/1.4.5+bun"]
 type = "cli"
 runtime = "bun/1.4.5+bun"
 bin = "bin/bun"
+
+payload-size: 12 bytes
+--- payload (1 files) ---
+  main.js  (blake3:00, 12 bytes)
 MANIFEST
 ''')
             inspect.chmod(0o755)
-            result = packer.pack(TAPP_DIR=str(tapps), PKG_BIN=str(inspect), APP_PLAN='')
-            self.assertEqual(result.returncode, 0, result.stderr)
-            installed = [Path(tapp).name for tapp, *_ in packer.installed()]
-            self.assertEqual(installed, ['bun.tapp', 'discord.tapp'],
-                             'the runtime installs before the app that names it')
-            self.assertIn('installed runtime bun/1.4.5+bun', result.stderr)
+            for baked, ok in (([BUN], True), ([], False)):
+                with self.subTest(baked=baked):
+                    packer = Packer(root / ('with' if ok else 'without'), [], baked)
+                    result = packer.pack(TAPP_DIR=str(tapps), PKG_BIN=str(inspect), APP_PLAN='')
+                    if ok:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(packer.installed(), ['discord.tapp'])
+                        self.assertIn('ships runtime bun/1.4.5+bun', result.stderr)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('no bun runtime baked', result.stderr)
+                        self.assertEqual(packer.installed(), [])
 
-    def test_a_runtime_the_image_did_not_stage_fails_the_packing(self):
+    def test_a_runtime_the_image_did_not_bake_fails_the_packing(self):
         # The bundle bake and the packing read the same plan: a plan naming a
-        # runtime whose package the image did not build is a failed image, not an
-        # app that boots into "its runtime is missing".
+        # runtime the image did not bake is a failed image, not an app that boots
+        # into "its runtime is missing".
         with tempfile.TemporaryDirectory() as directory:
             packer = Packer(Path(directory), [BUN], [])
             result = packer.pack()
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn('no bun runtime package staged', result.stderr)
-            self.assertEqual(packer.installed(), [])
+            self.assertIn('no bun runtime baked', result.stderr)
 
 
 if __name__ == '__main__':

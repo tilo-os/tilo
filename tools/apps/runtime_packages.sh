@@ -48,12 +48,18 @@
 #       What runtime_package_build bundles, unsealed: OUT/bin/ (the
 #       interpreter), the SDK's include beside it, and OUT/provides. A build
 #       that seals elsewhere, with a publisher this one never holds, takes it
-#       from here: the image, sealing with its runtime publisher, and a walk's
-#       session, sealing with its own.
+#       from here: the image, baking it with its runtime publisher, and a
+#       walk's session, sealing it with its own.
+#
+#   runtime_package_bake NAME TREE BUNDLE_BIN IDENTITY ROOT
+#       Bake TREE, as runtime_package_stage left it, into the signed runtime
+#       bundle ROOT/<release>+NAME, where the launcher mounts it. The image
+#       ships a language runtime this way, as it ships the tilolang runtime:
+#       the bundle alone, with no package beside it holding a second copy.
 #
 #   runtime_package_seal NAME TREE BUNDLE_BIN BIN_DIR IDENTITY OUT [VERSION]
-#       Seal TREE, as runtime_package_stage left it, as the signed runtime
-#       bundle and the full registry package OUT/NAME.tapp.
+#       Bake TREE and seal the bundle as the full registry package
+#       OUT/NAME.tapp, which a device installs.
 # ---------------------------------------------------------------------------
 runtime_package_die() {
     printf 'runtime packages: %s\n' "$*" >&2
@@ -233,11 +239,12 @@ runtime_package_sdk_platform() {
     esac
 }
 
-# Debug info is the build's, not the bundle's: strip a copy, never the build
-# tree's own artifact, which a later step reads.
+# Debug info and the symbol table are the build's, not the bundle's (a fifth of
+# the Node addon): strip a copy, never the build tree's own artifact, which a
+# later step reads. The dynamic symbols a runtime loads the addon by stay.
 runtime_package_strip_debug() {
     command -v strip >/dev/null 2>&1 || return 0
-    strip --strip-debug -- "$@" \
+    strip --strip-unneeded -- "$@" \
         || runtime_package_die "could not strip debug info from $*"
 }
 
@@ -392,26 +399,38 @@ runtime_package_stage() {
     runtime_package_provides "$name" >"$out/provides"
 }
 
-runtime_package_seal() {
-    local name=$1 tree=$2 bundle_bin=$3 bin_dir=$4 identity=$5 out=$6 version=${7:-}
-    local repo provides work dir includes=()
-    repo=$(runtime_package_repo)
+runtime_package_bake() {
+    local name=$1 tree=$2 bundle_bin=$3 identity=$4 root=$5
+    local provides dir includes=()
     [[ -f $tree/provides ]] \
         || runtime_package_die "no staged $name runtime at $tree: stage it with runtime_package_stage (t: runtime-package-$name-<arch>)"
     provides=$(<"$tree/provides")
     [[ $provides == "$(runtime_package_provides "$name")" ]] \
         || runtime_package_die "the staged $name runtime is $provides, this tree packs $(runtime_package_provides "$name")"
-    [ -n "$version" ] || version=$(runtime_package_release "$name")
     for dir in "$tree"/*/; do
         dir=${dir%/}
         [[ ${dir##*/} == bin ]] || includes+=(--include "$dir")
     done
-    work=$(mktemp -d "${TMPDIR:-/tmp}/tilo-runtime-seal-$name.XXXXXX")
-    "$bundle_bin" build --binaries-only --version "${provides#*/}" --out "$work/bundle" \
+    rm -rf -- "${root:?}/${provides#*/}"
+    mkdir -p "$root"
+    "$bundle_bin" build --binaries-only --version "${provides#*/}" --out "$root/${provides#*/}" \
         --include-bin "$tree/bin"/* --identity "$identity" "${includes[@]}" >/dev/null \
-        && PACK_RUNTIME_KEEP_FULL=1 "$repo/tools/apps/pack-runtime-package.sh" "$work/bundle" \
-            "$(runtime_package_id "$name")" "$(runtime_package_title "$name")" "$version" \
-            "$identity" "$bin_dir" "$work/package" >/dev/null \
+        || runtime_package_die "could not bake the $name runtime bundle"
+}
+
+runtime_package_seal() {
+    local name=$1 tree=$2 bundle_bin=$3 bin_dir=$4 identity=$5 out=$6 version=${7:-}
+    local repo work bundle
+    repo=$(runtime_package_repo)
+    [ -n "$version" ] || version=$(runtime_package_release "$name")
+    work=$(mktemp -d "${TMPDIR:-/tmp}/tilo-runtime-seal-$name.XXXXXX")
+    runtime_package_bake "$name" "$tree" "$bundle_bin" "$identity" "$work/root" \
+        || { rm -rf -- "$work"; return 1; }
+    set -- "$work/root"/*/
+    bundle=${1%/}
+    PACK_RUNTIME_KEEP_FULL=1 "$repo/tools/apps/pack-runtime-package.sh" "$bundle" \
+        "$(runtime_package_id "$name")" "$(runtime_package_title "$name")" "$version" \
+        "$identity" "$bin_dir" "$work/package" >/dev/null \
         || { rm -rf -- "$work"; runtime_package_die "could not seal the $name runtime package"; }
     set -- "$work/package"/full-*.tapp
     [[ $# == 1 && -f $1 ]] \

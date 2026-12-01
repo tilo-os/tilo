@@ -11,7 +11,7 @@ COPY --from=compiled / /out/
 COPY os/scripts/pack-apps.sh os/scripts/stamp-runtime.sh os/scripts/check-shipped-runtimes.sh \
      os/scripts/install-env-runtime.sh /build/os/scripts/
 COPY tools/apps/stage_sdk_services.py tools/apps/tapp_install_order.py /build/tools/apps/
-# The tilolang packages' packing steps and the language runtimes' sealing, which
+# The tilolang packages' packing steps and the language runtimes' baking, which
 # the release's packing shares.
 COPY tools/apps/tilolang_packages.sh tools/apps/runtime_packages.sh \
      tools/apps/pack-runtime-package.sh /build/tools/apps/
@@ -77,8 +77,9 @@ ENV RUNTIME_RELEASE=${RUNTIME_RELEASE}
 # A language runtime the app set names (bun, for a package whose entrypoint runs
 # on it) is built apart, by t's runtime-package-<name>-<arch>, and given as the
 # `language-runtimes` build context (os/dev/build-image.sh's TILO_LANGUAGE_RUNTIMES):
-# nothing here fetches or compiles it. It is sealed here, with the same runtime
-# publisher, into the full package os/scripts/pack-apps.sh installs.
+# nothing here fetches or compiles it. It is baked here, with the same runtime
+# publisher, beside the tilolang runtime: the bundle alone, which is all the
+# launcher mounts, so its files ship once.
 ARG SOURCE_DATE_EPOCH=0
 ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}
 # libstd is not on the system loader path, so it is included by name. The
@@ -152,9 +153,8 @@ RUN --mount=type=secret,id=publisher_identity \
       && language_runtimes="$(python3 -I -c 'import json,sys; plan=json.load(open(sys.argv[1])); print(" ".join(sorted({r.split("/", 1)[0] for r in plan.get("runtimes", [])} - {"tilo-runtime", "tilolang"})))' /out/app-plan.json 2>/dev/null || true)" \
       && for runtime in $language_runtimes; do \
            . /build/tools/apps/runtime_packages.sh \
-           && runtime_package_seal "$runtime" "/run/tilo-language-runtimes/$runtime" \
-                /out/tilo-runtime-bundle /out /out/runtime-bundle-identity.json \
-                "/out/language-runtime-packages/$runtime" 0.1.0 \
+           && runtime_package_bake "$runtime" "/run/tilo-language-runtimes/$runtime" \
+                /out/tilo-runtime-bundle /out/runtime-bundle-identity.json /usr/lib/tilo-runtime \
            || exit 1; \
          done \
       && rm -f /out/runtime-bundle-identity.json; \
@@ -265,8 +265,7 @@ RUN --mount=type=secret,id=publisher_identity \
     RUNTIME_ID="tilo-runtime/$(cat /out/runtime-version)" \
     /build/os/scripts/pack-apps.sh \
     && python3 /usr/local/libexec/tilo-signed-records.py name-trees /usr/share/tilo-apps \
-    && /out/app --offline-store /usr/share/tilo-apps verify \
-    && rm -rf /out/language-runtime-packages
+    && /out/app --offline-store /usr/share/tilo-apps verify
 
 # Buildah leaves the env-runtime mount out of the layer cache key; this ARG keys it on ENV_RUNTIME_REF.
 ARG ENV_RUNTIME_REF

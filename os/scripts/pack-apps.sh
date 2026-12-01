@@ -27,11 +27,6 @@
 #                  [default: every app with a built binary]
 #   TAPP_DIR       install these already-verified release tapps instead of
 #                  packing BIN_DIR (optional)
-#   LANGUAGE_RUNTIME_PACKAGES
-#                  where the image staged the full tapp of each language runtime
-#                  its app set names, one directory per runtime; installed into
-#                  STORE with its bundle under RUNTIME_ROOT
-#                                          [default: <REPO>/language-runtime-packages]
 #   EXPECTED_PUBKEY require every prebuilt tapp to use this publisher (64 hex)
 #   STORE          app store root; becomes TILO_APPS_DATA_DIR
 #                                          [default: /usr/share/tilo-apps]
@@ -304,34 +299,25 @@ export TILO_APPS_DATA_DIR="$STORE"
 # store it writes (`--offline-store`) and app makes the device cache's
 # install change in its own process.
 
-# --- language runtime packages ---------------------------------------------
+# --- language runtimes -------------------------------------------------------
 # An app may run a script on a runtime's interpreter (`[entrypoint] runtime =
-# "bun/1.4.5+bun"`): the image ships that runtime package with it, installed
-# through the same `app` an app is, so the bundle the launcher mounts
-# lands in RUNTIME_ROOT and the store records what provides it. The image
-# builds each package from its pinned upstream release (os/Containerfile,
-# tools/apps/runtime_packages.sh) and stages its full tapp here. The plan names
-# which runtimes the app set needs, so the two cannot disagree; a runtime the
-# plan names and nothing staged is a failed image, not a silently broken app.
+# "bun/1.4.5+bun"`). The launcher mounts that runtime's bundle by its version
+# from RUNTIME_ROOT, which is where the image bakes it (os/Containerfile,
+# tools/apps/runtime_packages.sh's runtime_package_bake), beside the tilolang
+# runtime: the bundle alone, as a device's own install leaves it there, and no
+# runtime package in STORE holding a second copy of its files. The plan names
+# which runtimes the app set needs, so the two cannot disagree; a runtime an app
+# names and the image did not bake is a failed image, not a silently broken app.
 runtime_shipped=()
 
-# The runtime package `tools/apps/runtime_packages.sh` builds for the language runtime
-# `name/version`, installed so the bundle lands where the launcher mounts it and the store records
-# what provides it.
-install_language_runtime() {
-    local name=$1 version=$2 staged runtime_tapp
-    staged="${LANGUAGE_RUNTIME_PACKAGES:-$REPO/language-runtime-packages}/$name"
-    runtime_tapp=$(find "$staged" -maxdepth 1 -name '*.tapp' -print -quit 2>/dev/null || true)
-    [ -n "$runtime_tapp" ] \
-        || die "no $name runtime package staged at $staged, which an app of this set runs on ($name/$version)"
-    if ! TILO_RUNTIME_BUNDLE_DIR="$RUNTIME_ROOT" \
-            "$INSTALL_BIN" --offline-store "$STORE" install "$runtime_tapp" \
-            --allow-self-signed --pinned \
-            >"$STAGE/runtime-$name.install.log" 2>&1; then
-        die "installing the $name runtime package failed — $(tail -3 "$STAGE/runtime-$name.install.log" | tr '\n' ' ')"
-    fi
+# The bundle of the language runtime `name/version`, which must be where the launcher mounts it
+# and verify as the image's.
+ship_language_runtime() {
+    local name=$1 version=$2
     [ -f "$RUNTIME_ROOT/$version/bundle.toml" ] \
-        || die "the $name runtime package installed no bundle at $RUNTIME_ROOT/$version"
+        || die "no $name runtime baked at $RUNTIME_ROOT/$version, which an app of this set runs on ($name/$version)"
+    "$BUNDLE_BIN" verify "$RUNTIME_ROOT/$version" >/dev/null \
+        || die "the $name runtime at $RUNTIME_ROOT/$version does not verify"
     runtime_shipped+=("$name/$version")
 }
 
@@ -357,7 +343,7 @@ for runtime in sorted(names):
 '
 }
 
-# One rule for every app, planned or prebuilt: install the runtimes it names before it, so no app
+# One rule for every app, planned or prebuilt: the runtimes it names ship before it, so no app
 # ships into a device that cannot run it.
 ship_app_runtimes() {
     local tapp=$1 name version shipped
@@ -366,7 +352,7 @@ ship_app_runtimes() {
         case " ${runtime_shipped[*]} " in
             *" $name/$version "*) continue ;;
         esac
-        install_language_runtime "$name" "$version"
+        ship_language_runtime "$name" "$version"
     done < <(language_runtimes_of "$tapp")
 }
 
@@ -382,7 +368,7 @@ PY
 ) || die "cannot read the runtimes of $APP_PLAN"
     while IFS=$'\t' read -r runtime_name runtime_version; do
         [ -n "$runtime_name" ] || continue
-        install_language_runtime "$runtime_name" "$runtime_version"
+        ship_language_runtime "$runtime_name" "$runtime_version"
     done <<<"$runtime_rows"
 fi
 
@@ -610,7 +596,7 @@ fi
 
 # --- report ----------------------------------------------------------------
 msg "shipped ${#shipped[@]} size-guarded package(s) into $STORE"
-for r in ${runtime_shipped[@]+"${runtime_shipped[@]}"}; do msg "installed runtime $r"; done
+for r in ${runtime_shipped[@]+"${runtime_shipped[@]}"}; do msg "ships runtime $r"; done
 for m in ${missing[@]+"${missing[@]}"}; do msg "  skipped: $m"; done
 for f in ${failed[@]+"${failed[@]}"};  do msg "  FAILED:  $f"; done
 
@@ -630,9 +616,9 @@ rm -rf -- "$STORE/content" "$STORE/tmp" "$STORE/.lock"
 # palette, which is the failure this whole step exists to prevent.
 [ -s "$STORE/registry.toml" ] || die "$STORE/registry.toml is missing or empty"
 rows="$(grep -c '^\[\[entry\]\]' "$STORE/registry.toml" || true)"
-expected_rows=$((initial_rows + ${#shipped[@]} + ${#runtime_shipped[@]}))
+expected_rows=$((initial_rows + ${#shipped[@]}))
 [ "$rows" = "$expected_rows" ] \
-    || die "registry has $rows row(s), expected $initial_rows existing + ${#shipped[@]} apps + ${#runtime_shipped[@]} runtimes installed"
+    || die "registry has $rows row(s), expected $initial_rows existing + ${#shipped[@]} apps"
 msg "registry.toml lists $rows package(s)"
 
 # The image's apps alone may change every setting: its list of its own app

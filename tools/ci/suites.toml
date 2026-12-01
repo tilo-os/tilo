@@ -136,7 +136,7 @@ inputs = [
   "crates/os/install-helpers/",
   "crates/os/staging-handoff-model/",
   # The packing reads the app set's plan and the tilolang packages' build steps,
-  # which the release's packing shares, and seals the language runtimes the
+  # which the release's packing shares, and bakes the language runtimes the
   # plan's apps name, which their own checks staged.
   "tools/apps/tilolang_packages.sh", "tools/apps/runtime_packages.sh",
   "tools/apps/app_release.py",
