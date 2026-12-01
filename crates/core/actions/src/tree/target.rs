@@ -400,7 +400,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             chain: vec![node],
             levels: std::mem::take(levels),
             revision: here.revision,
-            offered_by: Vec::new(),
+            offered_by: std::collections::HashMap::new(),
         }))
     }
 }

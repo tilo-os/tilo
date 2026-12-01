@@ -175,18 +175,18 @@ pub fn action_rank(name: &str, action: &ActionDescriptor) -> Option<u8> {
         .then_some(2)
 }
 
-/// `picked`, the action `name` was found to mean at `path`, unless `name` is
-/// the word that starts an app (`starts`) and names the action by nothing
-/// but the start of its id: `open` begins `open-link` and is neither its id
-/// nor its label, so it is not that action.
+/// `picked`, the action `name` was found to mean at `path` and the service it runs at, unless
+/// `name` is the word that starts an app (`starts`) and names the action by nothing but the
+/// start of its id: `open` begins `open-link` and is neither its id nor its label, so it is not
+/// that action.
 pub fn named_beyond_its_start(
     starts: bool,
     name: &str,
     path: &str,
-    picked: Result<(String, ActionDescriptor), String>,
-) -> Result<(String, ActionDescriptor), String> {
+    picked: Result<(String, ActionDescriptor, String), String>,
+) -> Result<(String, ActionDescriptor, String), String> {
     match picked {
-        Ok((_, found)) if starts && action_rank(name, &found) == Some(2) => Err(format!(
+        Ok((_, found, _)) if starts && action_rank(name, &found) == Some(2) => Err(format!(
             "{path} has no action {name}; its {} is another action",
             found.address.action
         )),

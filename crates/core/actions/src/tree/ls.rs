@@ -465,7 +465,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             )
         };
         if let Some(action) = &parsed.action {
-            let (named_at, found) = match self.pick_action_in(action, &resolved).await {
+            let (named_at, found, _) = match self.pick_action_in(action, &resolved).await {
                 Ok(found) => found,
                 Err(error) if error.contains(&format!(" has no action {action}")) => {
                     return Err(Unresolved::NoAction {
@@ -967,10 +967,12 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         mut resolved: Resolved,
         arguments: &serde_json::Map<String, Value>,
     ) -> Result<Calling, Unresolved> {
-        let (named_at, descriptor) = if let Some(found) = delivered_action(&resolved, action) {
-            (resolved.path.clone(), not_allowed(found)?)
+        let (named_at, descriptor, at) = if let Some(found) = delivered_action(&resolved, action) {
+            let at = offered_at(&resolved, &found);
+            (resolved.path.clone(), not_allowed(found)?, at)
         } else if let Some(descriptor) = self.action_named(&resolved, action).await? {
-            (resolved.path.clone(), descriptor)
+            let at = offered_at(&resolved, &descriptor);
+            (resolved.path.clone(), descriptor, at)
         } else {
             // Not one of the target's actions by its id: what the target offers decides (a
             // label, the start of an id), as listing it shows. A path naming the app alone
@@ -1009,7 +1011,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             // the id of another action the app offers.
             let begins_another = starts && picked.is_ok();
             match named_beyond_its_start(starts, action, &resolved.path, picked) {
-                Ok((at, found)) => (at, not_allowed(found)?),
+                Ok((at, found, runs_at)) => (at, not_allowed(found)?, runs_at),
                 // The open's own arguments are a file, which reaches the app's open whether
                 // the app runs or not. Arguments that name no file are another action's where
                 // the app offers one the word begins: the caller is told which, and nothing
@@ -1033,14 +1035,11 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             }
         };
         self.keep_levels(&resolved.provider, &resolved.levels);
-        // An action the app's listing shows from a service beside the one the path resolved
-        // at is called there: the path names the app, and its services are all of it.
-        let provider = resolved
-            .offering(&descriptor.address)
-            .map_or_else(|| resolved.provider.clone(), str::to_owned);
+        // The call runs at the service the descriptor was read from: the path names the app,
+        // and its services are all of it.
         Ok(Calling::At(Box::new(Call {
             app_id: resolved.app_id,
-            provider,
+            provider: at,
             path: named_at,
             action: descriptor,
         })))
@@ -1180,9 +1179,11 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
     }
 
     /// The action `name` means in what `resolved` names, with the path to the resource it is
-    /// published on: the target's own actions, else — a path naming the app — the actions the
-    /// app publishes on the resources it lists, one bounded read deep (a Settings root, a
-    /// notebook's notes), never a walk of the app.
+    /// published on and the service it runs at: the target's own actions, else — a path naming
+    /// the app — the actions the app publishes on the resources it lists, one bounded read deep
+    /// (a Settings root, a notebook's notes), never a walk of the app. The service is the one
+    /// the action was read from, so a copy another service publishes under the same address does
+    /// not draw the call to that other service.
     ///
     /// # Errors
     /// No action, or several, goes by `name` there; or the app's directory could not be read.
@@ -1190,13 +1191,17 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         &self,
         name: &str,
         resolved: &Resolved,
-    ) -> Result<(String, ActionDescriptor), String> {
+    ) -> Result<(String, ActionDescriptor, String), String> {
         // A path naming the app means what the app publishes on its resources: its root's, and
         // those of the resources one level down in the containers it lists (a notebook's notes
         // are the app's), as far as one listing reads, never a walk of the app. The target's
         // own actions are asked first: they need no listing.
         if let Ok(action) = pick_action(name, &resolved.actions, &resolved.path) {
-            return Ok((resolved.path.clone(), action.clone()));
+            return Ok((
+                resolved.path.clone(),
+                action.clone(),
+                offered_at(resolved, action),
+            ));
         }
         let mut levels = resolved.levels.clone();
         let mut published: Vec<(String, ActionDescriptor)> = Vec::new();
@@ -1208,13 +1213,21 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             if let Some((path, action)) =
                 only_by_id(name, &published_on(&top.children, &[], &levels))
             {
-                return Ok((format!("{}/{path}", resolved.path), action.clone()));
+                return Ok((
+                    format!("{}/{path}", resolved.path),
+                    action.clone(),
+                    resolved.provider.clone(),
+                ));
             }
             let root = self.app_children(&resolved.provider, &mut levels).await?;
             // What a container publishes of its own, read with what it holds, is the app's as
             // its root's own actions are.
             if let Ok(action) = pick_action(name, &root.own, &resolved.path) {
-                return Ok((resolved.path.clone(), action.clone()));
+                return Ok((
+                    resolved.path.clone(),
+                    action.clone(),
+                    resolved.provider.clone(),
+                ));
             }
             // The containers at the app's top hold what is one level down; what they hold is
             // listed beside them already, and what that holds in turn is a walk of the app.
@@ -1241,11 +1254,18 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                 return Err(self.kept_here(name, resolved).await.unwrap_or(error));
             }
         };
+        // What a level read at the app's own service answered is that service's; what came from
+        // the app's listing beside it is the service the listing shows it from.
+        let at = if path.is_some() {
+            resolved.provider.clone()
+        } else {
+            offered_at(resolved, action)
+        };
         let named_at = match path {
             Some(path) => format!("{}/{}", resolved.path, path),
             None => resolved.path.clone(),
         };
-        Ok((named_at, action.clone()))
+        Ok((named_at, action.clone(), at))
     }
 
     /// Why `name` is refused when it names, by its id, an action the app keeps for the person at
@@ -1323,6 +1343,14 @@ pub fn starts_app(action: &str) -> bool {
 #[must_use]
 pub fn opens_a_file(arguments: &serde_json::Map<String, Value>) -> bool {
     arguments.contains_key("content")
+}
+
+/// The service `descriptor` is listed from when it is one beside the service `resolved` names;
+/// the service the path resolved at otherwise. It is where a call of the descriptor runs.
+fn offered_at(resolved: &Resolved, descriptor: &ActionDescriptor) -> String {
+    resolved
+        .offering(&descriptor.address)
+        .map_or_else(|| resolved.provider.clone(), str::to_owned)
 }
 
 /// The action `action` among the actions the rows `resolved` read delivered for its target,
