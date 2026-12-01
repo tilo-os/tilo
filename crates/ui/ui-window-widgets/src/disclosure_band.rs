@@ -43,6 +43,7 @@ pub use component::DisclosureBandProps;
 pub struct DisclosureBand {
     child: Element,
     key: String,
+    node: Option<NodeId>,
     child_node: Option<NodeId>,
     detached: Option<(DetachedContent, f64)>,
     built: bool,
@@ -58,6 +59,7 @@ impl DisclosureBand {
         Self {
             child,
             key: key.into(),
+            node: None,
             child_node: None,
             detached: None,
             built: false,
@@ -163,6 +165,7 @@ impl Widget for DisclosureBand {
         };
         let node = taffy.parent_node(self.style(), &children);
         node_map.insert(node, std::ptr::from_mut::<dyn Widget>(self));
+        self.node = Some(node);
         node
     }
 
@@ -297,6 +300,49 @@ impl Widget for DisclosureBand {
     fn take_structure_dirty(&mut self) -> bool {
         let own = std::mem::take(&mut self.band.structure_dirty) || self.hosting_changed();
         tilo_ui_base::widget::defaults::take_structure_dirty(self.children_mut()) || own
+    }
+
+    /// Coming to rest in its column, or setting off from it, the band mounts its content under its
+    /// own node or lets go of it there ([`Self::remount_children`]): the rest of the window keeps
+    /// its tree. What its content changes in place it carries out in place while the column lays
+    /// it out; on its way, its content is laid out in a tree of its own, which the host does not
+    /// hold.
+    fn take_structure_change(&mut self) -> tilo_ui_base::widget::StructureChange {
+        use tilo_ui_base::widget::StructureChange;
+        let own = std::mem::take(&mut self.band.structure_dirty) || self.hosting_changed();
+        let child = self.child.take_structure_change();
+        if self.node.is_none() || (self.child_node.is_none() && child.rebuilds()) {
+            return StructureChange::of(own || child.rebuilds());
+        }
+        if own {
+            StructureChange::Children.join(child)
+        } else {
+            child
+        }
+    }
+
+    fn remount_children(&mut self, remount: &mut tilo_ui_base::widget::Remount<'_>) -> bool {
+        let in_flow = self.band.in_flow(true);
+        if self.child_node.is_some() == in_flow {
+            return self.child_node.is_none() || self.child.remount_children(remount);
+        }
+        let Some(node) = self.node else {
+            return false;
+        };
+        self.band.laid_in_flow = in_flow;
+        if let Some(left) = self.child_node.take() {
+            remount.unmount(left);
+        }
+        let children = if in_flow {
+            self.detached = None;
+            let child = remount.mount(node, self.child.as_mut());
+            self.child_node = Some(child);
+            vec![child]
+        } else {
+            Vec::new()
+        };
+        remount.taffy().set_style(node, self.style()).is_ok()
+            && remount.set_children(node, &children).is_ok()
     }
 
     fn needs_redraw(&self) -> bool {

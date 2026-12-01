@@ -173,6 +173,57 @@ fn switching_pages_resizing_the_sidebar_and_scrolling_do_only_what_changed() {
     .expect("the gallery opens in a window");
 }
 
+/// Whether a band anywhere in `widget` is on its way in or out, drawn outside its column's layout.
+fn disclosing(widget: &dyn ui::widget::Widget) -> bool {
+    widget.disclosing().is_some() || widget.children().into_iter().any(disclosing)
+}
+
+#[test]
+fn a_band_coming_to_rest_joins_its_column_in_place() {
+    // The Feedback page's bands open as the page arrives, and the page keeps a spinner and an
+    // indeterminate bar going for as long as it shows: the frames go on until the bands are at
+    // rest, not until nothing moves.
+    crate::support::installed("gallery");
+    let _alone = alone();
+    ui::framework::testing::drive_live_embedded::<TlApp, _>(|tile| {
+        let mut text = TextRenderer::new();
+        opened(tile, &mut text);
+        let mut moved = false;
+        let ((), scopes) = observe(|| {
+            tile.send_input(ui::synthetic_input::cursor_moved(120.0, ROWS[2]));
+            frame(tile, &mut text);
+            for state in [ElementState::Pressed, ElementState::Released] {
+                tile.send_input(ui::synthetic_input::mouse_input(state, MouseButton::Left));
+                frame(tile, &mut text);
+            }
+            for _ in 0..400 {
+                if !disclosing(tile.app_mut().root_widget_mut()) {
+                    break;
+                }
+                moved = true;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                frame(tile, &mut text);
+            }
+            assert!(
+                !disclosing(tile.app_mut().root_widget_mut()),
+                "the Feedback page's bands come to rest"
+            );
+            // The frame after a band stops moving takes it into its column's layout.
+            for _ in 0..2 {
+                frame(tile, &mut text);
+            }
+        });
+        assert!(moved, "the Feedback page's bands open as it arrives");
+        assert_eq!(
+            calls(&scopes, "ui.rebuild_structure"),
+            0,
+            "a band coming to rest joins its column in place: {}",
+            said(&scopes)
+        );
+    })
+    .expect("the gallery opens in a window");
+}
+
 #[test]
 fn the_gallery_reads_only_the_faces_its_text_is_set_in() {
     // Every catalog face is listed and mapped before the first frame; a file is read only when text
