@@ -22,9 +22,25 @@ use crate::common::{HEIGHT, WIDTH};
 /// The shell's screen, as its display names it.
 const OUTPUT: &str = "HEADLESS-1";
 
+/// The app the shell's own record is kept by.
+const SHELL: &str = "so.tilo.shell";
+
 /// What the daemon is told when it cannot serve the shell's record: the words the failed state
 /// shows under its title.
 const WHY: &str = "the person's workspace could not be read here";
+
+/// A hold of every read and write the daemon is asked for the shell's own record, failed as a
+/// device that cannot serve it: the record never answers.
+fn hold_shell_record_failing() -> holds::Hold {
+    let held = holds::hold(|call| {
+        let runtime_collab::wire::shell::ShellCall::Resources { app, .. } = call else {
+            return false;
+        };
+        app == SHELL
+    });
+    held.fail(WHY);
+    held
+}
 
 /// A hold of the daemon's answer to the shell's read of its `Viewing` root, the record its whole
 /// screen draws the style through. Writes pass: only the read is held back.
@@ -120,7 +136,7 @@ fn the_shell_keeps_answering_while_its_records_read_is_on_its_way() {
     let _settled = tilo_ui_base::motion::testing::settled();
     // The hold stands for the test's whole length: every read of that root is held back, and
     // nothing waits on it.
-    let _held = hold_viewing();
+    let held = hold_viewing();
     let (mut session, control) = session(ui::headless::fixture_runner_inputs);
     // The read is on its way: the shell is drawn from the session's readings, and a pass comes
     // back at once. Hundreds of other checks run beside this one, so one starved pass is no
@@ -161,6 +177,21 @@ fn the_shell_keeps_answering_while_its_records_read_is_on_its_way() {
         "the shell keeps drawing while its record is on its way: {:?}",
         words(&session)
     );
+    // The read is on its way: the record does not answer, however many passes the daemon is
+    // given; the answer finishes it only once it comes.
+    for _ in 0..200 {
+        session.step(Duration::from_millis(1)).expect("a pass");
+    }
+    assert!(
+        !session.shell_record_answered(),
+        "the record is on its way: kept {}, words {:?}",
+        session.shell_record_kept(),
+        words(&session)
+    );
+    held.release();
+    until(&mut session, &control, "the record answered", |session| {
+        session.shell_record_answered()
+    });
 }
 
 #[test]
@@ -187,13 +218,25 @@ fn shot_of_a_failed_record(
     name: &str,
     presentation: fn() -> ui::application::ComponentRunnerInputs,
 ) -> tilo_compositor::Screenshot {
-    // The daemon cannot serve the record: the read fails wherever it is asked, and nothing waits.
-    let held = hold_viewing();
-    held.fail(WHY);
+    // The daemon cannot serve the record: every ask of it fails, and nothing waits.
+    let _held = hold_shell_record_failing();
     let (mut session, control) = session(presentation);
     until(&mut session, &control, "the shell drawn", |session| {
         drawn(session)
     });
+    // The failing read is answered as far as the session knows, and the roots it never made leave
+    // the shell's own bar: nothing of the record is made.
+    until(
+        &mut session,
+        &control,
+        "the record answered as far as the session knows",
+        |session| session.shell_record_answered(),
+    );
+    assert!(
+        session.shell_control("Notifications").is_none(),
+        "a failed read leaves the shell's own bar: {:?}",
+        session.accessible_labels()
+    );
     // A preference this device cannot read never takes the person's way out.
     assert!(
         session.notices().log().active().is_empty(),

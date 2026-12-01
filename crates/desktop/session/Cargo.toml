@@ -84,7 +84,7 @@ dev-overrides = ["tilo-identity/throwaway-test-identity", "package-store/dev-ove
 # (`shell_session::start_in_process`), on a link the daemon made for it. A
 # production session never builds it: the daemon starts its shell itself.
 # A device's daemon in the tests' own process, which the integration tests reach through it.
-test-support = ["tilo-runtime/test-support", "dep:tilo-test-env"]
+test-support = ["tilo-runtime/test-support", "tilo-session-client/test-support", "dep:tilo-test-env"]
 
 [dependencies]
 tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
@@ -570,9 +570,6 @@ tilo-identity = { path = "../../core/tilo-identity", features = ["test-support"]
 tilo-device-identity = { version = "0.1.0", path = "../../core/tilo-device-identity", features = ["test-support"] }
 # The displays' tests keep the person's settings in memory, with no session to write them of.
 settings-sections = { path = "../../desktop/settings-sections", features = ["test-support"] }
-# What a session keeps for the next one, held in the test's process as the device's daemon keeps
-# it.
-tilo-session-client = { path = "../../core/session-client", features = ["test-support"] }
 # A test runs a session in its own process as the device's daemon's shell
 # (`shell_session`), on the link the daemon hands out behind this feature.
 tilo-runtime = { path = "../../core/tilo-runtime", features = ["test-support"] }
