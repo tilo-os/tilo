@@ -1692,7 +1692,70 @@ fn frame_answer(line: &str, actions: &Actions, ctx: &Context) -> String {
     } else {
         &actions.person
     };
-    tilo_action_line_serve::answer_message(provider, &caller, message, HOST_WAIT)
+    answered(provider, &caller, message)
+}
+
+/// How long a call the session only took up is followed, past the wait its caller asked for:
+/// a read of a page answers when the page does, and its value reaches the caller that asked.
+const FOLLOW_WAIT: Duration = Duration::from_secs(20);
+
+/// The line that answers `message`: what the provider answers, and where that is only the
+/// call taken up, the value it came to, when it arrives within [`FOLLOW_WAIT`].
+fn answered(
+    provider: &crate::session_services::Host,
+    caller: &Caller,
+    message: RemoteActionMessage,
+) -> String {
+    let line = tilo_action_line_serve::answer_message(provider, caller, message, HOST_WAIT);
+    follow(provider, caller, &line)
+}
+
+/// `line`, answered to an invocation the provider took up but has not ended, followed until it
+/// ends: a caller that asked for a value hears it. A call still open when [`FOLLOW_WAIT`] runs
+/// out is answered as it stood.
+fn follow(provider: &crate::session_services::Host, caller: &Caller, line: &str) -> String {
+    let Ok(frame) = RemoteActionFrame::decode(line.as_bytes()) else {
+        return line.to_owned();
+    };
+    let RemoteActionMessage::Receipt(taken) = frame.message else {
+        return line.to_owned();
+    };
+    if !matches!(taken.status, remote::ReceiptStatus::Accepted) {
+        return line.to_owned();
+    }
+    let invocation = taken.invocation;
+    let began = Instant::now();
+    while began.elapsed() < FOLLOW_WAIT {
+        let observe = RemoteActionMessage::Observe {
+            correlation: 0,
+            invocation,
+            wait_ms: Some(remote::MAX_REMOTE_WAIT_MS),
+            seen: None,
+        };
+        let answered = tilo_action_line_serve::answer_message(provider, caller, observe, HOST_WAIT);
+        let Ok(frame) = RemoteActionFrame::decode(answered.as_bytes()) else {
+            break;
+        };
+        let RemoteActionMessage::Update {
+            state: Some(state), ..
+        } = frame.message
+        else {
+            break;
+        };
+        let now = state.receipt();
+        if !matches!(now.status, remote::ReceiptStatus::Accepted) {
+            tracing::info!(
+                waited_ms = began.elapsed().as_millis(),
+                "control: a call answered with its value after it was taken up"
+            );
+            return tilo_action_line::frame_line(RemoteActionMessage::Receipt(now));
+        }
+    }
+    tracing::info!(
+        waited_ms = began.elapsed().as_millis(),
+        "control: a call was still open when the socket stopped following it"
+    );
+    line.to_owned()
 }
 
 /// The workspace `message` answers a record in, where it is one: `message` is left naming the
