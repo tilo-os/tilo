@@ -181,6 +181,10 @@ impl super::App {
             || tilo_ui_base::widget::controls::has_pending_control_invocation(
                 self.root_widget.as_ref(),
             )
+            // The window sent a press to its app and the app has not answered it: what that
+            // press opens (a text box, a sheet) is drawn by the frame its answer lands on, and a
+            // key typed before it belongs to what it opens, never to the tree the press left.
+            || awaits(self.root_widget.as_ref(), |widget| widget.awaits_answer())
         {
             return true;
         }

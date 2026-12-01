@@ -274,7 +274,9 @@ impl App {
             let known = if let Some(identity) = identity {
                 described.author_id() == Some(identity)
             } else {
-                let matches_role = format!("{:?}", described.role()) == role;
+                // A press the shell held for this window names no role: the window's own tree is
+                // what finds the control, by the words the person and the shell read.
+                let matches_role = role.is_empty() || format!("{:?}", described.role()) == role;
                 // A field is also reached by the words it shows a person: the hint while it
                 // is empty, or the text it holds. Those words stand in the field, so a press
                 // on them is a press on the field itself.
@@ -293,7 +295,7 @@ impl App {
         // The same words, named without an identity: the control a person sees by that name,
         // wherever a press by an identity the chrome gave is aimed.
         let shows_by_name = |described: &tilo_ui_base::accesskit::Node| {
-            let matches_role = format!("{:?}", described.role()) == role;
+            let matches_role = role.is_empty() || format!("{:?}", described.role()) == role;
             let shows_words = matches!(
                 described.role(),
                 tilo_ui_base::accesskit::Role::TextInput
