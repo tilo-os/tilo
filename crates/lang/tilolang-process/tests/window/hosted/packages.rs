@@ -108,6 +108,7 @@ pub(super) fn package_of(app: &str) -> &'static str {
         "so.tilo.word-processor" => "../../../apps/tl/word-processor",
         "so.tilo.ebook" => "../../../apps/tl/ebook",
         "so.tilo.diffmerge" => "../../../apps/tl/diffmerge",
+        "so.tilo.hex-editor" => "../../../apps/tl/hex-editor",
         "so.tilo.code-editor" => "../../../apps/tl/code-editor",
         "so.tilo.shortcuts" => "../../../apps/tl/shortcuts",
         "so.tilo.db-client" => "../../../apps/tl/db-client",

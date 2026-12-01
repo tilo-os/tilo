@@ -1356,6 +1356,7 @@ view library(lib: Library) {
                 }
             } else {
                 ui.VirtualList(name: "Open files", in_column: true) {
+                    on activate(doc: Document): open(doc)
                     for doc in lib.documents {
                         ui.ListItem(item: doc) {
                             menu: {
@@ -1371,9 +1372,7 @@ view library(lib: Library) {
                                     } else { size_text(doc.length) },
                                     icon: .file_code,
                                     value: if doc.path == "" { "Not on disk" } else { "On disk" },
-                                ) {
-                                    on activate: open(doc)
-                                }
+                                )
                             }
                         }
                     }

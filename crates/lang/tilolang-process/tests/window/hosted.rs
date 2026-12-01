@@ -98,6 +98,9 @@ mod controls;
 #[path = "hosted/refusal_shots.rs"]
 mod refusal_shots;
 
+#[path = "hosted/row_press.rs"]
+mod row_press;
+
 #[path = "hosted/passwords.rs"]
 mod passwords;
 
