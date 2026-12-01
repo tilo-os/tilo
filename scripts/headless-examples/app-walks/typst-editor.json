@@ -81,7 +81,7 @@
           }
         },
         {
-          "wait_for": "undefined"
+          "wait_for": "unknown variable: undefined_thing"
         }
       ]
     },
