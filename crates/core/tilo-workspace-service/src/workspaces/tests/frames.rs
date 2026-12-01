@@ -176,6 +176,9 @@ async fn a_write_of_two_documents_notices_them_together() {
     let workspaces = server.workspaces().clone();
     crate::workspaces::fixtures::declare_app(&server, APP, &surface());
     let created = workspaces.create("Notes").await.unwrap();
+    // The founding's own write of the apps it starts with lands after the make answers: the
+    // notices counted here are the action's alone.
+    crate::workspaces::fixtures::founding_apps_written(&workspaces, &created.workspace).await;
     crate::workspaces::fixtures::install_app(&workspaces, &created.workspace, APP)
         .await
         .unwrap();

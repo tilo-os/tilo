@@ -937,6 +937,25 @@ pub fn dev_release(app: &str) -> Option<tilo_peer_state::workspace_membership::A
     })
 }
 
+/// Wait until the apps `workspace` was founded with are in its store: a make answers with the
+/// workspace before that write lands, and a test that counts what the workspace writes or
+/// replays counts from there.
+///
+/// # Panics
+/// This host does not keep the workspace.
+pub async fn founding_apps_written(workspaces: &Workspaces, workspace: &str) {
+    let state = workspaces
+        .workspace(workspace)
+        .await
+        .expect("this host keeps the workspace");
+    tilo_test_env::within("the apps it was founded with are written", async {
+        while state.lock().await.apps_in_store().is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
 /// Install `app` in `workspace` as the person this service's device acts for, at the version
 /// whose surface this device declares for it ([`declare_app`]), or a version that publishes
 /// none where it declares none, as the workspace's `install` action records one: the workspace

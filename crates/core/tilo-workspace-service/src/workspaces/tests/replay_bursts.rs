@@ -25,6 +25,9 @@ async fn a_burst_of_asks_to_replay_runs_one_replay_and_one_after_it() {
     let host = test_host(scratch.path(), &key, &cert).await;
     let workspaces = host.workspaces().clone();
     let workspace = workspaces.create("Lounge").await.unwrap().workspace;
+    // The founding writes the apps it starts with after the make answers, and that change of
+    // its apps asks for a replay of its own.
+    super::super::fixtures::founding_apps_written(&workspaces, &workspace).await;
     let idle = || {
         !workspaces
             .inner
