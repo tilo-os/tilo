@@ -31,6 +31,7 @@ d-kpjtyby7 = Taste
     .w-symbols = Symbole
     .w-space = Leertaste
     .w-unlock = Entsperren
+    .w-hide-keyboard = Tastatur ausblenden
 
 d-5vicclxo = Sperre
     .w-password = Passwort
@@ -41,7 +42,6 @@ d-5vicclxo = Sperre
     .w-battery-at-plug-in-to-keep = Akku bei { $battery_percent } %. Stecke das Ladegerät an, damit dieser Rechner weiterläuft.
     .w-caps-lock-is-on = Feststelltaste ist an
     .w-on-screen-keyboard = Bildschirmtastatur
-    .w-hide-keyboard = Tastatur ausblenden
     .w-switch-to = Zu { $value } wechseln
     .w-1-notification = 1 Benachrichtigung
     .w-notifications = { $notifications } Benachrichtigungen
