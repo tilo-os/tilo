@@ -4,7 +4,8 @@
 # walked against it in seconds, and `tilolang check` runs a binary the build server keeps.
 #
 #   tools/dev/headless.sh up [--apps "notes ..."] [cargo headless options]
-#   tools/dev/headless.sh swap NAME            an app under apps/tl, or a program of the session
+#   tools/dev/headless.sh swap NAME            an app under apps/tl or a package by its path
+#                                              (examples/rust-tally), or a program of the session
 #   tools/dev/headless.sh step WALK [STEP ...] steps of app-walks/WALK.json, shots and walk.json
 #   tools/dev/headless.sh tilolang ARGS ...    the session build's tilolang (check, fmt, describe)
 #   tools/dev/headless.sh control ARGS ...     tilo-control in the session (windows, click, type)

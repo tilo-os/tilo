@@ -1,0 +1,15 @@
+# tilolang ids: generated, commit it. Edit only through `tilolang ids --rename`.
+Preferences = id5r4e6y
+Preferences.in_tens = 3tojg2gh
+Tally = jfqowlhh
+Tally.count = 3c3k2r4y
+Tally.marks = 7vjri2rh
+Tally.words = npts7lqg
+add@Tally = wujrvf4g
+board = p577gayj
+increment@Tally = ujsrfk5r
+reset@Tally = a2c3zt7r
+scenario "a busy morning" = lchct3rf
+scenario "a fresh tally" = bmq4rf6m
+spell@Tally = 2ewu4ida
+tally = nio7givr

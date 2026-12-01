@@ -19,7 +19,9 @@
 # Options:
 #   --apps "NAME ..."  apps to install (directory names under apps/; "files"
 #                      means file-explorer, and a tilolang package is a
-#                      directory under apps/tl): the set nested-session-build.sh
+#                      directory under apps/tl, or any package by its path,
+#                      absolute or from the checkout's root, such as
+#                      examples/rust-tally): the set nested-session-build.sh
 #                      builds (the default) or a subset of it, possibly none.
 #   --install-tapp FILE  also install this signed package (repeatable): a
 #                      tilolang app `tilolang run` built for this session.
@@ -273,20 +275,29 @@ done
 
 # An app name is a directory under apps/ (a thin app this build carries) or
 # under apps/tl (a tilolang package, built into its signed package below from
-# the runtime the session bakes, as `--install-tapp` installs one).
+# the runtime the session bakes, as `--install-tapp` installs one). A name with a
+# slash is a tilolang package's path, absolute or from the checkout's root: an
+# example or an author's own package, built the same way.
+tl_dir() {
+    case $1 in
+        /*) printf '%s\n' "$1" ;;
+        */*) printf '%s\n' "$repo_root/$1" ;;
+        *) printf '%s\n' "$repo_root/apps/tl/$1" ;;
+    esac
+}
 # The packages handed in with --install-tapp, before the tilolang apps' own join them below.
 handed_tapps=${#install_tapps[@]}
 selected=()
 tl_apps=()
 for app in $apps; do
-    if [[ -f $repo_root/apps/$app/tilo-app.toml ]]; then
+    if [[ $app != */* && -f $repo_root/apps/$app/tilo-app.toml ]]; then
         [[ " $built_apps " == *" $app "* ]] \
             || die "$app is not built for the nested session; add it to dist/dev/nested-session-build.sh"
         selected+=("$app")
-    elif [[ -f $repo_root/apps/tl/$app/app.tl ]]; then
+    elif [[ -f $(tl_dir "$app")/app.tl ]]; then
         tl_apps+=("$app")
     else
-        die "no app named $app under apps/ or apps/tl/"
+        die "no app named $app under apps/ or apps/tl/, and no tilolang package at $app"
     fi
 done
 
@@ -387,9 +398,10 @@ ln -sfn "$fonts" "$bin/fonts"
 # --- 2. Plans -------------------------------------------------------------------
 # The plan of every built app names the runtime they link, whichever of them
 # (possibly none) this session installs. The catalogue knows a tilolang app by
-# `tl-<directory>`, and its entry names the runtime the app runs on.
+# `tl-<directory>`, and its entry names the runtime the app runs on; a package named by its path
+# is in no catalogue, and its build below names the runtime itself.
 plan_apps=("${selected[@]}")
-for name in "${tl_apps[@]}"; do plan_apps+=("tl-$name"); done
+for name in "${tl_apps[@]}"; do [[ $name == */* ]] || plan_apps+=("tl-$name"); done
 plan=$state/plan.json
 python3 "$repo_root/tools/apps/app_release.py" --apps "${plan_apps[*]-}" > "$plan"
 
@@ -450,20 +462,21 @@ runtime_id=tilo-runtime/$runtime_version
 # above, as an app walk builds `apps/tl/<name>` (`tilolang build --locked`), and installed with
 # the packages handed in with `--install-tapp` below.
 for name in "${tl_apps[@]}"; do
-    [[ -x $bin/tilolang ]] || die "no $bin/tilolang to build apps/tl/$name with (run without --no-build)"
+    dir=$(tl_dir "$name")
+    [[ -x $bin/tilolang ]] || die "no $bin/tilolang to build $dir with (run without --no-build)"
     say "building the tilolang app $name"
-    out=$state/work/tl-apps/$name
+    out=$state/work/tl-apps/${name//\//-}
     rm -rf "$out"
     mkdir -p "$out"
-    "$bin/tilolang" build --locked "$repo_root/apps/tl/$name" --search "$repo_root/apps/tl" \
+    "$bin/tilolang" build --locked "$dir" --search "$repo_root/apps/tl" \
         --out "$out" --tilo-runtime "$runtime_id" --identity "$identity" \
-        || die "could not build apps/tl/$name"
+        || die "could not build $dir"
     # The build writes the app's package beside those of the packages it uses (Notes'
     # Discussion, Settings' Files): every one is installed, so the app is there to open, and a
     # package two apps use once.
     built=()
     mapfile -t built < <(find "$out" -maxdepth 1 -name '*.tapp' | sort)
-    (( ${#built[@]} )) || die "apps/tl/$name built no package"
+    (( ${#built[@]} )) || die "$dir built no package"
     for tapp in "${built[@]}"; do
         seen=
         for kept in "${install_tapps[@]}"; do

@@ -14,6 +14,7 @@ actions and views are Rust.
 
 ```bash
 tilolang check examples/rust-tally
+tilolang shot examples/rust-tally      # its scenarios at a phone's and a laptop's size, light and dark
 tilolang run examples/rust-tally
 cargo test --manifest-path examples/rust-tally/rust/Cargo.toml
 ```

@@ -1315,11 +1315,18 @@ def source_of(spec: dict, variant: str) -> str | None:
     if v.get("source"):
         return v["source"]
     if v.get("package"):
-        return f"apps/tl/{v['package']}"
+        return str(package_dir(v["package"]).relative_to(REPO))
     native = v.get("native") or (spec.get("native") if variant == "rust" else None)
     if native:
         return f"apps/{native.split()[0]}"
     return None
+
+
+def package_dir(package: str) -> Path:
+    """The directory of the tilolang package a walk names: one of the apps a person gets by
+    its name under `apps/tl` (`notes`), or any other package by its path in the tree
+    (`examples/rust-tally`), as an author names their own wherever it is."""
+    return REPO / package if "/" in package else REPO / "apps/tl" / package
 
 
 # A version's `packages` naming this builds every tilolang app under apps/tl ([`tl_apps`]).
@@ -4542,7 +4549,7 @@ class Walk:
                 "chapters": len(chapters)}
 
     def op_package(self, value) -> dict:
-        """Sign the package `apps/tl/<name>` as a `.tapp` where a person's files are:
+        """Sign the package `name` ([`package_dir`]) as a `.tapp` where a person's files are:
         a package the Store reviews when it is opened."""
 
         name = value["name"] if isinstance(value, dict) else value
@@ -5079,11 +5086,10 @@ def tilolang_tool() -> Path:
 
 
 def tapp_name(package: str) -> str:
-    """The file `tilolang build` names the package `apps/tl/<package>`'s app after: the last
-    part of its app id (`so.tilo.file-explorer` is `file-explorer.tapp`, though its package is
-    `files`)."""
-    declared = re.search(r"^app\s+(\S+)", (REPO / "apps/tl" / package / "app.tl").read_text(),
-                         re.M)
+    """The file `tilolang build` names the package `package`'s app after ([`package_dir`]): the
+    last part of its app id (`so.tilo.file-explorer` is `file-explorer.tapp`, though its package
+    is `files`)."""
+    declared = re.search(r"^app\s+(\S+)", (package_dir(package) / "app.tl").read_text(), re.M)
     return declared.group(1).rsplit(".", 1)[-1] if declared else package
 
 
@@ -5125,17 +5131,20 @@ def runtime_publisher(state: Path) -> Path:
 
 
 def build_tapp(name: str, out: Path, state: Path) -> Path:
-    """`tilolang build` the package `apps/tl/<name>` against the session's runtime:
+    """`tilolang build` the package `name` ([`package_dir`]) against the session's runtime:
     its signed package, which the session installs as an app."""
     tool = tilolang_tool()
     runtime = (state / "apps/runtimes/.version").read_text().strip()
     print(f"==> tilolang build {name}", file=sys.stderr)
     # `--locked`: a walk builds what is committed, and fails on a stale ids lock or catalogue
     # rather than writing one mid-walk, which the session would see as a package no commit has.
-    run([str(tool), "build", "--locked", str(REPO / "apps/tl" / name),
+    # A package carrying Rust (`rust:`) builds its crate with Cargo from the crates the machine
+    # holds: a walk reaches no network, so Cargo never asks a registry.
+    run([str(tool), "build", "--locked", str(package_dir(name)),
          "--search", str(REPO / "apps/tl"),
          "--out", str(out), "--tilo-runtime", f"tilo-runtime/{runtime}",
-         "--identity", str(real_apps.publisher_identity(state))])
+         "--identity", str(real_apps.publisher_identity(state))],
+        env={**os.environ, "CARGO_NET_OFFLINE": "true"})
     tapp = out / f"{tapp_name(name)}.tapp"
     if not tapp.is_file():
         raise Failed(f"tilolang build made no {tapp}")

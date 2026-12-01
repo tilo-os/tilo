@@ -1,6 +1,6 @@
 //! `cargo headless swap NAME`: an edit brought into the headless session this checkout runs.
 //!
-//! A tilolang app (`apps/tl/NAME`) is built against the session's runtime and installed into its
+//! A tilolang app (`apps/tl/NAME`, or any package by its path: `examples/rust-tally`) is built against the session's runtime and installed into its
 //! app store, which the open app takes over with its state: seconds. Anything else is
 //! a program of the session's build: that program is built again (on t where t is at hand, only
 //! what the edit reaches compiling) and put in place. A program the session keeps running (the
@@ -19,8 +19,9 @@ use crate::{json, repo_root, seconds, target_dir};
 const HELP: &str = "\
 cargo headless swap NAME [--state DIR]: bring an edit into the running headless session.
 
-  NAME a tilolang app (apps/tl/NAME): compiled and taken over by its open window,
-       its state kept, in seconds
+  NAME a tilolang app (apps/tl/NAME, or a package's path from the checkout's
+       root or absolute, such as examples/rust-tally): compiled and taken over
+       by its open window, its state kept, in seconds
   NAME anything else, a program of the session's build (tilo-session,
        tilo-launcher, tilo-runtime, ...): that program is built again (on t, only
        what the edit reaches compiling) and put in place; the daemon
@@ -75,8 +76,8 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
         ));
     }
     let began = Instant::now();
-    if repo.join("apps/tl").join(&name).join("app.tl").is_file() {
-        swap_app(&repo, &state, &text, &name)?;
+    if let Some(package) = package_dir(&repo, &name) {
+        swap_app(&repo, &state, &text, &package)?;
     } else {
         swap_program(&repo, &state, &ready, &name)?;
     }
@@ -84,10 +85,24 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The tilolang app `name`, built into its signed package against the session's runtime and
+/// The tilolang package `name` names: an app under `apps/tl` by its directory's name, or any
+/// package by its path, from the checkout's root or absolute.
+fn package_dir(repo: &Path, name: &str) -> Option<PathBuf> {
+    let dir = if name.contains('/') {
+        repo.join(name)
+    } else {
+        repo.join("apps/tl").join(name)
+    };
+    dir.join("app.tl").is_file().then_some(dir)
+}
+
+/// The tilolang package in `package`, built into its signed package against the session's runtime and
 /// installed into the session's app store, as the session's start installs it: a development
 /// session's daemon follows that store and hands the new build to the app's open windows.
-fn swap_app(repo: &Path, state: &Path, ready_text: &str, name: &str) -> Result<(), String> {
+fn swap_app(repo: &Path, state: &Path, ready_text: &str, package: &Path) -> Result<(), String> {
+    let name = package
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     let field = |key: &str| PathBuf::from(json::string_field(ready_text, key).unwrap_or_default());
     let (bin, store) = (field("bin"), field("store"));
     let runtimes = store.join("runtimes");
@@ -99,7 +114,7 @@ fn swap_app(repo: &Path, state: &Path, ready_text: &str, name: &str) -> Result<(
     let status = std::process::Command::new(bin.join("tilolang"))
         .arg("build")
         .arg("--locked")
-        .arg(repo.join("apps/tl").join(name))
+        .arg(package)
         .arg("--search")
         .arg(repo.join("apps/tl"))
         .arg("--out")
@@ -111,7 +126,8 @@ fn swap_app(repo: &Path, state: &Path, ready_text: &str, name: &str) -> Result<(
         .map_err(|error| format!("could not run {}/tilolang: {error}", bin.display()))?;
     if !status.success() {
         return Err(format!(
-            "apps/tl/{name} did not build (above); the session runs the build it had"
+            "{} did not build (above); the session runs the build it had",
+            package.display()
         ));
     }
     // The build writes the app's package beside those of the packages it uses (Notes'

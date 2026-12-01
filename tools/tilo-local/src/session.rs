@@ -41,7 +41,8 @@ the system bus, systemd or logind. Close the window or press Ctrl-C to stop it.
 Usage: cargo desktop [OPTIONS] [-- SESSION ARGUMENTS]
 
 Options:
-  --apps \"NAME ...\"   apps to install, directory names under apps/ or apps/tl
+  --apps \"NAME ...\"   apps to install, directory names under apps/ or apps/tl,
+                      or a tilolang package's path (examples/rust-tally)
                       (default: every app the session builds; \"\" for none)
   --state DIR         state directory (default: $XDG_STATE_HOME/tilo-nested);
                       the desktop, identity and apps survive restarts there
@@ -89,7 +90,8 @@ Usage: cargo headless [OPTIONS] [-- SESSION ARGUMENTS]
        cargo headless swap NAME [--state DIR]
 
 Options:
-  --apps \"NAME ...\"   apps to install, directory names under apps/ or apps/tl
+  --apps \"NAME ...\"   apps to install, directory names under apps/ or apps/tl,
+                      or a tilolang package's path (examples/rust-tally)
                       (default: every app the session builds; \"\" for none)
   --state DIR         state directory (default: target/headless in this checkout,
                       so each worktree has its own session; tilo-control run
@@ -109,8 +111,8 @@ Options:
                       tilo-control, take a snapshot, stop it; fails if any of
                       that fails or anything reached the host's buses
 
-swap NAME brings an edit into the running session: a tilolang app (apps/tl/NAME)
-is compiled and taken over by its open window, state kept, in seconds; any other
+swap NAME brings an edit into the running session: a tilolang app (apps/tl/NAME,
+or a package's path) is compiled and taken over by its open window, state kept, in seconds; any other
 NAME (a program of the session's build, such as tilo-session or tilo-launcher)
 is rebuilt with the session's build (on t where t is at hand) and put in place:
 the daemon (with the shell), the shell, the model gateway, the supervisor, the
@@ -337,7 +339,7 @@ fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
                         .unwrap_or_default()
                         .split_whitespace()
                     {
-                        if let Err(why) = open_app(&text, app) {
+                        if let Err(why) = open_app(&text, &opened_as(repo, app)) {
                             eprintln!("tilo-local: {why}");
                         }
                     }
@@ -373,6 +375,23 @@ fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
             .and_then(|code| u8::try_from(code).ok())
             .map_or(ExitCode::FAILURE, ExitCode::from));
     }
+}
+
+/// What `app`, as `--apps` names it, is opened by: its own name, or the id a tilolang package
+/// named by its path declares (`examples/rust-tally` is `so.tilo.example.rust-tally`).
+fn opened_as(repo: &Path, app: &str) -> String {
+    if !app.contains('/') {
+        return app.to_owned();
+    }
+    std::fs::read_to_string(repo.join(app).join("app.tl"))
+        .ok()
+        .and_then(|source| {
+            source.lines().find_map(|line| {
+                let id = line.strip_prefix("app ")?.split_whitespace().next()?;
+                Some(id.to_owned())
+            })
+        })
+        .unwrap_or_else(|| app.to_owned())
 }
 
 /// The longest an app asked for at the start has to open and draw: an app that has not drawn by

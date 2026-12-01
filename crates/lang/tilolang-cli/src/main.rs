@@ -65,6 +65,18 @@ const USAGE: &[(&str, &str)] = &[
       docs/tilolang-dev.md.",
     ),
     (
+        "shot",
+        "\
+  tilolang shot [DIR] [--search DIR]... [--viewport WxH]... [--scenario NAME] [--theme NAME]...
+                [-o|--output DIR]
+      picture the package in DIR (default: .) as a person sees it: each of its scenarios' windows
+      at each --viewport (default 390x844 and 1280x800; one of the sizes the layout check lays
+      windows out at), in the light and the dark variant of each --theme (default: the stock
+      theme), written as PNGs to OUTPUT/<W>x<H>/ (default OUTPUT: DIR/target/shots). --scenario
+      pictures that scenario alone. A package anywhere is pictured the same way, its Rust (`rust:`)
+      built first as a build builds it.",
+    ),
+    (
         "profile",
         "\
   tilolang profile [DIR] [--search DIR]... [--scenario NAME] [--seed N] [--size WxH] [--scale S]
@@ -131,7 +143,7 @@ const USAGE: &[(&str, &str)] = &[
 const PACKAGE_COMMANDS: [&str; 6] = ["describe", "profile", "repl", "fmt", "ids", "catalogue"];
 
 /// The commands a package and a Rust app both have, each its own way: the app named decides.
-const SHARED_COMMANDS: [&str; 5] = ["build", "package", "run", "dev", "check"];
+const SHARED_COMMANDS: [&str; 6] = ["build", "package", "run", "dev", "check", "shot"];
 
 /// How `tilolang --help` lists the commands: a heading, then each command with a line of what it
 /// does. A command of [`cli`]'s that no group names is listed with the Rust apps, in its order,
@@ -166,6 +178,10 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             (
                 "describe",
                 "Print the resources' types, enums and actions an app publishes, as tilolang.",
+            ),
+            (
+                "shot",
+                "Picture the app: a package's scenarios at each size, in light and dark.",
             ),
             ("keys", ""),
             ("apply", ""),
@@ -301,8 +317,13 @@ fn dispatch(verb: &str, argv: Vec<OsString>, help: bool) -> ExitCode {
 /// first argument that is no flag nor a flag's value, else the working directory) holds `.tl`
 /// files. A Rust app's command line reads the same way: no flag of its names a package.
 fn names_package(args: &[String]) -> bool {
-    const VALUE_FLAGS: [&str; 10] = [
+    const VALUE_FLAGS: [&str; 15] = [
         "--search",
+        "-o",
+        "--viewport",
+        "--scenario",
+        "--theme",
+        "--output",
         "--path",
         "--out",
         "--identity",
@@ -429,6 +450,7 @@ fn tilolang_command(args: &[String]) -> ExitCode {
         Some("dev") => dev_command(rest),
         Some("describe") => describe_command(rest),
         Some("profile") => profile_command(rest),
+        Some("shot") => shot_command(rest),
         Some("repl") => repl_command(rest),
         // A package may `use` a native app or the platform's (the device, Settings): their
         // published types are found as `build` finds them.
@@ -510,6 +532,78 @@ fn profile_command(args: &[String]) -> Result<(), String> {
     }
     options.dir = dir;
     profile::profile(&options)
+}
+
+/// `tilolang shot` of a package: the layout check's pictures of each of its scenarios' windows at
+/// the sizes asked for, in light and dark, and nothing else of the check.
+fn shot_command(args: &[String]) -> Result<(), String> {
+    use tilolang_cli::layout_check::{self, Dump, SIZES};
+    let mut dir = PathBuf::from(".");
+    let mut options = layout_check::Options::default();
+    let mut sizes = Vec::new();
+    let mut output = None;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--search" => options.search.push(value(&mut iter, arg)?.into()),
+            "--scenario" => options.scenario = Some(value(&mut iter, arg)?),
+            "--theme" => options.themes.push(value(&mut iter, arg)?),
+            "-o" | "--output" => output = Some(PathBuf::from(value(&mut iter, arg)?)),
+            "--viewport" => {
+                let size = value(&mut iter, arg)?;
+                let parsed = size.split_once(['x', 'X']).and_then(|(w, h)| {
+                    Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
+                });
+                let Some(size) = parsed.filter(|(w, h)| {
+                    SIZES.iter().any(|known| known.width == *w && known.height == *h)
+                }) else {
+                    let known: Vec<String> = SIZES
+                        .iter()
+                        .map(|known| format!("{}x{}", known.width, known.height))
+                        .collect();
+                    return Err(format!(
+                        "--viewport {size}: a package is pictured at a size the layout check lays \
+                         its windows out at: {}",
+                        known.join(", ")
+                    ));
+                };
+                sizes.push(size);
+            }
+            flag if flag.starts_with('-') => return Err(format!("shot: no flag {flag}")),
+            dir_arg => dir = PathBuf::from(dir_arg),
+        }
+    }
+    if sizes.is_empty() {
+        sizes = vec![(390, 844), (1280, 800)];
+    }
+    let output = output.unwrap_or_else(|| dir.join("target").join("shots"));
+    let shots: Vec<PathBuf> = sizes
+        .iter()
+        .map(|(w, h)| output.join(format!("{w}x{h}")))
+        .collect();
+    for shot in &shots {
+        std::fs::create_dir_all(shot).map_err(|e| format!("{}: {e}", shot.display()))?;
+    }
+    options.dirs = vec![dir];
+    options.dumps = sizes.into_iter().map(Dump::Findings).collect();
+    options.shots.clone_from(&shots);
+    let report = layout_check::check(&options)?;
+    for shot in &shots {
+        let mut taken: Vec<PathBuf> = std::fs::read_dir(shot)
+            .map_err(|e| format!("{}: {e}", shot.display()))?
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "png"))
+            .collect();
+        taken.sort();
+        for path in taken {
+            println!("{}", path.display());
+        }
+    }
+    if !report.findings.is_empty() {
+        eprint!("{}", layout_check::render(&report));
+    }
+    Ok(())
 }
 
 fn build(args: &[String]) -> Result<(), String> {

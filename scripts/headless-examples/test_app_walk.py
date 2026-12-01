@@ -264,7 +264,7 @@ class ThePackagesAWalkInstalls(unittest.TestCase):
                 for package in packages:
                     with self.subTest(walk=path.stem, variant=variant, package=package):
                         self.assertTrue(
-                            (HERE.parents[1] / "apps/tl" / package / "app.tl").is_file())
+                            (walk.package_dir(package) / "app.tl").is_file())
                         self.assertTrue(walk.tapp_name(package))
         self.assertEqual(walk.tapp_name("files"), "file-explorer")
 
