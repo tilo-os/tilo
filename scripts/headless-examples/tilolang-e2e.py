@@ -518,10 +518,10 @@ def search_beside(session: Session, title: str, beside: bool = True) -> None:
         listed = [(row.get("title"), row.get("kind")) for row in seen.get("rows") or []]
         raise Failed(f"search's row for {title!r}: query {seen.get('query')!r}, asking "
                      f"{seen.get('searching')}, rows {listed}") from None
-    # The row is chosen the way an agent chooses one: the search's own action names it by its
-    # place in the reading, so no timing of a key's movement decides which row opens.
-    session.invoke("so.tilo.session", "desktop:search", "choose-row",
-                   {"row": index, "way": "here" if not beside else "beside"})
+    # The row is chosen the way an agent chooses one: the search's own row resource is invoked,
+    # so no timing of a key's movement decides which row opens.
+    session.invoke("so.tilo.session", f"desktop:search:row:{index}", "choose-search-row",
+                   {"way": "here" if not beside else "beside"})
 
 
 def check_windows(session: Session, processes: dict, session_pid: int, out: Path) -> dict:
