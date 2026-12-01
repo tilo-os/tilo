@@ -518,7 +518,10 @@ async fn wait_for_move(
     let mut told = Instant::now();
     let mut live = None;
     loop {
+        // Both waits are made before looking, so a push answered or a copy ended between the
+        // look and the wait is not missed.
         let moved = copying.moved.notified();
+        let answered = copies.content_moved();
         let going = copies.content_going(workspace);
         // While files are still copied in, every push can be answered and the move not over:
         // more versions come.
@@ -570,7 +573,7 @@ async fn wait_for_move(
         let left = waited.saturating_sub(started.elapsed());
         let _ = tokio::time::timeout(left.max(Duration::from_millis(250)), async {
             tokio::select! {
-                () = copies.content_moved() => {}
+                () = answered => {}
                 () = moved => {}
             }
         })
