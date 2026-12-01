@@ -5,6 +5,7 @@
 
 use super::{AppBrokerState, PublishedSurface};
 use std::sync::Arc;
+use tilo_actions::ActionDescriptor;
 
 impl AppBrokerState {
     /// Record that a published surface changed: the generation moves and
@@ -45,14 +46,30 @@ impl AppBrokerState {
             );
             return;
         }
-        // What moved, by address: a surface that names the same actions and differs only in what
-        // one says is churn traced to the action, which a person reading the log can find.
+        // What moved, by address and by what it says differently: a surface that names the same
+        // actions and differs only in what one says is churn traced to the field, which a person
+        // reading the log can find.
         let changed: Vec<String> = surface
             .actions
             .iter()
             .filter(|action| !previous.is_some_and(|old| old.actions.contains(action)))
-            .map(|action| format!("{}#{}", action.address.resource, action.address.action))
             .take(8)
+            .map(|action| {
+                let moved = previous
+                    .and_then(|old| {
+                        old.actions
+                            .iter()
+                            .find(|held| held.address == action.address)
+                    })
+                    .map_or_else(
+                        || "new".to_owned(),
+                        |before| Self::difference(before, action),
+                    );
+                format!(
+                    "{}#{} {moved}",
+                    action.address.resource, action.address.action
+                )
+            })
             .collect();
         tracing::debug!(
             target: "tilo::publications",
@@ -92,6 +109,44 @@ impl AppBrokerState {
             tilo_workspace_service::workspaces::providers::Reach::Devices,
             Arc::new(super::action_provider::AppCalls::new(self.itself.clone())),
         );
+    }
+
+    /// What `now` says differently from `before`, in the few words a reader needs: the labels it
+    /// carries, what it shows of the state it acts on, and whether it can run. Clipped at a line's
+    /// length: a log line names the field that moved, never a whole contract.
+    fn difference(before: &ActionDescriptor, now: &ActionDescriptor) -> String {
+        let clipped = |text: String| text.chars().take(120).collect::<String>();
+        if before.resource_label != now.resource_label {
+            return clipped(format!(
+                "label {:?} -> {:?}",
+                before.resource_label, now.resource_label
+            ));
+        }
+        if before.action_label != now.action_label {
+            return clipped(format!(
+                "action {:?} -> {:?}",
+                before.action_label, now.action_label
+            ));
+        }
+        if before.state != now.state {
+            return clipped(format!("state {:?} -> {:?}", before.state, now.state));
+        }
+        if before.contract.availability != now.contract.availability {
+            return clipped(format!(
+                "availability {:?} -> {:?}",
+                before.contract.availability, now.contract.availability
+            ));
+        }
+        if before.description != now.description {
+            return clipped(format!(
+                "description {:?} -> {:?}",
+                before.description, now.description
+            ));
+        }
+        if before.contract != now.contract {
+            return "contract".to_owned();
+        }
+        "elsewhere".to_owned()
     }
 
     /// [`crate::collab_broker::AppActionBroker::publish_surface_for_test`].

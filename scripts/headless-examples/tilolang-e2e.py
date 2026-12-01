@@ -821,15 +821,29 @@ def check_places(session: Session, out: Path) -> dict:
     # A person whose window keeps its places open chooses one where it stands; one whose places
     # the window hides behind its toggle shows them first.
     focus(session, window)
-    toggle = toolkit_word("tasks", "window-toolbar-show-sidebar")
+    show = toolkit_word("tasks", "window-toolbar-show-sidebar")
+    hide = toolkit_word("tasks", "window-toolbar-hide-sidebar")
     # The window's places are its app's to draw, a moment after its frame lands: wait for the
-    # place or for the toggle that keeps them, rather than read the window as one with none.
+    # place or for the toggle that keeps the sidebar open or shut, rather than read the window as
+    # one with none.
     def offered():
         names = window_controls(session, window)
-        return names if inbox in names or toggle in names else None
+        return names if inbox in names or show in names or hide in names else None
     names = until(f"window {window['tab']} to offer its places or their toggle", offered, 30)
+    if inbox not in names and show in names:
+        press_in(session, window, show)
+        names = until(f"window {window['tab']}'s sidebar", offered, 30)
     if inbox not in names:
-        press_in(session, window, toggle)
+        # The places stand in a list a window tall: turn the wheel over the sidebar until the
+        # place shows, as a person reaching the one below does.
+        drawn = until(f"window {window['tab']} drawn on the shell to be read",
+                      lambda: drawn_window(session, window["tab"]), 30)
+        x, y, _, height = drawn["rect"]
+        for _ in range(8):
+            if inbox in window_controls(session, window):
+                break
+            session.control({"op": "scroll", "x": x + 24, "y": y + height / 2, "dy": -400})
+            time.sleep(0.2)
     time.sleep(1.0)
     session.control_cmd("snapshot", str(out / "places-sidebar.png"))
     press_in(session, window, inbox)
