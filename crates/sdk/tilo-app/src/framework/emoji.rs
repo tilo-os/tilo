@@ -105,6 +105,15 @@ impl WindowEmoji {
         Some(record)
     }
 
+    /// The record, once a view opened it, as the window's runtime syncs it
+    /// on its own route: a change made anywhere else arrives in it.
+    pub(crate) fn kept_beside(&self) -> Option<ui_app::history_mode::HistoryOwner> {
+        self.record
+            .borrow()
+            .as_ref()
+            .map(|record| record.history_owner())
+    }
+
     /// Bring `record` to the version this build reads, as every holder of
     /// it does before reading it: a record kept by an older build is
     /// rewritten once, the same change on every device.
@@ -605,5 +614,122 @@ mod tests {
 
         assert!(source.emoji().get("dot").is_some(), "the picture is the emoji :dot:");
         assert_eq!(source.last_added().1, Some(Adding::Added("dot".into())));
+    }
+}
+
+/// The workspace's emoji in a framework window as it runs, with the runtime
+/// that carries each record's changes on its route.
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod window_tests {
+    use std::cell::RefCell;
+
+    use crate::prelude::*;
+
+    use super::{OWNER, Rc, Record, WakeHandle, WorkspaceResources, add_emoji, register};
+
+    thread_local! {
+        /// The emoji the window's view read them from.
+        static SOURCE: RefCell<Option<Rc<dyn tilo_ui_base::workspace_emoji::EmojiSource>>> =
+            const { RefCell::new(None) };
+    }
+
+    #[derive(Model, Default)]
+    pub struct Note {
+        pub text: String,
+    }
+
+    #[resource(kind = "test.emoji-note", catalogue = "tests/locales")]
+    impl Note {
+        /// Set the text.
+        #[action]
+        pub fn write(&mut self, text: String) {
+            self.text = text;
+        }
+    }
+
+    struct NoteApp;
+
+    impl ResourceApp for NoteApp {
+        type Resource = Note;
+        const ID: &'static str = "so.tilo.test-emoji-note";
+        const TITLE: &'static str = "Note";
+
+        fn view(_cx: &mut ViewCx<Note>) -> Element {
+            // What a line that writes `:dot:` reads to draw it.
+            let source = tilo_ui_base::workspace_emoji::current();
+            if let Some(source) = &source {
+                let _ = source.emoji();
+            }
+            SOURCE.with_borrow_mut(|held| *held = source);
+            Box::new(Text::new("A dot :dot: here"))
+        }
+    }
+
+    /// A picture's bytes as the record takes them.
+    fn png() -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.resize(64, 7);
+        bytes
+    }
+
+    /// The person adds `:dot:` on another device while a note is open here: the window keeps the
+    /// workspace's emoji record beside its note, so the runtime carries the record's changes to it
+    /// on its route, and the note's `:dot:` draws the picture without the window opening again.
+    #[test]
+    fn an_emoji_added_elsewhere_after_the_window_opened_draws_in_it() {
+        tilo_ui_base::i18n::I18nManager::init("en-US");
+        crate::framework::testing::drive_live_frames::<NoteApp, _>((800, 600), |app| {
+            app.settle();
+            let source = SOURCE
+                .with_borrow(Clone::clone)
+                .expect("the window offers the workspace's emoji");
+            assert!(source.emoji().get("dot").is_none(), "no emoji yet");
+
+            // The records the runtime carries on their own routes beside the note.
+            let kept = app
+                .with_widget_mut(|root: &mut crate::framework::root::ResourceRoot| {
+                    crate::framework::root::RootModel::resource_owners(root)
+                })
+                .expect("the window's root");
+            let emoji = kept
+                .into_iter()
+                .find(|owner| owner.store_checkout().1.kind.as_str() == Record::KIND)
+                .expect("the window keeps the workspace's emoji record on its route");
+
+            // Another device of the person adds `:dot:` to the workspace's record.
+            let laptop = register(
+                &WakeHandle::new(),
+                WorkspaceResources::in_workspace(
+                    ui_app::resource::ResourceOwners::in_memory(),
+                    crate::framework::testing::TEST_WORKSPACE.into(),
+                    tilo_ui_base::permissions::MemberId::person("test-author"),
+                ),
+                None,
+                OWNER,
+            );
+            laptop
+                .invoke_now(add_emoji("dot", png()))
+                .expect("the laptop adds the emoji");
+            let sent = laptop
+                .record()
+                .and_then(|record| record.document())
+                .expect("the laptop's record");
+
+            // Its change arrives on the record's route, as the device's store sends it.
+            let mut arrived = ui_app::automerge::AutoCommit::load(&sent).expect("the record");
+            emoji
+                .merge_remote(
+                    ::collaboration::Incoming::Whole(&mut arrived),
+                    &mut ui_app::automerge::AutoCommit::new(),
+                )
+                .expect("the change merges");
+            app.settle();
+
+            let dot = source.emoji();
+            let dot = dot.get("dot").expect("`:dot:` draws in the open window");
+            assert_eq!(&*dot.image, png().as_slice());
+        })
+        .expect("the window opens");
     }
 }

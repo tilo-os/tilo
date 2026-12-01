@@ -72,3 +72,7 @@ test-review-replay = test.review-replay
 
 ## crates/sdk/tilo-app/src/framework/workspace/tests.rs
 messages-drafts = Drafts
+
+## crates/sdk/tilo-app/src/framework/emoji.rs
+test-emoji-note = Note
+test-emoji-note-write = Set the text

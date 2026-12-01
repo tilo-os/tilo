@@ -154,6 +154,17 @@ impl ViewStorage {
         self.store.as_ref()
     }
 
+    /// The workspace's records the window's views opened beside its own: each
+    /// synced on its own route, so a change made anywhere else reaches the
+    /// window while it is open (an emoji added draws at once).
+    pub(crate) fn kept_beside(&self) -> Vec<ui_app::history_mode::HistoryOwner> {
+        self.emoji
+            .as_ref()
+            .and_then(|emoji| emoji.kept_beside())
+            .into_iter()
+            .collect()
+    }
+
     /// This device's id, in a live window.
     pub(crate) fn device(&self) -> Option<&str> {
         self.device.as_deref()

@@ -538,7 +538,11 @@ impl RootModel for ResourceRoot {
     }
 
     fn resource_owners(&self) -> Vec<ui_app::history_mode::HistoryOwner> {
-        ui_app::bound_dispatch::resource_owners(self.content.as_ref())
+        let mut owners = self.storage.kept_beside();
+        owners.extend(ui_app::bound_dispatch::resource_owners(
+            self.content.as_ref(),
+        ));
+        owners
     }
 
     fn sync(&mut self, state: &AppModel, path: &ModelPath) {
