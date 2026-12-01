@@ -98,6 +98,8 @@ mod settings_hints_verb;
 mod shell;
 #[path = "shell_cull.rs"]
 mod shell_cull;
+#[path = "slides_help_reference.rs"]
+mod slides_help_reference;
 #[path = "slides_presenting.rs"]
 mod slides_presenting;
 #[path = "strips_gestures.rs"]

@@ -40,16 +40,15 @@ pub struct Bars {
     /// stands in front of the window's own title everywhere the tab is named.
     pub names: std::collections::BTreeMap<u64, String>,
     /// The controls each window's app describes for its own content, by tab,
-    /// with the connection that declared them.
+    /// with the connection that declared them. A declaration is what the press path reads at
+    /// once, as the tree that describes it is read at once: a control the app says it shows is
+    /// found by name in the very pass that heard it.
     pub targets: std::collections::BTreeMap<u64, (u64, Vec<WindowTarget>)>,
     /// Whether a window whose app speaks on a connection shows an open dialog, by connection:
     /// what stands in front of the shell's chrome while it is, for a press by name — a help
     /// sheet's Close before the window's own. A window's tree comes by connection, and the
     /// controls it declared name its tab.
     pub modal: std::collections::BTreeMap<u64, bool>,
-    /// What the apps in processes of their own declared of their windows' content since the last
-    /// update pass.
-    pub declared_targets: Vec<(u64, u64, Vec<WindowTarget>)>,
     /// The controls the person pressed in the windows' content, by connection, waiting for the
     /// session to write them to the app.
     pub presses: Vec<TargetPress>,
@@ -178,17 +177,17 @@ fn name_windows(shared: &mut super::Shared) -> bool {
 
 impl DesktopHandle {
     /// Take up what the apps in processes of their own asked of their windows' bars since the last
-    /// pass: their parts, what their windows offer and describe of their content, and the
-    /// connections that closed; then name each window by what it shows. Asks for the bar's own
-    /// controls (a location edited, a search or a name field opened) go to whatever draws the bar,
-    /// and none is held for a bar nobody draws. Whether the desktop changed.
+    /// pass: their parts, what their windows offer, and the connections that closed; then name
+    /// each window by what it shows. What a window describes of its content stands as it is
+    /// declared, for the press path that reads it. Asks for the bar's own controls (a location
+    /// edited, a search or a name field opened) go to whatever draws the bar, and none is held for
+    /// a bar nobody draws. Whether the desktop changed.
     pub fn follow_bars(&self) -> bool {
         let mut shared = self.shared.borrow_mut();
         let tabs: std::collections::BTreeSet<u64> = shared.tree.tabs().map(|tab| tab.id).collect();
         let bars = &mut shared.bars;
         let declared = std::mem::take(&mut bars.declared);
         let offered = std::mem::take(&mut bars.offered);
-        let described = std::mem::take(&mut bars.declared_targets);
         let gone = std::mem::take(&mut bars.gone);
         // The bar's own controls the apps asked for open as fields the shell draws, and stay open
         // until the person closes them.
@@ -234,23 +233,6 @@ impl DesktopHandle {
         }
         for (tab, connection, offer) in offered {
             bars.offers.insert(tab, (connection, offer));
-        }
-        let mut offered_by_name = false;
-        for (tab, connection, targets) in described {
-            if bars
-                .targets
-                .get(&tab)
-                .is_some_and(|(owner, held)| *owner == connection && *held == targets)
-            {
-                continue;
-            }
-            bars.targets.insert(tab, (connection, targets));
-            offered_by_name = true;
-        }
-        if offered_by_name {
-            // What a window offers by name is part of what the shell publishes.
-            shared.changed();
-            changed = true;
         }
         changed | name_windows(&mut shared)
     }
@@ -400,9 +382,20 @@ impl DesktopHandle {
     }
 
     /// `connection` 's app described the controls of `tab` 's content ([`ui::window_targets`]):
-    /// what a session finds and presses there.
+    /// what a session finds and presses there. The list stands as this pass's from the moment it
+    /// is heard, as the tree that describes it does: the press path consults it before any later
+    /// pass runs, so a press by a name the app just said it shows reaches that control.
     pub fn declare_targets(&self, tab: u64, connection: u64, targets: Vec<WindowTarget>) {
-        self.queue_bar_ask(|bars| bars.declared_targets.push((tab, connection, targets)));
+        self.queue_bar_ask(|bars| {
+            if bars
+                .targets
+                .get(&tab)
+                .is_some_and(|(owner, held)| *owner == connection && *held == targets)
+            {
+                return;
+            }
+            bars.targets.insert(tab, (connection, targets));
+        });
     }
 
     /// The window whose app speaks on `connection` shows an open dialog (`open`) or shut it:
@@ -912,7 +905,9 @@ mod tests {
 
     /// A window whose dialog is open answers a press by name before the shell's chrome: the
     /// bars read the dialog's controls as the ones in front while it stands open, and as any
-    /// other window's once it shuts.
+    /// other window's once it shuts. A control the app describes is the press path's in the same
+    /// pass it is heard, as the tree that describes it is: no later update pass waits between the
+    /// two, where an immediate second press would find the chrome instead.
     #[test]
     fn a_windows_dialog_stands_in_front_of_the_chrome() {
         let handle = shell();
@@ -929,13 +924,15 @@ mod tests {
                 selected: false,
             }],
         );
-        handle.follow_bars();
+        assert!(
+            handle.window_offers(7, "Close"),
+            "the window's controls are the press path's as soon as it says them"
+        );
         assert!(
             handle.modal_window_offering("Close").is_none(),
             "no dialog stands open yet"
         );
         handle.set_connection_modal(41, true);
-        handle.follow_bars();
         assert_eq!(
             handle.modal_window_offering("Close"),
             Some(7),
@@ -946,7 +943,6 @@ mod tests {
             "a name the dialog does not hold answers nowhere there"
         );
         handle.set_connection_modal(41, false);
-        handle.follow_bars();
         assert!(
             handle.modal_window_offering("Close").is_none(),
             "shut, the window is no longer in front"
