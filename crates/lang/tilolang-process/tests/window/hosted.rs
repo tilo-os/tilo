@@ -153,6 +153,8 @@ mod terminal_shell;
 mod ticking;
 #[path = "hosted/two_windows.rs"]
 mod two_windows;
+#[path = "hosted/typst.rs"]
+mod typst;
 #[path = "hosted/window.rs"]
 mod window;
 #[path = "hosted/workspaces.rs"]
@@ -185,6 +187,8 @@ const DIRTYBOX: &str = "so.tilo.lang.dirtybox";
 const DETAILBOX: &str = "so.tilo.lang.detailbox";
 /// A page whose head is a template given view state, reading the title typed below it.
 const STATEBOX: &str = "so.tilo.lang.statebox";
+/// The typesetter whose document a person writes in, its headings read from its syntax.
+const TYPST: &str = "so.tilo.typst-editor";
 /// The shelf whose rows open a type the app gives a view of, and one it does not.
 const OPENBY: &str = "so.tilo.lang.openby";
 /// The shelf, whose window its own view composes of the toolkit's components.

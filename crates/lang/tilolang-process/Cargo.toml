@@ -235,6 +235,9 @@ jiff.workspace = true
 tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock", features = ["test-support"] }
 # A named zone read from the database built into Tilo, as the runtime resolves the host's zone.
 tilo-recurrence = { version = "0.1.0", path = "../../engines/tilo-recurrence" }
+# The real typesetting a test hands the window as the device's engine: an outline and the pages
+# beside it, read from a document's syntax.
+tilo-typst = { version = "0.1.0", path = "../../engines/typst-engine" }
 tilo-test-env = { path = "../../../tools/test-env" }
 collaboration = { package = "tilo-collaboration", version = "0.1.0", path = "../../core/collaboration", features = ["test-support", "broker-transport", "native"] }
 tilolang = { path = "../tilolang" }

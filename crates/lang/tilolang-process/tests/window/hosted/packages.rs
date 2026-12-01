@@ -86,6 +86,7 @@ pub(super) fn package_of(app: &str) -> &'static str {
         DIRTYBOX => "tests/window/dirtybox",
         DETAILBOX => "tests/window/detailbox",
         STATEBOX => "tests/window/statebox",
+        "so.tilo.typst-editor" => "../../../apps/tl/typst-editor",
         OPENBY => "tests/window/openby",
         HANDMADE => "tests/window/handmade",
         SOUND => "tests/window/sound",

@@ -23726,6 +23726,7 @@ dependencies = [
  "tilo-test-env",
  "tilo-thumbnail",
  "tilo-tiles",
+ "tilo-typst",
  "tilo-ui",
  "tilo-ui-base",
  "tilo-ui-model",
