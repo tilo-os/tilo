@@ -173,6 +173,19 @@ pub struct LaunchArgs {
     positionals: Vec<String>,
 }
 
+/// How long a capture waits for its view's asynchronous work (a page render, a decode, a fixture
+/// read) before refusing to capture a placeholder. `TILO_CAPTURE_SETTLE_MS` shortens it.
+#[cfg(feature = "host")]
+pub(crate) fn capture_settle_bound() -> tilo_process_services::time::Duration {
+    const SETTLE: tilo_process_services::time::Duration =
+        tilo_process_services::time::Duration::from_secs(30);
+    std::env::var("TILO_CAPTURE_SETTLE_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|millis| *millis > 0)
+        .map_or(SETTLE, tilo_process_services::time::Duration::from_millis)
+}
+
 impl LaunchArgs {
     /// The arguments of a component mounted by an in-process host: no screenshot or headless
     /// mode and no app-specific arguments.

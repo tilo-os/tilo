@@ -21,7 +21,10 @@ use tilo_ui_base::permissions::MemberId;
 
 use crate::application::{ComponentBehaviour, ComponentRunnerInputs, LaunchOption, MountIdentity};
 use crate::headless::Driver;
-use crate::launch::{LaunchArgs, LaunchError};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::launch::LaunchArgs;
+#[cfg(any(not(target_arch = "wasm32"), feature = "host"))]
+use crate::launch::LaunchError;
 use crate::storage::AppFiles;
 use crate::widget::{AppWidget, IconDescriptor};
 
@@ -487,7 +490,7 @@ pub(crate) fn stage(
         ))
     })?;
     driver
-        .wait_for_visuals(settle_bound())
+        .wait_for_visuals(crate::launch::capture_settle_bound())
         .map_err(|error| match scenario {
             Some(name) => LaunchError::Operation(format!(
                 "{} scenario {name:?} did not settle: {error}",
@@ -502,17 +505,4 @@ pub(crate) fn stage(
     }
     driver.relayout();
     Ok(())
-}
-
-/// How long a capture waits for its view's asynchronous work (a page render, a decode, a fixture
-/// read) before refusing to capture a placeholder. `TILO_CAPTURE_SETTLE_MS` shortens it.
-#[cfg(feature = "host")]
-fn settle_bound() -> tilo_process_services::time::Duration {
-    const SETTLE: tilo_process_services::time::Duration =
-        tilo_process_services::time::Duration::from_secs(30);
-    std::env::var("TILO_CAPTURE_SETTLE_MS")
-        .ok()
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .filter(|millis| *millis > 0)
-        .map_or(SETTLE, tilo_process_services::time::Duration::from_millis)
 }
