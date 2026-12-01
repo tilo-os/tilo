@@ -4,7 +4,7 @@
 //! The device is a laptop's own workspace service holding the workspace as a member copy, with
 //! its Files tree synced by the same tree sync and its content answered from the same content
 //! store a mounted folder uses. The files are copied into that folder one after another, through
-//! the filesystem the mount serves, as `cp` into a mounted folder copies them: each version is
+//! the requests the mount answers, as `cp` into a mounted folder copies them: each version is
 //! pushed to the server the moment it is the file's, while the tree sync takes the names out in
 //! batches as they land, and the server keeps what it is pushed, as it does for any member. Both
 //! run in this process and talk over loopback.
@@ -511,12 +511,16 @@ struct Copying {
     named: AtomicBool,
 }
 
+/// How much of a file each `write` a mount is asked carries: what the kernel hands a FUSE mount
+/// of a copy's writes at a time.
+const WRITE_SIZE: usize = 128 * 1024;
+
 /// Copy the plain copy's files into the laptop's folder one after another, as `cp` into a
-/// mounted folder does: each file is created, written and closed through the filesystem the
-/// mount serves ([`tilo_fs::QuickFS::apply_local_file`] makes the namespace changes a FUSE
-/// `create`, `write` and `release` make), which keeps its bytes in the content store, names it in
-/// the tree and tells the pushes its version the moment it is the file's. A copy still going at
-/// `until` stops there: the move has had what it was given.
+/// mounted folder does: each folder is made, and each file created, written and closed, by the
+/// requests the kernel makes of the mount for it, answered by the same code that answers them
+/// there. A close keeps the file's bytes in the content store and its version in the tree, and
+/// tells the pushes its version the moment it is the file's. A copy still going at `until` stops
+/// there: the move has had what it was given.
 fn copy_into_folder(
     fs: &tilo_fs::QuickFS,
     (from, names): (&Path, &[String]),
@@ -524,13 +528,47 @@ fn copy_into_folder(
     copying: &Copying,
     until: Instant,
 ) {
+    let pid = std::process::id();
+    let mut folders = std::collections::HashMap::<&str, u64>::new();
     for (name, path) in names.iter().zip(in_folder) {
         if Instant::now() >= until {
             return;
         }
+        let (folder, file) = path.split_once('/').expect("each file is in a folder");
+        let parent = match folders.get(folder) {
+            Some(parent) => *parent,
+            None => {
+                let made = fs
+                    .mkdir_request(pid, tilo_fs::namespace::ROOT_INO, folder.as_bytes(), 0o755)
+                    .unwrap_or_else(|errno| panic!("the folder makes {folder}: errno {errno}"))
+                    .ino
+                    .0;
+                folders.insert(folder, made);
+                made
+            }
+        };
         let bytes = std::fs::read(from.join(name)).unwrap();
-        fs.apply_local_file(Path::new(path), &bytes, tilo_fs::QuickFS::record_clock_ms())
-            .unwrap_or_else(|errno| panic!("the folder takes {path}: errno {errno}"));
+        let (created, handle) = fs
+            .create_request(
+                pid,
+                parent,
+                file.as_bytes(),
+                0o644,
+                libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
+            )
+            .unwrap_or_else(|errno| panic!("the folder creates {path}: errno {errno}"));
+        let ino = created.ino.0;
+        let mut offset = 0_u64;
+        for part in bytes.chunks(WRITE_SIZE) {
+            let written = fs
+                .write_request(ino, handle, offset, part)
+                .unwrap_or_else(|errno| panic!("the folder writes {path}: errno {errno}"));
+            offset = offset.saturating_add(u64::from(written));
+        }
+        fs.flush_request(pid, ino)
+            .unwrap_or_else(|errno| panic!("the folder closes {path}: errno {errno}"));
+        fs.release_request(ino, handle)
+            .unwrap_or_else(|errno| panic!("the folder releases {path}: errno {errno}"));
         copying.files.fetch_add(1, Ordering::Relaxed);
     }
 }

@@ -303,10 +303,6 @@ impl Filesystem for QuickFS {
         }
     }
 
-    #[allow(
-        clippy::significant_drop_tightening,
-        reason = "the FUSE create callback keeps authorization, creation, and returned attributes on one inode snapshot"
-    )]
     fn create(
         &self,
         req: &Request,
@@ -317,61 +313,16 @@ impl Filesystem for QuickFS {
         flags: i32,
         reply: ReplyCreate,
     ) {
-        let _answering = self.activity.begin();
-        note_request("create");
-        let _timing = OpTimer::new("create");
-        let Node::Tree(parent) = self.layout.node(parent.0) else {
-            reply.error(to_errno(EROFS));
-            return;
-        };
-        let parent = INodeNo(parent);
-        let writer =
-            match self.admit_writer(req.pid(), None, fs_protocol::file_action::verbs::NEW_FILE) {
-                Ok(writer) => writer,
-                Err(errno) => {
-                    reply.error(to_errno(errno));
-                    return;
-                }
-            };
-        let name_bytes = name.as_bytes();
-        if let Err(e) = self.check_new_name(parent.0, name_bytes) {
-            reply.error(to_errno(e));
-            return;
+        match self.create_request(req.pid(), parent.0, name.as_bytes(), mode & !umask, flags) {
+            Ok((attr, handle)) => reply.created(
+                &self.attr_ttl(TTL),
+                &self.presented_to(req, attr),
+                Generation(0),
+                FileHandle(handle),
+                self.open_cache_flags(attr.ino.0),
+            ),
+            Err(errno) => reply.error(to_errno(errno)),
         }
-        let ino = match self.create_for_write(parent.0, name_bytes, mode & !umask) {
-            Ok(created) => created,
-            Err(error) => {
-                reply.error(to_errno(error));
-                return;
-            }
-        };
-        let attr = self.ns().getattr(ino);
-        let Some(attr) = attr else {
-            reply.error(to_errno(EIO));
-            return;
-        };
-        self.publish();
-        drop(writer);
-        let handle = self.next_file_handle.fetch_add(1, Ordering::Relaxed);
-        let opened_path = self.ns().path_for(attr.ino.0);
-        if let Some(opened_path) = opened_path {
-            self.open_file_handles.lock_recover().insert(
-                handle,
-                OpenFileHandleState {
-                    ino: attr.ino.0,
-                    opened_path,
-                    writable: true,
-                    append: flags & libc::O_APPEND != 0,
-                },
-            );
-        }
-        reply.created(
-            &self.attr_ttl(TTL),
-            &self.presented_to(req, attr),
-            Generation(0),
-            FileHandle(handle),
-            self.open_cache_flags(ino),
-        );
     }
 
     fn write(
@@ -386,19 +337,7 @@ impl Filesystem for QuickFS {
         _lock_owner: Option<LockOwner>,
         reply: ReplyWrite,
     ) {
-        let _answering = self.activity.begin();
-        note_request("write");
-        let _timing = OpTimer::new("write");
-        let Node::Tree(ino) = self.layout.node(ino.0) else {
-            reply.error(to_errno(EISDIR));
-            return;
-        };
-        let ino = INodeNo(ino);
-        if let Err(e) = self.check_open_handle_access(ino.0, fh, Access::Write) {
-            reply.error(to_errno(e));
-            return;
-        }
-        match self.write_handle(ino.0, fh.0, offset, data) {
+        match self.write_request(ino.0, fh.0, offset, data) {
             Ok(written) => reply.written(written),
             Err(errno) => reply.error(to_errno(errno)),
         }
@@ -412,16 +351,7 @@ impl Filesystem for QuickFS {
         _lock_owner: LockOwner,
         reply: ReplyEmpty,
     ) {
-        let _answering = self.activity.begin();
-        note_request("flush");
-        let _timing = OpTimer::new("flush");
-        let Node::Tree(ino) = self.layout.node(ino.0) else {
-            reply.ok();
-            return;
-        };
-        let ino = INodeNo(ino);
-        let _writer = self.note_writer(req.pid());
-        match self.flush_inode(ino.0) {
+        match self.flush_request(req.pid(), ino.0) {
             Ok(()) => reply.ok(),
             Err(errno) => reply.error(to_errno(errno)),
         }
@@ -485,20 +415,9 @@ impl Filesystem for QuickFS {
         _flush: bool,
         reply: ReplyEmpty,
     ) {
-        let _answering = self.activity.begin();
-        note_request("release");
-        let _timing = OpTimer::new("release");
-        let Node::Tree(ino) = self.layout.node(ino.0) else {
-            reply.ok();
-            return;
-        };
-        let ino = INodeNo(ino);
-        if let Some(passthrough) = &self.passthrough {
-            passthrough.release(fh.0);
-        }
         // The kernel ignores release errors (close already returned flush's
         // result); the error is still reported for tracing.
-        match self.release_handle(ino.0, fh.0) {
+        match self.release_request(ino.0, fh.0) {
             Ok(()) => reply.ok(),
             Err(errno) => reply.error(to_errno(errno)),
         }
@@ -593,50 +512,14 @@ impl Filesystem for QuickFS {
         umask: u32,
         reply: ReplyEntry,
     ) {
-        let _answering = self.activity.begin();
-        note_request("mkdir");
-        let _timing = OpTimer::new("mkdir");
-        let Node::Tree(parent) = self.layout.node(parent.0) else {
-            reply.error(to_errno(EROFS));
-            return;
-        };
-        let parent = INodeNo(parent);
-        let _writer =
-            match self.admit_writer(req.pid(), None, fs_protocol::file_action::verbs::NEW_FOLDER) {
-                Ok(writer) => writer,
-                Err(errno) => {
-                    reply.error(to_errno(errno));
-                    return;
-                }
-            };
-        let name = name.as_bytes();
-        if let Err(e) = self.check_new_name(parent.0, name) {
-            reply.error(to_errno(e));
-            return;
-        }
-        let ino = match self.create_empty_dir(parent.0, name) {
-            Ok(created) => created,
-            Err(error) => {
-                reply.error(to_errno(error));
-                return;
-            }
-        };
-        if let Err(error) = self.set_mode(ino, mode & !umask) {
-            reply.error(to_errno(error));
-            return;
-        }
-        let attr = self.ns().getattr(ino);
-        match attr {
-            Some(attr) => {
-                self.publish();
-                reply.entry_with_ttls(
-                    &self.attr_ttl(TTL),
-                    &TTL,
-                    &self.presented_to(req, attr),
-                    Generation(0),
-                );
-            }
-            None => reply.error(to_errno(EIO)),
+        match self.mkdir_request(req.pid(), parent.0, name.as_bytes(), mode & !umask) {
+            Ok(attr) => reply.entry_with_ttls(
+                &self.attr_ttl(TTL),
+                &TTL,
+                &self.presented_to(req, attr),
+                Generation(0),
+            ),
+            Err(errno) => reply.error(to_errno(errno)),
         }
     }
 
@@ -1092,6 +975,129 @@ impl Filesystem for QuickFS {
         } else {
             reply.data(&buf);
         }
+    }
+}
+
+/// The requests a program's writes into a mounted folder make, as the mount answers them: each
+/// FUSE callback above is the kernel's way in to one of these, and anything that writes as `cp`
+/// into the folder does (a measurement of the mount, say) goes through the same steps. Inodes are
+/// the kernel's, and `pid` is the process that asked.
+impl QuickFS {
+    /// `mkdir` of `name` in the folder `parent`, with the permission bits `mode` (the umask
+    /// already applied): the new folder's attributes.
+    ///
+    /// # Errors
+    /// The errno the request is answered with.
+    pub fn mkdir_request(
+        &self,
+        pid: u32,
+        parent: u64,
+        name: &[u8],
+        mode: u32,
+    ) -> Result<FileAttr, i32> {
+        let _answering = self.activity.begin();
+        note_request("mkdir");
+        let _timing = OpTimer::new("mkdir");
+        let Node::Tree(parent) = self.layout.node(parent) else {
+            return Err(EROFS);
+        };
+        let _writer = self.admit_writer(pid, None, fs_protocol::file_action::verbs::NEW_FOLDER)?;
+        self.check_new_name(parent, name)?;
+        let ino = self.create_empty_dir(parent, name)?;
+        self.set_mode(ino, mode)?;
+        let attr = self.ns().getattr(ino).ok_or(EIO)?;
+        self.publish();
+        Ok(attr)
+    }
+
+    /// `create` of the file `name` in the folder `parent`, with the permission bits `mode` (the
+    /// umask already applied), opened with `flags`: the new file's attributes and the handle it
+    /// is open by.
+    ///
+    /// # Errors
+    /// The errno the request is answered with.
+    pub fn create_request(
+        &self,
+        pid: u32,
+        parent: u64,
+        name: &[u8],
+        mode: u32,
+        flags: i32,
+    ) -> Result<(FileAttr, u64), i32> {
+        let _answering = self.activity.begin();
+        note_request("create");
+        let _timing = OpTimer::new("create");
+        let Node::Tree(parent) = self.layout.node(parent) else {
+            return Err(EROFS);
+        };
+        let writer = self.admit_writer(pid, None, fs_protocol::file_action::verbs::NEW_FILE)?;
+        self.check_new_name(parent, name)?;
+        let ino = self.create_for_write(parent, name, mode)?;
+        let attr = self.ns().getattr(ino).ok_or(EIO)?;
+        self.publish();
+        drop(writer);
+        let handle = self.next_file_handle.fetch_add(1, Ordering::Relaxed);
+        let opened_path = self.ns().path_for(attr.ino.0);
+        if let Some(opened_path) = opened_path {
+            self.open_file_handles.lock_recover().insert(
+                handle,
+                OpenFileHandleState {
+                    ino: attr.ino.0,
+                    opened_path,
+                    writable: true,
+                    append: flags & libc::O_APPEND != 0,
+                },
+            );
+        }
+        Ok((attr, handle))
+    }
+
+    /// `write` of `data` at `offset` through the handle `fh` of `ino`: how many bytes it took.
+    ///
+    /// # Errors
+    /// The errno the request is answered with.
+    pub fn write_request(&self, ino: u64, fh: u64, offset: u64, data: &[u8]) -> Result<u32, i32> {
+        let _answering = self.activity.begin();
+        note_request("write");
+        let _timing = OpTimer::new("write");
+        let Node::Tree(ino) = self.layout.node(ino) else {
+            return Err(EISDIR);
+        };
+        self.check_open_handle_access(ino, FileHandle(fh), Access::Write)?;
+        self.write_handle(ino, fh, offset, data)
+    }
+
+    /// `flush` of `ino`, as each `close` of a descriptor of it asks: its written bytes become its
+    /// version.
+    ///
+    /// # Errors
+    /// The errno the request is answered with: what `close` returns.
+    pub fn flush_request(&self, pid: u32, ino: u64) -> Result<(), i32> {
+        let _answering = self.activity.begin();
+        note_request("flush");
+        let _timing = OpTimer::new("flush");
+        let Node::Tree(ino) = self.layout.node(ino) else {
+            return Ok(());
+        };
+        let _writer = self.note_writer(pid);
+        self.flush_inode(ino)
+    }
+
+    /// `release` of the handle `fh` of `ino`, once no descriptor holds it.
+    ///
+    /// # Errors
+    /// The errno the request is answered with, which the kernel does not pass on.
+    pub fn release_request(&self, ino: u64, fh: u64) -> Result<(), i32> {
+        let _answering = self.activity.begin();
+        note_request("release");
+        let _timing = OpTimer::new("release");
+        let Node::Tree(ino) = self.layout.node(ino) else {
+            return Ok(());
+        };
+        if let Some(passthrough) = &self.passthrough {
+            passthrough.release(fh);
+        }
+        self.release_handle(ino, fh)
     }
 }
 
