@@ -271,20 +271,32 @@ pub(crate) async fn entered_while_running(
             cert: device.cert.clone(),
             signer: workspaces.signer(),
         }));
-    let entered = entered_here(workspaces, device).await?;
+    let workspace = WorkspaceId::parse(&device.workspace)
+        .ok_or_else(|| format!("the login names no workspace: {}", device.workspace))?;
     // The session this device's service lent takes the workspace in as its host answers the
     // address it keeps it at, which is told here as it is kept. A copy the host does not take in
     // is the login's to say, not one to pass over: the person's list reads what the part keeps.
-    let workspace = WorkspaceId::parse(&device.workspace)
-        .ok_or_else(|| format!("the login names no workspace: {}", device.workspace))?;
-    let kept = workspaces.kept_within(workspace, ENTER_WITHIN).await;
-    entered.close();
-    if !kept {
-        return Err(format!(
-            "the workspace {workspace} this computer logged into is not kept here yet: the \
-             device keeping it did not answer within {} seconds",
-            ENTER_WITHIN.as_secs()
-        ));
+    let entering = async {
+        let entered = entered_here(workspaces, device).await?;
+        let kept = workspaces.kept_within(workspace, ENTER_WITHIN).await;
+        entered.close();
+        if kept {
+            Ok(())
+        } else {
+            Err(format!(
+                "the workspace {workspace} this computer logged into is not kept here yet: the \
+                 device keeping it did not answer within {} seconds",
+                ENTER_WITHIN.as_secs()
+            ))
+        }
+    };
+    // The device the login names may have handed the workspace to this one, before this entry
+    // or while it waits: that device serves it no more, and this one serves it itself. Its
+    // answer says nothing of what this device holds, so the entry ends there, as
+    // [`taken_in`] ends its wait.
+    tokio::select! {
+        entered = entering => entered?,
+        () = served_here(workspaces, workspace) => {}
     }
     list_the_persons_workspaces(Arc::clone(workspaces), cert.clone(), device.clone()).await;
     Ok(())
@@ -412,6 +424,22 @@ async fn taken_in(workspaces: &Arc<ServiceWorkspaces>, device: &Device, own: &st
     };
     entered.close();
     (admitted, held)
+}
+
+/// Answer once this device serves `workspace` itself, which it may already: it was handed here,
+/// and keeps it as its own rather than as a member copy synced with another device. Told by the
+/// workspaces this device holds, so a hand-over between two reads wakes it.
+async fn served_here(workspaces: &Arc<ServiceWorkspaces>, workspace: WorkspaceId) {
+    let mut holds = workspaces.holds_changed();
+    loop {
+        // Subscribed before the read: a hand-over between the two is not missed.
+        if workspaces.keeps_now(workspace) && !workspaces.holds(workspace) {
+            return;
+        }
+        if holds.changed().await.is_err() {
+            return std::future::pending().await;
+        }
+    }
 }
 
 /// Answer once this device keeps `own`, which it may already: what ends a wait on a device that

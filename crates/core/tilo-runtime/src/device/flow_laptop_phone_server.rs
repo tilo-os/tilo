@@ -110,6 +110,8 @@ struct Daemon {
     tickets: Tickets,
     entered: tilo_session_client::device::Device,
     router: iroh::protocol::Router,
+    /// The login it entered with, naming the server.
+    login: tilo_device_identity::login::Device,
 }
 
 /// The daemon of the device `key`, `cert`, logged in to `workspace` on `server`, keeping what it
@@ -161,7 +163,7 @@ async fn daemon(
         Some(Arc::new(super::home::Home::new(
             Arc::clone(&own),
             cert.clone(),
-            Some(login),
+            Some(login.clone()),
         ))),
         Arc::new(|| Ok(None)),
         None,
@@ -183,6 +185,7 @@ async fn daemon(
         tickets,
         entered,
         router,
+        login,
     }
 }
 
@@ -1526,6 +1529,77 @@ async fn a_removed_server_is_told_it_was_removed_and_servers_add_brings_it_back(
     let _ = laptop.router.shutdown().await;
     laptop.entered.close();
     server.shutdown().await;
+}
+
+/// A machine its person's server handed the workspace its login named to serves that workspace
+/// itself: entering it again ends here, with no answer owed by the server, which may serve it no
+/// more. Waiting on the server instead failed each entry at its deadline, again and again, while
+/// the machine already held all of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_login_whose_workspace_was_handed_here_enters_here() {
+    let (root, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+    let (server_key, server_cert) = enrol(&root, "the-server", DeviceCapabilities::member());
+    let (machine_key, machine_cert) = enrol(&root, "machine", DeviceCapabilities::primary());
+    let state = tempfile::tempdir().unwrap();
+    let server = crate::device::keep::server::KeptServer::start(
+        test_server::on_loopback_relay(tilo_server_protocol::config::ServerConfig::loopback()),
+        state.path().join("server"),
+        crate::device::keep::server::ServerIdentity {
+            user_public_key: root.verifying_key().to_bytes(),
+            device_signing_key: server_key,
+            device_cert: server_cert.clone(),
+            revocations: RevocationList::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let hosted = server
+        .workspaces()
+        .expect("the server has workspaces")
+        .clone();
+    let studio = hosted.create("Studio").await.unwrap().workspace;
+    let machine = daemon(
+        &state.path().join("machine"),
+        (&machine_key, &machine_cert),
+        (&server, &server_cert),
+        &studio,
+        true,
+    )
+    .await;
+    let line = serde_json::to_string(&tilo_server_protocol::web::PageHost {
+        server_cert: machine_cert.clone(),
+        address: Some(tilo_server_protocol::web::PageHostAddress {
+            endpoint_addr: machine.own.endpoint().addr(),
+            relay_url: None,
+            web: None,
+        }),
+        origin: None,
+    })
+    .expect("a host line writes as JSON");
+    hosted
+        .add_server(&studio, &line, tilo_peer_state::CopyRole::KeyHolder)
+        .await
+        .expect("the server hands the studio to the machine");
+    let id = tilo_desktop_model::WorkspaceId::parse(&studio).expect("the studio's id");
+    tilo_test_env::within("the machine serves the studio itself", async {
+        while !machine.own.keeps_now(id) || machine.own.holds(id) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    // The server is away from now on: nothing the machine asks of it is answered.
+    machine.entered.close();
+    server.shutdown().await;
+
+    // An entry that waited on the server would fail at its deadline, and the daemon would ask
+    // again and again: it ends here, as the machine serves the studio.
+    tilo_test_env::within(
+        "the machine enters the studio it serves",
+        crate::device::home::entered_while_running(&machine.own, &machine_cert, &machine.login),
+    )
+    .await
+    .expect("the machine enters the studio it serves");
+    let _ = machine.router.shutdown().await;
 }
 
 /// A server the workspace admitted by invitation, and then removed, leaves its roster no more:
