@@ -631,6 +631,14 @@ fn build_package(dir: &Path, out: &Path) -> Vec<(String, PathBuf)> {
 
 /// Install the package `tapp` into the store `store`, as a person installs one they downloaded.
 pub(crate) fn install_tapp(tapp: &Path, store: &Path) {
+    // Share the run's AOT-compiled module cache across test processes whenever installing into a
+    // device's `<data>/tilo-apps` store: otherwise each test's isolated `TempDir` cold-compiles
+    // `so.tilo.shell` and the seeded apps through Cranelift from scratch (~8-30s per test).
+    if store.file_name().is_some_and(|name| name == "tilo-apps")
+        && let Some(data) = store.parent()
+    {
+        share_compiled(data);
+    }
     let source = tapp.display().to_string();
     package_store::PackageStore::at(store)
         .install(
