@@ -71,9 +71,24 @@ def application_entries(repo):
                         'package': cargo['package']['name'],
                         'binary': entry[4:], 'release': release,
                         'pins': required_runtimes(package)})
-    if not entries or len({entry['release'] for entry in entries}) != 1:
+    # Every app may be a tilolang package, so the source can author no native app at all.
+    if len({entry['release'] for entry in entries}) > 1:
         raise ValueError('apps+runtime must share one authored toolkit release')
     return entries
+
+
+def toolkit_release(entries, plan):
+    """The Tilo runtime release the assembly bakes: the one its native apps name, else the one
+    the plan's catalogue names, which every tilolang package of the image runs on."""
+    releases = {entry['release'] for entry in entries}
+    if not releases and plan is not None:
+        releases = {app.get('runtime', '') for app in plan.get('catalog', [])}
+    if len(releases) != 1:
+        raise ValueError('apps+runtime must share one authored toolkit release')
+    release = releases.pop()
+    if not re.fullmatch(r'tilo-runtime/[0-9A-Za-z.-]+', release):
+        raise ValueError('apps+runtime requires an authored toolkit release')
+    return release.split('/')[1]
 
 
 def applications(repo):
@@ -412,7 +427,7 @@ def assemble_inside(args):
     version_file = stage / 'work/runtime-version'
     run([str(bundle), 'key', 'generate', '--out', str(identity)])
     try:
-        command = [str(bundle), 'build', '--release', entries[0]['release'].split('/')[1],
+        command = [str(bundle), 'build', '--release', toolkit_release(entries, args.plan),
                    '--arch', platform.machine(), '--from', '/',
                    '--identity', str(identity), '--out-root', '/usr/lib/tilo-runtime',
                    '--version-out', str(version_file)]
@@ -539,7 +554,7 @@ def cohort_entries(repo, sources, app=None):
                for entry in entries}
     cohort = [entry for entry in entries if not missing[entry['dir']]]
     left_out = [(entry, missing[entry['dir']]) for entry in entries if missing[entry['dir']]]
-    if not cohort:
+    if entries and not cohort:
         raise ValueError('no application in the cohort has the runtime it requires')
     return cohort, left_out
 

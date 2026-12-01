@@ -62,7 +62,8 @@ printf '[[entry]]\\nid="so.tilo.settings"\\n' >> "$TILO_APPS_DATA_DIR/registry.t
     def test_prebuilt_app_is_verified_then_installed_and_kept_once(self):
         result, archives, calls = self.exercise()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls, ['verify', 'inspect', 'install'])
+        # Its identity is read, then the runtimes it names, which install before it does.
+        self.assertEqual(calls, ['verify', 'inspect', 'inspect', 'install'])
         self.assertEqual(archives, [], 'the store keeps a second copy of an app')
 
     def test_a_retired_export_variable_adds_no_archive(self):

@@ -30,6 +30,17 @@ def authored_app(repo, name, pins=()):
         f'runtime = "tilo-runtime/2026.07"\n{required}\n[entrypoint]\nbin = "bin/{name}"\n')
 
 
+def native_graph(directory, names=('discord', 'notes')):
+    """A throwaway source graph of native apps, with this checkout's profiles: the
+    checkout itself may author none, every app of it a tilolang package."""
+    repo = Path(directory) / 'repo'
+    repo.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        authored_app(repo, name)
+    shutil.copy(SOURCE.parents[2] / 'Cargo.toml', repo / 'Cargo.toml')
+    return repo
+
+
 class SourceMembership(unittest.TestCase):
     def test_the_signed_membership_is_exactly_the_cohort(self):
         with tempfile.TemporaryDirectory(prefix='source-membership-') as name:
@@ -260,7 +271,10 @@ class AssemblyNamespaces(unittest.TestCase):
             os.umask(previous)
 
     def test_selected_app_uses_the_same_catalogue_and_rejects_escape(self):
-        repo = SOURCE.parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            self.selected_app_uses_the_same_catalogue(native_graph(directory))
+
+    def selected_app_uses_the_same_catalogue(self, repo):
         rows = ASSEMBLER.applications(repo)
         selected = ASSEMBLER.named_applications(repo, None, 'discord')
         self.assertEqual(len(selected), 1)
@@ -275,9 +289,10 @@ class AssemblyNamespaces(unittest.TestCase):
             stage = Path(directory)
             (stage / 'work').mkdir()
             (stage / 'work/runtime-version').write_text('2026.07+native.' + 'a' * 32)
+            repo = native_graph(directory)
             cohort = ','.join(entry['dir']
-                              for entry in ASSEMBLER.named_applications(SOURCE.parents[2], None))
-            args = SimpleNamespace(repo=SOURCE.parents[2], target_dir=stage, stage=stage,
+                              for entry in ASSEMBLER.named_applications(repo, None))
+            args = SimpleNamespace(repo=repo, target_dir=stage, stage=stage,
                                    profile='thin-app', app=None, cohort=cohort,
                                    plan=None, app_plan=None)
             with patch.object(ASSEMBLER, 'run') as run:
@@ -299,9 +314,26 @@ class AssemblyNamespaces(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs['env']['COHORT_APPS'], 'discord')
 
     def test_catalogue_uses_all_native_manifests_and_one_release(self):
-        rows = ASSEMBLER.applications(SOURCE.parents[2])
-        self.assertEqual(len(rows), len(list((SOURCE.parents[2]/'apps').glob('*/tilo-app.toml'))))
-        self.assertEqual(len({row[2] for row in rows}), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            repo = native_graph(directory)
+            rows = ASSEMBLER.applications(repo)
+            self.assertEqual(len(rows), len(list((repo / 'apps').glob('*/tilo-app.toml'))))
+            self.assertEqual({row[2] for row in rows}, {'tilo-runtime/2026.07'})
+            manifest = repo / 'apps/notes/tilo-app.toml'
+            manifest.write_text(manifest.read_text().replace('2026.07', '2026.10'))
+            with self.assertRaisesRegex(ValueError, 'one authored toolkit release'):
+                ASSEMBLER.applications(repo)
+
+    def test_a_source_of_only_tilolang_packages_bakes_the_release_its_plan_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(ASSEMBLER.applications(native_graph(directory, names=())), [])
+        plan = {'catalog': [{'runtime': 'tilo-runtime/2026.07'}, {'runtime': 'tilo-runtime/2026.07'}]}
+        self.assertEqual(ASSEMBLER.toolkit_release([], plan), '2026.07')
+        with self.assertRaisesRegex(ValueError, 'one authored toolkit release'):
+            ASSEMBLER.toolkit_release([], None)
+        with self.assertRaisesRegex(ValueError, 'one authored toolkit release'):
+            ASSEMBLER.toolkit_release([], {'catalog': [{'runtime': 'tilo-runtime/2026.07'},
+                                                      {'runtime': 'tilo-runtime/2026.10'}]})
 
 
 class EngineRuntimeShips(unittest.TestCase):
@@ -580,7 +612,7 @@ class TilolangPackages(unittest.TestCase):
             plan_path = stage / 'work/app-plan.json'
             plan_path.write_text(json.dumps(self.PLAN))
             args = SimpleNamespace(
-                repo=SOURCE.parents[2], target_dir=stage, stage=stage,
+                repo=native_graph(directory), target_dir=stage, stage=stage,
                 profile='thin-app', features='', app=None, cohort='discord',
                 plan=self.PLAN, app_plan=plan_path)
             with patch.object(ASSEMBLER, 'run') as run:
