@@ -12,6 +12,14 @@ use super::super::fixtures::{hosting_device, test_host};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_burst_of_asks_to_replay_runs_one_replay_and_one_after_it() {
+    // Every app surface that arrives in the process asks each workspace it follows to replay, so
+    // another test declaring its app would add replays to this count: none runs beside it.
+    if !tilo_test_env::in_own_process_here(
+        module_path!(),
+        "a_burst_of_asks_to_replay_runs_one_replay_and_one_after_it",
+    ) {
+        return;
+    }
     let scratch = tempfile::tempdir().unwrap();
     let (key, cert) = hosting_device();
     let host = test_host(scratch.path(), &key, &cert).await;
