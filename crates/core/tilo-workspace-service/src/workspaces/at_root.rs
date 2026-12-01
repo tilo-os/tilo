@@ -543,26 +543,38 @@ impl Workspaces {
 
     /// Whether the person's servers record lists `device` because one of the person's own devices
     /// wrote it there: their own press, or a `server add` they ran, which their root certified.
-    /// The record's entry is read with the author of the change that wrote it, never with a field
-    /// it states about itself: a listing written by an agent, an app or the server itself is no
-    /// listing the person made, and is no site of theirs.
+    /// The entry's author is the device whose signed write carried the change that made it, as
+    /// the record's history keeps that write: never the change's Automerge actor, which whoever
+    /// writes a change sets, nor a field the entry states about itself. A listing written by an
+    /// agent, an app or the server itself is no listing the person made, and is no site of
+    /// theirs.
     async fn listed_by_a_person_device(&self, person: [u8; 32], device: [u8; 32]) -> bool {
-        let Ok(Some(bytes)) = crate::workspaces::person_workspace::document_on(
-            self,
-            &person_workspace_id(&person),
-            crate::workspaces::servers::SERVERS,
-        )
-        .await
+        let own = person_workspace_id(&person);
+        let (app, record) = crate::workspaces::servers::SERVERS;
+        let Ok(Some(bytes)) =
+            crate::workspaces::person_workspace::document_on(self, &own, (app, record)).await
         else {
             return false;
         };
-        let Ok(doc) = automerge::AutoCommit::load(&bytes) else {
+        let Ok(mut doc) = automerge::AutoCommit::load(&bytes) else {
             return false;
         };
-        let Some(actor) = listed_by(&doc, device) else {
+        let Some(made) = listing_change(&mut doc, device) else {
             return false;
         };
-        let Ok(writer) = <[u8; 32]>::try_from(actor.to_bytes()) else {
+        let Ok(Some(history)) = self
+            .record_history(
+                &own,
+                (
+                    <crate::workspaces::servers::Servers as tilo_resource::Resource>::KIND,
+                    record,
+                ),
+            )
+            .await
+        else {
+            return false;
+        };
+        let Some(writer) = signer_of(&history, made) else {
             return false;
         };
         let now = tilo_clock::unix_now_ns();
@@ -1151,9 +1163,45 @@ fn is_member(summary: &WorkspaceSummary, person: [u8; 32]) -> bool {
         .any(|member| member.root() == Some(person) && !member.removed)
 }
 
-/// The actor that made the servers record's listing of the server `device`: the change that
-/// wrote the entry there. `None` where the record lists none, which no author made.
-fn listed_by(doc: &automerge::AutoCommit, device: [u8; 32]) -> Option<automerge::ActorId> {
+/// The change that made the servers record's listing of the server `device`, by its hash: the
+/// one holding the operation that put the entry there. `None` where the record lists none.
+fn listing_change(
+    doc: &mut automerge::AutoCommit,
+    device: [u8; 32],
+) -> Option<automerge::ChangeHash> {
+    let (counter, actor) = listed_by(doc, device)?;
+    doc.get_changes(&[])
+        .into_iter()
+        .find(|change| {
+            let start = change.start_op().get();
+            change.actor_id() == &actor
+                && (start..start.saturating_add(u64::try_from(change.len()).unwrap_or(u64::MAX)))
+                    .contains(&counter)
+        })
+        .map(|change| change.hash())
+}
+
+/// The device whose signed write first carried the change `made` into the record `history`
+/// keeps: the write's verified signer, as the store admitted it. `None` where no write the
+/// history keeps carries it, as for a change only the record's unsigned base holds.
+fn signer_of(
+    history: &tilo_peer_state::OpenedHistory,
+    made: automerge::ChangeHash,
+) -> Option<[u8; 32]> {
+    history.writes.iter().find_map(|write| {
+        let (collab_types::DocumentMutation::Snapshot(bytes)
+        | collab_types::DocumentMutation::Incremental(bytes)) = write.mutation.as_ref().ok()?;
+        tilo_automerge_isolate::parse_changes(bytes)
+            .ok()?
+            .iter()
+            .any(|change| change.hash() == made)
+            .then_some(write.author)
+    })
+}
+
+/// The operation that made the servers record's listing of the server `device`, by its counter
+/// and actor. `None` where the record lists none, which no author made.
+fn listed_by(doc: &automerge::AutoCommit, device: [u8; 32]) -> Option<(u64, automerge::ActorId)> {
     use automerge::ReadDoc as _;
     let (automerge::Value::Object(automerge::ObjType::Map), servers) =
         doc.get(automerge::ROOT, "servers").ok()??
@@ -1170,7 +1218,7 @@ fn listed_by(doc: &automerge::AutoCommit, device: [u8; 32]) -> Option<automerge:
         return None;
     };
     match entry {
-        automerge::ObjId::Id(_, actor, _) => Some(actor),
+        automerge::ObjId::Id(counter, actor, _) => Some((counter, actor)),
         automerge::ObjId::Root => None,
     }
 }

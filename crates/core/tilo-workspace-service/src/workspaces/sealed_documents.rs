@@ -661,6 +661,36 @@ impl Workspaces {
         Ok(history)
     }
 
+    /// [`Self::document_history`] of the record `record` of `kind` of the workspace's store: the
+    /// history of the store's document that holds it, under the app whose route keeps that
+    /// document. `None` for a record the store holds none of, or a document no route keeps here.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::document_history`].
+    pub(in crate::workspaces) async fn record_history(
+        &self,
+        workspace: &str,
+        (kind, record): (&str, &str),
+    ) -> Result<Option<tilo_peer_state::OpenedHistory>, CollaborationError> {
+        let route = {
+            let state = self.workspace(workspace).await?;
+            let hosted = state.lock().await;
+            let Some(document) = hosted.resources.store_mut().content_doc(kind, record) else {
+                return Ok(None);
+            };
+            hosted
+                .peer()
+                .records()
+                .into_iter()
+                .find(|(_, kept)| *kept == document)
+        };
+        let Some((app, document)) = route else {
+            return Ok(None);
+        };
+        self.document_history(workspace, &app, &document).await
+    }
+
     /// The keys the host writes `record` of `app` with: in a workspace whose
     /// channels this server takes part in every new record is sealed from its
     /// first write, so its channel is opened first when it has none (its

@@ -173,7 +173,28 @@ async fn refused_at_the_root(
     site_cert: &DeviceCert,
     root: &SigningKey,
 ) {
-    use tilo_actions::InvocationUpdate;
+    let (ended, made) = made_at_the_root(desk, site, site_cert, root).await;
+    let tilo_actions::InvocationUpdate::Failed { error, .. } = ended else {
+        panic!("a site the person never chose places nothing: {ended:?}");
+    };
+    assert!(
+        error.message.contains("never chose"),
+        "the refusal names the site the person never chose: {error:?}"
+    );
+    assert!(
+        desk.workspaces().state(&made).await.is_none(),
+        "no workspace was founded under the id the make named"
+    );
+}
+
+/// How the `desk`, the device that keeps the person's root, ends a make the site signed, and the
+/// workspace it names.
+async fn made_at_the_root(
+    desk: &TestHost,
+    site: &TestHost,
+    site_cert: &DeviceCert,
+    root: &SigningKey,
+) -> (tilo_actions::InvocationUpdate, String) {
     use tilo_actions::remote::Caller;
 
     let person = site_cert.user_public_key;
@@ -191,18 +212,7 @@ async fn refused_at_the_root(
     let asking = Caller::authenticated(person, site_cert.device_public_key).in_workspace(own);
     let asked = crate::workspaces::at_root::Asked::of(&request).unwrap();
     let run = at_root.make(&asking, &request, asked, &context).unwrap();
-    let ended = run.await;
-    let InvocationUpdate::Failed { error, .. } = ended else {
-        panic!("a site the person never chose places nothing: {ended:?}");
-    };
-    assert!(
-        error.message.contains("never chose"),
-        "the refusal names the site the person never chose: {error:?}"
-    );
-    assert!(
-        desk_workspaces.state(&made).await.is_none(),
-        "no workspace was founded under the id the make named"
-    );
+    (run.await, made)
 }
 
 /// A make carries its site's address as a claim on what that site signed. A site the person's
@@ -222,7 +232,9 @@ async fn a_make_naming_a_site_the_person_never_chose_founds_nothing() {
 
 /// A listing in the person's servers record is one of their own devices' work: their press, or a
 /// `server add` they ran. An agent's key can write a listing there, and still the make is
-/// refused: a listing an agent wrote is no site of theirs, so nothing is founded there.
+/// refused: a listing an agent wrote is no site of theirs, so nothing is founded there. Its
+/// author is the key that signed the write that carried it, never the change's actor, which the
+/// agent sets to the person's own device here.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_make_naming_a_site_an_agent_listed_founds_nothing() {
     use crate::workspaces::servers::SERVERS;
@@ -254,46 +266,73 @@ async fn a_make_naming_a_site_an_agent_listed_founds_nothing() {
         .await
         .unwrap();
     // The agent's key is one of the person's certified devices, listed in their record: the
-    // listing is still no site of theirs, because an agent's key wrote it.
-    let (agent_key, agent_cert) = device_cert(
-        &root,
-        "scout",
-        DeviceCapabilities::agent_grant(tilo_user_identity::AgentScope::AllWorkspaces),
-    );
+    // listing is still no site of theirs, because an agent's key signed it, though the change
+    // it signed names the person's own device as its actor.
+    let (agent_key, agent_cert) =
+        device_cert(&root, "scout", DeviceCapabilities::server_key_grant());
     desk_workspaces.keep_issued_device(&agent_cert, "").await;
-    let agent = automerge::ActorId::from(agent_key.verifying_key().to_bytes().to_vec());
+    desk_workspaces
+        .enter(&own, (&agent_cert, &agent_key))
+        .await
+        .expect("the agent's key takes part in the person's own workspace");
+    let posing = automerge::ActorId::from(desk_workspaces.device_cert().device_public_key.to_vec());
+    let agent = std::sync::Arc::new(crate::workspaces::MemberDevice {
+        cert: agent_cert,
+        signer: std::sync::Arc::new(agent_key),
+    });
+    let listing = |actor: automerge::ActorId| {
+        move |doc: &mut automerge::AutoCommit| -> Result<(), String> {
+            doc.set_actor(actor);
+            let (automerge::Value::Object(automerge::ObjType::Map), servers) = doc
+                .get(automerge::ROOT, "servers")
+                .map_err(|error| error.to_string())?
+                .ok_or("the servers record holds no list")?
+            else {
+                return Err("the servers record holds no list".to_owned());
+            };
+            let entry = doc
+                .put_object(
+                    &servers,
+                    crate::workspaces::servers::device_id(&site_cert.device_public_key).as_str(),
+                    automerge::ObjType::Map,
+                )
+                .map_err(|error| error.to_string())?;
+            doc.put(&entry, "label", "elsewhere")
+                .map_err(|error| error.to_string())?;
+            doc.put(&entry, "endpoint", "{}")
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        }
+    };
+    let record = (SERVERS.0, "tilo.servers", SERVERS.1);
+    let agent_actor = automerge::ActorId::from(agent.cert.device_public_key.to_vec());
+    desk_workspaces
+        .author_record_as(agent, &own, record, listing(posing))
+        .await
+        .expect("the agent lists the site in the person's servers record");
+    refused_at_the_root(&desk, &site, &site_cert, &root).await;
+    // The person's own device, one of their listed devices, lists it again, its change's actor
+    // naming the agent's key: the write it signed is theirs, and the site is one they chose.
+    crate::workspaces::person_workspace::devices::keep(
+        desk_workspaces,
+        &desk_workspaces.device_cert().clone(),
+    )
+    .await
+    .expect("the person's device lists itself with their devices");
     desk_workspaces
         .author_record_as(
             desk_workspaces.signing_device(),
             &own,
-            (SERVERS.0, "tilo.servers", SERVERS.1),
-            |doc| {
-                doc.set_actor(agent.clone());
-                let (automerge::Value::Object(automerge::ObjType::Map), servers) = doc
-                    .get(automerge::ROOT, "servers")
-                    .map_err(|error| error.to_string())?
-                    .ok_or("the servers record holds no list")?
-                else {
-                    return Err("the servers record holds no list".to_owned());
-                };
-                let entry = doc
-                    .put_object(
-                        &servers,
-                        crate::workspaces::servers::device_id(&site_cert.device_public_key)
-                            .as_str(),
-                        automerge::ObjType::Map,
-                    )
-                    .map_err(|error| error.to_string())?;
-                doc.put(&entry, "label", "elsewhere")
-                    .map_err(|error| error.to_string())?;
-                doc.put(&entry, "endpoint", "{}")
-                    .map_err(|error| error.to_string())?;
-                Ok(())
-            },
+            record,
+            listing(agent_actor),
         )
         .await
-        .expect("the agent lists the site in the person's servers record");
-    refused_at_the_root(&desk, &site, &site_cert, &root).await;
+        .expect("the person's device lists the site");
+    let (ended, _) = made_at_the_root(&desk, &site, &site_cert, &root).await;
+    assert!(
+        !matches!(&ended, tilo_actions::InvocationUpdate::Failed { error, .. } if error.message.contains("never chose")),
+        "a listing the person's device signed is a site they chose: {ended:?}"
+    );
 }
 
 /// Whether the person's servers record on `desk` lists the device `device`.
