@@ -90,10 +90,7 @@ getrandom-6f8ce4dd05d13bba = { package = "getrandom", version = "0.2", default-f
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng", "wasm_js"] }
 ghash = { version = "0.6", default-features = false, features = ["zeroize"] }
 group = { version = "0.13", default-features = false, features = ["alloc"] }
-guillotiere = { version = "0.7", default-features = false, features = ["std"] }
-half = { version = "2", default-features = false, features = ["num-traits"] }
 hashbrown-9067fe90e8c1f593 = { package = "hashbrown", version = "0.17" }
-hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16" }
 hayro = { version = "0.7" }
 hayro-cmap = { version = "0.1", default-features = false, features = ["embed-cmaps"] }
 hayro-interpret = { version = "0.7", default-features = false, features = ["embed-cmaps", "embed-fonts"] }
@@ -135,7 +132,6 @@ miniz_oxide = { version = "0.8", features = ["simd"] }
 mio = { version = "1", features = ["net", "os-ext"] }
 ml-kem = { version = "0.3", features = ["hazmat"] }
 moka = { version = "0.12", features = ["sync"] }
-naga = { version = "29", features = ["wgsl-in"] }
 nom = { version = "7" }
 num-bigint = { version = "0.4" }
 num-integer = { version = "0.1", features = ["i128"] }
@@ -184,8 +180,7 @@ rustix-dff4ba8e3ae991db = { package = "rustix", version = "1", features = ["even
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 scopeguard = { version = "1" }
-sec1-c38e5c1d305a1b54 = { package = "sec1", version = "0.8", features = ["ctutils", "pem", "std", "subtle"] }
-sec1-ca01ad9e24f5d932 = { package = "sec1", version = "0.7", features = ["pem", "std", "subtle"] }
+sec1 = { version = "0.7", features = ["pem", "std", "subtle"] }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
 serde_core = { version = "1", features = ["alloc", "rc"] }
 serde_json = { path = "../../vendor/serde_json", features = ["alloc", "preserve_order", "raw_value"] }
@@ -216,8 +211,6 @@ syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-trai
 syntect = { version = "5", default-features = false, features = ["plist-load", "regex-fancy", "yaml-load"] }
 tantivy = { version = "0.27", default-features = false, features = ["mmap"] }
 thiserror = { version = "2" }
-tilo-vello-encoding = { path = "../../vendor/vello_encoding", default-features = false, features = ["bump_estimate"] }
-tilo-wgpu = { path = "../../vendor/wgpu", features = ["custom", "noop"] }
 time = { version = "0.3", features = ["local-offset", "macros", "serde-well-known"] }
 tiny-skia-path = { version = "0.12" }
 tinystr = { version = "0.8", features = ["serde", "zerovec"] }
@@ -240,7 +233,6 @@ usvg = { version = "0.47" }
 uuid = { version = "1", features = ["serde", "v4", "v5", "v7"] }
 wasm-encoder = { version = "0.252" }
 web-time = { version = "1", default-features = false, features = ["serde"] }
-wgpu-types = { version = "29", default-features = false, features = ["std", "web"] }
 winnow = { version = "0.7" }
 writeable = { version = "0.6", default-features = false, features = ["alloc"] }
 x25519-dalek = { version = "3", features = ["static_secrets"] }
@@ -331,10 +323,7 @@ getrandom-6f8ce4dd05d13bba = { package = "getrandom", version = "0.2", default-f
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng", "wasm_js"] }
 ghash = { version = "0.6", default-features = false, features = ["zeroize"] }
 group = { version = "0.13", default-features = false, features = ["alloc"] }
-guillotiere = { version = "0.7", default-features = false, features = ["std"] }
-half = { version = "2", default-features = false, features = ["num-traits"] }
 hashbrown-9067fe90e8c1f593 = { package = "hashbrown", version = "0.17" }
-hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16" }
 hayro = { version = "0.7" }
 hayro-cmap = { version = "0.1", default-features = false, features = ["embed-cmaps"] }
 hayro-interpret = { version = "0.7", default-features = false, features = ["embed-cmaps", "embed-fonts"] }
@@ -376,7 +365,6 @@ miniz_oxide = { version = "0.8", features = ["simd"] }
 mio = { version = "1", features = ["net", "os-ext"] }
 ml-kem = { version = "0.3", features = ["hazmat"] }
 moka = { version = "0.12", features = ["sync"] }
-naga = { version = "29", features = ["wgsl-in"] }
 nom = { version = "7" }
 num-bigint = { version = "0.4" }
 num-integer = { version = "0.1", features = ["i128"] }
@@ -426,8 +414,7 @@ rustix-dff4ba8e3ae991db = { package = "rustix", version = "1", features = ["even
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 scopeguard = { version = "1" }
-sec1-c38e5c1d305a1b54 = { package = "sec1", version = "0.8", features = ["ctutils", "pem", "std", "subtle"] }
-sec1-ca01ad9e24f5d932 = { package = "sec1", version = "0.7", features = ["pem", "std", "subtle"] }
+sec1 = { version = "0.7", features = ["pem", "std", "subtle"] }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
 serde_core = { version = "1", features = ["alloc", "rc"] }
 serde_json = { path = "../../vendor/serde_json", features = ["alloc", "preserve_order", "raw_value"] }
@@ -459,8 +446,6 @@ syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-trai
 syntect = { version = "5", default-features = false, features = ["plist-load", "regex-fancy", "yaml-load"] }
 tantivy = { version = "0.27", default-features = false, features = ["mmap"] }
 thiserror = { version = "2" }
-tilo-vello-encoding = { path = "../../vendor/vello_encoding", default-features = false, features = ["bump_estimate"] }
-tilo-wgpu = { path = "../../vendor/wgpu", features = ["custom", "noop"] }
 time = { version = "0.3", features = ["local-offset", "macros", "serde-well-known"] }
 time-macros = { version = "0.2", default-features = false, features = ["formatting", "parsing", "serde"] }
 tiny-skia-path = { version = "0.12" }
@@ -484,7 +469,6 @@ usvg = { version = "0.47" }
 uuid = { version = "1", features = ["serde", "v4", "v5", "v7"] }
 wasm-encoder = { version = "0.252" }
 web-time = { version = "1", default-features = false, features = ["serde"] }
-wgpu-types = { version = "29", default-features = false, features = ["std", "web"] }
 winnow = { version = "0.7" }
 writeable = { version = "0.6", default-features = false, features = ["alloc"] }
 x25519-dalek = { version = "3", features = ["static_secrets"] }
@@ -498,12 +482,10 @@ zune-jpeg = { version = "0.5" }
 
 [target.x86_64-unknown-linux-gnu.dependencies]
 ahash = { version = "0.8", features = ["no-rng"] }
-ash = { version = "0.38" }
 brotli = { version = "8" }
 derive_more = { version = "2", default-features = false, features = ["add", "add_assign"] }
 enumflags2 = { version = "0.7", default-features = false, features = ["serde"] }
 getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
-gpu-allocator = { version = "0.28", default-features = false, features = ["d3d12", "hashbrown", "vulkan"] }
 half = { version = "2" }
 harfrust = { version = "0.12" }
 hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15", default-features = false, features = ["default-hasher", "inline-more", "serde"] }
@@ -513,10 +495,8 @@ image = { version = "0.25", default-features = false, features = ["tiff"] }
 linux-raw-sys-5ef9efb8ec2df382 = { package = "linux-raw-sys", version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 linux-raw-sys-9fbad63c4bcf4a8f = { package = "linux-raw-sys", version = "0.4", default-features = false, features = ["elf", "errno", "general", "ioctl", "no_std", "prctl", "system"] }
 log = { version = "0.4", default-features = false, features = ["max_level_debug", "release_max_level_info"] }
-naga = { version = "29", default-features = false, features = ["glsl-out", "hlsl-out", "spv-out"] }
 nix = { version = "0.31", features = ["event", "fs", "ioctl", "mman", "mount", "process", "socket", "user"] }
 object = { version = "0.39", default-features = false, features = ["read", "std", "unaligned"] }
-ordered-float = { version = "5" }
 phf_shared-582f2526e08bb6a0 = { package = "phf_shared", version = "0.14", default-features = false, features = ["std"] }
 regex-automata = { version = "0.4" }
 reqwest = { version = "0.13", default-features = false, features = ["brotli", "gzip"] }
@@ -526,21 +506,16 @@ rustix-dff4ba8e3ae991db = { package = "rustix", version = "1", default-features 
 tiny-skia = { version = "0.12" }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
-wgpu-core = { version = "29", features = ["dx12", "gles", "metal", "noop", "portable-atomic", "renderdoc", "vulkan", "wgsl"] }
-wgpu-core-deps-windows-linux-android = { version = "29", default-features = false, features = ["dx12", "gles", "renderdoc", "vulkan"] }
-wgpu-hal = { path = "../../vendor/wgpu-hal", default-features = false, features = ["dx12", "gles", "portable-atomic", "renderdoc", "vulkan"] }
 x11rb = { version = "0.13", default-features = false, features = ["res", "xfixes"] }
 x11rb-protocol = { version = "0.13", default-features = false, features = ["res", "std", "xfixes"] }
 
 [target.x86_64-unknown-linux-gnu.build-dependencies]
 ahash = { version = "0.8", features = ["no-rng"] }
-ash = { version = "0.38" }
 brotli = { version = "8" }
 derive_more = { version = "2", default-features = false, features = ["add", "add_assign"] }
 derive_more-impl = { version = "2", default-features = false, features = ["add", "add_assign"] }
 enumflags2 = { version = "0.7", default-features = false, features = ["serde"] }
 getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
-gpu-allocator = { version = "0.28", default-features = false, features = ["d3d12", "hashbrown", "vulkan"] }
 half = { version = "2" }
 harfrust = { version = "0.12" }
 hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15", default-features = false, features = ["default-hasher", "inline-more", "serde"] }
@@ -550,10 +525,8 @@ image = { version = "0.25", default-features = false, features = ["tiff"] }
 linux-raw-sys-5ef9efb8ec2df382 = { package = "linux-raw-sys", version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 linux-raw-sys-9fbad63c4bcf4a8f = { package = "linux-raw-sys", version = "0.4", default-features = false, features = ["elf", "errno", "general", "ioctl", "no_std", "prctl", "system"] }
 log = { version = "0.4", default-features = false, features = ["max_level_debug", "release_max_level_info"] }
-naga = { version = "29", default-features = false, features = ["glsl-out", "hlsl-out", "spv-out"] }
 nix = { version = "0.31", features = ["event", "fs", "ioctl", "mman", "mount", "process", "socket", "user"] }
 object = { version = "0.39", default-features = false, features = ["read", "std", "unaligned"] }
-ordered-float = { version = "5" }
 phf_shared-582f2526e08bb6a0 = { package = "phf_shared", version = "0.14", default-features = false, features = ["std"] }
 regex-automata = { version = "0.4" }
 reqwest = { version = "0.13", default-features = false, features = ["brotli", "gzip"] }
@@ -563,20 +536,15 @@ rustix-dff4ba8e3ae991db = { package = "rustix", version = "1", default-features 
 tiny-skia = { version = "0.12" }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
-wgpu-core = { version = "29", features = ["dx12", "gles", "metal", "noop", "portable-atomic", "renderdoc", "vulkan", "wgsl"] }
-wgpu-core-deps-windows-linux-android = { version = "29", default-features = false, features = ["dx12", "gles", "renderdoc", "vulkan"] }
-wgpu-hal = { path = "../../vendor/wgpu-hal", default-features = false, features = ["dx12", "gles", "portable-atomic", "renderdoc", "vulkan"] }
 x11rb = { version = "0.13", default-features = false, features = ["res", "xfixes"] }
 x11rb-protocol = { version = "0.13", default-features = false, features = ["res", "std", "xfixes"] }
 
 [target.aarch64-unknown-linux-gnu.dependencies]
 ahash = { version = "0.8", features = ["no-rng"] }
-ash = { version = "0.38" }
 brotli = { version = "8" }
 derive_more = { version = "2", default-features = false, features = ["add", "add_assign"] }
 enumflags2 = { version = "0.7", default-features = false, features = ["serde"] }
 getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
-gpu-allocator = { version = "0.28", default-features = false, features = ["d3d12", "hashbrown", "vulkan"] }
 half = { version = "2" }
 harfrust = { version = "0.12" }
 hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15", default-features = false, features = ["default-hasher", "inline-more", "serde"] }
@@ -586,10 +554,8 @@ image = { version = "0.25", default-features = false, features = ["tiff"] }
 linux-raw-sys-5ef9efb8ec2df382 = { package = "linux-raw-sys", version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 linux-raw-sys-9fbad63c4bcf4a8f = { package = "linux-raw-sys", version = "0.4", default-features = false, features = ["elf", "errno", "general", "ioctl", "no_std", "prctl", "system"] }
 log = { version = "0.4", default-features = false, features = ["max_level_debug", "release_max_level_info"] }
-naga = { version = "29", default-features = false, features = ["glsl-out", "hlsl-out", "spv-out"] }
 nix = { version = "0.31", features = ["event", "fs", "ioctl", "mman", "mount", "process", "socket", "user"] }
 object = { version = "0.39", default-features = false, features = ["read", "std", "unaligned"] }
-ordered-float = { version = "5" }
 phf_shared-582f2526e08bb6a0 = { package = "phf_shared", version = "0.14", default-features = false, features = ["std"] }
 regex-automata = { version = "0.4" }
 reqwest = { version = "0.13", default-features = false, features = ["brotli", "gzip"] }
@@ -599,21 +565,16 @@ rustix-dff4ba8e3ae991db = { package = "rustix", version = "1", default-features 
 tiny-skia = { version = "0.12" }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
-wgpu-core = { version = "29", features = ["dx12", "gles", "metal", "noop", "portable-atomic", "renderdoc", "vulkan", "wgsl"] }
-wgpu-core-deps-windows-linux-android = { version = "29", default-features = false, features = ["dx12", "gles", "renderdoc", "vulkan"] }
-wgpu-hal = { path = "../../vendor/wgpu-hal", default-features = false, features = ["dx12", "gles", "portable-atomic", "renderdoc", "vulkan"] }
 x11rb = { version = "0.13", default-features = false, features = ["res", "xfixes"] }
 x11rb-protocol = { version = "0.13", default-features = false, features = ["res", "std", "xfixes"] }
 
 [target.aarch64-unknown-linux-gnu.build-dependencies]
 ahash = { version = "0.8", features = ["no-rng"] }
-ash = { version = "0.38" }
 brotli = { version = "8" }
 derive_more = { version = "2", default-features = false, features = ["add", "add_assign"] }
 derive_more-impl = { version = "2", default-features = false, features = ["add", "add_assign"] }
 enumflags2 = { version = "0.7", default-features = false, features = ["serde"] }
 getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
-gpu-allocator = { version = "0.28", default-features = false, features = ["d3d12", "hashbrown", "vulkan"] }
 half = { version = "2" }
 harfrust = { version = "0.12" }
 hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15", default-features = false, features = ["default-hasher", "inline-more", "serde"] }
@@ -623,10 +584,8 @@ image = { version = "0.25", default-features = false, features = ["tiff"] }
 linux-raw-sys-5ef9efb8ec2df382 = { package = "linux-raw-sys", version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 linux-raw-sys-9fbad63c4bcf4a8f = { package = "linux-raw-sys", version = "0.4", default-features = false, features = ["elf", "errno", "general", "ioctl", "no_std", "prctl", "system"] }
 log = { version = "0.4", default-features = false, features = ["max_level_debug", "release_max_level_info"] }
-naga = { version = "29", default-features = false, features = ["glsl-out", "hlsl-out", "spv-out"] }
 nix = { version = "0.31", features = ["event", "fs", "ioctl", "mman", "mount", "process", "socket", "user"] }
 object = { version = "0.39", default-features = false, features = ["read", "std", "unaligned"] }
-ordered-float = { version = "5" }
 phf_shared-582f2526e08bb6a0 = { package = "phf_shared", version = "0.14", default-features = false, features = ["std"] }
 regex-automata = { version = "0.4" }
 reqwest = { version = "0.13", default-features = false, features = ["brotli", "gzip"] }
@@ -636,9 +595,6 @@ rustix-dff4ba8e3ae991db = { package = "rustix", version = "1", default-features 
 tiny-skia = { version = "0.12" }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
-wgpu-core = { version = "29", features = ["dx12", "gles", "metal", "noop", "portable-atomic", "renderdoc", "vulkan", "wgsl"] }
-wgpu-core-deps-windows-linux-android = { version = "29", default-features = false, features = ["dx12", "gles", "renderdoc", "vulkan"] }
-wgpu-hal = { path = "../../vendor/wgpu-hal", default-features = false, features = ["dx12", "gles", "portable-atomic", "renderdoc", "vulkan"] }
 x11rb = { version = "0.13", default-features = false, features = ["res", "xfixes"] }
 x11rb-protocol = { version = "0.13", default-features = false, features = ["res", "std", "xfixes"] }
 

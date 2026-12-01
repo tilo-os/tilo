@@ -1629,7 +1629,6 @@ doc = false
 "argon2-0_6_0" = { package = "argon2", version = "^0.6.0", default-features = false, features = ["alloc"] }
 "arrayref-0_3_9" = { package = "arrayref", version = "^0.3.9", default-features = false, features = [] }
 "arrayvec-0_7_6" = { package = "arrayvec", version = "^0.7.6", default-features = false, features = ["default", "std"] }
-"ash-0_38_0_1_3_281" = { package = "ash", version = "^0.38.0+1.3.281", default-features = false, features = ["debug", "default", "libloading", "loaded", "std"] }
 "asn1-rs-0_7_1" = { package = "asn1-rs", version = "^0.7.1", default-features = false, features = ["datetime", "default", "std", "time"] }
 "asn1-rs-derive-0_6_0" = { package = "asn1-rs-derive", version = "^0.6.0", default-features = false, features = [] }
 "asn1-rs-impl-0_2_0" = { package = "asn1-rs-impl", version = "^0.2.0", default-features = false, features = [] }
@@ -1782,7 +1781,6 @@ doc = false
 "dirs-5_0_1" = { package = "dirs", version = "^5.0.1", default-features = false, features = [] }
 "dirs-sys-0_4_1" = { package = "dirs-sys", version = "^0.4.1", default-features = false, features = [] }
 "displaydoc-0_2_5" = { package = "displaydoc", version = "^0.2.5", default-features = false, features = ["default", "std"] }
-"dlib-0_5_3" = { package = "dlib", version = "^0.5.3", default-features = false, features = [] }
 "document-features-0_2_12" = { package = "document-features", version = "^0.2.12", default-features = false, features = ["default"] }
 "downcast-rs-2_0_2" = { package = "downcast-rs", version = "^2.0.2", default-features = false, features = ["default", "std", "sync"] }
 "ecdsa-0_16_9" = { package = "ecdsa", version = "^0.16.9", default-features = false, features = ["alloc", "arithmetic", "der", "digest", "hazmat", "pem", "pkcs8", "rfc6979", "signing", "spki", "std", "verifying"] }
@@ -1864,10 +1862,6 @@ doc = false
 "gl_generator-0_14_0" = { package = "gl_generator", version = "^0.14.0", default-features = false, features = [] }
 "glib-macros-0_21_5" = { package = "glib-macros", version = "^0.21.5", default-features = false, features = [] }
 "glob-0_3_3" = { package = "glob", version = "^0.3.3", default-features = false, features = [] }
-"glow-0_17_0" = { package = "glow", version = "^0.17.0", default-features = false, features = [] }
-"gpu-allocator-0_28_0" = { package = "gpu-allocator", version = "^0.28.0", default-features = false, features = ["d3d12", "hashbrown", "vulkan"] }
-"gpu-descriptor-0_3_2" = { package = "gpu-descriptor", version = "^0.3.2", default-features = false, features = ["default", "std"] }
-"gpu-descriptor-types-0_2_0" = { package = "gpu-descriptor-types", version = "^0.2.0", default-features = false, features = [] }
 "group-0_13_0" = { package = "group", version = "^0.13.0", default-features = false, features = ["alloc"] }
 "group-0_14_0" = { package = "group", version = "^0.14.0", default-features = false, features = ["alloc"] }
 "guillotiere-0_7_0" = { package = "guillotiere", version = "^0.7.0", default-features = false, features = ["std", "svg_fmt"] }
@@ -1966,7 +1960,6 @@ doc = false
 "kamadak-exif-0_6_1" = { package = "kamadak-exif", version = "^0.6.1", default-features = false, features = [] }
 "keccak-0_2_2" = { package = "keccak", version = "^0.2.2", default-features = false, features = [] }
 "kem-0_3_0" = { package = "kem", version = "^0.3.0", default-features = false, features = [] }
-"khronos-egl-6_0_0" = { package = "khronos-egl", version = "^6.0.0", default-features = false, features = ["1_0", "1_1", "1_2", "1_3", "1_4", "1_5", "default", "dynamic", "libloading"] }
 "khronos_api-3_1_0" = { package = "khronos_api", version = "^3.1.0", default-features = false, features = [] }
 "kurbo-0_13_1" = { package = "kurbo", version = "^0.13.1", default-features = false, features = ["default", "std"] }
 "lazy-regex-proc_macros-3_6_2" = { package = "lazy-regex-proc_macros", version = "^3.6.2", default-features = false, features = [] }
@@ -2098,7 +2091,6 @@ doc = false
 "powerfmt-0_2_0" = { package = "powerfmt", version = "^0.2.0", default-features = false, features = [] }
 "ppv-lite86-0_2_21" = { package = "ppv-lite86", version = "^0.2.21", default-features = false, features = ["simd", "std"] }
 "precomputed-hash-0_1_1" = { package = "precomputed-hash", version = "^0.1.1", default-features = false, features = [] }
-"presser-0_3_1" = { package = "presser", version = "^0.3.1", default-features = false, features = [] }
 "prettyplease-0_2_37" = { package = "prettyplease", version = "^0.2.37", default-features = false, features = ["verbatim"] }
 "prettyplease-0_3_0" = { package = "prettyplease", version = "^0.3.0", default-features = false, features = [] }
 "primefield-0_14_0" = { package = "primefield", version = "^0.14.0", default-features = false, features = [] }
@@ -2109,7 +2101,6 @@ doc = false
 "proc-macro-error2-2_0_1" = { package = "proc-macro-error2", version = "^2.0.1", default-features = false, features = ["default", "syn-error"] }
 "proc-macro-hack-0_5_20_deprecated" = { package = "proc-macro-hack", version = "^0.5.20+deprecated", default-features = false, features = [] }
 "proc-macro2-1_0_106" = { package = "proc-macro2", version = "^1.0.106", default-features = false, features = ["default", "proc-macro", "span-locations"] }
-"profiling-1_0_17" = { package = "profiling", version = "^1.0.17", default-features = false, features = [] }
 "profiling-procmacros-1_0_17" = { package = "profiling-procmacros", version = "^1.0.17", default-features = false, features = [] }
 "prost-derive-0_14_4" = { package = "prost-derive", version = "^0.14.4", default-features = false, features = [] }
 "protobuf-3_7_2" = { package = "protobuf", version = "^3.7.2", default-features = false, features = ["default"] }
@@ -2140,7 +2131,6 @@ doc = false
 "rand_core-0_9_5" = { package = "rand_core", version = "^0.9.5", default-features = false, features = ["os_rng", "std"] }
 "rand_distr-0_5_1" = { package = "rand_distr", version = "^0.5.1", default-features = false, features = ["alloc", "default", "std"] }
 "rand_xoshiro-0_7_0" = { package = "rand_xoshiro", version = "^0.7.0", default-features = false, features = [] }
-"raw-window-handle-0_6_2" = { package = "raw-window-handle", version = "^0.6.2", default-features = false, features = ["alloc", "std"] }
 "rayon-1_12_0" = { package = "rayon", version = "^1.12.0", default-features = false, features = [] }
 "rayon-core-1_13_0" = { package = "rayon-core", version = "^1.13.0", default-features = false, features = [] }
 "rcgen-0_14_7" = { package = "rcgen", version = "^0.14.7", default-features = false, features = ["crypto", "default", "pem", "ring", "x509-parser"] }
@@ -2152,7 +2142,6 @@ doc = false
 "regex-automata-0_4_18" = { package = "regex-automata", version = "^0.4.18", default-features = false, features = ["alloc", "default", "dfa", "dfa-build", "dfa-onepass", "dfa-search", "hybrid", "meta", "nfa", "nfa-backtrack", "nfa-pikevm", "nfa-thompson", "perf", "perf-inline", "perf-literal", "perf-literal-multisubstring", "perf-literal-substring", "std", "syntax", "unicode", "unicode-age", "unicode-bool", "unicode-case", "unicode-gencat", "unicode-perl", "unicode-script", "unicode-segment", "unicode-word-boundary"] }
 "regex-lite-0_1_9" = { package = "regex-lite", version = "^0.1.9", default-features = false, features = ["default", "std", "string"] }
 "regex-syntax-0_8_12" = { package = "regex-syntax", path = "../../vendor/regex-syntax", default-features = false, features = ["default", "std", "unicode", "unicode-age", "unicode-bool", "unicode-case", "unicode-gencat", "unicode-perl", "unicode-script", "unicode-segment"] }
-"renderdoc-sys-1_1_0" = { package = "renderdoc-sys", version = "^1.1.0", default-features = false, features = [] }
 "reqwest-0_13_4" = { package = "reqwest", version = "^0.13.4", default-features = false, features = ["__rustls", "__tls", "blocking", "brotli", "form", "gzip", "json", "query", "rustls-no-provider", "stream"] }
 "resvg-0_47_0" = { package = "resvg", version = "^0.47.0", default-features = false, features = ["default", "gif", "image-webp", "memmap-fonts", "raster-images", "system-fonts", "text"] }
 "rfc6979-0_4_0" = { package = "rfc6979", version = "^0.4.0", default-features = false, features = [] }
@@ -2245,7 +2234,6 @@ doc = false
 "ssh-key-0_7_0-rc_11" = { package = "ssh-key", version = "^0.7.0-rc.11", default-features = false, features = ["alloc", "default", "ecdsa", "ed25519", "encryption", "p256", "p384", "p521", "ppk", "rand_core", "rsa", "sha1", "std"] }
 "ssip-client-0_10_2" = { package = "ssip-client", version = "^0.10.2", default-features = false, features = [] }
 "stable_deref_trait-1_2_1" = { package = "stable_deref_trait", version = "^1.2.1", default-features = false, features = ["alloc", "default", "std"] }
-"static_assertions-1_1_0" = { package = "static_assertions", version = "^1.1.0", default-features = false, features = [] }
 "statrs-0_19_1" = { package = "statrs", version = "^0.19.1", default-features = false, features = [] }
 "strict-num-0_1_1" = { package = "strict-num", version = "^0.1.1", default-features = false, features = ["approx-eq", "default", "float-cmp"] }
 "strsim-0_11_1" = { package = "strsim", version = "^0.11.1", default-features = false, features = [] }
@@ -2362,7 +2350,6 @@ doc = false
 "tilo-wake" = { path = "../../crates/platform/tilo-wake", default-features = false, features = [] }
 "tilo-wasm-aot" = { path = "../../crates/platform/tilo-wasm-aot", default-features = false, features = ["compile"] }
 "tilo-wasm-host" = { path = "../../crates/core/tilo-wasm-host", default-features = false, features = [] }
-"tilo-wgpu-29_0_3" = { package = "tilo-wgpu", path = "../../vendor/wgpu", default-features = false, features = ["custom", "default", "dx12", "gles", "metal", "noop", "parking_lot", "std", "vulkan", "web", "webgpu", "wgpu-core", "wgsl"] }
 "tilo-wire-frame" = { path = "../../crates/platform/wire-frame", default-features = false, features = ["canonical", "postcard", "serde_json", "tokio"] }
 "tilo-words" = { path = "../../crates/core/tilo-words", default-features = false, features = [] }
 "tilo-workspace-emoji" = { path = "../../crates/core/tilo-workspace-emoji", default-features = false, features = [] }
@@ -2476,14 +2463,8 @@ doc = false
 "wasmtime-internal-unwinder-50_0_2" = { package = "wasmtime-internal-unwinder", version = "^50.0.2", default-features = false, features = ["cranelift", "default"] }
 "wasmtime-internal-versioned-export-macros-50_0_2" = { package = "wasmtime-internal-versioned-export-macros", version = "^50.0.2", default-features = false, features = [] }
 "wayland-scanner-0_31_11" = { package = "wayland-scanner", version = "^0.31.11", default-features = false, features = [] }
-"wayland-sys-0_31_11" = { package = "wayland-sys", version = "^0.31.11", default-features = false, features = ["client", "dlopen", "egl", "once_cell"] }
 "web-time-1_1_0" = { package = "web-time", version = "^1.1.0", default-features = false, features = ["serde"] }
 "weezl-0_1_12" = { package = "weezl", version = "^0.1.12", default-features = false, features = ["alloc", "default", "std"] }
-"wgpu-core-29_0_3" = { package = "wgpu-core", version = "^29.0.3", default-features = false, features = ["default", "dx12", "gles", "metal", "noop", "portable-atomic", "renderdoc", "std", "vulkan", "wgpu-core-deps-windows-linux-android", "wgsl"] }
-"wgpu-core-deps-windows-linux-android-29_0_3" = { package = "wgpu-core-deps-windows-linux-android", version = "^29.0.3", default-features = false, features = ["dx12", "gles", "renderdoc", "vulkan"] }
-"wgpu-hal-29_0_3" = { package = "wgpu-hal", path = "../../vendor/wgpu-hal", default-features = false, features = ["dx12", "gles", "portable-atomic", "renderdoc", "vulkan"] }
-"wgpu-naga-bridge-29_0_3" = { package = "wgpu-naga-bridge", version = "^29.0.3", default-features = false, features = [] }
-"wgpu-types-29_0_3" = { package = "wgpu-types", version = "^29.0.3", default-features = false, features = ["std", "web"] }
 "which-4_4_2" = { package = "which", version = "^4.4.2", default-features = false, features = [] }
 "wide-0_7_33" = { package = "wide", version = "^0.7.33", default-features = false, features = ["default", "std"] }
 "winnow-0_7_14" = { package = "winnow", version = "^0.7.14", default-features = false, features = ["alloc", "default", "std"] }
@@ -5713,7 +5694,6 @@ doc = false
 "argon2-0_6_0" = { package = "argon2", version = "^0.6.0", default-features = false, features = ["alloc"] }
 "arrayref-0_3_9" = { package = "arrayref", version = "^0.3.9", default-features = false, features = [] }
 "arrayvec-0_7_6" = { package = "arrayvec", version = "^0.7.6", default-features = false, features = ["default", "std"] }
-"ash-0_38_0_1_3_281" = { package = "ash", version = "^0.38.0+1.3.281", default-features = false, features = ["debug", "default", "libloading", "loaded", "std"] }
 "async-channel-2_5_0" = { package = "async-channel", version = "^2.5.0", default-features = false, features = ["default", "std"] }
 "async-compression-0_4_39" = { package = "async-compression", version = "^0.4.39", default-features = false, features = ["brotli", "gzip", "tokio"] }
 "async-trait-0_1_92" = { package = "async-trait", version = "^0.1.92", default-features = false, features = [] }
@@ -5813,7 +5793,6 @@ doc = false
 "digest-0_10_7" = { package = "digest", version = "^0.10.7", default-features = false, features = ["alloc", "block-buffer", "const-oid", "core-api", "default", "mac", "oid", "std", "subtle"] }
 "digest-0_11_3" = { package = "digest", version = "^0.11.3", default-features = false, features = ["alloc", "block-api", "default", "mac", "oid", "rand_core"] }
 "displaydoc-0_2_5" = { package = "displaydoc", version = "^0.2.5", default-features = false, features = ["default", "std"] }
-"dlib-0_5_3" = { package = "dlib", version = "^0.5.3", default-features = false, features = [] }
 "document-features-0_2_12" = { package = "document-features", version = "^0.2.12", default-features = false, features = ["default"] }
 "downcast-rs-2_0_2" = { package = "downcast-rs", version = "^2.0.2", default-features = false, features = ["default", "std", "sync"] }
 "ecdsa-0_16_9" = { package = "ecdsa", version = "^0.16.9", default-features = false, features = ["alloc", "arithmetic", "der", "digest", "hazmat", "pem", "pkcs8", "rfc6979", "signing", "spki", "std", "verifying"] }
@@ -5881,13 +5860,9 @@ doc = false
 "ghash-0_5_1" = { package = "ghash", version = "^0.5.1", default-features = false, features = [] }
 "ghash-0_6_0" = { package = "ghash", version = "^0.6.0", default-features = false, features = ["zeroize"] }
 "gif-0_14_2" = { package = "gif", version = "^0.14.2", default-features = false, features = ["color_quant", "default", "raii_no_panic", "std"] }
-"glow-0_17_0" = { package = "glow", version = "^0.17.0", default-features = false, features = [] }
-"gpu-allocator-0_28_0" = { package = "gpu-allocator", version = "^0.28.0", default-features = false, features = ["d3d12", "hashbrown", "vulkan"] }
-"gpu-descriptor-0_3_2" = { package = "gpu-descriptor", version = "^0.3.2", default-features = false, features = ["default", "std"] }
-"gpu-descriptor-types-0_2_0" = { package = "gpu-descriptor-types", version = "^0.2.0", default-features = false, features = [] }
 "group-0_13_0" = { package = "group", version = "^0.13.0", default-features = false, features = ["alloc"] }
 "group-0_14_0" = { package = "group", version = "^0.14.0", default-features = false, features = ["alloc"] }
-"guillotiere-0_7_0" = { package = "guillotiere", version = "^0.7.0", default-features = false, features = ["std", "svg_fmt"] }
+"guillotiere-0_7_0" = { package = "guillotiere", version = "^0.7.0", default-features = false, features = [] }
 "h2-0_4_19" = { package = "h2", version = "^0.4.19", default-features = false, features = [] }
 "half-2_7_1" = { package = "half", version = "^2.7.1", default-features = false, features = ["alloc", "default", "num-traits", "std"] }
 "harfrust-0_12_0" = { package = "harfrust", version = "^0.12.0", default-features = false, features = ["default", "std"] }
@@ -5962,7 +5937,6 @@ doc = false
 "k256-0_13_4" = { package = "k256", version = "^0.13.4", default-features = false, features = ["arithmetic", "ecdh"] }
 "keccak-0_2_2" = { package = "keccak", version = "^0.2.2", default-features = false, features = [] }
 "kem-0_3_0" = { package = "kem", version = "^0.3.0", default-features = false, features = [] }
-"khronos-egl-6_0_0" = { package = "khronos-egl", version = "^6.0.0", default-features = false, features = ["1_0", "1_1", "1_2", "1_3", "1_4", "1_5", "default", "dynamic", "libloading"] }
 "kurbo-0_13_1" = { package = "kurbo", version = "^0.13.1", default-features = false, features = ["default", "std"] }
 "lazy_static-1_5_1" = { package = "lazy_static", version = "^1.5.1", default-features = false, features = ["spin", "spin_no_std"] }
 "leb128fmt-0_1_0" = { package = "leb128fmt", version = "^0.1.0", default-features = false, features = [] }
@@ -5973,7 +5947,6 @@ doc = false
 "libcrux-secrets-0_0_6" = { package = "libcrux-secrets", version = "^0.0.6", default-features = false, features = [] }
 "libcrux-sha3-0_0_10" = { package = "libcrux-sha3", version = "^0.0.10", default-features = false, features = [] }
 "libcrux-traits-0_0_8" = { package = "libcrux-traits", version = "^0.0.8", default-features = false, features = [] }
-"libloading-0_8_9" = { package = "libloading", version = "^0.8.9", default-features = false, features = [] }
 "libm-0_2_16" = { package = "libm", version = "^0.2.16", default-features = false, features = ["arch", "default"] }
 "libsqlite3-sys-0_39_1" = { package = "libsqlite3-sys", version = "^0.39.1", default-features = false, features = ["bundled", "bundled_bindings", "cc", "default", "min_sqlite_version_3_45_3", "pkg-config", "vcpkg"] }
 "linebender_resource_handle-0_1_1" = { package = "linebender_resource_handle", version = "^0.1.1", default-features = false, features = ["std"] }
@@ -6003,7 +5976,7 @@ doc = false
 "moxcms-0_8_1" = { package = "moxcms", version = "^0.8.1", default-features = false, features = ["avx", "avx_luts", "avx_shaper_fixed_point_paths", "avx_shaper_paths", "default", "lut", "neon", "neon_luts", "neon_shaper_fixed_point_paths", "neon_shaper_paths", "sse", "sse_luts", "sse_shaper_fixed_point_paths", "sse_shaper_paths"] }
 "murmurhash32-0_4_0" = { package = "murmurhash32", version = "^0.4.0", default-features = false, features = [] }
 "n0-error-macros-1_0_0" = { package = "n0-error-macros", version = "^1.0.0", default-features = false, features = [] }
-"naga-29_0_3" = { package = "naga", version = "^29.0.3", default-features = false, features = ["default", "glsl-out", "hlsl-out", "spv-out", "wgsl-in"] }
+"naga-29_0_3" = { package = "naga", version = "^29.0.3", default-features = false, features = ["wgsl-in"] }
 "nix-0_31_4" = { package = "nix", version = "^0.31.4", default-features = false, features = ["default", "event", "feature", "fs", "ioctl", "memoffset", "mman", "mount", "poll", "process", "socket", "uio", "user"] }
 "nom-7_1_3" = { package = "nom", version = "^7.1.3", default-features = false, features = ["alloc", "default", "std"] }
 "nu-ansi-term-0_50_3" = { package = "nu-ansi-term", version = "^0.50.3", default-features = false, features = ["default", "std"] }
@@ -6066,7 +6039,6 @@ doc = false
 "powerfmt-0_2_0" = { package = "powerfmt", version = "^0.2.0", default-features = false, features = [] }
 "ppv-lite86-0_2_21" = { package = "ppv-lite86", version = "^0.2.21", default-features = false, features = ["simd", "std"] }
 "precomputed-hash-0_1_1" = { package = "precomputed-hash", version = "^0.1.1", default-features = false, features = [] }
-"presser-0_3_1" = { package = "presser", version = "^0.3.1", default-features = false, features = [] }
 "prettyplease-0_2_37" = { package = "prettyplease", version = "^0.2.37", default-features = false, features = ["verbatim"] }
 "prettyplease-0_3_0" = { package = "prettyplease", version = "^0.3.0", default-features = false, features = [] }
 "primefield-0_14_0" = { package = "primefield", version = "^0.14.0", default-features = false, features = [] }
@@ -6075,7 +6047,6 @@ doc = false
 "proc-macro-crate-3_4_0" = { package = "proc-macro-crate", version = "^3.4.0", default-features = false, features = [] }
 "proc-macro-hack-0_5_20_deprecated" = { package = "proc-macro-hack", version = "^0.5.20+deprecated", default-features = false, features = [] }
 "proc-macro2-1_0_106" = { package = "proc-macro2", version = "^1.0.106", default-features = false, features = ["default", "proc-macro", "span-locations"] }
-"profiling-1_0_17" = { package = "profiling", version = "^1.0.17", default-features = false, features = [] }
 "psl-2_1_190" = { package = "psl", version = "^2.1.190", default-features = false, features = ["default", "helpers"] }
 "psl-types-2_0_11" = { package = "psl-types", version = "^2.0.11", default-features = false, features = [] }
 "pxfm-0_1_27" = { package = "pxfm", version = "^0.1.27", default-features = false, features = [] }
@@ -6091,7 +6062,6 @@ doc = false
 "rand_core-0_10_0" = { package = "rand_core", version = "^0.10.0", default-features = false, features = [] }
 "rand_core-0_6_4" = { package = "rand_core", version = "^0.6.4", default-features = false, features = ["alloc", "getrandom", "std"] }
 "rand_core-0_9_5" = { package = "rand_core", version = "^0.9.5", default-features = false, features = ["os_rng", "std"] }
-"raw-window-handle-0_6_2" = { package = "raw-window-handle", version = "^0.6.2", default-features = false, features = ["alloc", "std"] }
 "rayon-1_12_0" = { package = "rayon", version = "^1.12.0", default-features = false, features = [] }
 "rayon-core-1_13_0" = { package = "rayon-core", version = "^1.13.0", default-features = false, features = [] }
 "rcgen-0_14_7" = { package = "rcgen", version = "^0.14.7", default-features = false, features = ["crypto", "default", "pem", "ring"] }
@@ -6100,7 +6070,6 @@ doc = false
 "regex-1_13_1" = { package = "regex", version = "^1.13.1", default-features = false, features = ["default", "perf", "perf-backtrack", "perf-cache", "perf-dfa", "perf-inline", "perf-literal", "perf-onepass", "std", "unicode", "unicode-age", "unicode-bool", "unicode-case", "unicode-gencat", "unicode-perl", "unicode-script", "unicode-segment"] }
 "regex-automata-0_4_18" = { package = "regex-automata", version = "^0.4.18", default-features = false, features = ["alloc", "default", "dfa", "dfa-build", "dfa-onepass", "dfa-search", "hybrid", "meta", "nfa", "nfa-backtrack", "nfa-pikevm", "nfa-thompson", "perf", "perf-inline", "perf-literal", "perf-literal-multisubstring", "perf-literal-substring", "std", "syntax", "unicode", "unicode-age", "unicode-bool", "unicode-case", "unicode-gencat", "unicode-perl", "unicode-script", "unicode-segment", "unicode-word-boundary"] }
 "regex-syntax-0_8_12" = { package = "regex-syntax", path = "../../vendor/regex-syntax", default-features = false, features = ["default", "std", "unicode", "unicode-age", "unicode-bool", "unicode-case", "unicode-gencat", "unicode-perl", "unicode-script", "unicode-segment"] }
-"renderdoc-sys-1_1_0" = { package = "renderdoc-sys", version = "^1.1.0", default-features = false, features = [] }
 "reqwest-0_13_4" = { package = "reqwest", version = "^0.13.4", default-features = false, features = ["__rustls", "__tls", "blocking", "brotli", "form", "gzip", "json", "query", "rustls-no-provider"] }
 "resvg-0_47_0" = { package = "resvg", version = "^0.47.0", default-features = false, features = ["default", "gif", "image-webp", "memmap-fonts", "raster-images", "system-fonts", "text"] }
 "rfc6979-0_4_0" = { package = "rfc6979", version = "^0.4.0", default-features = false, features = [] }
@@ -6174,7 +6143,6 @@ doc = false
 "socket2-0_6_3" = { package = "socket2", version = "^0.6.3", default-features = false, features = ["all"] }
 "spez-0_1_2" = { package = "spez", version = "^0.1.2", default-features = false, features = [] }
 "spin-0_9_9" = { package = "spin", version = "^0.9.9", default-features = false, features = ["barrier", "default", "lazy", "lock_api", "lock_api_crate", "mutex", "once", "rwlock", "spin_mutex", "std"] }
-"spirv-0_4_0_sdk-1_4_341_0" = { package = "spirv", version = "^0.4.0+sdk-1.4.341.0", default-features = false, features = [] }
 "spki-0_7_3" = { package = "spki", version = "^0.7.3", default-features = false, features = ["alloc", "pem", "std"] }
 "spki-0_8_0" = { package = "spki", version = "^0.8.0", default-features = false, features = ["alloc", "pem", "std"] }
 "sponge-cursor-0_1_0" = { package = "sponge-cursor", version = "^0.1.0", default-features = false, features = [] }
@@ -6182,12 +6150,10 @@ doc = false
 "ssh-encoding-0_3_0" = { package = "ssh-encoding", version = "^0.3.0", default-features = false, features = ["alloc", "base64", "bigint", "bytes", "ctutils", "digest", "pem", "zeroize"] }
 "ssh-key-0_7_0-rc_11" = { package = "ssh-key", version = "^0.7.0-rc.11", default-features = false, features = ["alloc", "default", "ecdsa", "ed25519", "encryption", "p256", "p384", "p521", "ppk", "rand_core", "rsa", "sha1", "std"] }
 "stable_deref_trait-1_2_1" = { package = "stable_deref_trait", version = "^1.2.1", default-features = false, features = ["alloc", "default", "std"] }
-"static_assertions-1_1_0" = { package = "static_assertions", version = "^1.1.0", default-features = false, features = [] }
 "strict-num-0_1_1" = { package = "strict-num", version = "^0.1.1", default-features = false, features = ["approx-eq", "default", "float-cmp"] }
 "strsim-0_11_1" = { package = "strsim", version = "^0.11.1", default-features = false, features = [] }
 "strum_macros-0_28_0" = { package = "strum_macros", version = "^0.28.0", default-features = false, features = [] }
 "subtle-2_6_1" = { package = "subtle", version = "^2.6.1", default-features = false, features = ["const-generics", "default", "i128", "std"] }
-"svg_fmt-0_4_5" = { package = "svg_fmt", version = "^0.4.5", default-features = false, features = [] }
 "svgtypes-0_16_1" = { package = "svgtypes", version = "^0.16.1", default-features = false, features = ["default", "std"] }
 "syn-2_0_117" = { package = "syn", version = "^2.0.117", default-features = false, features = ["clone-impls", "default", "derive", "extra-traits", "fold", "full", "parsing", "printing", "proc-macro", "visit", "visit-mut"] }
 "syn-3_0_9" = { package = "syn", version = "^3.0.9", default-features = false, features = ["clone-impls", "default", "derive", "extra-traits", "fold", "full", "parsing", "printing", "proc-macro", "visit", "visit-mut"] }
@@ -6215,8 +6181,6 @@ doc = false
 "tilo-component-scan" = { path = "../../crates/ui/tilo-component-scan", default-features = false, features = [] }
 "tilo-resource-macros" = { path = "../../crates/core/tilo-resource-macros", default-features = false, features = [] }
 "tilo-ui-macros" = { path = "../../crates/ui/ui-macros", default-features = false, features = [] }
-"tilo-vello-encoding-0_9_0" = { package = "tilo-vello-encoding", path = "../../vendor/vello_encoding", default-features = false, features = ["bump_estimate"] }
-"tilo-wgpu-29_0_3" = { package = "tilo-wgpu", path = "../../vendor/wgpu", default-features = false, features = ["custom", "default", "dx12", "gles", "metal", "noop", "parking_lot", "std", "vulkan", "web", "webgpu", "wgpu-core", "wgsl"] }
 "time-0_3_47" = { package = "time", version = "^0.3.47", default-features = false, features = ["alloc", "default", "formatting", "local-offset", "macros", "parsing", "serde", "serde-well-known", "std"] }
 "time-core-0_1_8" = { package = "time-core", version = "^0.1.8", default-features = false, features = [] }
 "time-macros-0_2_27" = { package = "time-macros", version = "^0.2.27", default-features = false, features = ["formatting", "parsing", "serde"] }
@@ -6292,14 +6256,8 @@ doc = false
 "wasm-bindgen-macro-support-0_2_108" = { package = "wasm-bindgen-macro-support", version = "^0.2.108", default-features = false, features = [] }
 "wasm-bindgen-shared-0_2_108" = { package = "wasm-bindgen-shared", version = "^0.2.108", default-features = false, features = [] }
 "wasm-encoder-0_252_0" = { package = "wasm-encoder", version = "^0.252.0", default-features = false, features = ["component-model", "default", "std"] }
-"wayland-sys-0_31_11" = { package = "wayland-sys", version = "^0.31.11", default-features = false, features = ["client", "dlopen", "egl", "once_cell"] }
 "web-time-1_1_0" = { package = "web-time", version = "^1.1.0", default-features = false, features = ["serde"] }
 "weezl-0_1_12" = { package = "weezl", version = "^0.1.12", default-features = false, features = ["alloc", "default", "std"] }
-"wgpu-core-29_0_3" = { package = "wgpu-core", version = "^29.0.3", default-features = false, features = ["default", "dx12", "gles", "metal", "noop", "portable-atomic", "renderdoc", "std", "vulkan", "wgpu-core-deps-windows-linux-android", "wgsl"] }
-"wgpu-core-deps-windows-linux-android-29_0_3" = { package = "wgpu-core-deps-windows-linux-android", version = "^29.0.3", default-features = false, features = ["dx12", "gles", "renderdoc", "vulkan"] }
-"wgpu-hal-29_0_3" = { package = "wgpu-hal", path = "../../vendor/wgpu-hal", default-features = false, features = ["dx12", "gles", "portable-atomic", "renderdoc", "vulkan"] }
-"wgpu-naga-bridge-29_0_3" = { package = "wgpu-naga-bridge", version = "^29.0.3", default-features = false, features = [] }
-"wgpu-types-29_0_3" = { package = "wgpu-types", version = "^29.0.3", default-features = false, features = ["std", "web"] }
 "winnow-0_7_14" = { package = "winnow", version = "^0.7.14", default-features = false, features = ["alloc", "default", "std"] }
 "wnaf-0_14_1" = { package = "wnaf", version = "^0.14.1", default-features = false, features = [] }
 "write16-1_0_0" = { package = "write16", version = "^1.0.0", default-features = false, features = ["alloc"] }

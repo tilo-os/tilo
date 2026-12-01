@@ -117,6 +117,18 @@ third-party = [
     # Counted, the hack handed every managed member parts of it (the Pulley
     # interpreter, wasmtime's core crate, Cranelift's bitset).
     { name = "wasmtime" },
+    # The GPU rendering and shader compiler stack belongs only to UI/desktop crates.
+    # Counted, the hack handed every headless/server/daemon/CLI member wgpu, wgpu-core,
+    # wgpu-hal, naga, ash, and vello_encoding (and invalidated all 450 crates whenever
+    # vendor/wgpu or vendor/wgpu-hal changed).
+    { name = "tilo-wgpu", path = "vendor/wgpu" },
+    { name = "wgpu-hal", path = "vendor/wgpu-hal" },
+    { name = "wgpu-core" },
+    { name = "wgpu-core-deps-windows-linux-android" },
+    { name = "wgpu-types" },
+    { name = "naga" },
+    { name = "ash" },
+    { name = "tilo-vello-encoding", path = "vendor/vello_encoding" },
 ]
 
 [final-excludes]
