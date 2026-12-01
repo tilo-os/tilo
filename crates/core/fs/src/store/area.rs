@@ -9,8 +9,9 @@
 //! [`Retention::Fetchable`] entries go by budget, least recently used first, and
 //! [`Retention::LocalOnly`] and [`Retention::Pinned`] entries never do.
 //!
-//! Small blobs (manifests, the chunks of small files, thumbnails) are inline: their bytes are rows of
-//! the index database, which the budget never evicts. A whole blob too large to inline is a
+//! Small blobs (manifests, the chunks of small files fetched as blobs, thumbnails) are inline: their
+//! bytes are rows of the index database, which the budget never evicts. A version a mount closes is
+//! an entry of its own however small, its bytes written once into its file. A whole blob too large to inline is a
 //! [`Kind::Blob`] entry with its BAO outboard persisted beside it, so peers are served ranges from the
 //! outboard rather than by hashing the file again.
 //!
@@ -1341,6 +1342,20 @@ impl FileArea {
         retention: Retention,
         chunks: &[([u8; 32], u64, u32)],
     ) -> io::Result<()> {
+        self.adopt_version_bytes(key, bytes, retention, chunks, None)
+    }
+
+    /// [`Self::adopt_bytes`] for a file version, whose encoded `manifest` (naming the entry's
+    /// chunks) is stored in the same commit as the entry, as a staged version's is
+    /// ([`Self::adopt_version_file`]).
+    pub fn adopt_version_bytes(
+        &self,
+        key: &AreaKey,
+        bytes: &[u8],
+        retention: Retention,
+        chunks: &[([u8; 32], u64, u32)],
+        manifest: Option<&[u8]>,
+    ) -> io::Result<()> {
         // A chunk file per version is what a copy of small files writes; syncing each one here
         // made a photo pay four fsyncs, tens of milliseconds each on a common disk. A store
         // syncing on a window leaves them to the barrier instead.
@@ -1376,7 +1391,7 @@ impl FileArea {
                 kind: Kind::Content,
                 digest: None,
                 chunks,
-                manifest: None,
+                manifest,
             },
             !windowed,
         )

@@ -141,24 +141,54 @@ impl ContentStore {
         self.persist_manifest(&manifest).await.map(Some)
     }
 
-    /// [`Self::write_content`] of non-empty `data` on the calling thread, one that may wait on
-    /// the disk (a mount's close): a new file's small content is chunked and stored here, with
-    /// no hand-off to another thread and back for each file a copy closes. `None` when the
-    /// content is large enough to be kept as a file of its own, which the async path stores.
+    /// A new file's `data`, stored on the calling thread, one that may wait on the disk (a mount's
+    /// close): no hand-off to another thread and back for each file a copy closes. `None` when
+    /// `data` is empty.
+    ///
+    /// The version becomes an entry of its own, its bytes written once into the entry's file and
+    /// its manifest committed with it, as a staged version's close makes it
+    /// ([`Self::adopt_staged_inline`]): bytes kept inline would be written again when the area's
+    /// log is checkpointed into its index, and a small file's content is most of what a copy
+    /// writes. The entry's file is synced by the window's barrier before the index naming it.
     ///
     /// # Errors
     ///
     /// Returns an error if the content cannot be stored.
     pub(crate) fn write_new_content_inline(&self, data: &[u8]) -> Result<Option<Hash>> {
-        // Plain content this large is kept as a file of its own, which the async path chunks: it
-        // is told so before any of it is hashed here.
-        if data.is_empty() || data.len() as u64 > content::FILE_BACKED_MIN {
+        if data.is_empty() {
             return Ok(None);
         }
         let (manifest, _) = content::build(data, None);
-        debug_assert!(!content::is_file_backed(&manifest));
-        self.persist_owned_now(loose_batch(&manifest, data))?;
-        Ok(Some(Hash::from_bytes(manifest.id())))
+        let key = manifest.id();
+        let hash = Hash::from_bytes(key);
+        let encoded = Bytes::from(manifest.encode());
+        let held = self.files.entry(&key).is_some_and(|entry| entry.complete())
+            && self.files.has_inline(&key);
+        if !held {
+            self.files.adopt_version_bytes(
+                &key,
+                data,
+                Retention::LocalOnly,
+                &content::chunk_locations(&manifest),
+                Some(&encoded),
+            )?;
+        }
+        // What a push of a small new version reads next: its manifest and its chunks, answered
+        // from memory rather than read back from the entry and hashed again.
+        // Large content is read from its entry by range, so none of it is cached.
+        if !content::is_file_backed(&manifest) {
+            let bytes = Bytes::copy_from_slice(data);
+            for (index, chunk) in manifest.chunks().iter().enumerate() {
+                if let Some(range) = manifest.chunk_range(index)
+                    && let (Ok(start), Ok(end)) =
+                        (usize::try_from(range.start), usize::try_from(range.end))
+                {
+                    self.cache_insert(Hash::from_bytes(chunk.hash), bytes.slice(start..end));
+                }
+            }
+        }
+        self.cache_insert(hash, encoded);
+        Ok(Some(hash))
     }
 
     /// A staged file becomes the entry itself on the calling thread: its bytes are read for their

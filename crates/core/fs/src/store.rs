@@ -853,13 +853,6 @@ impl ContentStore {
         Ok(())
     }
 
-    /// [`Self::persist_owned_batch`] on the calling thread, one that may wait on the disk.
-    pub(crate) fn persist_owned_now(&self, data: Vec<(Hash, Bytes)>) -> Result<()> {
-        let stored = store_owned(&self.files, data)?;
-        self.owned_stored(stored);
-        Ok(())
-    }
-
     /// What a batch of owned blobs stored: its writes noted and its blobs cached.
     fn owned_stored(&self, stored: Vec<(Hash, Bytes)>) {
         self.note_write_durability();
@@ -1655,7 +1648,8 @@ pub const MAX_BLOB_LOOKUP_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_BLOB_LOOKUP_CHUNKS_PER_RECORD: usize = 100_000;
 
 /// Largest blob stored inline, in the area's index database, rather than as a file of its own. It
-/// covers every manifest and every chunk of a small file; a larger whole blob is a file entry with a
+/// covers every manifest and every chunk of small content fetched or stored as blobs (a version a
+/// mount closes is an entry of its own instead); a larger whole blob is a file entry with a
 /// persisted outboard, and a manifest at the same key as a file-backed content id always stays inline
 /// so the two never collide.
 pub const INLINE_MAX: usize = 1024 * 1024;
