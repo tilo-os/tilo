@@ -561,6 +561,11 @@ const QUIET_ENTRY_POINTS: &[QuietEntry] = &[
         why: "stops timing the frames; nothing a frame reads changes.",
     },
     QuietEntry {
+        file: "app/driver.rs",
+        entry: "hold_frame_clock",
+        why: "hands the frames a clock the caller moves; nothing a frame reads until it runs.",
+    },
+    QuietEntry {
         file: "app/driver/session.rs",
         entry: "lift_parts",
         why: "chooses how later frames lift their layers; nothing a frame reads.",
