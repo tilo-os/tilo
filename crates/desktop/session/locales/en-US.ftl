@@ -1303,6 +1303,8 @@ app-network-declined-title = { $app } did not open
 app-network-declined = You didn't let it use the internet here.
 app-network-not-here-title = { $app } did not open
 app-network-not-here = This computer isn't in that workspace.
+app-network-not-kept-title = { $app } can't use the internet
+agent-answers-not-kept-title = What { $agent } may do wasn't kept
 
 ## A package's native part
 native-part-title = { $app } wants to run its own native program on this device

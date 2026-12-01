@@ -23,9 +23,6 @@ pub(super) struct Reach {
     /// The apps, by workspace and app, whose network this session has looked at: each is asked
     /// about at most once a session, so an app the person declined starts without it.
     seen: RefCell<BTreeSet<(String, String)>>,
-    /// The launches the person allowed whose grant waits for the workspace's policy to arrive:
-    /// nothing is started until the workspace itself holds what they said.
-    awaiting_policy: RefCell<Vec<ReachFirst>>,
 }
 
 /// What became of the question a launch waited on.
@@ -178,23 +175,6 @@ impl Apps {
             }
         }
         answered
-    }
-
-    /// Keep `first` until `workspace`'s policy has arrived: the person allowed its app, and
-    /// nothing starts before the workspace itself holds the grant the answer writes.
-    pub(crate) fn await_workspace_policy(&self, first: ReachFirst) {
-        self.reach.awaiting_policy.borrow_mut().push(first);
-    }
-
-    /// The allowed launches whose workspace policy `arrived` now says this session holds: what
-    /// waited for it, ready to have its grant written and start.
-    pub(crate) fn grants_ready(&self, mut arrived: impl FnMut(&str) -> bool) -> Vec<ReachFirst> {
-        let mut awaiting = self.reach.awaiting_policy.borrow_mut();
-        let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut *awaiting)
-            .into_iter()
-            .partition(|first| arrived(&first.workspace));
-        *awaiting = waiting;
-        ready
     }
 
     /// The person declined what `first`'s app may reach here: its launches start nothing, and each

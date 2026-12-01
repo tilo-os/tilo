@@ -593,29 +593,56 @@ mod tests {
         use tilo_action_types::ActionKind;
 
         let _settled = tilo_ui_base::motion::testing::settled();
-        let _home = tilo_test_env::TestHome::new().expect("a home");
+        let mut home = tilo_test_env::TestHome::new().expect("a home");
         let state = tempfile::tempdir().expect("a state directory");
         let daemon = TestDaemon::start();
+        // The session is this device's, so it sees the workspaces its daemon holds.
+        daemon.serve_identity(&mut home);
         daemon.found(
             WorkspaceId::parse(STUDIO).expect("a workspace id"),
             "Studio",
         );
         let person = hex::encode(daemon.certificate().user_public_key);
-        let session = session(state.path(), &daemon);
+        let mut session = session(state.path(), &daemon);
         let member =
             tilo_actions::remote::device_agent_id(&daemon.certificate().user_public_key, CLIENT);
-        let feed = || session.shared.workspace_settings_feed();
         assert!(
-            feed().agent_answers(STUDIO, &member).is_none(),
+            session
+                .shared
+                .workspace_settings_feed()
+                .agent_answers(STUDIO, &member)
+                .is_none(),
             "the workspace keeps no answers for this agent yet, so the card asks what it joins as"
         );
 
-        feed().admit_as(STUDIO, &member, Preset::Observer);
+        // The person admits the agent once this device holds the workspace's governance, as a
+        // device does once its daemon published the workspace.
+        let view = session
+            .shared
+            .view
+            .clone()
+            .expect("the session sees its daemon's workspaces");
+        tilo_test_env::wait_until("the workspace's governance reaches this device", || {
+            view.policy(STUDIO).is_ok()
+        });
+        session.shared.workspace_settings_feed().admit_as(
+            STUDIO,
+            (&member, CLIENT),
+            Preset::Observer,
+        );
         // The person's answers are the workspace's own, written through its governance: they land
         // on a pass after the workspace took them.
+        // The session runs on while the workspace takes them, as a desktop does.
         tilo_test_env::wait_until("the person's answers land in the workspace", || {
+            session
+                .step(std::time::Duration::from_millis(10))
+                .expect("the session steps");
             session.shared.landings.land();
-            feed().agent_answers(STUDIO, &member) == Some(Preset::Observer.answers())
+            session
+                .shared
+                .workspace_settings_feed()
+                .agent_answers(STUDIO, &member)
+                == Some(Preset::Observer.answers())
         });
 
         // What the workspace decides its agent's calls by, from the policy it holds now.

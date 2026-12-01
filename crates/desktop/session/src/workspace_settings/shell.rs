@@ -72,6 +72,9 @@ pub(crate) struct Feeding<'a> {
     pub(crate) view: Option<&'a std::sync::Arc<WorkspaceView>>,
     /// Where what the workspace answered a change is taken in, once its signature landed.
     pub(crate) landings: &'a crate::landing::Landings,
+    /// Where the person hears of a change the workspace did not take, when nothing they look at
+    /// shows it.
+    pub(crate) notifications: &'a std::rc::Rc<RefCell<crate::notifications::SessionNotifications>>,
 }
 
 /// Open the sheet on the workspace in front: its panes as the workspace stands, and its name field
@@ -656,12 +659,32 @@ impl Feeding<'_> {
     /// names, as the person's own answer, through the workspace's governance, so every device and
     /// its host decide by them and history and undo show the change like any other answer.
     #[cfg(target_os = "linux")]
-    pub(crate) fn admit_as(&self, workspace_id: &str, agent: &str, preset: agent_access::Preset) {
+    pub(crate) fn admit_as(
+        &self,
+        workspace_id: &str,
+        (agent, label): (&str, &str),
+        preset: agent_access::Preset,
+    ) {
+        let notifications = std::rc::Rc::clone(self.notifications);
+        let label = label.to_owned();
+        // The person let the agent in on its card, which is gone now: they read why what they
+        // chose for it was not kept as a notice.
+        let not_kept = move |reason: &str| {
+            tracing::warn!(%reason, "an admitted agent's answers were not kept");
+            let notice = crate::platform::notice::Notice::new(
+                label.clone(),
+                1,
+                crate::i18n::t_args(
+                    "agent-answers-not-kept-title",
+                    &[("agent", label.clone().into())],
+                ),
+                reason.to_owned(),
+            );
+            notifications.borrow().tell(&notice);
+        };
         let workspace = match self.workspace(Some(workspace_id)) {
             Ok(workspace) => workspace,
-            Err(reason) => {
-                return tracing::warn!(%reason, "an admitted agent's answers were not kept");
-            }
+            Err(reason) => return not_kept(&reason),
         };
         let at = crate::governance::Governing {
             handle: self.handle,
@@ -681,14 +704,13 @@ impl Feeding<'_> {
                     preset,
                 ))
             },
-            |landed| {
-                if let Err(reason) = landed {
-                    tracing::warn!(%reason, "an admitted agent's answers were not kept");
-                }
+            {
+                let not_kept = not_kept.clone();
+                move |landed: Result<(), String>| landed.unwrap_or_else(|reason| not_kept(&reason))
             },
         );
         if let Err(refusal) = applied {
-            tracing::warn!(%refusal, "an admitted agent's answers were not kept");
+            not_kept(&refusal.to_string());
         }
     }
 

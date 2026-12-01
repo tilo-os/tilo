@@ -32,11 +32,16 @@ pub(crate) struct Governing<'a> {
     pub(crate) landings: &'a crate::landing::Landings,
 }
 
+/// Why a change to a workspace this device does not hold is refused.
+pub(crate) const NOT_HELD: &str = "this device does not hold the workspace";
+
 /// Make `edit` to `workspace` as the person, where the workspace keeps it: the workspace's
 /// governance first, signed with this device's key, so every member admits it as it admits every
 /// change its people make, and the shell takes the change only once the workspace took it. A
-/// workspace whose governance this device does not hold has only the shell. `landed` hears whether
-/// the change stands. Whether `edit` changed anything, or why it was refused at once.
+/// change made before the workspace's governance arrived here, as it is just after the session
+/// starts, waits for it off the session's loop; one to a workspace this device does not hold is
+/// refused in words, and the shell stays as it was. `landed`
+/// hears whether the change stands. Whether `edit` changed anything, or why it was refused at once.
 pub(crate) fn govern(
     at: &Governing<'_>,
     workspace_id: WorkspaceId,
@@ -61,21 +66,16 @@ pub(crate) fn govern(
     if changed.is_empty() {
         return Ok(false);
     }
-    let Some(view) = at
-        .view
-        .filter(|view| view.policy(&workspace_id.to_string()).is_ok())
-        .cloned()
-    else {
-        at.handle.replace_tree(tree);
-        landed(Ok(()));
+    let Some(view) = at.view.cloned() else {
+        landed(Err(NOT_HELD.to_owned()));
         return Ok(true);
     };
-    let writes =
-        crate::membership::Membership::of(&view, workspace_id).changes(workspace, &changed);
+    let workspace = workspace.clone();
     let written = crate::landing::off_loop(async move {
-        crate::membership::Membership::of(&view, workspace_id)
-            .write(&writes)
-            .await
+        held(&view, workspace_id).await?;
+        let membership = crate::membership::Membership::of(&*view, workspace_id);
+        let writes = membership.changes(&workspace, &changed);
+        membership.write(&writes).await
     });
     let (handle, person) = (at.handle.clone(), at.person.to_owned());
     at.landings.then(written, move |written| {
@@ -201,3 +201,230 @@ fn project_sandbox(
 #[cfg(test)]
 #[path = "roles_tests.rs"]
 pub(crate) mod tests;
+
+/// Wait until `view` holds `workspace_id`'s governance: at once when it has arrived, and as soon as
+/// it does when the session has just started. It is refused in words when the daemon lists the
+/// person's workspaces without it, or when the view goes before it arrived. Nothing but those
+/// decides it: while it waits, what the person asked stands as pending.
+async fn held(
+    view: &crate::workspace_view::WorkspaceView,
+    workspace_id: WorkspaceId,
+) -> Result<(), String> {
+    let named = workspace_id.to_string();
+    let decided = |view: &crate::workspace_view::WorkspaceView| {
+        view.policy(&named).is_ok()
+            || (view.listed_read()
+                && !view.holds(workspace_id)
+                && !view.listed().iter().any(|listed| listed.id == named))
+    };
+    view.until(decided).await;
+    if view.policy(&named).is_ok() {
+        Ok(())
+    } else {
+        Err(NOT_HELD.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod waiting {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::{Arc, Mutex, mpsc};
+
+    use runtime_collab::wire::shell::{LIST, WorkspaceReading, resource};
+    use tilo_action_policy::{Grantee, WorkspacePolicy};
+    use tilo_actions::remote::InvokeRequest;
+    use tilo_capabilities::{Access, CapOverride, Scope};
+    use tilo_desktop_model::Layout;
+    use tilo_session_client::engine::ServiceAnswer;
+    use tilo_session_client::workspace_view::{ShellAsks, WorkspaceView};
+    use tilo_session_core::desktop::state::DesktopHandle;
+
+    use super::*;
+
+    /// The person: the workspace's owner, who may grant its apps what they reach.
+    const PERSON: [u8; 32] = [3; 32];
+    /// The site the grant lets the app reach.
+    const HOST: &str = "speed.example";
+
+    /// The device's daemon: each change it is asked is heard by the test, and taken.
+    struct Daemon(Mutex<mpsc::Sender<String>>);
+
+    impl ShellAsks for Daemon {
+        fn account(
+            &self,
+            _: &str,
+            _: &str,
+            _: serde_json::Map<String, serde_json::Value>,
+        ) -> ServiceAnswer {
+            Box::pin(std::future::ready(Err(
+                "nothing founds or joins here".to_owned()
+            )))
+        }
+
+        fn invoke(&self, _: Option<String>, request: InvokeRequest) -> ServiceAnswer {
+            self.0
+                .lock()
+                .expect("the test hears its asks")
+                .send(format!("{request:?}"))
+                .expect("the test hears its asks");
+            Box::pin(std::future::ready(Ok(serde_json::Value::Null)))
+        }
+    }
+
+    /// A session whose shell shows the workspace `id` , owned by the person, beside a view of the
+    /// device's daemon that has said nothing yet: what a session holds just after it starts. The
+    /// daemon's asks come to the receiver.
+    fn just_started(
+        id: WorkspaceId,
+    ) -> (DesktopHandle, Arc<WorkspaceView>, mpsc::Receiver<String>) {
+        let mut workspace = Workspace::new(id, "Studio");
+        workspace.policy = WorkspacePolicy::new(id.to_string(), hex::encode(PERSON));
+        let handle = DesktopHandle::new(
+            Layout {
+                workspaces: vec![workspace],
+                ..Layout::default()
+            },
+            1,
+        );
+        let (asked, asks) = mpsc::channel();
+        let view = Arc::new(WorkspaceView::new(
+            PERSON,
+            [4; 32],
+            Arc::new(Daemon(Mutex::new(asked))),
+        ));
+        (handle, view, asks)
+    }
+
+    /// The person grants an app the site it reaches, as an answer to its question does: what
+    /// `landed` hears is kept in the cell it hands back.
+    fn grant_reach(
+        handle: &DesktopHandle,
+        view: Option<&Arc<WorkspaceView>>,
+        landings: &crate::landing::Landings,
+        id: WorkspaceId,
+    ) -> Rc<RefCell<Option<Result<(), String>>>> {
+        let person = hex::encode(PERSON);
+        let heard = Rc::new(RefCell::new(None));
+        let at = Governing {
+            handle,
+            person: &person,
+            view,
+            landings,
+        };
+        let landed = {
+            let heard = Rc::clone(&heard);
+            move |landed| *heard.borrow_mut() = Some(landed)
+        };
+        let edit = |workspace: &mut Workspace, actor: &str| {
+            tilo_capabilities::sandbox::grant_as_at(
+                &workspace.policy,
+                &mut workspace.sandbox,
+                actor,
+                CapOverride::grant(
+                    Grantee::person(actor.to_owned()),
+                    Scope::NetHost(HOST.to_owned()),
+                    Access::Read,
+                )
+                .through("so.tilo.speed-test"),
+                tilo_clock::unix_now(),
+            )
+        };
+        assert!(
+            matches!(govern(&at, id, edit, landed), Ok(true)),
+            "the person may grant here"
+        );
+        heard
+    }
+
+    /// Whether the shell's workspace `id` grants the app [`HOST`].
+    fn granted(handle: &DesktopHandle, id: WorkspaceId) -> bool {
+        handle.read(|tree| {
+            tree.workspaces
+                .iter()
+                .find(|workspace| workspace.id() == id)
+                .is_some_and(|workspace| {
+                    workspace
+                        .sandbox
+                        .iter()
+                        .any(|cap| cap.scope == Scope::NetHost(HOST.to_owned()))
+                })
+        })
+    }
+
+    /// Land what the session's loop takes up until `heard` holds an answer, or the time a test may
+    /// hang ran out.
+    fn landed(
+        landings: &crate::landing::Landings,
+        heard: &RefCell<Option<Result<(), String>>>,
+    ) -> Option<Result<(), String>> {
+        let deadline = tilo_test_env::hang_deadline();
+        while heard.borrow().is_none() && std::time::Instant::now() < deadline {
+            landings.land();
+            std::thread::yield_now();
+        }
+        heard.borrow().clone()
+    }
+
+    /// A grant made just after the session started, before the daemon said how the workspace
+    /// stands, waits for its governance and is then written where the workspace keeps it: the
+    /// shell takes it only once the workspace did, never on its own.
+    #[test]
+    fn a_grant_made_before_the_workspaces_policy_arrived_is_written_once_it_does() {
+        let id = WorkspaceId::new();
+        let (handle, view, asks) = just_started(id);
+        let landings = crate::landing::Landings::new(Arc::new(|| {}));
+        let heard = grant_reach(&handle, Some(&view), &landings, id);
+        landings.land();
+        assert!(
+            heard.borrow().is_none() && !granted(&handle, id),
+            "nothing stands before the workspace's governance arrived"
+        );
+        assert!(
+            asks.try_recv().is_err(),
+            "nothing is written before the workspace's governance arrived"
+        );
+
+        let standing = serde_json::to_string(&WorkspaceReading {
+            id: id.to_string(),
+            owner: Some(hex::encode(PERSON)),
+            policy: Some(WorkspacePolicy::new(id.to_string(), hex::encode(PERSON))),
+            ..WorkspaceReading::default()
+        })
+        .expect("a reading encodes");
+        view.apply(&resource(&id.to_string()), Some(&standing))
+            .expect("the daemon's reading applies");
+        let written = asks
+            .recv_timeout(tilo_test_env::hang_bound())
+            .expect("the grant is written once the governance arrived");
+        assert!(
+            written.contains(HOST),
+            "what is written is the grant: {written}"
+        );
+        assert_eq!(landed(&landings, &heard), Some(Ok(())));
+        assert!(
+            granted(&handle, id),
+            "the shell takes what the workspace took"
+        );
+    }
+
+    /// A grant to a workspace the daemon does not hold is refused in words the person reads, and
+    /// the shell stays as it was: a session with no daemon at all holds no workspace, and one whose
+    /// daemon lists the person's workspaces without it holds none of it either.
+    #[test]
+    fn a_grant_to_a_workspace_this_device_does_not_hold_is_refused_in_words() {
+        let id = WorkspaceId::new();
+        let (handle, view, asks) = just_started(id);
+        let landings = crate::landing::Landings::new(Arc::new(|| {}));
+
+        let heard = grant_reach(&handle, None, &landings, id);
+        assert_eq!(landed(&landings, &heard), Some(Err(NOT_HELD.to_owned())));
+
+        view.apply(LIST, Some("[]"))
+            .expect("the daemon's list applies");
+        let heard = grant_reach(&handle, Some(&view), &landings, id);
+        assert_eq!(landed(&landings, &heard), Some(Err(NOT_HELD.to_owned())));
+        assert!(!granted(&handle, id), "the shell stays as it was");
+        assert!(asks.try_recv().is_err(), "nothing is written");
+    }
+}

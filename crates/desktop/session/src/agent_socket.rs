@@ -587,8 +587,8 @@ impl Handing {
             match self.programs.admit(&program, within, Some(card)).await {
                 Ok(None) => {}
                 Ok(Some(preset)) => {
-                    let (at, them) = (workspace.clone(), agent.clone());
-                    drop(self.on_loop(move |feed| feed.admit_as(&at, &them, preset)));
+                    let (at, them, named) = (workspace.clone(), agent.clone(), label.clone());
+                    drop(self.on_loop(move |feed| feed.admit_as(&at, (&them, &named), preset)));
                 }
                 Err(why) => {
                     tracing::info!(program = %program.exe.display(), %why, "an agent program is not let in");

@@ -797,6 +797,7 @@ impl Shared {
             personal: self.personal.as_ref(),
             view: self.view.as_ref(),
             landings: &self.landings,
+            notifications: &self.notifications,
         }
     }
 

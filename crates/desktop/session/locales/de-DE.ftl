@@ -1313,6 +1313,8 @@ app-network-declined-title = { $app } wurde nicht geöffnet
 app-network-declined = Du hast es hier nicht ins Internet gelassen.
 app-network-not-here-title = { $app } wurde nicht geöffnet
 app-network-not-here = Dieser Computer ist nicht in diesem Arbeitsbereich.
+app-network-not-kept-title = { $app } kann nicht ins Internet
+agent-answers-not-kept-title = Was { $agent } darf, wurde nicht übernommen
 ## Der native Teil eines Pakets
 native-part-title = { $app } möchte ein eigenes natives Programm auf diesem Gerät ausführen
 native-part-process = Es läuft als eigener Prozess außerhalb der Sandbox der App-Sprache, mit nur dem, was die Sandbox der App erlaubt.
