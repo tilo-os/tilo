@@ -46,23 +46,27 @@ def blank_test_items(code: str) -> str:
     keeping newlines; `#![cfg(test)]` blanks it all. A test-only import near
     the top does not hide the rest of the file. Braces inside comments and
     literals are counted, so callers that can should pass lexed code."""
+    first_attr = TEST_ATTRIBUTE.search(code)
+    first_scen = SCENARIO.search(code)
+    if first_attr is None and first_scen is None:
+        return code
     out = list(code)
-    at = 0
-    while found := TEST_ATTRIBUTE.search(code, at):
+    found = first_attr
+    while found is not None:
         if found.group(1):
             return re.sub(r"[^\n]", " ", code)
         end = test_item_end(code, found.start())
         for i in range(found.start(), end):
             if out[i] != "\n":
                 out[i] = " "
-        at = end
-    at = 0
-    while found := SCENARIO.search(code, at):
+        found = TEST_ATTRIBUTE.search(code, end)
+    found = first_scen
+    while found is not None:
         end = test_item_end(code, found.start())
         for i in range(found.start(), end):
             if out[i] != "\n":
                 out[i] = " "
-        at = end
+        found = SCENARIO.search(code, end)
     return "".join(out)
 
 

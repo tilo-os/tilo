@@ -735,7 +735,7 @@ class CompilerTests(unittest.TestCase):
         os.environ["TILOLANG"] = str(self.stale)
         with self.assertRaises(coverage.derived_catalogue.Unread) as refused:
             coverage.derived_catalogue.binary(None, self.root)
-        self.assertIn("cargo build -p tilolang-cli --bin tilolang", str(refused.exception))
+        self.assertIn("cargo build -p tilolang-cli --no-default-features --bin tilolang", str(refused.exception))
 
 
 class StagedPackageCatalogueCoverageTests(unittest.TestCase):

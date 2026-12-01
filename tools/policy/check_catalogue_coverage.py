@@ -228,32 +228,83 @@ def committed_source(root: Path) -> list[Path]:
     ]
 
 
-def untranslated(root: Path) -> list[tuple[str, str, Path, str, int]]:
-    """Per (unit, locale, catalogue, key, source line), the keys a translation lacks."""
-    units: dict[str, dict[str, Path]] = {}
-    for catalogue in catalogues(root):
-        units.setdefault(unit_of(root, catalogue), {})[catalogue.stem] = catalogue
-    missing = []
+def _sources_for_units(
+    root: Path, units: dict[str, dict[str, Path]]
+) -> dict[str, tuple[Path, dict[str, int]]]:
+    """Resolve every unit's source catalogue, running `tilolang catalogue` in parallel for packages."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    resolved: dict[str, tuple[Path, dict[str, int]]] = {}
+    packages: list[str] = []
     for unit, locales in sorted(units.items()):
-        where, source = source_of(root, unit, locales)
+        directory = root / unit
+        if is_package(directory):
+            packages.append(unit)
+        else:
+            path = locales.get(SOURCE_LOCALE)
+            resolved[unit] = (root / unit, {}) if path is None else (path, keys_of(path))
+    if packages:
+        tilolang = derived_catalogue.binary(TILOLANG, root=ROOT)
+
+        def read_pkg(unit: str) -> tuple[str, tuple[Path, dict[str, int]]]:
+            directory = root / unit
+            return (
+                unit,
+                (
+                    directory / PACKAGE_SOURCE,
+                    keys_in(derived_catalogue.catalogue(directory, tilolang, root=ROOT)),
+                ),
+            )
+
+        workers = min(len(packages), max(1, os.cpu_count() or 4))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for unit, result in pool.map(read_pkg, packages):
+                resolved[unit] = result
+    return resolved
+
+
+def untranslated(
+    root: Path,
+    *,
+    _units: dict[str, dict[str, Path]] | None = None,
+    _sources: dict[str, tuple[Path, dict[str, int]]] | None = None,
+) -> list[tuple[str, str, Path, str, int]]:
+    """Per (unit, locale, catalogue, key, source line), the keys a translation lacks."""
+    if _units is None:
+        _units = {}
+        for catalogue in catalogues(root):
+            _units.setdefault(unit_of(root, catalogue), {})[catalogue.stem] = catalogue
+    sources = _sources if _sources is not None else _sources_for_units(root, _units)
+    missing = []
+    for unit, locales in sorted(_units.items()):
+        where, source = sources[unit]
         if not source:
             continue
+        translated = sorted(
+            (l, keys_of(p)) for l, p in locales.items() if l != SOURCE_LOCALE
+        )
         for key, line in source.items():
-            for locale, keys in sorted((l, keys_of(p)) for l, p in locales.items()
-                                       if l != SOURCE_LOCALE):
+            for locale, keys in translated:
                 if key not in keys:
                     missing.append((unit, locale, where, key, line))
     return missing
 
 
-def unnamed(root: Path) -> list[tuple[str, str, Path, str, int]]:
+def unnamed(
+    root: Path,
+    *,
+    _units: dict[str, dict[str, Path]] | None = None,
+    _sources: dict[str, tuple[Path, dict[str, int]]] | None = None,
+) -> list[tuple[str, str, Path, str, int]]:
     """Per (unit, locale, catalogue, key, line), the keys a translation adds."""
-    units: dict[str, dict[str, Path]] = {}
-    for catalogue in catalogues(root):
-        units.setdefault(unit_of(root, catalogue), {})[catalogue.stem] = catalogue
+    if _units is None:
+        _units = {}
+        for catalogue in catalogues(root):
+            _units.setdefault(unit_of(root, catalogue), {})[catalogue.stem] = catalogue
+    sources = _sources if _sources is not None else _sources_for_units(root, _units)
     extra = []
-    for unit, locales in sorted(units.items()):
-        _, source = source_of(root, unit, locales)
+    for unit, locales in sorted(_units.items()):
+        _, source = sources[unit]
         if not source:
             continue
         for locale, path in sorted(locales.items()):
@@ -577,8 +628,12 @@ def main(argv: list[str]) -> int:
     try:
         if arguments == [STAGED_FLAG]:
             return report_change(staged_drift(ROOT), "this commit")
-        missing = untranslated(ROOT)
-        extra = unnamed(ROOT)
+        units: dict[str, dict[str, Path]] = {}
+        for catalogue in catalogues(ROOT):
+            units.setdefault(unit_of(ROOT, catalogue), {})[catalogue.stem] = catalogue
+        sources = _sources_for_units(ROOT, units)
+        missing = untranslated(ROOT, _units=units, _sources=sources)
+        extra = unnamed(ROOT, _units=units, _sources=sources)
     except Unread as error:
         print(refused(error), file=sys.stderr)
         return 1

@@ -538,7 +538,7 @@ HOST_TYPE_MATCH = re.compile(r"(?:host_ty|value_type|host_enum)\(\s*$")
 
 
 def names_a_host_type(path: Path, code: str, literal) -> bool:
-    before = code[: literal.start]
+    before = code[max(0, literal.start - 64) : literal.start]
     return bool(HOST_TYPE_MATCH.search(before)) or (
         path.name == "host.rs" and before.rstrip().endswith("name:"))
 
@@ -562,13 +562,14 @@ def routine_save_literals(root: Path) -> list[tuple[str, int, str]]:
         for literal in literals:
             if literal.byte or kept[literal.start] != "x":
                 continue
-            if names_a_host_type(path, code, literal):
-                continue
             value = re.sub(r"\{[^{}]*\}", "…", literal.value.replace("\\u{2026}", "…"))
             # Lower-case literals are identifiers ("saved" as a state's id).
-            if value[:1].isupper() and routine_save("en", value):
-                found.append((path.relative_to(root).as_posix(),
-                              rust_source.line_number(text, literal.start), literal.value))
+            if not (value[:1].isupper() and routine_save("en", value)):
+                continue
+            if names_a_host_type(path, code, literal):
+                continue
+            found.append((path.relative_to(root).as_posix(),
+                          rust_source.line_number(text, literal.start), literal.value))
     return found
 
 
@@ -1365,11 +1366,16 @@ def parameters(code: str, start: int) -> list[list[tuple[str, int | None]]]:
     return bound
 
 
+_BARE_PREFIX = re.compile(r"^\s*(?:&\s*)?(?:(?:Some|String::from)\s*\(\s*)*")
+_BARE_SUFFIX = re.compile(r"(?:\s*\))*\s*(?:\.(?:into|to_string|to_owned|as_str|as_ref)\(\))*\s*$")
+
+
 def bare(argument_text: str, name: str) -> bool:
     """`argument_text` is `name` itself, only wrapped or converted on the way."""
-    text = re.sub(r"^\s*(?:&\s*)?(?:(?:Some|String::from)\s*\(\s*)*", "", argument_text)
-    text = re.sub(r"(?:\s*\))*\s*(?:\.(?:into|to_string|to_owned|as_str|as_ref)\(\))*\s*$",
-                  "", text)
+    if name not in argument_text:
+        return False
+    text = _BARE_PREFIX.sub("", argument_text)
+    text = _BARE_SUFFIX.sub("", text)
     return text == name
 
 
@@ -2058,11 +2064,17 @@ def words_returned_in(code: str, begin: int, end: int,
     painted helper's argument: the value the function returns is what is
     painted there, in the file the function is written in.
     """
+    if not returning:
+        return []
     found = []
-    for name, words in returning.items():
-        pattern = re.compile(HELPER_CALL.format(name=re.escape(name)))
-        if any(begin <= hand.start() < end
-               for hand in pattern.finditer(code, begin, end)):
+    seen: set[str] = set()
+    for hand in CALL_NAME.finditer(code, begin, end):
+        name = hand.group(1)
+        if name in seen:
+            continue
+        words = returning.get(name)
+        if words:
+            seen.add(name)
             found.extend(words)
     return found
 
@@ -2071,6 +2083,9 @@ def words_returned_in(code: str, begin: int, end: int,
 # crate's library holds hundreds of functions, so they are looked up rather
 # than each one searched for.
 CALL_NAME = re.compile(r"(?<![\w$])([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+QUALIFIED_CALL_NAME = re.compile(
+    r"(?<![\w$])(?:([A-Za-z_][A-Za-z0-9_]*)\s*::\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\("
+)
 
 
 def words_called_in(code: str, begin: int, end: int,
@@ -2497,27 +2512,32 @@ def source_copy_literals(root: Path) -> list[tuple[str, int, str]]:
                             code, start + len(builder), close - 1):
                         sentences(value_begin, value_end, value_end, bindings)
                     start = code.find(builder, start + len(builder))
-            for name, indexes in helpers[crate].items():
-                pattern = re.compile(HELPER_CALL.format(name=re.escape(name)))
-                for hand in pattern.finditer(code):
-                    for index, element in sorted(indexes, key=repr):
-                        begin, end = argument(code, hand.end(), index)
-                        if begin >= end:
-                            continue
-                        painted_ranges = ([(begin, end)] if element is None
-                                          else element_of_tuple(code, begin, end, element))
-                        for painted_begin, painted_end in painted_ranges:
-                            sentences(painted_begin, painted_end, painted_end, bindings)
-                            ranges.append((painted_begin, painted_end))
-                            found.extend(words_returned_in(code, painted_begin, painted_end,
-                                                           returning[crate]))
-            for name, params in struct_fields[crate].items():
-                pattern = re.compile(HELPER_CALL.format(name=re.escape(name)))
-                for hand in pattern.finditer(code):
-                    for index, held in sorted(params.items()):
-                        begin, end = argument(code, hand.end(), index)
-                        for value_begin, value_end in struct_words(code, begin, end, held):
-                            sentences(value_begin, value_end, value_end, bindings)
+            crate_helpers = helpers[crate]
+            crate_struct_fields = struct_fields[crate]
+            if crate_helpers or crate_struct_fields:
+                for hand in QUALIFIED_CALL_NAME.finditer(code):
+                    owner, bare_name = hand.group(1), hand.group(2)
+                    names_to_check = (f"{owner}::{bare_name}", bare_name) if owner else (bare_name,)
+                    for lookup_name in names_to_check:
+                        indexes = crate_helpers.get(lookup_name)
+                        if indexes:
+                            for index, element in sorted(indexes, key=repr):
+                                begin, end = argument(code, hand.end(), index)
+                                if begin >= end:
+                                    continue
+                                painted_ranges = ([(begin, end)] if element is None
+                                                  else element_of_tuple(code, begin, end, element))
+                                for painted_begin, painted_end in painted_ranges:
+                                    sentences(painted_begin, painted_end, painted_end, bindings)
+                                    ranges.append((painted_begin, painted_end))
+                                    found.extend(words_returned_in(code, painted_begin, painted_end,
+                                                                   returning[crate]))
+                        params = crate_struct_fields.get(lookup_name)
+                        if params:
+                            for index, held in sorted(params.items()):
+                                begin, end = argument(code, hand.end(), index)
+                                for value_begin, value_end in struct_words(code, begin, end, held):
+                                    sentences(value_begin, value_end, value_end, bindings)
             for binding, field, literal in stored_fields(code, starts, by_start, kept):
                 if read_at(code, ranges, binding, field):
                     found.append((path.relative_to(root).as_posix(),
@@ -2700,7 +2720,7 @@ def written_labels(root: Path) -> list[tuple[str, int, str]]:
             if "target" in relative.parts or any(part.startswith(".") for part in relative.parts):
                 continue
             text = path.read_text(errors="replace")
-            if "label" not in text:
+            if "label" not in text or not DECLARATION.search(text):
                 continue
             code, literals = rust_source.lex(text)
             by_start = {literal.start: literal for literal in literals}
