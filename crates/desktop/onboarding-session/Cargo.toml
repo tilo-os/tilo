@@ -20,7 +20,6 @@ tilo-actions = { path = "../../core/actions" }
 # Adding this computer with a code calls this computer's daemon, as `tilo login` does.
 tilo-api = { path = "../../core/tilo-api" }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
-ui = { package = "tilo-ui", path = "../../ui/ui-core", default-features = false, features = ["model"] }
 vello.workspace = true
 winit.workspace = true
 bounded-command = { package = "tilo-bounded-command", path = "../../platform/bounded-command" }
@@ -49,7 +48,6 @@ tracing.workspace = true
 zeroize.workspace = true
 tilo-device-identity = { version = "0.1.0", path = "../../core/tilo-device-identity" }
 
-tilo-ui-choosers = { version = "0.1.0", path = "../../ui/ui-choosers" }
 [dev-dependencies]
 tilo-api = { path = "../../core/tilo-api", features = ["test-support"] }
 tilo-clock = { path = "../../platform/tilo-clock", features = ["test-support"] }
@@ -58,7 +56,6 @@ tilo-device-identity = { version = "0.1.0", path = "../../core/tilo-device-ident
 tilo-files = { path = "../../platform/tilo-files", features = ["test-support"] }
 tilo-test-env = { path = "../../../tools/test-env" }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
-ui = { package = "tilo-ui", path = "../../ui/ui-core", features = ["test-support", "model", "host"] }
 
 [lints]
 workspace = true
@@ -66,4 +63,3 @@ workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 workspace-hack = { version = "0.1" }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
-ui = { package = "tilo-ui", path = "../../ui/ui-core", features = ["model", "host"] }

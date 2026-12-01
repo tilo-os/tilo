@@ -792,7 +792,7 @@ mod tests {
     }
 
     fn image(width: u32, height: u32) -> ImageData {
-        ui::raster::rgba8_premultiplied(
+        tilo_ui_paint::raster::rgba8_premultiplied(
             vec![
                 0_u8;
                 (width as usize)

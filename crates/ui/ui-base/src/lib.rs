@@ -118,6 +118,7 @@ pub mod diag;
 pub mod dnd;
 pub mod doc;
 pub mod doc_source;
+pub mod dwell;
 #[cfg(any(all(windows, feature = "dx12-shader-cache"), test))]
 mod dx12_shader_cache;
 pub mod edge_autoscroll;

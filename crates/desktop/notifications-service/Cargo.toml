@@ -44,8 +44,7 @@ tracing.workspace = true
 zbus = { workspace = true, features = ["tokio"] }
 tilo-app-id = { version = "0.1.0", path = "../../core/tilo-app-id" }
 # The notification centre's model: a banner's time on screen, its tint and artwork, and the
-# workspace it came from, as the toolkit's model and the desktop's types name them.
-ui = { package = "tilo-ui", path = "../../ui/ui-core", default-features = false, features = ["model"] }
+# workspace it came from, as the toolkit's base and the desktop's types name them.
 tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 tilo-desktop-model = { path = "../desktop-model" }

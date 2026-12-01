@@ -49,8 +49,6 @@ zeroize.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 settings-store = { package = "tilo-settings-store", path = "../../desktop/settings", features = ["watch"] }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
-# The theme the legacy toolkits' appearance keys are projected from.
-ui = { package = "tilo-ui", path = "../../ui/ui-core", default-features = false, features = ["model"] }
 futures-util.workspace = true
 # EIS, the transport of the input portals: a server per session.
 reis = { version = "0.7.1", features = ["calloop"] }
@@ -71,7 +69,6 @@ zbus = { workspace = true, features = ["tokio"] }
 # The workspace-hack's native feature set does not build for wasm32.
 workspace-hack = { version = "0.1" }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
-ui = { package = "tilo-ui", path = "../../ui/ui-core", features = ["model", "host"] }
 
 [features]
 pipewire = ["dep:pipewire"]

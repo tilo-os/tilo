@@ -4,8 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 use tilo_process_services::time::{Duration, Instant};
+use tilo_ui_base::dwell::Dwell;
 use tilo_ui_base::theme::Theme;
-use ui::widget::toast::Dwell;
 
 use super::words::t_args;
 
