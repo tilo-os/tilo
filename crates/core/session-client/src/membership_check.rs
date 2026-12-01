@@ -91,9 +91,17 @@ impl PeerFiles {
 
     /// A peer's files in memory, keeping the record of its workspaces for a session started
     /// again over it.
+    ///
+    /// The channel state is sealed under a vault of the files' own, so a session started again
+    /// over them opens the groups it settled before, as it does over a page's profile. One vault
+    /// per set of files, not one per session: a session of its own choosing could not read what
+    /// the last one kept.
     #[must_use]
     pub fn in_memory() -> Self {
-        Self::new(Arc::new(MemoryBackend::new()), "")
+        Self {
+            vault: Some(rand::random()),
+            ..Self::new(Arc::new(MemoryBackend::new()), "")
+        }
     }
 
     /// A peer's files in memory for one session, which keeps no record of its workspaces.
