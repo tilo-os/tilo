@@ -77,6 +77,10 @@ struct Writer {
     /// Moves on with every package installed here: the follower reads the workspaces again, and
     /// moves one to the package the person installed here since it chose its version.
     held: Arc<tokio::sync::watch::Sender<u64>>,
+    /// `(workspace, app, package)` moves currently queued or running on the install pool: each
+    /// move is queued once while in flight, so a governance change from one completed move does
+    /// not re-queue every still-pending move in an exponential cascade.
+    moving_to_held: Arc<Mutex<std::collections::BTreeSet<(String, String, String)>>>,
 }
 
 /// Where the device's development builds are installed beside it: the workspace its person's
@@ -509,6 +513,7 @@ impl PackageCache {
                 dev_builds: Arc::default(),
                 cannot_run: Arc::new(tokio::sync::watch::Sender::new(BTreeMap::new())),
                 held: Arc::new(tokio::sync::watch::Sender::new(0)),
+                moving_to_held: Arc::default(),
             },
             log: Mutex::default(),
         }
@@ -1146,10 +1151,19 @@ pub(crate) fn follow(
             }
             tokio::select! {
                 closed = async {
-                    matches!(
+                    if matches!(
                         changes.recv().await,
                         Err(tokio::sync::broadcast::error::RecvError::Closed)
-                    )
+                    ) {
+                        return true;
+                    }
+                    loop {
+                        match changes.try_recv() {
+                            Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+                            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => return false,
+                            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => return true,
+                        }
+                    }
                 } => {
                     if closed {
                         return;
@@ -1473,9 +1487,29 @@ impl PackageCache {
             return false;
         };
         named.apps.push(held.app.clone());
+        let key = (workspace.to_owned(), held.app.clone(), held.package.clone());
+        if !self
+            .writer
+            .moving_to_held
+            .lock_recover()
+            .insert(key.clone())
+        {
+            return true;
+        }
         let workspaces = Arc::clone(workspaces);
         let workspace = workspace.to_owned();
+        let moving_to_held = Arc::clone(&self.writer.moving_to_held);
         installing_aside("app-held", move || {
+            struct Guard(
+                Arc<Mutex<std::collections::BTreeSet<(String, String, String)>>>,
+                (String, String, String),
+            );
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    self.0.lock_recover().remove(&self.1);
+                }
+            }
+            let _guard = Guard(moving_to_held, key);
             move_to_held(&workspaces, &workspace, &held);
         });
         true
