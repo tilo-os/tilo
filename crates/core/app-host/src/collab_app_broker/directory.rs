@@ -113,6 +113,12 @@ impl LocalActionDirectoryRegistry {
             .ok_or_else(|| BrokerError::failed("unknown live application directory".into()))
     }
 
+    /// The directory the connection `peer_id` published, whatever route it holds: what an
+    /// invocation naming one of its rows asks when its surface moved on.
+    pub(super) fn lookup(&self, peer_id: u64) -> Option<RegisteredActionDirectory> {
+        self.directories.borrow().get(&peer_id).cloned()
+    }
+
     pub(super) fn remove(&self, peer_id: u64) {
         // Dropping the removed directory handle can synchronously release a
         // connection lease and re-enter this idempotent cleanup. Release the
@@ -313,7 +319,25 @@ pub(super) enum ActionDirectoryBridgeRequest {
         action: String,
         reply: DirectoryReply,
     },
+    /// What the app publishing `peer_id`'s directory offers now at one exact address: what an
+    /// invocation naming a row a listing read asks once that row left the app's surface.
+    Describe {
+        peer_id: u64,
+        resource: String,
+        action: String,
+        reply: PendingDescribe,
+    },
 }
+
+/// What the app at a peer offers now at an exact address, as its own directory answered it:
+/// the surface it is published on (the app and route admission decides by), and the action.
+pub(super) type Described = (PublishedSurface, ActionDescriptor);
+
+/// One describe waiting on the app at `peer_id`: the answer it completes, or `None` once the
+/// row is gone or the app's connection ended. Kept per peer so a connection's end answers its
+/// waiters at once ([`AppBrokerState::end_invocations`]).
+pub(super) type PendingDescribe =
+    Arc<Mutex<Option<tilo_actions::remote::Completer<Option<Described>>>>>;
 
 /// Thread-safe sender for palette/search code.  The receiver is drained only
 /// by the broker's `LocalSet`, where its Rc-backed capability clients remain
@@ -399,6 +423,33 @@ impl ActionDirectoryRequestQueue {
             reply: DirectoryReply(reply),
         })
         .map(|()| response)
+    }
+
+    /// One exact address in a live app's own directory, answered as a remote-action pending
+    /// value: what a call naming a row the app published asks when its surface moved on.
+    ///
+    /// The answer ends as `None` when the app offers no such row, and when its connection ends
+    /// ([`AppBrokerState::begin_describe`]).
+    pub(super) fn try_describe_pending(
+        &self,
+        peer_id: u64,
+        resource: &str,
+        action: &str,
+        reply: PendingDescribe,
+    ) -> Result<(), ActionDirectoryBridgeError> {
+        if validate_directory_identifier(resource, "resource", DIRECTORY_MAX_IDENTIFIER_BYTES, true)
+            .is_err()
+            || validate_directory_identifier(action, "action", DIRECTORY_MAX_IDENTIFIER_BYTES, true)
+                .is_err()
+        {
+            return Err(ActionDirectoryBridgeError::InvalidRequest);
+        }
+        self.deliver(ActionDirectoryBridgeRequest::Describe {
+            peer_id,
+            resource: resource.to_owned(),
+            action: action.to_owned(),
+            reply,
+        })
     }
 
     /// A resolve answered as a remote-action pending value.
@@ -1147,6 +1198,18 @@ impl AppBrokerState {
                                 });
                             reply.send(response);
                         }
+                        // A call naming a row the app's surface moved off: what the app offers at
+                        // that address now, or `None` once it offers none.
+                        ActionDirectoryBridgeRequest::Describe {
+                            peer_id,
+                            resource,
+                            action,
+                            reply,
+                        } => {
+                            let described =
+                                state.describe_action(&directories, peer_id, &resource, &action);
+                            state.finish_describe(peer_id, &reply, described.await);
+                        }
                     }
                 },
             ));
@@ -1364,6 +1427,108 @@ impl AppBrokerState {
                     }
                 }
             }
+        }
+    }
+
+    /// What the app publishing `peer_id`'s directory offers now at `resource`/`action`, as its
+    /// own directory resolves it: a row a listing read before the page moved on is looked up
+    /// again, and admitted from the answer when the app still offers it. `None` once it offers
+    /// no such row or its connection goes; the app's next revision is waited for, never a clock.
+    #[allow(
+        clippy::future_not_send,
+        reason = "the registered directory handle is Rc-backed and is awaited on the broker LocalSet"
+    )]
+    pub(super) async fn describe_action(
+        &self,
+        directories: &LocalActionDirectoryRegistry,
+        peer_id: u64,
+        resource: &str,
+        action: &str,
+    ) -> Option<Described> {
+        loop {
+            let mut removals = directories.removals();
+            let mut republications = directories.republications();
+            let registered = directories.lookup(peer_id)?;
+            let answered = tokio::select! {
+                answered = registered.directory.resolve(
+                    ("", resource, action),
+                    false,
+                    Self::DIRECTORY_MAX_BYTES,
+                ) => answered,
+                changed = removals.changed() => {
+                    if changed.is_err() {
+                        return None;
+                    }
+                    continue;
+                }
+            };
+            match answered {
+                Ok(runtime_collab::ActionDirectoryResolution::Found { row, .. })
+                    if row.resource == resource && row.action.as_deref() == Some(action) =>
+                {
+                    let descriptor = published_directory_action(&row).ok()?;
+                    if descriptor.address.resource != resource
+                        || descriptor.address.action != action
+                    {
+                        return None;
+                    }
+                    // The app and route it published as: the row is admitted against the app
+                    // that offers it, as a row read on its surface would be.
+                    let surface = PublishedSurface {
+                        peer_id,
+                        app_id: registered.app_id.clone(),
+                        route: registered.route.clone(),
+                        actions: vec![descriptor.clone()],
+                        live: true,
+                    };
+                    return Some((surface, descriptor));
+                }
+                // The app is between revisions: its next one answers.
+                Ok(runtime_collab::ActionDirectoryResolution::Unavailable) => {}
+                Err(reason) if runtime_collab::unready(&reason) => {}
+                // It offers no row there now, or could not answer: the call is unknown as it
+                // was.
+                _ => return None,
+            }
+            tokio::select! {
+                changed = republications.changed() => {
+                    if changed.is_err() {
+                        return None;
+                    }
+                }
+                changed = removals.changed() => {
+                    if changed.is_err() {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Keep that the app at `peer_id` is asked what it offers at one address, so its
+    /// connection's end answers the wait at once, with no ([`Self::end_invocations`]).
+    pub(super) fn begin_describe(&self, peer_id: u64, reply: &PendingDescribe) {
+        if let Ok(mut pending) = self.pending_describes.lock() {
+            pending.entry(peer_id).or_default().push(Arc::clone(reply));
+        }
+    }
+
+    /// Answer one describe: `described` as the app said it, or `None` once it offers none. A
+    /// second answer, after the connection's end answered it, changes nothing.
+    pub(super) fn finish_describe(
+        &self,
+        peer_id: u64,
+        reply: &PendingDescribe,
+        described: Option<Described>,
+    ) {
+        let completer = reply.lock().ok().and_then(|mut reply| reply.take());
+        if let Some(completer) = completer {
+            completer.complete(described);
+        }
+        if let Ok(mut pending) = self.pending_describes.lock()
+            && let Some(asks) = pending.get_mut(&peer_id)
+        {
+            asks.retain(|kept| !Arc::ptr_eq(kept, reply));
         }
     }
 

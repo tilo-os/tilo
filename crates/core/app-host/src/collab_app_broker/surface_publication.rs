@@ -159,11 +159,6 @@ impl AppBrokerState {
         let republished = surface.clone();
         let previous = published.insert(peer, surface);
         drop(published);
-        if let Some(previous) = &previous
-            && let Ok(mut superseded) = self.publishers.superseded.lock()
-        {
-            superseded.insert(peer, previous.clone());
-        }
         self.surface_republished(peer, &republished, previous.as_ref());
     }
 }

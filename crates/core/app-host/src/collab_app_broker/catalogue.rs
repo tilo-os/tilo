@@ -43,11 +43,9 @@ impl AppBrokerState {
         action: &str,
     ) -> Option<(PublishedSurface, ActionDescriptor)> {
         let surfaces = self.publishers.surfaces.lock().ok()?;
-        let superseded = self.publishers.superseded.lock().ok()?;
         let mut live_route = false;
         for surface in surfaces
             .values()
-            .chain(superseded.values())
             .filter(|surface| surface.app_id == route.app_id && surface.route == *route)
         {
             live_route = true;
@@ -62,7 +60,6 @@ impl AppBrokerState {
         };
         // Keep live-source shadowing coherent with the archive lookup; a
         // publisher must not install a live replacement between those reads.
-        drop(superseded);
         drop(surfaces);
         selected
     }
@@ -77,16 +74,12 @@ impl AppBrokerState {
         resource: &str,
         action: &str,
     ) -> Option<(PublishedSurface, ActionDescriptor)> {
-        let surfaces = self.publishers.surfaces.lock().ok()?;
-        let superseded = self.publishers.superseded.lock().ok()?;
-        surfaces
+        self.publishers
+            .surfaces
+            .lock()
+            .ok()?
             .get(&peer)
-            .filter(|surface| surface.app_id == route.app_id && surface.route == *route)
-            .or_else(|| {
-                superseded
-                    .get(&peer)
-                    .filter(|surface| surface.app_id == route.app_id && surface.route == *route)
-            })?
+            .filter(|surface| surface.app_id == route.app_id && surface.route == *route)?
             .action_projection(resource, action)
     }
     /// Check one live action route without cloning the published catalogue.
@@ -98,20 +91,17 @@ impl AppBrokerState {
         resource: &str,
         action: &str,
     ) -> bool {
-        let (Ok(surfaces), Ok(superseded)) = (
-            self.publishers.surfaces.lock(),
-            self.publishers.superseded.lock(),
-        ) else {
-            return false;
-        };
-        surfaces.values().chain(superseded.values()).any(|surface| {
-            surface.live
-                && surface.app_id == app_id
-                && surface.route.cluster_id == cluster_id
-                && surface.route.document_id == document_id
-                && surface.actions.iter().any(|descriptor| {
-                    descriptor.address.resource == resource && descriptor.address.action == action
-                })
+        self.publishers.surfaces.lock().is_ok_and(|surfaces| {
+            surfaces.values().any(|surface| {
+                surface.live
+                    && surface.app_id == app_id
+                    && surface.route.cluster_id == cluster_id
+                    && surface.route.document_id == document_id
+                    && surface.actions.iter().any(|descriptor| {
+                        descriptor.address.resource == resource
+                            && descriptor.address.action == action
+                    })
+            })
         })
     }
     /// Generation of the eager action-surface source. Reading this never

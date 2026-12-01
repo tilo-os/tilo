@@ -3284,7 +3284,22 @@ impl AppBrokerState {
         }
         // Signing and durable admission can block. Keep the UUID reserved, but
         // never hold the UI's lookup/enqueue mutex across those operations.
-        let started = self.start_for(caller, own_peer, launch, origin, request, request);
+        let started = match self.start_for(caller, own_peer, launch, origin, request, request) {
+            // The row a listing named may have left the app's surface between the listing and
+            // this call: the app itself says what it offers now, rather than the host guessing
+            // no app could still offer it. A row that is on the surface but not this caller's to
+            // take is refused as it was, never asked of the app.
+            Err(ActionCallError::UnknownAction)
+                if !self.peer_surface_offers(
+                    own_peer,
+                    &request.target.provider,
+                    &request.target.address,
+                ) =>
+            {
+                return self.start_described(caller, own_peer, origin, request);
+            }
+            started => started,
+        };
         self.finish_started(request.invocation, started)
     }
 
@@ -3395,45 +3410,77 @@ impl AppBrokerState {
         }
     }
 
-    /// The action `address` names as `peer` publishes it now, or as it published it a moment
-    /// before the page moved on — a row a listing named then is delivered, and the app answers
-    /// for it — with the app and the workspace it belongs to.
+    /// The action `address` names as `peer` publishes it on its latest surface, with the app and
+    /// the workspace it belongs to.
     fn peer_action(
         &self,
         peer: u64,
         address: &tilo_actions::ActionAddress,
     ) -> Option<(String, String, String, ActionDescriptor)> {
-        let current = self
-            .publishers
+        self.publishers
             .surfaces
             .lock()
-            .ok()
-            .and_then(|surfaces| surfaces.get(&peer).filter(|surface| surface.live).cloned());
-        let previous = self
-            .publishers
-            .superseded
-            .lock()
-            .ok()
-            .and_then(|superseded| {
-                superseded
-                    .get(&peer)
-                    .filter(|surface| surface.live)
-                    .cloned()
-            });
-        current.into_iter().chain(previous).find_map(|surface| {
-            let resource = surface
-                .current_resource(&address.resource, &address.action)?
-                .to_owned();
-            let action = surface.actions.iter().find(|action| {
-                action.address.resource == resource && action.address.action == address.action
-            })?;
-            Some((
-                surface.app_id.clone(),
-                surface.route.cluster_id.clone(),
-                resource,
-                action.clone(),
-            ))
-        })
+            .ok()?
+            .get(&peer)
+            .filter(|surface| surface.live)
+            .and_then(|surface| {
+                let resource = surface
+                    .current_resource(&address.resource, &address.action)?
+                    .to_owned();
+                let action = surface.actions.iter().find(|action| {
+                    action.address.resource == resource && action.address.action == address.action
+                })?;
+                Some((
+                    surface.app_id.clone(),
+                    surface.route.cluster_id.clone(),
+                    resource,
+                    action.clone(),
+                ))
+            })
+    }
+
+    /// Whether the app connection `provider` names has `address` on its latest surface, with
+    /// `own_peer` resolving [`OWN_PROVIDER`]: a row there the host may still refuse the caller,
+    /// which is not the app's to answer.
+    fn peer_surface_offers(
+        &self,
+        own_peer: Option<u64>,
+        provider: &str,
+        address: &tilo_actions::ActionAddress,
+    ) -> bool {
+        if provider_workspace(provider).is_some() {
+            return false;
+        }
+        let peer = if provider == OWN_PROVIDER {
+            own_peer
+        } else {
+            tilo_failure::ignored!(
+                "a provider token that is no app connection has no surface of its own",
+                provider.parse::<u64>().ok()
+            )
+        };
+        peer.is_some_and(|peer| self.peer_action(peer, address).is_some())
+    }
+
+    /// What the app at `peer` offers now at `address`, asked of its own directory: a row a
+    /// listing read before the app's surface moved on, looked up again rather than refused as
+    /// unknown. Ends as `None` once the app offers no such row or its connection goes.
+    fn describe_peer_action(
+        &self,
+        peer: u64,
+        address: &tilo_actions::ActionAddress,
+    ) -> Pending<Option<super::directory::Described>> {
+        let (completer, answer) = pending();
+        let reply = Arc::new(std::sync::Mutex::new(Some(completer)));
+        self.begin_describe(peer, &reply);
+        if self
+            .action_directory_bridge
+            .try_describe_pending(peer, &address.resource, &address.action, Arc::clone(&reply))
+            .is_err()
+        {
+            self.finish_describe(peer, &reply, None);
+        }
+        answer
     }
 
     fn start_for(
@@ -3475,6 +3522,31 @@ impl AppBrokerState {
         let (app_id, workspace, resource, action) = self
             .peer_action(peer_id, address)
             .ok_or(ActionCallError::UnknownAction)?;
+        self.start_offered(
+            caller,
+            peer_id,
+            None,
+            (app_id, workspace, resource, action),
+            origin,
+            request,
+            original_request,
+        )
+    }
+
+    /// Admit the one action `offered` names, as the peer's surface published it now or as the
+    /// app's own directory answered it once its page moved on: offered when the caller may take
+    /// it or would be asked first, and confirmed as far as the ask it needs.
+    fn start_offered(
+        self: &Arc<Self>,
+        caller: &Caller,
+        peer_id: u64,
+        described: Option<PublishedSurface>,
+        (app_id, workspace, resource, action): (String, String, String, ActionDescriptor),
+        origin: Option<&super::published_invocation::InvocationCaller>,
+        request: &InvokeRequest,
+        original_request: &InvokeRequest,
+    ) -> Result<Started, ActionCallError> {
+        let argument = request.argument.to_slot();
         // Offered when the caller may take it or would be asked first;
         // admission requires the confirmation an ask needs.
         let (offered, workspace) = self
@@ -3506,28 +3578,108 @@ impl AppBrokerState {
                 self.answered_for_person(caller, request.confirmation.as_ref())?,
             ),
         )?;
-        self.start_invocation_confirmed_for_origin(
-            peer_id,
-            &resource,
-            &address.action,
-            InvocationInputs {
-                original_request: Some(original_request),
-                caller: Some(caller),
-                requested: Some(request.invocation),
-                execution: super::ExecutionScope::for_call(caller, request.invocation),
-                argument: argument.as_deref(),
-                actor: &actor,
-                confirmation_token: token.as_deref(),
-                context: request.context.clone(),
-            },
-            origin.cloned(),
-        )
+        let inputs = InvocationInputs {
+            original_request: Some(original_request),
+            caller: Some(caller),
+            requested: Some(request.invocation),
+            execution: super::ExecutionScope::for_call(caller, request.invocation),
+            argument: argument.as_deref(),
+            actor: &actor,
+            confirmation_token: token.as_deref(),
+            context: request.context.clone(),
+        };
+        match described {
+            // The app answered for the row itself: it is admitted against the surface it
+            // answered on, as a row read there would be, without the page that moved on. The
+            // admission boundary is the one a surface row's is.
+            Some(surface) => {
+                let _admission =
+                    self.admission_lock
+                        .lock()
+                        .map_err(|_| ActionCallError::Unavailable {
+                            reason: "invocation admission unavailable".into(),
+                        })?;
+                self.dispatch_invocation_from_offered_owned(
+                    peer_id,
+                    (surface, offered),
+                    inputs,
+                    super::AdmissionProvenance {
+                        revision: None,
+                        origin: origin.cloned(),
+                        retained_time: None,
+                    },
+                )
+            }
+            None => self.start_invocation_confirmed_for_origin(
+                peer_id,
+                &resource,
+                &request.target.address.action,
+                inputs,
+                origin.cloned(),
+            ),
+        }
         .map(|staged| {
             self.launchable
                 .note_view(&workspace, actor.actor(), &app_id);
             Started::Staged(staged)
         })
         .map_err(super::Refusal::into_call_error)
+    }
+
+    /// Start `request` for `caller` on a row the app published when a listing named it but has
+    /// moved off its surface since: the app's own directory says what it offers now, and what it
+    /// answers is admitted as a row on the page would be. No row, or the app gone, is the
+    /// unknown action it was.
+    fn start_described(
+        self: &Arc<Self>,
+        caller: &Caller,
+        own_peer: Option<u64>,
+        origin: Option<&super::published_invocation::InvocationCaller>,
+        request: &InvokeRequest,
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        let provider = request.target.provider.as_str();
+        let peer = if provider == OWN_PROVIDER {
+            own_peer
+        } else {
+            tilo_failure::ignored!(
+                "a provider token that is no app connection names no live directory",
+                provider.parse::<u64>().ok()
+            )
+        };
+        let Some(peer) = peer else {
+            return Pending::ready(Err(ActionCallError::UnknownAction));
+        };
+        let described = self.describe_peer_action(peer, &request.target.address);
+        let (receipt, answered) = pending();
+        let state = Arc::clone(self);
+        let caller = caller.clone();
+        let origin = origin.cloned();
+        let request = request.clone();
+        described.then(move |described| {
+            // An abandoned ask answers no row, as a miss does.
+            let started = match described.flatten() {
+                Some((surface, action)) => {
+                    let named = (
+                        surface.app_id.clone(),
+                        surface.route.cluster_id.clone(),
+                        action.address.resource.clone(),
+                        action,
+                    );
+                    state.start_offered(
+                        &caller,
+                        peer,
+                        Some(surface),
+                        named,
+                        origin.as_ref(),
+                        &request,
+                        &request,
+                    )
+                }
+                None => Err(ActionCallError::UnknownAction),
+            };
+            answer_with(state.finish_started(request.invocation, started), receipt);
+        });
+        answered
     }
 
     fn start_workspace_action(

@@ -977,6 +977,7 @@ impl AppBrokerState {
                 native_checkouts: Mutex::new(HashMap::new()),
                 canonical_directories: Mutex::new(canonical_route::CanonicalDirectories::default()),
                 action_directory_root_snapshot: Mutex::new(ActionDirectoryRootSnapshot::default()),
+                pending_describes: Mutex::new(HashMap::new()),
                 pending_invocations: Mutex::new(HashMap::new()),
                 served_invocations: Mutex::new(HashMap::new()),
                 external_moderation_jobs: Mutex::default(),

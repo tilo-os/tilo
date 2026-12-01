@@ -604,22 +604,13 @@ impl AppBrokerState {
         inputs: InvocationInputs<'_>,
         origin: Option<InvocationCaller>,
     ) -> Result<StagedJob, Refusal> {
-        // What the peer publishes now, or what it published a moment before the page moved on:
-        // a row a listing named before that is delivered, and the app answers for it.
-        let offered = {
-            let current = self
-                .publishers
-                .surfaces
-                .lock()
-                .ok()
-                .and_then(|surfaces| surfaces.get(&peer_id).cloned());
-            let previous = self
-                .publishers
-                .superseded
-                .lock()
-                .ok()
-                .and_then(|superseded| superseded.get(&peer_id).cloned());
-            current.into_iter().chain(previous).find_map(|surface| {
+        let offered = self
+            .publishers
+            .surfaces
+            .lock()
+            .ok()
+            .and_then(|surfaces| surfaces.get(&peer_id).cloned())
+            .and_then(|surface| {
                 let action = surface
                     .actions
                     .iter()
@@ -629,8 +620,7 @@ impl AppBrokerState {
                     .cloned()?;
                 Some((surface, action))
             })
-        }
-        .ok_or_else(|| "the application no longer publishes that action".to_string())?;
+            .ok_or_else(|| "the application no longer publishes that action".to_string())?;
         let _admission = self
             .admission_lock
             .lock()
@@ -1248,6 +1238,19 @@ impl AppBrokerState {
         // Its route is gone: what it answered answers for no change after it.
         if let Ok(mut served) = self.served_invocations.lock() {
             served.remove(&peer_id);
+        }
+        // A call asking what it offers now is answered as no: the app is gone, not slow. The
+        // registry is let go of before they answer, which may ask another app in turn.
+        let ended = self
+            .pending_describes
+            .lock()
+            .ok()
+            .and_then(|mut pending| pending.remove(&peer_id))
+            .unwrap_or_default();
+        for ask in ended {
+            if let Some(completer) = ask.lock().ok().and_then(|mut ask| ask.take()) {
+                completer.complete(None);
+            }
         }
         // Gone already when its app ended the stream as it closed.
         let ended_by_app = !self

@@ -481,6 +481,10 @@ pub struct AppBrokerState {
     canonical_directories: Mutex<canonical_route::CanonicalDirectories>,
     native_checkouts: Mutex<HashMap<u64, native_checkout::NativeCheckout>>,
     action_directory_root_snapshot: Mutex<ActionDirectoryRootSnapshot>,
+    /// The describes waiting on each connection's app, by peer: what a call naming a row its
+    /// surface moved on asks ([`AppBrokerState::describe_action`]), answered as no when the
+    /// connection goes.
+    pending_describes: Mutex<HashMap<u64, Vec<directory::PendingDescribe>>>,
     pending_invocations: Mutex<HashMap<u64, PendingInvocation>>,
     /// The invocations each route was delivered and has answered, by peer, each with who invoked
     /// it: an app's save of what it wrote for one may reach the store after it answered, and is
