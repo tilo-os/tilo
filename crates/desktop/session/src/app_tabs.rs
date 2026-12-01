@@ -344,6 +344,20 @@ struct Link {
     writer: Arc<Mutex<UnixStream>>,
     /// The appearance the window was last told, so a pass that changes nothing sends nothing.
     told: Option<Delivered>,
+    /// What the window declared of its bar and its content's controls before the shell showed
+    /// it: taken up on the pass its window joins the shell.
+    early: Early,
+}
+
+/// A window's bar and the controls of its content, as its app declared them before the shell
+/// showed the window: an app publishes as soon as it draws, which can be before its window is a
+/// tab of the shell's. Each is held with the window its ask named, the newest alone, and goes to
+/// that window's tab once there is one, so a window's own controls and bar are taken whatever
+/// order its app and the shell come up in.
+#[derive(Default)]
+struct Early {
+    toolbar: Option<(Option<u64>, Option<ui::window_toolbar::WindowToolbar>)>,
+    targets: Option<(Option<u64>, Vec<ui::window_targets::WindowTarget>)>,
 }
 
 /// What an appearance message carried, to tell whether a window needs another one.
@@ -588,6 +602,9 @@ impl AppTabs {
                     }
                 }
             }
+            // A window that published its bar or controls before the shell showed it has them
+            // taken up on the pass its tab is there.
+            answered.take_up_early();
             // What the person did in the windows' bars goes back to the app whose connection
             // declared the parts there.
             answered.deliver_bar_events();
@@ -1130,6 +1147,31 @@ impl Answers<'_> {
         }
     }
 
+    /// Declare what windows published of their bars and controls before the shell showed them
+    /// ([`Early`]), for each whose tab the shell now shows: the tab is found as an ask's is, so a
+    /// window's early bar never reaches another app's tab.
+    fn take_up_early(&mut self) {
+        for (connection, link) in self.links.iter_mut() {
+            let early = &mut link.early;
+            if let Some((instance, _)) = early.toolbar
+                && let Some(tab) = own_tab(self.desktop, &link.app, instance)
+                && let Some((_, toolbar)) = early.toolbar.take()
+            {
+                self.desktop.with_policy(|policy| {
+                    policy.handle().declare_bar(tab, *connection, toolbar);
+                });
+            }
+            if let Some((instance, _)) = early.targets
+                && let Some(tab) = own_tab(self.desktop, &link.app, instance)
+                && let Some((_, targets)) = early.targets.take()
+            {
+                self.desktop.with_policy(|policy| {
+                    policy.handle().declare_targets(tab, *connection, targets);
+                });
+            }
+        }
+    }
+
     /// The window that speaks on `connection` ([`window_of`]).
     fn window_of(&self, connection: u64, app: &str) -> Option<u64> {
         window_of(self.links, self.desktop, connection, app)
@@ -1301,6 +1343,7 @@ impl Answers<'_> {
                         selection: false,
                         writer: reply,
                         told: None,
+                        early: Early::default(),
                     },
                 );
                 return;
@@ -1327,11 +1370,9 @@ impl Answers<'_> {
             link.named = Some(named);
             self.settle_offer(connection, &app, &workspace);
         }
-        let own = self.desktop.with_policy(|policy| match instance {
-            Some(instance) => policy.tab_of_instance(&app, instance),
-            None => policy.anchor_for(&app).map(|(tab, ..)| tab),
-        });
+        let own = own_tab(self.desktop, &app, instance);
         let name = name_of(&message);
+        let early = self.links.get_mut(&connection).map(|link| &mut link.early);
         match message {
             FloatingSurfaceClientMessage::OpenTabBeside {
                 target, background, ..
@@ -1385,22 +1426,35 @@ impl Answers<'_> {
             } => self.answer_protection(connection, &app, &reply, protected, generation),
             FloatingSurfaceClientMessage::Toolbar { toolbar, .. } => {
                 // The parts this app shows in its window's bar, where its window is a tab of the
-                // desktop's.
-                match own {
-                    Some(tab) => self.desktop.with_policy(|policy| {
-                        policy.handle().declare_bar(tab, connection, toolbar);
-                    }),
-                    None => refuse(&reply, &app, &name, NO_WINDOW),
+                // desktop's; declared before that, they wait for it ([`Early`]).
+                match (own, early) {
+                    (Some(tab), early) => {
+                        if let Some(early) = early {
+                            early.toolbar = None;
+                        }
+                        self.desktop.with_policy(|policy| {
+                            policy.handle().declare_bar(tab, connection, toolbar);
+                        });
+                    }
+                    (None, Some(early)) => early.toolbar = Some((instance, toolbar)),
+                    (None, None) => refuse(&reply, &app, &name, NO_WINDOW),
                 }
             }
             FloatingSurfaceClientMessage::WindowTargets { targets, .. } => {
                 // The controls of the window's own content, where its window is a tab of the
-                // desktop's, so a session names and presses them as it names the bar's.
-                match own {
-                    Some(tab) => self.desktop.with_policy(|policy| {
-                        policy.handle().declare_targets(tab, connection, targets);
-                    }),
-                    None => refuse(&reply, &app, &name, NO_WINDOW),
+                // desktop's, so a session names and presses them as it names the bar's; described
+                // before that, they wait for it ([`Early`]).
+                match (own, early) {
+                    (Some(tab), early) => {
+                        if let Some(early) = early {
+                            early.targets = None;
+                        }
+                        self.desktop.with_policy(|policy| {
+                            policy.handle().declare_targets(tab, connection, targets);
+                        });
+                    }
+                    (None, Some(early)) => early.targets = Some((instance, targets)),
+                    (None, None) => refuse(&reply, &app, &name, NO_WINDOW),
                 }
             }
             FloatingSurfaceClientMessage::AccessibilityTree {
@@ -1856,6 +1910,15 @@ fn instance_of(message: &FloatingSurfaceClientMessage) -> Option<u64> {
         | FloatingSurfaceClientMessage::Embeds { instance, .. } => *instance,
         _ => None,
     }
+}
+
+/// The tab of `app` an ask about the window `instance` answers to ([`Answers::answer`]): that
+/// window's tab, or the app's window in front for an ask that names none. Never another app's.
+fn own_tab(desktop: &ShellDesktop, app: &str, instance: Option<u64>) -> Option<u64> {
+    desktop.with_policy(|policy| match instance {
+        Some(instance) => policy.tab_of_instance(app, instance),
+        None => policy.anchor_for(app).map(|(tab, ..)| tab),
+    })
 }
 
 /// The name `message` is sent under, as an app reads it in

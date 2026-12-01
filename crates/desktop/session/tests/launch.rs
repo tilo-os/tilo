@@ -1046,6 +1046,119 @@ fn a_window_whose_held_tab_left_still_describes_its_controls() {
     );
 }
 
+/// An app publishes its window's bar and the controls of its content as soon as it draws, which can
+/// be before the shell shows its window. What it published waits for the window and is taken up when
+/// the window joins the shell: never refused, and a press of a bar slot or a control reaches the app,
+/// with nothing published again.
+#[test]
+fn a_bar_and_controls_published_before_the_window_shows_are_taken() {
+    use ui::window_targets::{TargetAction, WindowTarget};
+    use ui::window_toolbar::{ToolbarAction, ToolbarEvent, WindowToolbar};
+
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut home = tilo_test_env::TestHome::new().unwrap();
+    let started = home.home().join("starts");
+    let (mut session, _apps, launches, _launcher) = probe_session(&mut home, &started);
+    open_from_the_shell(&session, PROBE);
+    let pid = crate::common::wait_for(&mut session, "the app runs", |_| recorded_pid(&started));
+    let held = launches
+        .held_tab_of(pid)
+        .expect("the shell held a tab for the launch");
+    // The shell shows no window of the app yet: the tab held for it is gone before it maps.
+    session.desktop().with_policy(|policy| {
+        let mut tree = policy.handle().read(Clone::clone);
+        assert!(
+            tree.close_tab(held).is_some(),
+            "the held tab was on the shell"
+        );
+        policy.handle().replace_tree(tree);
+    });
+
+    // The app publishes its bar and its content's controls for the window it was launched as.
+    let mut connection = ask(
+        &launches,
+        PROBE,
+        pid,
+        held,
+        &FloatingSurfaceClientMessage::Toolbar {
+            toolbar: Some(WindowToolbar {
+                actions: vec![ToolbarAction::new("save", "plus", "Save")],
+                ..WindowToolbar::default()
+            }),
+            instance: None,
+        },
+    );
+    let described = FloatingSurfaceClientMessage::WindowTargets {
+        targets: vec![WindowTarget {
+            role: "ListItem".to_owned(),
+            name: "Documents".to_owned(),
+            identity: None,
+            rect: [4.0, 6.0, 44.0, 24.0],
+            actions: vec![TargetAction::Activate],
+            level: None,
+            selected: false,
+        }],
+        instance: None,
+    };
+    // A message the session answers only by saying so, after the two: once it is answered, the
+    // session has read both, in order, while the shell showed no window of the app.
+    let (_, answered) = unanswerable().swap_remove(0);
+    for message in [described, answered] {
+        let mut frame = serde_json::to_vec(&message).unwrap();
+        frame.push(b'\n');
+        connection.write_all(&frame).unwrap();
+    }
+    connection.flush().unwrap();
+    let early = host_frames(&mut session, &mut connection, |told| {
+        unanswered(told, "embeds")
+    });
+    for name in ["toolbar", "window_targets"] {
+        assert!(
+            !unanswered(&early, name),
+            "what the app published before its window showed is not refused as {name}: {early:?}"
+        );
+    }
+
+    session
+        .desktop()
+        .with_policy(|policy| policy.map(window_of(11, PROBE, pid)).unwrap());
+    until(&mut session, "the window's bar and controls are taken", |session| {
+        session.accessible_labels().iter().any(|label| label == "Save")
+            && session
+                .controls()
+                .iter()
+                .any(|control| control.name == "Documents")
+    });
+
+    press(&mut session, "Save");
+    session
+        .press_action("Documents", TargetAction::Activate)
+        .expect("the window's own control is pressed");
+    let saved = |told: &FloatingSurfaceHostMessage| {
+        matches!(
+            told,
+            FloatingSurfaceHostMessage::ToolbarEvent {
+                event: ToolbarEvent::Action { id },
+                ..
+            } if id == "save"
+        )
+    };
+    let documents = |told: &FloatingSurfaceHostMessage| {
+        matches!(told, FloatingSurfaceHostMessage::PressTarget { name, .. } if name == "Documents")
+    };
+    let told = host_frames(&mut session, &mut connection, |told| {
+        told.iter().any(saved) && told.iter().any(documents)
+    });
+    assert!(
+        told.iter().any(saved),
+        "the bar's slot, pressed, reaches the app: {told:?}"
+    );
+    assert!(
+        told.iter().any(documents),
+        "the window's own control, pressed, reaches the app: {told:?}"
+    );
+}
+
 /// Every frame the session wrote back on `connection` by the turn of its loop on which `heard`
 /// holds of them: whole lines, each a host message. The wait is for the frame the caller names and
 /// ends on the turn the session wrote it, never after a count of turns; a session that never writes
