@@ -278,14 +278,16 @@ pub fn is_answer(grant: &Grant) -> bool {
         || crate::is_session_answer(grant)
 }
 
-/// Whether `grant` is an answer kept at the workspace's own app as a whole: what "Members and
+/// Whether `grant` is an Allow kept at the workspace's own app as a whole: what "Members and
 /// settings" was kept at before it named its kinds ([`AnswerScope::kept_at`]). It decides
-/// nothing, for it would reach the records the workspace keeps for every app; the agent is asked
-/// again where it reached.
+/// nothing, for it would let through the records the workspace keeps for every app; the agent is
+/// asked again where it reached. An Ask or a Deny kept there still decides: it holds the agent
+/// back at the app as a whole, which is never more than it did.
 #[must_use]
 pub fn is_retired(grant: &Grant) -> bool {
     static SAID: std::sync::Once = std::sync::Once::new();
-    let retired = grant.node.segments().len() == 2
+    let retired = grant.answer == Answer::Allow
+        && grant.node.segments().len() == 2
         && grant.node.id_at(Level::App) == Some(WORKSPACE_APP)
         && is_answer(grant);
     if retired {

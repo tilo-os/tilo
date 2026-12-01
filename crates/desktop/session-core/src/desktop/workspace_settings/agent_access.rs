@@ -572,6 +572,49 @@ mod tests {
         );
     }
 
+    /// A Deny its person kept at the workspace's own app as a whole, before "Members and
+    /// settings" named its kinds, still refuses: an agent allowed everything in the workspace is
+    /// refused the workspace's members and its emoji alike.
+    #[test]
+    fn a_deny_kept_at_the_workspaces_app_still_refuses() {
+        use agent_answers::WORKSPACE_APP;
+        let mut ws = ws();
+        answers_set(
+            &mut ws,
+            (AGENT, OWNER),
+            OWNER,
+            &[(
+                AnswerScope::Workspace,
+                ActionKind::Undoable,
+                Some(Answer::Allow),
+            )],
+        );
+        ws.policy.grants.push(agent_answers::grant(
+            &ws.policy.workspace,
+            (AGENT, OWNER),
+            (&AnswerScope::app(WORKSPACE_APP), ActionKind::Undoable),
+            Answer::Deny,
+            Grantee::person(OWNER),
+        ));
+        for refused in [
+            AnswerScope::action(WORKSPACE_APP, "workspace.permissions", "member.add"),
+            AnswerScope::action(WORKSPACE_APP, "workspace.emoji", "add-emoji"),
+        ] {
+            assert_eq!(
+                answer_at(
+                    &ws,
+                    (AGENT, OWNER),
+                    &admission(&ws),
+                    &refused,
+                    ActionKind::Undoable
+                )
+                .answer,
+                Answer::Deny,
+                "{refused:?} stays refused"
+            );
+        }
+    }
+
     tilo_test_env::scenario! {
         fn an_agents_answers_are_the_workspaces_grants_on_it;
 
