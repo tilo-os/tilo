@@ -623,7 +623,50 @@ pub fn is_app_records_grant(grant: &Grant) -> bool {
         grant.id == app_records_grant_id(app)
             && grant.node.id_at(Level::App) == Some(app)
             && grant.node.id_at(Level::Kind).is_none()
-    })
+    }) || dev_build_consent_key(grant).is_some()
+}
+
+/// The id of a person's consent to the development build `app` that the device key `publisher`
+/// (hex) signed ([`dev_build_consent_grant`]).
+#[must_use]
+pub fn dev_build_consent_grant_id(app: &str, publisher: &str) -> GrantId {
+    GrantId(format!(
+        "app-records:{app}@{}",
+        publisher.to_ascii_lowercase()
+    ))
+}
+
+/// A person's consent to a development build in `workspace`: the build `app` that the device
+/// key `publisher` (hex) signed keeps its own records, as an installed app does. Installing a
+/// development build gives it nothing, so this consent is its only source of that right. The
+/// consent names both the build's id and its key, so it stands only while the workspace runs
+/// that exact build: a build of the same id that another key signed gets nothing from it.
+/// `person` gives it and signs it, and it stands only while they reach those records themselves
+/// ([`Grant::stands_in`]).
+#[must_use]
+pub fn dev_build_consent_grant(workspace: &str, app: &str, publisher: &str, person: &str) -> Grant {
+    Grant {
+        id: dev_build_consent_grant_id(app, publisher),
+        ..app_records_grant(workspace, app, person)
+    }
+}
+
+/// The device key (hex) whose development build `grant` is a person's consent to
+/// ([`dev_build_consent_grant`]); `None` when `grant` is not a consent.
+#[must_use]
+pub fn dev_build_consent_key(grant: &Grant) -> Option<&str> {
+    let app = grant.grantee.app_id()?;
+    let key = grant
+        .id
+        .0
+        .strip_prefix("app-records:")?
+        .strip_prefix(app)?
+        .strip_prefix('@')?;
+    (!key.is_empty()
+        && grant.node.id_at(Level::App) == Some(app)
+        && grant.node.id_at(Level::Kind).is_none()
+        && grant.granted_by.person_id().is_some())
+    .then_some(key)
 }
 
 /// The app the system's settings sections are kept under: the person's appearance, input,

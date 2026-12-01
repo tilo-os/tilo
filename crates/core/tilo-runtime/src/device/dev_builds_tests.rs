@@ -169,21 +169,18 @@ fn a_development_build_is_installed_with_no_grant_until_its_person_consents() {
         !keeps_records(&workspaces, placed, OF),
         "and the app it is a build of keeps none through it"
     );
-    // The person's own consent, written as their shell writes it when they first use the build:
-    // their yes, and nothing the installer did, is what gives it its records.
-    let person = hex::encode(workspaces.device_cert().user_public_key);
-    tilo_rt::app()
-        .block_on(
-            tilo_workspace_service::workspaces::fixtures::commit_member_change(
-                workspaces.copies(),
-                &workspace,
-                Change::Grant(tilo_action_policy::roles::app_records_grant(
-                    &workspace, &dev, &person,
-                )),
-            ),
-        )
-        .expect("this test's app runtime")
-        .expect("the person consents to the build");
+    // The person's own consent, signed by them, to this build by its id and the key that signed
+    // it: their yes, and nothing the installer did, is what gives it its records.
+    consent(
+        &workspaces,
+        &workspace,
+        tilo_action_policy::roles::dev_build_consent_grant(
+            &workspace,
+            &dev,
+            &hex::encode(device.public_key_bytes()),
+            &hex::encode(workspaces.device_cert().user_public_key),
+        ),
+    );
     assert!(
         keeps_records(&workspaces, placed, &dev),
         "their consent is what gives it its own records"
@@ -205,6 +202,71 @@ fn a_development_build_is_installed_with_no_grant_until_its_person_consents() {
         !keeps_records(&workspaces, placed, &dev),
         "uninstalling it takes its records back"
     );
+}
+
+/// A development build keeps nothing by a grant carried over from another build of its id: not
+/// a consent to the build another key signed, nor the grant installing an app gives. Only the
+/// person's consent to this exact build counts.
+#[test]
+#[allow(
+    clippy::significant_drop_tightening,
+    reason = "the workspaces and their service stay up until the test ends"
+)]
+fn a_grant_carried_over_from_another_key_gives_a_development_build_nothing() {
+    let placed = WorkspaceId::new();
+    let (workspaces, _directory, _key, _cert, _lock) = tilo_rt::app()
+        .block_on(ServiceWorkspaces::test_hosting_person(placed))
+        .unwrap();
+    let device = SigningIdentity::from_seed(&[0x42; 32]);
+    let dev = tilo_app_package::dev_app_id(OF, &device.public_key_bytes());
+    let workspace = placed.to_string();
+    DevBuilds::new(Arc::clone(&workspaces), workspace.clone())
+        .install(&dev_build(&device))
+        .unwrap();
+    let person = hex::encode(workspaces.device_cert().user_public_key);
+    let another = hex::encode(SigningIdentity::from_seed(&[0x43; 32]).public_key_bytes());
+    consent(
+        &workspaces,
+        &workspace,
+        tilo_action_policy::roles::dev_build_consent_grant(&workspace, &dev, &another, &person),
+    );
+    consent(
+        &workspaces,
+        &workspace,
+        tilo_action_policy::roles::app_records_grant(&workspace, &dev, &person),
+    );
+    assert!(
+        !keeps_records(&workspaces, placed, &dev),
+        "a grant for the same id under another key, or the install's, gives the build nothing"
+    );
+    consent(
+        &workspaces,
+        &workspace,
+        tilo_action_policy::roles::dev_build_consent_grant(
+            &workspace,
+            &dev,
+            &hex::encode(device.public_key_bytes()),
+            &person,
+        ),
+    );
+    assert!(
+        keeps_records(&workspaces, placed, &dev),
+        "the person's consent to the build its key signed admits it"
+    );
+}
+
+/// `grant`, written into `workspace` as the device's person signs it.
+fn consent(workspaces: &ServiceWorkspaces, workspace: &str, grant: tilo_action_policy::Grant) {
+    tilo_rt::app()
+        .block_on(
+            tilo_workspace_service::workspaces::fixtures::commit_member_change(
+                workspaces.copies(),
+                workspace,
+                Change::Grant(grant),
+            ),
+        )
+        .expect("this test's app runtime")
+        .expect("the person gives the grant");
 }
 
 /// A person the workspace does not let install apps is told so, in words they act on, and the

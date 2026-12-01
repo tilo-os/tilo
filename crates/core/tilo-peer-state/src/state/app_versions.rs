@@ -517,24 +517,35 @@ pub(crate) fn apps_in_map(doc: &AutoCommit) -> WorkspaceApps {
 /// installed it). Both
 /// decide it: the grant stands only while the workspace runs a version of its app, so an app it
 /// names pending (a default app no source offered yet) reaches nothing, and a grant its member
-/// revoked stays revoked.
+/// revoked stays revoked. A development build holds only what its person consented to for that
+/// exact build ([`roles::dev_build_consent_grant`]), or, in a development state, what its own
+/// device's builds are let hold ([`admit_dev_builds_of`]).
 pub(crate) fn with_installed_apps(
     mut policy: tilo_action_policy::WorkspacePolicy,
     apps: &WorkspaceApps,
     recorded: &[tilo_action_policy::Grant],
 ) -> tilo_action_policy::WorkspacePolicy {
     let signers = dev_build_signers();
-    let installed = |app: &str| {
+    let stands = |grant: &tilo_action_policy::Grant| {
+        let Some(app) = grant.grantee.app_id() else {
+            return false;
+        };
         apps.running.get(app).is_some_and(|row| {
             row.release.pending.is_none()
-                && (!row.release.dev || signed_here(&row.release, app, &signers))
+                && match roles::dev_build_consent_key(grant) {
+                    // A person's consent stands for the exact build it names: its id, and the
+                    // key that signed it.
+                    Some(key) => row.release.dev && row.release.publisher.eq_ignore_ascii_case(key),
+                    // Installing a development build gives it nothing ([`admit_dev_builds_of`]).
+                    None => !row.release.dev || signed_here(&row.release, app, &signers),
+                }
         })
     };
     policy.grants.extend(
         recorded
             .iter()
             .filter(|grant| roles::is_install_grant(grant))
-            .filter(|grant| grant.grantee.app_id().is_some_and(installed))
+            .filter(|grant| stands(grant))
             .cloned(),
     );
     policy
