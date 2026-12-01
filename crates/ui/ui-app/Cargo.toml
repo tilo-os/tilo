@@ -225,9 +225,19 @@ url.workspace = true
 # The draw-tag counts a card's paint asserts on.
 vello_encoding.workspace = true
 
+# Split into 3 balanced integration test binaries compiled in parallel instead of one 62k-LOC
+# serial `rustc` unit.
 [[test]]
 name = "it"
 path = "tests/it.rs"
+
+[[test]]
+name = "it_widgets"
+path = "tests/it_widgets.rs"
+
+[[test]]
+name = "it_more"
+path = "tests/it_more.rs"
 
 [lints]
 workspace = true
