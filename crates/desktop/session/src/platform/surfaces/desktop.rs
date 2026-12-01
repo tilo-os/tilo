@@ -298,6 +298,16 @@ impl ShellDesktop {
         desktop.policy.step();
     }
 
+    /// Run the desktop's pass now when something asked for one ([`Self::pass`]): what a press
+    /// asked of it (a row the search chose) is carried out in the turn that served the press,
+    /// rather than in the next frame's.
+    pub fn pass_if_asked(&self) {
+        let asked = self.desktop.borrow().asked.load(Ordering::Acquire);
+        if asked {
+            self.pass();
+        }
+    }
+
     /// Apply the verbs the desktop queued since its last pass, and nothing else: the place a shell
     /// held for a launch in the turn it served the person's press stands before this turn's frame.
     pub fn apply_queued(&self) {

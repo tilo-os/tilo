@@ -2998,7 +2998,10 @@ impl crate::Session {
         let asks = shell.has_asks();
         if asks {
             serve_shell(&self.shared, shell, &front);
-            // What ran may have asked the session in turn (a menu, a sheet).
+            // What ran may have asked the desktop (the row the person's Enter chose in search),
+            // and the session in turn (a menu, a sheet, the launch that row asks): carried out
+            // in this turn, so a press opens its app without waiting for two more passes.
+            self.shared.desktop.pass_if_asked();
             self.settle()?;
             if let Some(shell) = self.shell.as_mut() {
                 shell.follow_deadline(self.numbers.deadline());
