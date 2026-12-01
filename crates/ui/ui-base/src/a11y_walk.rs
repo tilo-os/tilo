@@ -129,6 +129,14 @@ pub trait A11yVisitor: Sized {
         parent: &mut Self::Scope,
     );
 
+    /// `w` exports no node of its own and its children are walked in `parent`: a wrapper a host
+    /// paints through a transform of its own places what it holds here, and [`Self::leave_collapsed`]
+    /// puts the scope back.
+    fn enter_collapsed(&mut self, _w: &dyn Widget, _parent: &mut Self::Scope) {}
+
+    /// The children of a [`Self::enter_collapsed`] wrapper are walked: put the scope back.
+    fn leave_collapsed(&mut self, _w: &dyn Widget, _parent: &mut Self::Scope) {}
+
     /// `path` has the ordinals from `owner`'s node down to `node`.
     fn open_synthetic(
         &mut self,
@@ -187,6 +195,7 @@ pub fn walk<const BOUND: bool, V: A11yVisitor>(
         Visit::Collapse => {
             let children = w.children();
             let through = (children.len() == 1).then_some(slot).flatten();
+            v.enter_collapsed(w, parent);
             for (index, child) in children.into_iter().enumerate() {
                 // A widget with no node of its own still names the child it holds the words
                 // for (a field's body, named by its label), and says of each child it opens a
@@ -200,6 +209,7 @@ pub fn walk<const BOUND: bool, V: A11yVisitor>(
                     };
                 walk::<BOUND, V>(v, child, slot, parent);
             }
+            v.leave_collapsed(w, parent);
         }
         Visit::Node(pending, mut scope) => {
             let ExportedChildren {

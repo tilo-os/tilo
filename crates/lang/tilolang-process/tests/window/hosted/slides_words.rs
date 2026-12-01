@@ -54,10 +54,21 @@ fn a_chord_pressed_straight_after_the_shells_press_opens_the_words_menu() {
     session.settle();
 
     for row in ["Bold", "Italic", "Bulleted list", "Numbered list"] {
+        let shown = session.window.menu_item(row);
+        let bounds = shown
+            .as_ref()
+            .and_then(|(_, node)| node.bounds())
+            .unwrap_or_else(|| {
+                panic!(
+                    "{row:?} stands in the words' menu, which holds {:?}",
+                    menu_items(&mut session)
+                )
+            });
+        // What the session's shell lists is the part of the row the window draws: a row wholly
+        // outside the window stands nowhere.
         assert!(
-            session.window.menu_item(row).is_some(),
-            "{row:?} stands in the words' menu, which holds {:?}",
-            menu_items(&mut session)
+            bounds.x0 >= 0.0 && bounds.y0 >= 0.0 && bounds.x1 <= 1280.0 && bounds.y1 <= 800.0,
+            "{row:?} stands where the window shows it: {bounds:?}"
         );
     }
 }

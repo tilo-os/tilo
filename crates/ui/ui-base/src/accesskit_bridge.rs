@@ -746,6 +746,7 @@ fn build_tree_update_with_resources_impl<S: BuildHasher, const BOUND: bool>(
         active_descendant: None,
         owned_active_descendant: None,
         routes: Routes::default(),
+        collapsed: Vec::new(),
     };
 
     let mut root_node = AkNode::new(AkRole::Window);
@@ -889,6 +890,9 @@ struct TreeWalk<'m, const BOUND: bool> {
     active_descendant: Option<AkNodeId>,
     owned_active_descendant: Option<AkNodeId>,
     routes: Routes,
+    /// The transforms of the node-less wrappers being walked, innermost last: what
+    /// [`A11yVisitor::enter_collapsed`] put in place, put back by [`A11yVisitor::leave_collapsed`].
+    collapsed: Vec<vello::kurbo::Affine>,
 }
 
 struct AkScope {
@@ -1009,6 +1013,20 @@ impl<const BOUND: bool> A11yVisitor for TreeWalk<'_, BOUND> {
             },
             AkScope::under(id, false, children_clip, transform),
         )
+    }
+
+    fn enter_collapsed(&mut self, w: &dyn Widget, parent: &mut AkScope) {
+        let saved = parent.transform;
+        self.collapsed.push(saved);
+        if let Some(placed) = crate::a11y::placement::of(w) {
+            parent.transform = saved * placed;
+        }
+    }
+
+    fn leave_collapsed(&mut self, _w: &dyn Widget, parent: &mut AkScope) {
+        if let Some(saved) = self.collapsed.pop() {
+            parent.transform = saved;
+        }
     }
 
     fn close<'w>(
