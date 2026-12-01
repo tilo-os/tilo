@@ -3012,12 +3012,36 @@ class Walk:
             # One line, or the first and last of a passage crossing several.
             first, last = (lines, lines) if not isinstance(lines, list) else (lines[0], lines[-1])
             left = x + side + 24.0
-            # The reading page keeps the content gutter around its column (`padding: .group`,
-            # 24 px), so its first line stands a gutter under the window's header rather than at
-            # the header's foot. The reading's own nodes carry no bounds in the window's tree,
-            # so its lines are read from the page's layout, not from a control.
-            start = [left, y + 156.0 + float(first) * 26.0]
-            end = [left + min(360.0, w - side - 80.0), y + 156.0 + float(last) * 26.0]
+            # The reading page publishes each block it shows with where it stands: the lines a
+            # person marks are those nodes, never a formula the page's own layout outgrows. The
+            # page itself is the node that says its blocks' words, one to a line.
+            listed = self.session.targets()
+            area = next(
+                (target for target in listed
+                 if target.get("rect") and len(target.get("name") or "") > 0
+                 and "\n" in target["name"]),
+                None,
+            )
+            blocks = []
+            if area is not None:
+                ax, ay, aw, ah = area["rect"]
+                blocks = sorted(
+                    (target for target in listed
+                     if target.get("rect") and target.get("name")
+                     and "\n" not in target["name"]
+                     and target["rect"][0] >= ax - 1.0
+                     and target["rect"][1] >= ay - 1.0
+                     and target["rect"][1] + target["rect"][3] <= ay + ah + 1.0),
+                    key=lambda target: target["rect"][1],
+                )
+            if blocks:
+                def line(at):
+                    bx, by, bw, bh = blocks[min(max(int(at), 1), len(blocks)) - 1]["rect"]
+                    return [bx + min(8.0, bw / 2.0), by + bh / 2.0]
+                start, end = line(first), line(last)
+            else:
+                start = [left, y + 156.0 + float(first) * 26.0]
+                end = [left + min(360.0, w - side - 80.0), y + 156.0 + float(last) * 26.0]
         elif isinstance(value, list):
             # A stroke through the window's points, `[[x, y], [x, y], ...]`, as a brush moves.
             start, end = value[0], value[-1]

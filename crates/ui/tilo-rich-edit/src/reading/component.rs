@@ -1184,6 +1184,41 @@ impl Widget for Reading {
             .collect();
         Some(node)
     }
+
+    /// Where each block the page shows stands, in the window: what a caller presses to mark a
+    /// passage, and what a reader jumps between, is a line of text and not the page it is set
+    /// on. [`Self::accessibility`] lists the blocks in this same order.
+    fn synthetic_accessibility_rect(&self, path: &[usize]) -> Option<vello::kurbo::Rect> {
+        let laid = self.laid.as_ref()?;
+        let start = laid
+            .layout
+            .pages
+            .get(self.first_page())
+            .copied()
+            .unwrap_or(0.0);
+        let end = laid
+            .layout
+            .pages
+            .get(self.first_page() + 1)
+            .copied()
+            .unwrap_or(laid.layout.total_height);
+        let block = laid
+            .layout
+            .blocks
+            .iter()
+            .filter(|block| block.top + (block.bottom - block.top) > start && block.top < end)
+            .filter(|block| !block.text.trim().is_empty())
+            .nth(*path.first()?)?;
+        let offset = self.offset(laid);
+        let top = self.rect.y0 + f64::from(block.top - offset);
+        let bottom = self.rect.y0 + f64::from(block.bottom - offset);
+        Some(vello::kurbo::Rect::new(
+            self.rect.x0,
+            top,
+            self.rect.x1,
+            bottom,
+        ))
+    }
 }
 
 /// One highlight a reading app reports, read: `block:start:end:colour`. A range that marks no
@@ -1399,6 +1434,52 @@ mod tests {
             node.children[0].role,
             tilo_ui_base::a11y::Role::Paragraph,
             "each line is a paragraph a reader meets"
+        );
+    }
+
+    #[test]
+    fn each_block_the_page_shows_stands_where_it_is_drawn() {
+        let mut page = Reading::from_props(
+            "r",
+            ReadingProps {
+                value: Some(RichText {
+                    blocks: vec![
+                        WireBlock {
+                            kind: "paragraph".to_owned(),
+                            text: "A passage read aloud.".to_owned(),
+                            ..WireBlock::default()
+                        },
+                        WireBlock {
+                            kind: "paragraph".to_owned(),
+                            text: "Another line under it.".to_owned(),
+                            ..WireBlock::default()
+                        },
+                    ],
+                    styles: Default::default(),
+                    embeds: Vec::new(),
+                }),
+                ..ReadingProps::default()
+            },
+        );
+        lay_out(&mut page, 480.0, 320.0).expect("the page lays out");
+        let first = page
+            .synthetic_accessibility_rect(&[0])
+            .expect("the first block stands somewhere");
+        let second = page
+            .synthetic_accessibility_rect(&[1])
+            .expect("the second block stands somewhere");
+        assert!(
+            first.y0 >= page.rect.y0 && first.y1 <= page.rect.y1,
+            "a block stands on the page it is set on: {first:?} in {:?}",
+            page.rect
+        );
+        assert!(
+            second.y0 >= first.y1,
+            "the blocks come in the order the page sets them: {first:?}, {second:?}"
+        );
+        assert!(
+            page.synthetic_accessibility_rect(&[2]).is_none(),
+            "a block the page does not show stands nowhere"
         );
     }
 
