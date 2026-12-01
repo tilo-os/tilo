@@ -680,6 +680,39 @@ impl App {
         ))
     }
 
+    /// Why a device that started gave no answer within its wait: the last refusal it gave, and
+    /// to which workspace, or that joining it used the wait up; what the guest's daemon holds
+    /// and what it said.
+    fn never_answered(
+        &mut self,
+        vm: &Resolved,
+        adapter: &dyn Hypervisor,
+        last_refusal: Option<String>,
+        joined_after: Duration,
+    ) -> CliError {
+        let holds = self.guest_holds(vm).unwrap_or_default();
+        let said = self.guest_said(vm).unwrap_or_default();
+        let addressed = vm
+            .entry
+            .device
+            .as_ref()
+            .map_or("no workspace", |route| route.workspace.as_str());
+        let why = last_refusal.map_or_else(
+            || {
+                format!(
+                    " (never asked: joining it took {}s of them)",
+                    joined_after.as_secs()
+                )
+            },
+            |why| format!(" (last attempt, addressed to workspace {addressed}: {why})"),
+        );
+        CliError::Unreachable {
+            vm: vm.name.clone(),
+            detail: format!("its device did not answer within 180s of starting{why}{holds}{said}"),
+            debug: Self::debug_commands(adapter, &vm.name),
+        }
+    }
+
     fn connect(&mut self, vm: &Resolved) -> Result<Remote, CliError> {
         self.connect_with_wake(vm, false)
     }
@@ -2516,6 +2549,8 @@ impl App {
             vm = self.finish_joining(&vm, joining)?;
         }
         drop(joining);
+        // How much of the wait joining took: a device whose join used it all was never asked.
+        let joined_after = started.elapsed();
         let mut remote = None;
         let mut last_whpx_running_check = started;
         // Why the last attempt did not get an answer: what the person reads when none comes.
@@ -2548,23 +2583,7 @@ impl App {
         }
         self.receipt.record("boot", started.elapsed().as_secs_f64());
         let Some(remote) = remote else {
-            let holds = self.guest_holds(&vm).unwrap_or_default();
-            let said = self.guest_said(&vm).unwrap_or_default();
-            let addressed = vm
-                .entry
-                .device
-                .as_ref()
-                .map_or("no workspace", |route| route.workspace.as_str());
-            return Err(CliError::Unreachable {
-                vm: vm.name.clone(),
-                detail: format!(
-                    "its device did not answer within 180s of starting{}{holds}{said}",
-                    last_refusal.map_or_else(String::new, |why| format!(
-                        " (last attempt, addressed to workspace {addressed}: {why})"
-                    ))
-                ),
-                debug: Self::debug_commands(adapter.as_ref(), &vm.name),
-            });
+            return Err(self.never_answered(&vm, adapter.as_ref(), last_refusal, joined_after));
         };
         self.warnings.extend(self.receipt.slow());
         let seconds = started.elapsed().as_secs_f64();
