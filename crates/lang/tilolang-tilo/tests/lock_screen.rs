@@ -104,6 +104,22 @@ fn screen(scenario: &str) -> (Host, Asked, ViewInstance) {
     (host, asked, instance)
 }
 
+/// Stage the lock where `scenario` stages it, under a screen already open over it: the session's
+/// own change of the lock, as the screen sees it.
+fn restage(host: &Host, scenario: &str) {
+    let meta = host.package(LOCK).unwrap().meta;
+    let stage = meta
+        .scenarios
+        .iter()
+        .find(|staged| staged.name == scenario)
+        .unwrap_or_else(|| panic!("the lock screen stages {scenario:?}"))
+        .action
+        .clone();
+    host.runtime()
+        .invoke_action(&ada(), (stage.as_str(), vec![]))
+        .unwrap();
+}
+
 /// Every text the nodes under `tree` carry.
 fn texts(tree: &UiNode) -> Vec<String> {
     let mut out = Vec::new();
@@ -219,6 +235,44 @@ tilo_test_env::scenario! {
             screen.bound_value(&key),
             Some(Value::text("")),
             "the attempt leaves with the session, so the next one starts clean"
+        );
+    }
+
+    phase a_refused_password_leaves_the_field_taking_the_next_one;
+    // The person mistypes: the session checks, refuses, and the field takes the next try, handing
+    // the session what is typed and asking it to unlock again.
+    {
+        let (host, asked, mut screen) = screen("plain");
+        let key = field(&screen).key;
+        screen.edit(&key, &Value::text("omega")).unwrap();
+        screen
+            .fire_with(&key, "changed", Some(&Value::text("omega")))
+            .unwrap();
+        screen
+            .fire_with(&key, "submit", Some(&Value::text("omega")))
+            .unwrap();
+        screen.poll_patches().unwrap();
+        restage(&host, "checking");
+        screen.poll_patches().unwrap();
+        assert!(on(&field(&screen), "read_only"), "the field waits while the check runs");
+        restage(&host, "refused");
+        screen.poll_patches().unwrap();
+        assert!(says(&screen, "Wrong password."));
+        let again = field(&screen);
+        assert!(!on(&again, "read_only"), "a refused field takes the next try");
+        asked.0.borrow_mut().clear();
+        screen.edit(&again.key, &Value::text("sesame")).unwrap();
+        screen
+            .fire_with(&again.key, "changed", Some(&Value::text("sesame")))
+            .unwrap();
+        screen
+            .fire_with(&again.key, "submit", Some(&Value::text("sesame")))
+            .unwrap();
+        screen.poll_patches().unwrap();
+        assert_eq!(
+            asked.names(),
+            ["type_password", "unlock"],
+            "the second try reaches the session"
         );
     }
 

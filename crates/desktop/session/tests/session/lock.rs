@@ -401,7 +401,7 @@ fn the_lock_screen_announces_what_it_says() {
 
     type_and_enter(&mut session, "omega");
     pump(&mut session, &mut [], |session, _| {
-        lock_live(&session, "Wrong password.").is_some()
+        lock_live(session, "Wrong password.").is_some()
     });
     assert_eq!(
         lock_live(&session, "Wrong password."),
@@ -409,6 +409,50 @@ fn the_lock_screen_announces_what_it_says() {
         "the refusal is announced as it takes the line: {:?}",
         lock_words(&session)
     );
+}
+
+/// A person who mistypes tries again: once the screen has said the password was wrong, what they
+/// type next reaches the session, and the right password unlocks it. On a monitor and on a phone,
+/// whose prompt lays itself out apart.
+#[test]
+fn a_second_try_after_a_wrong_password_unlocks() {
+    const DISPLAY: &str = "HEADLESS-1";
+    let _settled = tilo_ui_base::motion::testing::settled();
+    for (width, height) in [(WIDTH, HEIGHT), (390, 844)] {
+        let home = private_home();
+        let mut session = lockable_session(
+            &home.path().join("collab.sock"),
+            &[OutputConfig::new(DISPLAY, width, height)],
+            std::sync::Arc::new(Sesame),
+        );
+        let _client = mapped(&mut session, "org.example.Terminal");
+        let shots = pictures(&mut session, &[DISPLAY]);
+        invoke(&mut session, tilo_session::SESSION_RESOURCE, "lock");
+        pump(&mut session, &mut [], |session, _| {
+            session.compositor().locked()
+        });
+        until_drawn(&mut session, &[DISPLAY], &shots);
+
+        // The wrong one: the screen says so, and stands still saying it.
+        type_and_enter(&mut session, "omega");
+        pump(&mut session, &mut [], |session, _| {
+            lock_says(session, "Wrong password.").is_some()
+        });
+        until_still(&mut session, DISPLAY);
+
+        // The right one, typed into the field that said it: it reaches the session and unlocks.
+        type_and_enter(&mut session, "sesame");
+        let deadline = tilo_test_env::hang_deadline();
+        while session.compositor().locked() {
+            let reading = session.read(LOCK).expect("the session publishes the lock");
+            assert!(
+                Instant::now() < deadline,
+                "at {width}x{height}, the second try never reached the session: the lock reads \
+                 {reading}"
+            );
+            session.step(REFRESH).expect("a turn of the session");
+        }
+    }
 }
 
 /// Every word the lock screen publishes to assistive technology, in every window the session
@@ -1697,6 +1741,77 @@ fn a_finger_on_the_lock_brings_up_its_keyboard() {
     });
 }
 
+/// A touch-only person who mistypes tries again on the screen's own keys: once the screen has
+/// said the password was wrong, the keys they press next reach the session, and the right
+/// password unlocks it.
+#[test]
+fn a_second_try_on_the_lock_keys_after_a_wrong_password_unlocks() {
+    const DISPLAY: &str = "HEADLESS-1";
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let _clock = tilo_test_env::held_wall_clock();
+    let home = private_home();
+    let mut session = crate::common::headless_on(
+        &[OutputConfig::new(DISPLAY, 390, 844)],
+        Options {
+            user: "ada".to_owned(),
+            verifier: std::sync::Arc::new(Sesame),
+            collab: false,
+            app_socket: AppSocket::At(home.path().join("collab.sock")),
+            ..Options::default()
+        },
+    );
+    let _client = mapped(&mut session, "org.example.Terminal");
+    let shots = pictures(&mut session, &[DISPLAY]);
+    invoke(&mut session, tilo_session::SESSION_RESOURCE, "lock");
+    pump(&mut session, &mut [], |session, _| {
+        session.compositor().locked()
+    });
+    until_drawn(&mut session, &[DISPLAY], &shots);
+    // A finger on the ground brings up the keys.
+    super::keyboard::finger(&mut session, (195.0, 100.0));
+    left_alone(&mut session, Duration::from_millis(300));
+    let press = |session: &mut Session, key: &str| {
+        let (x0, y0, x1, y1) = pad_key(session, key)
+            .unwrap_or_else(|| panic!("the pad shows {key:?}: {:?}", lock_words(session)));
+        super::keyboard::finger(session, (f64::midpoint(x0, x1), f64::midpoint(y0, y1)));
+    };
+    for key in ["o", "m", "e", "g", "a", "Unlock"] {
+        press(&mut session, key);
+    }
+    pump(&mut session, &mut [], |session, _| {
+        lock_says(session, "Wrong password.").is_some()
+    });
+    until_still(&mut session, DISPLAY);
+
+    for key in ["s", "e", "s", "a", "m", "e", "Unlock"] {
+        press(&mut session, key);
+    }
+    let deadline = tilo_test_env::hang_deadline();
+    while session.compositor().locked() {
+        let reading = session.read(LOCK).expect("the session publishes the lock");
+        assert!(
+            Instant::now() < deadline,
+            "the second try on the keys never reached the session: the lock reads {reading}"
+        );
+        session.step(REFRESH).expect("a turn of the session");
+    }
+}
+
+/// Where the pad's key `name` stands: a button the lock screen names so, the last one it shows,
+/// as the pad stands under the prompt.
+fn pad_key(session: &Session, name: &str) -> Option<(f64, f64, f64, f64)> {
+    session.a11y_windows().into_iter().find_map(|(_, _, tree)| {
+        tree.nodes
+            .into_iter()
+            .filter(|(_, node)| {
+                node.role() == ui::accesskit::Role::Button && node.label() == Some(name)
+            })
+            .filter_map(|(_, node)| node.bounds())
+            .next_back()
+            .map(|rect| (rect.x0, rect.y0, rect.x1, rect.y1))
+    })
+}
+
 /// A touch-only person puts the keys away with the pad's own key, and the device's power stays in
 /// reach while they stand: the pad covers the ground, so nothing else they can press hides it.
 #[test]
@@ -1741,7 +1856,7 @@ fn a_finger_puts_the_keys_away_with_the_pads_own_key() {
 
     let (x0, y0, x1, y1) = lock_place(&session, "Hide keyboard")
         .expect("the pad names its own hide key where it stands");
-    super::keyboard::finger(&mut session, ((x0 + x1) / 2.0, (y0 + y1) / 2.0));
+    super::keyboard::finger(&mut session, (f64::midpoint(x0, x1), f64::midpoint(y0, y1)));
     pump(&mut session, &mut [], |session, _| {
         let now = pictures(session, &[DISPLAY]);
         apart(&now[0], &before[0]) < CLOSE

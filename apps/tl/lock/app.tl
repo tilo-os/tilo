@@ -173,8 +173,9 @@ template view prompt(
             // it grows: a checking line, a refusal or the battery warning never moves the clock.
             // The device's line stands with the keys up too — the power and a battery about to
             // give out stay reachable while the pad takes the room — and the pad itself docks
-            // full-bleed below the gutter, at the window's own edge.
-            stack(fill) {
+            // full-bleed below the gutter, at the window's own edge, flush under the prompt: no
+            // gap between them takes room the window does not have.
+            stack(fill, gap: .none) {
                 stack(
                     fill,
                     gap: if compact { .tight } else { .section },
