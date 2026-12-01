@@ -76,10 +76,6 @@
     reason = "the toolkit's unit tests moved here, and the crate they came from allows these"
 )]
 
-#[allow(
-    dead_code,
-    reason = "shared test harness across split integration test binaries"
-)]
 #[path = "support/mod.rs"]
 mod support;
 
