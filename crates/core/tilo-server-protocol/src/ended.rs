@@ -117,6 +117,21 @@ impl WorkspaceDeletion {
         })
     }
 
+    /// This deletion as a delete asks with it: its canonical encoding, as hex.
+    ///
+    /// # Errors
+    ///
+    /// The certificate does not encode.
+    pub fn to_hex(&self) -> Result<String, postcard::Error> {
+        postcard::to_allocvec(self).map(hex::encode)
+    }
+
+    /// A deletion as [`Self::to_hex`] wrote it; `None` for text that is none.
+    #[must_use]
+    pub fn from_hex(text: &str) -> Option<Self> {
+        postcard::from_bytes(&hex::decode(text).ok()?).ok()
+    }
+
     /// Whether this deletion ends `workspace`, whose owner's root is `owner`, as a device holding
     /// a copy of it judges at `now_ns` with the revocations it holds: it names the workspace, its
     /// signer is a device of the owner's, certified when it deleted and never revoked, and the
@@ -245,6 +260,7 @@ mod tests {
             let Setting { owners_root, key, cert, workspace, now, .. } = setting();
             let deletion = WorkspaceDeletion::signed(workspace, now, cert, &key).unwrap();
             assert_eq!(deletion.verify(workspace, &owners_root, &RevocationList::new(), now), Ok(()));
+            assert_eq!(WorkspaceDeletion::from_hex(&deletion.to_hex().unwrap()).as_ref(), Some(&deletion));
             let deletion = Ended::Deleted(Box::new(deletion));
             let carried: Ended =
                 postcard::from_bytes(&postcard::to_allocvec(&deletion).unwrap()).unwrap();

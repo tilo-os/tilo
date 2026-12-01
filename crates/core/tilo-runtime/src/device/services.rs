@@ -63,6 +63,7 @@ use tilo_identity::broker::{IdentityBrokerHandle, WorkspaceMembership};
 use tilo_invocations::Invocations;
 use tilo_lock::MutexRecover as _;
 use tilo_person_services::PersonServices;
+use tilo_server_protocol::ended::WorkspaceDeletion;
 use tilo_server_protocol::page::PageNotice;
 use tilo_server_protocol::servers::person_workspace_id;
 use tilo_server_protocol::workspaces::{
@@ -6669,12 +6670,55 @@ pub(crate) async fn delete_here(
     }
     let mut arguments = Map::new();
     arguments.insert("workspace".into(), json!(workspace));
+    if let Some(deletion) = owners_deletion(workspaces, device, workspace).await? {
+        arguments.insert(
+            "deletion".into(),
+            json!(deletion.to_hex().map_err(unavailable)?),
+        );
+    }
     workspaces
         .service()
         .ask_own(acting, DELETE_WORKSPACE, arguments)
         .await
         .map(drop)
         .map_err(unavailable)
+}
+
+/// The deletion of `workspace` this device signs as its owner's device, which its members'
+/// devices check against the owner their copies name before they let their copies go: `None` when
+/// `device`'s person is not the workspace's owner, who signs nothing then, and whose delete the
+/// workspace service refuses besides.
+///
+/// # Errors
+/// This device's key did not sign.
+async fn owners_deletion(
+    workspaces: &ServiceWorkspaces,
+    device: &DeviceCert,
+    workspace: &str,
+) -> Result<Option<WorkspaceDeletion>, ServerError> {
+    let Some(id) = tilo_server_protocol::WorkspaceId::parse(workspace) else {
+        return Ok(None);
+    };
+    let owner = workspaces
+        .copies()
+        .state(workspace)
+        .await
+        .map(|state| state.governance().owner_user_public_key());
+    let signer = workspaces.signer();
+    if owner != Some(device.user_public_key)
+        || signer.device_public_key() != device.device_public_key
+    {
+        return Ok(None);
+    }
+    let at = tilo_clock::unix_now_ns();
+    let bytes = WorkspaceDeletion::signing_bytes(id, at, device).map_err(unavailable)?;
+    let signature = signer.sign(bytes).await.map_err(|error| unavailable(error.0))?;
+    Ok(Some(WorkspaceDeletion {
+        workspace: id,
+        deleted_at_ns: at,
+        signer: device.clone(),
+        signature,
+    }))
 }
 
 /// Enter `workspace` as this device's, as `device`, signing its own row there with this device's

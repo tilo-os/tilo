@@ -735,3 +735,74 @@ async fn the_servers_person_asks_for_their_workspace_by_no_id_and_is_answered_th
     );
     server.shutdown().await;
 }
+
+/// The owner's laptop deletes a workspace through the host's delete, with the deletion it signed,
+/// as the owner's daemon and their API key ask it: a member's device that was away comes back,
+/// checks the deletion against the owner its copy names, and lets its copy go as deleted by its
+/// owner.
+#[tokio::test]
+async fn an_owners_delete_lets_an_away_members_copy_go_as_deleted() {
+    use crate::workspaces::fixtures::{member_service, shared};
+    use crate::workspaces::sync::Status;
+    let (serving_state, member_state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Plans", 48).await;
+    let member = member_service(member_state.path(), device.clone()).await;
+    member
+        .workspaces()
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    let id = WorkspaceId::parse(&created.workspace).expect("a workspace id");
+    member
+        .workspaces()
+        .wait_member_link(id)
+        .await
+        .expect("the member copy's link is up");
+    member.shutdown().await;
+
+    let laptop = owners_laptop();
+    let deletion = tilo_server_protocol::ended::WorkspaceDeletion::signed(
+        id,
+        tilo_clock::unix_now_ns(),
+        laptop.clone(),
+        &SigningKey::from_bytes(&[5; 32]),
+    )
+    .expect("the owner's laptop signs the deletion");
+    let host = super::super::tests::host_dispatch(serving.workspaces());
+    invoke(
+        &host,
+        &laptop,
+        host_request(
+            DELETE_WORKSPACE,
+            json!({ "workspace": created.workspace, "deletion": deletion.to_hex().unwrap() }),
+        ),
+    )
+    .await
+    .expect("the owner deletes their workspace");
+
+    let member = member_service(member_state.path(), device).await;
+    let mut standing = member.workspaces().member_standing();
+    let workspace = created.workspace.clone();
+    let stood = *tilo_test_env::within(
+        "the member's copy stands as the host's answer makes it",
+        standing.wait_for(|standing| {
+            standing.get(&workspace).is_some_and(|stood| {
+                matches!(stood, Status::NotAdmitted | Status::Deleted | Status::Removed)
+            })
+        }),
+    )
+    .await
+    .expect("the copies' standing is followed")
+    .get(&workspace)
+    .expect("the copy stands");
+    assert_eq!(stood, Status::Deleted, "the copy goes as deleted by its owner");
+    let copies = member.workspaces().clone();
+    tilo_test_env::within("the copy is let go", async move {
+        while copies.state(&workspace).await.is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    member.shutdown().await;
+    serving.shutdown().await;
+}

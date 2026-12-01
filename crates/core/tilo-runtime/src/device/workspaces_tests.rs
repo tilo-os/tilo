@@ -1011,3 +1011,54 @@ async fn a_kept_workspaces_entry_is_settled_once_and_the_owners_change_stays() {
         .unwrap();
     assert_eq!(entry, changed, "the owner's change survives the restart");
 }
+
+/// A workspace its owner's computer deletes keeps the deletion that computer signed with its own
+/// key, which the members it covered are handed: one that verifies against the owner's root, so
+/// their devices let their copies go as deleted by their owner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_owners_computer_deletes_with_the_deletion_it_signed() {
+    let (own, _directory, _, cert, _) =
+        ServiceWorkspaces::test_hosting_person(tilo_desktop_model::WorkspaceId::new()).await;
+    let person = cert.user_public_key;
+    own.offer_workspaces_here("tilo.test");
+    let made = crate::device::services::create_here(
+        &own,
+        &cert,
+        &cert,
+        ("Plans".to_owned(), std::collections::BTreeMap::default(), None),
+    )
+    .await
+    .expect("the person's computer makes a workspace of theirs");
+    let workspace = made.id;
+    crate::device::services::delete_here(&own, &cert, &cert, &workspace)
+        .await
+        .expect("the owner's computer deletes the workspace");
+    let endings: tilo_server_protocol::ended::Endings = postcard::from_bytes(
+        &own.copies()
+            .endings_for(person)
+            .await
+            .expect("the host keeps what ended the workspace for its owner"),
+    )
+    .expect("what ended it reads");
+    let deletion = endings
+        .ended
+        .into_iter()
+        .find_map(|ended| match ended {
+            tilo_server_protocol::ended::Ended::Deleted(deletion)
+                if deletion.workspace.to_string() == workspace =>
+            {
+                Some(deletion)
+            }
+            _ => None,
+        })
+        .expect("the deletion the owner's computer signed is kept");
+    assert_eq!(deletion.signer, cert, "this computer signed it");
+    deletion
+        .verify(
+            deletion.workspace,
+            &person,
+            &RevocationList::new(),
+            tilo_clock::unix_now_ns(),
+        )
+        .expect("it verifies against the owner's root");
+}

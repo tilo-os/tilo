@@ -470,14 +470,9 @@ fn deletion_of(
 ) -> Result<Option<tilo_server_protocol::ended::WorkspaceDeletion>, ActionCallError> {
     args.text("deletion")?
         .map(|signed| {
-            hex::decode(signed)
-                .ok()
-                .and_then(|bytes| postcard::from_bytes(&bytes).ok())
-                .ok_or_else(|| {
-                    ActionCallError::invalid_request(
-                        "`deletion` is a signed workspace deletion, as hex",
-                    )
-                })
+            tilo_server_protocol::ended::WorkspaceDeletion::from_hex(signed).ok_or_else(|| {
+                ActionCallError::invalid_request("`deletion` is a signed workspace deletion, as hex")
+            })
         })
         .transpose()
 }
