@@ -1,0 +1,75 @@
+# Photos: the library and the places a person reaches from it, filled from the
+# app's own scenario.
+
+[[situation]]
+name = "library"
+title = "A library of photographs"
+scenario = "a library"
+
+[[situation]]
+name = "timeline"
+title = "The timeline, the photographs by the day they were taken"
+scenario = "a library"
+
+[[situation.steps]]
+invoke = { resource = "tl:so.tilo.photos:root-j45kskqf", action = "show-timeline" }
+
+[[situation]]
+name = "albums"
+title = "The albums place, with the way to start one"
+scenario = "a library"
+
+[[situation.steps]]
+invoke = { resource = "tl:so.tilo.photos:root-j45kskqf", action = "show-albums" }
+
+[[situation]]
+name = "people"
+title = "People: on-device recognition and the faces to name"
+scenario = "a library"
+
+[[situation.steps]]
+invoke = { resource = "tl:so.tilo.photos:root-j45kskqf", action = "show-people" }
+
+[[situation]]
+name = "places"
+title = "The places the photographs were taken"
+scenario = "a library"
+
+[[situation.steps]]
+invoke = { resource = "tl:so.tilo.photos:root-j45kskqf", action = "show-places" }
+
+[[situation]]
+name = "details"
+title = "The details of a photograph, at its time and place"
+scenario = "a library"
+
+[[situation.steps]]
+press = "Select"
+
+[[situation.steps]]
+press = "Dawn"
+
+[[situation.steps]]
+press = "Edit details"
+
+[[situation.steps]]
+press = "Time and place"
+
+[[situation]]
+name = "analysis"
+title = "Photo analysis on this device"
+scenario = "a library"
+
+[[situation.steps]]
+press = "Analysis"
+
+[[situation]]
+name = "crop"
+title = "Cropping a photograph to the part a person keeps"
+scenario = "a library"
+
+[[situation.steps]]
+press = "Dawn"
+
+[[situation.steps]]
+press = "Crop"

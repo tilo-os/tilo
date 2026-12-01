@@ -418,6 +418,253 @@
       ]
     },
     {
+      "id": "albums",
+      "said": "The Albums place lists the albums and starts one",
+      "ops": [
+        {
+          "press_any": [
+            "Albums"
+          ]
+        },
+        {
+          "must": [
+            "New album"
+          ]
+        },
+        {
+          "press_any": [
+            "New album"
+          ]
+        },
+        {
+          "must": [
+            "Save album",
+            "Cancel"
+          ]
+        },
+        {
+          "press_any": [
+            "Cancel"
+          ]
+        },
+        {
+          "must": [
+            "New album"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "people",
+      "said": "The People place offers on-device recognition",
+      "ops": [
+        {
+          "press_any": [
+            "People"
+          ]
+        },
+        {
+          "must": [
+            "Recognize faces in the photos on this device"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "timeline-more",
+      "said": "The timeline shows more photographs in a row, and fewer again",
+      "ops": [
+        {
+          "press_any": [
+            "Timeline"
+          ]
+        },
+        {
+          "must": [
+            "Show more photos"
+          ]
+        },
+        {
+          "press_any": [
+            "Show more photos"
+          ]
+        },
+        {
+          "must": [
+            "Show fewer photos"
+          ]
+        },
+        {
+          "press_any": [
+            "Show fewer photos"
+          ]
+        },
+        {
+          "must": [
+            "Show more photos"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "places",
+      "said": "The Places place offers its map and its list",
+      "ops": [
+        {
+          "press_any": [
+            "Places"
+          ]
+        },
+        {
+          "must": [
+            "Map",
+            "List"
+          ]
+        },
+        {
+          "press_any": [
+            "List"
+          ]
+        },
+        {
+          "must": [
+            "Map"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "analysis",
+      "said": "The photo analysis names the language its words are read in",
+      "ops": [
+        {
+          "press_any": [
+            "Analysis"
+          ]
+        },
+        {
+          "must": [
+            {
+              "prefix": "Text language"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "details",
+      "said": "Details of the chosen photos show Organize and Time and place",
+      "ops": [
+        {
+          "press_any": [
+            "Library"
+          ]
+        },
+        {
+          "image": {
+            "name": "crops.png"
+          }
+        },
+        {
+          "press_any": [
+            "Open"
+          ]
+        },
+        {
+          "choose": {
+            "name": "crops.png"
+          }
+        },
+        {
+          "wait_for": "actions"
+        },
+        {
+          "press_any": [
+            "Select"
+          ]
+        },
+        {
+          "press_any": [
+            {
+              "prefix": "crops"
+            }
+          ]
+        },
+        {
+          "press_any": [
+            "Edit details"
+          ]
+        },
+        {
+          "must": [
+            "Organize",
+            "Time and place",
+            "Save"
+          ]
+        },
+        {
+          "press_any": [
+            "Time and place"
+          ]
+        },
+        {
+          "must": [
+            "Organize",
+            "Time and place",
+            "Save"
+          ]
+        },
+        {
+          "press_any": [
+            "Cancel"
+          ]
+        },
+        {
+          "press_any": [
+            "Done"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crop",
+      "said": "Crop frames the part of the photograph the person keeps",
+      "ops": [
+        {
+          "press_any": [
+            {
+              "prefix": "crops"
+            }
+          ]
+        },
+        {
+          "must": [
+            "Crop"
+          ]
+        },
+        {
+          "press_any": [
+            "Crop"
+          ]
+        },
+        {
+          "must": [
+            "Apply crop"
+          ]
+        },
+        {
+          "press_any": [
+            "Cancel"
+          ]
+        },
+        {
+          "press_any": [
+            "Back"
+          ]
+        }
+      ]
+    },
+    {
       "id": "dark",
       "said": "The library in the dark theme",
       "ops": [

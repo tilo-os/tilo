@@ -2894,5 +2894,398 @@
   "so.tilo.code-editor tilo.control#invoke": {
     "to": "tilo.invocations workspace.invocations#resolve",
     "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
+  },
+  "so.tilo.photos photos.library#analyze-image": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#analyze_photo",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#analyze-text": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#recognize_text",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#approve-suggestion": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#approve_suggestion",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#begin-people-merge": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#merge_people",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before",
+    "description": "the way into a merge: choosing who from the person the place shows"
+  },
+  "so.tilo.photos photos.library#browse-approved-people": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-people",
+    "test": "scripts/headless-examples/app-walks/photos.json:458",
+    "description": "the People place, and a person opens their photos there"
+  },
+  "so.tilo.photos photos.library#cancel-album-draft": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#cancel_album_draft",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#cancel-details": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-library",
+    "test": "scripts/headless-examples/app-walks/photos.json:555",
+    "description": "the details close with the editor's Cancel"
+  },
+  "so.tilo.photos photos.library#cancel-people-scan": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#stop_scan",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#clear-draft-captured-at": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#edit_selected",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#clear-draft-folder": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#edit_selected",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#clear-draft-location": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#edit_selected",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#clear-draft-people": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#edit_selected",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#clear-draft-tags": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#edit_selected",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#confirm-album-delete": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#delete_album_draft",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#confirm-delete-local-people-data": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#delete_face_data",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before",
+    "description": "the second press, after the ask"
+  },
+  "so.tilo.photos photos.library#copy": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#copy_photo",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#crop": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Photo#crop_photo",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#crop-shown-to-view": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Photo#crop_photo",
+    "test": "scripts/headless-examples/app-walks/photos.json:630",
+    "description": "the crop editor frames what the person keeps"
+  },
+  "so.tilo.photos photos.library#delete-local-people-data": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-people",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before",
+    "description": "the first press asks before anything is deleted"
+  },
+  "so.tilo.photos photos.library#dismiss-import": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#dismiss_import",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#edit-album": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#start_album_draft",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#export-edited-content": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Photo#export_photo",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#hide-suggestion": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#hide_suggestion",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#import": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#import_photo",
+    "test": "scripts/headless-examples/app-walks/photos.json:72",
+    "description": "the Open button asks for the photograph"
+  },
+  "so.tilo.photos photos.library#import-camera-media": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#import_camera_media",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#import-directory": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#import_folder",
+    "test": "scripts/headless-examples/app-walks/photos.json:72",
+    "description": "the Import folder button asks for the folder"
+  },
+  "so.tilo.photos photos.library#import-photo": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#import_photo",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#make-thumbnails": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#make_thumbnails",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#merge-approved-into": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#merge_people",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#merge-image-analysis": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#merge_analysis",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#merge-suggestion-with": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#merge_suggestion",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#next-albums-page": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-albums",
+    "test": "scripts/headless-examples/app-walks/photos.json:421",
+    "description": "the Albums list scrolls through them"
+  },
+  "so.tilo.photos photos.library#next-library-page": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-library",
+    "test": "scripts/headless-examples/app-walks/photos.json:190",
+    "description": "the grid scrolls through the library"
+  },
+  "so.tilo.photos photos.library#next-people-page": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-people",
+    "test": "scripts/headless-examples/app-walks/photos.json:458",
+    "description": "the People list scrolls through them"
+  },
+  "so.tilo.photos photos.library#next-places-page": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-places",
+    "test": "scripts/headless-examples/app-walks/photos.json:510",
+    "description": "the Places list scrolls through them"
+  },
+  "so.tilo.photos photos.library#open-approved-person": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Person#open",
+    "test": "scripts/headless-examples/app-walks/photos.json:458"
+  },
+  "so.tilo.photos photos.library#open-suggestion": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-people",
+    "test": "scripts/headless-examples/app-walks/photos.json:458",
+    "description": "a suggestion is reviewed where it stands in the People place"
+  },
+  "so.tilo.photos photos.library#people-back": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-people",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#people-page": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-people",
+    "test": "scripts/headless-examples/app-walks/photos.json:458",
+    "description": "the People list scrolls forward"
+  },
+  "so.tilo.photos photos.library#place-draft-on-map": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Photo#set_place",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#previous-albums-page": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-albums",
+    "test": "scripts/headless-examples/app-walks/photos.json:421",
+    "description": "the Albums list scrolls back"
+  },
+  "so.tilo.photos photos.library#previous-library-page": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-library",
+    "test": "scripts/headless-examples/app-walks/photos.json:190",
+    "description": "the grid scrolls back"
+  },
+  "so.tilo.photos photos.library#previous-people-page": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-people",
+    "test": "scripts/headless-examples/app-walks/photos.json:458",
+    "description": "the People list scrolls back"
+  },
+  "so.tilo.photos photos.library#previous-places-page": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-places",
+    "test": "scripts/headless-examples/app-walks/photos.json:510",
+    "description": "the Places list scrolls back"
+  },
+  "so.tilo.photos photos.library#refresh-imported-metadata": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#refresh_imported_metadata",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#reindex-directory": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#reindex",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#reject-suggestion": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#reject_suggestion",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#remove-album": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#remove_album",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#remove-photo": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#remove",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#reset-shown-edits": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Photo#reset_edits",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#restore-suggestion": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#restore_suggestion",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#rotate-left": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Photo#rotate_left",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#rotate-right": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Photo#rotate_right",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#rotate-shown-left": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Photo#rotate_left",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture",
+    "description": "the viewer turns the photograph it shows"
+  },
+  "so.tilo.photos photos.library#rotate-shown-right": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Photo#rotate_right",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture",
+    "description": "the viewer turns the photograph it shows"
+  },
+  "so.tilo.photos photos.library#save": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Photo#export_photo",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before",
+    "description": "the Save photograph button saves what the device drew"
+  },
+  "so.tilo.photos photos.library#save-album-draft": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#save_album",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#save-details": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#edit_selected",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#save-person-name": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#rename_person",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#set-person-membership": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#set_person_membership",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#share-shown": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#copy_link",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#show-details-organize": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-library",
+    "test": "scripts/headless-examples/app-walks/photos.json:555",
+    "description": "the Organize part of the details"
+  },
+  "so.tilo.photos photos.library#show-details-time-and-place": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-library",
+    "test": "scripts/headless-examples/app-walks/photos.json:555",
+    "description": "the Time and place part of the details"
+  },
+  "so.tilo.photos photos.library#show-fewer-photos": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-timeline",
+    "test": "scripts/headless-examples/app-walks/photos.json:474"
+  },
+  "so.tilo.photos photos.library#show-import-details": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-library",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before",
+    "description": "the import report lists its problems once Details is pressed"
+  },
+  "so.tilo.photos photos.library#show-more-photos": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-timeline",
+    "test": "scripts/headless-examples/app-walks/photos.json:474"
+  },
+  "so.tilo.photos photos.library#stop-import": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#stop_import",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#toggle-hidden-suggestions": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-people",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#toggle-people-recognition": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#set_recognition",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library#view": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Photo#open",
+    "test": "scripts/headless-examples/app-walks/photos.json:199"
+  },
+  "so.tilo.photos photos.library#view-album": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-albums",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before",
+    "description": "an album opens in the library window"
+  },
+  "so.tilo.photos photos.library#view-library": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-library",
+    "test": "scripts/headless-examples/app-walks/photos.json:12"
+  },
+  "so.tilo.photos photos.library#view-albums": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-albums",
+    "test": "scripts/headless-examples/app-walks/photos.json:421"
+  },
+  "so.tilo.photos photos.library.analysis#analyze-library": {
+    "to": "so.tilo.vision vision.analysis#start",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library.analysis#pause-library-analysis": {
+    "to": "so.tilo.vision vision.analysis#pause",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library.analysis#read-library-analysis": {
+    "to": "so.tilo.vision vision.analysis#read",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library.analysis#resume-library-analysis": {
+    "to": "so.tilo.vision vision.analysis#resume",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library.analysis#retry-library-analysis-failures": {
+    "to": "so.tilo.vision vision.analysis#retry",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library.analysis#view-library-analysis": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-analysis",
+    "test": "scripts/headless-examples/app-walks/photos.json:537"
+  },
+  "so.tilo.photos photos.library.favorites#view-favorites": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-favorites",
+    "test": "scripts/headless-examples/app-walks/photos.json:388"
+  },
+  "so.tilo.photos photos.library.people#analyze-people-library": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#scan_faces",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library.people#enable-people-recognition": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#set_recognition",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_imports_reads_and_copies_a_picture"
+  },
+  "so.tilo.photos photos.library.people#manage-people-recognition": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-people",
+    "test": "scripts/headless-examples/app-walks/photos.json:458"
+  },
+  "so.tilo.photos photos.library.people#read-people": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#read",
+    "test": "crates/lang/tilolang-process/tests/process/photos_remove.rs::photos"
+  },
+  "so.tilo.photos photos.library.people#view-people": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-people",
+    "test": "scripts/headless-examples/app-walks/photos.json:458"
+  },
+  "so.tilo.photos photos.library.places#view-places": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-places",
+    "test": "scripts/headless-examples/app-walks/photos.json:510"
+  },
+  "so.tilo.photos photos.library.timeline#view-timeline": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#show-timeline",
+    "test": "scripts/headless-examples/app-walks/photos.json:474"
+  },
+  "so.tilo.photos photos.library#delete-album-draft": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#delete_album_draft",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#new-album": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#new_album",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#outline": {
+    "to": "so.tilo.photos tl.so.tilo.photos#outline",
+    "test": "crates/lang/tilolang-process/tests/process/outline.rs::an_agent_reads_the_window_calls_the_action_it_names_and_reads_the_change"
+  },
+  "so.tilo.photos photos.library#remove-person": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#remove_person",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.photos photos.library#rename-person": {
+    "to": "so.tilo.photos tl.so.tilo.photos.Library#rename_person",
+    "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
   }
 }

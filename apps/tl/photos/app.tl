@@ -149,11 +149,11 @@ type AlbumDraft (readers: author) {
     photos: List<Text>
 }
 
-/// Whether the person has a draft open that the place `place` shows: the library, or the album
-/// the draft is of.
+/// Whether the person has a draft open that the place `place` shows: the library, the albums
+/// place a draft is started from, or the album the draft is of.
 fn drafting(lib: Library, place: Text) -> Bool {
     match lib.album_drafts.first() {
-        .some(d) => place == "library" or place == d.album,
+        .some(d) => place == "library" or place == "albums" or place == d.album,
         .none => false,
     }
 }
@@ -309,6 +309,24 @@ action import_photo_meta(
     photo
 }
 
+/// Imports a photograph the Camera took, whose bytes are already on this device: the capture it
+/// hands over as a file, under the name it was taken with. The picture is the camera's; the
+/// library keeps its address, what the name says it is, and the time the capture carries.
+action import_camera_media(lib: Library, file: File, name: Text) -> Photo uses image (
+    icon: .image,
+    label: "Import from Camera",
+    did: "added a photo",
+) {
+    let photo = absorb_picture(lib, file)
+    if name.trim() != "" {
+        photo.name = name.trim()
+    }
+    lib.import_found = 1
+    lib.import_done = 1
+    lib.import_issues = []
+    photo
+}
+
 /// The file's own name, without the folders it came in.
 fn base_name(path: Text) -> Text {
     path.split("/").last() ?? path
@@ -433,6 +451,42 @@ action reindex(lib: Library, folder: Text = "") (icon: .refresh, label: "Refresh
     start_import(lib, json.encode(ImportAsk(files: chosen)), chosen.len())
 }
 
+/// Reads one photo's own file again: when and where it was taken, where nobody set them, and its
+/// preview. What the person set on the photo is theirs, so reading the file again never overwrites
+/// it; a capture time fills an empty one and coordinates fill a place with none.
+action refresh_imported_metadata(lib: Library, p: Photo) uses image (
+    icon: .refresh,
+    label: "Read from file again",
+) {
+    require p.picture != "" "This photo names no picture to read"
+    require File.at(p.name, p.picture).here() "The picture is not on this device yet"
+    let file = File.at(p.name, p.picture)
+    match file.image_info() {
+        .some(info) => {
+            if p.captured_at == "" {
+                if let when = info.captured_at {
+                    p.captured_at = when
+                }
+            }
+            if p.latitude == 0.0 and p.longitude == 0.0 {
+                if let north = info.latitude {
+                    p.latitude = north
+                }
+                if let east = info.longitude {
+                    p.longitude = east
+                }
+            }
+            lib.notice = ""
+        }
+        .none => {
+            lib.notice = "The file is no picture this device can read"
+        }
+    }
+    if let small = file.thumbnail(512) {
+        p.thumb = small.url
+    }
+}
+
 /// Takes the last import's report off the window.
 action dismiss_import(lib: Library) (icon: .x, label: "Dismiss the import report") {
     lib.import_found = 0
@@ -546,16 +600,17 @@ fn text_languages() -> List<Text> {
 
 /// The words in the photograph, read on this device in the library's text language and kept with
 /// the photo, so the library finds it by what it says. Needs no model: a device without one still
-/// reads its text.
-action recognize_text(lib: Library, p: Photo) uses image (
+/// reads its text. A caller that names a language reads these words in it, so one photo of a
+/// German sign is found by its words while the rest of the library stays English.
+action recognize_text(lib: Library, p: Photo, language: Text = "") uses image (
     icon: .scan_line,
     label: "Read the text",
 ) {
-    match try vision.ocr(
-        vision.image_model,
-        image: shown_picture(p),
-        language: .some(lib.text_language),
-    ) {
+    require language.trim() == ""
+        or language.trim().len() <= 16
+            and language.trim().split("").all(c -> is_letter(c) or c == "_") "A language is named by one to sixteen letters"
+    let read_in = if language.trim() == "" { lib.text_language } else { language.trim().lower() }
+    match try vision.ocr(vision.image_model, image: shown_picture(p), language: .some(read_in)) {
         .ok(words) => {
             p.recognized = words
         }
@@ -633,6 +688,32 @@ action analyze_photo(lib: Library, p: Photo) (icon: .sparkles, label: "Analyze",
             lib.notice = why
         }
     }
+}
+
+/// Adds what a caller already found in a picture — another device's analysis, an agent's reading —
+/// to the photo: the sentence, the words in it, the objects and the pets. Names the photo already
+/// lists are kept once, so the same result shared twice says the same.
+action merge_analysis(
+    lib: Library,
+    p: Photo,
+    description: Text = "",
+    recognized: Text = "",
+    objects: List<Text> = [],
+    pets: List<Text> = [],
+) (icon: .sparkles, label: "Share analysis", group: "Details") {
+    if description.trim() != "" {
+        p.description = description.trim()
+    }
+    if recognized.trim() != "" {
+        p.recognized = recognized
+    }
+    for word in objects {
+        if word.trim() != "" { p.objects.add(word.trim()) }
+    }
+    for pet in pets {
+        if pet.trim() != "" { p.pets.add(pet.trim()) }
+    }
+    lib.notice = ""
 }
 
 /// Keeps the part of the photograph its person chose: `x`, `y`, `width` and `height` are
@@ -1101,12 +1182,17 @@ action rename_person(lib: Library, person: Person, to: Text) (
     icon: .pencil,
     label: "Rename person",
 ) {
+    require to.trim() != "" "A person needs a name"
     let from = person.name
-    person.name = to
+    let kept = to.trim()
+    if kept == from {
+        return
+    }
+    person.name = kept
     for p in lib.photos {
         if p.people.contains(from) {
             p.people.remove(from)
-            p.people.add(to)
+            p.people.add(kept)
         }
     }
 }
@@ -1190,6 +1276,13 @@ action pause_scan(lib: Library) (icon: .pause, label: "Pause scanning") {
     }
 }
 
+/// Stops the scan under way, keeping how far it got: scanning again goes on with the photos it has
+/// not read. What it found so far is kept.
+action stop_scan(lib: Library) (icon: .square, label: "Stop People scan") {
+    let scan = face_scan(lib)
+    scan.state = ""
+}
+
 /// Deletes the face data this person's scans made on this device: the faces nobody named yet and
 /// what the scan had read. The people already named are kept.
 destructive action delete_face_data(lib: Library) (icon: .trash, label: "Delete local face data") {
@@ -1233,7 +1326,7 @@ action approve_suggestion(lib: Library, s: Suggestion, name: Text = s.name) (
         if let p = lib.photos.find(x -> x.id == id) { p.people.add(name) }
     }
     s.sent = true
-    s.hidden = false
+    s.hidden = true
 }
 
 /// Puts a face's photos on a person the library already knows, and sends the suggestion.
@@ -1244,7 +1337,16 @@ action merge_suggestion(lib: Library, s: Suggestion, person: Person) (icon: .use
         if let p = lib.photos.find(x -> x.id == id) { p.people.add(person.name) }
     }
     s.sent = true
-    s.hidden = false
+    s.hidden = true
+}
+
+/// Rejects a face this device suggested: it leaves the review list and is not offered again, since
+/// its photos stay read by this person's scan. Approving a name, or setting it aside, keeps it.
+destructive action reject_suggestion(lib: Library, s: Suggestion) (
+    icon: .x,
+    label: "Reject suggestion",
+) {
+    lib.suggestions.remove(s)
 }
 
 /// Sets a suggestion aside without losing it: the face leaves the list and is kept, so the
@@ -1277,6 +1379,28 @@ action new_person(lib: Library, name: Text, photos: List<Text>) -> Person (
         if let p = lib.photos.find(x -> x.id == id) { p.people.add(name) }
     }
     made
+}
+
+/// Chooses the photos a person is on: each named photo joins them and carries their name, and
+/// every photo they were on that is not named leaves them. A photo the library no longer holds is
+/// left out, so a caller working from an older list changes what it can.
+action set_person_membership(lib: Library, person: Person, photos: List<Text>) (
+    icon: .user,
+    label: "Set person",
+) {
+    let known = lib.photos.map(p -> p.id)
+    let wanted = photos.filter(id -> known.contains(id))
+    for p in lib.photos {
+        let listed = person.photos.contains(p.id)
+        let chosen = wanted.contains(p.id)
+        if chosen and not listed {
+            person.photos.add(p.id)
+            p.people.add(person.name)
+        } else if listed and not chosen {
+            person.photos.remove(p.id)
+            p.people.remove(person.name)
+        }
+    }
 }
 
 /// Merges one person into another: their photos come together under the name kept, and the name
@@ -1335,6 +1459,40 @@ action export_photo(p: Photo) -> File (icon: .download, label: "Save photograph"
     } else { File.at(p.name, shown_picture(p)) }
 }
 
+/// A small preview of each named photo, in the order named: the same bytes whichever device makes
+/// them, so the system may run this where the pixels already are.
+action make_thumbnails(lib: Library, ids: List<Text>) -> List<File> uses image (
+    icon: .image,
+    label: "Make thumbnails",
+) {
+    selected(lib, ids).filter(p -> p.picture != "").map(p -> preview_of(p))
+}
+
+/// A small preview of a photo's picture, or the picture itself where a preview cannot be made.
+fn preview_of(p: Photo) -> File {
+    let file = File.at(p.name, p.picture)
+    match file.thumbnail(512) {
+        .some(small) => small,
+        .none => file,
+    }
+}
+
+/// Copies the link that reaches the photo's picture onto the person's clipboard, so they can send
+/// it to someone; a device without a clipboard, or one that refuses, is said so.
+action copy_link(lib: Library, p: Photo) uses clipboard (icon: .link, label: "Copy link") {
+    let link = photo_link(p)
+    if link == "" {
+        lib.notice = "This photo has no link yet."
+    } else {
+        let copied = clipboard.copy(link)
+        lib.notice = if copied {
+            "The link to the picture is on the clipboard."
+        } else {
+            "The link could not be copied to the clipboard."
+        }
+    }
+}
+
 /// The address a photo's picture reads at, or an empty text where the bytes are not here.
 fn photo_link(p: Photo) -> Text {
     shown_picture(p)
@@ -1383,6 +1541,8 @@ fn place_title(lib: Library, place: Text) -> Text {
         "Timeline"
     } else if place == "favorites" {
         "Favorites"
+    } else if place == "albums" {
+        "Albums"
     } else if place == "people" {
         "People"
     } else if place == "tags" {
@@ -1432,6 +1592,23 @@ view library(lib: Library) {
     state album_delete_confirm: Bool = false
     // Whether the viewer shows the photograph as it came rather than as the person edited it.
     state comparing: Bool = false
+    // Whether the import report lists each file it could not read: Details opens them, and the
+    // report stays either way.
+    state import_details: Bool = false
+    // Which part of the batch details is shown: the folder, tags and people, or the time and
+    // place. The labels are the values.
+    state details_section: Text = "Organize"
+    // Whether the person the place shows is choosing whom to merge into.
+    state merging_person: Bool = false
+    // The places the launcher, the palette, an agent or a script opens Photos at.
+    on show library "Library" (icon: .image): set(place, "library").then(set(viewing, ""))
+    on show timeline "Timeline" (icon: .clock): set(place, "timeline").then(set(viewing, ""))
+    on show favorites "Favorites" (icon: .star): set(place, "favorites").then(set(viewing, ""))
+    on show albums "Albums" (icon: .folder): set(place, "albums").then(set(viewing, ""))
+    on show people "People" (icon: .users): set(place, "people").then(set(viewing, ""))
+    on show places "Places" (icon: .map_pin): set(place, "places").then(set(viewing, ""))
+    on show analysis "Photo analysis" (icon: .sparkles): set(place, "analysis")
+        .then(set(viewing, ""))
     ui.NavShell(
         content_kind: .page,
         title: if let p = lib.photos.find(x -> x.id == viewing) {
@@ -1467,6 +1644,15 @@ view library(lib: Library) {
                     }
                     ui.Button("Favorite selected", icon: .star) {
                         on press: favorite_selected(lib, selection)
+                    }
+                    if not lib.albums.is_empty() {
+                        ui.MenuButton("Add to album", icon: .folder) {
+                            for a in lib.albums {
+                                ui.MenuItem(a.name) {
+                                    on choose: add_selected_to_album(a, selection)
+                                }
+                            }
+                        }
                     }
                     ui.Button("Remove selected", icon: .trash, role: .destructive) {
                         on press: remove_selected(lib, selection)
@@ -1536,6 +1722,9 @@ view library(lib: Library) {
                     ui.NavItem("favorites", "Favorites", icon: .star) {
                         on select: set(place, "favorites").then(set(viewing, ""))
                     }
+                    ui.NavItem("albums", "Albums", icon: .folder) {
+                        on select: set(place, "albums").then(set(viewing, ""))
+                    }
                     ui.NavItem("timeline", "Timeline", icon: .clock) {
                         on select: set(place, "timeline").then(set(viewing, ""))
                     }
@@ -1601,10 +1790,19 @@ view library(lib: Library) {
                             on press: retry_import(lib)
                         }
                     }
+                    if not lib.import_issues.is_empty() {
+                        ui.Button(
+                            if import_details { "Hide details" } else { "Details" },
+                            icon: .list,
+                        ) {
+                            on press: set(import_details, not import_details)
+                        }
+                    }
                 }
                 // Each file that did not become a photo: its name and why, so a folder's
-                // problems are read one at a time rather than counted.
-                if lib.import_job == "" and not lib.import_issues.is_empty() {
+                // problems are read one at a time rather than counted, once the person asks for
+                // the details.
+                if import_details and lib.import_job == "" and not lib.import_issues.is_empty() {
                     ui.Section("What could not be read") {
                         for issue in lib.import_issues {
                             ui.ListRow(title: issue, icon: .circle_alert)
@@ -1624,6 +1822,7 @@ view library(lib: Library) {
                         editing_details,
                         selecting,
                         selection,
+                        details_section,
                         details_tags_add,
                         details_tags_remove,
                         details_people_add,
@@ -1642,6 +1841,7 @@ view library(lib: Library) {
                     album_place(
                         lib,
                         album,
+                        place,
                         viewing,
                         selecting,
                         selection,
@@ -1668,6 +1868,22 @@ view library(lib: Library) {
                     people_list(lib, place, viewing)
                 } else if place == "analysis" {
                     analysis_page(lib)
+                } else if place == "albums" {
+                    albums_page(lib, place, viewing)
+                } else if let person = lib.people.find(x -> x.id == place) {
+                    person_place(
+                        lib,
+                        person,
+                        place,
+                        viewing,
+                        selecting,
+                        selection,
+                        confirming,
+                        shared,
+                        comparing,
+                        big,
+                        merging_person,
+                    )
                 } else if lib.photos.filter(p -> shown(lib, place, p)).is_empty() {
                     empty_place(lib, place)
                 } else if place == "timeline" {
@@ -1758,8 +1974,8 @@ view present(lib: Library, slide: State<Int>, presenting: State<Bool>) {
 view people_list(lib: Library, place: State<Text>, viewing: State<Text>) {
     // Whether the faces the person set aside are shown beside the ones still to name.
     state show_hidden: Bool = false
-    let waiting = lib.suggestions.filter(s -> not s.hidden)
-    let set_aside = lib.suggestions.filter(s -> s.hidden)
+    let waiting = lib.suggestions.filter(s -> not s.hidden and not s.sent)
+    let set_aside = lib.suggestions.filter(s -> s.hidden and not s.sent)
     stack(gap: .section, fill) {
         face_recognition(lib)
         // The faces nobody has named: each is this device's own until its name is approved, so
@@ -1791,6 +2007,15 @@ view people_list(lib: Library, place: State<Text>, viewing: State<Text>) {
                             ) {
                                 on press: hide_suggestion(lib, s)
                             }
+                            ui.Button(
+                                "Reject",
+                                icon: .x,
+                                icon_only: true,
+                                role: .destructive,
+                                accessible_name: "Reject suggestion",
+                            ) {
+                                on press: reject_suggestion(lib, s)
+                            }
                         }
                         ui.Text(
                             "{s.photos.len()} photos suggested on this device, shared only once you name it.",
@@ -1821,6 +2046,15 @@ view people_list(lib: Library, place: State<Text>, viewing: State<Text>) {
                             ui.Button("Show again", icon: .eye) {
                                 on press: restore_suggestion(lib, s)
                             }
+                            ui.Button(
+                                "Reject",
+                                icon: .x,
+                                icon_only: true,
+                                role: .destructive,
+                                accessible_name: "Reject suggestion",
+                            ) {
+                                on press: reject_suggestion(lib, s)
+                            }
                         }
                     }
                 }
@@ -1834,7 +2068,7 @@ view people_list(lib: Library, place: State<Text>, viewing: State<Text>) {
             )
         } else if not lib.people.is_empty() {
             ui.VirtualList(selection_follows_focus: true, fill) {
-                on select(person: Person): open(person)
+                on select(person: Person): set(place, person.id).then(set(viewing, ""))
                 for person in lib.people {
                     ui.ListItem(item: person) {
                         person_row(person)
@@ -1848,6 +2082,9 @@ view people_list(lib: Library, place: State<Text>, viewing: State<Text>) {
 /// This person's on-device recognition: the switch, how far a scan has got, pause and go on,
 /// and deleting the face data it made. A running scan takes its next batch as each one ends.
 view face_recognition(lib: Library) {
+    // Whether the person is about to delete this device's face data: the second press is what
+    // removes it, so the data nobody named is never lost to one press.
+    state confirming_delete: Bool = false
     let scan = lib.face_scans.first()
     let on = if let s = scan { s.on } else { false }
     let state = if let s = scan { s.state } else { "" }
@@ -1876,6 +2113,9 @@ view face_recognition(lib: Library) {
                 ui.Button("Pause scanning", icon: .pause) {
                     on press: pause_scan(lib)
                 }
+                ui.Button("Stop People scan", icon: .square) {
+                    on press: stop_scan(lib)
+                }
             }
         } else {
             row(gap: .related, align: .center) {
@@ -1891,8 +2131,23 @@ view face_recognition(lib: Library) {
             }
         }
         if scanned > 0 or not lib.suggestions.filter(x -> not x.sent).is_empty() {
-            ui.Button("Delete local face data", icon: .trash, role: .destructive) {
-                on press: delete_face_data(lib)
+            if confirming_delete {
+                row(gap: .related, align: .center, wrap: true) {
+                    ui.Text(
+                        "Delete the faces nobody named on this device? The people you named stay.",
+                        role: .caption,
+                    )
+                    ui.Button("Delete face data on this device", icon: .trash, role: .destructive) {
+                        on press: delete_face_data(lib).then(set(confirming_delete, false))
+                    }
+                    ui.Button("Keep it") {
+                        on press: set(confirming_delete, false)
+                    }
+                }
+            } else {
+                ui.Button("Delete local face data", icon: .trash) {
+                    on press: set(confirming_delete, true)
+                }
             }
         }
     }
@@ -1908,8 +2163,13 @@ view person(p: Person) {
     ui.NavShell(content_kind: .page, title: p.name) {
         content: {
             stack(padding: .group, gap: .related, max: 44rem) {
-                ui.TextInput(bind: p.name, title: true)
+                ui.Text(p.name, role: .title)
                 ui.Text("{p.photos.len()} photos", role: .caption, secondary: true)
+                ui.Text(
+                    "Name them, merge them and browse their photos in People.",
+                    role: .caption,
+                    secondary: true,
+                )
             }
         }
     }
@@ -1933,12 +2193,15 @@ fn place_value(photos: List<Photo>) -> Text {
 
 /// The details of many photos at once: what the selected photos agree on, the word Mixed where
 /// they differ, and the one change the person makes to all of them. Only a field they fill in is
-/// changed; every other field keeps what each photo has.
+/// changed; every other field keeps what each photo has. The fields are shown in two parts —
+/// Organize, the folder, tags and people, and Time and place, when and where they were taken — as
+/// the person switches between them, and each part offers to clear what it holds.
 view batch_details(
     lib: Library,
     editing: State<Bool>,
     selecting: State<Bool>,
     selection: State<List<Text>>,
+    section: State<Text>,
     tags_add: State<Text>,
     tags_remove: State<Text>,
     people_add: State<Text>,
@@ -1959,96 +2222,136 @@ view batch_details(
             role: .caption,
             secondary: true,
         )
-        ui.Section("Organize") {
-            stack(gap: .related) {
-                ui.Text(
-                    "Folder: {shared_line(chosen.map(p -> p.folder))}",
-                    role: .caption,
-                    secondary: true,
-                )
-                ui.TextInput(bind: folder, placeholder: "Folder to give every photo", fill)
-                ui.Text(
-                    "Captured: {shared_line(chosen.map(p -> p.captured_at))}",
-                    role: .caption,
-                    secondary: true,
-                )
-                ui.TextInput(bind: captured, placeholder: "Captured time to give every photo", fill)
-                ui.Text(
-                    "Description: {shared_line(chosen.map(p -> p.description))}",
-                    role: .caption,
-                    secondary: true,
-                )
-                ui.TextInput(
-                    bind: description,
-                    placeholder: "Description to give every photo",
-                    lines: 2,
-                    fill,
-                )
+        row(gap: .tight) {
+            ui.Button("Organize", icon: .folder, toggled: section == "Organize") {
+                on press: set(section, "Organize")
+            }
+            ui.Button("Time and place", icon: .clock, toggled: section == "Time and place") {
+                on press: set(section, "Time and place")
             }
         }
-        ui.Section("Tags") {
-            stack(gap: .related) {
-                ui.Text(
-                    "Tags: {shared_names_line(chosen.map(p -> names_of(p.tags.map(t -> t))))}",
-                    role: .caption,
-                    secondary: true,
-                )
-                row(gap: .related, wrap: true) {
-                    ui.TextInput(
-                        bind: tags_add,
-                        placeholder: "Tags to add, separated by commas",
-                        fill,
+        if section == "Organize" {
+            ui.Section("Organize") {
+                stack(gap: .related) {
+                    ui.Text(
+                        "Folder: {shared_line(chosen.map(p -> p.folder))}",
+                        role: .caption,
+                        secondary: true,
+                    )
+                    ui.TextInput(bind: folder, placeholder: "Folder to give every photo", fill)
+                    ui.Text(
+                        "Description: {shared_line(chosen.map(p -> p.description))}",
+                        role: .caption,
+                        secondary: true,
                     )
                     ui.TextInput(
-                        bind: tags_remove,
-                        placeholder: "Tags to take off, separated by commas",
+                        bind: description,
+                        placeholder: "Description to give every photo",
+                        lines: 2,
                         fill,
                     )
                 }
             }
-        }
-        ui.Section("People") {
-            stack(gap: .related) {
-                ui.Text(
-                    "People: {shared_names_line(chosen.map(p -> names_of(p.people.map(n -> n))))}",
-                    role: .caption,
-                    secondary: true,
-                )
-                row(gap: .related, wrap: true) {
-                    ui.TextInput(
-                        bind: people_add,
-                        placeholder: "People to add, separated by commas",
-                        fill,
+            ui.Section("Tags") {
+                stack(gap: .related) {
+                    ui.Text(
+                        "Tags: {shared_names_line(chosen.map(p -> names_of(p.tags.map(t -> t))))}",
+                        role: .caption,
+                        secondary: true,
                     )
-                    ui.TextInput(
-                        bind: people_remove,
-                        placeholder: "People to take off, separated by commas",
-                        fill,
-                    )
-                }
-            }
-        }
-        ui.Section("Place") {
-            stack(gap: .related) {
-                ui.Text("Place: {place_value(chosen)}", role: .caption, secondary: true)
-                ui.Checkbox(bind: setting_place, label: "Give every photo the same place")
-                if setting_place {
-                    ui.TextInput(bind: place, placeholder: "Place name", fill)
                     row(gap: .related, wrap: true) {
-                        ui.NumberInput(
-                            bind: latitude,
-                            min: -90.0,
-                            max: 90.0,
-                            precision: 6,
-                            label: "Latitude",
+                        ui.TextInput(
+                            bind: tags_add,
+                            placeholder: "Tags to add, separated by commas",
+                            fill,
                         )
-                        ui.NumberInput(
-                            bind: longitude,
-                            min: -180.0,
-                            max: 180.0,
-                            precision: 6,
-                            label: "Longitude",
+                        ui.TextInput(
+                            bind: tags_remove,
+                            placeholder: "Tags to take off, separated by commas",
+                            fill,
                         )
+                    }
+                    if chosen.any(p -> not p.tags.is_empty()) {
+                        ui.Button("Clear tags", icon: .trash) {
+                            on press: edit_selected(lib, selection, tags: .clear)
+                        }
+                    }
+                }
+            }
+            ui.Section("People") {
+                stack(gap: .related) {
+                    ui.Text(
+                        "People: {shared_names_line(chosen.map(p -> names_of(p.people.map(n -> n))))}",
+                        role: .caption,
+                        secondary: true,
+                    )
+                    row(gap: .related, wrap: true) {
+                        ui.TextInput(
+                            bind: people_add,
+                            placeholder: "People to add, separated by commas",
+                            fill,
+                        )
+                        ui.TextInput(
+                            bind: people_remove,
+                            placeholder: "People to take off, separated by commas",
+                            fill,
+                        )
+                    }
+                    if chosen.any(p -> not p.people.is_empty()) {
+                        ui.Button("Clear people", icon: .trash) {
+                            on press: edit_selected(lib, selection, people: .clear)
+                        }
+                    }
+                }
+            }
+            if chosen.any(p -> p.folder != "") {
+                ui.Button("Clear folder", icon: .trash) {
+                    on press: edit_selected(lib, selection, folder: .clear)
+                }
+            }
+        } else {
+            ui.Section("Time and place") {
+                stack(gap: .related) {
+                    ui.Text(
+                        "Captured: {shared_line(chosen.map(p -> p.captured_at))}",
+                        role: .caption,
+                        secondary: true,
+                    )
+                    ui.TextInput(
+                        bind: captured,
+                        placeholder: "Captured time to give every photo",
+                        fill,
+                    )
+                    if chosen.any(p -> p.captured_at != "") {
+                        ui.Button("Clear capture time", icon: .trash) {
+                            on press: edit_selected(lib, selection, captured_at: .clear)
+                        }
+                    }
+                    ui.Text("Place: {place_value(chosen)}", role: .caption, secondary: true)
+                    ui.Checkbox(bind: setting_place, label: "Give every photo the same place")
+                    if setting_place {
+                        ui.TextInput(bind: place, placeholder: "Place name", fill)
+                        row(gap: .related, wrap: true) {
+                            ui.NumberInput(
+                                bind: latitude,
+                                min: -90.0,
+                                max: 90.0,
+                                precision: 6,
+                                label: "Latitude",
+                            )
+                            ui.NumberInput(
+                                bind: longitude,
+                                min: -180.0,
+                                max: 180.0,
+                                precision: 6,
+                                label: "Longitude",
+                            )
+                        }
+                    }
+                    if chosen.any(p -> p.location != "" or p.latitude != 0.0 or p.longitude != 0.0) {
+                        ui.Button("Clear location", icon: .trash) {
+                            on press: edit_selected(lib, selection, place: .clear)
+                        }
                     }
                 }
             }
@@ -2085,28 +2388,6 @@ view batch_details(
             }
             ui.Button("Cancel") {
                 on press: set(editing, false)
-            }
-            ui.MenuButton("Clear", icon: .trash) {
-                ui.MenuItem("Folder on every photo") {
-                    on choose: edit_selected(lib, selection, folder: .clear)
-                }
-                ui.MenuItem("Captured time") {
-                    on choose: edit_selected(lib, selection, captured_at: .clear)
-                }
-                ui.MenuItem("Description") {
-                    on choose: edit_selected(lib, selection, description: .clear)
-                }
-                ui.MenuSeparator()
-                ui.MenuItem("All tags") {
-                    on choose: edit_selected(lib, selection, tags: .clear)
-                }
-                ui.MenuItem("Everyone") {
-                    on choose: edit_selected(lib, selection, people: .clear)
-                }
-                ui.MenuSeparator()
-                ui.MenuItem("The place") {
-                    on choose: edit_selected(lib, selection, place: .clear)
-                }
             }
         }
     }
@@ -2167,6 +2448,9 @@ fn capture_month(when: Text) -> Text {
 /// its photographs under it, and those the camera gave no time for at the end. The month and the
 /// day a person picks narrow it to that month or that day, and picking none shows them all.
 view timeline_page(lib: Library, viewing: State<Text>, month: State<Text>, day: State<Text>) {
+    // Whether the timeline shows more photographs in a row, smaller: the person's own way of
+    // seeing a day at a glance or one picture at a time.
+    state dense: Bool = false
     let dated = lib.photos.filter(p -> p.captured_at != "").sort_by(p -> p.captured_at, desc)
     let undated = lib.photos.filter(p -> p.captured_at == "")
     let months = dated
@@ -2195,6 +2479,12 @@ view timeline_page(lib: Library, viewing: State<Text>, month: State<Text>, day: 
                         }
                     }
                 }
+                ui.Button(
+                    if dense { "Show fewer photos" } else { "Show more photos" },
+                    icon: if dense { .layout_grid } else { .maximize },
+                ) {
+                    on press: set(dense, not dense)
+                }
                 if month != "" {
                     ui.MenuButton(if day == "" { "Every day" } else { day }, icon: .calendar) {
                         ui.MenuItem("Every day") {
@@ -2211,7 +2501,7 @@ view timeline_page(lib: Library, viewing: State<Text>, month: State<Text>, day: 
             for d in opened.group(p -> capture_day(p.captured_at)).sort_by(g -> g.key, desc) {
                 stack(gap: .related) {
                     ui.Text(day_word(d.key), role: .subheading)
-                    ui.MediaGrid(size: .small, fill) {
+                    ui.MediaGrid(size: if dense { .small } else { .regular }, fill) {
                         for p in d.items {
                             ui.MediaCard(
                                 p,
@@ -2228,7 +2518,7 @@ view timeline_page(lib: Library, viewing: State<Text>, month: State<Text>, day: 
             if not undated.is_empty() and month == "" and day == "" {
                 stack(gap: .related) {
                     ui.Text("No capture date", role: .subheading)
-                    ui.MediaGrid(size: .small, fill) {
+                    ui.MediaGrid(size: if dense { .small } else { .regular }, fill) {
                         for p in undated {
                             ui.MediaCard(
                                 p,
@@ -2347,6 +2637,12 @@ view empty_place(lib: Library, place: Text) {
             message: "Give a photo a place on the map in its details.",
             icon: .map_pin,
         )
+    } else if let person = lib.people.find(x -> x.id == place) {
+        ui.EmptyState(
+            "No photos of {person.name} yet",
+            message: "Photos you add them to show here.",
+            icon: .user,
+        )
     } else if place != "library" and place != "timeline" {
         ui.EmptyState(
             "This album is empty",
@@ -2431,7 +2727,7 @@ view viewer(
                 }
             }
             ui.Button("Share", icon: .screen_share) {
-                on press: set(shared, photo_link(p))
+                on press: copy_link(lib, p).then(set(shared, photo_link(p)))
             }
             ui.Button("Remove", icon: .trash) {
                 on press: set(confirming, true)
@@ -2531,6 +2827,7 @@ view viewer(
 view album_place(
     lib: Library,
     album: Album,
+    place: State<Text>,
     viewing: State<Text>,
     selecting: State<Bool>,
     selection: State<List<Text>>,
@@ -2541,6 +2838,9 @@ view album_place(
 ) {
     stack(gap: .related, fill) {
         row(gap: .related, align: .center, wrap: true) {
+            ui.Button("All albums", icon: .arrow_left) {
+                on press: set(place, "albums")
+            }
             ui.Text(album.name, role: .title)
             ui.Text("{album.photos.len()} photos", role: .caption, secondary: true)
             ui.Button("Edit album", icon: .pencil) {
@@ -2566,6 +2866,94 @@ view album_place(
                 big,
             )
         }
+    }
+}
+
+/// The albums the library holds: each row opening the album's photos in this window, and the way
+/// to start another.
+view albums_page(lib: Library, place: State<Text>, viewing: State<Text>) {
+    stack(gap: .related, fill) {
+        row(gap: .related, align: .center, wrap: true) {
+            ui.Text("{lib.albums.len()} albums", role: .caption, secondary: true)
+            ui.Button("New album", icon: .folder_plus) {
+                on press: start_album_draft(lib, "")
+            }
+        }
+        if lib.albums.is_empty() {
+            ui.EmptyState(
+                "No albums yet",
+                message: "Create an album, then choose its photos in the library.",
+                icon: .folder,
+            )
+        } else {
+            ui.VirtualList(selection_follows_focus: true, fill) {
+                on activate(a: Album): set(place, a.id).then(set(viewing, ""))
+                for a in lib.albums {
+                    ui.ListItem(item: a) {
+                        ui.ListRow(
+                            title: a.name,
+                            secondary: "{a.photos.len()} photos",
+                            icon: .folder,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One person the library knows, as a place in this window: their photos, their name to change, and
+/// the way back to People or into a merge with another person.
+view person_place(
+    lib: Library,
+    person: Person,
+    place: State<Text>,
+    viewing: State<Text>,
+    selecting: State<Bool>,
+    selection: State<List<Text>>,
+    confirming: State<Bool>,
+    shared: State<Text>,
+    comparing: State<Bool>,
+    big: Bool,
+    merging: State<Bool>,
+) {
+    state name: Text = person.name
+    stack(gap: .related, fill) {
+        row(gap: .related, align: .center, wrap: true) {
+            ui.Button("Back to People", icon: .arrow_left) {
+                on press: set(place, "people").then(set(viewing, ""))
+            }
+            ui.Text(person.name, role: .title)
+            ui.Text("{person.photos.len()} photos", role: .caption, secondary: true)
+        }
+        row(gap: .related, align: .center, wrap: true) {
+            ui.TextInput(bind: name, placeholder: "Name", fill)
+            ui.Button("Save name", icon: .check) {
+                on press: rename_person(lib, person, name.trim()).then(set(name, person.name))
+            }
+            ui.Button("Merge person", icon: .users) {
+                on press: set(merging, not merging)
+            }
+        }
+        if merging {
+            ui.Text(
+                "Choose who to merge with. Their photos come together under one name.",
+                role: .caption,
+                secondary: true,
+            )
+            row(gap: .related, wrap: true) {
+                for other in lib.people {
+                    if other.id != person.id {
+                        ui.Button(other.name, icon: .users) {
+                            on press: merge_people(lib, person, other)
+                                .then(set(place, other.id))
+                                .then(set(merging, false))
+                        }
+                    }
+                }
+            }
+        }
+        library_grid(lib, place, viewing, selecting, selection, confirming, shared, comparing, big)
     }
 }
 
@@ -2808,6 +3196,9 @@ view details_fields(lib: Library, p: Photo) {
             ui.Button("Read the text", icon: .scan_line) {
                 on press: recognize_text(lib, p)
             }
+            ui.Button("Read from file again", icon: .refresh) {
+                on press: refresh_imported_metadata(lib, p)
+            }
             ui.Button("Copy", icon: .copy) {
                 on press: copy_photo(lib, p)
             }
@@ -2911,12 +3302,18 @@ view photos(lib: Library) {
 /// the page shows pictures with no file to fetch.
 scenario "a library" {
     let lib = root Library
-    lib.photos.insert(Photo(name: "Dawn", picture: sample(), favorite: true))
-    lib.photos.insert(Photo(name: "Blue hour", picture: sample(), captured_at: "2026-06-01T05:42Z"))
-    lib.photos.insert(Photo(name: "Dunes", picture: sample(), captured_at: "2026-05-30T17:10Z"))
-    lib.photos.insert(
-        Photo(name: "Pines in fog", picture: sample(), captured_at: "2026-05-29T07:15Z"),
-    )
+    // The library a shot shows is filled once: a session that stages this again, as a page
+    // that opens afresh does, finds the photographs it already has rather than a second copy.
+    if lib.photos.is_empty() {
+        lib.photos.insert(Photo(name: "Dawn", picture: sample(), favorite: true))
+        lib.photos.insert(
+            Photo(name: "Blue hour", picture: sample(), captured_at: "2026-06-01T05:42Z"),
+        )
+        lib.photos.insert(Photo(name: "Dunes", picture: sample(), captured_at: "2026-05-30T17:10Z"))
+        lib.photos.insert(
+            Photo(name: "Pines in fog", picture: sample(), captured_at: "2026-05-29T07:15Z"),
+        )
+    }
 }
 
 /// The picture the scenario carries, so a page shows an image with no file behind it.

@@ -216,6 +216,7 @@ d-kmbs5gxw-p = F
 d-kmbs5gxw-person = Person
 
 d-fltwmykq = Person umbenennen
+    .w-a-person-needs-a-name = Eine Person braucht einen Namen
     .doc = Benennt eine Person: die Fotos, auf denen sie ist, sagen auch den neuen Namen.
 
 d-fltwmykq-person = Person
@@ -304,6 +305,31 @@ d-wifovdyg = Nach rechts drehen
     .doc = Dreht das Foto eine Vierteldrehung im Uhrzeigersinn, wie seine Person es sieht: das Fenster zeichnet das Original gedreht, und ein Speichern schreibt, was es zeichnet.
 
 d-hfgcskel = Bibliothek
+    .w-all-albums = Alle Alben
+    .w-add-to-album = Zu Album hinzufügen
+    .w-hide-details = Details ausblenden
+    .w-details = Details
+    .w-time-and-place = Zeit und Ort
+    .w-clear-tags = Tags löschen
+    .w-clear-people = Personen löschen
+    .w-clear-folder = Ordner löschen
+    .w-clear-capture-time = Aufnahmezeit löschen
+    .w-clear-location = Ort löschen
+    .w-reject = Verwerfen
+    .w-reject-suggestion = Vorschlag verwerfen
+    .w-albums-2 = { $len ->
+        [one] { $len } Album
+       *[other] { $len } Alben
+    }
+    .w-no-albums-yet = Noch keine Alben
+    .w-create-an-album-then-choose-its = Erstelle ein Album und wähle dann seine Fotos in der Bibliothek.
+    .w-back-to-people = Zurück zu Personen
+    .w-name = Name
+    .w-save-name = Namen speichern
+    .w-merge-person = Person zusammenführen
+    .w-choose-who-to-merge-with-their = Wähle, mit wem zusammengeführt wird. Ihre Fotos kommen unter einem Namen zusammen.
+    .w-show-fewer-photos = Weniger Fotos anzeigen
+    .w-show-more-photos = Mehr Fotos anzeigen
     .w-photos = Fotos
     .w-select-all = Alle auswählen
     .w-clear-selection = Auswahl aufheben
@@ -381,19 +407,11 @@ d-hfgcskel = Bibliothek
     .w-people-to-add-separated-by-commas = Personen zum Hinzufügen, durch Kommas getrennt
     .w-people-to-take-off-separated-by = Personen zum Entfernen, durch Kommas getrennt
     .w-place = Ort
-    .w-place-2 = Ort: { $place_value }
     .w-give-every-photo-the-same-place = Allen Fotos denselben Ort geben
     .w-place-name = Ortsname
     .w-latitude = Breite
     .w-longitude = Länge
     .w-save = Speichern
-    .w-clear = Leeren
-    .w-folder-on-every-photo = Ordner aller Fotos
-    .w-captured-time = Aufnahmezeit
-    .w-description-2 = Beschreibung
-    .w-all-tags = Alle Tags
-    .w-everyone = Alle Personen
-    .w-the-place = Den Ort
     .w-all-months = Alle Monate
     .w-every-day = Jeden Tag
     .w-import-stopped-of-imported = Import angehalten: { $import_done } von { $import_found } importiert
@@ -404,7 +422,6 @@ d-hfgcskel = Bibliothek
     .w-before = Vorher
     .w-before-the-edits = Vor den Bearbeitungen
     .w-choose-the-photos-for-this-album = Wähle die Fotos für dieses Album.
-    .w-chosen = { $len } gewählt
     .w-could-not-open-this-photo = Dieses Foto konnte nicht geöffnet werden
     .w-delete = Löschen
     .w-delete-album = Album löschen
@@ -416,6 +433,7 @@ d-hfgcskel = Bibliothek
     .w-new-album = Neues Album
     .w-open-a-photo-or-drop-pictures = Öffne ein Foto oder ziehe Bilder auf das Fenster, um deine Bibliothek zu beginnen.
     .w-save-album = Album speichern
+    .w-chosen = { $len } gewählt
     .w-the-file-is-not-an-image = Die Datei ist kein Bild, das Fotos lesen kann.
     .w-this-album-is-empty = Dieses Album ist leer
     .w-waiting-for-the-photo = Warten auf das Foto
@@ -433,9 +451,12 @@ d-i4ssir2r = Personenzeile
     .w-photos = { $len } Fotos
 
 d-pwxkkjpa = Person
+    .w-name-them-merge-them-and-browse = Benenne sie, führe sie zusammen und durchstöbere ihre Fotos unter Personen.
     .w-photos = { $len } Fotos
 
 d-opj2blvg = Leerer Ort
+    .w-photos-you-add-them-to-show = Fotos, zu denen du sie hinzufügst, erscheinen hier.
+    .w-no-photos-of-yet = Noch keine Fotos von { $name }
     .w-no-favorites-yet = Noch keine Favoriten
     .w-star-a-photo-to-find-it = Markiere ein Foto mit einem Stern, um es hier zu finden.
     .w-no-people-yet = Noch keine Personen
@@ -452,6 +473,7 @@ d-opj2blvg = Leerer Ort
     .w-open-a-photo-or-drop-pictures = Öffne ein Foto oder ziehe Bilder auf das Fenster, um deine Bibliothek zu beginnen.
 
 d-dy2z5spw = Detailfelder
+    .w-read-from-file-again = Aus Datei neu einlesen
     .w-captured-time = Aufnahmezeit
     .w-folder = Ordner
     .w-place = Ort
@@ -578,6 +600,7 @@ d-emafkrvf = Geteilte Namenszeile
     .w-mixed = Gemischt
 
 d-7tb3xlhh = Ortstitel
+    .w-albums = Alben
     .w-library = Bibliothek
     .w-timeline = Zeitleiste
     .w-favorites = Favoriten
@@ -780,6 +803,10 @@ d-c5ramr5n = Importfortschritt
     .w-stop = Anhalten
 
 d-ztmmdu2j = Gesichtserkennung
+    .w-stop-people-scan = Personensuche stoppen
+    .w-delete-the-faces-nobody-named-on = Die Gesichter löschen, die niemand auf diesem Gerät benannt hat? Die Personen, die du benannt hast, bleiben.
+    .w-delete-face-data-on-this-device = Gesichtsdaten auf diesem Gerät löschen
+    .w-keep-it = Behalten
     .w-on-device-recognition = Erkennung auf dem Gerät
     .w-recognize-faces-in-the-photos-on = Gesichter in den Fotos auf diesem Gerät erkennen
     .w-recognition-is-off-turn-it-on = Die Erkennung ist aus. Schalte sie ein, um Vorschläge von diesem Gerät zu bekommen.
@@ -878,10 +905,11 @@ d-xea2av67-filter-hidden = Hidden
 d-vujyawn3 = Text language
     .doc = The language the device reads the words in a picture in, as the reader names it (`eng`, `deu`): "Read the text" uses it, so a library of German signs is found by its words.
 
-d-f66engsk = Read the text
+d-f66engsk = Text lesen
+    .w-a-language-is-named-by-one = Eine Sprache hat ein bis sechzehn Buchstaben
     .doc = The words in the photograph, read on this device in the library's text language and kept with the photo, so the library finds it by what it says.
 
-d-f66engsk-p = P
+d-f66engsk-p = F
 
 d-tc5cgmoa = Text language
     .doc = Sets the language the device reads text in, as its reader names it: `eng` for English, `deu` for German, and the same for the other languages it knows.
@@ -921,3 +949,78 @@ d-oe5iiuks = Analyze
     .doc = What the photograph shows, as the device's model reads it in one go: the sentence search finds it by, the words in it, and the objects and pets it holds.
 
 d-oe5iiuks-p = P
+
+d-f66engsk-language = Sprache
+
+d-wcsgpdo4 = Aus der Kamera importieren
+    .doc = Importiert ein Foto, das die Kamera aufgenommen hat und dessen Bytes schon auf diesem Gerät sind: die Aufnahme, die sie als Datei übergibt, unter dem Namen, mit dem sie aufgenommen wurde.
+    .did = hat ein Foto hinzugefügt
+
+d-wcsgpdo4-file = Datei
+
+d-wcsgpdo4-name = Name
+
+d-6iggnfxe = Aus Datei neu einlesen
+    .w-the-picture-is-not-on-this = Das Bild ist noch nicht auf diesem Gerät
+    .doc = Liest die eigene Datei eines Fotos erneut: wann und wo es aufgenommen wurde, wo niemand es gesetzt hat, und seine Vorschau.
+    .w-this-photo-names-no-picture-to = Dieses Foto nennt kein Bild zum Lesen
+
+d-6iggnfxe-p = F
+
+d-j3gphpon = Analyse teilen
+    .doc = Fügt dem Foto hinzu, was ein Aufrufer schon in einem Bild gefunden hat — die Analyse eines anderen Geräts, die Lesart eines Agenten: den Satz, die Wörter darin, die Objekte und die Haustiere.
+
+d-j3gphpon-p = F
+
+d-j3gphpon-description = Beschreibung
+
+d-j3gphpon-recognized = Erkannter Text
+
+d-j3gphpon-objects = Objekte
+
+d-j3gphpon-pets = Haustiere
+
+d-4py56mxo = Personensuche stoppen
+    .doc = Stoppt die laufende Suche und behält, wie weit sie kam: eine neue Suche macht mit den Fotos weiter, die sie noch nicht gelesen hat.
+
+d-jx5faz5r = Vorschlag verwerfen
+    .doc = Verwirft ein Gesicht, das dieses Gerät vorgeschlagen hat: es verschwindet aus der Prüfliste und wird nicht erneut angeboten, da seine Fotos von der Suche dieser Person gelesen bleiben.
+
+d-jx5faz5r-s = V
+
+d-eshkrwh3 = Person setzen
+    .doc = Wählt die Fotos, auf denen eine Person ist: jedes genannte Foto kommt zu ihr und trägt ihren Namen, und jedes Foto, auf dem sie war und das nicht genannt ist, verlässt sie.
+
+d-eshkrwh3-person = Person
+
+d-eshkrwh3-photos = Fotos
+
+d-2xh3hfri = Vorschaubilder erstellen
+    .doc = Ein kleines Vorschaubild für jedes genannte Foto, in der genannten Reihenfolge: dieselben Bytes, gleich welches Gerät sie erzeugt, sodass das System sie dort laufen lassen kann, wo die Pixel schon sind.
+
+d-2xh3hfri-ids = Ids
+
+d-llruhsps = Link kopieren
+    .doc = Kopiert den Link zum Bild des Fotos in die Zwischenablage der Person, damit sie ihn weitergeben kann; ein Gerät ohne Zwischenablage oder eines, das sie verweigert, wird genannt.
+
+d-llruhsps-p = F
+
+d-x7h4hwa3 = Importierte Metadaten neu einlesen~present
+
+d-y45fsfth = Text erkennen~present
+
+d-wfjetd2y = Person umbenennen~present
+
+d-ldn2jhru = Bibliothek
+
+d-kukwbrph = Zeitleiste
+
+d-demv6ysq = Favoriten
+
+d-3nm2m4fl = Alben
+
+d-ctmfxc73 = Personen
+
+d-ebcqaeeb = Orte
+
+d-2dlr6qsm = Fotoanalyse

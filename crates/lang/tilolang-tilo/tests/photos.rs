@@ -596,7 +596,12 @@ mod cases {
                 "and what could not be read, and why"
             );
             assert!(Gallery::labels(&page).iter().any(|l| l == "Try again"));
-            // Each file that did not become a photo is a row of its own, saying why.
+            // Each file that did not become a photo is a row of its own, saying why, once the
+            // person asks the report for its details.
+            let mut page = page;
+            let details = Gallery::control(&page, "ui.Button", "label", "Details");
+            page.press(&details).unwrap();
+            page.poll_patches().unwrap();
             let problems: Vec<String> = of_kind(page.tree(), "ui.ListRow")
                 .into_iter()
                 .filter_map(|row| row.props.get("title").and_then(Value::as_text).map(str::to_owned))
@@ -1055,14 +1060,30 @@ mod cases {
                 "the photos' folders differ: {texts:?}"
             );
             assert!(
+                texts.iter().any(|text| text == "People: None"),
+                "none of the photos names a person: {texts:?}"
+            );
+            assert!(
+                !texts.iter().any(|text| text == "Place: None"),
+                "the place stands on the details' own part: {texts:?}"
+            );
+            // Time and place is the other part: when and where the photos were taken.
+            let time_and_place = Gallery::control(&page, "ui.Button", "label", "Time and place");
+            page.press(&time_and_place).unwrap();
+            page.poll_patches().unwrap();
+            let texts = Gallery::texts(&page);
+            assert!(
                 texts.iter().any(|text| text == "Place: None"),
                 "none of the photos has a place: {texts:?}"
             );
             assert!(
-                texts.iter().any(|text| text == "People: None"),
-                "none of the photos names a person: {texts:?}"
+                texts.iter().any(|text| text == "Captured: Not set"),
+                "none of the photos has a capture time: {texts:?}"
             );
-            // The person adds one tag and saves, changing nothing else.
+            // The person goes back to Organize and adds one tag, changing nothing else.
+            let organize = Gallery::control(&page, "ui.Button", "label", "Organize");
+            page.press(&organize).unwrap();
+            page.poll_patches().unwrap();
             let add = Gallery::control(&page, "ui.TextInput", "placeholder", "Tags to add, separated by commas");
             page.edit(&add, &Value::text("holiday")).unwrap();
             let save = Gallery::control(&page, "ui.Button", "label", "Save");
@@ -1683,6 +1704,707 @@ mod cases {
                 Some(&Value::Bool(true)),
                 "and shows it as the failure it is"
             );
+        }
+    }
+
+    tilo_test_env::scenario! {
+        fn photos_answer_what_a_person_could_do_before;
+
+        phase a_capture_from_the_camera_joins_the_library_under_its_name;
+        {
+            let g = Gallery::new();
+            let photo = returned_ref(g.call(
+                "import_camera_media",
+                vec![
+                    Value::resource(&g.lib),
+                    g.chosen("IMG_4021.png"),
+                    Value::text("Harbour at dawn"),
+                ],
+            ));
+            assert_eq!(
+                g.rt.read(&photo, "name").unwrap(),
+                Value::text("Harbour at dawn"),
+                "the capture joins the library under the name the camera gave it"
+            );
+            assert_eq!(g.rt.read(&photo, "picture_state").unwrap(), Value::text("here"));
+            assert_eq!(g.number("import_done"), 1);
+            assert_eq!(g.photos().len(), 1);
+        }
+
+        phase read_from_the_file_again_fills_only_what_nobody_set;
+        {
+            let g = Gallery::new();
+            let photo = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Harbour.png")],
+            ));
+            // What the person set on the photo is theirs.
+            g.edit_selected(
+                &[&photo],
+                &[
+                    ("captured_at", g.change("set")),
+                    ("captured_text", Value::some(Value::text("2026-07-12 18:30"))),
+                ],
+            );
+            g.call("refresh_imported_metadata", vec![Value::resource(&g.lib), Value::resource(&photo)]);
+            assert_eq!(
+                g.rt.read(&photo, "captured_at").unwrap(),
+                Value::text("2026-07-12 18:30"),
+                "the time the person set stays"
+            );
+            assert!(
+                !text_of(&g.rt.read(&photo, "thumb").unwrap()).is_empty(),
+                "the preview is read from the file again"
+            );
+            assert_eq!(g.text("notice"), "");
+            // A file that is no picture is said so, rather than read as nothing.
+            let notes = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.not_a_picture("Notes.txt")],
+            ));
+            g.call("refresh_imported_metadata", vec![Value::resource(&g.lib), Value::resource(&notes)]);
+            assert_eq!(g.text("notice"), "The file is no picture this device can read");
+        }
+
+        phase thumbnails_are_made_for_the_photos_named_in_their_order;
+        {
+            let g = Gallery::new();
+            let harbour = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Harbour.png")],
+            ));
+            let dunes = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Dunes.png")],
+            ));
+            let made = g.call(
+                "make_thumbnails",
+                vec![
+                    Value::resource(&g.lib),
+                    Value::List(vec![
+                        Value::text(dunes.id_string()),
+                        Value::text(harbour.id_string()),
+                    ]),
+                ],
+            );
+            let files = match made {
+                InvokeOutcome::Done(Value::List(items)) => items.len(),
+                other => panic!("make_thumbnails answers a list of previews: {other:?}"),
+            };
+            assert_eq!(files, 2, "a preview for each photo named, in that order");
+        }
+
+        phase an_analysis_a_caller_found_is_shared_with_the_photo;
+        {
+            let g = Gallery::new();
+            let photo = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Harbour.png")],
+            ));
+            let share = || {
+                g.call(
+                    "merge_analysis",
+                    vec![
+                        Value::resource(&g.lib),
+                        Value::resource(&photo),
+                        Value::text("A dog beside a bicycle"),
+                        Value::text("42 North Street"),
+                        Value::List(vec![Value::text("dog"), Value::text("bicycle")]),
+                        Value::List(vec![Value::text("dog")]),
+                    ],
+                )
+            };
+            share();
+            share();
+            assert_eq!(
+                g.rt.read(&photo, "description").unwrap(),
+                Value::text("A dog beside a bicycle")
+            );
+            assert_eq!(
+                g.rt.read(&photo, "recognized").unwrap(),
+                Value::text("42 North Street")
+            );
+            let mut objects = g.ids_of(&photo, "objects");
+            objects.sort();
+            assert_eq!(objects, ["bicycle", "dog"], "a name shared twice is kept once");
+            assert_eq!(g.ids_of(&photo, "pets"), ["dog"]);
+        }
+
+        phase a_link_to_the_photo_is_copied_to_the_clipboard;
+        {
+            let g = Gallery::new();
+            let photo = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Harbour.png")],
+            ));
+            g.call_and_approve(
+                "copy_link",
+                vec![Value::resource(&g.lib), Value::resource(&photo)],
+            );
+            let link = text_of(&g.rt.read(&photo, "picture").unwrap());
+            assert_eq!(g.clipboard.text(), link, "the photo's link is on the clipboard");
+            assert_eq!(g.text("notice"), "The link to the picture is on the clipboard.");
+            g.clipboard.refuse(true);
+            g.call_and_approve(
+                "copy_link",
+                vec![Value::resource(&g.lib), Value::resource(&photo)],
+            );
+            assert_eq!(g.text("notice"), "The link could not be copied to the clipboard.");
+        }
+
+        phase the_words_are_read_in_a_language_a_caller_names;
+        {
+            let g = Gallery::new();
+            let photo = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Harbour.png")],
+            ));
+            g.call(
+                "recognize_text",
+                vec![
+                    Value::resource(&g.lib),
+                    Value::resource(&photo),
+                    Value::text("deu"),
+                ],
+            );
+            assert_eq!(
+                g.vision.ocr_language.borrow().as_slice(),
+                &["deu".to_owned()][..],
+                "the words are read in the language the caller names"
+            );
+            assert_eq!(
+                g.text("text_language"),
+                "eng",
+                "the library's own language is left as it was"
+            );
+            assert!(!g.attempt(
+                "recognize_text",
+                vec![
+                    Value::resource(&g.lib),
+                    Value::resource(&photo),
+                    Value::text("english!"),
+                ],
+            ));
+        }
+
+        phase a_rejected_face_leaves_review_and_is_not_offered_again;
+        {
+            let g = Gallery::new();
+            g.call("import_photo", vec![Value::resource(&g.lib), g.chosen("Harbour.png")]);
+            g.call("set_recognition", vec![Value::resource(&g.lib), Value::Bool(true)]);
+            g.call_and_approve("scan_faces", vec![Value::resource(&g.lib)]);
+            let suggestion = g.records("suggestions").into_iter().next().expect("a face");
+            g.call(
+                "reject_suggestion",
+                vec![Value::resource(&g.lib), Value::resource(&suggestion)],
+            );
+            assert!(g.records("suggestions").is_empty(), "a rejected face is gone");
+            // Scanning again does not offer the same photos a second time.
+            g.call_and_approve("scan_faces", vec![Value::resource(&g.lib)]);
+            assert!(g.records("suggestions").is_empty());
+        }
+
+        phase an_approved_face_leaves_review_and_a_scan_can_be_stopped;
+        {
+            let g = Gallery::new();
+            for name in ["Harbour.png", "Dunes.png", "Pine.png"] {
+                g.call("import_photo", vec![Value::resource(&g.lib), g.chosen(name)]);
+            }
+            g.call("set_recognition", vec![Value::resource(&g.lib), Value::Bool(true)]);
+            g.call_and_approve("scan_faces", vec![Value::resource(&g.lib)]);
+            let scan = g.scan();
+            assert_eq!(g.rt.read(&scan, "state").unwrap(), Value::text("running"));
+            // Stopping leaves how far the scan got, and starting again goes on from there.
+            g.call("stop_scan", vec![Value::resource(&g.lib)]);
+            assert_eq!(g.rt.read(&scan, "state").unwrap(), Value::text(""));
+            let scanned = g.ids_of(&scan, "scanned");
+            assert_eq!(scanned.len(), 3);
+            // A face approved leaves the review list: it is a person now.
+            let suggestion = g.records("suggestions").into_iter().next().expect("a face");
+            g.call(
+                "approve_suggestion",
+                vec![
+                    Value::resource(&g.lib),
+                    Value::resource(&suggestion),
+                    Value::text("Ava"),
+                ],
+            );
+            assert_eq!(
+                g.rt.read(&suggestion, "hidden").unwrap(),
+                Value::Bool(true),
+                "an approved face is out of review"
+            );
+            let mut page = g.open("library", vec![Value::resource(&g.lib)]);
+            let people = of_kind(page.tree(), "ui.NavItem")
+                .into_iter()
+                .find(|item| item.props.get("key") == Some(&Value::text("people")))
+                .unwrap_or_else(|| panic!("no People place: {}", dump(page.tree())))
+                .key
+                .clone();
+            page.fire(&people, "select").unwrap();
+            page.poll_patches().unwrap();
+            assert!(
+                !Gallery::labels(&page).iter().any(|l| l == "Approve"),
+                "an approved face is not asked for a name again: {:?}",
+                Gallery::labels(&page)
+            );
+        }
+
+        phase a_person_s_photos_are_chosen_as_one_set;
+        {
+            let g = Gallery::new();
+            let harbour = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Harbour.png")],
+            ));
+            let dunes = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Dunes.png")],
+            ));
+            let pine = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Pine.png")],
+            ));
+            let ava = returned_ref(g.call(
+                "new_person",
+                vec![
+                    Value::resource(&g.lib),
+                    Value::text("Ava"),
+                    Value::List(Vec::new()),
+                ],
+            ));
+            g.call(
+                "set_person_membership",
+                vec![
+                    Value::resource(&g.lib),
+                    Value::resource(&ava),
+                    Value::List(vec![
+                        Value::text(harbour.id_string()),
+                        Value::text(dunes.id_string()),
+                    ]),
+                ],
+            );
+            let mut on_ava = g.ids_of(&ava, "photos");
+            on_ava.sort();
+            let mut wanted = vec![harbour.id_string(), dunes.id_string()];
+            wanted.sort();
+            assert_eq!(on_ava, wanted);
+            assert!(g.ids_of(&harbour, "people").contains(&"Ava".to_owned()));
+            assert!(g.ids_of(&dunes, "people").contains(&"Ava".to_owned()));
+            // Choosing another set takes the photos off her that are no longer named.
+            g.call(
+                "set_person_membership",
+                vec![
+                    Value::resource(&g.lib),
+                    Value::resource(&ava),
+                    Value::List(vec![Value::text(pine.id_string())]),
+                ],
+            );
+            assert_eq!(g.ids_of(&ava, "photos"), [pine.id_string()]);
+            assert!(g.ids_of(&pine, "people").contains(&"Ava".to_owned()));
+            assert!(!g.ids_of(&harbour, "people").contains(&"Ava".to_owned()));
+        }
+
+        phase the_albums_place_lists_the_albums_and_opens_one;
+        {
+            let g = Gallery::new();
+            let photo = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Harbour.png")],
+            ));
+            g.call(
+                "new_album",
+                vec![Value::resource(&g.lib), Value::some(Value::resource(&photo))],
+            );
+            let held = g.records("albums");
+            let mut page = g.open("library", vec![Value::resource(&g.lib)]);
+            let albums = of_kind(page.tree(), "ui.NavItem")
+                .into_iter()
+                .find(|item| item.props.get("key") == Some(&Value::text("albums")))
+                .unwrap_or_else(|| panic!("no Albums place: {}", dump(page.tree())))
+                .key
+                .clone();
+            page.fire(&albums, "select").unwrap();
+            page.poll_patches().unwrap();
+            let rows: Vec<String> = of_kind(page.tree(), "ui.ListRow")
+                .into_iter()
+                .map(|row| text_prop(row, "title"))
+                .collect();
+            assert_eq!(rows, ["New album"], "the Albums place lists the albums");
+            // Opening one shows its photos in this window, with the way back to the albums: the
+            // albums stand in the sidebar, as every album does.
+            let album_place = of_kind(page.tree(), "ui.NavItem")
+                .into_iter()
+                .find(|item| item.props.get("key") == Some(&Value::text(held[0].id_string())))
+                .unwrap_or_else(|| panic!("the album's place: {}", dump(page.tree())))
+                .key
+                .clone();
+            page.fire(&album_place, "select").unwrap();
+            page.poll_patches().unwrap();
+            assert_eq!(Gallery::cards(&page), ["Harbour.png"]);
+            Gallery::control(&page, "ui.Button", "label", "Edit album");
+        }
+
+        phase the_person_place_browses_their_photos_and_merges_them;
+        {
+            let g = Gallery::new();
+            let harbour = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Harbour.png")],
+            ));
+            let ava = returned_ref(g.call(
+                "new_person",
+                vec![
+                    Value::resource(&g.lib),
+                    Value::text("Ava"),
+                    Value::List(vec![Value::text(harbour.id_string())]),
+                ],
+            ));
+            let bo = returned_ref(g.call(
+                "new_person",
+                vec![Value::resource(&g.lib), Value::text("Bo"), Value::List(Vec::new())],
+            ));
+            let mut page = g.open("library", vec![Value::resource(&g.lib)]);
+            let people = of_kind(page.tree(), "ui.NavItem")
+                .into_iter()
+                .find(|item| item.props.get("key") == Some(&Value::text("people")))
+                .unwrap_or_else(|| panic!("no People place: {}", dump(page.tree())))
+                .key
+                .clone();
+            page.fire(&people, "select").unwrap();
+            page.poll_patches().unwrap();
+            // Her place stands in the sidebar, as everyone the library knows does.
+            let ava_place = of_kind(page.tree(), "ui.NavItem")
+                .into_iter()
+                .find(|item| item.props.get("key") == Some(&Value::text(ava.id_string())))
+                .unwrap_or_else(|| panic!("Ava's place: {}", dump(page.tree())))
+                .key
+                .clone();
+            page.fire(&ava_place, "select").unwrap();
+            page.poll_patches().unwrap();
+            assert_eq!(Gallery::cards(&page), ["Harbour.png"], "Ava's photos are shown");
+
+            // The way back stands on the page, and merging into Bo takes her photos with her.
+            let merge = Gallery::control(&page, "ui.Button", "label", "Merge person");
+            page.press(&merge).unwrap();
+            page.poll_patches().unwrap();
+            let into_bo = Gallery::control(&page, "ui.Button", "label", "Bo");
+            page.press(&into_bo).unwrap();
+            page.poll_patches().unwrap();
+            assert!(g.records("people").iter().all(|p| {
+                text_of(&g.rt.read(p, "name").unwrap()) != "Ava"
+            }), "Ava is merged into Bo");
+            assert_eq!(g.ids_of(&bo, "photos"), [harbour.id_string()]);
+            let _ = ava;
+            // Back to People is still the way out of a person's place.
+            let back = Gallery::control(&page, "ui.Button", "label", "Back to People");
+            page.press(&back).unwrap();
+            page.poll_patches().unwrap();
+            let titles: Vec<String> = of_kind(page.tree(), "ui.ListRow")
+                .into_iter()
+                .map(|row| text_prop(row, "title"))
+                .collect();
+            assert!(titles.iter().any(|t| t == "Bo"), "{titles:?}");
+        }
+
+        phase the_import_report_keeps_its_details_until_asked_for;
+        {
+            let g = Gallery::new();
+            g.call(
+                "import_folder",
+                vec![
+                    Value::resource(&g.lib),
+                    Value::List(vec![
+                        g.chosen("Harbour.png"),
+                        g.not_a_picture("Notes.txt"),
+                    ]),
+                ],
+            );
+            let (job, files) = g.last_import();
+            g.engine.moves(&g.rt, &job, "done",
+                &serde_json::json!({
+                    "job": job, "state": "done", "found": 1, "done": 1,
+                    "photos": [], "issues": [],
+                }),
+            );
+            let _ = files;
+            let mut page = g.open("library", vec![Value::resource(&g.lib)]);
+            assert!(
+                of_kind(page.tree(), "ui.ListRow").is_empty(),
+                "the report stands closed until the person asks for its details"
+            );
+            let details = Gallery::control(&page, "ui.Button", "label", "Details");
+            page.press(&details).unwrap();
+            page.poll_patches().unwrap();
+            let problems: Vec<String> = of_kind(page.tree(), "ui.ListRow")
+                .into_iter()
+                .map(|row| text_prop(row, "title"))
+                .collect();
+            assert!(
+                problems.iter().any(|p| p == "Notes.txt is not a picture"),
+                "{problems:?}"
+            );
+        }
+
+        phase deleting_this_device_s_face_data_is_asked_twice;
+        {
+            let g = Gallery::new();
+            g.call("import_photo", vec![Value::resource(&g.lib), g.chosen("Harbour.png")]);
+            g.call("set_recognition", vec![Value::resource(&g.lib), Value::Bool(true)]);
+            g.call_and_approve("scan_faces", vec![Value::resource(&g.lib)]);
+            let mut page = g.open("face_recognition", vec![Value::resource(&g.lib)]);
+            // The first press only asks: the faces nobody named are still there.
+            let ask = Gallery::control(&page, "ui.Button", "label", "Delete local face data");
+            page.press(&ask).unwrap();
+            page.poll_patches().unwrap();
+            assert_eq!(g.records("suggestions").len(), 1, "nothing is deleted by the ask");
+            assert!(
+                Gallery::labels(&page).iter().any(|l| l == "Delete face data on this device"),
+                "the second press is the one that deletes: {:?}",
+                Gallery::labels(&page)
+            );
+            let delete = Gallery::control(
+                &page,
+                "ui.Button",
+                "label",
+                "Delete face data on this device",
+            );
+            page.press(&delete).unwrap();
+            assert!(g.records("suggestions").is_empty(), "the second press deletes");
+        }
+
+        phase a_person_is_renamed_and_forgotten;
+        {
+            let g = Gallery::new();
+            let harbour = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Harbour.png")],
+            ));
+            let ava = returned_ref(g.call(
+                "new_person",
+                vec![
+                    Value::resource(&g.lib),
+                    Value::text("Ava"),
+                    Value::List(vec![Value::text(harbour.id_string())]),
+                ],
+            ));
+            g.call(
+                "rename_person",
+                vec![Value::resource(&g.lib), Value::resource(&ava), Value::text("Ava M.")],
+            );
+            assert_eq!(g.rt.read(&ava, "name").unwrap(), Value::text("Ava M."));
+            assert_eq!(g.ids_of(&harbour, "people"), ["Ava M."], "the photo says the new name");
+            // A person needs a name: a blank rename is refused and changes nothing.
+            assert!(!g.attempt(
+                "rename_person",
+                vec![Value::resource(&g.lib), Value::resource(&ava), Value::text("  ")],
+            ));
+            assert_eq!(g.rt.read(&ava, "name").unwrap(), Value::text("Ava M."));
+            // Forgetting a person takes their name off every photo and them off the library.
+            g.call(
+                "remove_person_resource",
+                vec![Value::resource(&g.lib), Value::resource(&ava)],
+            );
+            assert!(g.records("people").is_empty());
+            assert!(g.ids_of(&harbour, "people").is_empty(), "the photo carries no name");
+        }
+
+        phase an_album_open_in_a_draft_is_deleted_with_its_photos_kept;
+        {
+            let g = Gallery::new();
+            let harbour = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Harbour.png")],
+            ));
+            let album = returned_ref(g.call(
+                "new_album",
+                vec![Value::resource(&g.lib), Value::some(Value::resource(&harbour))],
+            ));
+            g.call(
+                "start_album_draft",
+                vec![Value::resource(&g.lib), Value::text(album.id_string())],
+            );
+            g.call("delete_album_draft", vec![Value::resource(&g.lib)]);
+            assert!(g.records("albums").is_empty(), "the album is deleted");
+            assert_eq!(g.text("notice"), "Album deleted");
+            assert_eq!(g.photos().len(), 1, "its photo stays in the library");
+            assert!(g.records("album_drafts").is_empty(), "the draft closes with it");
+        }
+
+        phase the_photograph_is_saved_as_the_picture_a_person_sees;
+        {
+            let g = Gallery::new();
+            let photo = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Harbour.png")],
+            ));
+            let original = text_of(&g.rt.read(&photo, "picture").unwrap());
+            // As it came, the photograph is what is saved.
+            let saved = g.call("export_photo", vec![Value::resource(&photo)]);
+            let file = match saved {
+                InvokeOutcome::Done(Value::File(file)) => file,
+                other => panic!("export_photo answers the picture as a file: {other:?}"),
+            };
+            assert_eq!(file.url(), original);
+            // After an edit, the picture the person sees is what is handed over.
+            g.call("rotate_right", vec![Value::resource(&photo)]);
+            let edited = text_of(&g.rt.read(&photo, "edited").unwrap());
+            let saved = g.call("export_photo", vec![Value::resource(&photo)]);
+            let file = match saved {
+                InvokeOutcome::Done(Value::File(file)) => file,
+                other => panic!("export_photo answers the edited picture: {other:?}"),
+            };
+            assert_eq!(file.url(), edited);
+            // A place set from the map is the photo's, and clearing it takes it off.
+            g.call(
+                "set_place",
+                vec![Value::resource(&photo), Value::List(vec![Value::Float(48.5), Value::Float(-3.2)])],
+            );
+            assert_eq!(g.rt.read(&photo, "latitude").unwrap(), Value::Float(48.5));
+            assert_eq!(g.rt.read(&photo, "longitude").unwrap(), Value::Float(-3.2));
+            g.call("clear_place", vec![Value::resource(&photo)]);
+            assert_eq!(g.rt.read(&photo, "latitude").unwrap(), Value::Float(0.0));
+        }
+
+        phase a_face_found_is_merged_into_a_person_the_library_knows;
+        {
+            let g = Gallery::new();
+            g.call("import_photo", vec![Value::resource(&g.lib), g.chosen("Harbour.png")]);
+            g.call("set_recognition", vec![Value::resource(&g.lib), Value::Bool(true)]);
+            g.call_and_approve("scan_faces", vec![Value::resource(&g.lib)]);
+            let suggestion = g.records("suggestions").into_iter().next().expect("a face");
+            let bo = returned_ref(g.call(
+                "new_person",
+                vec![Value::resource(&g.lib), Value::text("Bo"), Value::List(Vec::new())],
+            ));
+            g.call(
+                "merge_suggestion",
+                vec![
+                    Value::resource(&g.lib),
+                    Value::resource(&suggestion),
+                    Value::resource(&bo),
+                ],
+            );
+            assert_eq!(g.ids_of(&bo, "photos").len(), 1, "the face's photos join Bo");
+            assert_eq!(g.rt.read(&suggestion, "sent").unwrap(), Value::Bool(true));
+            let harbour = g.photos().remove(0);
+            assert!(g.ids_of(&harbour, "people").contains(&"Bo".to_owned()));
+        }
+
+        phase the_analysis_page_drives_the_device_s_run;
+        {
+            let g = Gallery::new();
+            g.call("import_photo", vec![Value::resource(&g.lib), g.chosen("Harbour.png")]);
+            // Ready: the page starts the run on the device.
+            let page = g.open("analysis_page", vec![Value::resource(&g.lib)]);
+            let start = Gallery::control(&page, "ui.Button", "label", "Analyze photos");
+            page.press(&start).unwrap();
+            assert_eq!(g.vision.asked.borrow().as_slice(), ["start"]);
+            // Running: the page pauses it after the photo in progress.
+            g.rt.set_reading(
+                &analysis(),
+                &serde_json::json!({
+                    "phase": "running", "total": 1, "completed": 0, "failed": 0,
+                    "remaining": 1, "progress": 0.0,
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let page = g.open("analysis_page", vec![Value::resource(&g.lib)]);
+            let pause = Gallery::control(&page, "ui.Button", "label", "Pause after this photo");
+            page.press(&pause).unwrap();
+            assert_eq!(g.vision.asked.borrow().as_slice(), ["start", "pause"]);
+            // Paused: the page resumes it without widening the queue.
+            g.rt.set_reading(
+                &analysis(),
+                &serde_json::json!({
+                    "phase": "paused", "total": 1, "completed": 0, "failed": 0,
+                    "remaining": 1, "progress": 0.0,
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let page = g.open("analysis_page", vec![Value::resource(&g.lib)]);
+            let resume = Gallery::control(&page, "ui.Button", "label", "Resume");
+            page.press(&resume).unwrap();
+            assert_eq!(g.vision.asked.borrow().as_slice(), ["start", "pause", "resume"]);
+            // The page reads where the run stands from the device's own reading.
+            assert!(
+                Gallery::texts(&page).iter().any(|t| t == "Paused"),
+                "{:?}",
+                Gallery::texts(&page)
+            );
+        }
+
+        phase clearing_a_field_of_the_selection_empties_it_on_every_photo;
+        {
+            let g = Gallery::new();
+            let harbour = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Harbour.png")],
+            ));
+            let dunes = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Dunes.png")],
+            ));
+            for photo in [&harbour, &dunes] {
+                g.call("tag", vec![Value::resource(photo), Value::text("sea")]);
+            }
+            g.edit_selected(
+                &[&harbour, &dunes],
+                &[
+                    ("folder", g.change("set")),
+                    ("folder_text", Value::some(Value::text("Trips"))),
+                    ("captured_at", g.change("set")),
+                    ("captured_text", Value::some(Value::text("2026-07-12 18:30"))),
+                ],
+            );
+            for field in ["folder", "captured_at"] {
+                let change = match field {
+                    "folder" => ("folder", g.change("clear")),
+                    _ => ("captured_at", g.change("clear")),
+                };
+                g.edit_selected(&[&harbour, &dunes], &[change]);
+            }
+            g.edit_selected(&[&harbour, &dunes], &[("tags", g.change("clear"))]);
+            for photo in [&harbour, &dunes] {
+                assert_eq!(g.rt.read(photo, "folder").unwrap(), Value::text(""));
+                assert_eq!(g.rt.read(photo, "captured_at").unwrap(), Value::text(""));
+                assert!(g.ids_of(photo, "tags").is_empty());
+            }
+        }
+
+        phase a_person_named_on_a_photo_is_taken_off_it;
+        {
+            let g = Gallery::new();
+            let harbour = returned_ref(g.call(
+                "import_photo",
+                vec![Value::resource(&g.lib), g.chosen("Harbour.png")],
+            ));
+            let ava = returned_ref(g.call(
+                "new_person",
+                vec![Value::resource(&g.lib), Value::text("Ava"), Value::List(Vec::new())],
+            ));
+            g.call(
+                "add_person",
+                vec![
+                    Value::resource(&g.lib),
+                    Value::resource(&harbour),
+                    Value::text("Ava"),
+                ],
+            );
+            assert_eq!(g.ids_of(&harbour, "people"), ["Ava"]);
+            assert_eq!(g.ids_of(&ava, "photos"), [harbour.id_string()]);
+            g.call(
+                "remove_person",
+                vec![
+                    Value::resource(&g.lib),
+                    Value::resource(&harbour),
+                    Value::text("Ava"),
+                ],
+            );
+            assert!(g.ids_of(&harbour, "people").is_empty(), "the photo carries no name");
+            assert!(g.ids_of(&ava, "photos").is_empty(), "and the person keeps no photo");
         }
     }
 }
