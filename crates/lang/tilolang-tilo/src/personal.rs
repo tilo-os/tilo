@@ -494,11 +494,20 @@ fn state_of(person: &str, content: &Map<String, Json>) -> PersonalState {
             let (window, state) = serde_json::from_str::<(String, String)>(key)
                 .inspect_err(|error| tracing::warn!(%error, "personal: a slot's key does not read"))
                 .ok()?;
-            let value = tilolang_runtime::value::from_json(value)
+            // A slot the host keeps as document JSON — a window's find, which the shell and the
+            // app read as the document it is — is no value the runtime encodes. It is read back
+            // as that document, so a person's state loses nothing and the warning below is for
+            // what neither is.
+            let kept = value;
+            let value = tilolang_runtime::value::from_json(kept).or_else(|error| match kept {
+                Json::Object(_) => Ok(Value::Json(Box::new(kept.clone()))),
+                _ => Err(error),
+            });
+            let value = value
                 .inspect_err(|error| {
                     // The slot and the shape of what it holds, never the value: a state can be
                     // a person's own words.
-                    let keys: Vec<&str> = value
+                    let keys: Vec<&str> = kept
                         .as_object()
                         .into_iter()
                         .flat_map(|object| object.keys().map(String::as_str))
@@ -668,6 +677,47 @@ mod tests {
                 "for the person whose state it is"
             );
         }
+    }
+
+    /// A slot the host keeps as document JSON — a window's find, written as the document it is
+    /// and read raw by the shell and the app — is read back as that document: a person's state
+    /// loses no slot, and the warning is for what neither an encoded value nor a document is.
+    #[test]
+    fn a_slot_the_host_keeps_as_json_reads_back_as_that_json() {
+        let port = Recorded::new();
+        let found = serde_json::json!({"query": "x"});
+        keep(
+            &port,
+            APP,
+            "ada",
+            &[
+                view(
+                    "ada",
+                    &tilolang_runtime::view_state::shown_window("so.tilo.notes/notes/n1"),
+                    "find",
+                    found.clone(),
+                ),
+                view("ada", "1/tasks", "place", Json::from("today")),
+            ],
+        )
+        .expect("the app keeps the person's state");
+        let theirs = read(&port, APP, "ada").expect("their state reads");
+        assert_eq!(theirs.slots.len(), 2, "no slot is lost");
+        assert!(
+            theirs
+                .slots
+                .iter()
+                .any(|slot| slot.state == "find" && slot.value == Value::Json(Box::new(found.clone()))),
+            "the find is the document it was kept as: {:?}",
+            theirs.slots
+        );
+        assert!(
+            theirs
+                .slots
+                .iter()
+                .any(|slot| slot.state == "place" && slot.value == Value::text("today")),
+            "the encoded value is the value it was"
+        );
     }
 
     /// Reading the person's state asks the store once, whether or not it keeps any: a second
