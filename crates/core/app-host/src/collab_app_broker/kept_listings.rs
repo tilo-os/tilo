@@ -22,7 +22,9 @@ fn since(at: Instant) -> Duration {
 const KEPT: usize = 8;
 
 /// How long a listing's rows serve the pages that continue it: long enough for a caller paging
-/// through, short enough that a grant taken away since is not listed for long.
+/// through, short enough that a grant taken away since is not listed for long. Each page a caller
+/// continues moves the keep on, so the whole read of a long catalogue is one snapshot; a listing
+/// nobody continues expires this long after the page that built it.
 const KEPT_FOR: Duration = Duration::from_secs(20);
 
 /// The rows of one listing, its revision and what it is a listing of.
@@ -70,15 +72,21 @@ impl KeptListings {
             return None;
         }
         let asked = listed(query);
-        let kept = self.0.lock_recover();
-        let found = kept.iter().rev().find(|kept| {
+        let mut kept = self.0.lock_recover();
+        let found = kept.iter().rposition(|kept| {
             kept.revision == revision
                 && kept.scope == scope
                 && since(kept.built) < KEPT_FOR
                 && kept.caller == *caller
                 && kept.query == asked
         })?;
-        let (rows, providers) = (Arc::clone(&found.rows), Arc::clone(&found.providers));
+        let listing = kept.get_mut(found)?;
+        // A caller reading page after page is still reading this listing: each page it takes
+        // moves the keep on, so a catalogue read longer than the window is not rebuilt from its
+        // second page on. A listing nobody continues still expires, a grant taken away since
+        // included.
+        listing.built = tilo_clock::now();
+        let (rows, providers) = (Arc::clone(&listing.rows), Arc::clone(&listing.providers));
         drop(kept);
         Some((rows.as_ref().clone(), providers.as_ref().clone()))
     }
@@ -179,5 +187,28 @@ mod tests {
         ));
         // A first page always builds.
         assert!(!continued(&ada, &first, (true, true), "7.1"));
+    }
+
+    #[test]
+    fn a_catalogue_read_page_by_page_keeps_one_snapshot_past_the_window() {
+        // A catalogue longer than the keep window is read a page at a time for longer than the
+        // window: every page a caller takes keeps the listing alive, so only the first page
+        // builds and the rest read the snapshot they continue.
+        let mut clock = tilo_clock::testing::MonotonicHold::hold(tilo_clock::now());
+        let kept = KeptListings::default();
+        let ada = Caller::local_person("ada");
+        let first = CatalogueQuery::default();
+        kept.keep(&ada, &first, (true, true), "7.1".to_owned(), (&[], &[]));
+        let page = next_page("", "7.1");
+        for _ in 0..4 {
+            clock.advance(tilo_clock::time::Duration::from_secs(15));
+            assert!(
+                kept.continued(&ada, &page, (true, true), "7.1").is_some(),
+                "a page read every 15 s continues the listing it was built for"
+            );
+        }
+        // A listing nobody continues still expires, so a grant taken away since is listed again.
+        clock.advance(tilo_clock::time::Duration::from_secs(25));
+        assert!(kept.continued(&ada, &page, (true, true), "7.1").is_none());
     }
 }
