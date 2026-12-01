@@ -18,6 +18,7 @@ impl Session {
         // show: a workspace this device joined arrives on the shell whether or not this session
         // takes part in the peer network.
         self.shared.follow_enrollments();
+        tilo_startup_metrics::launch_present_phase("enrollments");
         // What the workspaces' live sessions heard — presence, a call's voice, a shared window's
         // picture — is taken before what reads it this pass, on a session whose peer network is
         // its daemon's.
@@ -28,7 +29,9 @@ impl Session {
             return;
         };
         self.shared.handle.read(|tree| sync.follow_desktop(tree));
+        tilo_startup_metrics::launch_present_phase("live desktop");
         sync.follow();
+        tilo_startup_metrics::launch_present_phase("live sync");
         // This device's call, as everyone in the workspace reads it, and
         // theirs as this session's apps show them: a join or leave reaches a
         // channel's roster on the pass it happened on.
@@ -42,6 +45,7 @@ impl Session {
             });
             // The card of that call, over the windows while the person looks elsewhere.
             self.follow_call_card(app_wire, &name);
+            tilo_startup_metrics::launch_present_phase("calls");
             // Where everyone else here types, in this device's windows on the same record.
             let workspaces = self.shared.handle.read(|tree| {
                 tree.workspaces
@@ -55,6 +59,7 @@ impl Session {
             // What the workspaces' agents did, drawn in this device's windows on the record each
             // acted in.
             app_wire.carets.narrate(sync.take_narrated());
+            tilo_startup_metrics::launch_present_phase("carets");
             // The people of the workspace in front, as its governance names them, those it
             // removed among them, and whoever is here named and coloured as the bar and People
             // draw them: the workspace's history names them the same way.
@@ -122,6 +127,7 @@ impl Session {
                     .activity
                     .set_people(&workspace, crate::activity::Members { members, writers });
             }
+            tilo_startup_metrics::launch_present_phase("members");
         }
         // Whose view this device follows: their window here comes forward each time the place they
         // work in moves, and their app where no window here shows it. The apps of the workspace
@@ -137,6 +143,7 @@ impl Session {
         // Where this person is on this session, so a page here draws their pointer, follows them to the
         // record they work in and shows a mini view of their screen.
         self.say_where_i_am(sync);
+        tilo_startup_metrics::launch_present_phase("where I am");
         // The agents the person admitted at this device are here with them.
         self.say_agents_here(sync);
     }

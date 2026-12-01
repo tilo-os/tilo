@@ -3345,6 +3345,7 @@ impl Session {
         // answer, and moves while the session runs: the bar's invite button
         // and the roster's footer follow it.
         self.shared.follow_invitable();
+        tilo_startup_metrics::launch_present_phase("invitable");
         for _ in 0..4 {
             self.shared.follow_asks(&mut crate::look::look(
                 &mut self.compositor,
