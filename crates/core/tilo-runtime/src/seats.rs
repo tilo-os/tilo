@@ -323,10 +323,19 @@ pub(crate) enum ActsFor {
     /// The app's long-lived connection, which nobody holds: it acts for nobody, and every call
     /// it makes is refused ([`NOBODY_HOLDS`]).
     Nobody,
+    /// The app for `person`, whose launch this is, with no held connection of theirs: a package's
+    /// native part, which reads and changes as the app does for that person, in the workspace of
+    /// its launch alone ([`tilo_actions::remote::Caller::native_part`]).
+    For(String),
 }
 
 /// What a connection's program is told when nobody holds the connection it runs.
 pub(crate) const NOBODY_HOLDS: &str = "nobody holds this connection";
+
+/// What a connection's program is told when no person's launch of it stands behind its link: it
+/// names nobody, so it reads and changes nothing.
+pub(crate) const UNLAUNCHED_PART: &str = "this package's part has no person's launch behind it, so it names nobody and reads nothing \
+     here";
 
 /// One connection's account, and what it is admitted as.
 #[derive(Clone, Debug)]

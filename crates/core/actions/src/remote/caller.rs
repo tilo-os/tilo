@@ -61,6 +61,10 @@ enum Came {
 /// local connection. It is deliberately not `Deserialize`: a payload cannot
 /// assert who sent it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one fact a transport admitted about the caller, read on its own"
+)]
 pub struct Caller {
     pub(super) acting: Acting,
     pub(super) user_public_key: Option<[u8; 32]>,
@@ -118,6 +122,10 @@ pub struct Caller {
     // (`Self::launched`): the one caller that acts as that app itself. No payload, kept caller or
     // shell link carries it.
     launched_app: Option<tilo_member_types::AppId>,
+    // A package's native part this device started beside the app's windows (`Self::native_part`):
+    // app code that reaches the workspace of its launch alone, and only the records the app's
+    // signed manifest lets it. No payload, kept caller or shell link carries it.
+    native_part: bool,
     // The person and records a placed device's certificate names (`Self::placed`): set only by
     // the transport that read them from the verified certificate.
     placed: Option<PlacedCaller>,
@@ -262,6 +270,7 @@ impl Caller {
             forwarded_by: None,
             granted: Vec::new(),
             launched_app: None,
+            native_part: false,
             placed: None,
             consented: false,
             shortcut_grant: None,
@@ -602,6 +611,22 @@ impl Caller {
     #[must_use]
     pub const fn launched_app(&self) -> Option<&tilo_member_types::AppId> {
         self.launched_app.as_ref()
+    }
+
+    /// This caller, a package's native part the daemon started beside the app's windows: app code
+    /// that reads and changes only the workspace its launch belongs to, and only the records the
+    /// app's signed manifest declares. Set only by the daemon serving the link it started, never
+    /// from a payload.
+    #[must_use]
+    pub const fn native_part(mut self) -> Self {
+        self.native_part = true;
+        self
+    }
+
+    /// Whether this caller is a package's native part ([`Self::native_part`]).
+    #[must_use]
+    pub const fn is_native_part(&self) -> bool {
+        self.native_part
     }
 
     /// A remote agent device whose certificate the transport verified to
@@ -1457,6 +1482,8 @@ impl KeptCaller {
             // Only the daemon's own attestation of the process it launched makes a caller the
             // app itself; a kept or carried caller is never that.
             launched_app: None,
+            // A package's native part is a connection of its own, never one that waits.
+            native_part: false,
             placed: None,
             // A kept call is asked again for what it was made for.
             consented: false,

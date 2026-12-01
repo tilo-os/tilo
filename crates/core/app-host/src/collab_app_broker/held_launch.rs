@@ -63,6 +63,12 @@ impl AppBrokerState {
         caller: &Caller,
     ) -> Result<Option<tilo_user_identity::DeviceCert>, ActionCallError> {
         let refused = |reason: String| ActionCallError::Refused { reason };
+        // A package's native part is the daemon's own launch of the app, not a connection a
+        // person holds: its link names the launch it belongs to, and what it may do is decided
+        // by the app's and the person's grants, never by a holder's attestation.
+        if caller.is_native_part() {
+            return Ok(None);
+        }
         let Some(app) = caller.launched_app() else {
             return Ok(None);
         };

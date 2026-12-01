@@ -191,6 +191,13 @@ impl Frames {
         self
     }
 
+    /// Frames that refuse the connection in words: a link with nothing behind it names nobody,
+    /// so every call on it is told it reads and changes nothing.
+    pub(crate) fn refusing(why: &str) -> Self {
+        let why = why.to_owned();
+        Self::new(move |_| Err(io::Error::other(why.clone())))
+    }
+
     /// The device's own actions alone ([`DeviceOnly`]): what an account the daemon serves no
     /// person for reaches, and every account before the person's services run. It is in no
     /// workspace, so a workspace a frame names reaches the same actions. `caller` is who its

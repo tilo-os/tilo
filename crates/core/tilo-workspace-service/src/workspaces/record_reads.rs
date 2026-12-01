@@ -9,6 +9,9 @@
 //! its membership besides. The workspace a caller's connection was admitted to widens nothing.
 //! A change of a record is decided the same way, with the write action kind: an app changes its
 //! own records, and another app's only where its grants allow a change there.
+//! A package's native part is app code with no session of its own: it reads and changes as its app
+//! does for the person whose launch it serves, in the workspace that launch is of alone, and only
+//! the records its signed manifest declares.
 //! A read of a workspace this device does not hold goes whole to the app action server this host
 //! was given, when it was given one.
 //!
@@ -541,8 +544,9 @@ impl RecordReads {
     /// key the caller reads as: one revoked, expired or scoped to another workspace reads
     /// nothing. A device the workspace admitted acts as its membership lets it, within its
     /// certificate's scope, and every caller as the actor it is there, the smaller grant where it
-    /// acts for someone. Every member sees who else is there, and a key is read as
-    /// [`Self::reads_key`] decides.
+    /// acts for someone. A package's native part is held to the workspace of its launch and to
+    /// what its signed manifest declares. Every member sees who else is there, and a key is read
+    /// as [`Self::reads_key`] decides.
     fn decides(
         &self,
         state: &StatePeer,
@@ -550,6 +554,15 @@ impl RecordReads {
         address: &ResourceAddress,
         kind: ActionKind,
     ) -> Result<(), ActionCallError> {
+        // A package's native part is app code, and app code reaches only the workspace of its
+        // launch and only the records its signed manifest declares: never the device's person's
+        // rights, and never another workspace's records.
+        if caller.is_native_part() {
+            if caller.workspace() != Some(address.workspace.as_str()) {
+                return Err(refused());
+            }
+            Self::declared(caller, address)?;
+        }
         let now = tilo_clock::wall();
         let device = caller.device_public_key().copied();
         // A placed device's caller reads the records its certificate names in its one workspace,
@@ -811,6 +824,22 @@ impl RecordReads {
             app: read.app.clone(),
             record: read.record.clone(),
         };
+        // A package's native part reads the workspace its launch is of alone, and only the records
+        // its signed manifest declares: decided here, before the read is routed anywhere else.
+        if caller.is_native_part() {
+            if caller.workspace() != Some(address.workspace.as_str()) {
+                return RemoteActionMessage::ResourceReading {
+                    correlation,
+                    result: Err(refused()),
+                };
+            }
+            if let Err(refusal) = Self::declared(&caller, &address) {
+                return RemoteActionMessage::ResourceReading {
+                    correlation,
+                    result: Err(refusal),
+                };
+            }
+        }
         // An engine job is answered whole where it runs, its wait with it.
         if let Some(route) = self.jobs_route(&address) {
             return match route {

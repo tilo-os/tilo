@@ -5296,6 +5296,50 @@ fn a_daemon_serves_past_a_stops_bound_until_told_and_then_stops_within_it() {
 const NATIVE_PART_TEST: &str =
     "daemon::tests::a_native_parts_link_is_served_as_its_package_and_reaches_no_account";
 
+/// A launch a session asked for: the person's own launch of `app` in `workspace`, with no
+/// window and no agent behind it.
+fn a_launch(app: &str, workspace: &str) -> tilo_app_host::shell::AdmittedLaunch {
+    tilo_app_host::shell::AdmittedLaunch {
+        app: app.to_owned(),
+        workspace: workspace.to_owned(),
+        window: None,
+        windowless: false,
+        member: None,
+    }
+}
+
+/// A package's native part's link, served as `launch` names it: the held end a test speaks as
+/// the part over. A launch of `None` serves the link with nothing behind it.
+fn served_native_part(
+    daemon: &std::sync::Arc<Daemon>,
+    launch: Option<&tilo_app_host::shell::AdmittedLaunch>,
+) -> std::sync::Arc<tilo_action_line::LineClient> {
+    let (served, held) = std::os::unix::net::UnixStream::pair().unwrap();
+    served.set_nonblocking(true).unwrap();
+    super::serve_native_part(daemon, launch, served).unwrap();
+    std::sync::Arc::new(tilo_action_line::LineClient::of_stream(held).unwrap())
+}
+
+/// Ask `read` over `line` as a native part does: the part names nobody on its link, and the
+/// device decides the read from the launch the link belongs to.
+fn part_read(
+    line: &std::sync::Arc<tilo_action_line::LineClient>,
+    read: tilo_actions::remote::ResourceReadRequest,
+) -> Result<String, tilo_actions::remote::ActionCallError> {
+    use tilo_actions::remote::{Caller, RemoteActionMessage, ResourceReads as _};
+    let caller = Caller::local_person("").in_workspace(&read.workspace);
+    let answer = futures::executor::block_on(tilo_test_env::within(
+        "the part's read",
+        std::sync::Arc::clone(line).answer_read(&caller, 0, read),
+    ));
+    match answer {
+        RemoteActionMessage::ResourceReading { result, .. } => result,
+        other => Err(tilo_actions::remote::ActionCallError::Unavailable {
+            reason: format!("the device answered a read with {other:?}"),
+        }),
+    }
+}
+
 /// A package's native part's link, handed over as the session's runtime took it (non-blocking),
 /// is served as the package: its asks are answered, and it reaches no more than the package
 /// does. The person's account, which answers as their own key, refuses it by the package's name.
@@ -5312,10 +5356,8 @@ fn a_native_parts_link_is_served_as_its_package_and_reaches_no_account() {
     };
     let daemon = std::sync::Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
     let workspace = daemon.workspace().expect("the person's workspace");
-    let (served, held) = std::os::unix::net::UnixStream::pair().unwrap();
-    served.set_nonblocking(true).unwrap();
-    super::serve_native_part(&daemon, PART, &workspace, served).unwrap();
-    let line = tilo_action_line::LineClient::of_stream(held).unwrap();
+    let launch = a_launch(PART, &workspace);
+    let line = served_native_part(&daemon, Some(&launch));
     // The part names nobody: the link says whose it is.
     let caller = Caller::local_person("").in_workspace(&workspace);
     let deadline = Instant::now() + tilo_test_env::hang_bound();
@@ -5351,28 +5393,23 @@ fn a_native_parts_link_is_served_as_its_package_and_reaches_no_account() {
 const NATIVE_PART_READ_TEST: &str =
     "daemon::tests::a_native_parts_read_of_its_packages_record_is_answered_not_left_arriving";
 
-/// A package's native part reads its package's records over its link, as the app by itself on
-/// the person's own computer: the read is decided as this device in the workspace its person
-/// owns, and answered. A record the workspace holds none of reads as absent, never as one still
-/// arriving, which a follower would wait out for good.
+/// A package's native part reads its package's records over its link, as the app does for the
+/// person whose launch it serves in that workspace: the read is decided as the app through that
+/// person's grants, and answered. A record the workspace holds none of reads as absent, never as
+/// one still arriving, which a follower would wait out for good — so a colour its package writes
+/// shows in the part's window as the write lands, not after the hold runs out.
 #[test]
 fn a_native_parts_read_of_its_packages_record_is_answered_not_left_arriving() {
     use crate::RuntimeServices as _;
-    use tilo_actions::remote::{
-        Caller, ReadAnswer, RemoteActionMessage, ResourceReadRequest, ResourceReads as _,
-    };
+    use tilo_actions::remote::{ReadAnswer, ResourceReadRequest};
     const PART: &str = "com.example.shapes";
     let Some(root) = crate::device::services::tests::isolated_root(NATIVE_PART_READ_TEST) else {
         return;
     };
     let daemon = std::sync::Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
     let workspace = daemon.workspace().expect("the person's workspace");
-    let (served, held) = std::os::unix::net::UnixStream::pair().unwrap();
-    served.set_nonblocking(true).unwrap();
-    super::serve_native_part(&daemon, PART, &workspace, served).unwrap();
-    let line = std::sync::Arc::new(tilo_action_line::LineClient::of_stream(held).unwrap());
-    // The part names nobody: the link says whose it is.
-    let caller = Caller::local_person("").in_workspace(&workspace);
+    let launch = a_launch(PART, &workspace);
+    let line = served_native_part(&daemon, Some(&launch));
     let read = ResourceReadRequest {
         workspace,
         app: PART.to_owned(),
@@ -5382,18 +5419,132 @@ fn a_native_parts_read_of_its_packages_record_is_answered_not_left_arriving() {
         wait_ms: None,
         answer: ReadAnswer::Reading,
     };
-    let answer = futures::executor::block_on(tilo_test_env::within(
-        "the part's read of its package's record",
-        std::sync::Arc::clone(&line).answer_read(&caller, 0, read),
-    ));
-    let RemoteActionMessage::ResourceReading { result, .. } = answer else {
-        panic!("the device answered a read with {answer:?}");
-    };
+    let result = part_read(&line, read);
     let readings: serde_json::Value =
         serde_json::from_str(&result.expect("the part reads its package's records")).unwrap();
     assert_eq!(
         readings["records"][0]["absent"],
         serde_json::Value::Bool(true),
         "a record nobody wrote reads as absent, not as still arriving: {readings}"
+    );
+}
+
+const NATIVE_PART_OTHER_APP_TEST: &str =
+    "daemon::tests::a_native_part_is_refused_another_apps_records";
+
+/// A package's native part reaches its own app's records and no other app's: the manifest it
+/// runs from declares no read of another package's resources, so the read is refused, in words.
+#[test]
+fn a_native_part_is_refused_another_apps_records() {
+    use crate::RuntimeServices as _;
+    use tilo_actions::remote::{ActionCallError, ReadAnswer, ResourceReadRequest};
+    const PART: &str = "com.example.shapes";
+    let Some(root) = crate::device::services::tests::isolated_root(NATIVE_PART_OTHER_APP_TEST)
+    else {
+        return;
+    };
+    let daemon = std::sync::Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().expect("the person's workspace");
+    let launch = a_launch(PART, &workspace);
+    let line = served_native_part(&daemon, Some(&launch));
+    let read = ResourceReadRequest {
+        workspace,
+        app: "so.tilo.notes".to_owned(),
+        record: "a-note".to_owned(),
+        joined: false,
+        after: None,
+        wait_ms: None,
+        answer: ReadAnswer::Reading,
+    };
+    let refused = part_read(&line, read).expect_err("another app's record is not the part's");
+    let ActionCallError::Refused { reason } = refused else {
+        panic!("another app's record is refused, not {refused:?}");
+    };
+    assert!(
+        reason.contains(PART) && reason.contains("declares no read"),
+        "refused in words that say the package declares no read of it: {reason}"
+    );
+}
+
+const NATIVE_PART_OTHER_WORKSPACE_TEST: &str =
+    "daemon::tests::a_native_part_is_refused_a_workspace_it_was_not_launched_in";
+
+/// A package's native part reads the workspace its launch is of alone: another workspace of the
+/// person's, which they may read themselves, is refused, in words.
+#[test]
+fn a_native_part_is_refused_a_workspace_it_was_not_launched_in() {
+    use crate::RuntimeServices as _;
+    use tilo_actions::remote::{ReadAnswer, ResourceReadRequest};
+    const PART: &str = "com.example.shapes";
+    let Some(root) =
+        crate::device::services::tests::isolated_root(NATIVE_PART_OTHER_WORKSPACE_TEST)
+    else {
+        return;
+    };
+    let daemon = std::sync::Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().expect("the person's workspace");
+    let second = tilo_rt::app()
+        .block_on(tilo_test_env::within(
+            "the person makes a second workspace",
+            daemon.workspaces().create("Second"),
+        ))
+        .expect("the runtime runs the make")
+        .expect("the person makes a second workspace")
+        .workspace;
+    let launch = a_launch(PART, &workspace);
+    let line = served_native_part(&daemon, Some(&launch));
+    let read = ResourceReadRequest {
+        workspace: second,
+        app: PART.to_owned(),
+        record: "root-unwritten".to_owned(),
+        joined: false,
+        after: None,
+        wait_ms: None,
+        answer: ReadAnswer::Reading,
+    };
+    let refused = part_read(&line, read).expect_err("the part reads only its launch's workspace");
+    assert!(
+        matches!(
+            refused,
+            tilo_actions::remote::ActionCallError::Refused { .. }
+        ),
+        "a workspace its launch is not of is refused, not {refused:?}"
+    );
+}
+
+const NATIVE_PART_UNLAUNCHED_TEST: &str =
+    "daemon::tests::a_native_part_with_no_launch_reads_nothing";
+
+/// A package's native part whose link names no launch behind it names nobody, and so reads
+/// nothing: every read is refused in words.
+#[test]
+fn a_native_part_with_no_launch_reads_nothing() {
+    use crate::RuntimeServices as _;
+    use tilo_actions::remote::{ActionCallError, ReadAnswer, ResourceReadRequest};
+    const PART: &str = "com.example.shapes";
+    let Some(root) = crate::device::services::tests::isolated_root(NATIVE_PART_UNLAUNCHED_TEST)
+    else {
+        return;
+    };
+    let daemon = std::sync::Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().expect("the person's workspace");
+    let line = served_native_part(&daemon, None);
+    let read = ResourceReadRequest {
+        workspace,
+        app: PART.to_owned(),
+        record: "root-unwritten".to_owned(),
+        joined: false,
+        after: None,
+        wait_ms: None,
+        answer: ReadAnswer::Reading,
+    };
+    let refused = part_read(&line, read).expect_err("a part with no launch reads nothing");
+    let said = match refused {
+        ActionCallError::Refused { reason } | ActionCallError::Unavailable { reason } => reason,
+        other => panic!("a part with no launch is refused in words, not {other:?}"),
+    };
+    assert!(
+        said.contains("no person's launch") && said.contains("reads nothing"),
+        "refused in words that say it names nobody and reads nothing: {said}"
     );
 }

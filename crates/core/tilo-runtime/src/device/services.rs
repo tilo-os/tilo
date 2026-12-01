@@ -2379,6 +2379,12 @@ impl Daemon {
         let launched = Caller::launched(app);
         let caller = match &at.acts_for {
             crate::seats::ActsFor::App => launched,
+            crate::seats::ActsFor::For(person) => {
+                // A package's native part: the app the daemon launched, acting for the person
+                // whose launch it serves, in the workspace the launch is of. Its link names the
+                // launch, so no holder's attestation stands for it ([`Self::held_launch`]).
+                launched.acting_for(person.as_str()).native_part()
+            }
             crate::seats::ActsFor::Holder(holder, launch) => {
                 // On the line this device handed that launch, while it is open.
                 let line = self
@@ -2404,6 +2410,7 @@ impl Daemon {
         // for the app by itself.
         let giver = match &at.acts_for {
             crate::seats::ActsFor::Holder(holder, _) => holder.clone(),
+            crate::seats::ActsFor::For(person) => person.clone(),
             _ => self.person_id(),
         };
         let mut grants = vec![tilo_action_policy::Grant::new(
@@ -9542,13 +9549,6 @@ impl tilo_app_host::certificate_authority::CertificateAuthority for Certificates
 
     fn person(&self) -> Option<[u8; 32]> {
         Some(self.held().ok()?.device_cert().user_public_key)
-    }
-
-    /// The device's own certificate: what runs here with nobody signed in to act for (an app the
-    /// daemon started by itself, a package's native part) reads as the device in a workspace whose
-    /// member list makes its person owner or administrator, and nowhere else.
-    fn own_device(&self) -> Option<DeviceCert> {
-        Some(self.held().ok()?.device_cert())
     }
 
     fn authorize_join(&self, workspace: uuid::Uuid, cert: &DeviceCert) -> Result<(), String> {

@@ -1656,23 +1656,45 @@ fn shell_lines(session: &Arc<Daemon>) -> crate::seats::ShellLines {
     })
 }
 
-/// Serve `stream`, the link a package's native part's launcher made, as `app` in `workspace`:
-/// the package's own connection, which acts for the package alone.
+/// Serve `stream`, the link a package's native part's launcher made, as the launch it belongs to
+/// names it: the package, acting for the person whose instance the part serves, in the workspace
+/// the launch is of. A link with no launch behind it names nobody, and is refused in words.
 pub(crate) fn serve_native_part(
     session: &Arc<Daemon>,
-    app: &str,
-    workspace: &str,
+    launch: Option<&tilo_app_host::shell::AdmittedLaunch>,
     stream: Stream,
 ) -> io::Result<()> {
-    let at = AppAt {
-        app: app.to_owned(),
-        workspace: workspace.to_owned(),
-        pid: 0,
-        acts_for: crate::seats::ActsFor::App,
-    };
     // The session took the connection on its own runtime, which left it non-blocking: it is
     // served here a line at a time, as every connection an app makes to the daemon is.
     stream.set_nonblocking(false)?;
+    let Some(launch) = launch else {
+        // Nothing behind the link: it names nobody, and reads nothing. Nothing holds it either,
+        // so it ends with the connection alone.
+        return serve_as_app(
+            stream,
+            Frames::refusing(crate::seats::UNLAUNCHED_PART),
+            None,
+            (),
+        );
+    };
+    let at = AppAt {
+        app: launch.app.clone(),
+        workspace: launch.workspace.clone(),
+        pid: 0,
+        // The person whose launch this is, as this computer's login names them. A launch that
+        // names an agent is no part's: a native part runs beside the person's windows alone.
+        acts_for: match &launch.member {
+            None => crate::seats::ActsFor::For(session.person_id()),
+            Some(_) => {
+                return serve_as_app(
+                    stream,
+                    Frames::refusing(crate::seats::UNLAUNCHED_PART),
+                    None,
+                    (),
+                );
+            }
+        },
+    };
     // Closed when the person's part ends, as every connection it serves is.
     let held = session.connections().hold(&stream);
     serve_as_app(stream, Frames::of_an_app(session, &at), None, held)

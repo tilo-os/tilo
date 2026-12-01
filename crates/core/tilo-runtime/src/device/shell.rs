@@ -357,7 +357,7 @@ impl Dispatching {
         let daemon = daemon
             .upgrade()
             .ok_or("this computer's daemon is stopping")?;
-        crate::daemon::serve_native_part(&daemon, &launch.app, &launch.workspace, stream)
+        crate::daemon::serve_native_part(&daemon, Some(launch), stream)
             .map_err(|error| format!("a native part's link cannot be served: {error}"))
     }
 
