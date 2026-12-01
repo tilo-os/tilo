@@ -27,6 +27,9 @@ workspace-hack = { version = "0.1" }
 tilo-socket = { version = "0.1.0", path = "../../platform/tilo-socket" }
 
 [dev-dependencies]
+# The shared fixtures build a Rust package's carried code, which says it with these crates.
+tilolang-engine = { version = "0.1.0", path = "../tilolang-engine" }
+tilolang-rust = { version = "0.1.0", path = "../tilolang-rust" }
 tilo-action-types.workspace = true
 tilo-member-types.workspace = true
 tilolang-tilo = { path = "../tilolang-tilo", features = ["test-support"] }
