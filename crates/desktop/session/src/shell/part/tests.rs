@@ -1952,6 +1952,11 @@ fn the_overviews_pictures_fly_from_where_their_windows_stand() {
     part.set_window_places(&[(7, standing)]);
     super::tests_support::publish_windows(&link, &windows);
     super::tests_support::publish_overlays(&link, "overview", false);
+    // The frames that open the overview are the flight's first: they stand at the instant the
+    // flight is read from, not at the live clock, which a busy machine moves on between them and
+    // the first read.
+    let start = std::time::Instant::now();
+    let opening = motion::pin_frame_at(start);
     for _ in 0..6 {
         part.prepare_frame();
         part.draw();
@@ -1966,16 +1971,13 @@ fn the_overviews_pictures_fly_from_where_their_windows_stand() {
     };
     // The heart of the motion: the first frame of the flight, partway through it, and where it
     // rests, all read at pinned instants.
-    let start = std::time::Instant::now();
-    let (began, reveal) = {
-        let _pinned = motion::pin_frame_at(start);
-        let began = drawn(&part);
-        let picture = tilo_session_core::surface::ShellSurface::window_pictures(&part)
-            .into_iter()
-            .next()
-            .expect("the window is pictured");
-        (began, picture.opacity)
-    };
+    let began = drawn(&part);
+    let reveal = tilo_session_core::surface::ShellSurface::window_pictures(&part)
+        .into_iter()
+        .next()
+        .expect("the window is pictured")
+        .opacity;
+    drop(opening);
     assert!(
         began.x0 <= standing.x0 + 1.0 && began.y0 <= standing.y0 + 1.0,
         "the picture starts where its window stands: {began:?} from {standing:?}"

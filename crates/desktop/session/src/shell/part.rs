@@ -2156,9 +2156,9 @@ impl ShellPart {
     fn draw(&mut self) -> bool {
         // A picture flying from its window into a view is the part's own motion, which no widget
         // tree asks for: the part owes a frame until the last one lands. The tree itself is
-        // unchanged — the compositor draws the pictures where they are this frame.
-        let now = std::time::Instant::now();
-        if self.pictures_moving(now) {
+        // unchanged — the compositor draws the pictures where they are this frame, read at the
+        // frame's instant like every motion.
+        if self.pictures_moving(tilo_ui_base::motion::frame_now()) {
             self.work.drawn = self.work.drawn.wrapping_add(1);
             return true;
         }
