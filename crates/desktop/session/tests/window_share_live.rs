@@ -307,7 +307,8 @@ fn report(workspace: &str, devices: &[&Device]) -> String {
 }
 
 /// Wait until `holds`, and if it does not within `within`, fail with how far the share came on
-/// each of `devices`.
+/// each of `devices`. The wait also ends before the test runner would kill the test, so a step
+/// that runs late still fails with its name and report rather than dying silently.
 #[track_caller]
 fn eventually(
     what: &str,
@@ -316,11 +317,14 @@ fn eventually(
     devices: &[&Device],
     mut holds: impl FnMut() -> bool,
 ) {
-    let deadline = Instant::now() + within;
+    let began = Instant::now();
+    let deadline = (began + within).min(tilo_test_env::hang_deadline());
     while !holds() {
         assert!(
             Instant::now() < deadline,
-            "{what}: not within {within:?}\n{}",
+            "{what}: not within {:?} of the {within:?} it may take (the test's own time ends \
+             first when that is shorter)\n{}",
+            began.elapsed(),
             report(workspace, devices)
         );
         std::thread::sleep(Duration::from_millis(100));
