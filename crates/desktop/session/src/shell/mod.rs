@@ -2684,6 +2684,12 @@ impl tilo_session_core::surfaces::Published for ShellLists {
         tilo_session_core::surfaces::Published::press_action(&mut self.desktop, name, action)
     }
 
+    /// A window whose app has a dialog open stands in front of the shell's chrome: a press by
+    /// the dialog's words reaches what it holds before a control of the chrome behind it.
+    fn stands_in_front_of(&self, name: &str) -> bool {
+        tilo_session_core::surfaces::Published::stands_in_front_of(&self.desktop, name)
+    }
+
     fn wants_keyboard(&self) -> bool {
         tilo_session_core::surfaces::Published::wants_keyboard(&self.desktop)
     }

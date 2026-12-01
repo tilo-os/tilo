@@ -42,9 +42,10 @@ pub struct Bars {
     /// The controls each window's app describes for its own content, by tab,
     /// with the connection that declared them.
     pub targets: std::collections::BTreeMap<u64, (u64, Vec<WindowTarget>)>,
-    /// Whether the window of a tab shows an open dialog, by tab: what stands in front of the
-    /// shell's chrome while it is, for a press by name — a help sheet's Close before the
-    /// window's own.
+    /// Whether a window whose app speaks on a connection shows an open dialog, by connection:
+    /// what stands in front of the shell's chrome while it is, for a press by name — a help
+    /// sheet's Close before the window's own. A window's tree comes by connection, and the
+    /// controls it declared name its tab.
     pub modal: std::collections::BTreeMap<u64, bool>,
     /// What the apps in processes of their own declared of their windows' content since the last
     /// update pass.
@@ -217,6 +218,7 @@ impl DesktopHandle {
             bars.targets.retain(|_, (owner, _)| *owner != connection);
             bars.toolbars.retain(|_, (owner, _)| *owner != connection);
             bars.offers.retain(|_, (owner, _)| *owner != connection);
+            bars.modal.remove(&connection);
             changed |= before != (bars.targets.len(), bars.toolbars.len(), bars.offers.len());
         }
         for (tab, connection, toolbar) in declared {
@@ -403,11 +405,12 @@ impl DesktopHandle {
         self.queue_bar_ask(|bars| bars.declared_targets.push((tab, connection, targets)));
     }
 
-    /// The window of `tab` shows an open dialog (`open`) or shut it: what it holds answers a
-    /// press by name before a control of the chrome behind it that goes by the same words.
-    pub fn set_tab_modal(&self, tab: u64, open: bool) {
+    /// The window whose app speaks on `connection` shows an open dialog (`open`) or shut it:
+    /// what it holds answers a press by name before a control of the chrome behind it that goes
+    /// by the same words.
+    pub fn set_connection_modal(&self, connection: u64, open: bool) {
         self.queue_bar_ask(|bars| {
-            bars.modal.insert(tab, open);
+            bars.modal.insert(connection, open);
         });
     }
 
@@ -417,11 +420,15 @@ impl DesktopHandle {
     pub fn modal_window_offering(&self, name: &str) -> Option<u64> {
         let shared = self.shared.borrow();
         shared.tree.tabs().map(|tab| tab.id).find(|tab| {
-            shared.bars.modal.get(tab).copied().unwrap_or(false)
-                && shared.bars.targets.get(tab).is_some_and(|(_, targets)| {
-                    targets
-                        .iter()
-                        .any(|target| target.name == name && !target.actions.is_empty())
+            shared
+                .bars
+                .targets
+                .get(tab)
+                .is_some_and(|(owner, targets)| {
+                    shared.bars.modal.get(owner).copied().unwrap_or(false)
+                        && targets
+                            .iter()
+                            .any(|target| target.name == name && !target.actions.is_empty())
                 })
         })
     }
@@ -927,7 +934,7 @@ mod tests {
             handle.modal_window_offering("Close").is_none(),
             "no dialog stands open yet"
         );
-        handle.set_tab_modal(7, true);
+        handle.set_connection_modal(41, true);
         handle.follow_bars();
         assert_eq!(
             handle.modal_window_offering("Close"),
@@ -938,7 +945,7 @@ mod tests {
             handle.modal_window_offering("Minimize").is_none(),
             "a name the dialog does not hold answers nowhere there"
         );
-        handle.set_tab_modal(7, false);
+        handle.set_connection_modal(41, false);
         handle.follow_bars();
         assert!(
             handle.modal_window_offering("Close").is_none(),

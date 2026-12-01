@@ -1481,7 +1481,7 @@ impl Answers<'_> {
                         let modal = crate::a11y::shows_modal(&tree);
                         self.windows.set(tab, connection, window, tree);
                         self.desktop.with_policy(|policy| {
-                            policy.handle().set_tab_modal(tab, modal);
+                            policy.handle().set_connection_modal(connection, modal);
                         });
                     }
                     None => refuse(&reply, &app, &name, NO_WINDOW),
