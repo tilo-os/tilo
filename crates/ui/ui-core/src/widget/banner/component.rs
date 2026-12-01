@@ -40,6 +40,10 @@ pub struct BannerProps {
     /// It draws no card of its own: the panel it stands on draws the card, and the banner's words
     /// and controls go on that panel's ground (a notification banner in the shell's corner).
     pub bare: bool,
+    /// It stands at rest in the frame it is built in rather than opening into place. What a page
+    /// sets on the banners it brings in with itself: the page a person opens shows as it will
+    /// stay, and nothing under their pointer moves as it appears ([`Banner::arrives_in_place`]).
+    pub in_place: bool,
     /// Its main action was pressed.
     #[component(event(press))]
     pub act: Event,
@@ -86,11 +90,15 @@ impl Described for Banner {
             secondary_act,
             dismiss,
             bare,
+            in_place,
             ..
         } = props;
         let mut banner = Self::from_notice(Some(notice)).with_id(key);
         if bare {
             banner = banner.bare();
+        }
+        if in_place {
+            banner = banner.arrives_in_place();
         }
         if let Some(label) = main {
             banner = banner.with_action(action(&format!("{key}.action"), label, act));

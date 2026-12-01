@@ -106,6 +106,8 @@ mod emoji;
 mod api;
 #[path = "hosted/books.rs"]
 mod books;
+#[path = "hosted/calendar.rs"]
+mod calendar;
 #[path = "hosted/code_editor.rs"]
 mod code_editor;
 #[path = "hosted/calculator.rs"]

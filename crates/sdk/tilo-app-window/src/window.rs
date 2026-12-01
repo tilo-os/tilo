@@ -347,6 +347,18 @@ enum Retry {
     Rebuild,
 }
 
+/// Whether a page the window opened has been drawn: until it has, the banners it comes with
+/// stand at rest in the frame it is first built in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PageArrival {
+    /// The page has been drawn: its banners come and go as changes do.
+    #[default]
+    Settled,
+    /// The page opened and waits for its first frame.
+    Arriving,
+}
+
+
 pub struct AppWindow {
     transport: Box<dyn Transport>,
     limits: PatchLimits,
@@ -486,6 +498,10 @@ pub struct AppWindow {
     /// How many times the window asked for it, so a field that never takes the keyboard does not
     /// have the page built again on every frame.
     page_focus_tries: u8,
+    /// Whether a page the window opened has yet to be drawn: the banners it comes with stand at
+    /// rest in the frame it is first built in, rather than opening into place and moving what
+    /// stands under the person's pointer as the page appears.
+    page_arrival: PageArrival,
     /// What the app last said each bound control holds, by key: what the window shows again when
     /// the person's typing goes elsewhere.
     app_bound: HashMap<String, Value>,
@@ -827,6 +843,7 @@ impl AppWindow {
             page_title: None,
             page_focus: None,
             page_focus_tries: 0,
+            page_arrival: PageArrival::Settled,
             app_bound: HashMap::new(),
             shows_by_press: BTreeMap::new(),
             opened: None,
@@ -1558,7 +1575,10 @@ impl AppWindow {
                     ui::window_toolbar::show_edited(false);
                 }
             }
-            Level::Detail => self.detail = Some(view),
+            Level::Detail => {
+                self.detail = Some(view);
+                self.page_arrival = PageArrival::Arriving;
+            }
         }
         self.track_rows();
         if level == Level::Detail && brought == Some(wire::Front::Input) {
@@ -2160,16 +2180,27 @@ impl AppWindow {
         {
             self.front = None;
         }
-        let composed = match self.front {
+        let composed = self.arriving_page(match self.front {
             // A shell built anew opens on the screen a new window opens on: the window hands it the
             // one it shows, so the person stays where they are.
             Some(front) => with_front(composed, front),
             None => composed,
-        };
+        });
         self.reconcile_into_pane(&composed);
         self.built = Some(composed);
         self.select_shown();
         self.refresh_bound();
+    }
+
+
+    /// The page the window just opened comes with the banners it shows: until it has been drawn,
+    /// they stand at rest in the frame they are first built in, rather than opening into place
+    /// and moving what follows them under the person's pointer.
+    fn arriving_page(&self, mut composed: UiNode) -> UiNode {
+        if self.page_arrival == PageArrival::Arriving {
+            arrivals_in_place(&mut composed);
+        }
+        composed
     }
 
     /// What a one-column window fronts, and where an empty body's state is drawn. The list a
@@ -4129,6 +4160,18 @@ fn with_front(mut shell: UiNode, pane: NavPane) -> UiNode {
     shell
 }
 
+/// The banners of `tree` stand at rest in the frame they are first built in: a page comes with
+/// the banners it shows, so the page a person opens shows as it will stay.
+fn arrivals_in_place(tree: &mut UiNode) {
+    if tree.kind == crate::adapter::kind("Banner") {
+        tree.props
+            .insert("in_place".to_owned(), Value::Bool(true));
+    }
+    for child in &mut tree.children {
+        arrivals_in_place(child);
+    }
+}
+
 fn say(words: &Words) -> String {
     match words {
         Words::Plain(text) => text.clone(),
@@ -5093,6 +5136,8 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
         self.inner_mut().draw(ctx);
         self.save.seen();
+        // The page it opened has been drawn: from here its banners come and go as changes do.
+        self.page_arrival = PageArrival::Settled;
     }
 
     /// When the window next needs a frame by itself, its app saying nothing: a save under way
