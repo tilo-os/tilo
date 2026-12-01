@@ -166,20 +166,115 @@ fn ended(device: &runtime_portal::process_link::Descriptor) -> serde_json::Value
     }
 }
 
+const COPIER: &str = "so.tilo.copier";
+
+/// A file copied where the person asks, by the device: its window starts the copy and says how
+/// it ended.
+const COPIER_SOURCE: &str = r#"app so.tilo.copier "Copier" (icon: .hash, category: .utility)
+
+op "file.copy"
+
+type Copies {
+    job: Text = ""
+    said: Text = ""
+}
+
+root Copies
+
+default view bar for Copies
+
+/// What the device runs once the copy ended: what it said.
+action copied(c: Copies, j: host.Job) {
+    c.said = j.detail
+}
+
+/// Copy a file: the device runs it.
+action copy(c: Copies, ask: Text) {
+    match engine.start("file.copy", ask, done: j -> copied(c, j)) {
+        .ok(job) => {
+            c.job = job
+        }
+        .err(why) => {
+            c.said = why
+        }
+    }
+}
+
+view bar(c: Copies) {
+    std.page(c) {
+        section("Copying") {
+            ui.Text(c.said)
+        }
+    }
+}
+"#;
+
+/// The copier's engine: its work needs nothing of the app's own, so the device's engine host
+/// runs it, and the copy is made there.
+struct Copier;
+
+impl tilolang_engine::Provider for Copier {
+    fn jobs(&self) -> &'static [tilolang_engine::JobOp] {
+        const JOBS: &[tilolang_engine::JobOp] = &[tilolang_engine::JobOp::new(
+            "file.copy",
+            tilolang_engine::Needs::NOTHING,
+        )];
+        JOBS
+    }
+
+    fn call(&self, op: &str, _input: &str) -> Result<String, String> {
+        Err(format!("no call `{op}`"))
+    }
+
+    fn start(
+        &self,
+        _job: &str,
+        _op: &str,
+        input: &str,
+        moved: tilolang_engine::JobSink,
+    ) -> Result<(), String> {
+        let ask: serde_json::Value = serde_json::from_str(input).map_err(|e| e.to_string())?;
+        let (from, to) = (
+            ask["from"].as_str().unwrap_or_default(),
+            ask["to"].as_str().unwrap_or_default(),
+        );
+        moved.moved(tilolang_engine::State::Running, serde_json::json!({}));
+        match std::fs::copy(from, to) {
+            Ok(bytes) => moved.moved(
+                tilolang_engine::State::Done,
+                serde_json::json!({ "bytes": bytes }),
+            ),
+            Err(error) => moved.moved(
+                tilolang_engine::State::Failed,
+                serde_json::json!({ "why": error.to_string() }),
+            ),
+        }
+        Ok(())
+    }
+
+    fn cancel(&self, _job: &str) -> bool {
+        false
+    }
+}
+
 #[test]
-fn a_backup_runs_to_its_end_after_its_window_and_process_closed() {
+fn a_device_job_runs_to_its_end_after_its_window_and_process_closed() {
     let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     let device = device();
+    tilolang_engine::register(COPIER, Arc::new(Copier));
     let folders = tempfile::tempdir().unwrap();
-    let (source, destination) = (folders.path().join("Photos"), folders.path().join("Kept"));
-    std::fs::create_dir_all(&source).unwrap();
-    std::fs::create_dir_all(&destination).unwrap();
-    std::fs::write(source.join("beach.jpg"), b"the sea").unwrap();
-
-    // The person starts a backup in Backups' window.
-    let (app, bundle) = shipped(&shipped_dir().join("backups"));
+    let (source, destination) = (
+        folders.path().join("beach.jpg"),
+        folders.path().join("Kept beach.jpg"),
+    );
+    std::fs::write(&source, b"the sea").unwrap();
+    let compiled = compile(COPIER_SOURCE, &tilolang::IdsLock::new(), &[])
+        .unwrap_or_else(|diagnostics| panic!("the copier compiles: {diagnostics:?}"));
+    let bundle = Bundle::new(&compiled, []);
     let bus = Rc::<Bus>::default();
-    let route = RouteSpec::app(&app, uuid::Uuid::new_v4());
+    let route = RouteSpec::app(COPIER, uuid::Uuid::new_v4());
+
+    // The person starts a copy in the app's window.
     let mut first = TilolangProcess::new(wake());
     let (mut window, _, _) = instance_on(
         &mut first,
@@ -191,28 +286,30 @@ fn a_backup_runs_to_its_end_after_its_window_and_process_closed() {
     );
     settle(&mut first, &mut window);
     let ask = serde_json::json!({
-        "source": source.display().to_string(),
-        "destination": destination.display().to_string(),
-        "policy_hourly": 1, "policy_daily": 1, "policy_weekly": 1, "policy_monthly": 1,
+        "from": source.display().to_string(),
+        "to": destination.display().to_string(),
     });
-    invoke(
-        &first,
-        "start_work",
-        vec![Value::text("backup"), Value::text(ask.to_string())],
-    );
+    invoke(&first, "copy", vec![Value::text(ask.to_string())]);
     settle(&mut first, &mut window);
     // The device is asked to run it, with what the app runs once it ends.
     let FromProcess::EngineStart(job) = said(&device) else {
-        panic!("the device is asked to run the backup");
+        panic!(
+            "the device is asked to run the copy: {}",
+            root_text(&first, "said")
+        );
     };
     assert!(job.job.starts_with(UNDER), "{}", job.job);
-    assert!(!job.here, "a backup needs nothing of the app's own");
+    assert!(!job.here, "a copy needs nothing of the app's own");
     assert!(
         job.handlers.get("done").is_some_and(|done| !done.is_null()),
         "the start named its end: {}",
         job.handlers
     );
     assert_eq!(root_text(&first, "job"), job.job);
+    assert!(
+        !destination.exists(),
+        "nothing is copied in the app's process"
+    );
 
     // The window closes, and the app's process with it.
     drop(window);
@@ -224,10 +321,11 @@ fn a_backup_runs_to_its_end_after_its_window_and_process_closed() {
     engines::run(&job);
     let ended = ended(&device);
     drop(device);
-    assert_eq!(ended["state"], "done", "the backup ran: {ended}");
-    assert!(
-        std::fs::read_dir(&destination).unwrap().next().is_some(),
-        "the snapshot was written"
+    assert_eq!(ended["state"], "done", "the copy ran: {ended}");
+    assert_eq!(
+        std::fs::read(&destination).unwrap(),
+        b"the sea",
+        "the copy was written"
     );
 }
 
