@@ -123,23 +123,25 @@ impl Bands {
 }
 
 impl ListModel for Bands {
-    type Key = usize;
+    /// A band by the columns it is cut at and its place: at another column count the same place
+    /// holds other cards, a row the list measures anew rather than one it knows the height of.
+    type Key = (usize, usize);
 
     fn len(&self) -> usize {
         let columns = self.columns.get().max(1);
         self.rows.borrow().len().div_ceil(columns)
     }
 
-    fn key_at(&self, index: usize) -> Option<usize> {
-        (index < self.len()).then_some(index)
+    fn key_at(&self, index: usize) -> Option<(usize, usize)> {
+        (index < self.len()).then_some((self.columns.get().max(1), index))
     }
 
-    fn index_of(&self, key: &usize) -> Option<usize> {
-        (*key < self.len()).then_some(*key)
+    fn index_of(&self, &(columns, index): &(usize, usize)) -> Option<usize> {
+        (columns == self.columns.get().max(1) && index < self.len()).then_some(index)
     }
 
     /// The cards of the bands the list shows are what the host is asked to render.
-    fn request_range(&mut self, range: Range<usize>, _open: Option<&usize>) {
+    fn request_range(&mut self, range: Range<usize>, _open: Option<&(usize, usize)>) {
         let columns = self.columns.get().max(1);
         let len = self.rows.borrow().len();
         let start = range.start.saturating_mul(columns).min(len);
@@ -162,7 +164,7 @@ impl ListModel for Bands {
         Arrival::Ready(())
     }
 
-    fn poll_changes(&mut self) -> Vec<ListModelChange<usize>> {
+    fn poll_changes(&mut self) -> Vec<ListModelChange<(usize, usize)>> {
         let columns = self.columns.get().max(1);
         let changed = self.seen.get() != columns;
         self.seen.set(columns);
@@ -381,7 +383,7 @@ impl Described for MediaGrid {
                 let list = VirtualList::new(
                     model,
                     BAND_ESTIMATE,
-                    move |bands: &Bands, index: usize, _key: &usize| {
+                    move |bands: &Bands, index: usize, _key: &(usize, usize)| {
                         build_band(bands, index, gap, &swept)
                     },
                 )

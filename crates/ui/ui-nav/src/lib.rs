@@ -2435,8 +2435,11 @@ impl NavShell {
     }
 
     /// The person chose a destination in the sidebar or a row of the
-    /// overview: a narrow window moves on to what they chose.
+    /// overview: a narrow window moves on to what they chose. Whether that
+    /// moved a pane; a wide window, which already shows every pane, only
+    /// remembers the choice for a later collapse.
     fn follow_navigation(&mut self) -> bool {
+        let before = (self.front_pane(), self.is_sidebar_open());
         let from_sidebar = self
             .sidebar
             .as_deref_mut()
@@ -2478,7 +2481,7 @@ impl NavShell {
         {
             self.show(NavPane::Content);
         }
-        from_sidebar || from_rail || from_overview
+        (self.front_pane(), self.is_sidebar_open()) != before
     }
 
     /// Advance the slides to this frame's time.

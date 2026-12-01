@@ -2243,6 +2243,18 @@ impl Widget for MediaGrid {
         }
     }
 
+    /// A hosted grid's list measures the bands it lays out for the first time within the solve
+    /// and places them where those heights put them, as a list on its own does.
+    fn style_laid_out(
+        &mut self,
+        styles: &mut taffy::Restyle<'_>,
+        laid: &taffy::LayoutOutput,
+    ) -> bool {
+        self.inner
+            .as_mut()
+            .is_some_and(|inner| inner.style_laid_out(styles, laid))
+    }
+
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
         if let Some(inner) = self.inner.as_mut() {
             inner.apply_layout(taffy, node, origin);
