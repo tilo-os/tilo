@@ -36,6 +36,12 @@ const KEPT_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 /// host that answers again is reached within seconds rather than a call's deadline.
 const ENTER_WITHIN: std::time::Duration = super::services::ENTER_WITHIN;
 
+/// How long the device keeping the person's own workspace has to let this device in: the reach
+/// the protocol gives entering that workspace, which a first join over a relay may take. A device
+/// that has gone away, as one does once it handed the workspace a login named to this one, is said
+/// to be away after it rather than waited on for as long as reaching it takes.
+const LET_IN_WITHIN: std::time::Duration = tilo_server_protocol::entering::ENTERING_DEADLINE;
+
 /// The server this device enters its person's workspaces through, once it knows one.
 pub(crate) struct Home {
     workspaces: Arc<ServiceWorkspaces>,
@@ -43,8 +49,9 @@ pub(crate) struct Home {
     /// The device the ticket this computer logged in with made of it, while this daemon runs.
     entered: Option<Device>,
     found: Mutex<Option<Device>>,
-    /// Set once this device wrote the person's list from what it knows of their workspaces.
-    listed: tokio::sync::OnceCell<()>,
+    /// Set once this device wrote the person's list from what it knows of their workspaces: held
+    /// while it writes, so one write runs at a time.
+    listed: Arc<tokio::sync::Mutex<bool>>,
     /// What this device's home knows of the person's own workspace here.
     taken: tokio::sync::Mutex<Taken>,
 }
@@ -78,7 +85,7 @@ impl Home {
             cert,
             entered,
             found: Mutex::new(None),
-            listed: tokio::sync::OnceCell::new(),
+            listed: Arc::default(),
             taken: tokio::sync::Mutex::default(),
         }
     }
@@ -103,8 +110,11 @@ impl Home {
             };
             self.found.lock_recover().get_or_insert(found).clone()
         };
-        let _ = self.enter_person_workspace(&found).await;
-        self.list_here(&found);
+        // The list is written into the person's own workspace, so only once it is here: taking it
+        // in is asked through the one gate above, never again beside it.
+        if self.enter_person_workspace(&found).await {
+            self.list_here(&found);
+        }
         Some(found)
     }
 
@@ -148,23 +158,29 @@ impl Home {
         held
     }
 
-    /// Write the person's list of their workspaces here, once, when this device keeps their root
-    /// and so is the one that writes it: the workspace its login named, as the server keeps it,
-    /// and every workspace its copy records them in. A server that keeps their own workspace
-    /// cannot write the list, so their other devices would read none.
+    /// Write the person's list of their workspaces here, once it is written, when this device
+    /// keeps their root and so is the one that writes it: the workspace its login named, as the
+    /// server keeps it, and every workspace its copy records them in. A server that keeps their
+    /// own workspace cannot write the list, so their other devices would read none.
     ///
-    /// The list is kept in the person's own workspace, which [`Self::get`] takes in from the
-    /// server the login names before this runs: writing it is one change to a copy, so it runs
-    /// beside the answer this home gives and a caller waiting on this device is never held
-    /// behind it.
+    /// The list is kept in the person's own workspace, which [`Self::get`] has taken in before
+    /// this runs: writing it is one change to a copy, so it runs beside the answer this home gives
+    /// and a caller waiting on this device is never held behind it. A write that did not happen is
+    /// asked again by the next [`Self::get`].
     fn list_here(&self, device: &Device) {
-        if !self.cert.capabilities.can_admit_devices || self.listed.set(()).is_err() {
+        if !self.cert.capabilities.can_admit_devices {
             return;
         }
+        let listed = Arc::clone(&self.listed);
         let workspaces = Arc::clone(&self.workspaces);
         let cert = self.cert.clone();
         let device = device.clone();
-        tokio::spawn(async move { list_the_persons_workspaces(workspaces, cert, device).await });
+        tokio::spawn(async move {
+            let mut listed = listed.lock().await;
+            if !*listed {
+                *listed = list_the_persons_workspaces(workspaces, cert, device).await;
+            }
+        });
     }
 
     /// [`Self::get`] for a thread that does not drive the app runtime: it waits on the copy's
@@ -338,41 +354,82 @@ async fn entered_here(
 
 /// Write the person's list of their workspaces here, once this device holds a copy of their own
 /// workspace: the workspace its login named, as the server keeps it, and every workspace its copy
-/// records them in.
+/// records them in. Whether it was written: not while their own workspace is not here, nor when a
+/// write failed.
 async fn list_the_persons_workspaces(
     workspaces: Arc<ServiceWorkspaces>,
     cert: DeviceCert,
     device: Device,
-) {
+) -> bool {
     let copies = workspaces.copies();
     let person = cert.user_public_key;
     let own = tilo_server_protocol::servers::person_workspace_id(&person);
     if copies.state(&own).await.is_none() && !taken_in(&workspaces, &device, &own).await.1 {
-        return;
+        return false;
     }
     let name = device
         .workspace_name
         .as_deref()
         .map(str::trim)
         .filter(|name| !name.is_empty());
-    if let Some(name) = name {
-        copies.list_for(&person, &device.workspace, name).await;
-    }
-    copies.list_known_for(&person).await;
+    // Written only where no write failed: one that did is written again by the next listing.
+    let named = match name {
+        Some(name) => copies
+            .listing_landed(&person, &device.workspace, name)
+            .await
+            .is_some(),
+        None => true,
+    };
+    let known = copies.list_known_for(&person).await;
+    named && known
 }
 
 /// Why the person's own workspace, by its key, did not take this device in, the last time it was
 /// asked: what a device's view shows while it waits for that workspace. Gone once it is taken in.
-static REFUSED: Mutex<std::collections::BTreeMap<String, String>> =
+static REFUSED: Mutex<std::collections::BTreeMap<String, Refusal>> =
     Mutex::new(std::collections::BTreeMap::new());
 
-/// Why the person's own workspace `own` did not take this device in the last time it was asked,
-/// when it did not.
-pub(crate) fn refusal(own: &str) -> Option<String> {
-    REFUSED.lock_recover().get(own).cloned()
+/// Why the person's own workspace did not take this device in.
+#[derive(Clone, Debug)]
+enum Refusal {
+    /// The device keeping it did not answer within [`LET_IN_WITHIN`]: named as its certificate
+    /// names it, which is how the person named it.
+    Away { device: String },
+    /// What the device keeping it, or the way to it, answered.
+    Said(String),
 }
 
-fn refused(own: &str, why: Option<String>) {
+impl Refusal {
+    /// The refusal in the person's words, as their device shows it.
+    fn worded(&self) -> crate::in_process::OwnRefused {
+        let (title, words) = match self {
+            Self::Away { device } if device.trim().is_empty() => (
+                "own-workspace-device-away-title",
+                crate::i18n::t("own-workspace-device-away-unnamed"),
+            ),
+            Self::Away { device } => (
+                "own-workspace-device-away-title",
+                crate::i18n::t_args(
+                    "own-workspace-device-away",
+                    &[("device", device.as_str().into())],
+                ),
+            ),
+            Self::Said(said) => ("own-workspace-refused-title", said.clone()),
+        };
+        crate::in_process::OwnRefused {
+            title: crate::i18n::t(title),
+            words,
+        }
+    }
+}
+
+/// Why the person's own workspace `own` did not take this device in the last time it was asked,
+/// when it did not, in the person's words.
+pub(crate) fn refusal(own: &str) -> Option<crate::in_process::OwnRefused> {
+    REFUSED.lock_recover().get(own).map(Refusal::worded)
+}
+
+fn refused(own: &str, why: Option<Refusal>) {
     let mut refused = REFUSED.lock_recover();
     match why {
         Some(why) => refused.insert(own.to_owned(), why),
@@ -388,16 +445,38 @@ fn refused(own: &str, why: Option<String>) {
 /// Answers whether the server took this device in, and whether the copy it brings is here: a
 /// device the server admitted is not entered again for the copy, which comes over the link the
 /// admission names.
+///
+/// The device keeping it has [`LET_IN_WITHIN`] to let this one in, else it is away: said so in
+/// the person's words, and asked again by the next attempt.
 async fn taken_in(workspaces: &Arc<ServiceWorkspaces>, device: &Device, own: &str) -> (bool, bool) {
-    let entered = match entered_here(workspaces, device).await {
-        Ok(entered) => entered,
-        Err(why) => {
+    let deadline = tokio::time::sleep(LET_IN_WITHIN).deadline();
+    let away = || {
+        tracing::warn!(
+            workspace = %own,
+            device = %hex::encode(&device.server_cert.device_public_key[..4]),
+            within_s = LET_IN_WITHIN.as_secs(),
+            "the device keeping the person's own workspace did not let this one in in time"
+        );
+        refused(
+            own,
+            Some(Refusal::Away {
+                device: device.server_cert.device_label.clone(),
+            }),
+        );
+    };
+    let entered = match tokio::time::timeout_at(deadline, entered_here(workspaces, device)).await {
+        Ok(Ok(entered)) => entered,
+        Ok(Err(why)) => {
             tracing::warn!(
                 %why,
                 workspace = %own,
                 "the person's own workspace is not taken in from their server"
             );
-            refused(own, Some(format!("{why:#}")));
+            refused(own, Some(Refusal::Said(why)));
+            return (false, false);
+        }
+        Err(_) => {
+            away();
             return (false, false);
         }
     };
@@ -410,9 +489,9 @@ async fn taken_in(workspaces: &Arc<ServiceWorkspaces>, device: &Device, own: &st
     // this one in; or the workspace arrives here to keep, because the device that served it handed
     // it over while this one waited on it. The copy that arrived is this device's to serve, so
     // waiting on the device that let go of it says nothing about what this one holds: that wait is
-    // over, and it enters nothing.
-    let admitted = tokio::select! {
-        answer = entered.join(own) => match answer {
+    // over, and it enters nothing. A device that answers neither way within the deadline is away.
+    let answered = tokio::select! {
+        answer = entered.join(own) => Some(match answer {
             Ok(_) => {
                 refused(own, None);
                 true
@@ -423,18 +502,24 @@ async fn taken_in(workspaces: &Arc<ServiceWorkspaces>, device: &Device, own: &st
                     workspace = %own,
                     "the person's own workspace did not let this device in"
                 );
-                refused(own, Some(format!("{error:#}")));
+                refused(own, Some(Refusal::Said(format!("{error:#}"))));
                 false
             }
-        },
+        }),
         () = kept_here(workspaces, own) => {
             tracing::info!(
                 workspace = %own,
                 "the person's own workspace was handed to this device while it waited to join it"
             );
             refused(own, None);
-            true
+            Some(true)
         }
+        () = tokio::time::sleep_until(deadline) => None,
+    };
+    let Some(admitted) = answered else {
+        away();
+        entered.close();
+        return (false, false);
     };
     workspaces.hold(&entered).await;
     // The copy its entry brings is taken in over the link the admission named, so it is here a

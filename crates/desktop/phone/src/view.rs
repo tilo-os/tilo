@@ -611,7 +611,9 @@ impl Origin for PhoneOrigin {
             .filter(|workspace| seen.devices.signed_in && !crate::holds(&seen.devices, workspace));
         let held_back = waiting
             .filter(|workspace| seen.devices.own.as_deref() == Some(*workspace))
-            .and_then(|_| seen.devices.own_refused.clone())
+            .and_then(|_| seen.devices.own_refused.clone());
+        let (held_back_title, held_back) = held_back
+            .map(|refused| (refused.title, refused.words))
             .unwrap_or_default();
         let devices = serde_json::json!({
             "signed_in": seen.devices.signed_in,
@@ -620,6 +622,7 @@ impl Origin for PhoneOrigin {
             "picked": seen.picked,
             "waiting": waiting.is_some(),
             "held_back": held_back,
+            "held_back_title": held_back_title,
             "refused": seen.refused.unwrap_or_default(),
         });
         let apps = serde_json::json!({

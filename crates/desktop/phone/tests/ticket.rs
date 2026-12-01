@@ -79,9 +79,10 @@ fn a_phone_signs_in_with_a_ticket_and_sees_its_workspace_and_its_apps() {
     let devices = support::until("the phone keeps the person's own workspace", || {
         let devices = phone.devices().map_err(|error| format!("{error:#}"))?;
         let kept = devices.workspaces.iter().any(|kept| kept.key == own);
-        match (devices.own_refused.as_deref(), kept) {
+        match (devices.own_refused.as_ref(), kept) {
             (Some(why), _) => Err(format!(
-                "the person's own workspace did not take the phone in: {why}"
+                "the person's own workspace did not take the phone in: {}: {}",
+                why.title, why.words
             )),
             (None, true) => Ok(devices),
             (None, false) => Err(format!(

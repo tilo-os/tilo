@@ -17,6 +17,13 @@ other-devices-none = None of your other devices is known here.
 other-devices-unknown = None of your devices here is called { $device }. Your devices here: { $devices }.
 other-devices-name-workspace = { $device } is in more than one of your workspaces here. Name one with --workspace.
 
+# Why a device of the person's is not let into their own workspace: the device keeping it did not
+# answer. $device is that device as the person named it.
+own-workspace-device-away = Your server { $device } isn’t answering. Check that it’s on and connected to the internet.
+own-workspace-device-away-unnamed = Your server isn’t answering. Check that it’s on and connected to the internet.
+own-workspace-device-away-title = Can’t reach your server
+own-workspace-refused-title = Your workspace didn’t let this phone in
+
 # The layout's own actions, as the window manager of a workspace reads them.
 so-tilo-layout-read = Read the layout: the workspaces, strips and windows on it, the app and record each window shows, and the other workspaces the caller reaches here.
 so-tilo-layout-place = Open a window of an app on the layout, as the caller's: beside the window in front, on the record it names or the app's own. A record a window shows already stays where it is.

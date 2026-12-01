@@ -122,12 +122,25 @@ impl Workspaces {
     /// their own workspace: whether it wrote. A device that keeps no copy of it
     /// writes nothing, and neither does one keeping a copy another device hosts.
     pub async fn list_for(&self, person: &[u8; 32], workspace: &str, name: &str) -> bool {
+        self.listing_landed(person, workspace, name)
+            .await
+            .unwrap_or(false)
+    }
+
+    /// [`Self::list_for`], telling a write that failed from one there was no need for: `None`
+    /// where it failed, which is logged, else whether it wrote.
+    pub async fn listing_landed(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        name: &str,
+    ) -> Option<bool> {
         self.listed_for(person, workspace, name)
             .await
-            .unwrap_or_else(|error| {
+            .inspect_err(|error| {
                 tracing::warn!(%error, %workspace, "the person's list of workspaces was not written");
-                false
             })
+            .ok()
     }
 
     /// [`Self::list_for`], failing as the list's write failed: what a make of a workspace answers,
@@ -258,12 +271,17 @@ impl Workspaces {
 
     /// List every workspace this host records `person` in, one they made and one they were invited
     /// into, in their own list: what a device that founds their own workspace writes, so the list
-    /// is as complete as this host knows it.
+    /// is as complete as this host knows it. Whether none of those writes failed: one that did is
+    /// written again by the next listing.
     pub async fn list_known_for(&self, person: &[u8; 32]) -> bool {
+        let mut landed = true;
         for (workspace, name) in self.known_for(person).await {
-            self.list_for(person, &workspace, &name).await;
+            landed &= self
+                .listing_landed(person, &workspace, &name)
+                .await
+                .is_some();
         }
-        true
+        landed
     }
 
     /// The workspaces of `person`'s this server keeps, each with its signed address for it: what
@@ -541,6 +559,44 @@ mod tests {
                 assert!(
                     list.went(WorkspaceId::parse(&first).expect("an id")),
                     "and remembered as gone"
+                );
+            })
+            .expect("the list's writes run");
+    }
+
+    /// A write the list refuses is told from one there was no need for, so that whoever lists
+    /// the person's workspaces writes it again rather than counting it as written.
+    #[test]
+    fn a_refused_listing_is_not_counted_as_written() {
+        let root = tempfile::tempdir().expect("a state directory for the host");
+        let (key, cert) = hosting_device();
+        let desk = tilo_rt::app()
+            .block_on(test_host_holding(root.path(), &key, &cert, group_keys()))
+            .expect("the host runs");
+        let person = cert.user_public_key;
+        let workspace = uuid::Uuid::new_v4().to_string();
+        tilo_rt::app()
+            .block_on(async {
+                person_workspace::found_named_by_the_fixture(desk.workspaces())
+                    .await
+                    .expect("the person's own workspace is founded");
+                let copies = desk.workspaces();
+                assert_eq!(
+                    copies
+                        .listing_landed(&person, &person_workspace_id(&person), "Own")
+                        .await,
+                    Some(false),
+                    "their own workspace needs no entry"
+                );
+                assert_eq!(
+                    copies.listing_landed(&person, &workspace, "a\nname").await,
+                    None,
+                    "a name the list refuses fails the write"
+                );
+                assert_eq!(
+                    copies.listing_landed(&person, &workspace, "Named").await,
+                    Some(true),
+                    "written"
                 );
             })
             .expect("the list's writes run");

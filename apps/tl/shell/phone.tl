@@ -43,11 +43,7 @@ view phone() {
                     }
                 } else if listing or not mine.picked {
                     if mine.held_back != "" {
-                        ui.Banner(
-                            "Your workspace didn't let this phone in",
-                            message: mine.held_back,
-                            kind: .error,
-                        )
+                        ui.Banner(mine.held_back_title, message: mine.held_back, kind: .error)
                     } else if mine.waiting {
                         ui.Banner("Waiting for your workspace…", kind: .info)
                     }

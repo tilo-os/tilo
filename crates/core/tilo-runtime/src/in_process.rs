@@ -43,7 +43,17 @@ pub struct Devices {
     pub own: Option<String>,
     /// Why the person's own workspace did not take this device in the last time it was asked,
     /// while it has not.
-    pub own_refused: Option<String>,
+    pub own_refused: Option<OwnRefused>,
+}
+
+/// Why the person's own workspace did not take this device in, in the person's words: what the
+/// device's view shows while it waits for that workspace.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct OwnRefused {
+    /// What happened, in a few words: the device keeping it is away, or it refused.
+    pub title: String,
+    /// What the device keeping it answered, or which device is away and what to do.
+    pub words: String,
 }
 
 /// One of the person's workspaces, keyed as the shell's layout keys its workspaces.

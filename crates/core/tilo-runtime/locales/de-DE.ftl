@@ -17,6 +17,13 @@ other-devices-none = Hier ist keines deiner anderen Geräte bekannt.
 other-devices-unknown = Keines deiner Geräte hier heißt { $device }. Deine Geräte hier: { $devices }.
 other-devices-name-workspace = { $device } ist hier in mehr als einem deiner Arbeitsbereiche. Nenne einen mit --workspace.
 
+# Warum ein Gerät der Person nicht in ihren eigenen Arbeitsbereich gelassen wird: das Gerät, das
+# ihn hält, antwortet nicht. $device ist dieses Gerät, wie die Person es genannt hat.
+own-workspace-device-away = Dein Server { $device } antwortet nicht. Prüfe, ob er eingeschaltet und mit dem Internet verbunden ist.
+own-workspace-device-away-unnamed = Dein Server antwortet nicht. Prüfe, ob er eingeschaltet und mit dem Internet verbunden ist.
+own-workspace-device-away-title = Dein Server ist nicht erreichbar
+own-workspace-refused-title = Dein Arbeitsbereich hat dieses Telefon nicht hereingelassen
+
 # Die eigenen Aktionen des Layouts, wie das Fensterverwaltung eines Workspace sie liest.
 so-tilo-layout-read = Lies das Layout: die Workspaces, Streifen und Fenster darauf, die App und den Record, die jedes Fenster zeigt, und die anderen Workspaces, die der Aufrufer hier erreicht.
 so-tilo-layout-place = Öffne ein Fenster einer App im Layout, als das des Aufrufers: neben dem vordersten Fenster, auf dem Record, das es nennt, oder dem der App eigenen. Ein Record, den ein Fenster bereits zeigt, bleibt, wo er ist.

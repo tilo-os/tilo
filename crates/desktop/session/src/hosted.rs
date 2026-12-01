@@ -285,6 +285,9 @@ pub struct DevicesReading {
     /// Why that workspace's host did not let this device in, while it waits.
     #[serde(default)]
     pub held_back: String,
+    /// What `held_back` says in a few words, as its banner's title.
+    #[serde(default)]
+    pub held_back_title: String,
     /// Why the last login or revocation failed, in the words of whoever
     /// refused it; empty when it did not.
     #[serde(default)]

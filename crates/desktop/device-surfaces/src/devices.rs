@@ -203,6 +203,10 @@ pub struct DevicesView {
     /// did not refuse.
     #[serde(default)]
     pub held_back: String,
+    /// What [`Self::held_back`] says in a few words, as its banner's title: the device keeping
+    /// that workspace is away, or it refused; empty when it did not refuse.
+    #[serde(default)]
+    pub held_back_title: String,
     /// Why the last login or revocation failed, in the words of whoever refused it; empty when it
     /// did not.
     #[serde(default)]
