@@ -393,11 +393,14 @@ action new_tasks(
 ) -> List<Task> (icon: .plus, label: "New tasks", did: "added tasks") {
     require not titles.any(title -> title.trim().is_empty()) "A task needs a title"
     require items.all(item -> named_tree(item)) "A task needs a title"
-    let made: List<Task> = []
+    // The tasks the titles make are read once from the place they land in, after the loop: a
+    // list grown item by item in the loop (`[made, [one]].flat_map(x -> x)`) copies what stands
+    // already on every item, so a batch of a thousand tasks costs a million copies.
+    let first = tasks.numbers
     for title in titles {
         tasks.numbers += 1
         let status: Status = if done { .done } else { .backlog }
-        let one = tasks.items.insert(
+        tasks.items.insert(
             Task(
                 number: tasks.numbers,
                 title: title.trim(),
@@ -406,8 +409,10 @@ action new_tasks(
                 done: done,
             ),
         )
-        made = [made, [one]].flat_map(x -> x)
     }
+    // A filter of a collection answers the collection it reads: the list the action answers is
+    // the items themselves, read once.
+    let made: List<Task> = tasks.items.filter(x -> x.number > first).map(x -> x)
     // The trees in the order each task is made, each naming the task over it by its place
     // among the trees' tasks: -1 at the top, else the place of the task it goes under. The
     // titles stand first in `made`, so the trees' places count on from theirs.

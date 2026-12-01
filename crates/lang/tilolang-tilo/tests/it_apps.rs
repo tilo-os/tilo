@@ -40,6 +40,7 @@ mod may_read;
 mod notebook_order;
 mod notes;
 mod reflection;
+mod seed;
 mod settings_about;
 mod settings_devices;
 mod settings_displays;
