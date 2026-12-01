@@ -93,20 +93,25 @@ impl App {
             // says. A field's value is what a screen reader reads of it; its hint is the
             // description beside that value. The words are the field itself: a press on them
             // lands in the field, as a person's pointer on them does.
+            //
+            // A table's cell is named by its column and shows its value: the words a person reads
+            // in the row are found as the cell's, as a field's typed words are.
             if matches!(
                 described.role(),
-                crate::accesskit::Role::TextInput | crate::accesskit::Role::MultilineTextInput
+                crate::accesskit::Role::TextInput
+                    | crate::accesskit::Role::MultilineTextInput
+                    | crate::accesskit::Role::Cell
             ) {
                 // A single-line field's typed words are its value; a wrapping field's body is
                 // read in the field, not as a control of its own. Either shows its hint while
                 // it is empty.
-                let value = if described.role() == crate::accesskit::Role::TextInput {
+                let value = if described.role() == crate::accesskit::Role::MultilineTextInput {
+                    None
+                } else {
                     described
                         .value()
                         .map(str::trim)
                         .filter(|shown| !shown.is_empty())
-                } else {
-                    None
                 };
                 let shown = value.or_else(|| {
                     described

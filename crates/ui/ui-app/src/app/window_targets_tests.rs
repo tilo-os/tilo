@@ -211,6 +211,49 @@ fn a_field_shows_its_value_and_its_hint_where_it_stands() {
     assert_eq!(name.actions, vec![TargetAction::Activate]);
 }
 
+/// A table's cells are read by the words they show, as a person reads the row: a query's result
+/// is found by its values, not only by its column's name.
+#[test]
+fn a_tables_cells_are_found_by_the_words_they_show() {
+    use crate::widget::data_table::{ColumnDef, ColumnWidth, DataTable};
+    struct Note {
+        id: String,
+        body: String,
+    }
+    let columns = vec![
+        ColumnDef::new("id", "id", ColumnWidth::Flex(1.0)).with_text(|row: &Note| row.id.clone()),
+        ColumnDef::new("body", "body", ColumnWidth::Flex(1.0))
+            .with_text(|row: &Note| row.body.clone()),
+    ];
+    let mut table = DataTable::new(columns).with_viewport(200.0, 36.0);
+    table.set_rows(
+        [("1", "first"), ("2", "second")]
+            .into_iter()
+            .map(|(id, body)| Note {
+                id: id.to_owned(),
+                body: body.to_owned(),
+            })
+            .collect(),
+    );
+    let mut app = app_with_root(crate::State::new(), Box::new(table));
+    layout(&mut app);
+    let (app_side, mut shell) = UnixStream::pair().unwrap();
+    app.floating.client = Some(FloatingSurfaceServiceClient::from_stream(app_side).unwrap());
+    let targets = described(&mut app, &mut shell).expect("the window describes what it shows");
+    let shown: Vec<&str> = targets.iter().map(|target| target.name.as_str()).collect();
+    for value in ["first", "second"] {
+        let cell = targets
+            .iter()
+            .find(|target| target.name == value && target.role == "Cell")
+            .unwrap_or_else(|| panic!("the cell showing {value:?} is found by it: {shown:?}"));
+        assert!(
+            cell.rect[2] > cell.rect[0] && cell.rect[3] > cell.rect[1],
+            "the words stand where their cell is drawn: {:?}",
+            cell.rect
+        );
+    }
+}
+
 /// A field answers to the words it shows, not only the name beside it: pressing the hint an
 /// empty field shows, or the text it holds, puts the keyboard in the field itself, as a person's
 /// pointer on those words does.
