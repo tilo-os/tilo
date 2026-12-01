@@ -325,13 +325,16 @@ tilo_vm() {
 
 # Send one HMP monitor command to the running VM, print its reply.
 hmp() {
+  # A command answers in milliseconds when QEMU's loop is running: a monitor
+  # that stops answering must fail the step that asked it, never hold the job
+  # to its own timeout with no account of where it stood.
   # The monitor socket is on the host-visible TILO_RUN mount. Prefer the host's
   # socat even when QEMU itself lives in a distrobox; entering the container for
   # every individual key made a login take minutes instead of seconds.
   if command -v socat >/dev/null 2>&1; then
-    printf '%s\n' "$1" | socat - "unix:$TILO_MON"
+    printf '%s\n' "$1" | timeout 15 socat - "unix:$TILO_MON"
   else
-    inenv "printf '%s\n' \"$1\" | socat - 'unix:$TILO_MON'"
+    inenv "printf '%s\n' \"$1\" | timeout 15 socat - 'unix:$TILO_MON'"
   fi
 }
 

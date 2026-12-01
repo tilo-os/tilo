@@ -47,12 +47,19 @@ export TILO_DISK="$TILO_RUN/disk.qcow2"
 
 # What the run was doing when it failed, and the sentence a `die` gave. The
 # last lines of a failed run repeat them after every dump, so a red names its
-# own cause instead of ending in whichever journal the cleanup read last.
+# own cause instead of ending in whichever journal the cleanup read last. Each
+# step is also said when it starts, so a run that has to be killed leaves the
+# step it was in as its last line.
 step='created the overlay disk'
 cause=''
-at() { step="$*"; }
+at() { step="$*"; note "at: $*"; }
 die() { cause="$*"; printf 'installed desktop: %s\n' "$*" >&2; exit 1; }
 note() { printf 'installed desktop: %s\n' "$*" >&2; }
+# No guest command holds the check to its whole timeout: a guest that stops
+# answering fails the step it was in, within this bound, and the cleanup below
+# dumps what it was waiting on. A step that genuinely needs longer says so at
+# its own call (`TILO_SSH_BOUND=...`).
+export TILO_SSH_BOUND="${TILO_SSH_BOUND:-900}"
 # The failure's own account: the user's journal, and the sign-in side of it,
 # which is greetd's and the greeter's rather than the signed-in person's.
 session_journal() {
@@ -123,6 +130,9 @@ cleanup() {
 }
 sampler=
 trap cleanup EXIT
+# A check that ends the run (its timeout) still leaves the same account: exit
+# through the cleanup so the guest's journals and the step it was in are kept.
+trap 'TILO_SSH_BOUND=20; exit 124' TERM INT
 
 "$vm" tool qemu-img create -f qcow2 -F qcow2 -b "$base" "$TILO_DISK" >/dev/null
 at 'booting the guest'
@@ -230,7 +240,7 @@ at 'the painted desktop after sign-in'
 # journal times each answer (`a sign-in was answered`), so this one stands beside
 # the sign-in above as the second.
 at 'the sign-in a person makes again'
-repeat=$("$vm" ssh "printf '%s\n' '$TILO_PASS' | sudo -S -p '' /usr/bin/tilo do seats#signed-in 'uid=1000' --json") \
+repeat=$(TILO_SSH_BOUND=180 "$vm" ssh "printf '%s\n' '$TILO_PASS' | sudo -S -p '' /usr/bin/tilo do seats#signed-in 'uid=1000' --json") \
   || die "the sign-in a person makes again was refused"
 grep -q '"token"' <<<"$repeat" \
   || die "a sign-in again answered no token for the person's shell: $repeat"
@@ -251,7 +261,7 @@ at 'the identity ceremony'
 for attempt in $(seq 1 60); do
   # The account's person, in the store the account keeps (identity/accounts/<uid>), and the
   # certified chain in the device's identity root.
-  "$vm" ssh 'test -n "$(ls "$HOME"/.config/tilo/identity/accounts/"$(id -u)"/identity-*.json 2>/dev/null)" && test -n "$(ls /var/lib/tilo/device/certs/*.bin 2>/dev/null)"' && break
+  TILO_SSH_BOUND=30 "$vm" ssh 'test -n "$(ls "$HOME"/.config/tilo/identity/accounts/"$(id -u)"/identity-*.json 2>/dev/null)" && test -n "$(ls /var/lib/tilo/device/certs/*.bin 2>/dev/null)"' && break
   if [ "$attempt" = 60 ]; then
     "$vm" serial | tail -120
     session_journal
