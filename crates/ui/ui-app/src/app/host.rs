@@ -704,6 +704,7 @@ fn run_layout_pass(
     let _ = app.reveal_asked();
     // Every edge laid out in this pass lands on one of this display's pixels.
     let _grid = tilo_ui_base::widget::layout::enter_device_scale(f64::from(scale_factor));
+    let _room = enter_window_room(width, height, scale_factor);
     let result = lay_out_window(
         app,
         root_node,
@@ -717,6 +718,18 @@ fn run_layout_pass(
         tilo_ui_base::widget::note_layout_moved();
     }
     result
+}
+
+/// Build and lay out in the window's room ([`tilo_ui_base::widget::layout::layout_room`]): its
+/// size in logical pixels, from its `width` and `height` in device pixels at `scale_factor`.
+pub(crate) fn enter_window_room(
+    width: u32,
+    height: u32,
+    scale_factor: f32,
+) -> tilo_ui_base::widget::layout::LayoutRoomGuard {
+    let (width, height) =
+        tilo_ui_base::scale::logical_size((width, height), f64::from(scale_factor));
+    tilo_ui_base::widget::layout::enter_layout_room(vello::kurbo::Size::new(width, height))
 }
 
 /// [`run_layout_pass`] of the window's own widgets.

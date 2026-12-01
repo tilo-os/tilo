@@ -1698,7 +1698,7 @@ pub struct MediaGrid {
 
     /// The columns a host-rendered grid shows, written where the grid is laid out: the list's
     /// rows are bands of this many cards.
-    columns: Option<Rc<Cell<usize>>>,
+    columns: Option<Rc<crate::widget::virtual_list::GridColumns>>,
 
     /// Every card's item, by the place it stands in: what a range of cards reports.
     pub(crate) order: Rc<std::cell::RefCell<Vec<Option<tilo_ui_base::component::ResourceId>>>>,
@@ -1762,7 +1762,7 @@ impl MediaGrid {
 
     /// The cell the host-rendered grid keeps its column count in, so its list builds a row of
     /// that many cards as it shows it.
-    pub(crate) fn set_columns(&mut self, columns: Rc<Cell<usize>>) {
+    pub(crate) fn set_columns(&mut self, columns: Rc<crate::widget::virtual_list::GridColumns>) {
         self.columns = Some(columns);
     }
 
@@ -2136,6 +2136,17 @@ impl Widget for MediaGrid {
             self.extent = self.size.extent(theme);
             self.column_gap = f64::from(rhythm.section);
             self.row_gap = f64::from(rhythm.group);
+            // The cards a line holds follow from the grid's width, which only its solve says:
+            // before its first, it holds what the window's width would, so the cards mounted
+            // for it are enough at whatever width the solve gives it.
+            if let Some(columns) = &self.columns {
+                columns.set_gap(self.column_gap);
+                if self.rect.width() <= 0.0
+                    && let Some(room) = tilo_ui_base::widget::layout::layout_room()
+                {
+                    columns.set_count(self.columns_for_width(room.width));
+                }
+            }
         }
         if let Some(inner) = self.inner.as_mut() {
             let node = inner.build_layout(taffy, theme, node_map);
@@ -2226,8 +2237,8 @@ impl Widget for MediaGrid {
         if let Some(inner) = self.inner.as_mut() {
             if let taffy::AvailableSpace::Definite(width) = width {
                 let count = card_columns(f64::from(width), self.extent, self.column_gap).max(1);
-                if let Some(cell) = &self.columns {
-                    cell.set(count);
+                if let Some(columns) = &self.columns {
+                    columns.set_count(count);
                 }
             }
             inner.style_for_width(styles, width, text);
@@ -2256,16 +2267,17 @@ impl Widget for MediaGrid {
     }
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
-        if let Some(inner) = self.inner.as_mut() {
-            inner.apply_layout(taffy, node, origin);
+        if self.inner.is_some() {
             // The width the grid was finally laid out at, not the space it was offered while
-            // the solve read it: a hosted grid's bands read how many columns fit here, and a
-            // width the solve measured without one leaves every band a single card wide.
+            // the solve read it: its list keeps its cards' heights for the columns that fit here.
             let rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
-            if let Some(cell) = &self.columns {
-                cell.set(self.columns_for_width(rect.width()).max(1));
+            if let Some(columns) = &self.columns {
+                columns.set_count(self.columns_for_width(rect.width()));
             }
             self.rect = rect;
+            if let Some(inner) = self.inner.as_mut() {
+                inner.apply_layout(taffy, node, origin);
+            }
             return;
         }
         self.rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);

@@ -423,6 +423,7 @@ impl<M: ListModel + 'static> VirtualList<M> {
         with_edges(edges: impl super::ListEdges + 'static);
         filling();
         fitting_rows();
+        in_grid(columns: Rc<super::GridColumns>);
         multi_select(enabled: bool);
         j_k_steps(enabled: bool);
         rows_paint_focus();

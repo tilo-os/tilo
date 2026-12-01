@@ -281,6 +281,16 @@ impl VirtualRows {
 
     pub(super) fn reconcile_mounted(&mut self) {
         let interaction = self.interaction;
+        self.keep_columns();
+        // A list as tall as the space it is given, not placed yet, holds the rows the window's
+        // height shows: the most it can be given, so the solve that places it lays out what it
+        // shows.
+        if self.fill_height
+            && self.rect.height() <= 0.0
+            && let Some(room) = tilo_ui_base::widget::layout::layout_room()
+        {
+            self.viewport.set_viewport(room.height);
+        }
         let range = self.mount_window();
         let window = range.clone();
         self.shape_tree(&range);

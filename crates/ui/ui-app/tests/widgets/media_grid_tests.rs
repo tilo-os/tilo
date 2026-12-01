@@ -1,0 +1,270 @@
+//! A grid of ten thousand cards a host renders: laid out in the columns its width holds in the
+//! solve that first lays it out, costing the cards on screen as it scrolls, and keeping the cards
+//! the person looks at where they are while someone else adds cards above them.
+
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+
+use tilo_ui_app::app::driver::Driver;
+use tilo_ui_app::headless::InspectionNode;
+use tilo_ui_app::widget::{MediaGrid, MediaGridProps};
+use tilo_ui_base::collection_transition::ListModelChange;
+use tilo_ui_base::component::{
+    BoundValue, Component, Described, Event, RowSource, SharedRows, Source, Value,
+};
+use tilo_ui_base::theme::Theme;
+use vello::kurbo::Rect;
+
+/// The cards a host holds, each titled by its key, and the changes to them since the grid last
+/// asked.
+struct Library {
+    keys: Vec<String>,
+    asked: Vec<Range<usize>>,
+    changes: Vec<ListModelChange<String>>,
+}
+
+impl Library {
+    fn add_at_start(&mut self, keys: &[&str]) {
+        for (at, key) in keys.iter().enumerate() {
+            self.keys.insert(at, (*key).to_owned());
+        }
+        self.changes.push(ListModelChange::RowsInserted {
+            index: 0,
+            count: keys.len(),
+        });
+    }
+}
+
+/// One card as the host renders it.
+struct Card<'a>(&'a str);
+
+impl Source for Card<'_> {
+    fn key(&self) -> &str {
+        self.0
+    }
+
+    fn prop(&mut self, name: &str) -> Option<Value> {
+        (name == "title").then(|| Value::Text(self.0.to_owned()))
+    }
+
+    fn event(&mut self, _name: &str) -> Event {
+        Event::None
+    }
+
+    fn binding(&mut self, _name: &str) -> Option<BoundValue> {
+        None
+    }
+
+    fn children(&mut self, _part: &str) -> Vec<tilo_ui_base::widget::Element> {
+        Vec::new()
+    }
+
+    fn components(
+        &mut self,
+        _part: &str,
+        _read: &mut dyn FnMut(&mut dyn Source) -> Result<(), String>,
+    ) -> Result<usize, String> {
+        Ok(0)
+    }
+}
+
+impl RowSource for Library {
+    fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    fn key_at(&self, index: usize) -> Option<String> {
+        self.keys.get(index).cloned()
+    }
+
+    fn index_of(&self, key: &str) -> Option<usize> {
+        self.keys.iter().position(|held| held == key)
+    }
+
+    fn request_range(&mut self, range: Range<usize>, _open: Option<String>) {
+        self.asked.push(range);
+    }
+
+    fn rendered(&self, _key: &str) -> bool {
+        true
+    }
+
+    fn read(
+        &mut self,
+        key: &str,
+        read: &mut dyn FnMut(&mut dyn Source) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        read(&mut Card(key))?;
+        Ok(true)
+    }
+
+    fn key_presenting(&self, _id: &str) -> Option<String> {
+        None
+    }
+
+    fn take_changes(&mut self) -> Vec<ListModelChange<String>> {
+        std::mem::take(&mut self.changes)
+    }
+
+    fn has_changes(&self) -> bool {
+        !self.changes.is_empty()
+    }
+}
+
+/// The grid as a view gives it: its cards the host's.
+struct Grid(SharedRows);
+
+impl Source for Grid {
+    fn key(&self) -> &str {
+        "library"
+    }
+
+    fn prop(&mut self, _name: &str) -> Option<Value> {
+        None
+    }
+
+    fn event(&mut self, _name: &str) -> Event {
+        Event::None
+    }
+
+    fn binding(&mut self, _name: &str) -> Option<BoundValue> {
+        None
+    }
+
+    fn children(&mut self, _part: &str) -> Vec<tilo_ui_base::widget::Element> {
+        Vec::new()
+    }
+
+    fn components(
+        &mut self,
+        _part: &str,
+        _read: &mut dyn FnMut(&mut dyn Source) -> Result<(), String>,
+    ) -> Result<usize, String> {
+        Ok(0)
+    }
+
+    fn rows(&mut self, part: &str) -> Option<SharedRows> {
+        (part == "items").then(|| Rc::clone(&self.0))
+    }
+}
+
+/// The cards shown, by title, where they stand.
+fn cards(window: &Driver) -> Vec<(String, Rect)> {
+    fn walk(node: &InspectionNode, out: &mut Vec<(String, Rect)>) {
+        if node.widget == "MediaCard"
+            && let Some(name) = node
+                .semantics
+                .as_ref()
+                .and_then(|access| access.name.clone())
+        {
+            let [x, y, w, h] = node.rect;
+            out.push((name, Rect::new(x, y, x + w, y + h)));
+        }
+        for child in &node.children {
+            walk(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&window.inspection().root, &mut out);
+    out
+}
+
+fn settle(window: &mut Driver) {
+    while window.frame_owed() {
+        let _ = window.poll_frame();
+    }
+}
+
+#[test]
+fn ten_thousand_cards_stand_in_columns_and_cost_what_shows() {
+    let library = Rc::new(RefCell::new(Library {
+        keys: (0..10_000).map(|card| format!("card {card}")).collect(),
+        asked: Vec::new(),
+        changes: Vec::new(),
+    }));
+    let rows: SharedRows = library.clone();
+    let props = MediaGridProps::from_source(&mut Grid(rows)).expect("the grid reads");
+    let solves = tilo_ui_base::widget::counts::read().solves;
+    let mut window = Driver::for_root(
+        tilo_ui_app::State::new(),
+        MediaGrid::from_props("library", props),
+        (1000, 700),
+        Theme::dark(),
+    );
+    settle(&mut window);
+    // The cards a line holds follow from the width the grid is laid out at, in the one solve that
+    // lays it out first.
+    assert_eq!(
+        tilo_ui_base::widget::counts::read().solves - solves,
+        1,
+        "the grid is laid out in one solve"
+    );
+    let shown = cards(&window);
+    let line = shown
+        .iter()
+        .take_while(|(_, rect)| (rect.y0 - shown[0].1.y0).abs() < 0.5)
+        .count();
+    assert!(line > 1, "a line holds several cards: {shown:?}");
+    for pair in shown[..line].windows(2) {
+        assert!(
+            pair[0].1.x1 <= pair[1].1.x0,
+            "a line's cards stand side by side"
+        );
+    }
+    assert!(
+        shown[line].1.y0 >= shown[0].1.y1,
+        "the next card starts the next line"
+    );
+    assert_eq!(shown[0].0, "card 0");
+    assert!(
+        shown.len() < 200,
+        "{} of 10,000 cards are built",
+        shown.len()
+    );
+    let asked: usize = library.borrow().asked.iter().map(Range::len).sum();
+    assert!(asked < 400, "the host is asked for {asked} cards");
+
+    // A long scroll builds what it shows and lets go of what it leaves.
+    window.hover_at(500.0, 350.0);
+    let mut most = 0_usize;
+    for _ in 0..150 {
+        window.scroll(0.0, -3.0);
+        settle(&mut window);
+        most = most.max(cards(&window).len());
+    }
+    assert!(most < 200, "at most {most} cards are built at once");
+    let shown = cards(&window);
+    assert!(
+        shown.iter().all(|(name, _)| name != "card 0"),
+        "the first cards are let go"
+    );
+
+    // Someone adds a line's worth of cards above the ones shown: those stay where they stand.
+    let seen = shown
+        .iter()
+        .find(|(_, rect)| rect.y0 >= 0.0 && rect.y1 <= 700.0)
+        .cloned()
+        .expect("a card in view");
+    let added = (0..line)
+        .map(|card| format!("new {card}"))
+        .collect::<Vec<_>>();
+    library
+        .borrow_mut()
+        .add_at_start(&added.iter().map(String::as_str).collect::<Vec<_>>());
+    // The host's change wakes the grid, whose next frame takes it.
+    assert!(window.frame_owed(), "the change asks for a frame");
+    settle(&mut window);
+    let after = cards(&window);
+    let moved = after
+        .iter()
+        .find(|(name, _)| *name == seen.0)
+        .expect("the card is still shown");
+    assert!(
+        (moved.1.y0 - seen.1.y0).abs() < 1.0 && (moved.1.x0 - seen.1.x0).abs() < 1.0,
+        "{} stays where it stood: {:?} then {:?}",
+        seen.0,
+        seen.1,
+        moved.1
+    );
+}

@@ -19,6 +19,11 @@ const REPLACE_AFTER_PX: f64 = 16_384.0;
 
 impl VirtualRows {
     pub(super) fn mount_window(&self) -> Range<usize> {
+        let window = self.window_to_mount();
+        self.whole_lines(window)
+    }
+
+    fn window_to_mount(&self) -> Range<usize> {
         let near = self.rows_to_hold();
         let mounted = self.mounted_range.clone();
         if self.mounted_covers(&near) {
@@ -128,6 +133,16 @@ impl VirtualRows {
 impl VirtualRows {
     pub(super) fn place_rows(&mut self, taffy: &mut impl Styles) {
         self.rows_beside_bar = self.keeps_bar_gutter();
+        let mounted = self
+            .mounted
+            .iter()
+            .map(|row| &row.key)
+            .collect::<std::collections::HashSet<_>>();
+        self.trims.retain(|key, _| mounted.contains(key));
+        if self.grid.is_some() {
+            self.place_cards(taffy);
+            return;
+        }
         let left = length(px(self.lead));
         let right = length(px(self.trailing_inset()));
         let places = self
@@ -160,6 +175,7 @@ impl VirtualRows {
                 .iter()
                 .find(|(grown, _)| *grown == key)
                 .map_or(item - band, |(_, motion)| motion.target() - band);
+            let trim = self.trims.get(&key).copied().unwrap_or_default();
             let Some(current) = taffy.style_of(child) else {
                 continue;
             };
@@ -170,7 +186,7 @@ impl VirtualRows {
                 left,
                 right,
                 top: length(px(top - bottom)),
-                bottom: length(px(item - band - shown)),
+                bottom: length(px(item - band - shown + trim)),
             };
             style.flex_shrink = 0.0;
             style.size.width = Dimension::auto();
@@ -208,10 +224,29 @@ impl VirtualRows {
             row.node = Some(child);
             children.push(child);
         }
-        if (self.viewport.offset() - self.layout_offset).abs() > REPLACE_AFTER_PX {
+        if self.grid.is_none()
+            && (self.viewport.offset() - self.layout_offset).abs() > REPLACE_AFTER_PX
+        {
             self.layout_offset = self.viewport.offset();
         }
         self.place_rows(remount.taffy());
+        // A grid's own style keeps the room its sides keep, which a bar coming or going moves.
+        if self.grid.is_some()
+            && let Some(current) = remount.taffy().style(node).ok().cloned()
+        {
+            let columns = self.grid_columns();
+            let style = self.grid_style(current.clone(), columns);
+            if style != current {
+                let _ = remount.taffy().set_style(node, style);
+            }
+        }
+        let mut children = self
+            .grid
+            .as_ref()
+            .and_then(|grid| grid.above)
+            .into_iter()
+            .chain(children)
+            .collect::<Vec<_>>();
         // The node saying how tall the rows come to stays the list's, as tall as they are now.
         if let Some(natural) = self.natural {
             let style = self.natural_style();

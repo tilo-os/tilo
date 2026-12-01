@@ -47,8 +47,11 @@ pub use typed::{AnyModel, ListKey, VirtualList};
 mod vec_model;
 use groups::Groups;
 pub use vec_model::VecListModel;
+#[path = "virtual_list_grid.rs"]
+mod grid;
 #[path = "virtual_list_remount.rs"]
 mod remount;
+pub use grid::GridColumns;
 
 #[path = "virtual_list_choice.rs"]
 mod choice;
@@ -433,6 +436,12 @@ pub struct VirtualRows {
     /// Where the last mounted row was expected to end, in the list's layout, when the rows were
     /// placed ([`Self::place_rows`]): the end node stands on from there.
     laid_bottom: f64,
+    /// What each mounted row's laid height rounds by onto the device pixels the list keeps
+    /// it on: its column takes the row that much taller or shorter, so the rows after it stand
+    /// one rounded pitch apart.
+    trims: HashMap<ListKey, f64>,
+    /// The columns a list whose rows stand in a grid holds ([`Self::in_grid`]).
+    grid: Option<grid::ListGrid>,
     fit_rows: bool,
     /// The most room a list as tall as its rows takes, in logical pixels
     /// ([`Self::most_height`]): past it the list scrolls what it does not show, so a place that
@@ -649,6 +658,8 @@ impl VirtualRows {
             fill_height: false,
             natural: None,
             laid_bottom: 0.0,
+            trims: HashMap::new(),
+            grid: None,
             fit_rows: false,
             most: None,
             fit_shown: FitShown::Unplaced,
@@ -1034,6 +1045,10 @@ impl VirtualRows {
     /// the list is as tall as its rows come to, so the place hugs them.
     pub(super) fn natural_style(&self) -> taffy::Style {
         let rows = self.natural_end();
+        if self.grid.is_some() {
+            // A grid's rows stand in its cells: this node is the room below the mounted lines.
+            return Self::spanning_style(rows - self.mounted_bottom());
+        }
         taffy::Style {
             size: taffy::Size {
                 width: taffy::Dimension::length(0.0),
@@ -2172,8 +2187,18 @@ impl Widget for VirtualRows {
             self.viewport.set_viewport(self.viewport.content_extent());
         }
         self.reconcile_mounted();
-        self.layout_offset = self.viewport.offset();
-        let mut child_nodes = Vec::with_capacity(self.mounted.len());
+        // A grid's cells stand where its lines are, from the top of its rows.
+        self.layout_offset = if self.grid.is_some() {
+            0.0
+        } else {
+            self.viewport.offset()
+        };
+        let mut child_nodes = Vec::with_capacity(self.mounted.len() + 2);
+        if let Some(grid) = self.grid.as_mut() {
+            let above = taffy.new_leaf(Self::spanning_style(0.0)).ok();
+            grid.above = above;
+            child_nodes.extend(above);
+        }
         for row in &mut self.mounted {
             let child = row.widget.build_layout(taffy, theme, node_map);
             row.node = Some(child);
@@ -2187,7 +2212,8 @@ impl Widget for VirtualRows {
             .then(|| taffy.new_leaf(self.natural_style()).ok())
             .flatten();
         child_nodes.extend(self.natural);
-        let node = taffy.parent_node(
+        let columns = self.grid_columns();
+        let style = self.grid_style(
             Style {
                 // The mounted rows stand in a column, in the flow: a row that turns out taller or
                 // shorter than it was thought moves the rows after it and the end of the list in
@@ -2232,8 +2258,9 @@ impl Widget for VirtualRows {
                 },
                 ..Default::default()
             },
-            &child_nodes,
+            columns,
         );
+        let node = taffy.parent_node(style, &child_nodes);
         let _ = taffy.set_restyled_for_width(node, !self.fit_rows);
         node_map.insert(node, std::ptr::from_mut::<dyn Widget>(self));
         self.structure_dirty = false;
@@ -2241,6 +2268,16 @@ impl Widget for VirtualRows {
         self.letting_go.clear();
         self.layout_node = Some(node);
         node
+    }
+
+    /// A grid holds the columns its width holds, styled within the solve that lays it out there.
+    fn style_for_width(
+        &mut self,
+        styles: &mut taffy::Restyle<'_>,
+        width: taffy::AvailableSpace,
+        _text: &mut tilo_ui_base::text_render::TextRenderer,
+    ) {
+        self.style_grid_for_width(styles, width);
     }
 
     /// Rows laid out for the first time are measured as the list is solved, and every row is
@@ -2251,6 +2288,10 @@ impl Widget for VirtualRows {
         styles: &mut taffy::Restyle<'_>,
         _laid: &taffy::LayoutOutput,
     ) -> bool {
+        // A grid takes its cards' heights by the line they stand in, once they are placed.
+        if self.grid.is_some() {
+            return false;
+        }
         let mut moved = false;
         for at in 0..self.mounted.len() {
             let Some(row) = self.mounted.get(at) else {
@@ -2296,6 +2337,18 @@ impl Widget for VirtualRows {
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
         self.rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
+        // A grid laid out at other columns than its heights were kept for takes them anew; cards
+        // that do not start a line at those columns are laid out again.
+        if self.keep_columns() {
+            let columns = self.grid_columns();
+            if self
+                .mounted
+                .first()
+                .is_some_and(|row| row.index % columns != 0)
+            {
+                self.visible_window_changed();
+            }
+        }
         // A column that crossed into the narrow gutter places its rows again, where the new
         // gutter lets them stand.
         let narrow = self.rect.width() > 0.0 && self.rect.width() <= self.narrow_at + 0.5;
@@ -2383,13 +2436,34 @@ impl Widget for VirtualRows {
             };
             row.widget.apply_layout(taffy, child, child_origin);
             if !again {
-                measurements.push((row.index, row.key.clone(), row.widget.get_rect().height()));
+                // A row is as tall as the device pixels its laid height comes to: the pitch the
+                // list keeps it at, in its heights and in its column ([`Self::place_rows`]).
+                let laid = f64::from(taffy.unrounded_layout(child).size.height);
+                measurements.push((row.index, row.key.clone(), laid));
             }
         }
+        let mut drift = 0.0;
+        let measurements = measurements
+            .into_iter()
+            .map(|(index, key, laid)| {
+                let height = tilo_ui_base::widget::layout::snap_to_device_pixels(laid);
+                let trim = height - laid;
+                if self.trims.insert(key.clone(), trim).is_none() {
+                    drift += trim.abs();
+                }
+                (index, key, height)
+            })
+            .collect::<Vec<_>>();
         // The rows stood in the flow, so the solve already moved the rows after one measured
         // anew, and the list's end with them. Only what the flow does not carry lays them out
         // again: a row opening or closing, the edges, and a scroll the heights bring.
         let mut remeasured = self.update_edges();
+        let measurements = if self.grid.is_some() {
+            self.measure_lines(measurements);
+            Vec::new()
+        } else {
+            measurements
+        };
         for (index, key, height) in measurements {
             let height = self.grouped_height(index, height);
             let geometry = |viewport: &SparseVirtualViewport<ListKey>| {
@@ -2424,9 +2498,12 @@ impl Widget for VirtualRows {
                 .filter_map(|row| Some((row.index, row.node?)))
                 .collect();
             for (index, child) in children {
-                let top = self.viewport.item_top(index).unwrap_or_default() - self.layout_offset;
-                let top =
-                    tilo_ui_base::widget::layout::snap_to_device_pixels(top + self.band_gap(index));
+                let top = if self.grid.is_some() {
+                    self.row_top(index)
+                } else {
+                    self.viewport.item_top(index).unwrap_or_default() + self.band_gap(index)
+                } - self.layout_offset;
+                let top = tilo_ui_base::widget::layout::snap_to_device_pixels(top);
                 // Its own place in the tree stands on where it was laid: shift it so its box
                 // lands where the heights just measured put it.
                 let (laid_x, laid_y) = taffy.layout(child).map_or((0.0, 0.0), |laid| {
@@ -2435,7 +2512,7 @@ impl Widget for VirtualRows {
                 let at = Point::new(child_origin.x, child_origin.y + top - laid_y);
                 if let Some(row) = self.mounted.iter_mut().find(|row| row.index == index) {
                     let placed = row.widget.get_rect();
-                    if (placed.y0 - (at.y + laid_y)).abs() > 0.5
+                    if (placed.y0 - (at.y + laid_y)).abs() > 0.01
                         || (placed.x0 - (at.x + laid_x)).abs() > 0.5
                     {
                         row.widget.apply_layout(taffy, child, at);
@@ -2459,8 +2536,17 @@ impl Widget for VirtualRows {
         // A list as tall as its rows ends where the flow ended them, unless they come to more
         // than a fill list says it holds ([`NATURAL_MOST`]): then it says so again.
         if let Some(laid) = self.natural.and_then(|natural| taffy.layout(natural).ok()) {
-            let at = f64::from(laid.location.y);
-            if (self.rect.height() - at).abs() < 0.5 && (at - self.natural_end()).abs() > 0.5 {
+            // Past the most a fill list says it holds, the rows coming to a little more or less
+            // changes nothing it shows.
+            let at = f64::from(laid.location.y + laid.size.height);
+            let past_most =
+                !self.fit_rows && self.natural_end() >= NATURAL_MOST && at >= NATURAL_MOST - 0.5;
+            // Rows laid for the first time stand the fractions of a pixel their heights
+            // round by from where the list keeps them, until they are placed again.
+            if (self.rect.height() - at).abs() < 0.5
+                && (at - self.natural_end()).abs() > 0.5 + drift
+                && !past_most
+            {
                 self.remount = true;
             }
         }

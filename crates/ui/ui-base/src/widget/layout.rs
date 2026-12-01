@@ -300,6 +300,35 @@ impl Drop for DeviceScaleGuard {
 }
 
 thread_local! {
+    static LAYOUT_ROOM: std::cell::Cell<Option<vello::kurbo::Size>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The room a host lays its window out in, in logical pixels, while it does: the most any widget
+/// in it is given. A widget whose insides follow from its width (a grid's columns) builds them for
+/// this before its first solve says its own width, so that solve lays out what it shows. `None`
+/// outside a host's layout pass.
+#[must_use]
+pub fn layout_room() -> Option<vello::kurbo::Size> {
+    LAYOUT_ROOM.with(std::cell::Cell::get)
+}
+
+/// Lay out in `room` ([`layout_room`]) until the guard is dropped.
+#[must_use = "the room holds while the guard lives"]
+pub fn enter_layout_room(room: vello::kurbo::Size) -> LayoutRoomGuard {
+    LayoutRoomGuard(LAYOUT_ROOM.with(|cell| cell.replace(Some(room))))
+}
+
+/// Restores the room in effect before [`enter_layout_room`].
+pub struct LayoutRoomGuard(Option<vello::kurbo::Size>);
+
+impl Drop for LayoutRoomGuard {
+    fn drop(&mut self) {
+        LAYOUT_ROOM.with(|cell| cell.set(self.0));
+    }
+}
+
+thread_local! {
     static PLACING_AGAIN: std::cell::Cell<Option<*const ()>> = const { std::cell::Cell::new(None) };
 }
 

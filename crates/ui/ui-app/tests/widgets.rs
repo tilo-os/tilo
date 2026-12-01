@@ -22,6 +22,8 @@ mod map_canvas_tests;
 mod map_pointing_tests;
 #[path = "widgets/media_card.rs"]
 mod media_card;
+#[path = "widgets/media_grid_tests.rs"]
+mod media_grid_tests;
 #[path = "widgets/media_transport.rs"]
 mod media_transport;
 #[path = "widgets/modal_dialog_tests.rs"]

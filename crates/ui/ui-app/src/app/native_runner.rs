@@ -2530,6 +2530,8 @@ impl AppHandler {
         )]
         let scale_factor = extent.scale as f32;
         let window_scale = window.scale_factor();
+        // What the frame builds, it builds for the window's size.
+        let _room = super::enter_window_room(width, height, scale_factor);
         app.layout.last_frame_size = Some(inner);
         let mut floating_content_changed =
             app.layout.layout_dirty || app.layout.structure_dirty || app.needs_sync;

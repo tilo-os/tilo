@@ -1479,15 +1479,17 @@ impl App {
             reason = "a build without the window's own runner lays out in hosted frames only, and this guard is what the hosted frame's passes read"
         )]
         let laying_out = tilo_ui_base::motion::laying_out_frame();
-        if self.layout.root_node.is_none() {
-            self.init_layout();
-        }
         let size = surface.inner_size();
         #[allow(
             clippy::cast_possible_truncation,
             reason = "scale factor is intentionally narrowed to f32 for the render pipeline"
         )]
         let scale_factor = surface.scale_factor() as f32;
+        // What the frame builds, it builds for the window's size.
+        let _room = crate::app::enter_window_room(size.width, size.height, scale_factor);
+        if self.layout.root_node.is_none() {
+            self.init_layout();
+        }
         self.layout.last_frame_size = Some(size);
         // A rebuild the widgets describe (only the reporting widget replaced
         // children, and its damage covers them) keeps the frame's damage: the

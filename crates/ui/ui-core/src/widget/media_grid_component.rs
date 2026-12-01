@@ -6,14 +6,12 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use crate::pictures::Pictures;
-use crate::widget::arrange::{Fit, Part, Row, Sizing};
 use crate::widget::media_card::{CardSlot, MediaSize};
 use crate::widget::virtual_list::ListModel;
 use crate::{widget::MediaCard, widget::MediaGrid, widget::MediaSource, widget::VirtualList};
 use tilo_ui_base::arriving::Arrival;
 use tilo_ui_base::collection_transition::ListModelChange;
 use tilo_ui_base::icons::Icon;
-use tilo_ui_base::tokens::Rhythm;
 use tilo_ui_base::{
     component::Accepts, component::Component, component::Described, component::Event,
     component::PartType, component::ResourceId, component::SharedRows, component::Source,
@@ -22,8 +20,8 @@ use tilo_ui_base::{widget::Element, widget::MediaAspect};
 
 // The `MediaAspect` choice is declared beside the enum, in `media_card.rs`.
 
-/// The row height a host-rendered grid reckons a band of cards at before it is measured.
-const BAND_ESTIMATE: f32 = 160.0;
+/// The height a host-rendered grid reckons a line of cards at before it is measured.
+const LINE_ESTIMATE: f32 = 160.0;
 
 /// Cards in a grid: a library, an album's covers, a shelf of books, a set of channels.
 #[derive(Component, Default)]
@@ -102,83 +100,51 @@ impl DescribedCards {
     }
 }
 
-/// The rows of a host-rendered grid as the shared list reads them: a row is a band of `columns`
-/// cards, and the band's cards are the list's items, rendered as the band is shown.
-struct Bands {
+/// The cards of a host-rendered grid as the shared list reads them: each card a row, which the list
+/// stands in as many columns as the grid's width holds, rendered as it is shown.
+struct Cards {
     rows: SharedRows,
-    /// How many cards a band holds, as the grid's last layout worked out from its width.
-    columns: Rc<Cell<usize>>,
-    /// The columns the rows were last read at: a change re-reads them.
-    seen: Cell<usize>,
 }
 
-impl Bands {
-    /// The cards of band `index`, by their place in the grid.
-    fn band(&self, index: usize) -> Range<usize> {
-        let columns = self.columns.get().max(1);
-        let len = self.rows.borrow().len();
-        let start = index.saturating_mul(columns).min(len);
-        start..start.saturating_add(columns).min(len)
-    }
-}
-
-impl ListModel for Bands {
-    /// A band by the columns it is cut at and its place: at another column count the same place
-    /// holds other cards, a row the list measures anew rather than one it knows the height of.
-    type Key = (usize, usize);
+impl ListModel for Cards {
+    type Key = String;
 
     fn len(&self) -> usize {
-        let columns = self.columns.get().max(1);
-        self.rows.borrow().len().div_ceil(columns)
+        self.rows.borrow().len()
     }
 
-    fn key_at(&self, index: usize) -> Option<(usize, usize)> {
-        (index < self.len()).then_some((self.columns.get().max(1), index))
+    fn key_at(&self, index: usize) -> Option<String> {
+        self.rows.borrow().key_at(index)
     }
 
-    fn index_of(&self, &(columns, index): &(usize, usize)) -> Option<usize> {
-        (columns == self.columns.get().max(1) && index < self.len()).then_some(index)
+    fn index_of(&self, key: &String) -> Option<usize> {
+        self.rows.borrow().index_of(key)
     }
 
-    /// The cards of the bands the list shows are what the host is asked to render.
-    fn request_range(&mut self, range: Range<usize>, _open: Option<&(usize, usize)>) {
-        let columns = self.columns.get().max(1);
-        let len = self.rows.borrow().len();
-        let start = range.start.saturating_mul(columns).min(len);
-        let end = range.end.saturating_mul(columns).min(len);
-        if start < end {
-            self.rows.borrow_mut().request_range(start..end, None);
+    /// The cards the list shows are what the host is asked to render.
+    fn request_range(&mut self, range: Range<usize>, _open: Option<&String>) {
+        if !range.is_empty() {
+            self.rows.borrow_mut().request_range(range, None);
         }
     }
 
-    /// A band is shown once every card in it is rendered; until then the list keeps its place.
+    /// A card is shown once it is rendered; until then the list keeps its place.
     fn row_state(&self, index: usize) -> Arrival<(), &str> {
         let rows = self.rows.borrow();
-        for at in self.band(index) {
-            if let Some(key) = rows.key_at(at)
-                && !rows.rendered(&key)
-            {
-                return Arrival::local();
-            }
+        match rows.key_at(index) {
+            Some(key) if !rows.rendered(&key) => Arrival::local(),
+            _ => Arrival::Ready(()),
         }
-        Arrival::Ready(())
     }
 
-    fn poll_changes(&mut self) -> Vec<ListModelChange<(usize, usize)>> {
-        let columns = self.columns.get().max(1);
-        let changed = self.seen.get() != columns;
-        self.seen.set(columns);
-        let mut rows = self.rows.borrow_mut();
-        let arrived = !rows.take_changes().is_empty();
-        if changed || arrived {
-            vec![ListModelChange::Reset]
-        } else {
-            Vec::new()
-        }
+    /// Cards others add, take away or change reach the list as those changes: the cards on
+    /// screen stay where they stand.
+    fn poll_changes(&mut self) -> Vec<ListModelChange<String>> {
+        self.rows.borrow_mut().take_changes()
     }
 
     fn needs_poll(&self) -> bool {
-        self.seen.get() != self.columns.get().max(1) || self.rows.borrow().has_changes()
+        self.rows.borrow().has_changes()
     }
 }
 
@@ -190,61 +156,38 @@ struct GridRange {
     hovered: Rc<Cell<Option<usize>>>,
 }
 
-/// A band of cards as a row: each card the share of the width a column gets.
-fn build_band(bands: &Bands, index: usize, gap: Rhythm, range: &GridRange) -> Element {
-    let mut line = Row::row().fill_width().gap(gap);
-    // The band's cards are read before the rows are borrowed to read them: the range is the
-    // band's own, worked out from the same rows.
-    let band = bands.band(index);
-    let columns = bands.columns.get().max(1);
-    let rows = Rc::clone(&bands.rows);
+/// The card at `at`, as the host rendered it.
+fn build_card(cards: &Cards, at: usize, range: &GridRange) -> Element {
+    let rows = Rc::clone(&cards.rows);
     let mut held = rows.borrow_mut();
-    let mut placed = 0usize;
-    for at in band {
-        let Some(key) = held.key_at(at) else {
-            continue;
-        };
-        let mut read = None;
-        let rendered = held.read(&key, &mut |source| {
-            read = Some(MediaCardProps::from_source(source).map_err(|error| error.to_string())?);
-            Ok(())
-        });
-        let props = match rendered {
-            Ok(true) => read,
-            _ => None,
-        };
-        let props = props.unwrap_or_else(|| MediaCardProps {
-            key: key.clone(),
-            ..MediaCardProps::default()
-        });
-        // The grid takes a range of its cards by their places: each card says the place it
-        // stands in, and the item it shows is what the range reports.
-        {
-            let mut order = range.order.borrow_mut();
-            let len = order.len();
-            order.resize((at + 1).max(len), None);
-            if let Some(held) = order.get_mut(at) {
-                held.clone_from(&props.item);
-            }
+    let key = held.key_at(at).unwrap_or_default();
+    let mut read = None;
+    let rendered = held.read(&key, &mut |source| {
+        read = Some(MediaCardProps::from_source(source).map_err(|error| error.to_string())?);
+        Ok(())
+    });
+    let props = match rendered {
+        Ok(true) => read,
+        _ => None,
+    };
+    let props = props.unwrap_or_else(|| MediaCardProps {
+        key: key.clone(),
+        ..MediaCardProps::default()
+    });
+    // The grid takes a range of its cards by their places: each card says the place it stands
+    // in, and the item it shows is what the range reports.
+    {
+        let mut order = range.order.borrow_mut();
+        let len = order.len();
+        order.resize((at + 1).max(len), None);
+        if let Some(held) = order.get_mut(at) {
+            held.clone_from(&props.item);
         }
-        let card = card(props).slot(CardSlot {
-            hovered: Rc::clone(&range.hovered),
-            index: at,
-        });
-        let mut part = Part::new(Box::new(card) as Element);
-        part.fit = Fit::hug().width(Sizing::fill(1.0));
-        line = line.push_part(part);
-        placed = placed.saturating_add(1);
     }
-    // A band short of the grid's columns keeps each of its cards a column wide: the row shares
-    // its width between its parts, so the places a card does not stand in are kept empty rather
-    // than the band's few cards spreading over the whole row.
-    for _ in placed..columns {
-        let mut part = Part::new(Box::new(tilo_ui_base::widget::Spacer::new()) as Element);
-        part.fit = Fit::hug().width(Sizing::fill(1.0));
-        line = line.push_part(part);
-    }
-    Box::new(line)
+    Box::new(card(props).slot(CardSlot {
+        hovered: Rc::clone(&range.hovered),
+        index: at,
+    }))
 }
 
 /// One card: the art (a cover, a thumbnail, a photo) with its title and up to two meta lines
@@ -371,23 +314,21 @@ impl Described for MediaGrid {
             // A host renders the cards: the grid is the shared list, a band of cards to a row,
             // and costs the bands on screen rather than the library.
             CardsHeld::Rendered(rows) => {
-                let columns = Rc::new(Cell::new(1));
-                let model = Bands {
+                let columns = Rc::new(crate::widget::virtual_list::GridColumns::new());
+                let model = Cards {
                     rows: Rc::clone(&rows),
-                    columns: Rc::clone(&columns),
-                    seen: Cell::new(1),
                 };
                 let range = Rc::new(GridRange::default());
                 let swept = Rc::clone(&range);
-                let gap = Rhythm::Section;
                 let list = VirtualList::new(
                     model,
-                    BAND_ESTIMATE,
-                    move |bands: &Bands, index: usize, _key: &(usize, usize)| {
-                        build_band(bands, index, gap, &swept)
+                    LINE_ESTIMATE,
+                    move |cards: &Cards, index: usize, _key: &String| {
+                        build_card(cards, index, &swept)
                     },
                 )
                 .filling()
+                .in_grid(Rc::clone(&columns))
                 .with_id(key);
                 let mut grid = MediaGrid::hosting(Box::new(list));
                 grid.set_size(size);
@@ -538,31 +479,20 @@ mod tests {
         }
     }
 
-    /// Ten thousand photographs in a five-column grid: the bands the list shows are asked for,
-    /// and each band is one range of five cards, never the library.
+    /// Ten thousand photographs: the host is asked for the cards the list shows, each by its own
+    /// place, and a card it has not rendered yet is on its way.
     #[test]
     fn a_ten_thousand_card_grid_asks_for_only_the_cards_it_shows() {
         let (rows, asked) = fake_rows(10_000);
-        let mut bands = Bands {
-            rows: Rc::clone(&rows),
-            columns: Rc::new(Cell::new(5)),
-            seen: Cell::new(5),
-        };
-        assert_eq!(bands.len(), 2_000, "ten thousand cards in bands of five");
-        bands.request_range(0..12, None);
-        bands.request_range(100..103, None);
-        let asked = asked.borrow().clone();
-        assert_eq!(
-            asked,
-            vec![0..60, 500..515],
-            "a band of five cards, by its range"
-        );
-        let laid_out: usize = asked.iter().map(|range| range.end - range.start).sum();
-        assert_eq!(laid_out, 75, "75 cards of 10,000 are asked for");
-        assert!(matches!(bands.row_state(0), Arrival::Ready(())));
+        let mut cards = Cards { rows };
+        assert_eq!(cards.len(), 10_000, "a row for each card");
+        cards.request_range(0..60, None);
+        cards.request_range(500..515, None);
+        assert_eq!(asked.borrow().clone(), vec![0..60, 500..515]);
+        assert!(matches!(cards.row_state(0), Arrival::Ready(())));
         assert!(
-            !matches!(bands.row_state(500), Arrival::Ready(())),
-            "a band the host has not rendered is on its way, not shown"
+            !matches!(cards.row_state(5_000), Arrival::Ready(())),
+            "a card the host has not rendered is on its way, not shown"
         );
     }
 
