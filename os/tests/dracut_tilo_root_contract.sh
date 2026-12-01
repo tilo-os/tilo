@@ -67,6 +67,8 @@ multiple:-o wpa_supplicant
 libdir:NetworkManager/1.0
 libfile:-o NetworkManager/1.0/libnm-device-plugin-wifi.so
 multiple:-o /usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf /usr/share/dbus-1/system.d/wpa_supplicant.conf /usr/share/dbus-1/system-services/fi.w1.wpa_supplicant1.service /usr/lib/systemd/system/wpa_supplicant.service
+simple:/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:
+multiple:-o /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem
 simple:$module/tilo-unlock-network.conf:/etc/NetworkManager/tilo-unlock-network.conf
 simple:$module/tilo-unlock-network.service:/usr/lib/systemd/system/tilo-unlock-network.service
 simple:$module/tilo-unlock-sibling@.service:/usr/lib/systemd/system/tilo-unlock-sibling@.service

@@ -58,6 +58,22 @@ install() {
         "$dbussystem"/wpa_supplicant.conf \
         /usr/share/dbus-1/system-services/fi.w1.wpa_supplicant1.service \
         "$systemdsystemunitdir"/wpa_supplicant.service
+    # The peer-network endpoint reaches a relay, and the discovery service by
+    # which it finds the owner's devices, over TLS checked against the image's
+    # CA bundle. The initramfs carries no trust store of its own, and without
+    # one every relay and discovery connection is refused: the boot then has no
+    # relay and dials an address it never learned. The distro's bundle is a
+    # required input, so an image that lost it fails the build here rather than
+    # at a machine's first boot.
+    local ca_bundle=/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+    if [ ! -e "$ca_bundle" ]; then
+        echo "the initramfs can carry no CA bundle ($ca_bundle): the sibling unlock could not trust a relay" >&2
+        return 1
+    fi
+    inst_simple "$ca_bundle"
+    # The names the platform's certificate loader looks the bundle up under.
+    inst_multiple -o /etc/pki/tls/certs/ca-bundle.crt \
+        /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem
     # The internal DHCP client keys its client id on the machine id.
     [ -e "$initdir/etc/machine-id" ] || : > "$initdir/etc/machine-id"
     inst_simple "$moddir/tilo-unlock-network.conf" /etc/NetworkManager/tilo-unlock-network.conf

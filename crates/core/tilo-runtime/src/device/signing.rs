@@ -3,8 +3,10 @@
 //! leaves is a certificate, a signature, or a release sealed to the key that asked for it.
 
 use std::io;
+use std::net::SocketAddr;
 use std::sync::{Arc, Weak};
 
+use iroh::{EndpointAddr, EndpointId, TransportAddr};
 use serde_json::{Value, json};
 use tilo_server_protocol::WorkspaceId;
 use tilo_unlock_protocol::{
@@ -228,6 +230,14 @@ pub(crate) async fn certify_key_in(
     })
 }
 
+/// The daemon that answers, and where it answers: a boot it certifies can dial it there rather
+/// than find it by key through the discovery service. The address is only a hint; the exchange
+/// authenticates the device by the key its certificate names.
+pub(crate) struct Answering {
+    pub device: [u8; 32],
+    pub endpoint: Option<EndpointAddr>,
+}
+
 /// The daemon's `devices#certifyKey` answer for `args`
 /// ([`tilo_device_identity::login::CERTIFY_KEY`]).
 ///
@@ -238,6 +248,7 @@ pub fn certify_key(
     workspaces: Option<&Arc<ServiceWorkspaces>>,
     args: &Value,
     rooted: Rooted,
+    answering: &Answering,
 ) -> io::Result<Value> {
     let key = args
         .get("key")
@@ -246,7 +257,7 @@ pub fn certify_key(
         .and_then(|key| <[u8; 32]>::try_from(key).ok())
         .ok_or_else(|| io::Error::other("the key is named by its public key, as hex"))?;
     if args.get("for").and_then(Value::as_str) == Some("boot") {
-        return certify_boot_key(workspaces, args, key, rooted);
+        return certify_boot_key(workspaces, args, key, rooted, answering);
     }
     let asked = args
         .get("for")
@@ -300,6 +311,7 @@ fn certify_boot_key(
     args: &Value,
     key: [u8; 32],
     rooted: Rooted,
+    answering: &Answering,
 ) -> io::Result<Value> {
     let Rooted {
         person,
@@ -365,23 +377,7 @@ fn certify_boot_key(
     let secret_sync = secret_sync
         .public_key()
         .map_err(|error| io::Error::other(error.to_string()))?;
-    // Every one of the person's devices carries the half, named as the record names them.
-    let siblings = devices
-        .listed(&person)
-        .into_iter()
-        .filter(|listed| {
-            listed.cert.capabilities.is_personal_device()
-                && tilo_user_identity::verify_device_cert_at(&listed.cert, now).is_ok()
-                && !listed.device.revoked(&listed.cert)
-        })
-        .filter(|listed| Some(listed.cert.device_public_key) != enrollee)
-        .map(|listed| {
-            json!({
-                "device": hex::encode(listed.cert.device_public_key),
-                "label": listed.device.called(&listed.cert),
-            })
-        })
-        .collect::<Vec<_>>();
+    let siblings = unlock_contacts(&devices.listed(&person), enrollee, now, answering);
     let approval_signature = match args
         .get("approval_digest")
         .and_then(Value::as_str)
@@ -404,6 +400,59 @@ fn certify_boot_key(
         "siblings": siblings,
         "approval_signature": approval_signature.map(hex::encode),
     }))
+}
+
+/// The person's devices that carry the sibling half, named as the record names them, with where
+/// each answers for a boot that asks: every personal device whose certificate still holds, except
+/// the one being enrolled.
+fn unlock_contacts(
+    listed: &[person_workspace::devices::Listed],
+    enrollee: Option<[u8; 32]>,
+    now: u64,
+    answering: &Answering,
+) -> Vec<Value> {
+    listed
+        .iter()
+        .filter(|listed| {
+            listed.cert.capabilities.is_personal_device()
+                && tilo_user_identity::verify_device_cert_at(&listed.cert, now).is_ok()
+                && !listed.device.revoked(&listed.cert)
+        })
+        .filter(|listed| Some(listed.cert.device_public_key) != enrollee)
+        .map(|listed| {
+            json!({
+                "device": hex::encode(listed.cert.device_public_key),
+                "label": listed.device.called(&listed.cert),
+                "endpoint": device_endpoint(
+                    listed.cert.device_public_key,
+                    answering,
+                    &listed.device.endpoint_addrs(),
+                ),
+            })
+        })
+        .collect()
+}
+
+/// Where a boot can dial one of the person's devices: this daemon's own live address for itself,
+/// else the addresses the device published in the person's record, else nothing and the boot
+/// finds it by its key. The address is only a hint — the exchange authenticates the device by the
+/// key its certificate names — but it is what lets a boot on the same network unlock with no
+/// relay and no discovery service.
+fn device_endpoint(device: [u8; 32], answering: &Answering, recorded: &[SocketAddr]) -> String {
+    if device == answering.device
+        && let Some(own) = answering.endpoint.as_ref().filter(|own| !own.is_empty())
+        && let Ok(json) = serde_json::to_string(own)
+    {
+        return json;
+    }
+    let Ok(id) = EndpointId::from_bytes(&device) else {
+        return String::new();
+    };
+    if recorded.is_empty() {
+        return String::new();
+    }
+    let addrs = recorded.iter().copied().map(TransportAddr::Ip);
+    serde_json::to_string(&EndpointAddr::from_parts(id, addrs)).unwrap_or_default()
 }
 
 /// The daemon's `devices#releaseHalf` answer for `args`: the boot's sibling half, opened with the
@@ -643,5 +692,49 @@ impl tilo_app_host::agents::agent_keys::AgentGrants for GrantsOf {
                 entry.user_public_key == *person && entry.revoked_device_public_key == *key
             })
             .cloned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Answering, device_endpoint};
+    use iroh::{EndpointAddr, EndpointId, TransportAddr};
+
+    fn ip(text: &str) -> std::net::SocketAddr {
+        text.parse().expect("a socket address")
+    }
+
+    #[test]
+    fn a_boot_is_told_where_a_device_answers() {
+        let answering = Answering {
+            device: [0x11; 32],
+            endpoint: Some(
+                EndpointAddr::new(EndpointId::from_bytes(&[0x11; 32]).unwrap())
+                    .with_ip_addr(ip("10.0.0.5:7777")),
+            ),
+        };
+        // The daemon that answers knows its own address.
+        let own: EndpointAddr =
+            serde_json::from_str(&device_endpoint(answering.device, &answering, &[])).unwrap();
+        assert_eq!(own.id, EndpointId::from_bytes(&[0x11; 32]).unwrap());
+        assert!(own.addrs.contains(&TransportAddr::Ip(ip("10.0.0.5:7777"))));
+
+        // Another of the person's devices is dialled at the address it published, under the key
+        // its certificate names.
+        let other: EndpointAddr = serde_json::from_str(&device_endpoint(
+            [0x22; 32],
+            &answering,
+            &[ip("10.0.0.6:9000")],
+        ))
+        .unwrap();
+        assert_eq!(other.id, EndpointId::from_bytes(&[0x22; 32]).unwrap());
+        assert!(
+            other
+                .addrs
+                .contains(&TransportAddr::Ip(ip("10.0.0.6:9000")))
+        );
+
+        // One that published none is found by its key.
+        assert!(device_endpoint([0x22; 32], &answering, &[]).is_empty());
     }
 }

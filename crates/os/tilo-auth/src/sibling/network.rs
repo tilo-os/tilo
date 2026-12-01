@@ -54,6 +54,32 @@ impl Reach {
     }
 }
 
+/// Where the platform's certificate loader reads the CA bundle from, most specific first.
+const TRUST_STORES: [&str; 5] = [
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/ssl/cert.pem",
+    "/etc/pki/tls/cacert.pem",
+];
+
+/// The CA bundle this root holds, when it holds one. The peer-network endpoint verifies the relay
+/// and the discovery service against the system's store; with no bundle it refuses every one of
+/// them, and the boot can then say why no relay answered instead of only that none did.
+#[must_use]
+pub fn trust_store_in(root: &Path) -> Option<PathBuf> {
+    TRUST_STORES
+        .iter()
+        .map(|path| root.join(path.trim_start_matches('/')))
+        .find(|path| path.exists())
+}
+
+/// [`trust_store_in`] for the machine this boot runs on.
+#[must_use]
+pub fn trust_store() -> Option<PathBuf> {
+    trust_store_in(Path::new("/"))
+}
+
 /// Waits up to `within` for the network the unlock started to give the machine a way out, and
 /// says what it has when it stops waiting.
 pub async fn settle(within: std::time::Duration) -> Reach {
@@ -257,5 +283,21 @@ mod reach_tests {
         )
         .unwrap();
         assert!(Reach::read(&proc_net, &dir.path().join("resolv.conf")).route);
+    }
+
+    #[test]
+    fn a_machine_names_its_ca_bundle_when_it_has_one() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            super::trust_store_in(dir.path()),
+            None,
+            "nothing is trusted"
+        );
+        let bundle = dir
+            .path()
+            .join("etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem");
+        std::fs::create_dir_all(bundle.parent().unwrap()).unwrap();
+        std::fs::write(&bundle, "a certificate\n").unwrap();
+        assert_eq!(super::trust_store_in(dir.path()), Some(bundle));
     }
 }

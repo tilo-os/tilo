@@ -140,7 +140,14 @@ the recovery key always remains (`tilo-disk-encrypt`).
   Early boot brings up the network and asks the person's devices for the
   sibling half over the peer network (relay fallback included). It
   authenticates with a boot-only key pair whose public half the person's
-  devices certified when the slot was enrolled. A sibling releases its half
+  devices certified when the slot was enrolled. The enrolment records where
+  each of their devices answers: the device that certified the boot key its
+  own live address, the others the address each published in the person's
+  record. Early boot dials a recorded address first and otherwise finds a
+  device by its key through the discovery service; the relay and the discovery
+  service are reached over TLS, checked against the image's CA bundle. Either
+  way the exchange authenticates the device by its key, so an address is only
+  a hint. A sibling releases its half
   only after the owner approves: the daemon that answers raises the request as
   an asked record in the person's own workspace, naming the machine and
   showing the code its boot screen shows, and any of their devices shows it
@@ -180,7 +187,9 @@ links come up with DHCP, plus the networks the owner chose for unlocking
 (`tilo-disk-encrypt enrol --sibling --network NAME`), and no others. Their
 credentials are stored with the device half: sealed to the TPM where there is
 one, otherwise in the clear, readable by anyone holding the disk. They unlock
-nothing on their own.
+nothing on their own. The initramfs also carries the image's CA bundle: the
+relay and the discovery service are reached over TLS, and with no trust store
+every connection to them is refused.
 
 Settings (Privacy & Security, "Disk unlock") shows each enrolled volume: whether
 its secrets are sealed to the TPM or stored in the clear in the disk header,

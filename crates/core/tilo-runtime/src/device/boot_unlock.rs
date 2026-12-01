@@ -479,7 +479,13 @@ fn certified_unlock(
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned(),
-                endpoint: String::new(),
+                // Where its daemon said it answers (an iroh endpoint address, as JSON): the boot
+                // dials it there and falls back to finding it by key when it is empty.
+                endpoint: sibling
+                    .get("endpoint")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
             })
         })
         .collect();

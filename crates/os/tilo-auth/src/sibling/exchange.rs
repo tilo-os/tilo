@@ -2,12 +2,14 @@
 //! ([`tilo_unlock_protocol`], ALPN [`UNLOCK_ALPN`]).
 
 use super::material::Attestation;
+use super::network;
 use super::token::{Sibling, Token};
 use crate::boot::sibling::{Refusal, Siblings};
 use crate::tpm;
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine as _;
 use ed25519_dalek::SigningKey;
+use iroh::Watcher as _;
 use iroh::endpoint::{Connection, Endpoint, RecvStream, SendStream, presets};
 use iroh_base::{EndpointAddr, EndpointId};
 use serde::{Deserialize, Serialize};
@@ -81,6 +83,40 @@ pub fn address(sibling: &Sibling) -> Result<EndpointAddr> {
         .with_context(|| format!("sibling key {:?} is not 32 bytes of hex", sibling.device))?;
     let id = EndpointId::from_bytes(&key).map_err(|error| anyhow!("sibling key: {error}"))?;
     Ok(EndpointAddr::from(id))
+}
+
+impl<P: Progress> Peers<'_, P> {
+    /// What kept the boot from a relay, as far as this machine can tell: its way out, whether it
+    /// carries a trust store, and what each relay's connection reported. A machine with nobody at
+    /// its screen otherwise says only that nothing answered.
+    fn say_why_no_relay(&self, endpoint: &Endpoint) {
+        let reach = network::Reach::read(Path::new("/proc/net"), Path::new("/etc/resolv.conf"));
+        self.progress
+            .note(&format!("this boot has {}", reach.describe()));
+        match network::trust_store() {
+            Some(bundle) => self
+                .progress
+                .note(&format!("it trusts the CA bundle at {}", bundle.display())),
+            None => self.progress.note(
+                "it holds no CA certificate bundle, so a relay or discovery service reached over TLS is refused",
+            ),
+        }
+        let relays = endpoint.home_relay_status().get();
+        if relays.is_empty() {
+            self.progress
+                .note("no relay was chosen: none of the configured relays was reached");
+        }
+        for relay in relays {
+            match relay.last_error() {
+                Some(error) => self
+                    .progress
+                    .note(&format!("relay {}: {error:#}", relay.url())),
+                None => self
+                    .progress
+                    .note(&format!("relay {}: not connected", relay.url())),
+            }
+        }
+    }
 }
 
 /// The TPM quote proving this boot's chain for one request, when this
@@ -282,6 +318,14 @@ impl<P: Progress> Siblings for Peers<'_, P> {
     ) -> Result<Half, Refusal> {
         self.progress
             .note("opening this boot's peer-network endpoint");
+        // A relay and the discovery service are reached over TLS, verified against the machine's
+        // CA bundle. Without one every connection to either is refused, and the boot waits out its
+        // relay and then dials an address it never learned; say it here, before either wait.
+        if network::trust_store().is_none() {
+            self.progress.note(
+                "no CA certificate bundle here, so a relay or discovery service reached over TLS is refused",
+            );
+        }
         let endpoint = Endpoint::bind(presets::N0)
             .await
             .map_err(|error| Refusal::Unreachable(format!("no peer-network endpoint: {error}")))?;
@@ -289,15 +333,19 @@ impl<P: Progress> Siblings for Peers<'_, P> {
             "this boot is {} on the peer network",
             endpoint.id().fmt_short()
         ));
-        match tokio::time::timeout(ONLINE_FOR, endpoint.online()).await {
-            Ok(()) => self
-                .progress
-                .note(&format!("reachable as {:?}", endpoint.addr())),
-            Err(_) => self.progress.note(&format!(
+        if tokio::time::timeout(ONLINE_FOR, endpoint.online())
+            .await
+            .is_ok()
+        {
+            self.progress
+                .note(&format!("reachable as {:?}", endpoint.addr()));
+        } else {
+            self.progress.note(&format!(
                 "no relay within {}s; dialling with what it has: {:?}",
                 ONLINE_FOR.as_secs(),
                 endpoint.addr()
-            )),
+            ));
+            self.say_why_no_relay(&endpoint);
         }
         let early = Ask {
             cert,

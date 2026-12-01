@@ -84,10 +84,15 @@ impl Tickets {
         args: &Value,
         root: super::super::signing::Rooted,
     ) -> Result<Value> {
+        let answering = super::super::signing::Answering {
+            device: self.this(),
+            endpoint: Some(self.0.endpoint.addr()),
+        };
         Ok(super::super::signing::certify_key(
             self.0.workspaces.as_ref(),
             args,
             root,
+            &answering,
         )?)
     }
 

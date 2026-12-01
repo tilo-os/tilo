@@ -224,6 +224,17 @@ async fn a_computer_without_the_root_sets_up_its_disk_unlock_through_one_that_ke
         issuer: None,
     };
     sign_device_cert(&mut desk_cert, &root).unwrap();
+    // The laptop is one of the person's devices in their record too, as every device keeps
+    // itself: the boot's siblings are read from that record.
+    devices::keep(copies, &laptop_cert)
+        .await
+        .expect("the laptop is in the person's devices");
+    laptop_service
+        .service()
+        .workspaces()
+        .say_endpoint()
+        .await
+        .expect("the laptop says where its endpoint answers");
     devices::keep(copies, &desk_cert)
         .await
         .expect("the desk is in the person's devices");
@@ -354,6 +365,33 @@ async fn a_computer_without_the_root_sets_up_its_disk_unlock_through_one_that_ke
         boot.key.verifying_key().to_bytes()
     );
     assert_eq!(response.cert.capabilities, DeviceCapabilities::nothing());
+
+    // The laptop that answered says where it answers, so this boot dials it there instead of
+    // finding it by key through the discovery service. The address is a hint only: the exchange
+    // still authenticates the laptop by the key named below.
+    let kept = response
+        .siblings
+        .iter()
+        .find(|sibling| sibling.device_public_key == laptop_cert.device_public_key)
+        .expect("the laptop carries the half");
+    assert!(
+        !kept.endpoint.is_empty(),
+        "the answering device's own address is recorded for the boot"
+    );
+    let reached: iroh::EndpointAddr =
+        serde_json::from_str(&kept.endpoint).expect("the address is an endpoint address");
+    assert_eq!(
+        reached.id,
+        iroh::EndpointId::from_bytes(&laptop_cert.device_public_key).unwrap(),
+        "the recorded address is the laptop's own"
+    );
+    assert!(
+        response
+            .siblings
+            .iter()
+            .all(|sibling| sibling.device_public_key != desk),
+        "the desk enrolling is not asked for the half it is setting up"
+    );
 
     // The desk published its enrolment, and the laptop releases its half to the desk's boot: the
     // disk unlocks with the half the desk kept, which never left it in the clear.
