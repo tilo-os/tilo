@@ -4658,7 +4658,13 @@ class Walk:
                     return target
             return None
 
-        target = until_shown(f"one of {offered!r}", shown, deadline)
+        end = time.monotonic() + patience(deadline)
+        target = shown()
+        while target is None and time.monotonic() < end:
+            time.sleep(0.1)
+            target = shown()
+        if target is None:
+            return {"pressed": None, "offered": offered}
         x, y, w, h = target["rect"]
         self.session.click_at(x + w / 2, y + h / 2)
         return {"pressed": target.get("name"), **self.identity(target)}

@@ -399,6 +399,53 @@ class TheAsksAWalkReads(unittest.TestCase):
         self.assertIsNone(walk.answerable_ask(None))
 
 
+
+class TheQuestionAWalkPressesIfAsked(unittest.TestCase):
+    """`press_when_any` answers a question an app may ask, such as the first time it opens, and
+    goes on when none is asked: a step that waits for it then fails on what it looks for next,
+    not on a question the app no longer asks there."""
+
+    class Screen:
+        """A session whose control `shows` is drawn once `after` looks for it have passed."""
+
+        def __init__(self, shows, after=0):
+            self.shows, self.after, self.looked, self.clicked = shows, after, 0, []
+
+        def control(self, _session, selector):
+            self.looked += 1
+            if selector == self.shows and self.looked > self.after:
+                return {"name": selector, "rect": [10, 20, 30, 40]}
+            return None
+
+        def click_at(self, x, y):
+            self.clicked.append((x, y))
+
+    def press_when_any(self, screen, selectors, within):
+        driver = type("Driver", (), {})()
+        driver.session, driver.variant = screen, "tl"
+        driver.identity = lambda _target: {}
+        saved = walk.control, walk.drawn
+        walk.control, walk.drawn = screen.control, lambda _target: True
+        try:
+            return walk.Walk.op_press_when_any(driver, {"selectors": selectors, "within": within})
+        finally:
+            walk.control, walk.drawn = saved
+
+    def test_a_question_drawn_is_pressed(self):
+        screen = self.Screen("Allow", after=3)
+        answer = self.press_when_any(screen, ["Allow"], 5)
+        self.assertEqual(answer["pressed"], "Allow")
+        self.assertEqual(screen.clicked, [(25, 40)])
+
+    def test_no_question_asked_is_no_failure(self):
+        screen = self.Screen("Allow")
+        began = time.monotonic()
+        answer = self.press_when_any(screen, ["Keep"], 0.3)
+        self.assertIsNone(answer["pressed"])
+        self.assertEqual(screen.clicked, [])
+        self.assertLess(time.monotonic() - began, 2, "it waits only its own time")
+
+
 class ThePlacesAWalkPicks(unittest.TestCase):
     """A window's leading column holds its own places and, below them, what it shows:
     Tasks' Done list heads a group "Today" under the place Today, and a row taken for
