@@ -4336,9 +4336,30 @@ class Walk:
         if to is None:
             self.session.control({"op": "scroll", "x": x, "y": y, "dy": dy})
             return {"scrolled": dy, "at": at}
+        def settled() -> dict | None:
+            # A turn eases the list to where it goes over several frames: the control is where a
+            # person points at it once it stands still, not at the first frame it shows on.
+            last = None
+            for _ in range(60):
+                found = control(self.session, to)
+                if found is None:
+                    return last
+                if last is not None and found["rect"] == last["rect"]:
+                    return found
+                last = found
+                before = self.session.presented_frames()
+                try:
+                    until(f"the frame after {to!r} moved",
+                          lambda: self.session.presented_frames() > before,
+                          TURN_FRAME_WITHIN, 0.01)
+                except Failed:
+                    # Nothing drew: the list stands still.
+                    return found
+            return last
+
         for turns in range(40):
-            if control(self.session, to) is not None:
-                return {"scrolled_to": to, "turns": turns, "at": at}
+            if control(self.session, to) is not None and (found := settled()) is not None:
+                return {"scrolled_to": to, "turns": turns, "at": at, "rect": found["rect"]}
             before = self.session.presented_frames()
             self.session.control({"op": "scroll", "x": x, "y": y, "dy": dy})
             try:
@@ -4348,8 +4369,8 @@ class Walk:
             except Failed:
                 # A turn with nowhere left to go draws nothing; the read after it says so.
                 pass
-        if control(self.session, to) is not None:
-            return {"scrolled_to": to, "turns": 40, "at": at}
+        if control(self.session, to) is not None and (found := settled()) is not None:
+            return {"scrolled_to": to, "turns": 40, "at": at, "rect": found["rect"]}
         raise Failed(f"no turn of the wheel by {dy} brings {to!r} into view")
 
     def op_scroll_to(self, value) -> dict:
