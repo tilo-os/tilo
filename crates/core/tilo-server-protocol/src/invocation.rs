@@ -561,11 +561,18 @@ pub struct RecordHost<'a> {
     pub device: &'a [u8; 32],
 }
 
-/// Whether `named`, the resource a call names, is the resource a tilolang app publishes for
-/// itself (`tl:<app>`), where it offers the actions that take no record and those on its roots
-/// (`publish_package`): a call there names the app, as a call naming it by its id does.
-fn names_the_package(named: &str, app: &str) -> bool {
-    named.strip_prefix("tl:") == Some(app)
+/// Whether `address`, the resource a call names, names the app `app`: the app itself
+/// (`tl:<app>`), where a tilolang app offers the actions that take no record and those on its
+/// roots (`publish_package`), or a resource the app publishes in it (`tl:<app>:<id>`, the app's
+/// own address for what it holds). A call there names the app, as a call naming it by its id
+/// does.
+fn names_app(address: &str, app: &str) -> bool {
+    address
+        .strip_prefix("tl:")
+        .and_then(|rest| rest.strip_prefix(app))
+        .is_some_and(|rest| {
+            rest.is_empty() || rest.strip_prefix(':').is_some_and(|id| !id.is_empty())
+        })
 }
 
 /// Whether the change `context` records, in a record of `app`, is outside the call `target`
@@ -582,7 +589,9 @@ fn outside_call(
         return false;
     }
     let named = &target.address.resource;
-    let in_resource = names_the_package(named, app)
+    // A change of any of the app's records is inside a call naming the app, as it is inside one
+    // naming the record's kind or id.
+    let in_resource = names_app(named, app)
         || match &context.resource {
             Some(resource) => &resource.kind == named || &resource.id == named,
             None if matches!(&context.what, Some(tilo_actions::Did::History(_))) => named == app,
@@ -851,16 +860,10 @@ pub fn carried_effect(
     }
     let named = &target.address.resource;
     // The call names the record the change is of, the app, the kind of it, or a resource the
-    // app publishes in it (`tl:<app>:<id>`, a tilolang app's own address for what it holds).
-    let in_app = named
-        .strip_prefix("tl:")
-        .and_then(|rest| rest.strip_prefix(record.app))
-        .and_then(|rest| rest.strip_prefix(':'))
-        .is_some_and(|id| !id.is_empty());
+    // app publishes in it.
     let in_record = named == record.document
         || named == record.app
-        || names_the_package(named, record.app)
-        || in_app
+        || names_app(named, record.app)
         || claim_names_kind(claim, named);
     let verbs = claimed_verbs(claim);
     let names_verb = verbs
@@ -971,8 +974,8 @@ fn claim_names_kind(claim: &collab_types::claim::ChangeClaim, kind: &str) -> boo
 /// for a stamp that keeps no call: the host made the change of its own accord.
 ///
 /// A stamp that says no more than its verb (a page's act) names no resource of its own, so it is
-/// inside its call only when the call names the `app` the change is in: by its id, or by the
-/// resource a tilolang app publishes for itself (`tl:<app>`, `publish_package`).
+/// inside its call only when the call names the `app` the change is in: by its id, or by an
+/// address the app publishes (`tl:<app>`, `tl:<app>:<id>`).
 ///
 /// # Errors
 ///
@@ -985,7 +988,7 @@ pub fn stamped_context(
         return Ok(None);
     };
     let named = &call.signed.statement().target.address.resource;
-    if stamp.context.is_none() && named != app && !names_the_package(named, app) {
+    if stamp.context.is_none() && named != app && !names_app(named, app) {
         return Err(StatementMismatch::Target.into());
     }
     Ok(Some(stamp.action_context()))
@@ -2690,5 +2693,30 @@ mod tests {
             verify_invocation(WORKSPACE, &forged, &none, NOW),
             Err(InvocationError::Signature)
         );
+    }
+
+    /// A call at an address the app publishes names the app: the app itself (`tl:<app>`) or a
+    /// resource it publishes in it (`tl:<app>:<id>`). Another app's address, one whose id merely
+    /// starts with the app's, and an empty id do not.
+    #[test]
+    fn an_apps_published_address_names_the_app() {
+        for address in ["tl:so.tilo.chat", "tl:so.tilo.chat:root-lmdoxbnn"] {
+            assert!(
+                names_app(address, "so.tilo.chat"),
+                "{address} names so.tilo.chat"
+            );
+        }
+        for address in [
+            "tl:so.tilo.chatter",
+            "tl:so.tilo.chatter:root-lmdoxbnn",
+            "tl:so.tilo.other:root-lmdoxbnn",
+            "tl:so.tilo.chat:",
+            "so.tilo.chat",
+        ] {
+            assert!(
+                !names_app(address, "so.tilo.chat"),
+                "{address} names another app, no app, or no resource of it"
+            );
+        }
     }
 }
