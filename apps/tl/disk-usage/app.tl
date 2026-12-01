@@ -18,6 +18,13 @@ type Measure {
     files: Int
 }
 
+/// What a folder and every folder under it hold, as one walk through the files service sums it.
+type Totals {
+    bytes: Int
+    files: Int
+    unreadable: Int
+}
+
 /// A folder measured lately, offered again.
 type Recent (title: label) {
     path: Text
@@ -49,6 +56,12 @@ type Analyzer (title: label, untitled: "Disk Usage") {
     /// How much the measuring has seen so far.
     seen_bytes: Int
     seen_files: Int
+    /// The folders of a picked folder the files service has yet to read, and how far the walk
+    /// through them has got: the app's own process has no path to a folder it did not make.
+    todo: List<Text>
+    todo_at: Int
+    /// How a picked folder is measured: by walking it, rather than by the device's scan.
+    walking: Bool
     /// The folder an analysis started from: going back from it shows the places page again.
     root: Text
     /// The folders measured lately, newest first.
@@ -101,6 +114,9 @@ action analyze(a: Analyzer, path: Text, label: Text) uses files, time {
     a.unreadable = 0
     a.seen_bytes = 0
     a.seen_files = 0
+    a.todo = []
+    a.todo_at = 0
+    a.walking = false
     for m in a.entries {
         a.entries.remove(m)
     }
@@ -118,6 +134,135 @@ action analyze(a: Analyzer, path: Text, label: Text) uses files, time {
             a.job = job
         }
     }
+}
+
+/// Measures the folder the person chose, reading it through the device's files service: a folder
+/// the person picks is one the app's own process has no path to, and every folder under it is
+/// read as the chooser opened the one above. The walk goes on after the press, one folder each
+/// second, so a big folder fills in as it is read.
+action measure_choice(a: Analyzer, path: Text) uses files, time {
+    require path != "" "a folder is named by the path the person chose"
+    if a.job != "" { engine.cancel(a.job) }
+    a.folder = path
+    a.label = place_label(path)
+    a.root = path
+    a.job = ""
+    a.notice = ""
+    a.trouble = ""
+    a.total = 0
+    a.files = 0
+    a.unreadable = 0
+    a.seen_bytes = 0
+    a.seen_files = 0
+    a.todo = []
+    a.todo_at = 0
+    a.walking = false
+    for m in a.entries {
+        a.entries.remove(m)
+    }
+    match File.list(path) {
+        .err(why) => {
+            a.trouble = why
+        }
+        .ok(entries) => {
+            let files = entries.filter(e -> not e.folder)
+            a.total = files.map(e -> e.size).sum()
+            a.files = files.len()
+            a.seen_bytes = a.total
+            a.seen_files = a.files
+            a.walking = true
+            a.job = "files"
+            for e in entries {
+                if e.folder and not e.hidden {
+                    a.entries.insert(Measure(name: e.name, path: e.path, bytes: 0, files: 0))
+                    a.todo = a.todo + [e.path]
+                }
+            }
+        }
+    }
+}
+
+/// The folders of a picked folder measured one at a time, so what is read shows as it is read.
+trigger walk_choice(a: Analyzer) every 1s: walked_step(a)
+
+/// Reads the next folder of a picked folder's walk, and sums its tree through the files service:
+/// the folder it stands under says what its tree takes, and the walk ends when none is left.
+action walked_step(a: Analyzer) uses files, time {
+    if not a.walking {
+        return
+    }
+    if a.todo_at >= a.todo.len() {
+        a.walking = false
+        a.job = ""
+        return
+    }
+    let next = a.todo.at(a.todo_at) ?? ""
+    a.todo_at = the_next(a.todo_at)
+    let summed = tree_totals(next)
+    if let m = measuring(a, next) {
+        m.bytes = summed.bytes
+        m.files = summed.files
+    }
+    counted(a, summed)
+    a.seen_bytes = a.total
+    a.seen_files = a.files
+}
+
+/// The walk's place moved on by one.
+fn the_next(at: Int) -> Int {
+    at + 1
+}
+
+/// What `next` and every folder under it hold, read through the files service: each folder the
+/// chooser opened is listed once, and one that cannot be read is counted, never the walk stopped.
+action tree_totals(path: Text) -> Totals uses files {
+    let bytes = 0
+    let files = 0
+    let unreadable = 0
+    match File.list(path) {
+        .err(why) => {
+            unreadable += 1
+        }
+        .ok(entries) => {
+            for e in entries {
+                if e.folder {
+                    if not e.hidden {
+                        let inner = tree_totals(e.path)
+                        bytes += inner.bytes
+                        files += inner.files
+                        unreadable += inner.unreadable
+                    }
+                } else {
+                    bytes += e.size
+                    files += 1
+                }
+            }
+        }
+    }
+    Totals(bytes: bytes, files: files, unreadable: unreadable)
+}
+
+/// The walk has read `summed`: what it holds is added to the folder being measured, and to what
+/// the picked folder holds together.
+action counted(
+    a: Analyzer,
+    summed: Totals,
+    total: Int = a.total + summed.bytes,
+    files: Int = a.files + summed.files,
+    unreadable: Int = a.unreadable + summed.unreadable,
+) {
+    a.total = total
+    a.files = files
+    a.unreadable = unreadable
+}
+
+/// The folder of the picked one whose tree holds `path`: the first folder the walk made, deepest
+/// first.
+fn measuring(a: Analyzer, path: Text) -> Option<Measure> {
+    a.entries
+        .filter(m -> path == m.path or path.starts_with(m.path + "/"))
+        .sort_by(m -> m.path.len(), desc)
+        .first()
 }
 
 /// Measures a folder inside the one measured, keeping the way back.
@@ -141,6 +286,11 @@ action open_place(a: Analyzer, path: Text) uses files, time (
 /// Stops the measuring under way.
 action stop(a: Analyzer) (icon: .square, label: "Stop measuring") {
     if a.job != "" { engine.cancel(a.job) }
+    if a.walking {
+        a.job = ""
+        a.walking = false
+        a.notice = "The measuring was stopped."
+    }
 }
 
 /// Goes back one folder, and from the folder the chain started at to the places page.
@@ -338,7 +488,7 @@ view places_page(a: Analyzer) {
         content: {
             row(gap: .tight, wrap: true) {
                 ui.Button("Choose a folder", icon: .folder_open, role: .primary) {
-                    on press: file.choose_folder(open_place(a))
+                    on press: file.choose_folder(measure_choice(a))
                 } as choose_folder
             }
             ui.Section(title: "Places") {

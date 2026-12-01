@@ -83,11 +83,28 @@ mod cases {
 
     impl Disk {
         fn entry(name: &str, folder: bool) -> Entry {
+            Self::sized(name, folder, 0)
+        }
+
+        /// An entry at `folder` of the picked tree `/chosen`, holding `size` bytes when it is a
+        /// file.
+        fn picked(folder: &str, name: &str, is_folder: bool, size: i64) -> Entry {
+            Entry {
+                name: name.to_owned(),
+                path: format!("{folder}/{name}"),
+                folder: is_folder,
+                size,
+                modified: 0,
+                hidden: name.starts_with('.'),
+            }
+        }
+
+        fn sized(name: &str, folder: bool, size: i64) -> Entry {
             Entry {
                 name: name.to_owned(),
                 path: format!("/home/you/{name}"),
                 folder,
-                size: 0,
+                size,
                 modified: 0,
                 hidden: name.starts_with('.'),
             }
@@ -103,6 +120,22 @@ mod cases {
                     Self::entry("notes.md", false),
                 ]),
                 "/home/you/Projects" => Ok(vec![Self::entry("tilo", true)]),
+                // A folder the person picked: it and every folder under it are read as the
+                // chooser opened them, with sizes the app's own process never sees.
+                "/chosen" => Ok(vec![
+                    Self::picked("/chosen", "alpha", true, 0),
+                    Self::picked("/chosen", "beta", true, 0),
+                    Self::picked("/chosen", "readme.txt", false, 10),
+                    Self::picked("/chosen", ".secret", true, 0),
+                ]),
+                "/chosen/alpha" => Ok(vec![
+                    Self::picked("/chosen/alpha", "deep", true, 0),
+                    Self::picked("/chosen/alpha", "one.bin", false, 100),
+                ]),
+                "/chosen/alpha/deep" => {
+                    Ok(vec![Self::picked("/chosen/alpha/deep", "two.bin", false, 1_000)])
+                }
+                "/chosen/beta" => Ok(vec![Self::picked("/chosen/beta", "three.bin", false, 5)]),
                 other => Err(format!("{other}: it is not granted")),
             }
         }
@@ -430,6 +463,64 @@ mod cases {
             assert!(any_prop_text(view.tree(), "Measuring"), "the window says so");
             assert!(any_prop_text(view.tree(), "42 GB"), "how far it got is said");
             assert!(any_prop_text(view.tree(), "Stop"), "and the way to stop it");
+        }
+
+        phase a_picked_folder_is_walked_through_the_files_service;
+        {
+            let t = Usage::new();
+            t.act(
+                "measure_choice",
+                vec![Value::resource(&t.root), Value::text("/chosen")],
+            );
+            assert_eq!(t.text("folder"), "/chosen", "the folder the chooser answered");
+            assert_eq!(t.text("job"), "files", "the walk runs while it reads");
+            assert_eq!(t.int("seen_bytes"), 10, "what stands at the top is counted at once");
+            // The walk goes on a few folders at a time, as its trigger runs.
+            for _ in 0..8 {
+                if t.text("job") == "" {
+                    break;
+                }
+                t.act("walked_step", vec![Value::resource(&t.root)]);
+            }
+            assert_eq!(t.text("job"), "", "the walk ended");
+            assert_eq!(
+                t.int("total"),
+                1_115,
+                "every file under every folder is summed: 10 + 100 + 1,000 + 5"
+            );
+            assert_eq!(t.int("files"), 4, "and each counted once");
+            assert_eq!(t.int("seen_bytes"), 1_115, "the progress ended at the total");
+            let Value::List(items) = t.rt.read(&t.root, "entries").unwrap() else {
+                panic!("the folders are a collection");
+            };
+            let mut by_name: Vec<(String, i64, i64)> = items
+                .iter()
+                .map(|held| {
+                    let Value::Ref(r) = held else {
+                        panic!("a folder, not {held:?}")
+                    };
+                    let read = |field: &str| match t.rt.read(&r.target, field).unwrap() {
+                        Value::Text(text) => (text.len() as i64, text),
+                        Value::Int(n) => (n, String::new()),
+                        other => panic!("{field}: {other:?}"),
+                    };
+                    let (_, name) = read("name");
+                    (name, read("bytes").0, read("files").0)
+                })
+                .collect();
+            by_name.sort();
+            assert_eq!(
+                by_name,
+                [
+                    ("alpha".to_owned(), 1_100, 2),
+                    ("beta".to_owned(), 5, 1)
+                ],
+                "each folder the picked one holds says all its tree takes"
+            );
+            assert!(
+                !by_name.iter().any(|(name, ..)| name == ".secret"),
+                "a hidden folder is left out"
+            );
         }
 
         phase a_relative_folder_is_refused;
