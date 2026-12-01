@@ -400,6 +400,10 @@ impl Host {
             }
             Err(error) => {
                 tracing::warn!(%error, "the workspace's members did not read");
+                // A store that answered an error has not answered for good: a window whose
+                // store was not ready as it opened asks again on its next frame, rather than
+                // naming nobody for the rest of its life.
+                self.inner.members_stale.set(true);
                 return false;
             }
         };

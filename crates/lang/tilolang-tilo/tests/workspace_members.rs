@@ -245,3 +245,75 @@ fn a_host_its_embedder_publishes_members_to_names_them_from_the_reading() {
     view.poll_patches().ok();
     assert!(!host.follow_members(), "nothing moved since the reading");
 }
+
+/// A store that answers the workspace's members' resource with an error while the test says: what
+/// a window's store does while its workspace is not ready yet.
+struct FlakyMembers {
+    port: Rc<tilo_resource_store::LocalPort>,
+    failing: Cell<bool>,
+}
+
+impl tilo_resource_store::Port for FlakyMembers {
+    fn command(&self, command: Command) -> Result<Reply, String> {
+        if self.failing.get()
+            && matches!(&command, Command::Content { kind, id }
+                if kind == tilo_resource_store::WORKSPACE_MEMBERS_KIND
+                    && id == tilo_resource_store::WORKSPACE_MEMBERS_ID)
+        {
+            return Err("the workspace's store has not read yet".to_owned());
+        }
+        self.port.command(command)
+    }
+    fn declare(&self, schema: tilo_resource_store::Schema) {
+        self.port.declare(schema);
+    }
+    fn set_record_reader(&self, reader: std::sync::Arc<dyn tilo_resource_store::RecordReader>) {
+        self.port.set_record_reader(reader);
+    }
+}
+
+/// A host whose store answers an error the first time it reads the workspace's members asks
+/// again on its next frame, rather than naming nobody for ever: a window opened before its
+/// device's workspace answered still names the people in it.
+#[test]
+fn a_store_that_answers_an_error_has_the_members_asked_again() {
+    let port = Rc::new(FlakyMembers {
+        port: Rc::new(tilo_resource_store::LocalPort::in_memory()),
+        failing: Cell::new(false),
+    });
+    let who = actor("ada");
+    // The workspace's members, added through the workspace's own action on a first host.
+    let first = Host::open(
+        ResourceStore::new(Rc::clone(&port) as Rc<dyn tilo_resource_store::Port>),
+        who.clone(),
+        None,
+        || None,
+    )
+    .expect("a host opens");
+    first
+        .add_workspace_member(&who)
+        .expect("the workspace's members are written");
+    port.failing.set(true);
+    // The window's host opens while the store answers its members' read with an error.
+    let host = Host::open(
+        ResourceStore::new(Rc::clone(&port) as Rc<dyn tilo_resource_store::Port>),
+        who.clone(),
+        None,
+        || None,
+    )
+    .expect("a host opens");
+    assert!(
+        host.member_rows().is_empty(),
+        "the read as the host opened answered an error, so it names nobody yet"
+    );
+    port.failing.set(false);
+    assert!(
+        host.follow_members(),
+        "the next frame asks again, and serves the people it reads"
+    );
+    assert!(
+        host.member_rows()
+            .contains_key(who.member_id().expect("a person is a member")),
+        "the host names the workspace's person"
+    );
+}
