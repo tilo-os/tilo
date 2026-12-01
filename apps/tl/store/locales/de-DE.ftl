@@ -375,6 +375,12 @@ d-cvzbzfol = Aktualisiert
 
 d-px6eamz7 = Herausgeber
 
+d-de4ewvnx = Schlüssel
+    .doc = Der kurze Fingerabdruck des Schlüssels seines Herausgebers, wie eine Person ihn mit dem Auge vergleicht.
+
+d-de3f5i7t = Schlüssel
+    .doc = Der kurze Fingerabdruck des Schlüssels, der eine Paketdatei signiert hat.
+
 d-rga5kuoh = Prüfsumme
 
 d-na6yqlcj = Bot
@@ -848,6 +854,9 @@ d-bulyhjth = Flathub, das Tilo selbst nicht geprüft hat
 d-qloka2bk = Ein Repository, das dieser Arbeitsbereich eingerichtet hat und das Tilo nicht geprüft hat
     .doc = Ein Repository, das dieser Arbeitsbereich eingerichtet hat und das Tilo nicht geprüft hat.
 
+d-7k5ismqn = Nicht bestätigter Herausgeber
+    .doc = Eine Paketdatei, die ein Schlüssel signiert hat, für den niemand bürgt, dem der Arbeitsbereich vertraut: Sie wird als gewöhnliche App installiert, sobald die Person gelesen hat, wer sie signiert hat.
+
 d-3asz6773 = Ein Paket, das ein Attestor geprüft hat, dem dieser Computer schon vertraut
     .doc = Ein Paket, das ein Attestor geprüft hat, dem dieser Computer schon vertraut.
 
@@ -1130,6 +1139,7 @@ d-chuviu52 = Vertrauen kurz
 
 d-3f4bug34 = Fehlerworte
     .w-your-permissions-in-this-workspace-don = Deine Berechtigungen in diesem Arbeitsbereich erlauben das nicht. Eine Person, der er gehört, kann es tun.
+    .w-this-workspace-doesn-t-offer-this = Dieser Arbeitsbereich bietet dir diese Änderung hier nicht an.
 
 d-yijdkrzm = Geräteworte
     .w-runs-in-the-workspace-it-is = Läuft in dem Arbeitsbereich, dem sie hinzugefügt wird

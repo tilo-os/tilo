@@ -848,7 +848,67 @@ action open_app(app_name: Text) {
             assert_eq!(asked["kind"], "local");
             assert_eq!(asked["root"], "ee", "the reviewed root, never a new one");
             assert!(asked["file"].as_str().is_some_and(|file| !file.is_empty()));
-            assert_eq!(m.text(&m.root, "reviewed_app"), "", "the review is used once");
+            // The workspace refuses it: the review stays, says why in the person's words, and
+            // installs the same file again on the next press.
+            m.ended(
+                "failed",
+                &serde_json::json!({
+                    "why": "not_permitted: this workspace's permissions don't let you do this here"
+                }),
+            );
+            let local = m.app("so.tilo.local");
+            assert_eq!(
+                m.text(&local, "failed"),
+                "Your permissions in this workspace don't allow this. One of its owners can do it."
+            );
+            assert_eq!(
+                m.text(&m.root, "reviewed_app"),
+                "so.tilo.local",
+                "a failed install keeps its review"
+            );
+            let page = m.page(&local);
+            assert!(
+                of_kind(page.tree(), "ui.Button").into_iter().any(|button| {
+                    button.props.get("label").and_then(Value::as_text)
+                        == Some("Install reviewed package")
+                }),
+                "the review offers the install again: {}",
+                dump(page.tree())
+            );
+            m.call_root("install_reviewed");
+            let starts = m
+                .engine
+                .ops()
+                .iter()
+                .filter(|op| *op == "start:install")
+                .count();
+            assert_eq!(starts, 2, "the second press installs the same reviewed file");
+            m.ended("done", &done_words());
+            assert_eq!(
+                m.text(&m.root, "reviewed_app"),
+                "",
+                "an installed package's review is done"
+            );
+            // A failure an earlier try left is no word on a new review of the file.
+            let file = Value::file(FileValue::new(
+                "local.tapp",
+                "application/vnd.tilo.package",
+                10,
+                "h1",
+            ));
+            m.call("import_package", vec![Value::resource(&m.root), file.clone()]);
+            m.call_root("install_reviewed");
+            m.ended(
+                "failed",
+                &serde_json::json!({ "why": "unknown_action: no such action is offered" }),
+            );
+            assert_eq!(
+                m.text(&local, "failed"),
+                "This workspace doesn't offer this change to you here.",
+                "the refusal is said in the person's words, never by its code"
+            );
+            m.call("import_package", vec![Value::resource(&m.root), file]);
+            assert_eq!(m.text(&local, "failed"), "", "a new review starts clean");
         }
 
         phase a_package_from_an_unverified_publisher_is_reviewed_and_installed_the_same_way;

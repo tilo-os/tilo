@@ -751,6 +751,13 @@ action change_done(s: Store, a: App, j: host.Job) {
                 a.failed = ""
                 a.notice = words.status
                 s.status = words.status
+                // The reviewed package is installed: the review has done its work. One that
+                // failed stays, so the person can try the same file again.
+                if s.reviewed_app == a.identity {
+                    s.reviewed_root = ""
+                    s.reviewed_app = ""
+                    s.reviewed_file = .none
+                }
                 read_app(s, a)
             }
             .err(why) => {
@@ -763,11 +770,13 @@ action change_done(s: Store, a: App, j: host.Job) {
     }
 }
 
-/// What the person reads of a change the workspace refused: its permissions refusal in their
-/// words, without the code an agent reads it by; any other failure as the engine said it.
+/// What the person reads of a change the workspace refused: its refusal in their words, without
+/// the code an agent reads it by; any other failure as the engine said it.
 fn failure_words(error: Text) -> Text {
     if error.starts_with("not_permitted") {
         std.say("Your permissions in this workspace don't allow this. One of its owners can do it.")
+    } else if error.starts_with("unknown_action") {
+        std.say("This workspace doesn't offer this change to you here.")
     } else { error }
 }
 
@@ -865,7 +874,7 @@ action begin(s: Store, a: App, job: AppJob, ask: Text) {
         }
         .err(why) => {
             a.progress = ""
-            a.failed = why
+            a.failed = failure_words(why)
         }
     }
 }
@@ -1853,6 +1862,9 @@ action import_package(s: Store, file: File) -> host.Resource (
                     s.reviewed_root = review.root
                     s.reviewed_app = a.identity
                     s.reviewed_file = .some(file)
+                    // A new review starts clean: what an earlier try came to is no word on this
+                    // file.
+                    a.failed = ""
                     // What the person opened the package for: its review stands in front of them,
                     // with the one step that installs this exact file.
                     return a
@@ -1884,9 +1896,6 @@ action install_reviewed(s: Store) (label: "Install reviewed package", icon: .dow
                 ),
             ),
         )
-        s.reviewed_root = ""
-        s.reviewed_app = ""
-        s.reviewed_file = .none
     }
 }
 

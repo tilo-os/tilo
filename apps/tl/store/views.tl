@@ -422,8 +422,10 @@ view app_page(a: App) {
                         kind: .success,
                     )
                 }
-                ui.Button("Install reviewed package", icon: .download, role: .primary) {
-                    on press: install_reviewed(s)
+                if a.job == "" {
+                    ui.Button("Install reviewed package", icon: .download, role: .primary) {
+                        on press: install_reviewed(s)
+                    }
                 }
             }
             ui.Facts {
