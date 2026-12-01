@@ -676,7 +676,7 @@ imports! {
     EnginePicture = "engine_picture" ([H, H, H] -> [H]);
     // A view the package's own Rust draws: the app, the view's name, its input, and the actions
     // its controls may run. The package's Rust reaches nothing, so a view may ask it.
-    EngineView = "engine_view" ([H, H, H, H] -> [H]);
+    EngineView = "engine_view" ([H, H, H, H, H] -> [H]);
     EngineCancel = "engine_cancel" ([H] -> [I32]);
     // A check the project's host approved, started by its id as a job `engine_status` and
     // `engine_cancel` follow; the app asking is the first argument.

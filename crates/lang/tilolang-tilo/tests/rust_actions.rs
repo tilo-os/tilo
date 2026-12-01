@@ -1,10 +1,12 @@
-//! A package whose type and actions are written in Rust: the `--rust` template, whose crate's
-//! `#[tilolang_rust::package]` module declares the `Tally` type and the actions on it. What it
-//! declares is the package's own (`rust.tl`, which `tilolang build` writes from the crate's
-//! module), so a Rust action runs through the runtime as a tilolang action does: it changes the
-//! tally as recorded changes, it is in history and undo takes it back, a refusal changes nothing,
-//! the window's press runs it, an agent's call through the published surface runs it, and the
-//! surface publishes it with a tilolang action's contract.
+//! A package whose type, actions and view are written in Rust: the `--rust` template, whose
+//! crate's `#[tilolang_rust::package]` module declares the `Tally` type, the actions on it and the
+//! board that shows it. What it declares is the package's own (`rust.tl`, which `tilolang build`
+//! writes from the crate's module), so a Rust action runs through the runtime as a tilolang action
+//! does: it changes the tally as recorded changes, it is in history and undo takes it back, a
+//! refusal changes nothing, the window's press runs it, an agent's call through the published
+//! surface runs it, and the surface publishes it with a tilolang action's contract. The board is a
+//! view of the package: its field is bound to the tally's words, it follows the tally, and its
+//! words read in the person's language.
 //!
 //! The crate is the template's own source, built for this machine and registered as the package's
 //! engine as the runtime registers the wasm module it carries; `carried.rs` runs that module.
@@ -18,7 +20,9 @@ use tilolang_tilo::action::DynAction;
 use tilolang_tilo::meta::MetaExt as _;
 use tilolang_tilo::publish::{ActionTypes, PlanRequest, Planner, publish_resource};
 
-use crate::fixtures::{Replica, Workspace, action_id, button, person};
+use crate::fixtures::{
+    Replica, Workspace, action_id, bound_key, button, field_id, person, texts_props_held,
+};
 
 #[path = "../../tilo-app-builder/templates/tl/rust/rust/src/lib.rs"]
 #[allow(
@@ -275,4 +279,56 @@ fn the_surface_publishes_rust_actions_and_an_agent_calls_them() {
     .expect("the agent's call runs");
     ada.commit();
     assert_eq!(count(&ada, &at), 5);
+}
+
+/// The board's field is bound to the tally's words: what the person writes there is the tally's,
+/// one undo step, and the board follows a change made elsewhere.
+#[test]
+fn the_board_s_field_writes_the_tally_s_words() {
+    let (ada, at) = tally();
+    let mut view = ada.view(APP);
+    let meta = ada.host.package(APP).unwrap().meta;
+    let field = bound_key(&view, &field_id(&meta, "Tally", "words"));
+    view.edit(&field, &Value::text("plenty")).unwrap();
+    ada.commit();
+    assert_eq!(words(&ada, &at), "plenty");
+    assert!(ada.undo_last(), "the edit is one undo step");
+    assert_eq!(words(&ada, &at), "");
+
+    assert!(done(&invoke(
+        &ada,
+        "add",
+        vec![Value::resource(&at), Value::Int(41)]
+    )));
+    view.poll_patches().unwrap();
+    assert!(
+        crate::fixtures::texts(&view).iter().any(|text| text == "41"),
+        "the board draws the count it is handed now: {:?}",
+        crate::fixtures::texts(&view)
+    );
+}
+
+/// What the board says is the package's own words, read in the person's language as a tilolang
+/// view's literals are: a translation names them under the board's message.
+#[test]
+fn the_board_s_words_read_in_the_person_s_language() {
+    use tilo_ui_base::i18n::I18nManager;
+
+    let (ada, _) = tally();
+    let board = tilolang::messages::key_of(&ada.view_id(APP, "board"));
+    let german = tilolang::messages::module_catalogue(&format!(
+        "{board} = Tafel\n    .w-add-one = Eins dazu\n    .w-spell-it = Ausschreiben\n"
+    ));
+    I18nManager::install("en-US", "de-DE", &[("en-US", ""), ("de-DE", german.as_str())])
+        .expect("the words");
+    ada.host.set_words(crate::words::Toolkit);
+    let view = ada.view(APP);
+    let shown = texts_props_held(&view, &["label", "placeholder", "title"], true);
+    for words in ["Eins dazu", "Ausschreiben", "Reset", "The count in words"] {
+        assert!(
+            shown.iter().any(|text| text == words),
+            "the board reads {words:?}, untranslated words as written: {shown:?}"
+        );
+    }
+    I18nManager::install("en-US", "en-US", &[("en-US", "")]).expect("the words");
 }

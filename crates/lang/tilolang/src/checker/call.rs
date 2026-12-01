@@ -3799,12 +3799,15 @@ impl Checker<'_> {
         }
     }
 
-    /// `engine.view("board", input, actions: [increment(c), reset(c)])` in a view's body: the view
-    /// the package's own Rust draws (`app ... (rust: "rust")`), from the text `input`, built of
-    /// the same described components every view is. A control in it runs only an action the view
-    /// hands it in `actions:`, named by the action's name, so what it runs is what the view itself
-    /// could run, under the view's authorship. The package's Rust reaches nothing — no device, no
-    /// store, no network — so unlike the device's work a view may ask it on every draw.
+    /// `engine.view("board", input, places: [t])` in a view's body: the view the package's own
+    /// Rust draws (`app ... (rust: "rust")`), from the text `input`, built of the same described
+    /// components every view is. `places:` hands it the resources it shows: its controls run the
+    /// package's actions on them and are bound to their fields, by their place in the list, so
+    /// what it runs is what the package's own views could, under the view's authorship. The
+    /// package's Rust reaches nothing — no device, no store, no network — so unlike the device's
+    /// work a view may ask it on every draw. `words:` are the words the Rust says, messages of the
+    /// view as its own literals are. `tilolang build` writes the call itself for each view the
+    /// package's Rust declares (`#[view]`), as a view of the package.
     pub(super) fn engine_view(&mut self, args: &[ast::Arg], span: Span) -> LocalId {
         let what = "`engine.view`";
         if self.st.ctx != Ctx::View {
@@ -3815,12 +3818,16 @@ impl Checker<'_> {
             );
         }
         let mut positional = Vec::new();
-        let mut actions: Option<Ex> = None;
+        let mut places: Option<Ex> = None;
+        let mut words: Option<Ex> = None;
         for a in args {
             match a.name.as_ref().map(|named| named.name.as_str()) {
                 None => positional.push(&a.value),
-                Some("actions") if actions.is_none() => {
-                    actions = Some(self.expr_as(&a.value, &Ty::List(Box::new(Ty::Action))));
+                Some("places") if places.is_none() => {
+                    places = Some(self.view_places(&a.value));
+                }
+                Some("words") if words.is_none() => {
+                    words = Some(self.view_words(&a.value));
                 }
                 Some(other) => {
                     let named = a.name.as_ref().map_or(span, |named| named.span);
@@ -3829,7 +3836,7 @@ impl Checker<'_> {
                         named,
                         format!(
                             "{what} takes the view's name and its input by position, then once \
-                             `actions:`, not `{other}:`"
+                             `places:` and `words:`, not `{other}:`"
                         ),
                     );
                     let _ = self.expr(&a.value, None);
@@ -3842,7 +3849,7 @@ impl Checker<'_> {
                 span,
                 format!(
                     "{what} takes the name of the view the package's Rust draws and its input: \
-                     `engine.view(\"board\", input, actions: [increment(c)])`"
+                     `engine.view(\"board\", input, places: [t])`"
                 ),
             );
             return self.dead_node();
@@ -3856,18 +3863,51 @@ impl Checker<'_> {
             return self.dead_node();
         };
         let input = self.expr_as(input, &Ty::Text);
-        let actions = actions
-            .unwrap_or_else(|| Ex::host(Imp::ListNew, vec![], Ty::List(Box::new(Ty::Action))));
+        let places = places
+            .unwrap_or_else(|| Ex::host(Imp::ListNew, vec![], Ty::List(Box::new(Ty::Unit))));
+        let words = words.unwrap_or_else(|| self.text_pairs(Vec::new()));
         let node = self.fresh(Ty::View);
         self.emit(Stmt::Set(
             node,
             Ex::host(
                 Imp::EngineView,
-                vec![Ex::str(&self.env.app), Ex::str(&name), input, actions],
+                vec![Ex::str(&self.env.app), Ex::str(&name), input, places, words],
                 Ty::View,
             ),
         ));
         node
+    }
+
+    /// `places: [t, n]`: the resources the view the package's Rust draws reads and writes
+    /// through, each of any of the package's types: its controls run actions on them and are
+    /// bound to their fields, by their place in the list.
+    fn view_places(&mut self, list: &ast::Expr) -> Ex {
+        let ast::ExprKind::List(items) = &list.kind else {
+            self.err(
+                "E022",
+                list.span,
+                "`places:` lists the resources the view reads and writes: `places: [t]`",
+            );
+            let _ = self.expr(list, None);
+            return Ex::error();
+        };
+        let ty = Ty::List(Box::new(Ty::Unit));
+        let tmp = self.fresh(ty.clone());
+        let mut stmts = vec![Stmt::Set(tmp, Ex::host(Imp::ListNew, Vec::new(), ty.clone()))];
+        for item in items {
+            let place = self.expr(item, None);
+            if !place.ty.is_error() && !Self::resource_ty(&place.ty) {
+                let shown = self.show(&place.ty);
+                self.err(
+                    "E020",
+                    item.span,
+                    format!("`places:` lists resources, and this is {shown}"),
+                );
+                continue;
+            }
+            stmts.push(Stmt::Eval(Self::push_item(Ex::local(tmp, ty.clone()), place)));
+        }
+        Ex::new(Ek::Seq(stmts, Box::new(Ex::local(tmp, ty.clone()))), ty)
     }
 
     /// The op `call`, `start`, `stream` or `picture` asks, which the package declares (`op

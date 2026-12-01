@@ -17,7 +17,7 @@ use crate::view_state::StateKey;
 /// The layouts a view a package's Rust draws may use beside the toolkit's components: the ones a
 /// view writes to arrange what it holds, which read nothing of the app's.
 pub const CARRIED_LAYOUTS: &[&str] = &[
-    "stack", "row", "grid", "scroll", "spacer", "divider", "fragment",
+    "stack", "row", "grid", "scroll", "spacer", "divider", "fragment", "part",
 ];
 
 /// The action id of `set(name, value)`: changes a view state slot. Its arguments are the
@@ -962,12 +962,24 @@ impl Core {
         let node = self.node_index(a.h(0)?)?;
         let r = self.ref_arg(a.h(1)?)?;
         let field = self.text(a.h(2)?)?;
-        let (_, f) = self.lookup_field(&r.target, &field)?;
+        self.bind_field(node, r.target, &field)?;
+        ret_void()
+    }
+
+    /// Bind `node` to the field `field` of `target`, under the authorship of the module whose
+    /// view draws it.
+    fn bind_field(
+        &self,
+        node: usize,
+        target: Rc<crate::value::ResourceRef>,
+        field: &str,
+    ) -> HResult<()> {
+        let (_, f) = self.lookup_field(&target, field)?;
         let author = self.module_of_frame()?;
-        let denied = self.edit_denied(&r.target, &f.id, &author)?;
+        let denied = self.edit_denied(&target, &f.id, &author)?;
         let binding = Binding {
             target: BindTarget::Field {
-                target: Rc::unwrap_or_clone(r.target),
+                target: Rc::unwrap_or_clone(target),
                 field: f.id,
             },
             author,
@@ -988,8 +1000,7 @@ impl Core {
                 at.props.insert("enabled".to_owned(), Value::Bool(false));
             }
             Ok(())
-        })?;
-        ret_void()
+        })
     }
 
     /// Whether the person the view is drawn for may not change the field `field` of `target`
@@ -1133,37 +1144,43 @@ impl Core {
         })
     }
 
-    /// `engine.view(name, input, actions: [...])`: the view the package's own Rust draws, read
+    /// `engine.view(name, input, places: [...])`: the view the package's own Rust draws, read
     /// into the same nodes a view builds. Each node is a toolkit component (`ui.Text`) with the
     /// props, parts and events its description declares, or one of the layouts a view writes
-    /// (`stack`, `row`); an event runs one of the actions the view handed it, by the action's name,
-    /// so the controls run what the view itself could, under its authorship. What the Rust answers
-    /// that is none of these stops the view, saying what it was.
+    /// (`stack`, `row`, a component's `part`). An event runs one of the package's own actions on
+    /// the resources the view was handed, and a control bound to a field of one of them edits it,
+    /// so the controls do what the package's views could, under the view's authorship. What the
+    /// Rust answers that is none of these stops the view, saying what it was.
     fn engine_view(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
         let app = self.text(a.h(0)?)?;
         let name = self.text(a.h(1)?)?;
         let input = self.text(a.h(2)?)?;
-        let Value::List(handed) = self.val_whole(a.h(3)?)? else {
-            return trap("`engine.view` hands its view a list of actions");
+        let Value::List(places) = self.val_whole(a.h(3)?)? else {
+            return trap("`engine.view` hands its view a list of resources");
         };
-        let mut actions = BTreeMap::new();
-        {
-            let registry = self.registry.borrow();
-            for value in handed {
-                let Value::Action(run) = &value else {
-                    return trap("`engine.view` hands its view actions, and only actions");
-                };
-                let Some(named) = registry
-                    .action_package(&run.action)
-                    .and_then(|pkg| pkg.action(&run.action).map(|meta| meta.name.clone()))
-                else {
-                    return trap(
-                        "`engine.view` hands its view actions a package declares, each by its name",
-                    );
-                };
-                actions.insert(named, value);
-            }
-        }
+        let places = places
+            .into_iter()
+            .map(|place| match place {
+                Value::Ref(place) => Ok(place.target),
+                other => trap(format!(
+                    "`engine.view` hands its view resources, not a {}",
+                    other.kind_name()
+                )),
+            })
+            .collect::<HResult<Vec<_>>>()?;
+        let words: BTreeMap<String, String> = match self.val_whole(a.h(4)?)? {
+            Value::List(pairs) => pairs
+                .into_iter()
+                .filter_map(|pair| match pair {
+                    Value::Tuple(pair) => match <[Value; 2]>::try_from(pair) {
+                        Ok([Value::Text(text), Value::Text(message)]) => Some((text, message)),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect(),
+            _ => BTreeMap::new(),
+        };
         let drawn = match tilolang_engine::view(&app, &name, &input) {
             Ok(drawn) => drawn,
             Err(why) => return trap(format!("the view `{name}` of {app}'s Rust: {why}")),
@@ -1176,7 +1193,19 @@ impl Core {
                 ));
             }
         };
-        let root = self.carried_node(&tree, &actions, &format!("rust.{name}"))?;
+        let package = {
+            let module = self.module_of_frame()?;
+            self.registry
+                .borrow()
+                .package(&module)
+                .ok_or_else(|| HostFail::Trap("the view's package is not loaded".to_owned()))?
+        };
+        let drawn = Carried {
+            places: &places,
+            package: &package,
+            words: &words,
+        };
+        let root = self.carried_node(&tree, &drawn, &format!("rust.{name}"))?;
         self.ret_h(Value::Node(root))
     }
 
@@ -1185,7 +1214,7 @@ impl Core {
     fn carried_node(
         &self,
         json: &serde_json::Value,
-        actions: &BTreeMap<String, Value>,
+        drawn: &Carried<'_>,
         at: &str,
     ) -> HResult<usize> {
         let kind = json
@@ -1218,18 +1247,14 @@ impl Core {
                 {
                     return trap(format!("`{kind}` has no prop `{prop}`"));
                 }
-                let value = match value {
-                    serde_json::Value::String(text) => Value::text(text.clone()),
-                    serde_json::Value::Bool(flag) => Value::Bool(*flag),
-                    serde_json::Value::Number(number) => match number.as_i64() {
-                        Some(whole) => Value::Int(whole),
-                        None => Value::Float(number.as_f64().unwrap_or_default()),
-                    },
-                    other => {
-                        return trap(format!(
-                            "`{kind}`'s prop `{prop}` is text, a number or a flag, not {other}"
-                        ));
-                    }
+                let value = match value.get("say") {
+                    Some(said) => self.carried_words(said, value.get("args"), drawn, &key)?,
+                    None => carried_value(value).ok_or_else(|| {
+                        HostFail::Trap(format!(
+                            "`{kind}`'s prop `{prop}` is text, words, a number, a flag or a list \
+                             of them, not {value}"
+                        ))
+                    })?,
                 };
                 props.insert(prop.clone(), value);
             }
@@ -1237,7 +1262,7 @@ impl Core {
         let mut children = Vec::new();
         if let Some(given) = json.get("children").and_then(serde_json::Value::as_array) {
             for (index, child) in given.iter().enumerate() {
-                children.push(self.carried_node(child, actions, &format!("{key}.{index}"))?);
+                children.push(self.carried_node(child, drawn, &format!("{key}.{index}"))?);
             }
         }
         let node = self.with_view(|vs| {
@@ -1259,18 +1284,72 @@ impl Core {
                 {
                     return trap(format!("`{kind}` has no event `{event}`"));
                 }
-                let action = action.as_str().unwrap_or_default();
-                let act = actions.get(action).cloned().ok_or_else(|| {
-                    HostFail::Trap(format!(
-                        "`{kind}`'s `{event}` runs `{action}`, which is no action the view handed \
-                         `engine.view` (it handed {})",
-                        actions.keys().cloned().collect::<Vec<_>>().join(", ")
-                    ))
-                })?;
+                let act = drawn.run(action, at)?;
                 self.on_event(node, event.clone(), act)?;
             }
         }
+        if let Some(bound) = json.get("bind") {
+            let place = bound
+                .get("place")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(u64::MAX);
+            let field = bound
+                .get("field")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            // The package's Rust names a field as it declared it; the binding holds its id.
+            let target = drawn.place(place, at)?;
+            let (_, info) = self.type_of_ref(&target.ty)?;
+            let Some(id) = info.field_by_id_or_name(field).map(|f| f.id.clone()) else {
+                return trap(format!(
+                    "the node at {at} binds `{field}`, which `{}` does not declare",
+                    info.name
+                ));
+            };
+            self.bind_field(node, target, &id)?;
+        }
         Ok(node)
+    }
+
+    /// Words the view says, `{"say": "{n} left", "args": {"n": "3"}}`, in the person's language:
+    /// the message its package's build declared for them, as a literal of a view is.
+    fn carried_words(
+        &self,
+        said: &serde_json::Value,
+        args: Option<&serde_json::Value>,
+        drawn: &Carried<'_>,
+        at: &str,
+    ) -> HResult<Value> {
+        let text = said.as_str().unwrap_or_default();
+        let Some(message) = drawn.words.get(text) else {
+            return trap(format!(
+                "the node at {at} says {text:?}, which its package's build did not declare: \
+                 `tilolang build` declares the words a view's `say(...)` says"
+            ));
+        };
+        let args: Vec<(String, String)> = args
+            .and_then(serde_json::Value::as_object)
+            .map(|args| {
+                args.iter()
+                    .map(|(name, value)| {
+                        let value = value
+                            .as_str()
+                            .map_or_else(|| value.to_string(), str::to_owned);
+                        (name.clone(), value)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // The source catalogue's pattern, as the platform reads a view's literal; without one,
+        // the words as the Rust wrote them, each `{name}` its argument.
+        let pattern = self.source_words.borrow().get(message).cloned();
+        let source = match pattern {
+            Some(pattern) => tilolang::messages::said(&pattern, &args),
+            None => args.iter().fold(text.to_owned(), |text, (name, value)| {
+                text.replace(&format!("{{{name}}}"), value)
+            }),
+        };
+        Ok(Value::Text(self.word_args(message, &args, &source)))
     }
 
     /// What the action `value` runs is called: a `then` names the first action a package declares.
@@ -1312,6 +1391,94 @@ impl Core {
         })?;
         ret_void()
     }
+}
+
+/// What a view a package's Rust drew reaches: the resources it was handed, and the package whose
+/// view it is, whose actions its controls run.
+struct Carried<'a> {
+    places: &'a [Rc<crate::value::ResourceRef>],
+    package: &'a crate::registry::Package,
+    /// The words the view says, each with its message: what its package's build declared.
+    words: &'a BTreeMap<String, String>,
+}
+
+impl Carried<'_> {
+    /// The action `run` names, one of the view's package's own, with its arguments: a resource the
+    /// view handed by its place, a value as JSON writes it, or the value the event carries.
+    fn run(&self, run: &serde_json::Value, at: &str) -> HResult<Value> {
+        let name = run
+            .get("run")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let action = self
+            .package
+            .meta
+            .actions
+            .iter()
+            .find(|action| action.name == name && !action.scenario)
+            .ok_or_else(|| {
+                HostFail::Trap(format!("the node at {at} runs `{name}`, which its package does not declare"))
+            })?;
+        let given = run
+            .get("args")
+            .and_then(serde_json::Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        let mut args = Vec::with_capacity(given.len());
+        for arg in given {
+            args.push(self.arg(arg, at)?);
+        }
+        Ok(Value::Action(ActionRef::new(action.id.clone(), args)))
+    }
+
+    /// One argument of an action a node runs.
+    fn arg(&self, arg: &serde_json::Value, at: &str) -> HResult<Value> {
+        if let Some(place) = arg.get("place").and_then(serde_json::Value::as_u64) {
+            return self.place(place, at).map(|target| {
+                Value::Ref(crate::value::RefValue {
+                    target,
+                    author: None,
+                })
+            });
+        }
+        if arg.get("event").and_then(serde_json::Value::as_bool) == Some(true) {
+            return Ok(Value::Event);
+        }
+        carried_value(arg).ok_or_else(|| {
+            HostFail::Trap(format!(
+                "the node at {at} hands an action {arg}, which is no resource, value or event"
+            ))
+        })
+    }
+
+    /// The resource the view was handed at `place`.
+    fn place(&self, place: u64, at: &str) -> HResult<Rc<crate::value::ResourceRef>> {
+        usize::try_from(place)
+            .ok()
+            .and_then(|place| self.places.get(place))
+            .cloned()
+            .ok_or_else(|| {
+                HostFail::Trap(format!(
+                    "the node at {at} names resource {place} of the view, which was handed {}",
+                    self.places.len()
+                ))
+            })
+    }
+}
+
+/// A value a package's Rust wrote in JSON: text, a number, a flag, or a list of them.
+fn carried_value(json: &serde_json::Value) -> Option<Value> {
+    Some(match json {
+        serde_json::Value::String(text) => Value::text(text.clone()),
+        serde_json::Value::Bool(flag) => Value::Bool(*flag),
+        serde_json::Value::Number(number) => match number.as_i64() {
+            Some(whole) => Value::Int(whole),
+            None => Value::Float(number.as_f64()?),
+        },
+        serde_json::Value::Array(items) => {
+            Value::List(items.iter().map(carried_value).collect::<Option<Vec<_>>>()?)
+        }
+        _ => return None,
+    })
 }
 
 #[allow(

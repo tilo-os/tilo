@@ -177,3 +177,9 @@ action spell(t: Tally) (icon: .file_text, did: "spelled the count") {
         }
     }
 }
+
+/// The board: the count large, the buttons that run the tally's actions, and its words,
+/// which a person can also write themselves.
+view board(t: Tally) {
+    engine.view("board", "[[{json.encode(t.count)},{json.encode(t.words)}]]", places: [t], words: ["Count", "Add one", "Spell it", "Reset", "The count in words"])
+}

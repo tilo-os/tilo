@@ -29,6 +29,26 @@ const SECTION: &str = "tilolang.rust.surface";
 /// The version of the surface's shape; `tilolang build` refuses one it does not read.
 const VERSION: u64 = 1;
 
+mod components;
+
+/// `tilolang_rust::ui`'s builder of each component of the toolkit's catalogue, written from the
+/// catalogue as the crate is built.
+#[proc_macro]
+pub fn components(args: TokenStream) -> TokenStream {
+    let args = Tokens::from(args);
+    if !args.is_empty() {
+        return syn::Error::new(args.span(), "`components!()` takes nothing")
+            .to_compile_error()
+            .into();
+    }
+    let written = components::written(tilo_ui_graph::component::catalogue())
+        .and_then(|source| source.parse::<Tokens>().map_err(|why| why.to_string()));
+    match written {
+        Ok(tokens) => tokens.into(),
+        Err(why) => syn::Error::new(Span::call_site(), why).to_compile_error().into(),
+    }
+}
+
 /// Declare the package's resource types (`#[resource]`), actions (`#[action]`), ops (`#[op]`)
 /// and views (`#[view]`) in the module it marks. See the `tilolang-rust` crate's documentation.
 #[proc_macro_attribute]
@@ -45,6 +65,7 @@ pub fn package(args: TokenStream, item: TokenStream) -> TokenStream {
 struct Field {
     name: syn::Ident,
     ty: String,
+    rust: Box<Type>,
     doc: Vec<String>,
     merge: Option<String>,
 }
@@ -81,10 +102,19 @@ struct Action {
     fallible: bool,
 }
 
-/// An op or a view: a function of text the package's tilolang asks by name.
+/// An op: a function of text the package's tilolang asks by name.
 struct Asked {
     name: syn::Ident,
     doc: Vec<String>,
+}
+
+/// A view: a function of the resources it shows, each `&Viewed<T>`, drawing a node.
+struct View {
+    name: syn::Ident,
+    doc: Vec<String>,
+    shows: Vec<(syn::Ident, syn::Ident)>,
+    /// The words it says: each `say("...")` in its body.
+    words: Vec<String>,
 }
 
 #[derive(Default)]
@@ -92,7 +122,7 @@ struct Surface {
     resources: Vec<Resource>,
     actions: Vec<Action>,
     ops: Vec<Asked>,
-    views: Vec<Asked>,
+    views: Vec<View>,
 }
 
 fn expand(args: &Tokens, mut module: ItemMod) -> syn::Result<Tokens> {
@@ -122,25 +152,28 @@ fn expand(args: &Tokens, mut module: ItemMod) -> syn::Result<Tokens> {
                 } else if let Some(attr) = take_attr(&mut item.attrs, "op") {
                     surface.ops.push(asked(&attr, item, "op")?);
                 } else if let Some(attr) = take_attr(&mut item.attrs, "view") {
-                    surface.views.push(asked(&attr, item, "view")?);
+                    surface.views.push(view(&attr, item)?);
                 }
             }
             _ => {}
         }
     }
-    for action in &surface.actions {
-        for param in &action.params {
-            if let Takes::Resource { ty, .. } = &param.takes
-                && !surface.resources.iter().any(|r| r.name == *ty)
-            {
-                return Err(syn::Error::new(
-                    ty.span(),
-                    format!(
-                        "`{ty}` is no `#[resource]` of this module: an action reads and writes \
-                         the resources its package's Rust declares"
-                    ),
-                ));
-            }
+    let shown = surface.views.iter().flat_map(|v| v.shows.iter().map(|(_, ty)| ty));
+    let taken = surface.actions.iter().flat_map(|a| {
+        a.params.iter().filter_map(|p| match &p.takes {
+            Takes::Resource { ty, .. } => Some(ty),
+            Takes::Value(_) => None,
+        })
+    });
+    for ty in taken.chain(shown) {
+        if !surface.resources.iter().any(|r| r.name == *ty) {
+            return Err(syn::Error::new(
+                ty.span(),
+                format!(
+                    "`{ty}` is no `#[resource]` of this module: an action and a view take \
+                     the resources its package's Rust declares"
+                ),
+            ));
         }
     }
     let generated = generated(&surface);
@@ -236,6 +269,7 @@ fn resource(attr: &Attribute, item: &mut ItemStruct) -> syn::Result<Resource> {
         }
         fields.push(Field {
             ty: tl_type(&field.ty)?,
+            rust: Box::new(field.ty.clone()),
             doc: doc(&field.attrs),
             name,
             merge,
@@ -396,6 +430,95 @@ fn asked(attr: &Attribute, item: &ItemFn, what: &str) -> syn::Result<Asked> {
     })
 }
 
+fn view(attr: &Attribute, item: &ItemFn) -> syn::Result<View> {
+    if !attr_args(attr)?.is_empty() {
+        return Err(syn::Error::new(attr.span(), "`#[view]` takes nothing"));
+    }
+    let wrong = |span: Span| {
+        syn::Error::new(
+            span,
+            "a view takes the resources it shows, each as `&Viewed<T>`: \
+             `fn board(t: &Viewed<Tally>) -> ui::Node`",
+        )
+    };
+    let mut shows = Vec::new();
+    for input in &item.sig.inputs {
+        let FnArg::Typed(typed) = input else {
+            return Err(wrong(input.span()));
+        };
+        let Pat::Ident(name) = &*typed.pat else {
+            return Err(syn::Error::new(typed.pat.span(), "name the parameter"));
+        };
+        let resource = match &*typed.ty {
+            Type::Reference(reference) if reference.mutability.is_none() => {
+                viewed(&reference.elem)
+            }
+            _ => None,
+        };
+        let Some(ty) = resource else {
+            return Err(wrong(typed.ty.span()));
+        };
+        shows.push((name.ident.clone(), ty));
+    }
+    let mut words = Vec::new();
+    said(item.block.to_token_stream(), &mut words)?;
+    Ok(View {
+        name: item.sig.ident.clone(),
+        doc: doc(&item.attrs),
+        shows,
+        words,
+    })
+}
+
+/// Each `say("...")` in `tokens`: the words a view says, which its package's catalogue holds.
+fn said(tokens: Tokens, words: &mut Vec<String>) -> syn::Result<()> {
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        match token {
+            proc_macro2::TokenTree::Ident(ident) if ident == "say" => {
+                let Some(proc_macro2::TokenTree::Group(args)) = tokens.peek() else {
+                    continue;
+                };
+                if args.delimiter() != proc_macro2::Delimiter::Parenthesis {
+                    continue;
+                }
+                let text = match syn::parse2::<syn::LitStr>(args.stream()) {
+                    Ok(text) => text.value(),
+                    Err(_) => {
+                        return Err(syn::Error::new(
+                            args.span(),
+                            "a view says words as written: `say(\"Add one\")`, with what \
+                             changes in them its arguments (`say(\"{n} left\").arg(\"n\", n)`)",
+                        ));
+                    }
+                };
+                if !words.contains(&text) {
+                    words.push(text);
+                }
+            }
+            proc_macro2::TokenTree::Group(group) => said(group.stream(), words)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// `T` of `Viewed<T>`.
+fn viewed(ty: &Type) -> Option<syn::Ident> {
+    let Type::Path(path) = ty else { return None };
+    let last = path.path.segments.last()?;
+    if last.ident != "Viewed" {
+        return None;
+    }
+    let PathArguments::AngleBracketed(args) = &last.arguments else {
+        return None;
+    };
+    match args.args.first()? {
+        GenericArgument::Type(Type::Path(inner)) => inner.path.get_ident().cloned(),
+        _ => None,
+    }
+}
+
 fn is_result(ty: &Type) -> bool {
     matches!(ty, Type::Path(path) if path.path.segments.last().is_some_and(|s| s.ident == "Result"))
 }
@@ -506,7 +629,16 @@ fn surface_json(surface: &Surface) -> Json {
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "ops": surface.ops.iter().map(|o| json!({ "name": o.name.to_string(), "doc": o.doc })).collect::<Vec<_>>(),
-        "views": surface.views.iter().map(|v| json!({ "name": v.name.to_string(), "doc": v.doc })).collect::<Vec<_>>(),
+        "views": surface.views.iter().map(|v| json!({
+            "name": v.name.to_string(),
+            "doc": v.doc,
+            "params": v.shows.iter().map(|(name, ty)| json!({
+                "name": name.to_string(),
+                "ty": ty.to_string(),
+                "resource": true,
+            })).collect::<Vec<_>>(),
+            "words": v.words,
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -521,11 +653,8 @@ fn generated(surface: &Surface) -> Tokens {
         let op = name.to_string();
         quote!(#op => #name(input),)
     });
-    let views = surface.views.iter().map(|v| {
-        let name = &v.name;
-        let view = name.to_string();
-        quote!(#view => #name(input),)
-    });
+    let views = surface.views.iter().map(view_arm);
+    let runs = surface.actions.iter().map(run_builder);
     let text = surface_json(surface).to_string();
     let bytes = text.as_bytes();
     let len = bytes.len();
@@ -546,6 +675,15 @@ fn generated(surface: &Surface) -> Tokens {
         static __TILOLANG_RUST_SURFACE: [u8; #len] = *#literal;
 
         #( #resources )*
+
+        /// What a control of a view runs: each of the module's actions, on the resources the
+        /// view shows and with its arguments.
+        pub mod run {
+            #[allow(unused_imports, reason = "the actions' types, as the module names them")]
+            use super::*;
+
+            #( #runs )*
+        }
 
         impl #krate::Package for Answers {
             fn call(&self, op: &str, input: &str) -> ::core::result::Result<::std::string::String, ::std::string::String> {
@@ -581,7 +719,21 @@ fn resource_impl(r: &Resource) -> Tokens {
     let idents: Vec<&syn::Ident> = r.fields.iter().map(|f| &f.name).collect();
     let at = 0..r.fields.len();
     let at2 = 0..r.fields.len();
+    let consts = r.fields.iter().map(|f| {
+        let konst = format_ident!("{}", f.name.to_string().to_uppercase());
+        let field = f.name.to_string();
+        let ty = &f.rust;
+        let doc = format!("The field `{field}`, for a control of a view to show and change.");
+        quote! {
+            #[doc = #doc]
+            pub const #konst: #krate::ui::Field<#name, #ty> = #krate::ui::Field::new(#field);
+        }
+    });
     quote! {
+        impl #name {
+            #( #consts )*
+        }
+
         impl #krate::binding::Resource for #name {
             fn read(fields: &[#krate::serde_json::Value]) -> ::core::result::Result<Self, ::std::string::String> {
                 ::core::result::Result::Ok(Self {
@@ -592,6 +744,61 @@ fn resource_impl(r: &Resource) -> Tokens {
             fn changed(&self, before: &[#krate::serde_json::Value], into: &mut #krate::binding::Changes, param: &str) {
                 #( into.field(param, #names, before.get(#at2), &self.#idents); )*
             }
+        }
+    }
+}
+
+/// A view's arm of the package's views: the resources it shows read, and the node it draws.
+fn view_arm(v: &View) -> Tokens {
+    let krate = quote!(::tilolang_rust);
+    let name = &v.name;
+    let view = name.to_string();
+    let reads = v.shows.iter().enumerate().map(|(at, (param, ty))| {
+        let local = format_ident!("__{}", param);
+        let pname = param.to_string();
+        quote! {
+            let #local = #krate::ui::Viewed::new(#at, __args.resource::<#ty>(#at, #pname)?);
+        }
+    });
+    let call = v.shows.iter().map(|(param, _)| {
+        let local = format_ident!("__{}", param);
+        quote!(&#local)
+    });
+    quote! {
+        #view => {
+            let __args = #krate::binding::Args::read(input)?;
+            #( #reads )*
+            ::core::result::Result::Ok(::core::convert::Into::into(#name(#(#call),*)))
+        }
+    }
+}
+
+/// The builder of what a control runs for an action: its resources by their place in the view,
+/// and each argument a value or what the control's event carries.
+fn run_builder(a: &Action) -> Tokens {
+    let krate = quote!(::tilolang_rust);
+    let name = &a.name;
+    let action = name.to_string();
+    let doc = format!("Run `{action}`.");
+    let params = a.params.iter().map(|p| {
+        let param = &p.name;
+        match &p.takes {
+            Takes::Resource { ty, .. } => quote!(#param: &#krate::ui::Viewed<#ty>),
+            Takes::Value(ty) => quote!(#param: impl ::core::convert::Into<#krate::ui::Arg<#ty>>),
+        }
+    });
+    let args = a.params.iter().map(|p| {
+        let param = &p.name;
+        match &p.takes {
+            Takes::Resource { .. } => quote!(.place(#param)),
+            Takes::Value(_) => quote!(.value(::core::convert::Into::into(#param))),
+        }
+    });
+    quote! {
+        #[doc = #doc]
+        #[must_use]
+        pub fn #name(#(#params),*) -> #krate::ui::Run {
+            #krate::ui::Run::new(#action) #( #args )*
         }
     }
 }

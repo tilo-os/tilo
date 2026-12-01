@@ -18,9 +18,12 @@
 //!   `Result<(), String>` refuses with the error, and nothing it changed is written;
 //! - **ops**, `#[op]` on `fn(&str) -> Result<String, String>`: `engine.call(op, input)` in the
 //!   package's tilolang, answered with text, recorded with the action's run so it replays the same;
-//! - **views**, `#[view]` on `fn(&str) -> Result<ui::Node, String>`: `engine.view(name, input,
-//!   actions: [...])` in a tilolang view, a tree of Tilo's own components ([`ui`]) drawn by the app
-//!   window like every view. A control runs one of the actions the view handed it, by name.
+//! - **views**, `#[view]` on a function of the resources it shows (`&Viewed<T>`), drawing a tree
+//!   of Tilo's own components ([`ui`]): a view of the package, drawn by the app window like every
+//!   view and drawn again when what it shows changes. Its controls run the package's actions on
+//!   those resources (`run::increment(t)`, a builder the macro writes for each action) and are
+//!   bound to their fields (`t.bind(Tally::COUNT)`, a constant it writes for each field), and the
+//!   words it says (`say("Add one")`) are the package's messages, read in the person's language.
 //!
 //! `tilolang build` reads what the module declares from the module itself and writes it beside the
 //! package's sources as tilolang (`rust.tl` for the crate in `rust/`), so the package's tilolang
@@ -31,7 +34,7 @@
 //! ```
 //! #[tilolang_rust::package]
 //! mod tally {
-//!     use tilolang_rust::ui;
+//!     use tilolang_rust::ui::{self, Viewed, say};
 //!
 //!     /// A count several people bump at once.
 //!     #[resource(root)]
@@ -65,10 +68,10 @@
 //!
 //!     /// The count, large, and a button that adds one.
 //!     #[view]
-//!     pub fn board(input: &str) -> Result<ui::Node, String> {
-//!         Ok(ui::stack()
-//!             .child(ui::text(input).prop("role", "display"))
-//!             .child(ui::button("Add one").on("press", "increment")))
+//!     pub fn board(t: &Viewed<Tally>) -> ui::Node {
+//!         ui::stack()
+//!             .child(ui::Text::new(t.count.to_string()).role(ui::TextRole::Display))
+//!             .child(ui::Button::new(say("Add one")).on_press(run::increment(t)))
 //!     }
 //! }
 //!
@@ -85,7 +88,7 @@ pub mod binding;
 
 pub use tilolang_rust_macros::package;
 
-#[doc(hidden)]
+/// The JSON a node is, and an action's call reads and answers.
 pub use serde_json;
 
 #[doc(hidden)]
@@ -108,7 +111,8 @@ pub trait Package: Sync {
         Err(format!("`{op}` is no op of this package"))
     }
 
-    /// The view `name`, drawn from `input` by `engine.view(name, input, actions: [...])`.
+    /// The view `name`, drawn from `input`, the fields of the resources it shows, by
+    /// `engine.view(name, input, places: [...])`, which `tilolang build` writes for it.
     ///
     /// # Errors
     ///

@@ -146,6 +146,18 @@ struct Surface {
     actions: Vec<Action>,
     #[serde(default)]
     ops: Vec<Asked>,
+    #[serde(default)]
+    views: Vec<View>,
+}
+
+#[derive(serde::Deserialize)]
+struct View {
+    name: String,
+    #[serde(default)]
+    doc: Vec<String>,
+    params: Vec<Param>,
+    #[serde(default)]
+    words: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -254,6 +266,10 @@ pub fn declarations(module: &[u8], crate_dir: &str) -> Result<Option<String>, St
         out.push('\n');
         declare_action(&mut out, &surface.types, action)?;
     }
+    for view in &surface.views {
+        out.push('\n');
+        declare_view(&mut out, &surface.types, view)?;
+    }
     Ok(Some(out))
 }
 
@@ -270,19 +286,6 @@ fn doc(out: &mut String, indent: &str, lines: &[String]) {
 /// The action, its op and its body: the crate asked with what it reads, and what it changed
 /// written back.
 fn declare_action(out: &mut String, types: &[Type], action: &Action) -> Result<(), String> {
-    let fields_of = |param: &Param| {
-        types
-            .iter()
-            .find(|ty| ty.name == param.ty)
-            .map(|ty| &ty.fields)
-            .ok_or_else(|| {
-                format!(
-                    "the Rust action `{}` takes `{}: {}`, which is no resource type the crate \
-                     declares",
-                    action.name, param.name, param.ty
-                )
-            })
-    };
     out.push_str(&format!("op \"{}\"\n\n", action.name));
     doc(out, "", &action.doc);
     if let Some(role) = &action.role {
@@ -304,32 +307,19 @@ fn declare_action(out: &mut String, types: &[Type], action: &Action) -> Result<(
         out.push_str(&format!(" ({})", opts.join(", ")));
     }
     out.push_str(" {\n");
-    // What the crate reads: each resource as the array of its fields, each argument itself.
-    let mut input = Vec::new();
-    for param in &action.params {
-        if param.resource {
-            let fields: Vec<String> = fields_of(param)?
-                .iter()
-                .map(|field| format!("{{json.encode({}.{})}}", param.name, field.name))
-                .collect();
-            input.push(format!("[{}]", fields.join(",")));
-        } else {
-            input.push(format!("{{json.encode({})}}", param.name));
-        }
-    }
+    let input = input(types, &action.params, &action.name)?;
     let writes: Vec<&Param> = action.params.iter().filter(|p| p.writes).collect();
     let answer = if writes.is_empty() { "_" } else { "answer" };
     out.push_str(&format!(
-        "    match engine.call(\"{}\", \"[{}]\") {{\n        .ok({answer}) => {{\n",
+        "    match engine.call(\"{}\", \"{input}\") {{\n        .ok({answer}) => {{\n",
         action.name,
-        input.join(",")
     ));
     if !writes.is_empty() {
         out.push_str(
             "            match json.decode<Map<Text>>(answer) {\n                .ok(changed) => {\n",
         );
         for param in writes {
-            for field in fields_of(param)? {
+            for field in fields_of(types, param, &action.name)? {
                 write_back(out, param, field);
             }
         }
@@ -341,6 +331,87 @@ fn declare_action(out: &mut String, types: &[Type], action: &Action) -> Result<(
         "        }\n        .err(why) => {\n            std.refuse(why)\n        }\n    }\n}\n",
     );
     Ok(())
+}
+
+/// What the crate is handed for `params`, as tilolang text: a JSON array of each resource as the
+/// array of its fields, and each argument itself.
+fn input(types: &[Type], params: &[Param], of: &str) -> Result<String, String> {
+    let mut input = Vec::new();
+    for param in params {
+        if param.resource {
+            let fields: Vec<String> = fields_of(types, param, of)?
+                .iter()
+                .map(|field| format!("{{json.encode({}.{})}}", param.name, field.name))
+                .collect();
+            input.push(format!("[{}]", fields.join(",")));
+        } else {
+            input.push(format!("{{json.encode({})}}", param.name));
+        }
+    }
+    Ok(format!("[{}]", input.join(",")))
+}
+
+/// The fields of the resource type `param` takes.
+fn fields_of<'a>(types: &'a [Type], param: &Param, of: &str) -> Result<&'a [Field], String> {
+    types
+        .iter()
+        .find(|ty| ty.name == param.ty)
+        .map(|ty| ty.fields.as_slice())
+        .ok_or_else(|| {
+            format!(
+                "the Rust `{of}` takes `{}: {}`, which is no resource type the crate declares",
+                param.name, param.ty
+            )
+        })
+}
+
+/// The view, drawn by the crate from the fields of the resources it shows, which its controls
+/// run actions on and are bound to.
+fn declare_view(out: &mut String, types: &[Type], view: &View) -> Result<(), String> {
+    if let Some(param) = view.params.iter().find(|param| !param.resource) {
+        return Err(format!(
+            "the Rust view `{}` takes `{}: {}`; a view shows the package's resources",
+            view.name, param.name, param.ty
+        ));
+    }
+    let input = input(types, &view.params, &view.name)?;
+    let params: Vec<String> = view
+        .params
+        .iter()
+        .map(|param| format!("{}: {}", param.name, param.ty))
+        .collect();
+    let places: Vec<&str> = view.params.iter().map(|param| param.name.as_str()).collect();
+    doc(out, "", &view.doc);
+    out.push_str(&format!(
+        "view {}({}) {{\n    engine.view(\"{}\", \"{input}\", places: [{}]",
+        view.name,
+        params.join(", "),
+        view.name,
+        places.join(", ")
+    ));
+    if !view.words.is_empty() {
+        let words: Vec<String> = view.words.iter().map(|text| literal(text)).collect();
+        out.push_str(&format!(", words: [{}]", words.join(", ")));
+    }
+    out.push_str(")\n}\n");
+    Ok(())
+}
+
+/// `text` as a tilolang literal that interpolates nothing: a `{name}` in words the crate says is
+/// the message's variable, which the crate fills.
+fn literal(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '{' => out.push_str("\\{"),
+            '\n' => out.push_str("\\n"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Write `param.field` back where the crate answered it changed: a counter by what it added, so
@@ -406,7 +477,10 @@ mod tests {
                 "opts":[["icon",".plus"],["did","\"named it\""]],
                 "params":[{"name":"t","ty":"Tally","resource":true,"writes":true},
                           {"name":"words","ty":"Text"}]}],
-            "ops":[{"name":"spell"}]}"#;
+            "ops":[{"name":"spell"}],
+            "views":[{"name":"board","doc":["The board."],
+                "params":[{"name":"t","ty":"Tally","resource":true}],
+                "words":["Add one","{n} \"left\""]}]}"#;
         let declared = declarations(&module(surface), "rust").unwrap().unwrap();
         assert!(declared.starts_with(SURFACE_HEADER), "{declared}");
         for line in [
@@ -419,6 +493,7 @@ mod tests {
             "t.count += value - t.count",
             "t.words = value",
             "std.refuse(why)",
+            "/// The board.\nview board(t: Tally) {\n    engine.view(\"board\", \"[[{json.encode(t.count)},{json.encode(t.words)}]]\", places: [t], words: [\"Add one\", \"\\{n} \\\"left\\\"\"])\n}",
         ] {
             assert!(declared.contains(line), "{line}\n in\n{declared}");
         }

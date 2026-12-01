@@ -201,6 +201,39 @@ impl Checker<'_> {
         Ex::new(Ek::Seq(stmts, Box::new(call)), Ty::Text)
     }
 
+    /// `words: ["Add one", "{n} left"]` of `engine.view`: the words the view the package's Rust
+    /// draws says, each a message of the view as a literal it shows is, its `{name}`s the
+    /// variables the Rust fills. They are handed to the view as each text with its message, which
+    /// the window reads in the person's language.
+    pub(super) fn view_words(&mut self, list: &ast::Expr) -> Ex {
+        let shape = "`words:` lists the words the package's Rust says, as written: \
+                     `words: [\"Add one\"]`";
+        let ast::ExprKind::List(items) = &list.kind else {
+            self.err("E022", list.span, shape);
+            return Ex::error();
+        };
+        let mut pairs = Vec::new();
+        for item in items {
+            let ExprKind::Str(parts) = &item.kind else {
+                self.err("E022", item.span, shape);
+                continue;
+            };
+            let mut text = String::new();
+            for part in parts {
+                match part {
+                    StrPart::Lit(lit) => text.push_str(lit),
+                    StrPart::Interp(_) => {
+                        self.err("E022", item.span, shape);
+                    }
+                }
+            }
+            let key = crate::messages::module_word_key(&self.word_key(&text));
+            let message = format!("{}.{key}", crate::messages::key_of(&self.words_owner()));
+            pairs.push((text, Ex::str(&message)));
+        }
+        self.text_pairs(pairs)
+    }
+
     /// The attribute naming `text` under the view's message: a slug of its words, numbered when another text
     /// of the view has the same slug.
     fn word_key(&mut self, text: &str) -> String {

@@ -8,7 +8,7 @@
 
 #[tilolang_rust::package]
 pub mod tally {
-    use tilolang_rust::ui;
+    use tilolang_rust::ui::{self, Viewed, say};
 
     /// A count that several people can bump at once, and what it reads as in words.
     #[resource(root)]
@@ -52,32 +52,49 @@ pub mod tally {
         t.words = super::spell(t.count);
     }
 
-    /// The board: the count large, and the buttons that run the package's actions by name.
+    /// The board: the count large, the buttons that run the tally's actions, and its words,
+    /// which a person can also write themselves.
     #[view]
-    pub fn board(input: &str) -> Result<ui::Node, String> {
-        let count: i64 = input
-            .trim()
-            .parse()
-            .map_err(|_| format!("{input:?} is no count"))?;
-        Ok(ui::section("Count").child(
-            ui::stack()
-                .child(
-                    ui::text(count.to_string())
-                        .prop("role", "display")
-                        .prop("numeric", true),
-                )
-                .child(
-                    ui::row()
-                        .child(
-                            ui::button("Add one")
-                                .prop("role", "primary")
-                                .on("press", "increment")
-                                .key("add"),
-                        )
-                        .child(ui::button("Spell it").on("press", "spell").key("spell"))
-                        .child(ui::button("Reset").on("press", "reset").key("reset")),
-                ),
-        ))
+    pub fn board(t: &Viewed<Tally>) -> ui::Node {
+        ui::Section::new()
+            .title(say("Count"))
+            .child(
+                ui::stack()
+                    .child(
+                        ui::Text::new(t.count.to_string())
+                            .role(ui::TextRole::Display)
+                            .numeric(true),
+                    )
+                    .child(
+                        ui::row()
+                            .child(
+                                ui::Button::new(say("Add one"))
+                                    .icon("plus")
+                                    .role(ui::ButtonRole::Primary)
+                                    .on_press(run::increment(t))
+                                    .keyed("add"),
+                            )
+                            .child(
+                                ui::Button::new(say("Spell it"))
+                                    .on_press(run::spell(t))
+                                    .keyed("spell"),
+                            )
+                            .child(
+                                ui::Button::new(say("Reset"))
+                                    .role(ui::ButtonRole::Destructive)
+                                    .enabled(t.count != 0)
+                                    .on_press(run::reset(t))
+                                    .keyed("reset"),
+                            ),
+                    )
+                    .child(
+                        ui::TextInput::new()
+                            .placeholder(say("The count in words"))
+                            .bind(&t.bind(Tally::WORDS))
+                            .keyed("words"),
+                    ),
+            )
+            .into()
     }
 }
 
@@ -162,14 +179,33 @@ mod tests {
         );
     }
 
+    /// The board draws the tally it is handed, and its controls run the tally's actions on it
+    /// and write its words.
     #[test]
-    fn the_board_s_buttons_run_the_package_s_actions() {
-        let board = tally::Answers.view("board", "3").unwrap().to_json();
+    fn the_board_s_controls_run_the_tally_s_actions() {
+        fn walk(node: &tilolang_rust::serde_json::Value, found: &mut Vec<tilolang_rust::serde_json::Value>) {
+            for key in ["on", "bind"] {
+                if let Some(held) = node.get(key) {
+                    found.push(held.clone());
+                }
+            }
+            for child in node["children"].as_array().into_iter().flatten() {
+                walk(child, found);
+            }
+        }
+        let board = tally::Answers.view("board", r#"[[3,"three"]]"#).unwrap();
+        let mut found = Vec::new();
+        walk(&board.to_value(), &mut found);
+        let on_the_tally = |action: &str| tilolang_rust::serde_json::json!({ "run": action, "args": [{ "place": 0 }] });
         for action in ["increment", "spell", "reset"] {
             assert!(
-                board.contains(&format!("\"press\":\"{action}\"")),
-                "{board}"
+                found.contains(&tilolang_rust::serde_json::json!({ "press": on_the_tally(action) })),
+                "{action} in {found:?}"
             );
         }
+        assert!(
+            found.contains(&tilolang_rust::serde_json::json!({ "place": 0, "field": "words" })),
+            "{found:?}"
+        );
     }
 }
