@@ -541,11 +541,7 @@ impl Computer {
                     let shows = self
                         .document(own, SHELL, &document)
                         .await
-                        .is_some_and(|bytes| {
-                            bytes
-                                .windows(style.len())
-                                .any(|window| window == style.as_bytes())
-                        });
+                        .is_some_and(|bytes| shows_style(&document, bytes, style));
                     if shows {
                         return document;
                     }
@@ -1631,9 +1627,7 @@ fn a_persons_signed_read_of_their_shell_record_answers_what_their_shell_keeps() 
             .unwrap_or_else(|| panic!("the document their pick changed is read: {readings}"));
         let bytes = hex::decode(held["document"].as_str().unwrap()).unwrap();
         assert!(
-            bytes
-                .windows(FRAMES.len())
-                .any(|window| window == FRAMES.as_bytes()),
+            shows_style(&document, bytes, FRAMES),
             "whole, with the style they picked"
         );
 
@@ -1952,6 +1946,23 @@ fn the_styles_are_read_by_the_person_workspaces_rules() {
 
 /// `app`'s `document` of `workspace`, whole, as a shell reads it through the daemon's resource
 /// read: `None` while the workspace has none of it.
+/// Whether the shell's store document `document`, whole as `bytes`, holds a resource whose
+/// style is `style` now, read as a store of the workspace reads it: the document's saved bytes
+/// are compressed once they grow, and keep the styles it showed before.
+fn shows_style(document: &str, bytes: Vec<u8>, style: &str) -> bool {
+    let store = tilo_resource_store::LocalPort::in_memory();
+    store
+        .take_documents(vec![(document.to_owned(), bytes)])
+        .expect("the shell's document reads as a store's");
+    let shown = json!({ "One": { "Text": style } });
+    store.resources().into_iter().any(|(_, _, resource)| {
+        resource
+            .fields
+            .get("style")
+            .is_some_and(|cell| serde_json::to_value(cell).ok().as_ref() == Some(&shown))
+    })
+}
+
 async fn shell_document(
     shell: &runtime_collab::ShellClient,
     workspace: &str,
