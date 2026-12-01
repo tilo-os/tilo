@@ -250,7 +250,7 @@ fn param_type(ty: &FieldType, schema: &serde_json::Value, types: &[NamedType]) -
 
 /// One resource kind of a surface file, as receipt decides against it.
 #[derive(Clone, Debug)]
-pub struct KindSurface(pub Surface);
+pub struct KindSurface(pub Arc<Surface>);
 
 /// The unit a unit field is, items as [`ANY_ITEM`].
 fn unit_of(field: &tilo_actions::surface::FieldSurface) -> UnitPath {
@@ -338,11 +338,18 @@ impl ReceiptSurface for KindSurface {
 /// Reads content by lowercase hex hash, from the record's workspace and app.
 type ReadContent = dyn Fn(&WrittenDocument<'_>, &str) -> Option<Vec<u8>> + Send + Sync;
 
+/// A surface file by its hash, and the kind of it a change is judged against (its own resource
+/// when `None`).
+type JudgedAs = ([u8; 32], Option<String>);
+
 /// Surfaces read from a content store by the hash each op names, parsed
 /// once per hash.
 pub struct ContentSurfaces {
     read: Box<ReadContent>,
     parsed: Mutex<BTreeMap<[u8; 32], Arc<SurfaceFile>>>,
+    /// Each kind of each file a change was judged against, made once: admitting a history asks
+    /// for the same surface for every claim of every change in it.
+    judged: Mutex<BTreeMap<JudgedAs, Arc<KindSurface>>>,
 }
 
 impl ContentSurfaces {
@@ -354,6 +361,7 @@ impl ContentSurfaces {
         Self {
             read: Box::new(read),
             parsed: Mutex::new(BTreeMap::new()),
+            judged: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -394,12 +402,19 @@ impl SurfaceSource for ContentSurfaces {
                 return None;
             }
         }
-        let file = self.file(document, named?)?;
+        let named = named?;
+        let key = (*named, kind.map(str::to_owned));
+        if let Some(judged) = self.judged.lock_recover().get(&key) {
+            return Some(Arc::clone(judged) as Arc<dyn ReceiptSurface>);
+        }
+        let file = self.file(document, named)?;
         let surface = match kind {
             Some(kind) => file.resource(kind)?.clone(),
             None => file.own_resource()?.clone(),
         };
-        Some(Arc::new(KindSurface(surface)))
+        let judged = Arc::new(KindSurface(Arc::new(surface)));
+        self.judged.lock_recover().insert(key, Arc::clone(&judged));
+        Some(judged)
     }
 }
 
@@ -416,7 +431,7 @@ fn system_kind_of<'a>(
         .or_else(|| crate::placed_owner(record));
     named
         .or_else(|| crate::bound_kind(record))
-        .filter(|kind| known.system_resource(document.app, kind).is_some())
+        .filter(|kind| known.declares_system(document.app, kind))
 }
 
 /// Whether the footprint unit `allowed` covers the written unit `unit`:

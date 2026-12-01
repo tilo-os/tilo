@@ -1446,7 +1446,7 @@ fn running_types(
             .into_iter()
             .filter(|surface| {
                 surface.kind != tilo_resource_store::apps::KIND
-                    && surfaces.system_resource(app, &surface.kind).is_none()
+                    && !surfaces.declares_system(app, &surface.kind)
             })
             .collect(),
     )

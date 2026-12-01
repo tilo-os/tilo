@@ -72,7 +72,7 @@ pub struct Surfaces {
     /// The workspace records the system keeps for apps ([`crate::WORKSPACE_DOCUMENTS`]), by the
     /// app that keeps each: declared from their types as the device starts
     /// ([`Self::declare_system`]), whether or not the app is installed here.
-    system: Mutex<BTreeMap<String, Vec<Surface>>>,
+    system: Mutex<BTreeMap<String, Vec<Arc<Surface>>>>,
     /// Counts the surfaces named so far ([`Self::registered`]).
     count: std::sync::atomic::AtomicU64,
 }
@@ -233,7 +233,7 @@ impl Surfaces {
         let mut system = self.system.lock_recover();
         let kept = system.entry(app.to_owned()).or_default();
         kept.retain(|known| known.kind != resource.kind);
-        kept.push(resource);
+        kept.push(Arc::new(resource));
         drop(system);
         self.arrived();
     }
@@ -242,13 +242,23 @@ impl Surfaces {
     /// `app` ([`Self::declare_system`]): what judges that record's writes on every device, whatever
     /// version of `app` a change names. Another app's record of that kind is no such record.
     #[must_use]
-    pub fn system_resource(&self, app: &str, kind: &str) -> Option<Surface> {
+    pub fn system_resource(&self, app: &str, kind: &str) -> Option<Arc<Surface>> {
         self.system
             .lock_recover()
             .get(app)?
             .iter()
             .find(|resource| resource.kind == kind)
             .cloned()
+    }
+
+    /// Whether the system declares `kind` as a workspace record it keeps for `app`
+    /// ([`Self::system_resource`]), asked without taking the type.
+    #[must_use]
+    pub fn declares_system(&self, app: &str, kind: &str) -> bool {
+        self.system
+            .lock_recover()
+            .get(app)
+            .is_some_and(|kept| kept.iter().any(|resource| resource.kind == kind))
     }
 
     /// Whether `kind` is a workspace record the system keeps ([`Self::declare_system`]).
@@ -275,7 +285,7 @@ impl Surfaces {
                 .get(app_id)
                 .into_iter()
                 .flatten()
-                .cloned(),
+                .map(|resource| Surface::clone(resource)),
         );
         resources
     }
