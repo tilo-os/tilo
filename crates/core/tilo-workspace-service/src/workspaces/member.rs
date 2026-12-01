@@ -3091,7 +3091,13 @@ impl Workspaces {
         let mut moved = link.changes();
         let workspaces = self.downgrade();
         let name = workspace.to_owned();
-        tokio::spawn(async move {
+        // Keeping the copy writes it to disk under its workspace's lock: on the writes thread,
+        // never on the runtime that started the link, which is often the broker's loop answering
+        // the shell, whose reads would wait on the disk.
+        let Some(runtime) = self.record_writes_runtime() else {
+            return;
+        };
+        runtime.spawn(async move {
             while moved.changed().await.is_ok() {
                 let Some(workspaces) = workspaces.upgrade() else {
                     return;
