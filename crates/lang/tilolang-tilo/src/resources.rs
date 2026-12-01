@@ -1125,7 +1125,8 @@ impl ResourceStore {
         invoker: Option<&Actor>,
         redo: bool,
     ) -> Result<u32, StoreError> {
-        let invocations = self.step_invocations(steps, invoker, redo)?;
+        let (undo, undos) = self.step_invocations(steps, invoker)?;
+        let invocations = if redo { undos } else { undo };
         if invocations.is_empty() {
             return Ok(0);
         }
@@ -1150,30 +1151,26 @@ impl ResourceStore {
     }
 
     /// Whether an undo and a redo of `invoker`'s steps would take back or bring back one now, as
-    /// `(undo, redo)`, read from the record's log as [`Self::undo_steps`] and [`Self::redo_steps`]
-    /// read it. Each read walks the documents' change graph, so a window asks this when it opens
-    /// and after an undo or redo, never as the person types: a write of the person's own makes an
-    /// undo available without asking.
+    /// `(undo, redo)`, read from the record's log as [`Self::step_invocations`] reads it. One ask
+    /// answers both: the log is walked once, so a window asks this when it opens and after an undo
+    /// or redo, never as the person types: a write of the person's own makes an undo available
+    /// without asking.
     #[must_use]
     pub fn undoable(&self, invoker: Option<&Actor>) -> (bool, bool) {
-        let can_undo = self
-            .step_invocations(1, invoker, false)
-            .is_ok_and(|invocations| !invocations.is_empty());
-        let can_redo = self
-            .step_invocations(1, invoker, true)
-            .is_ok_and(|invocations| !invocations.is_empty());
-        (can_undo, can_redo)
+        self.step_invocations(1, invoker)
+            .map_or((false, false), |(undo, redo)| {
+                (!undo.is_empty(), !redo.is_empty())
+            })
     }
 
-    /// The invocations the record's log names as `invoker`'s last `steps` steps still in effect
-    /// (with `redo`, the undos of theirs still in effect): what [`Self::undoable`] and
-    /// [`Self::step_back`] read.
+    /// The invocations the record's log names as `invoker`'s last `steps` steps still in effect,
+    /// and the undos of theirs still in effect: what [`Self::undoable`] and [`Self::step_back`]
+    /// read, both directions from one ask.
     fn step_invocations(
         &self,
         steps: u32,
         invoker: Option<&Actor>,
-        redo: bool,
-    ) -> Result<Vec<String>, StoreError> {
+    ) -> Result<(Vec<String>, Vec<String>), StoreError> {
         let read = self
             .inner
             .serving_invoker
@@ -1194,12 +1191,11 @@ impl ResourceStore {
             steps,
             invoker: read,
             kinds,
-            redo,
         })?;
-        let Reply::Ids(invocations) = message else {
+        let Reply::Steps { undo, redo } = message else {
             return Err(backend("a read of the last steps answered no steps"));
         };
-        Ok(invocations)
+        Ok((undo, redo))
     }
 
     /// Takes back the last step of `invoker`'s still in effect, read from the record's log.

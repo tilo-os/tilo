@@ -520,13 +520,11 @@ impl Port for LocalPort {
                 steps,
                 invoker,
                 kinds,
-                redo,
             } => Ok(wire::steps(
                 &mut self.store.borrow_mut(),
                 steps,
                 &invoker,
                 &kinds,
-                redo,
             )),
             command if command.writes() => {
                 let written = wire::write(&mut self.store.borrow_mut(), command);

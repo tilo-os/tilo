@@ -157,13 +157,11 @@ impl Workspace {
                 steps,
                 invoker,
                 kinds,
-                redo,
             } => Ok(wire::steps(
                 &mut self.store.borrow_mut(),
                 steps,
                 &invoker,
                 &kinds,
-                redo,
             )),
             mut command if command.writes() => {
                 if let Some(app) = self.process_of.borrow().as_deref() {

@@ -1948,10 +1948,11 @@ impl Store {
         Ok(written)
     }
 
-    /// The invocations of `invoker`'s last `steps` steps still in effect, newest first: a step is
-    /// one invocation, and a change an undo took back is no step of its own until a redo brings it
-    /// back. With `redo`, the invocations of the undos of theirs still in effect instead, newest
-    /// first: taking each back is bringing back the step it took back.
+    /// The invocations of `invoker`'s last `steps` steps still in effect (`undo`), newest first: a
+    /// step is one invocation, and a change an undo took back is no step of its own until a redo
+    /// brings it back. And the invocations of the undos of theirs still in effect (`redo`), newest
+    /// first: taking each back is bringing back the step it took back. One read of the log answers
+    /// what a window's Undo and Redo both offer.
     ///
     /// Read from the change graph of every document the store holds that keeps a record of
     /// `kinds` (every document when it names none), so it says the same on every replica and after
@@ -1969,8 +1970,7 @@ impl Store {
         steps: usize,
         invoker: &str,
         kinds: &[String],
-        redo: bool,
-    ) -> Vec<String> {
+    ) -> (Vec<String>, Vec<String>) {
         struct Step {
             moment: u64,
             op: u64,
@@ -1983,7 +1983,7 @@ impl Store {
         };
         // A step names nobody the store could take back: no change of it is any caller's.
         let Some(by) = named.invoked_by() else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         // The documents a record of `kinds` is kept in, by what each holds: a content document by
         // the resource its id names, a store document by the resources the index places in it.
@@ -2060,23 +2060,26 @@ impl Store {
             .collect();
         all.sort_by_key(|step| std::cmp::Reverse((step.moment, step.op)));
         let mut seen = std::collections::HashSet::new();
-        let mut picked = Vec::new();
+        let mut undo = Vec::new();
+        let mut redo = Vec::new();
         for step in all {
-            let in_effect = !undone.contains(step.invocation.as_str());
-            let claimed = if redo {
-                step.undoes.is_some() && in_effect
+            if undone.contains(step.invocation.as_str()) {
+                continue;
+            }
+            let picked = if step.undoes.is_some() {
+                &mut redo
             } else {
-                step.undoes.is_none() && in_effect
+                &mut undo
             };
-            if !claimed || !seen.insert(step.invocation.clone()) {
+            if picked.len() >= steps || !seen.insert(step.invocation.clone()) {
                 continue;
             }
             picked.push(step.invocation);
-            if picked.len() >= steps {
+            if undo.len() >= steps && redo.len() >= steps {
                 break;
             }
         }
-        picked
+        (undo, redo)
     }
 
     /// The document `doc` when it exists, in memory or at the source; `None` for one never

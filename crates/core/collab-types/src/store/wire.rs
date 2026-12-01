@@ -203,16 +203,15 @@ pub enum Command {
     /// that asked and holds nothing it wrote. A step is one invocation; a change an undo took
     /// back is no step until a redo brings it back. `invoker` names the caller as a stamp writes
     /// it ([`Stamp::by`]'s text); `kinds` names the kinds whose records are read, so an app takes
-    /// back its own steps and no other app's (empty for every kind). With `redo`, the undos of
-    /// theirs still in effect instead, which [`Self::UndoMany`] brings back. Answered as
-    /// [`Reply::Ids`].
+    /// back its own steps and no other app's (empty for every kind). The answer also names the
+    /// undos of theirs still in effect, which [`Self::UndoMany`] brings back: a window's Undo and
+    /// Redo are asked in one read of the record's log, not one each. Answered as
+    /// [`Reply::Steps`].
     Steps {
         steps: u32,
         invoker: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         kinds: Vec<String>,
-        #[serde(default)]
-        redo: bool,
     },
     /// Take back the invocations `invocations`, as `stamp` names: each change it writes names the
     /// invocation it takes back in its stamp, so a redo is this of the undo's own invocation.
@@ -378,6 +377,12 @@ pub enum Reply {
     /// once it comes. A read that meets it is waiting, never failed: the view that read draws
     /// its waiting state, and runs again when the answer arrives.
     Pending,
+    /// What [`Command::Steps`] answers: the invocations of the caller's last steps still in
+    /// effect (`undo`, newest first), and the undos of theirs still in effect (`redo`).
+    Steps {
+        undo: Vec<String>,
+        redo: Vec<String>,
+    },
 }
 
 impl Reply {

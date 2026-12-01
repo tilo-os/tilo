@@ -3416,8 +3416,7 @@ fn read_held(
             steps,
             invoker,
             kinds,
-            redo,
-        } => tilo_resource_store::wire::steps(store, *steps, invoker, kinds, *redo),
+        } => tilo_resource_store::wire::steps(store, *steps, invoker, kinds),
         Command::ChildrenAt {
             parent,
             change,

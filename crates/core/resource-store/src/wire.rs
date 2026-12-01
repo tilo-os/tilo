@@ -276,13 +276,14 @@ fn write_into(
 }
 
 /// Answers [`Command::Steps`] from `store`: the invocations of `invoker`'s last `steps` steps
-/// still in effect, newest first (with `redo`, the undos of theirs still in effect), read from the
-/// store's own change graph, in the documents holding records of `kinds` (every document when it
-/// names none). What an undo or redo is carried out by, also where the store was opened for the
-/// call that asked.
+/// still in effect, newest first, and the undos of theirs still in effect, read from the store's
+/// own change graph, in the documents holding records of `kinds` (every document when it names
+/// none). What an undo or redo is carried out by, also where the store was opened for the call
+/// that asked.
 #[must_use]
-pub fn steps(store: &mut Store, steps: u32, invoker: &str, kinds: &[String], redo: bool) -> Reply {
-    Reply::Ids(store.steps(steps as usize, invoker, kinds, redo))
+pub fn steps(store: &mut Store, steps: u32, invoker: &str, kinds: &[String]) -> Reply {
+    let (undo, redo) = store.steps(steps as usize, invoker, kinds);
+    Reply::Steps { undo, redo }
 }
 
 /// Whether the person `reader` (their key as a reader set names them) reads what the reader set

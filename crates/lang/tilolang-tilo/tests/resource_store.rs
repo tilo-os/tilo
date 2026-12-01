@@ -47,10 +47,9 @@ impl tilo_resource_store::Port for Declared {
             steps,
             invoker,
             kinds,
-            redo,
         } = command
         {
-            return Ok(wire::steps(&mut store, steps, &invoker, &kinds, redo));
+            return Ok(wire::steps(&mut store, steps, &invoker, &kinds));
         }
         if !command.writes() {
             return wire::read(&store, &command, &|_| true)
