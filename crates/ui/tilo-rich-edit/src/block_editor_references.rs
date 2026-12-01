@@ -1200,7 +1200,7 @@ mod tests {
         }
     }
 
-    fn laid_out(editor: &mut BlockEditor, renderer: &mut TextRenderer) {
+    fn lay_out(editor: &mut BlockEditor, renderer: &mut TextRenderer) {
         let theme = Theme::light();
         let mut tree = TaffyTree::new();
         let mut nodes = Map::new();
@@ -1231,6 +1231,11 @@ mod tests {
         )
         .unwrap();
         editor.apply_layout(&tree, node, Point::ORIGIN);
+    }
+
+    fn laid_out(editor: &mut BlockEditor, renderer: &mut TextRenderer) {
+        lay_out(editor, renderer);
+        let theme = Theme::light();
         editor.draw(&mut tilo_ui_base::DrawCtx::new(
             &mut Scene::new(),
             Affine::IDENTITY,
@@ -2055,35 +2060,159 @@ mod tests {
         ada.focus_block(0, crate::CursorPlacement::End);
         type_keys(&mut ada, "Bread and milk");
         assert_eq!(
-            written.with(|rich| rich.blocks.iter().map(|block| block.text.clone()).collect::<Vec<_>>()),
+            written.with(|rich| rich
+                .blocks
+                .iter()
+                .map(|block| block.text.clone())
+                .collect::<Vec<_>>()),
             vec!["Bread and milk".to_owned()],
             "what Ada typed is the note's body"
         );
         shown.set(written.with(Clone::clone));
-        assert!(bob.follow_body(), "Bob's editor shows what reached his device");
+        assert!(
+            bob.follow_body(),
+            "Bob's editor shows what reached his device"
+        );
         let mut renderer = TextRenderer::new();
         laid_out(&mut bob, &mut renderer);
         let theme = Theme::light();
-        for (key, place) in [winit::keyboard::NamedKey::End, winit::keyboard::NamedKey::Home]
-            .into_iter()
-            .map(|key| {
-                tilo_ui_controls::testing::dispatch(
-                    &mut ada,
-                    &tilo_ui_base::synthetic_input::key_press(winit::keyboard::Key::Named(key), None),
-                );
-                (key, ada.presence_payload().expect("Ada's caret is said"))
-            })
-        {
+        let mut drawn = Vec::new();
+        for (key, place) in [
+            winit::keyboard::NamedKey::End,
+            winit::keyboard::NamedKey::Home,
+        ]
+        .into_iter()
+        .map(|key| {
+            tilo_ui_controls::testing::dispatch(
+                &mut ada,
+                &tilo_ui_base::synthetic_input::key_press(winit::keyboard::Key::Named(key), None),
+            );
+            (key, ada.presence_payload().expect("Ada's caret is said"))
+        }) {
             let (said, collab_types::presence::PresencePayload::Caret { pos }) = place else {
                 panic!("a caret, not {place:?}");
             };
-            assert!(
-                !bob
-                    .presence_range_rects(&theme, &said, SelectionRange { start: pos, end: pos })
-                    .is_empty(),
-                "Bob's editor draws Ada's caret after {key:?} at {said:?}, in its paragraph"
+            let rects = bob.presence_range_rects(
+                &theme,
+                &said,
+                SelectionRange {
+                    start: pos,
+                    end: pos,
+                },
             );
+            let rect = *rects.first().unwrap_or_else(|| {
+                panic!("Bob's editor draws Ada's caret after {key:?} at {said:?}, in its paragraph")
+            });
+            drawn.push((key, rect));
         }
+        let [(end_key, end), (home_key, home)] = drawn.as_slice() else {
+            unreachable!("both a Home and an End caret are drawn");
+        };
+        assert!(
+            end.x0 > home.x0 + 1.0,
+            "Ada's caret moves along the line as she moves it ({end_key:?} {end:?} past \
+             {home_key:?} {home:?}), and no word does"
+        );
+    }
+
+    /// The words reaching a member's editor are laid out, but their paint is reused from an
+    /// earlier frame (the line kept its drawing while the others were quiet). The peer's caret
+    /// must still follow her byte on that line: it moves from its start to its end as a painted
+    /// line's does, even though this frame never shaped-and-painted it.
+    #[test]
+    fn a_caret_in_a_laid_out_line_whose_paint_was_kept_follows_its_byte() {
+        use tilo_ui_base::presence::capability::PublishesPresence as _;
+        use tilo_ui_base::presence::{PathSegment, SelectionRange};
+        type Said = (
+            tilo_ui_base::presence::PresenceKey,
+            collab_types::presence::PresencePayload,
+        );
+        let body = || {
+            let fired = tilo_ui_base::Intents::<Fired>::default();
+            let state = tilo_ui_base::LocalState::new(RichText::default());
+            let mut rich = bound(&fired, state.clone());
+            rich.path = vec![
+                PathSegment::Field("note".into()),
+                PathSegment::Field("body".into()),
+            ];
+            let editor = BlockEditor::from_props(
+                "body",
+                BlockEditorProps {
+                    rich,
+                    ..BlockEditorProps::default()
+                },
+            );
+            (editor, state)
+        };
+        let (mut ada, written) = body();
+        let (mut bob, shown) = body();
+        ada.focus_block(0, crate::CursorPlacement::End);
+        type_keys(&mut ada, "Bread and milk");
+        shown.set(written.with(Clone::clone));
+        assert!(
+            bob.follow_body(),
+            "Bob's editor shows what reached his device"
+        );
+        let mut renderer = TextRenderer::new();
+        // Laid out, as the editor is every frame; not painted, as a line whose paint is kept.
+        lay_out(&mut bob, &mut renderer);
+        let theme = Theme::light();
+        let placed = |bob: &BlockEditor, said: Said| {
+            let (key, collab_types::presence::PresencePayload::Caret { pos }) = said else {
+                panic!("a caret, not {said:?}");
+            };
+            *bob.presence_range_rects(
+                &theme,
+                &key,
+                SelectionRange {
+                    start: pos,
+                    end: pos,
+                },
+            )
+            .first()
+            .expect("the caret is drawn in its paragraph")
+        };
+        let end_at = {
+            tilo_ui_controls::testing::dispatch(
+                &mut ada,
+                &tilo_ui_base::synthetic_input::key_press(
+                    winit::keyboard::Key::Named(winit::keyboard::NamedKey::End),
+                    None,
+                ),
+            );
+            placed(&bob, ada.presence_payload().expect("Ada's caret is said"))
+        };
+        let home_at = {
+            tilo_ui_controls::testing::dispatch(
+                &mut ada,
+                &tilo_ui_base::synthetic_input::key_press(
+                    winit::keyboard::Key::Named(winit::keyboard::NamedKey::Home),
+                    None,
+                ),
+            );
+            placed(&bob, ada.presence_payload().expect("Ada's caret is said"))
+        };
+        assert!(
+            end_at.x0 > home_at.x0 + 1.0,
+            "a laid-out line places Ada's end caret past her start one: end {end_at:?}, \
+             start {home_at:?}"
+        );
+        // Painting the line puts the same carets where the laid-out line had them.
+        laid_out(&mut bob, &mut renderer);
+        let painted_end = {
+            let line = &bob.blocks()[0].line;
+            line.caret_rect(&theme, line.value().len())
+        };
+        let painted_home = {
+            let line = &bob.blocks()[0].line;
+            line.caret_rect(&theme, 0)
+        };
+        assert!(
+            (end_at.x0 - painted_end.x0).abs() < 0.01
+                && (home_at.x0 - painted_home.x0).abs() < 0.01,
+            "the laid-out carets sit where the painted ones do: laid out {home_at:?}..{end_at:?}, \
+             painted {painted_home:?}..{painted_end:?}"
+        );
     }
 
     tilo_test_env::scenario! {

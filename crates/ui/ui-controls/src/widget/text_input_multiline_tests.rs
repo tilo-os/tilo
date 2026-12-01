@@ -348,6 +348,42 @@ tilo_test_env::scenario! {
 
 }
 
+/// A wrapped field whose text came from elsewhere (never focused or typed in) and that was
+/// laid out this frame but whose paint was kept from an earlier one still places a caret at its
+/// bytes: every position does not collapse to the line's start.
+#[test]
+fn a_laid_out_field_that_was_not_painted_places_a_caret_at_its_bytes() {
+    let theme = tilo_ui_base::theme::Theme::dark();
+    let mut ti = TextInput::local().multiline(true);
+    // The document's text arrives on a field nobody here focused.
+    ti.set_text("Bread and milk");
+    let mut renderer = TextRenderer::new();
+    renderer.set_text_scale(theme.text_scale);
+    ti.measure_wrapped_content(320.0, &mut renderer, &theme);
+    ti.apply_layout_external(Rect::new(0.0, 0.0, 320.0, 200.0));
+    let start = ti.caret_rect(&theme, 0);
+    let end = ti.caret_rect(&theme, ti.value().len());
+    assert!(
+        end.x0 > start.x0 + 1.0,
+        "the end caret stands past the start one on a laid-out, unpainted line: \
+         start {start:?}, end {end:?}"
+    );
+    let band = ti.selection_rect(&theme, 0, ti.value().len());
+    assert!(
+        band.width() > 1.0,
+        "a selection over the whole line keeps its width: {band:?}"
+    );
+    // Painting the field puts the carets where the laid-out field had them.
+    super::draw_with_theme(&mut ti, &theme);
+    let painted_start = ti.caret_rect(&theme, 0);
+    let painted_end = ti.caret_rect(&theme, ti.value().len());
+    assert!(
+        (start.x0 - painted_start.x0).abs() < 0.01 && (end.x0 - painted_end.x0).abs() < 0.01,
+        "the laid-out carets sit where the painted ones do: laid out {start:?}..{end:?}, \
+         painted {painted_start:?}..{painted_end:?}"
+    );
+}
+
 tilo_test_env::scenario! {
     fn clearing_and_opt_outs_leave_a_local_field_as_it_was;
 

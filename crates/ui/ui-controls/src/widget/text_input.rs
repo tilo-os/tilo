@@ -1790,11 +1790,10 @@ impl TextInput {
     }
 
     fn caret_x_at(&self, theme: &Theme, position: TextPosition) -> f64 {
-        if (!self.multiline || self.multiline_shaped)
-            && !self.masked()
+        if !self.masked()
             && let Some(layout) = &self.single_layout
         {
-            return self.single_origin.x
+            return self.shaped_origin().x
                 + f64::from(
                     layout
                         .caret_geometry_at(self.text_to_layout_position(position))
@@ -1810,6 +1809,21 @@ impl TextInput {
         self.rect.x0 + self.text_padding_x(theme) + off - self.scroll_x
     }
 
+    /// Where the shaped layout's origin sits in the field. A painted line keeps the
+    /// point its draw set; a line laid out but not painted (its paint reused, or its
+    /// draw culled) still places carets and selections where the draw would, from the
+    /// rect it was laid out at.
+    fn shaped_origin(&self) -> Point {
+        if self.multiline && !self.multiline_shaped {
+            Point::new(
+                self.rect.x0 + self.ml_left(),
+                self.multiline_top() - self.shown_scroll_y(),
+            )
+        } else {
+            self.single_origin
+        }
+    }
+
     fn caret_x(&self, theme: &Theme, byte: usize) -> f64 {
         self.caret_x_at(theme, TextPosition::new(byte))
     }
@@ -1823,14 +1837,14 @@ impl TextInput {
     /// Caret geometry for an exact byte-and-affinity position.
     pub fn caret_rect_at(&self, theme: &Theme, position: TextPosition) -> Rect {
         if self.multiline {
-            if self.multiline_shaped
-                && !self.masked()
+            if !self.masked()
                 && let Some(layout) = &self.single_layout
             {
+                let origin = self.shaped_origin();
                 let (x, top, height) =
                     layout.caret_geometry_at(self.text_to_layout_position(position));
-                let x = self.single_origin.x + f64::from(x);
-                let y = self.single_origin.y + f64::from(top);
+                let x = origin.x + f64::from(x);
+                let y = origin.y + f64::from(top);
                 return Rect::new(x, y, x + theme.caret_width, y + f64::from(height));
             }
             return self.caret_rect_ml(position.byte, theme.caret_width);
@@ -1841,10 +1855,10 @@ impl TextInput {
     }
 
     pub fn selection_rect(&self, theme: &Theme, start: usize, end: usize) -> Rect {
-        if (!self.multiline || self.multiline_shaped)
-            && !self.masked()
+        if !self.masked()
             && let Some(layout) = &self.single_layout
         {
+            let origin = self.shaped_origin();
             let mut bands = layout
                 .selection_rects(
                     self.text_to_layout_byte(start),
@@ -1853,17 +1867,17 @@ impl TextInput {
                 .into_iter();
             if let Some((x0, y0, x1, y1)) = bands.next() {
                 let mut rect = Rect::new(
-                    self.single_origin.x + f64::from(x0) - self.scroll_x,
-                    self.single_origin.y + f64::from(y0),
-                    self.single_origin.x + f64::from(x1) - self.scroll_x,
-                    self.single_origin.y + f64::from(y1),
+                    origin.x + f64::from(x0) - self.scroll_x,
+                    origin.y + f64::from(y0),
+                    origin.x + f64::from(x1) - self.scroll_x,
+                    origin.y + f64::from(y1),
                 );
                 for (x0, y0, x1, y1) in bands {
                     rect = rect.union(Rect::new(
-                        self.single_origin.x + f64::from(x0) - self.scroll_x,
-                        self.single_origin.y + f64::from(y0),
-                        self.single_origin.x + f64::from(x1) - self.scroll_x,
-                        self.single_origin.y + f64::from(y1),
+                        origin.x + f64::from(x0) - self.scroll_x,
+                        origin.y + f64::from(y0),
+                        origin.x + f64::from(x1) - self.scroll_x,
+                        origin.y + f64::from(y1),
                     ));
                 }
                 return rect;
@@ -1876,10 +1890,10 @@ impl TextInput {
     }
 
     pub fn selection_rects(&self, theme: &Theme, start: usize, end: usize) -> Vec<Rect> {
-        if (!self.multiline || self.multiline_shaped)
-            && !self.masked()
+        if !self.masked()
             && let Some(layout) = &self.single_layout
         {
+            let origin = self.shaped_origin();
             return layout
                 .selection_rects(
                     self.text_to_layout_byte(start),
@@ -1888,10 +1902,10 @@ impl TextInput {
                 .into_iter()
                 .map(|(x0, y0, x1, y1)| {
                     Rect::new(
-                        self.single_origin.x + f64::from(x0) - self.scroll_x,
-                        self.single_origin.y + f64::from(y0),
-                        self.single_origin.x + f64::from(x1) - self.scroll_x,
-                        self.single_origin.y + f64::from(y1),
+                        origin.x + f64::from(x0) - self.scroll_x,
+                        origin.y + f64::from(y0),
+                        origin.x + f64::from(x1) - self.scroll_x,
+                        origin.y + f64::from(y1),
                     )
                 })
                 .collect();
