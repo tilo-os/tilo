@@ -822,7 +822,9 @@ fn reaching_session(
                 asks: Some((asks.clone(), questions.clone())),
                 apps: Some(Rc::clone(&apps) as Rc<dyn tilo_session::AppActions>),
                 launch: Some(Rc::clone(&apps)),
-                collab: false,
+                // The person's yes is the workspace's grant: the answer is written where the
+                // workspace keeps it, which a session with no workspace view has nowhere to do.
+                collab: true,
                 ..Options::default()
             }
         },
