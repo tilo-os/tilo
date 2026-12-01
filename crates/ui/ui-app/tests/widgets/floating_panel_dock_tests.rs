@@ -336,6 +336,108 @@ fn a_filling_panel_caps_its_body_in_the_room_it_is_given() {
     );
 }
 
+/// A panel that hugs its page, with a footer under the page, as quick settings is.
+fn a_hugging_panel(body: tilo_ui_base::widget::Element) -> DeclaredPanel {
+    DeclaredPanel::from_props(
+        "quick",
+        FloatingPanelProps {
+            width: Some(280.0),
+            header: Some(Box::new(Text::new("Heading"))),
+            footer: Some(Box::new(Text::new("Footer"))),
+            body: vec![body],
+            ..FloatingPanelProps::default()
+        },
+    )
+}
+
+/// A hugging panel in a room `height` tall, the panel and its scroll's rects and the footer's.
+fn a_hugging_panel_in(
+    body: tilo_ui_base::widget::Element,
+    height: f32,
+) -> ([f64; 4], [f64; 4], [f64; 4]) {
+    use tilo_ui_app::widget::arrange::{Align, Fit, Part, Row, Stack};
+    use tilo_ui_app::widget::{Container, Fitted};
+    // The row the quick settings hang in: it fills its band and stands the panel at its top,
+    // never stretching it.
+    let row = Row::row()
+        .fill_width()
+        .fill_height()
+        .align(Align::Start)
+        .push_part(Part::new(Box::new(a_hugging_panel(body))));
+    let stack = Stack::stack()
+        .fill_width()
+        .fill_height()
+        .push_part(Part::new(Box::new(Fitted::new(
+            Box::new(row),
+            Fit::fill(1.0),
+        ))));
+    let place = Container::new()
+        .with_no_padding()
+        .with_id("place")
+        .with_height(height)
+        .with_child(Box::new(stack));
+    let mut driver = Driver::new(tilo_ui_app::State::new(), Box::new(place), (304, 800));
+    driver.relayout();
+    let nodes = named_rects(&driver);
+    let find = |name: &str| {
+        nodes
+            .iter()
+            .find(|(widget, _)| widget == name)
+            .map(|(_, rect)| *rect)
+            .unwrap_or_else(|| panic!("the {name} is laid out: {nodes:?}"))
+    };
+    let footer = driver
+        .inspection()
+        .root
+        .nodes()
+        .into_iter()
+        .filter(|node| node.widget == "Text")
+        .find(|node| {
+            node.semantics
+                .as_ref()
+                .is_some_and(|said| said.name.as_deref() == Some("Footer"))
+        })
+        .map(|node| node.rect)
+        .expect("the footer is laid out");
+    (find("FloatingPanel"), find("Scrollable"), footer)
+}
+
+/// A hugging panel whose page is taller than its room stands no taller than the room: its page
+/// scrolls between the header and the footer, and the footer stays inside the card.
+#[test]
+fn a_hugging_panel_caps_its_body_at_the_room_it_stands_in() {
+    let (panel, scroll, footer) = a_hugging_panel_in(a_page_of_lines(), 360.0);
+    assert!(
+        panel[3] <= 360.5,
+        "the panel stands inside its room: {panel:?}"
+    );
+    assert!(
+        scroll[1] + scroll[3] <= footer[1] + 0.5
+            && footer[1] + footer[3] <= panel[1] + panel[3] + 0.5,
+        "the page scrolls above the footer, which stays in the card: {scroll:?}, {footer:?}, \
+         {panel:?}"
+    );
+}
+
+/// A hugging panel whose page fits stands as tall as the page: the footer follows the last line
+/// rather than the room's foot.
+#[test]
+fn a_hugging_panel_with_a_short_page_hugs_it() {
+    let page = tilo_ui_app::widget::arrange::Stack::stack()
+        .fill_width()
+        .push(Box::new(Text::new("one line")))
+        .push(Box::new(Text::new("and another")));
+    let (panel, scroll, footer) = a_hugging_panel_in(Box::new(page), 600.0);
+    assert!(
+        scroll[3] < 80.0,
+        "the page's scroll stands as tall as its two lines: {scroll:?}"
+    );
+    assert!(
+        panel[3] < 200.0 && footer[1] - (scroll[1] + scroll[3]) < 48.0,
+        "the card hugs its page: {panel:?}, the footer at {footer:?}"
+    );
+}
+
 /// A panel that fills, standing in a band's scroll (whose content is as tall as what it holds),
 /// still shows what it holds through a scrolling body: the panel stands at its content's height
 /// there, and the page inside it scrolls in the panel's own scroller, never an empty column.
@@ -612,4 +714,352 @@ fn a_filling_cards_ways_forward_stand_at_its_foot() {
         pressed.get(),
         "a press where it stands takes it: {bounds:?}"
     );
+}
+
+/// A card that takes what it holds stops at the room its holder has, its body scrolling what it
+/// cannot show: a card filled into a slot by a view call's `fill` is not grown into the room, and
+/// never stands past it.
+#[test]
+fn a_card_that_takes_what_it_holds_stops_at_the_room() {
+    use tilo_ui_app::widget::Container;
+    let panel = DeclaredPanel::from_props(
+        "launcher",
+        FloatingPanelProps {
+            fill: true,
+            body: vec![a_page_of_lines()],
+            ..FloatingPanelProps::default()
+        },
+    );
+    // A card in a column's band: the part is its own height, and the room it is given is the
+    // column's.
+    use tilo_ui_app::widget::arrange::Stack;
+    let stack = Stack::stack()
+        .fill_width()
+        .fill_height()
+        .push(Box::new(panel));
+    let place = Container::new()
+        .with_no_padding()
+        .with_id("place")
+        .with_height(360.0)
+        .with_child(Box::new(stack));
+    let mut driver = Driver::new(tilo_ui_app::State::new(), Box::new(place), (304, 400));
+    driver.relayout();
+    let nodes = named_rects(&driver);
+    let panel = nodes
+        .iter()
+        .find(|(widget, _)| widget == "FloatingPanel")
+        .map(|(_, rect)| *rect)
+        .expect("the panel is laid out");
+    assert!(
+        panel[3] <= 360.5,
+        "the card stops at the room it is given, 360: {panel:?}"
+    );
+    let scroll = nodes
+        .iter()
+        .find(|(widget, _)| widget == "Scrollable")
+        .map(|(_, rect)| *rect)
+        .expect("the panel's body scrolls");
+    assert!(
+        scroll[3] <= panel[3] + 0.5 && scroll[3] > 100.0,
+        "the body fits the card, with the page inside it: {scroll:?} in {panel:?}"
+    );
+}
+
+/// A card whose page fits the room hugs what it holds: its slot is its content's height, never
+/// the room's.
+#[test]
+fn a_card_that_fits_hugs_its_page() {
+    use tilo_ui_app::widget::Container;
+    use tilo_ui_app::widget::Text;
+    use tilo_ui_app::widget::arrange::Stack;
+    let mut page = Stack::stack().fill_width();
+    for index in 0..3 {
+        page = page.push(Box::new(Text::new(&format!("line {index}"))));
+    }
+    let panel = DeclaredPanel::from_props(
+        "launcher",
+        FloatingPanelProps {
+            fill: true,
+            body: vec![Box::new(page)],
+            ..FloatingPanelProps::default()
+        },
+    );
+    let stack = Stack::stack()
+        .fill_width()
+        .fill_height()
+        .push(Box::new(panel));
+    let place = Container::new()
+        .with_no_padding()
+        .with_id("place")
+        .with_height(360.0)
+        .with_child(Box::new(stack));
+    let mut driver = Driver::new(tilo_ui_app::State::new(), Box::new(place), (304, 400));
+    driver.relayout();
+    let nodes = named_rects(&driver);
+    let panel = nodes
+        .iter()
+        .find(|(widget, _)| widget == "FloatingPanel")
+        .map(|(_, rect)| *rect)
+        .expect("the panel is laid out");
+    assert!(panel[3] < 200.0, "the card hugs its three lines: {panel:?}");
+}
+
+/// A card a region measures before it places it stops at the room it is placed in: the region
+/// solves the card in a copy of the window's tree at a room of its own first, and the card's
+/// height in the window is decided from the window's tree alone, never from that copy's room.
+#[test]
+fn a_card_a_region_measures_first_stops_at_the_room_it_is_placed_in() {
+    use tilo_ui_app::widget::arrange::Stack;
+    use tilo_ui_base::widget::manual::{Manual, MeasureConstraint};
+    let panel = DeclaredPanel::from_props(
+        "launcher",
+        FloatingPanelProps {
+            fill: true,
+            body: vec![a_page_of_lines()],
+            ..FloatingPanelProps::default()
+        },
+    );
+    let stack = Stack::stack()
+        .fill_width()
+        .fill_height()
+        .push(Box::new(panel));
+    let region = Manual::new(|ctx| {
+        let width = ctx.available().width;
+        // A taller room asked of the card first, as a region asks what its parts would take.
+        ctx.measure(
+            0,
+            taffy::Size {
+                width: MeasureConstraint::Exact(width),
+                height: MeasureConstraint::Exact(900.0),
+            },
+        )?;
+        ctx.place(0, vello::kurbo::Rect::new(0.0, 0.0, f64::from(width), 360.0))?;
+        Ok(taffy::Size {
+            width,
+            height: 360.0,
+        })
+    })
+    .child(Box::new(stack));
+    let mut driver = Driver::new(tilo_ui_app::State::new(), Box::new(region), (304, 400));
+    driver.relayout();
+    let nodes = named_rects(&driver);
+    let panel = nodes
+        .iter()
+        .find(|(widget, _)| widget == "FloatingPanel")
+        .map(|(_, rect)| *rect)
+        .expect("the panel is laid out");
+    assert!(
+        panel[3] - panel[1] <= 360.5,
+        "the card stops at the room it is placed in, 360: {panel:?}"
+    );
+    let scroll = nodes
+        .iter()
+        .find(|(widget, _)| widget == "Scrollable")
+        .map(|(_, rect)| *rect)
+        .expect("the panel's body scrolls");
+    assert!(
+        scroll[3] <= panel[3] + 0.5 && scroll[3] - scroll[1] > 100.0,
+        "the body fits the card, with the page inside it: {scroll:?} in {panel:?}"
+    );
+}
+
+/// A card of a few lines with no header or footer, as a question over the shell is, standing at
+/// the top of a window `viewport` large: the driver that lays it out.
+fn a_question_card_in(viewport: (u32, u32), body: tilo_ui_base::widget::Element) -> Driver {
+    use tilo_ui_app::widget::Fitted;
+    use tilo_ui_app::widget::arrange::{Align, Fit, Part, Row, Stack};
+    let card = DeclaredPanel::from_props(
+        "question",
+        FloatingPanelProps {
+            width: Some(360.0),
+            body: vec![body],
+            ..FloatingPanelProps::default()
+        },
+    );
+    let row = Row::row()
+        .fill_width()
+        .fill_height()
+        .align(Align::Start)
+        .push_part(Part::new(Box::new(card)));
+    let stack = Stack::stack()
+        .fill_width()
+        .fill_height()
+        .push_part(Part::new(Box::new(Fitted::new(
+            Box::new(row),
+            Fit::fill(1.0),
+        ))));
+    let mut driver = Driver::new(tilo_ui_app::State::new(), Box::new(stack), viewport);
+    driver.relayout();
+    driver
+}
+
+/// The card's rect, its scroll view's and the extent its words take: from the top of the first
+/// line of text the scroll view holds to the foot of the last, which a page stretched to its
+/// viewport does not change.
+fn card_scroll_and_page(driver: &Driver) -> ([f64; 4], [f64; 4], [f64; 4]) {
+    let inspection = driver.inspection();
+    let nodes = inspection.root.nodes();
+    let card = nodes
+        .iter()
+        .find(|node| node.widget == "FloatingPanel")
+        .expect("the card is laid out");
+    let scroll = card
+        .nodes()
+        .into_iter()
+        .find(|node| node.widget == "Scrollable")
+        .expect("the card's body scrolls in a scroll view");
+    let lines: Vec<[f64; 4]> = scroll
+        .nodes()
+        .into_iter()
+        .filter(|node| node.widget == "Text")
+        .map(|node| node.rect)
+        .collect();
+    assert!(!lines.is_empty(), "the scroll view holds words: {scroll:?}");
+    let top = lines.iter().map(|rect| rect[1]).fold(f64::MAX, f64::min);
+    let foot = lines
+        .iter()
+        .map(|rect| rect[1] + rect[3])
+        .fold(f64::MIN, f64::max);
+    let left = lines.iter().map(|rect| rect[0]).fold(f64::MAX, f64::min);
+    let right = lines
+        .iter()
+        .map(|rect| rect[0] + rect[2])
+        .fold(f64::MIN, f64::max);
+    (card.rect, scroll.rect, [left, top, right - left, foot - top])
+}
+
+/// What a question over the shell says: a sentence that wraps. At its narrowest it stands a word
+/// to a line, far taller than any room, and at a card's width it is a few lines.
+fn a_wrapping_question() -> tilo_ui_base::widget::Element {
+    let page = tilo_ui_app::widget::arrange::Stack::stack()
+        .fill_width()
+        .push(Box::new(Text::new(
+            "Mia Clayton-Featherstonehaugh-Wolfeschlegelsteinhausen wants to watch Quarterly \
+             release planning for the northern distribution partners and their regional launches",
+        )))
+        .push(Box::new(Text::new("They see it as you do")));
+    Box::new(page)
+}
+
+/// A card of a few wrapped lines, as a question over the shell is, in a region that measures it
+/// at a room `measured` tall before it places it in one `placed` tall: the driver that lays it
+/// out.
+fn a_question_card_measured_at(measured: f32, placed: f64) -> Driver {
+    use tilo_ui_app::widget::arrange::{Align, Part, Row};
+    use tilo_ui_base::widget::manual::{Manual, MeasureConstraint};
+    let card = DeclaredPanel::from_props(
+        "question",
+        FloatingPanelProps {
+            width: Some(360.0),
+            body: vec![a_wrapping_question()],
+            ..FloatingPanelProps::default()
+        },
+    );
+    let row = Row::row()
+        .fill_width()
+        .fill_height()
+        .align(Align::Start)
+        .push_part(Part::new(Box::new(card)));
+    let region = Manual::new(move |ctx| {
+        let width = ctx.available().width;
+        ctx.measure(
+            0,
+            taffy::Size {
+                width: MeasureConstraint::Exact(width),
+                height: MeasureConstraint::Exact(measured),
+            },
+        )?;
+        ctx.place(0, vello::kurbo::Rect::new(0.0, 0.0, f64::from(width), placed))?;
+        Ok(taffy::Size {
+            width,
+            height: tilo_ui_base::num::f32_of_f64(placed),
+        })
+    })
+    .child(Box::new(row));
+    let mut driver = Driver::new(tilo_ui_app::State::new(), Box::new(region), (1280, 800));
+    driver.relayout();
+    driver
+}
+
+/// A card whose few lines fit the room it is placed in neither scrolls nor stands taller than
+/// what it holds, whatever room a region measured it at first, and stays so however often it is
+/// laid out: its height is decided from the solve at hand, never from a room an earlier solve
+/// found.
+#[test]
+fn a_card_whose_page_fits_neither_scrolls_nor_grows_past_it() {
+    for (measured, placed) in [(900.0, 600.0), (40.0, 600.0), (600.0, 600.0)] {
+        let mut driver = a_question_card_measured_at(measured, placed);
+        let (card, scroll, held) = card_scroll_and_page(&driver);
+        for solve in 0..3 {
+            let (again, scroll_again, held_again) = card_scroll_and_page(&driver);
+            assert!(
+                held_again[3] <= scroll_again[3] + 0.5,
+                "measured at {measured}, solve {solve}: the page fits its scroll view, which \
+                 has nothing to scroll: {held_again:?} in {scroll_again:?}"
+            );
+            assert!(
+                again[3] < held_again[3] + 96.0 && (again[3] - card[3]).abs() <= 0.5,
+                "measured at {measured}, solve {solve}: the card stands around its page, not \
+                 the room, and keeps that height: {again:?} around {held_again:?}, first {card:?}"
+            );
+            driver.relayout();
+        }
+        assert!(
+            scroll[3] <= held[3] + 24.0,
+            "measured at {measured}: the scroll view stands around its words, with no empty \
+             column under them: {held:?} in {scroll:?}"
+        );
+    }
+    // Given its slot by a view call's `fill`, as a question across a narrow display is, in a
+    // place 360 tall: its sentence wraps to a few lines at the card's width, and the card stands
+    // around them rather than down the slot.
+    let card = DeclaredPanel::from_props(
+        "question",
+        FloatingPanelProps {
+            fill: true,
+            body: vec![a_wrapping_question()],
+            ..FloatingPanelProps::default()
+        },
+    );
+    let column = tilo_ui_app::widget::arrange::Stack::stack()
+        .fill_width()
+        .fill_height()
+        .push(Box::new(card));
+    let place = tilo_ui_app::widget::Container::new()
+        .with_no_padding()
+        .with_height(360.0)
+        .with_child(Box::new(column));
+    let mut driver = Driver::new(tilo_ui_app::State::new(), Box::new(place), (304, 400));
+    driver.relayout();
+    for solve in 0..3 {
+        let (card, scroll, held) = card_scroll_and_page(&driver);
+        assert!(
+            held[3] <= scroll[3] + 0.5 && card[3] < held[3] + 96.0,
+            "filled into its slot, solve {solve}: the card hugs its page, with nothing to \
+             scroll: {card:?}, {scroll:?} around {held:?}"
+        );
+        driver.relayout();
+    }
+}
+
+/// A card whose page outgrows the window scrolls it, and its scroll bar takes a gutter of its own
+/// beside the page rather than standing over the page's trailing edge.
+#[test]
+fn a_card_that_scrolls_keeps_its_bars_gutter_beside_the_page() {
+    let mut driver = a_question_card_in((1280, 360), a_page_of_lines());
+    for solve in 0..3 {
+        let (card, scroll, held) = card_scroll_and_page(&driver);
+        assert!(
+            card[3] <= 360.5 && held[3] > scroll[3],
+            "solve {solve}: the card stops at the window and its page scrolls: {held:?} in \
+             {scroll:?}, {card:?}"
+        );
+        let gutter = f64::from(tilo_ui_base::Theme::dark().tokens.metrics.scrollbar_gutter);
+        assert!(
+            held[0] + held[2] <= scroll[0] + scroll[2] - gutter + 0.5,
+            "solve {solve}: the page ends a gutter short of the scroll view's trailing edge: \
+             {held:?} in {scroll:?}"
+        );
+        driver.relayout();
+    }
 }

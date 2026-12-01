@@ -244,10 +244,6 @@ pub struct FloatingPanel {
     width_changed: bool,
     /// Laid out once: a width it is given before then is the one its first layout reads.
     built: bool,
-    /// The tallest its body's scroll view has been capped at, in logical pixels: the room it is
-    /// given less the header, the footer and the body's inset. A body that outgrows the room
-    /// scrolls inside it, and one that fits keeps its own height.
-    body_cap: f32,
     /// Where its layout put it: held by the person, it stands under the pointer instead, and
     /// springs back here when the drag is called off.
     laid: Rect,
@@ -308,9 +304,20 @@ fn room_height(taffy: &TaffyTree<()>, node: NodeId) -> Option<f32> {
         // first box over it whose height comes from somewhere else, or the window itself. A box
         // pinned to both edges of what holds it takes that box's height, as a laid-out layer's
         // child does, even though its own style names no height.
+        // A grow gives a box its height only down a column: across a row it gives the width,
+        // and the box is as tall as what it holds.
+        let down_a_column = taffy.parent(current).is_some_and(|parent| {
+            taffy.style(parent).is_ok_and(|style| {
+                style.display == taffy::Display::Flex
+                    && matches!(
+                        style.flex_direction,
+                        taffy::FlexDirection::Column | taffy::FlexDirection::ColumnReverse
+                    )
+            })
+        });
         let given = taffy.style(current).is_ok_and(|style| {
             style.size.height != taffy::Dimension::auto()
-                || style.flex_grow > 0.0
+                || (style.flex_grow > 0.0 && down_a_column)
                 || matches!(style.align_self, Some(taffy::AlignSelf::Stretch))
                 || (style.position == taffy::Position::Absolute
                     && style.inset.top != taffy::LengthPercentageAuto::auto()
@@ -396,7 +403,6 @@ impl FloatingPanel {
             resize: None,
             width_changed: false,
             built: false,
-            body_cap: f32::INFINITY,
             laid: Rect::ZERO,
             edge: None,
             docked: None,
@@ -1047,7 +1053,9 @@ impl Widget for FloatingPanel {
         // A body that outgrows the room scrolls inside it, as one that fills the room does: the
         // page stands as tall as what it holds up to the room, never past it. Its scroll view
         // hugs its content until the room caps it (`adjust_layout_style`), so a short page keeps
-        // a short panel.
+        // a short panel. Its content is never floored at the viewport: a viewport that only
+        // has a ceiling would take that ceiling as the floor, and a short page would stand in a
+        // card as tall as the room with the footer far under its last row.
         if !self.fill_height
             && self
                 .body
@@ -1062,7 +1070,6 @@ impl Widget for FloatingPanel {
             );
             self.body = Box::new(
                 crate::widget::Scrollable::new_vertical()
-                    .with_content_min_viewport_height()
                     .with_edge_fade()
                     .with_child(body),
             );
@@ -1169,6 +1176,15 @@ impl Widget for FloatingPanel {
         if self.fill_height || self.fit.is_some() {
             return false;
         }
+        // A view's `fill` gives it the slot, not the card: the slot's wrapper grows the panel
+        // into the room, and a card that takes what it holds stops at its own height there.
+        if let Ok(mut own) = taffy.style(node).cloned()
+            && own.flex_grow != 0.0
+        {
+            own.flex_grow = 0.0;
+            let _ = taffy.set_style(node, own);
+            return true;
+        }
         let Some(room) = room_height(taffy, node) else {
             return false;
         };
@@ -1198,27 +1214,52 @@ impl Widget for FloatingPanel {
             0.0
         };
         let cap = (room - fixed - inset - margin).max(0.0);
-        let Some(scroll) = self
+        // Decided from the tree it is handed alone: a region measures the card in a copy of the
+        // window's tree before the window's own solve, at a room of its own, so nothing is kept
+        // on the panel between the two.
+        if self
             .body
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<crate::widget::Scrollable>())
-        else {
+            .as_any()
+            .and_then(|any| any.downcast_ref::<crate::widget::Scrollable>())
+            .is_none()
+        {
+            return false;
+        }
+        // What the body holds stands at its own height inside its scroll view, capped or not, so
+        // a body that fits keeps its own height and the card hugs it; one that outgrows the room
+        // takes the room as its height and scrolls.
+        let Ok(scroll) = taffy.child_at_index(body_wrapper, 0) else {
             return false;
         };
-        if (self.body_cap - cap).abs() <= 0.5 {
+        let held = taffy.child_at_index(scroll, 0).unwrap_or(scroll);
+        let content = taffy.layout(held).map_or(0.0_f32, |laid| laid.size.height);
+        let want = if content > cap + 0.5 {
+            Some(cap + inset)
+        } else {
+            None
+        };
+        let Ok(mut slot) = taffy.style(body_wrapper).cloned() else {
+            return false;
+        };
+        let has = slot.size.height.into_option();
+        let settled = match (has, want) {
+            (Some(has), Some(want)) => (has - want).abs() <= 0.5,
+            (None, None) => true,
+            _ => false,
+        };
+        if settled {
             return false;
         }
-        // A body shorter than the ceiling it had and the one it would have stands as it stood:
-        // the ceiling waits for the body or the room to make it one, and the tree is not solved
-        // again for it.
-        let body = taffy
-            .layout(body_wrapper)
-            .map_or(f32::INFINITY, |held| held.size.height - inset);
-        if body + 0.5 < self.body_cap && body <= cap {
-            return false;
+        // The slot the body stands in is the height the card leaves it, so the card ends at the
+        // room and the scroll inside takes it; given back to what the body holds once it fits.
+        if let Some(height) = want {
+            slot.size.height = taffy::style_helpers::length(height);
+            slot.min_size.height = taffy::style_helpers::length(0.0_f32);
+        } else {
+            slot.size.height = taffy::Dimension::auto();
+            slot.min_size.height = taffy::Dimension::auto();
         }
-        self.body_cap = cap;
-        scroll.set_max_height(cap);
+        let _ = taffy.set_style(body_wrapper, slot);
         true
     }
 
