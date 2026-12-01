@@ -2145,7 +2145,7 @@ action restore_entry(f: Files, name: Text) uses files, time (
 
 /// Removes the entry at `path` for good.
 /// An entry of the workspace's trash, named by its key, leaves the workspace's tree.
-action delete_permanently(f: Files, path: Text) uses files (
+destructive action delete_permanently(f: Files, path: Text) uses files (
     icon: .trash,
     label: "Delete permanently",
 ) {
