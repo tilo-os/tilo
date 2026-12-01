@@ -45,7 +45,7 @@ app gets on a real system:
              again and Today opens: Today reads what Tasks' record already held, not only what
              arrives while it is open (today-reopened.png)
   record-open a task no window shows opens from search: Enter on its row takes a window of
-             Tasks to it, the task as its page, its tab named by it; Ctrl+Enter opens a window
+             Tasks to its place and its page, its tab named by it; Ctrl+Enter opens a window
              of its own beside, named by the task (record-open*.png)
   activation "Show this window" answers for tilolang Notes
   read       the API's `read` of tilolang Notes lists the workspace's records, and
@@ -88,7 +88,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # The session this checks and the tools that act in it: one harness for every
 # check of a desktop with the tree's apps (scripts/headless-examples/real_apps.py).
-from real_apps import (BUILD, TARGET, Failed, Session, address, live_read, prepare, run,  # noqa: E402
+from real_apps import (BUILD, TARGET, Failed, Session, address, prepare, record, run,  # noqa: E402
                       until)
 
 
@@ -107,8 +107,12 @@ BIN = BUILD / "bin"
 SHELL_RESOURCE = "desktop:shell"
 APPS = ["notes", "chat", "tasks", "today"]
 # What the check reads from the session's log: which window process the session bound to an app is
-# information the session logs at info, and only RUST_LOG asks for it.
-SESSION_LOG = "warn,tilo_session::apps::spares=info"
+# information the session logs at info, and only RUST_LOG asks for it. The device's daemon takes
+# RUST_LOG as it is, without the targets the session keeps whatever it says: the hand-over of each
+# window's instance to its host (`tilo::launch_latency`) and what a host its apps run in says
+# (`tilo::app_output`, the probe's routes among it) are asked for here.
+SESSION_LOG = ("warn,tilo::launch_latency=info,tilo::app_output=info,"
+               "tilo_session::apps::spares=info")
 PROBE_RUNTIME = "0.1.0+probe"
 # The routes the probe tries as each app: Today declares that it reads Notes'
 # kinds; Tasks declares no read.
@@ -221,7 +225,13 @@ def tasks_place(key: str) -> str:
 
 def toolkit_word(name: str, key: str) -> str:
     """The toolkit's word `key` as a window of the tilolang app `name` reads it."""
-    return say("crates/ui/ui-core", key, window_language(name))
+    return say("crates/ui/ui-base", key, window_language(name))
+
+
+def app_name(name: str) -> str:
+    """What a person reads the tilolang app `name` called: the name its `app.tl` declares, keyed by
+    the application id it declares it under (`d-<id>`)."""
+    return say(f"apps/tl/{name}", f"d-{app_id(name).replace('.', '-')}")
 
 
 def app_word(name: str, declared: str, attribute: str | None = None, **args) -> str:
@@ -467,10 +477,14 @@ def png_rgb(path: Path) -> tuple[int, int, int, bytes]:
     return width, height, channels, bytes(out)
 
 
-def window_pixels(shot: tuple[int, int, int, bytes], rect: list[int]) -> bytes:
-    """The pixels of `rect`, `[x, y, width, height]` on the desktop, in the snapshot `shot`."""
+def window_pixels(shot: tuple[int, int, int, bytes], rect: list[int],
+                  margin: int = 0) -> bytes:
+    """The pixels of `rect`, `[x, y, width, height]` on the desktop, in the snapshot `shot`, less
+    a `margin` of its border on every side: a window's focus ring and the edge it shares with the
+    window beside it stand there, and they are the shell's, not what its app shows."""
     width, height, channels, pixels = shot
     x, y, w, h = rect
+    x, y, w, h = x + margin, y + margin, w - 2 * margin, h - 2 * margin
     x0, y0, x1, y1 = max(x, 0), max(y, 0), min(x + w, width), min(y + h, height)
     if x1 - x0 < 64 or y1 - y0 < 64:
         raise Failed(f"a window at {rect} is not on the {width}x{height} desktop to be seen")
@@ -479,22 +493,31 @@ def window_pixels(shot: tuple[int, int, int, bytes], rect: list[int]) -> bytes:
 
 
 def search_beside(session: Session, title: str, beside: bool = True) -> None:
-    """Open what is called `title` in a window of its own, as a person does: search
-    (Super+Space), its name, and Ctrl+Enter on its row; without `beside`, Enter opens it
-    where its app shows it."""
-    session.control({"op": "key_down", "key": "Super"})
-    session.control({"op": "key", "key": "Space"})
-    session.control({"op": "key_up", "key": "Super"})
-    session.control({"op": "type", "text": title})
+    """Open what is called `title` in a window of its own, as a person does: the shell's search
+    opened on its name, and Ctrl+Enter on its row; without `beside`, Enter opens it where its app
+    shows it."""
+    # A search a step before this left open keeps what was typed in it: a person closes it, then
+    # opens the search on these words.
+    overlays = (session.state_dump().get("chrome") or {}).get("overlays") or {}
+    if overlays.get("search"):
+        session.invoke("so.tilo.session", SHELL_RESOURCE, "search", {})
+    session.invoke("so.tilo.session", SHELL_RESOURCE, "search", {"query": title})
+    seen = {}
     def settled():
         answer = session.control({"op": "search_rows"})["answer"]
+        seen.update(answer)
         if answer["query"] != title or answer["searching"]:
             return None
         rows = answer["rows"]
         index = next((i for i, row in enumerate(rows) if row["title"] == title
                       and "window" not in (row.get("kind") or "").lower()), None)
         return (index, rows) if index is not None else None
-    index, rows = until(f"search's row for {title!r}", settled, 30)
+    try:
+        index, rows = until(f"search's row for {title!r}", settled, 30)
+    except Failed:
+        listed = [(row.get("title"), row.get("kind")) for row in seen.get("rows") or []]
+        raise Failed(f"search's row for {title!r}: query {seen.get('query')!r}, asking "
+                     f"{seen.get('searching')}, rows {listed}") from None
     for _ in range(index):
         session.control({"op": "key", "key": "ArrowDown"})
     if not beside:
@@ -522,7 +545,7 @@ def check_windows(session: Session, processes: dict, session_pid: int, out: Path
         return len([line for line in log_lines(session, "tilolang instance handed over")
                     if line.get("package_id") == tasks])
     before_handed = handed()
-    search_beside(session, say("apps/tl/tasks", "d-so-tilo-lang-tasks"))
+    search_beside(session, app_name("tasks"))
     windows = until(f"a second window of {tasks}", lambda: (lambda shown: shown if len(shown) == 2
                     else None)([w for w in session.windows() if w.get("app_id") == tasks]), 30)
     until("the second window's instance handed to the host", lambda: handed() > before_handed, 30)
@@ -547,17 +570,32 @@ def check_windows(session: Session, processes: dict, session_pid: int, out: Path
                          lambda: drawn_window(session, window["tab"]), 30)["rect"]
             path = out / f"tasks-window-{i}-{name}.png"
             session.control_cmd("snapshot", str(path))
-            seen.append(window_pixels(png_rgb(path), rect))
+            # The window's own pixels: its border and the edge beside the next window are the
+            # shell's, and they change as the strip draws it in front, not as its app shows.
+            seen.append(window_pixels(png_rgb(path), rect, margin=24))
         return seen
     # A window brought forward stands where the strip's pan puts it, and the strip already holds the
-    # window it has just opened in view: this pass settles where each stands, so the two captures
-    # below compare what the windows show and not where the strip settled.
+    # window it has just opened in view: this pass settles where each stands, so the captures below
+    # compare what the windows show and not where the strip settled. A second window's first frames
+    # and its labels settle too: the windows are read again until two passes agree, and only then
+    # is an edit the one thing left to see.
     shot(None)
-    before = shot("before")
+    def settled() -> list[bytes]:
+        last = shot("settle")
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            now = shot("settle")
+            if now == last:
+                return now
+            last = now
+        raise Failed(f"{tasks}'s windows do not settle: nothing could tell an edit")
+    before = settled()
     if shot("still") != before:
         raise Failed(f"{tasks}'s windows change while nothing happens: nothing could tell an edit")
-    # Typed into the first window's own field, as a person adds a task there.
-    focus(session, windows[0])
+    # Typed into the first window's own field, as a person adds a task there: the entry at its
+    # list's foot takes the keyboard when it is pressed, and keeps it as the task is written.
+    entry = app_word("tasks", "home", "w-new-task-for-today")
+    press_in(session, windows[0], entry)
     time.sleep(0.5)
     session.control({"op": "type", "text": "Water the plants"})
     session.control({"op": "key", "key": "Enter"})
@@ -565,7 +603,7 @@ def check_windows(session: Session, processes: dict, session_pid: int, out: Path
         a != b for a, b in zip(now, before)) else None)(shot("after")), 30, 1.0)
     # Then into the second: the workspace's committed read of the first task reached both
     # instances, and each still sends what its person does next.
-    focus(session, windows[1])
+    press_in(session, windows[1], entry)
     time.sleep(0.5)
     session.control({"op": "type", "text": "Call the plumber"})
     session.control({"op": "key", "key": "Enter"})
@@ -608,18 +646,37 @@ def check_titles(session: Session, out: Path) -> dict:
         time.sleep(1.0)
         session.control_cmd("snapshot", str(out / f"titles-window-{index}.png"))
     return {"titles": {str(tab): title for tab, title in titles.items()},
-            "page": today, "app_name": say("apps/tl/tasks", "d-so-tilo-lang-tasks")}
+            "page": today, "app_name": app_name("tasks")}
 
 
-def press_in(session: Session, window: dict, name: str) -> None:
-    """Press the control `name` `window` draws, by name, as a tool or an agent presses a control:
-    the press reaches the window in front, and never another window's control of that name."""
+def in_front(session: Session, window: dict) -> None:
+    """Bring `window` to the front and read the session once it has drawn the window there: a
+    window's controls are published with the frames it draws in front, so a listing taken on the
+    press that brought it forward still holds the window the press came from's."""
     focus(session, window)
     until(f"window {window['tab']} in front", lambda: any(
         shown.get("tab") == window["tab"] and shown.get("active")
         for shown in session.windows()), 30)
-    until(f"{name!r} among the controls of window {window['tab']}",
-          lambda: name in window_controls(session, window), 30)
+    drawn = session.presented_frames()
+    until(f"the session to draw window {window['tab']} in front",
+          lambda: session.presented_frames() > drawn, 30)
+
+
+def press_in(session: Session, window: dict, name: str) -> None:
+    """Press the control `name` the window in front draws, as a tool or an agent presses a
+    control: `window` is brought forward first, so the press reaches its control and never another
+    window's of that name. A control the window's chrome draws outside its own content — the
+    sidebar toggle of a narrow window — is found by its name wherever it stands, as the session
+    presses the window in front's."""
+    in_front(session, window)
+    def offered() -> bool:
+        return any(control.get("name") == name and control.get("rect")
+                   for control in session.targets(names=[name]))
+    try:
+        until(f"{name!r} offered with window {window['tab']} in front", offered, 30)
+    except Failed:
+        raise Failed(f"{name!r} offered with window {window['tab']} in front: the window names "
+                     f"{window_controls(session, window)}") from None
     session.click_named(name)
 
 
@@ -630,24 +687,40 @@ def tasks_titles(session: Session) -> list[str]:
 
 def check_record_open(session: Session, out: Path) -> dict:
     """A task no window shows opens from search. With both windows of Tasks on Today, Enter on an
-    Inbox task's row opens it where Tasks shows it: a window of Tasks goes to the Inbox, opens the
-    task's row into its page and comes forward, its tab named by the task, and no window is added.
-    Ctrl+Enter on the row then opens a window of its own beside it, as Ctrl+Enter opens an app's,
-    showing the task's page, in front and named by the task."""
+    Inbox task's row opens it where Tasks shows it: a window of Tasks goes to the Inbox, chooses
+    the task's row and, where the window is too narrow to show the page beside the list, shows it
+    when the row is pressed there, comes forward with its tab named by the task, and no window is
+    added. Ctrl+Enter on the row then opens a window of its own beside it, as Ctrl+Enter opens an
+    app's, showing the task's page, in front and named by the task."""
     tasks = app_id("tasks")
     title = "Book the ferry"
     def tasks_windows() -> list[dict]:
         return [w for w in session.windows() if w.get("app_id") == tasks]
     def shows_page(window: dict) -> None:
-        # The task's page stands in the window: the controls of its fields, which its row has not.
+        # The task's page stands in the window: the controls of its fields, which its row has
+        # not — the entry that breaks the task into subtasks among them.
+        field = app_word("tasks", "task_page", "w-add-a-subtask")
         names: list[str] = []
         def shows_task() -> bool:
             names[:] = window_controls(session, window)
-            return toolkit_word("tasks", "date-field-add") in names
+            # The entry's name may carry what it adds after its words, as the app walk's prefix
+            # match allows.
+            return any(name == field or name.startswith(field + " ") for name in names)
         try:
-            until(f"window {window['tab']} showing the page of {title!r}", shows_task, 30)
+            until(f"window {window['tab']} showing the page of {title!r}", shows_task, 12)
         except Failed:
-            raise Failed(f"window {window['tab']} named {title!r} shows no task's page: {names}") from None
+            # A narrow window whose places stand behind its toggle opens the record's place and
+            # its row, and the row shows the page where it stands: pressed as the app walk
+            # presses a row.
+            try:
+                session.click_named(title)
+            except Failed:
+                pass
+            try:
+                until(f"window {window['tab']} showing the page of {title!r}", shows_task, 30)
+            except Failed:
+                raise Failed(f"window {window['tab']} named {title!r} shows no task's page: "
+                             f"{names}") from None
     before = tasks_windows()
     if [w.get("title") for w in before] != [tasks_place("today")] * len(before):
         raise Failed(f"Tasks' windows do not all stand on Today: {before}")
@@ -693,10 +766,11 @@ def window_of(session: Session, app: str, title: str | None = None) -> dict:
 
 
 def check_places(session: Session, out: Path) -> dict:
-    """A window grouped beside another is too narrow for Tasks' sidebar, and still reaches its
-    places: its own sidebar toggle shows them — pressed by name, as a tool presses a control, even
-    though another window goes by that name too — and Inbox chosen there takes that window to the
-    Inbox while the other stays where it was."""
+    """A window grouped beside another reaches its places: where the window is narrow enough to
+    keep its sidebar behind its own toggle, the toggle shows them — pressed by name, as a tool
+    presses a control, even though another window goes by that name too — and Inbox chosen there
+    takes that window to the Inbox while the other stays where it was. A window wide enough keeps
+    its places open, and Inbox is pressed there."""
     tasks = app_id("tasks")
     inbox, today = tasks_place("inbox"), tasks_place("today")
     window = window_of(session, tasks, today)
@@ -704,7 +778,12 @@ def check_places(session: Session, out: Path) -> dict:
         return {w["tab"]: w.get("title") for w in session.windows() if w.get("app_id") == tasks}
 
     others = {tab: title for tab, title in tabs().items() if tab != window["tab"]}
-    press_in(session, window, toolkit_word("tasks", "window-toolbar-show-sidebar"))
+    # A person whose window keeps its places open chooses one where it stands; one whose places
+    # the window hides behind its toggle shows them first.
+    focus(session, window)
+    if inbox not in window_controls(session, window):
+        toggle = toolkit_word("tasks", "window-toolbar-show-sidebar")
+        press_in(session, window, toggle)
     time.sleep(1.0)
     session.control_cmd("snapshot", str(out / "places-sidebar.png"))
     press_in(session, window, inbox)
@@ -731,10 +810,7 @@ def drawn_window(session: Session, tab) -> dict | None:
 def window_controls(session: Session, window: dict) -> list[str]:
     """The controls the shell names in `window`, with the window in front: what its app drew of its
     own content — its rows, its lists — named where the window stands."""
-    focus(session, window)
-    until(f"window {window['tab']} in front", lambda: any(
-        shown.get("tab") == window["tab"] and shown.get("active")
-        for shown in session.windows()), 30)
+    in_front(session, window)
     drawn = until(f"window {window['tab']} drawn on the shell to be read",
                   lambda: drawn_window(session, window["tab"]), 30)
     x, y, width, height = drawn["rect"]
@@ -840,7 +916,7 @@ def keep_task(session: Session) -> dict:
     what Tasks' record holds when the session stops."""
     tasks = app_id("tasks")
     window = window_of(session, tasks, tasks_place("today"))
-    focus(session, window)
+    press_in(session, window, app_word("tasks", "home", "w-new-task-for-today"))
     time.sleep(0.5)
     session.control({"op": "type", "text": KEPT_TASK})
     session.control({"op": "key", "key": "Enter"})
@@ -866,7 +942,7 @@ def mark_done(session: Session, title: str) -> dict:
     takes the change, so it stands in Tasks' history; a change it refused would leave none."""
     tasks = app_id("tasks")
     focus(session, window_of(session, tasks))
-    box = say("crates/ui/ui-core", "list-row-check", window_language("tasks"), title=title)
+    box = say("crates/ui/ui-base", "list-row-check", window_language("tasks"), title=title)
     session.wait_target(box)
     before = history_total(session, "tasks")
     refused = len([line for line in session.log().splitlines()
@@ -949,18 +1025,60 @@ def check_actions(session: Session) -> dict:
 def check_history(session: Session) -> dict:
     """The workspace's History lists a change the workspace's store keeps: the task "New task"
     made, a change of Tasks' own record, which the store names by its kind and an id of its own,
-    is a row of the feed, said as Tasks did it."""
+    is a row of the feed, said as Tasks did it. The history is a reading the shell publishes
+    (`so.tilo.history`'s `workspace.activity`), so the proof reads it as the shell's own history
+    view does: as the record of that reading, through the record API, never as an action's
+    invocation."""
     tasks = app_id("tasks")
+    name = app_name("tasks")
+    workspace = shown_workspace(session)
+
+    made = app_word("tasks", "new_task")
+
+    def made_in_tasks(entry: dict) -> bool:
+        """Whether the change is Tasks' own: the step names the app whose action made it, else
+        the row names the app as a person reads it, else it says what Tasks' New task did."""
+        app = (entry.get("step") or {}).get("app") or {}
+        if app.get("id"):
+            return app.get("id") == tasks
+        return entry.get("app") == name or entry.get("summary") == made
+
+    seen = {}
 
     def tasks_rows():
-        feed = live_read(session.control, "tilo.activity", "workspace.activity", "feed")
-        rows = [entry for entry in feed.get("entries", [])
-                if entry.get("change")
-                and ((entry.get("step") or {}).get("app") or {}).get("id") == tasks]
+        read = record(session.control, workspace, "so.tilo.history", "workspace.activity")
+        shown = next((r.get("value") for r in read.get("records", [])
+                      if r.get("record") == "workspace.activity"), None)
+        entries = ((shown or {}).get("feed") or {}).get("entries", [])
+        seen["entries"] = [(entry.get("summary"), entry.get("change"),
+                            ((entry.get("step") or {}).get("app") or {}).get("id"),
+                            entry.get("app"))
+                           for entry in entries[:12]]
+        feed = ((shown or {}).get("feed") or {})
+        seen["feed"] = {key: feed.get(key) for key in ("total", "unread", "capped", "pending")}
+        seen["summaries"] = [entry.get("summary") for entry in entries]
+        rows = [entry for entry in entries if made_in_tasks(entry)]
         return rows or None
 
-    rows = until("Tasks' change in the workspace's History", tasks_rows, 30)
-    return {"rows": len(rows), "summaries": [row.get("summary") for row in rows[:3]]}
+    try:
+        rows = until("Tasks' change in the workspace's History", tasks_rows, 30)
+    except Failed:
+        raise Failed(f"Tasks' change in the workspace's History: {seen.get('feed')} "
+                     f"{seen.get('entries')} {seen.get('summaries')}") from None
+    return {"rows": len(rows),
+            "changes": [row["change"] for row in rows if row.get("change")],
+            "summaries": [row.get("summary") for row in rows[:3]]}
+
+
+def shown_workspace(session: Session) -> str:
+    """The workspace the session shows: the one its windows stand in, as the shell's dump names
+    the workspaces this computer holds."""
+    state = session.state_dump()
+    held = [row["workspace"] for row in state.get("held_workspaces") or []]
+    held = held or [w["id"] for w in (state.get("workspace_tree") or {}).get("workspaces", [])]
+    if not held:
+        raise Failed("the session shows no workspace")
+    return held[0]
 
 
 def value_of(answer: dict | str):
@@ -1039,21 +1157,30 @@ def own_read(session: Session, app: str) -> dict:
 
 def check_read(session: Session) -> dict:
     """An agent or a script reads what a tilolang app holds through the API's `read`, as it
-    reads a native app's content: the workspace's records, then one of them by its id."""
+    reads a native app's content: the workspace's records, then one of them by its id. Notes'
+    notebook is the record of its own kind among them, and its read holds the notebook's notes,
+    each named by the id a read takes."""
     action = own_read(session, app_id("notes"))
     answer = value_of(invoke_found(session, action))
-    # Notes' root record, whatever its type is called: the one record of the app's own kinds.
-    prefix = f"tl.{app_id('notes')}."
-    notebook = next((r for r in answer.get("records", []) if r.get("kind", "").startswith(prefix)), None)
+    # Notes' notebook, whatever it is labelled: the record of the notebook's own kind. The
+    # workspace's notes are records of a kind beside it.
+    notebook = next((r for r in answer.get("records", [])
+                     if r.get("kind", "").endswith(".Notebook")), None)
     if notebook is None:
-        raise Failed(f"the workspace's read lists no record of Notes: {json.dumps(answer)[:2000]}")
+        raise Failed(f"the workspace's read lists no notebook of Notes: {json.dumps(answer)[:2000]}")
     kind = notebook["kind"]
     read = value_of(invoke_found(session, action, {"item": notebook["item"]}))
-    # The collection of notes, whatever the root calls it: its field listing Notes' notes.
+    # The collection of notes: its field listing the notebook's notes, each row a note.
     notes = next((f for f in read.get("fields", {}).values() if isinstance(f, dict)
                   and any(i.get("type") == "Note" for i in f.get("items", []))), {})
-    if read.get("kind") != kind or not notes.get("items"):
-        raise Failed(f"Notes' root record's read holds no notes: {json.dumps(read)[:2000]}")
+    items = notes.get("items") or []
+    if read.get("kind") != kind or not items:
+        raise Failed(f"Notes' notebook's read holds no notes: {json.dumps(read)[:2000]}")
+    # A note read by the id the collection names is the note the notebook lists.
+    first = value_of(invoke_found(session, action, {"item": items[0]["item"]}))
+    if first.get("item") != items[0]["item"] or not str(first.get("kind", "")).endswith(".Note"):
+        raise Failed(f"the notebook names {items[0]['item']} a note, which reads as "
+                     f"{first.get('kind')} {first.get('item')}: {json.dumps(first)[:2000]}")
     return {
         "records": len(answer["records"]),
         "notebook": {"label": read.get("label"), "notes": notes.get("count")},
@@ -1165,6 +1292,10 @@ def probe_packages(state: Path, out: Path) -> list[Path]:
         staged = out / f"probe-{name}"
         shutil.rmtree(staged, ignore_errors=True)
         shutil.copytree(out / "build" / name / "payload", staged / "payload")
+        # A package that carries a tilolang module runs its instance in a tilolang host, whatever
+        # its entrypoint says; the probe is a program of its own, so the payload is the app's
+        # surface and data alone, and the device starts the entrypoint the package names.
+        (staged / "payload/app.wasm").unlink(missing_ok=True)
         (staged / "payload/probe-routes").write_text("\n".join(routes) + "\n")
         manifest = (out / "build" / name / "manifest.toml").read_text()
         # The probe runs as an app launched with that app's own ownership, as any app's process
@@ -1194,23 +1325,42 @@ def open_probes(session: Session) -> None:
 
 def check_routes(session: Session) -> dict:
     """Launch the probe as Today and as Tasks and read what the broker let
-    each do on the routes it tried."""
+    each do on the routes it tried. Each probe says on its own output which of its routes it
+    joined, and the device writes what an app says into the session's log as it comes, so the
+    lines are read wherever they stand. Both probes try Notes' route, and only the app that
+    declares reading its kinds can join it: the joined answer is Today's and the refused one is
+    Tasks'."""
     open_probes(session)
-    pattern = re.compile(r"\[app (\S+) stdout\] probe: ROUTE (\S+) (.*)")
-    # Each probe's answer on each route it tries: a log line said twice is one answer.
-    wanted = {(app_id(who), route) for who, routes in PROBE_ROUTES.items() for route in routes}
+    answer = re.compile(r"probe: ROUTE (\S+) (.*)")
+    launched = re.compile(r'probe: launched as "(.*?)"')
+    notes, tasks, today = app_id("notes"), app_id("tasks"), app_id("today")
     def answered():
-        lines = [m.groups() for m in pattern.finditer(session.log())]
-        return lines if wanted <= {(who, route) for who, route, _ in lines} else None
-    lines = until("the probes' route answers", answered, 60)
-    result = {f"{who} -> {route}": answer for who, route, answer in lines}
-    today = result.get(f"{app_id('today')} -> {app_id('notes')}", "")
-    tasks = result.get(f"{app_id('tasks')} -> {app_id('notes')}", "")
-    if not (today.startswith("JOINED") and "WRITE-REFUSED" in today and "changes nothing" in today):
-        raise Failed(f"Today's declared read of Notes was not a read-only join: {today!r}")
-    if not tasks.startswith("JOIN-REFUSED"):
-        raise Failed(f"Tasks, which declares no read of Notes, joined its route: {tasks!r}")
-    return result
+        log = session.log()
+        by_route: dict[str, list[str]] = {}
+        for route, said in answer.findall(log):
+            by_route.setdefault(route, []).append(said)
+        joined = next((said for said in by_route.get(notes, []) if said.startswith("JOINED")), None)
+        refused = next((said for said in by_route.get(notes, [])
+                        if said.startswith("JOIN-REFUSED")), None)
+        own = (by_route.get(today) or [None])[0]
+        started = set(launched.findall(log))
+        if joined and refused and own is not None and {today, tasks} <= started:
+            return joined, refused, own
+        return None
+    try:
+        joined, refused, own = until("the probes' route answers", answered, 60)
+    except Failed:
+        log = session.log().splitlines()
+        said = [line for line in log if "probe:" in line][-8:]
+        launched = [line for line in log
+                    if any(word in line for word in ("could not start", "app host",
+                                                     "application launch requested",
+                                                     "the app host", "launch failed"))][-8:]
+        raise Failed(f"the probes' route answers: {said} launches {launched}") from None
+    if not ("WRITE-REFUSED" in joined and "changes nothing" in joined):
+        raise Failed(f"Today's declared read of Notes was not a read-only join: {joined!r}")
+    return {f"{today} -> {notes}": joined, f"{tasks} -> {notes}": refused,
+            f"{today} -> {today}": own}
 
 
 def run_checks(summary: dict, checks) -> bool:

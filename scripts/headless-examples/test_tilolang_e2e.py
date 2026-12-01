@@ -30,10 +30,15 @@ class Shell:
     def windows(self):
         self.readings += 1
         window = {"tab": 7, "active": True, "app_id": "so.tilo.lang.today"}
+        self.frames = getattr(self, "frames", 0) + 1
         if self.undrawn > 0:
             self.undrawn -= 1
             return [{**window, "rect": None, "frames": 0}]
         return [{**window, "rect": self.rect, "frames": 3}]
+
+    def presented_frames(self) -> int:
+        self.frames = getattr(self, "frames", 0) + 1
+        return self.frames
 
     def invoke(self, provider, resource, action, args=None):
         return {"ok": {}}
