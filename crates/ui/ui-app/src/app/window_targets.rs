@@ -135,8 +135,14 @@ impl App {
             }
             // A container the view answers on (a drop target, the window's root) that has no
             // name and takes no press is no control a person or an agent can operate: listed, it
-            // would be a nameless entry a caller has to reason around.
-            if name.is_none() && actions.is_empty() && is_container(described.role()) {
+            // would be a nameless entry a caller has to reason around. A document the person
+            // writes in (a note's body, a page) is the field it edits: a press there puts the
+            // caret in it.
+            if name.is_none()
+                && actions.is_empty()
+                && is_container(described.role())
+                && !written_in(&described)
+            {
                 continue;
             }
             // What a region says — a heading, a sentence, a place that holds nothing — is words
@@ -605,6 +611,15 @@ mod pressed_area_tests {
             None
         );
     }
+}
+
+/// Whether `described` is a document the person writes in: one that takes the keyboard and is
+/// not read-only.
+#[cfg(feature = "native")]
+fn written_in(described: &tilo_ui_base::accesskit::Node) -> bool {
+    described.role() == crate::accesskit::Role::Document
+        && described.supports_action(crate::accesskit::Action::Focus)
+        && !described.is_read_only()
 }
 
 /// Whether `role` is a container rather than a control: what holds controls and words, never
