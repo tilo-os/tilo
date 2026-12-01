@@ -231,7 +231,7 @@ action rename(c: Contact, name: Text) (icon: .pencil, label: "Rename", did: "ren
     c.name = name
     if c.favorite {
         let b = root Book
-        publish_priority(b, b.contacts.filter(x -> x.favorite))
+        publish_priority(b)
     }
 }
 
@@ -242,16 +242,18 @@ action rename(c: Contact, name: Text) (icon: .pencil, label: "Rename", did: "ren
 action favorite(c: Contact, on: Bool = not c.favorite) (on: c.favorite) {
     c.favorite = on
     let b = root Book
-    publish_priority(b, b.contacts.filter(x -> x.favorite))
+    publish_priority(b)
 }
 
 /// Tells the notifications service which of the person's contacts are theirs to hear from: the
 /// cards they starred, with the addresses their messages come from, so those messages may break
-/// through focus and Do Not Disturb.
-action publish_priority(book: Book, stars: List<Contact>) (
+/// through focus and Do Not Disturb. It reads the stars from the book itself, so the question
+/// it asks names what leaves the book and nothing else.
+action publish_priority(book: Book) (
     icon: .bell,
-    label: "Publish priority contacts",
+    label: "Tell notifications who your favorites are",
 ) {
+    let stars = book.contacts.filter(c -> c.favorite)
     let signature = priority_signature(stars)
     if signature == book.priority {
         return
@@ -262,12 +264,6 @@ action publish_priority(book: Book, stars: List<Contact>) (
         names: stars.map(c -> c.name),
         endpoints: stars.map(c -> contact_endpoints(c)),
     )
-}
-
-/// Publishes the priority contacts as the book now stands: what a view's own change runs once
-/// the change is in the record.
-action publish_priority_contacts(book: Book) (icon: .bell, label: "Publish priority contacts") {
-    publish_priority(book, book.contacts.filter(c -> c.favorite))
 }
 
 /// Who the priority contacts are and the addresses their messages come from, as the records now
@@ -292,9 +288,7 @@ fn priority_signature(stars: List<Contact>) -> Text {
 /// Republishes the priority contacts after a starred card's name or an address changed, as the
 /// record is now: what follows the record rather than the press that starred it.
 action refresh_priority(book: Book, c: Contact) (icon: .bell, label: "Refresh priority contacts") {
-    if c.favorite {
-        publish_priority(book, book.contacts.filter(x -> x.favorite))
-    }
+    if c.favorite { publish_priority(book) }
 }
 
 /// The addresses a contact's messages may come from: every mailbox and number the card holds,
@@ -318,7 +312,7 @@ action add_phone(c: Contact, number: Text = "", label: Text = "") -> Labeled (
     let made = c.phones.insert(Labeled(label: label, value: number))
     if c.favorite {
         let b = root Book
-        publish_priority(b, b.contacts.filter(x -> x.favorite))
+        publish_priority(b)
     }
     made
 }
@@ -328,7 +322,7 @@ action remove_phone(c: Contact, phone: Labeled) (icon: .trash, label: "Remove ph
     c.phones.remove(phone)
     if c.favorite {
         let b = root Book
-        publish_priority(b, b.contacts.filter(x -> x.favorite))
+        publish_priority(b)
     }
 }
 
@@ -342,7 +336,7 @@ action add_email(c: Contact, address: Text = "", label: Text = "") -> Labeled (
     let made = c.emails.insert(Labeled(label: label, value: address))
     if c.favorite {
         let b = root Book
-        publish_priority(b, b.contacts.filter(x -> x.favorite))
+        publish_priority(b)
     }
     made
 }
@@ -352,7 +346,7 @@ action remove_email(c: Contact, mail: Labeled) (icon: .trash, label: "Remove ema
     c.emails.remove(mail)
     if c.favorite {
         let b = root Book
-        publish_priority(b, b.contacts.filter(x -> x.favorite))
+        publish_priority(b)
     }
 }
 
@@ -420,7 +414,7 @@ destructive action delete(book: Book, c: Contact, directory: Option<contacts.Ide
         if c.person != "" { contacts.remove_contact(d, c.person) }
     }
     book.contacts.remove(c)
-    publish_priority_contacts(book)
+    publish_priority(book)
 }
 
 /// Merges the card that goes into the one that stays: every number, mailbox, address and group of
@@ -489,7 +483,7 @@ destructive action merge_into(
         }
     }
     book.contacts.remove(goes)
-    publish_priority_contacts(book)
+    publish_priority(book)
 }
 
 /// The contacts that may be the same person as `c`: another card of the book that shares a mailbox
@@ -1660,6 +1654,16 @@ fn about(c: Contact) -> Option<Text> {
     .none
 }
 
+/// The person the window keeps open once the place `place` is chosen: the one open stays while
+/// the place lists them, so starring someone and opening Favorites keeps them in view.
+fn kept_in(book: Book, place: Text, opened: Option<Contact>) -> Option<Contact> {
+    if let o = opened {
+        let all = listed(book, .name)
+        let here = if place.is_empty() { all } else { all.matching(place) }
+        if here.any(c -> c.id() == o.id()) { .some(o) } else { .none }
+    } else { .none }
+}
+
 /// The contacts window: the book's places in the sidebar, the people in the one chosen beside
 /// it, and the person opened in the column to their right.
 view book_window(book: Book) {
@@ -1700,7 +1704,7 @@ view book_window(book: Book) {
         sidebar: {
             ui.NavList(selected: if place.is_empty() { "all" } else { place }) {
                 ui.NavItem("all", "All contacts", icon: .users, count: book.contacts.len()) {
-                    on select: set(place, "").then(set(opened, .none))
+                    on select: set(place, "").then(set(opened, kept_in(book, "", opened)))
                 }
                 ui.NavItem(
                     favorites.query,
@@ -1708,7 +1712,10 @@ view book_window(book: Book) {
                     icon: .star,
                     count: book.contacts.count(c -> c.favorite),
                 ) {
-                    on select: set(place, favorites.query).then(set(opened, .none))
+                    on select: set(place, favorites.query)
+                        .then(
+                            set(opened, kept_in(book, favorites.query, opened)),
+                        )
                 }
                 // The cards a file held whose id the book already has, until the person says
                 // which card is theirs: the badge counts what waits.
@@ -1729,7 +1736,10 @@ view book_window(book: Book) {
                         icon: .tag,
                         count: in_group(book, g.name),
                     ) {
-                        on select: set(place, Contact.groups(g.name).query).then(set(opened, .none))
+                        on select: set(place, Contact.groups(g.name).query)
+                            .then(
+                                set(opened, kept_in(book, Contact.groups(g.name).query, opened)),
+                            )
                     }
                 }
             }

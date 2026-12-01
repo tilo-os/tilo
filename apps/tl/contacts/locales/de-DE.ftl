@@ -796,9 +796,6 @@ d-gecyuzup = Erreichbare Arten
     .w-main = Haupt
     .w-other = Andere
 
-d-7uarufsw = Vorrangskontakte veröffentlichen
-    .doc = Veröffentlicht die Vorrangskontakte, wie das Buch jetzt steht: was die eigene Änderung einer Ansicht ausführt, sobald die Änderung im Datensatz steht.
-
 d-fsee664v = Vorrangskontakte aktualisieren
     .doc = Veröffentlicht die Vorrangskontakte erneut, nachdem sich der Name einer mit einem Stern versehenen Karte oder eine Adresse geändert hat, wie der Datensatz jetzt steht: was dem Datensatz folgt statt dem Druck, der ihn mit einem Stern versehen hat.
 
@@ -807,10 +804,8 @@ d-fsee664v-c = K
 d-fvu3tw6r = Priorität
     .doc = Die Namen und Adressen der mit einem Stern versehenen Karten, wie die Vorrangskontakte sie zuletzt übernommen haben: eine Änderung hier ist eine zu veröffentlichende Änderung, und derselbe Wert noch einmal ist nichts zu tun.
 
-d-5jietqyu = Vorrangskontakte veröffentlichen
-    .doc = Sagt dem Benachrichtigungsdienst, welche Kontakte der Person von sich hören lassen dürfen: die Karten, die sie mit einem Stern versehen hat, mit den Adressen, von denen ihre Nachrichten kommen, damit diese Nachrichten Fokus und Nicht stören durchbrechen dürfen.
-
-d-5jietqyu-stars = Sterne
+d-5jietqyu = Den Benachrichtigungen sagen, wer Ihre Favoriten sind
+    .doc = Sagt dem Benachrichtigungsdienst, welche Kontakte der Person von sich hören lassen dürfen: die Karten, die sie mit einem Stern versehen hat, mit den Adressen, von denen ihre Nachrichten kommen, damit diese Nachrichten Fokus und Nicht stören durchbrechen dürfen. Die Sterne liest sie aus dem Buch selbst, damit ihre Frage nennt, was das Buch verlässt, und sonst nichts.
 
 d-ktxdjapv = Vorrangskontakte
     .doc = Wer die Vorrangskontakte sind und die Adressen, von denen ihre Nachrichten kommen, wie die Datensätze jetzt stehen: was Contacts veröffentlicht und was ein Agent oder ein Skript liest, um zu wissen, wer durchbrechen darf.
