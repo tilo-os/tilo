@@ -1269,6 +1269,16 @@ mod tests {
         ] {
             assert_eq!(of(leaves).0, Confirms::Always, "{leaves} always confirms");
         }
+        // A person's proven press of a send is the request: it reaches the server the request
+        // names under the app's grant, so the press acts and asks nothing first. A caller that
+        // is not the person meets the action's outside effect, which its grants and its asks
+        // decide.
+        assert_eq!(
+            of("api-tester.start_send"),
+            (Confirms::Never, tilolang::types::EffectClass::Outside),
+            "a person's press sends at once; a caller that is not the person meets its outside \
+             effect"
+        );
         assert_eq!(
             of("git-client.delete_branch").0,
             Confirms::UnlessShift,
