@@ -2911,7 +2911,7 @@ fn a_row_offers_the_nearby_device_and_sends_the_entry_there() {
     phone_nearby(&app, "[]");
     app.call("arrive", vec![app.root_value()]);
     app.call("go", vec![app.root_value(), Files::text("~")]);
-    let mut window = app.window();
+    let window = app.window();
     let send = window
         .tree()
         .of_kind("ui.MenuItem")
@@ -2956,7 +2956,7 @@ fn an_incoming_offer_is_saved_where_the_person_chooses() {
     );
     app.call("arrive", vec![app.root_value()]);
     app.call("sync_nearby", vec![app.root_value()]);
-    let mut window = app.window();
+    let window = app.window();
     let save = window
         .tree()
         .of_kind("ui.MenuItem")

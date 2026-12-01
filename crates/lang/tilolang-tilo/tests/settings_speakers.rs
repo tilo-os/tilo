@@ -78,7 +78,7 @@ fn the_set_is_formed_across_the_devices_the_person_picked() {
     invoke(&host, "open_pane", vec![Value::text("speakers")]);
     invoke(&host, "begin_speaker_setup", vec![]);
     invoke(&host, "sync_speakers", vec![]);
-    let mut window = open_window(&host);
+    let window = open_window(&host);
     for output in ["Use laptop (Session output)", "Use phone (Session output)"] {
         let use_it = window
             .tree()
