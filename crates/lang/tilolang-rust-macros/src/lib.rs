@@ -394,46 +394,11 @@ fn action(attr: &Attribute, item: &ItemFn) -> syn::Result<Action> {
             ));
         }
     };
-    let mut params = Vec::new();
-    for input in &sig.inputs {
-        let FnArg::Typed(typed) = input else {
-            return Err(syn::Error::new(
-                input.span(),
-                "an action is a free function",
-            ));
-        };
-        let Pat::Ident(name) = &*typed.pat else {
-            return Err(syn::Error::new(typed.pat.span(), "name the parameter"));
-        };
-        let (ty, takes) = match &*typed.ty {
-            Type::Reference(reference) => {
-                let Type::Path(path) = &*reference.elem else {
-                    return Err(syn::Error::new(
-                        reference.span(),
-                        "a reference names one of the package's resource types",
-                    ));
-                };
-                let ident = path
-                    .path
-                    .get_ident()
-                    .cloned()
-                    .ok_or_else(|| syn::Error::new(path.span(), "a resource type's name"))?;
-                (
-                    ident.to_string(),
-                    Takes::Resource {
-                        ty: ident,
-                        writes: reference.mutability.is_some(),
-                    },
-                )
-            }
-            other => (tl_type(other)?, Takes::Value(Box::new(other.clone()))),
-        };
-        params.push(Param {
-            name: name.ident.clone(),
-            ty,
-            takes,
-        });
-    }
+    let params = sig
+        .inputs
+        .iter()
+        .map(param)
+        .collect::<syn::Result<Vec<_>>>()?;
     Ok(Action {
         name: sig.ident.clone(),
         doc: doc(&item.attrs),
@@ -441,6 +406,48 @@ fn action(attr: &Attribute, item: &ItemFn) -> syn::Result<Action> {
         opts,
         params,
         fallible,
+    })
+}
+
+/// One parameter of an action's function: a resource it reads or writes, taken by reference to
+/// one of the package's types, or a value of a type tilolang has.
+fn param(input: &FnArg) -> syn::Result<Param> {
+    let FnArg::Typed(typed) = input else {
+        return Err(syn::Error::new(
+            input.span(),
+            "an action is a free function",
+        ));
+    };
+    let Pat::Ident(name) = &*typed.pat else {
+        return Err(syn::Error::new(typed.pat.span(), "name the parameter"));
+    };
+    let (ty, takes) = match &*typed.ty {
+        Type::Reference(reference) => {
+            let Type::Path(path) = &*reference.elem else {
+                return Err(syn::Error::new(
+                    reference.span(),
+                    "a reference names one of the package's resource types",
+                ));
+            };
+            let ident = path
+                .path
+                .get_ident()
+                .cloned()
+                .ok_or_else(|| syn::Error::new(path.span(), "a resource type's name"))?;
+            (
+                ident.to_string(),
+                Takes::Resource {
+                    ty: ident,
+                    writes: reference.mutability.is_some(),
+                },
+            )
+        }
+        other => (tl_type(other)?, Takes::Value(Box::new(other.clone()))),
+    };
+    Ok(Param {
+        name: name.ident.clone(),
+        ty,
+        takes,
     })
 }
 
