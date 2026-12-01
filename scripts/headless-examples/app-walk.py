@@ -2002,7 +2002,8 @@ def choices_of(row: dict) -> dict:
 def filled(arg, kept: dict):
     """`arg` with each `{name}` a walk kept replaced by its value: a string that is
     only `{name}` becomes the value itself (a revision stays a number), one that
-    names it among other words gets it as text."""
+    names it among other words gets it as text. `{pick:param}` is the resource an
+    action's picking parameter offers (see `Walk.pick_arguments`)."""
     if isinstance(arg, str):
         for name, value in kept.items():
             if arg == f"{{{name}}}":
@@ -3896,6 +3897,42 @@ class Walk:
             return row
         return None
 
+    def pick_arguments(self, row: dict, args) -> dict:
+        """The reference each `{pick:param}` in `args` takes, by parameter: the candidates the
+        parameter publishes (`pick: resource` with the kind it picks) as the catalogue lists
+        them, and the first of them, as a person choosing the first of the devices a menu
+        offers. The reference is `{app, kind, id, label}`, what an action's record parameter
+        reads. A parameter whose kind offers nothing is the step's finding, said whole."""
+        wanted = set(re.findall(r"\{pick:([^}]+)\}", json.dumps(args)))
+        found: dict = {}
+        for param in (row.get("action") or {}).get("params") or []:
+            name = param.get("name")
+            schema = param.get("schema") or {}
+            if name not in wanted:
+                continue
+            if schema.get("pick") != "resource":
+                raise Failed(
+                    f"parameter {name!r} is no resource pick: {json.dumps(schema)[:300]}")
+            kind = schema.get("resource_kind") or ""
+            app = row.get("app_id") or ""
+            # The resource is the row's own app's where the kind names it, which is how an app
+            # publishes a resource of its types; another app's kind is listed by no app.
+            rows = (self.session.actions("", app=app)
+                    if kind.startswith(f"tl.{app}.") else self.session.actions(""))
+            offered = [r for r in rows if (r.get("resource") or {}).get("kind") == kind]
+            if not offered:
+                raise Failed(
+                    f"{row.get('resource', {}).get('label') or app} offers no {kind} to pick "
+                    f"for {name!r}: the catalogue lists none")
+            pick = offered[0].get("resource") or {}
+            found[f"pick:{name}"] = {
+                "app": offered[0].get("app_id") or "",
+                "kind": kind,
+                "id": pick.get("id") or "",
+                "label": pick.get("label") or "",
+            }
+        return found
+
     def op_use(self, value) -> dict:
         """Run the action `value` names by what it is (`published_row`), once the desktop lists
         it, and fail the step when it is refused or never listed: `{"kind":
@@ -3916,6 +3953,9 @@ class Walk:
         resource = address(row)[0]
         offered = choices_of(row)
         args = pick(value.get("args"), self.variant) if "args" in value else None
+        # What the action's picking parameters offer, read before the call so a step that picks
+        # names the resources the row lists.
+        picks = self.pick_arguments(row, args) if args is not None else {}
         for name in re.findall(r"\{choice:([^}]+)\}", json.dumps(args)):
             if f"choice:{name}" not in offered:
                 takes = [(p.get("name"), p.get("choices"))
@@ -3924,6 +3964,7 @@ class Walk:
                     f"{resource}#{value['action']} offers no choice for {name!r}: it takes "
                     f"{takes}")
         kept = {**self.kept, "resource": resource, "id": resource.split(":", 1)[-1],
+                **picks,
                 **{f"choice:{name}": choice for name, choice in offered.items()}}
         args = filled(args, kept) if args is not None else None
         answer = self.session.invoke_row(row, args)

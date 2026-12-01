@@ -43,6 +43,11 @@ type Settings {
     language_install: Text = ""
     /// What the connection check found, as the page last asked for it.
     diagnostics: Text = ""
+    /// The speaker set being made, so beginning one, picking its speakers, naming and forming it
+    /// are actions the page, the shell and an agent alike reach, never a copy in a window.
+    setups: Collection<SpeakerSetup>
+    /// The outputs the person's devices offer now, each a resource a set names when it picks it.
+    outputs: Collection<SpeakerOutput>
 }
 
 /// One screen on the layout: whose it is, where it stands in the person's layout, and how
@@ -251,7 +256,7 @@ view settings_window(s: Settings) {
                         }
                     } else if s.pane == "speakers" {
                         read_pane(of: device.speakers, what: what) {
-                            speakers_page()
+                            speakers_page(s)
                         }
                     } else if s.pane == "power" {
                         read_pane(of: device.power, what: what) {

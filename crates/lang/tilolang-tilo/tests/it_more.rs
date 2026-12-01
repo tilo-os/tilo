@@ -49,6 +49,7 @@ mod settings_mobile;
 mod settings_notifications;
 mod settings_panes;
 mod settings_place_link;
+mod settings_speakers;
 mod settings_themes;
 mod settings_users;
 mod settings_vpn;

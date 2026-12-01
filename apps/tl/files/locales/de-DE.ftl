@@ -52,6 +52,7 @@ d-uzztpcqp = Pfad
     .doc = Der Ort, den sie auflistet: ein Pfad oder `trash` für den Papierkorb dieses Geräts.
 
 d-9ilrk28j = Einträge
+    .doc = Was der Ort enthält, jeder Eintrag eine eigene Ressource, damit die Aktionen einer Zeile – ihn an ein Gerät in der Nähe zu senden – überall veröffentlicht sind, wo eine Person oder ein Agent ihn erreicht.
 
 d-qwo5qxtp = Fehler
     .doc = Warum er nicht gelesen werden konnte; leer, wenn doch.
@@ -446,6 +447,8 @@ d-x6q5wlkw = Einträge in den Papierkorb~present
 d-dkeycb6f = Favorit hinzufügen~present
 
 d-n9jkqy4o = Dateien
+    .w-send-to = An { $name } senden
+    .w-send-to-nearby-device = An Gerät in der Nähe senden…
     .w-larger = Größer
     .w-smaller = Kleiner
     .w-extract-to = Nach „{ $name }“ entpacken
@@ -1320,3 +1323,129 @@ d-5fgmnwzp = Was ein Lauf geantwortet hat
     }
 
 d-vepwykue = Jeder Eintrag, den der Lauf berührte, mit dem Ort, an dem er stand, und dem, an dem er jetzt steht.
+
+d-bingfjzx = Übertragung in der Nähe
+    .doc = Eine Übertragung einer Datei zwischen diesem Gerät und einem anderen in der Nähe, wie Nearby Send sie meldet: hier gehalten, eine Ressource pro Übertragung, damit das Speichern eines Angebots, das Ablehnen und das Fragen nach dem Fortschritt Aktionen sind, die eine Zeile, ein Agent und ein Skript gleichermaßen erreichen.
+    .noun = { $count ->
+        [one] Übertragung
+       *[other] Übertragungen
+    }
+
+d-xe3cbljw = Kennung
+    .doc = Die Kennung, unter der Nearby Send die Übertragung führt.
+
+d-phx5vhiw = Name
+    .doc = Was sie überträgt.
+
+d-i7cazo5w = Zustand
+    .doc = Wo sie steht: `offered`, `sending`, `done`, `declined` oder `failed`.
+
+d-hmn36pvn = Fortschritt
+    .doc = Wie viel davon angekommen ist, in Prozent.
+
+d-zuc47sfy = Eingehend
+    .doc = Ob sie zu diesem Gerät kommt.
+
+d-ettfy2lx = Gegenstelle
+    .doc = Der Name des anderen Geräts.
+
+d-recfjhmj = Ziel
+    .doc = Wohin die empfangende Person sie legt; leer, bis sie es sagt.
+
+d-bingfjzx-filter-progress = Fortschritt
+
+d-bingfjzx-filter-incoming = Eingehend
+
+d-ukhvu2wk = In der Nähe
+    .doc = Die Dateien, die zwischen diesem Gerät und den Geräten in der Nähe wandern, im Gleichschritt mit der eigenen Lesung von Nearby Send gehalten, sodass jede Übertragung als Zeile mit ihren Aktionen steht.
+
+d-hqfrtlx4 = Baum abgleichen
+    .doc = Hält die Einträge, die ein Ordner des Arbeitsbereichsbaums veröffentlicht, im Gleichschritt mit der eigenen Lesung des Baums, sodass jeder Eintrag eine Ressource ist, deren Zeilenaktionen ein Agent oder ein Skript wie die Person erreicht. Das Fenster zeichnet die Lesung selbst, nie diese.
+
+d-hqfrtlx4-path = Pfad
+
+d-k5gtxiqp = Einträge halten
+    .doc = Macht die Einträge, die die Auflistung veröffentlicht, zu denen, die `wanted` nennt. Dieselben Orte in derselben Reihenfolge ändern nur die Felder, die sich bewegt haben; eine andere Menge oder Reihenfolge wird ganz eingesetzt, sodass ein Ordnerlesen nur schreibt, was sich auf der Platte geändert hat.
+
+d-k5gtxiqp-wanted = Gewünscht
+
+d-syhhc34b = Eintrag senden
+    .doc = Sendet den Eintrag `path` an das Gerät `target` in der Nähe, das die Kennung des Geräts, sein Name, wie die Person ihn liest, oder nichts für das eine in der Nähe ist. Es ist ein Angebot über Nearby Send: die Person am anderen Ende wählt, wo es landet, sodass nichts ungefragt ankommt.
+
+d-syhhc34b-path = Pfad
+
+d-syhhc34b-target = Zielgerät
+
+d-zsdvohu4 = An Gerät in der Nähe senden…
+    .doc = Sendet diesen Eintrag an das Gerät `target` in der Nähe, wie es seine Zeile anbietet: die Kennung des Geräts, sein Name, wie die Person ihn liest, oder nichts für das eine in der Nähe.
+
+d-zsdvohu4-target = Zielgerät
+
+d-aton2udv = Übertragungen abgleichen
+    .doc = Hält die Übertragungen, die dieses Fenster veröffentlicht, im Gleichschritt mit der eigenen Lesung von Nearby Send: eine Zeile pro Übertragung, dort geändert, wo sie steht, wenn sie sich bewegt hat, entfernt, wenn Nearby Send sie nicht mehr führt, sodass das Speichern eines Angebots oder die Frage nach dem Fortschritt eine Aktion der Zeile ist.
+
+d-vah7bz5z = Angebot speichern
+    .doc = Speichert die Datei, die das Gerät `t` in der Nähe anbietet, im Ordner `destination`, wenn einer genannt ist: die empfangende Person wählt, wo sie landet, und nichts kommt ungefragt an.
+    .w-this-transfer-is-not-coming-here = Diese Übertragung kommt nicht hierher.
+
+d-vah7bz5z-destination = Zielordner
+
+d-ig4rlgpp = Ablehnen
+    .doc = Lehnt die Datei ab, die das Gerät `t` in der Nähe anbietet, samt den dafür aufbewahrten Bytes.
+    .w-this-transfer-is-not-coming-here = Diese Übertragung kommt nicht hierher.
+
+d-ifnxqlpm = Übertragung stoppen
+    .doc = Stoppt die Übertragung `t`, gesendet oder empfangen: was angekommen ist, bleibt, was lief, hält an.
+
+d-cmzhg6eo = Erneut anbieten
+    .doc = Bietet die Übertragung `t` erneut an, wenn sie zu kurz kam.
+
+d-cwuprvdr = Status
+    .doc = Wo die Übertragung `t` steht und wie viel davon angekommen ist, wie Nearby Send es meldet.
+
+d-grabujgz = Angebot speichern~present
+
+d-7kiykhij = Ablehnen~present
+
+d-vjxstool = Zeile in der Nähe
+    .w-from-save-it-to-this-device = Von { $peer }: auf diesem Gerät speichern?
+    .w-waiting-for-to-save-it = Wartet, bis { $peer } es speichert
+    .w-of-the-way-to = { $progress } % des Wegs zu { $peer }
+    .w-couldn-t-move-it-to-or = Konnte es nicht zu { $peer } oder von dort bewegen
+    .w-save = Speichern
+    .w-decline = Ablehnen
+    .w-stop = Stoppen
+    .w-try-again = Erneut versuchen
+    .w-save-to = In „{ $name }“ speichern
+    .w-no-folder-on-this-device-can = Noch kann kein Ordner auf diesem Gerät sie aufnehmen.
+
+d-ajqqlmva = Gerät in der Nähe
+    .doc = Eines der Geräte der Person, die jetzt in der Nähe erreichbar sind, wie Nearby Send sie meldet: eine eigene Ressource, damit die Sendeaktion einer Zeile das Gerät nimmt und Palette, Menü und ein Agent die Geräte anbieten, die hier sind.
+    .noun = { $count ->
+        [one] Gerät
+       *[other] Geräte
+    }
+
+d-4k3afpt3 = Name
+    .doc = Der Name, unter dem das Gerät läuft.
+
+d-5fprlm27 = Kennung
+    .doc = Die Kennung, unter der Nearby Send das Gerät führt.
+
+d-kw5zjqnl = Ziel in der Nähe
+    .doc = Ein Ordner, in dem eine Datei landen kann, die ein anderes Gerät anbietet: eine eigene Ressource, damit die speichernde Person den Ordner selbst wählt.
+    .noun = { $count ->
+        [one] Ziel
+       *[other] Ziele
+    }
+
+d-lko7qzdp = Name
+    .doc = Wie der Ordner heißt, so wie die Person ihn liest.
+
+d-g4r7j4ar = Kennung
+    .doc = Die Kennung, unter der Nearby Send ihn führt.
+
+d-rlo54th2 = Geräte
+    .doc = Die jetzt in der Nähe erreichbaren Geräte und die Ordner, in denen eine empfangene Datei landen kann, jede als Ressource, die ein Senden oder Speichern nennt.
+
+d-7hqoxasq = Ziele

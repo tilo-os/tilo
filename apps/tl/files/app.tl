@@ -58,7 +58,9 @@ type Entry {
 type Listing {
     /// The place it lists: a path, or `trash` for this device's trash.
     path: Text = ""
-    entries: List<Entry>
+    /// What the place holds, each entry a resource of its own so a row's actions — sending it
+    /// to a nearby device — are published wherever a person or an agent reaches it.
+    entries: Collection<Entry>
     /// Why it could not be read; empty when it was.
     error: Text = ""
     /// Whether an action has read it at all.
@@ -147,6 +149,45 @@ type Transfer (title: label) {
 type Placed {
     from: Text = ""
     to: Text = ""
+}
+
+/// One transfer of a file between this device and another nearby one, as Nearby Send reports
+/// it: kept here, one resource per transfer, so saving an offer, turning it down and asking how
+/// far it got are actions a row, an agent and a script reach alike.
+type NearbyTransfer (title: name, readers: author) {
+    /// The handle Nearby Send names it by.
+    handle: Text = ""
+    /// What it carries.
+    name: Text = ""
+    /// Where it stands: `offered`, `sending`, `done`, `declined` or `failed`.
+    state: Text = ""
+    /// How much of it landed, in percent.
+    progress: Int = 0
+    /// Whether it is coming to this device.
+    incoming: Bool = false
+    /// The other device's name.
+    peer: Text = ""
+    /// Where the person who receives it chooses to put it; empty until they do.
+    destination: Text = ""
+}
+
+/// One of the person's devices reachable nearby now, as Nearby Send reports it: a resource of its
+/// own, so a row's send action takes the device and the palette, a menu and an agent offer the
+/// devices that are here.
+type NearbyDevice (title: name, readers: author) {
+    /// The name the device goes by.
+    name: Text = ""
+    /// The handle Nearby Send names it by.
+    handle: Text = ""
+}
+
+/// A folder a file another device offers can land in: a resource of its own, so the person saving
+/// it chooses the folder itself.
+type NearbyDestination (title: name, readers: author) {
+    /// What the folder is called, as the person reads it.
+    name: Text = ""
+    /// The handle Nearby Send names it by.
+    handle: Text = ""
 }
 
 /// What the window last did that it can take back: the entries a Move to Trash put away, or the
@@ -353,6 +394,13 @@ type Files {
     places: Collection<Place>
     favorites: Collection<Favorite>
     recent: Collection<Recent>
+    /// The files moving between this device and the nearby ones, kept in step with Nearby Send's
+    /// own reading so each transfer stands as a row with its actions.
+    nearby: Collection<NearbyTransfer>
+    /// The devices reachable nearby now, and the folders a received file may land in, each a
+    /// resource a send or a save names.
+    devices: Collection<NearbyDevice>
+    destinations: Collection<NearbyDestination>
 }
 
 root files: Files
@@ -409,7 +457,13 @@ opened action arrive(f: Files) uses files, time {
 action read_listing(f: Files, place: Text = "") uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     let path = if place == "" { s.here } else { place }
-    if path == "recent" or path == "applications" or workspace_place(path) {
+    if path == "recent" or path == "applications" {
+        return
+    }
+    if workspace_place(path) {
+        // The window draws the workspace's own reading; the entries it mirrors here are what a
+        // row's actions are published on.
+        sync_tree(f, path)
         return
     }
     let listing = s.listings.find(l -> l.path == path) ?? s.listings.insert(Listing(path: path))
@@ -424,14 +478,17 @@ action read_listing(f: Files, place: Text = "") uses files, time {
     if path == "trash" {
         match File.trash_entries() {
             .ok(items) => {
-                listing.entries = items.map(
-                    t -> Entry(
-                        name: t.name,
-                        path: t.path,
-                        folder: false,
-                        size: 0,
-                        modified: t.deleted,
-                        original: t.original,
+                hold_entries(
+                    listing,
+                    items.map(
+                        t -> Entry(
+                            name: t.name,
+                            path: t.path,
+                            folder: false,
+                            size: 0,
+                            modified: t.deleted,
+                            original: t.original,
+                        ),
                     ),
                 )
                 listing.error = ""
@@ -447,21 +504,24 @@ action read_listing(f: Files, place: Text = "") uses files, time {
         .ok(found) => {
             // The folder is arranged as it is read, once, so a draw of the window reads the
             // order it shows instead of ordering ten thousand entries again for every frame.
-            listing.entries = ordered_entries(
-                found
-                    .map(
-                        e -> Entry(
-                            name: e.name,
-                            path: e.path,
-                            folder: e.folder,
-                            size: e.size,
-                            modified: e.modified,
-                            hidden: e.hidden,
-                        ),
-                    )
-                    .filter(e -> not e.hidden or s.hidden),
-                s.sort,
-                s.ascending,
+            hold_entries(
+                listing,
+                ordered_entries(
+                    found
+                        .map(
+                            e -> Entry(
+                                name: e.name,
+                                path: e.path,
+                                folder: e.folder,
+                                size: e.size,
+                                modified: e.modified,
+                                hidden: e.hidden,
+                            ),
+                        )
+                        .filter(e -> not e.hidden or s.hidden),
+                    s.sort,
+                    s.ascending,
+                ),
             )
             listing.error = ""
             listing.read = true
@@ -476,6 +536,54 @@ action read_listing(f: Files, place: Text = "") uses files, time {
 action changed(f: Files) uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     read_listing(f, s.here)
+}
+
+/// Keeps the entries a folder of the workspace's tree publishes in step with the tree's own
+/// reading, so each entry is a resource whose row actions an agent or a script reaches as the
+/// person does. The window draws the reading itself, never this.
+agents action sync_tree(f: Files, path: Text) {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    let listing = s.listings.find(l -> l.path == path) ?? s.listings.insert(Listing(path: path))
+    hold_entries(listing, workspace_entries(path))
+}
+
+/// Makes the entries the listing publishes the ones `wanted` names. The same places in the same
+/// order change only the fields that moved; a different set or order is put in place whole, so a
+/// folder read writes what changed on the disk and nothing else.
+agents action hold_entries(l: Listing, wanted: List<Entry>) {
+    if l.entries.map(e -> e.path) == wanted.map(e -> e.path) {
+        for i in wanted.map((w, i) -> i) {
+            if let held = l.entries.at(i) {
+                if let w = wanted.at(i) {
+                    if held.name != w.name {
+                        held.name = w.name
+                    }
+                    if held.folder != w.folder {
+                        held.folder = w.folder
+                    }
+                    if held.size != w.size {
+                        held.size = w.size
+                    }
+                    if held.modified != w.modified {
+                        held.modified = w.modified
+                    }
+                    if held.hidden != w.hidden {
+                        held.hidden = w.hidden
+                    }
+                    if held.original != w.original {
+                        held.original = w.original
+                    }
+                }
+            }
+        }
+        return
+    }
+    for held in l.entries.map(e -> e) {
+        l.entries.remove(held)
+    }
+    for w in wanted {
+        l.entries.insert(w)
+    }
 }
 
 /// Makes the previews of a few entries in the folder shown that have none yet, as the window
@@ -1164,6 +1272,131 @@ action send_nearby(f: Files, nearby: Text) uses files {
     s.notice = ""
 }
 
+/// Sends the entry `path` to the nearby device `target`, one offer through Nearby Send: the
+/// person at the other end chooses where it lands, so nothing arrives unasked.
+action send_entry(f: Files, path: Text, target: NearbyDevice) uses files {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    device.send(device.nearby_send, items: [path], device: target.handle)
+    s.notice = ""
+}
+
+/// Sends this entry to the nearby device `target`, as its row offers it.
+action send_to(e: Entry, target: NearbyDevice) uses files (label: "Send to nearby device…") {
+    send_entry(root Files, e.path, target)
+}
+
+/// Keeps the transfers this window publishes in step with Nearby Send's own reading: one row per
+/// transfer, changed where it stands when it moved, taken out when Nearby Send no longer lists
+/// it, so saving an offer or asking how far it got is an action of the row.
+agents action sync_nearby(f: Files) {
+    let reachable = device.nearby_send.devices.filter(d -> d.reachable)
+    for held in f.devices.map(d -> d) {
+        if not reachable.any(d -> d.handle == held.handle) { f.devices.remove(held) }
+    }
+    for d in reachable {
+        if let held = f.devices.find(h -> h.handle == d.handle) {
+            if held.name != d.name {
+                held.name = d.name
+            }
+        } else {
+            f.devices.insert(NearbyDevice(name: d.name, handle: d.handle))
+        }
+    }
+    let folders = device.nearby_send.destinations
+    for held in f.destinations.map(d -> d) {
+        if not folders.any(d -> d.handle == held.handle) { f.destinations.remove(held) }
+    }
+    for d in folders {
+        if let held = f.destinations.find(h -> h.handle == d.handle) {
+            if held.name != d.name {
+                held.name = d.name
+            }
+        } else {
+            f.destinations.insert(NearbyDestination(name: d.name, handle: d.handle))
+        }
+    }
+    let listed = device.nearby_send.transfers
+    for held in f.nearby.map(t -> t) {
+        if not listed.any(s -> s.handle == held.handle) { f.nearby.remove(held) }
+    }
+    for s in listed {
+        let state = nearby_state_text(s.state)
+        if let held = f.nearby.find(t -> t.handle == s.handle) {
+            if held.name != s.name {
+                held.name = s.name
+            }
+            if held.state != state {
+                held.state = state
+            }
+            if held.progress != s.progress {
+                held.progress = s.progress
+            }
+            if held.incoming != s.incoming {
+                held.incoming = s.incoming
+            }
+            if held.peer != s.peer {
+                held.peer = s.peer
+            }
+            if held.destination != s.destination {
+                held.destination = s.destination
+            }
+        } else {
+            f.nearby.insert(
+                NearbyTransfer(
+                    handle: s.handle,
+                    name: s.name,
+                    state: state,
+                    progress: s.progress,
+                    incoming: s.incoming,
+                    peer: s.peer,
+                    destination: s.destination,
+                ),
+            )
+        }
+    }
+}
+
+/// Where a nearby transfer stands, in the words its row reads.
+fn nearby_state_text(state: device.TransferState) -> Text {
+    match state {
+        .offered => "offered",
+        .sending => "sending",
+        .done => "done",
+        .declined => "declined",
+        .failed => "failed",
+    }
+}
+
+/// Saves the file the nearby device `t` offers in the folder `destination`: the person receiving
+/// it chooses where it lands, and nothing arrives unasked.
+action accept_nearby(t: NearbyTransfer, destination: NearbyDestination) uses files {
+    require t.incoming "This transfer is not coming here."
+    device.accept(device.nearby_send, transfer: t.handle, destination: destination.handle)
+}
+
+/// Turns down the file the nearby device `t` offers, and the bytes kept for it.
+action decline_nearby(t: NearbyTransfer) uses files (icon: .x, label: "Decline") {
+    require t.incoming "This transfer is not coming here."
+    device.decline(device.nearby_send, transfer: t.handle)
+}
+
+/// Stops the transfer `t`, sent or received: what landed stays, what was moving stops.
+action cancel_nearby(t: NearbyTransfer) uses files (icon: .x) {
+    device.cancel(device.nearby_send, transfer: t.handle)
+}
+
+/// Offers the transfer `t` again when it stopped short.
+action retry_nearby(t: NearbyTransfer) uses files (icon: .refresh) {
+    device.retry_transfer(device.nearby_send, transfer: t.handle)
+}
+
+/// Where the transfer `t` stands and how much of it landed, as Nearby Send reports it.
+action status(t: NearbyTransfer) -> Text {
+    if t.state == "failed" {
+        "failed"
+    } else if t.state == "done" { "done" } else { "{t.state} {t.progress}%" }
+}
+
 /// Dismisses what the window last said went wrong.
 action dismiss_notice(f: Files) {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
@@ -1196,7 +1429,7 @@ action ascending(f: Files, first: Bool) {
 action arrange(f: Files) {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     if let l = place_listing(s) {
-        l.entries = ordered_entries(l.entries, s.sort, s.ascending)
+        hold_entries(l, ordered_entries(l.entries.map(e -> e), s.sort, s.ascending))
     }
 }
 
@@ -2416,7 +2649,7 @@ fn ordered_entries(entries: List<Entry>, sort: SortBy, ascending: Bool) -> List<
 /// device: what the read arranged. Ordering and the hidden names were decided when the folder
 /// was read, so a draw reads the rows on screen.
 fn folder_shown(l: Listing) -> List<Entry> {
-    l.entries
+    l.entries.map(e -> e)
 }
 
 /// The folder of the workspace's tree at `path`, as the workspace publishes it: what it holds and
@@ -2530,16 +2763,27 @@ view files(f: Files) {
         let tree = workspace_place(s.here)
         // The trash holds what the workspace's tree put away, then what this device did.
         let visible: List<Entry> = if tree {
-            shown(workspace_entries(s.here), s)
+            // The workspace's folder stands as the entries the app publishes for it, kept in
+            // step with the tree while the window shows them, so a row's actions are offered.
+            if let l = listing {
+                shown(l.entries.map(e -> e), s)
+            } else { shown(workspace_entries(s.here), s) }
         } else if let l = listing {
             if s.here == "trash" {
-                shown(workspace_trash() + l.entries, s)
+                shown(workspace_trash() + l.entries.map(e -> e), s)
             } else { folder_shown(l) }
         } else { [] }
         // The previews of the pictures in the folder shown fill in while the window shows it.
         if previews_waiting(s) {
             every 1s: preview_step(f)
         }
+        // The entries of the workspace's folder in front follow the tree while the window shows
+        // it, and the transfers between this device and the nearby ones follow Nearby Send's
+        // reading: an offer that arrives stands here as its own row.
+        if tree {
+            every 1s: sync_tree(f, s.here)
+        }
+        every 2s: sync_nearby(f)
         ui.NavShell(
             content_kind: if s.grid { .grid } else { .list },
             title: name_of(s.here),
@@ -2604,6 +2848,13 @@ view files(f: Files) {
                         // says why it stopped: a copy that finishes in a moment flashes nothing.
                         if t.shown or t.failed != "" {
                             transfer_row(f, t)
+                        }
+                    }
+                    // Files moving between this device and the nearby ones: an offer waits for
+                    // the person to save it or turn it down.
+                    for t in f.nearby {
+                        if t.state != "done" and t.state != "declined" {
+                            nearby_row(f, t)
                         }
                     }
                     if let c = s.clash {
@@ -3432,6 +3683,24 @@ view entry_list(
                                 on choose: copy_into(f, d.path)
                             }
                         }
+                        // Sending this file to another of the person's devices: one offer per
+                        // device nearby now, through Nearby Send.
+                        for d in f.devices {
+                            ui.MenuItem(
+                                "Send to {d.name}",
+                                group: "Send to nearby device…",
+                                icon: .send,
+                            ) {
+                                on choose: if workspace_place(s.here) {
+                                    send_entry(f, e.path, d)
+                                } else { send_to(e, d) }
+                            }
+                        }
+                        if f.devices.is_empty() {
+                            ui.MenuItem("Send to nearby device…", icon: .send, disabled: true) {
+                                on choose: dismiss_notice(f)
+                            }
+                        }
                         ui.MenuItem("Rename", icon: .pencil) {
                             on choose: set(naming, e.path).then(set(name, e.name))
                         }
@@ -3524,6 +3793,57 @@ view transfer_row(f: Files, t: Transfer) {
                 ui.Button("Dismiss", icon: .x, role: .plain) {
                     on press: dismiss_transfer(f, t)
                 }
+            }
+        }
+    }
+}
+
+/// One file moving between this device and a nearby one: what it carries and where it stands,
+/// with what the person can do about it — save an offer, turn it down, or stop a send.
+view nearby_row(f: Files, t: NearbyTransfer) {
+    stack(padding: .related) {
+        ui.ListRow(
+            title: t.name,
+            secondary: if t.state == "offered" and t.incoming {
+                "From {t.peer}: save it to this device?"
+            } else if t.state == "offered" {
+                "Waiting for {t.peer} to save it"
+            } else if t.state == "sending" {
+                "{t.progress}% of the way to {t.peer}"
+            } else if t.state == "failed" {
+                "Couldn’t move it to or from {t.peer}"
+            } else { t.peer },
+            mark: if t.incoming { .arrow_down_to_line } else { .arrow_up_from_line },
+        )
+        if t.state == "offered" and t.incoming {
+            row(gap: .related, align: .center, wrap: true) {
+                if not f.destinations.is_empty() {
+                    ui.MenuButton("Save", icon: .arrow_down_to_line, role: .primary) {
+                        for d in f.destinations {
+                            ui.MenuItem("Save to {d.name}") {
+                                on choose: accept_nearby(t, d)
+                            }
+                        }
+                    }
+                } else {
+                    text(
+                        "No folder on this device can take it yet.",
+                        role: .caption,
+                        secondary: true,
+                    )
+                }
+                ui.Button("Decline", role: .plain) {
+                    on press: decline_nearby(t)
+                }
+            }
+        } else if t.state == "offered" or t.state == "sending" {
+            ui.ProgressBar(value: t.progress.to_float() / 100.0, label: t.name)
+            ui.Button("Stop", icon: .x, role: .plain) {
+                on press: cancel_nearby(t)
+            }
+        } else if t.state == "failed" {
+            ui.Button("Try again", icon: .refresh, role: .plain) {
+                on press: retry_nearby(t)
             }
         }
     }

@@ -2886,3 +2886,92 @@ fn a_file_moved_into_a_folder_leaves_the_windows_choice_where_it_moved() {
         calls.borrow()
     );
 }
+
+/// The phone the walk sends the trip plan to: a reachable device of the person's, as Nearby
+/// Send's reading lists it.
+fn phone_nearby(app: &Files, transfers: &str) {
+    app.host
+        .runtime()
+        .set_reading(
+            &reading("nearby_send"),
+            &format!(
+                r#"{{"devices": [{{"name": "phone", "kind": "device", "reachable": true,
+                    "address": "", "port": 0, "handle": "ph"}}],
+                    "destinations": [{{"name": "Downloads", "handle": "dl", "remembered": false}}],
+                    "transfers": {transfers}}}"#
+            ),
+        )
+        .expect("the nearby-send reading is set");
+}
+
+#[test]
+fn a_row_offers_the_nearby_device_and_sends_the_entry_there() {
+    let app = Files::new();
+    write(&app.disk.home, "trip-plan.txt", "Leave at 7.\n");
+    phone_nearby(&app, "[]");
+    app.call("arrive", vec![app.root_value()]);
+    app.call("go", vec![app.root_value(), Files::text("~")]);
+    let mut window = app.window();
+    let send = window
+        .tree()
+        .of_kind("ui.MenuItem")
+        .into_iter()
+        .find(|item| item.props.get("label") == Some(&Value::text("Send to phone")))
+        .unwrap_or_else(|| panic!("the row offers the phone: {:?}", window.tree()))
+        .key
+        .clone();
+    window.fire(&send, "choose").expect("the row sends it");
+    let calls = app.sent.calls();
+    assert!(
+        calls.iter().any(|(name, args)| name == "send"
+            && args.iter().any(|(argument, value)| *argument == "items"
+                && value == &Value::List(vec![Value::text("~/trip-plan.txt")]))
+            && args
+                .iter()
+                .any(|(argument, value)| *argument == "device" && value == &Value::text("ph"))),
+        "the entry goes to the phone through Nearby Send: {calls:?}"
+    );
+    // The row's action is the app's own, published on the entry, so an agent or a script sends
+    // one it names as the menu does.
+    let meta = &app
+        .host
+        .package("so.tilo.file-explorer")
+        .expect("the app")
+        .meta;
+    assert!(
+        meta.actions
+            .iter()
+            .any(|action| action.name == "send_to" && action.params.len() == 2),
+        "the entry publishes `send_to`",
+    );
+}
+
+#[test]
+fn an_incoming_offer_is_saved_where_the_person_chooses() {
+    let app = Files::new();
+    phone_nearby(
+        &app,
+        r#"[{"state": "offered", "progress": 0, "peer": "phone", "destination": "",
+            "time": 0, "incoming": true, "name": "trip-plan.txt", "handle": "tr1"}]"#,
+    );
+    app.call("arrive", vec![app.root_value()]);
+    app.call("sync_nearby", vec![app.root_value()]);
+    let mut window = app.window();
+    let save = window
+        .tree()
+        .of_kind("ui.MenuItem")
+        .into_iter()
+        .find(|item| item.props.get("label") == Some(&Value::text("Save to Downloads")))
+        .unwrap_or_else(|| panic!("the offer offers the folder: {:?}", window.tree()))
+        .key
+        .clone();
+    window.fire(&save, "choose").expect("saving it runs");
+    let calls = app.sent.calls();
+    assert!(
+        calls.iter().any(|(name, args)| name == "accept"
+            && args
+                .iter()
+                .any(|(argument, value)| *argument == "transfer" && value == &Value::text("tr1"))),
+        "the offer is accepted at Nearby Send: {calls:?}"
+    );
+}

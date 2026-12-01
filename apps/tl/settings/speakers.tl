@@ -1,29 +1,307 @@
+/// One output a device of the person's offers now, as the speakers reading lists it: a resource
+/// of its own, so a set picks the output itself and the page, a menu and an agent offer the
+/// outputs that are here.
+type SpeakerOutput (title: label, readers: author) {
+    /// The device that plays through it.
+    device: Text = ""
+    /// What that device is called.
+    device_label: Text = ""
+    /// The output's selector on its device.
+    selector: Text = ""
+    /// What the output is called.
+    label: Text = ""
+    /// Whether it is on this device.
+    local: Bool = false
+}
+
+/// Keeps the outputs this app publishes in step with the speakers reading: one resource per
+/// output a device of the person's offers now, so a set picks it and an agent offers it.
+agents action sync_speakers() {
+    let s = root Settings
+    let offered = device.speakers.devices
+        .filter(d -> d.online and d.can_join)
+        .flat_map(
+            d -> d.outputs.map(
+                o -> OutputChoice(
+                    device: d.id,
+                    device_label: d.label,
+                    selector: o.selector,
+                    label: o.label,
+                    local: d.local,
+                ),
+            ),
+        )
+    for held in s.outputs.map(o -> o) {
+        if not offered.any(o -> o.device == held.device and o.selector == held.selector) {
+            s.outputs.remove(held)
+        }
+    }
+    for o in offered {
+        if let held = s.outputs.find(h -> h.device == o.device and h.selector == o.selector) {
+            if held.label != o.label {
+                held.label = o.label
+            }
+            if held.device_label != o.device_label {
+                held.device_label = o.device_label
+            }
+            if held.local != o.local {
+                held.local = o.local
+            }
+        } else {
+            s.outputs.insert(
+                SpeakerOutput(
+                    device: o.device,
+                    device_label: o.device_label,
+                    selector: o.selector,
+                    label: o.label,
+                    local: o.local,
+                ),
+            )
+        }
+    }
+}
+
+/// One output the reading offers, as the sync compares and writes them.
+type OutputChoice {
+    device: Text
+    device_label: Text
+    selector: Text
+    label: Text
+    local: Bool
+}
+
+/// The set of speakers being made, and the answers given so far: where the person is among the
+/// steps, which outputs join, the role or place each takes, and the name it will have. It is a
+/// resource of its own, so beginning a set, picking its speakers, naming and forming it are
+/// actions the page, the shell, a script and an agent reach alike, never a copy in a window.
+type SpeakerSetup (title: name, readers: author) {
+    /// The step the flow stands at: `choose`, `identify`, `layout`, `name`, or `overview` while
+    /// no set is being made.
+    step: Text = "overview"
+    /// How the speakers stand: a `stereo` pair, `surround`, or `room`.
+    placement: Text = "stereo"
+    /// The outputs picked, by device and selector.
+    chosen: List<Text>
+    /// The role or place each picked output takes, in the order they were picked.
+    roles: List<Text>
+    /// Where each stands in the room, in millimetres across and up.
+    xs: List<Int>
+    ys: List<Int>
+    /// The speaker being identified or placed.
+    at: Int = 0
+    /// Whether its sound played, so the person can answer which one it was.
+    played: Bool = false
+    /// What the set is called.
+    name: Text = ""
+    /// The name the set was formed under, so naming it later changes the set it made.
+    made_as: Text = ""
+}
+
+/// The role an output takes unless the person says where it stands: the channel the placement
+/// gives its place in the order picked.
+fn default_role(placement: Text, index: Int) -> Text {
+    if placement == "room" {
+        "room"
+    } else {
+        let channels = if placement == "stereo" {
+            ["left", "right"]
+        } else {
+            ["left", "right", "center", "lfe", "surround-left", "surround-right"]
+        }
+        channels.at(index) ?? "center"
+    }
+}
+
+/// Starts making a set: the page goes to picking the speakers, and whatever draft was here
+/// before starts again.
+action begin_speaker_setup() -> SpeakerSetup (label: "Set up a speaker set") {
+    let s = root Settings
+    let made = s.setups.first() ?? s.setups.insert(SpeakerSetup())
+    made.step = "choose"
+    made.placement = "stereo"
+    made.chosen = []
+    made.roles = []
+    made.xs = []
+    made.ys = []
+    made.at = 0
+    made.played = false
+    made.name = ""
+    made.made_as = ""
+    // The outputs the page offers are the reading's, published before the page draws them.
+    sync_speakers()
+    made
+}
+
+/// Picks the output `key`, or lets it go: a set's speakers are the outputs the person picked.
+action pick_speaker(made: SpeakerSetup, output: SpeakerOutput) {
+    let key = speaker_key(output.device, output.selector)
+    if not made.chosen.contains(key) {
+        made.chosen = made.chosen + [key]
+        made.roles = []
+    }
+}
+
+/// Lets the output `output` go from the set: its speakers are the outputs the person kept.
+action unpick_speaker(made: SpeakerSetup, output: SpeakerOutput) {
+    let key = speaker_key(output.device, output.selector)
+    if made.chosen.contains(key) {
+        made.chosen = made.chosen.filter(k -> k != key)
+        made.roles = []
+    }
+}
+
+/// Says how the set's speakers stand: a pair, surround, or around the room.
+action choose_placement(made: SpeakerSetup, placement: Text) {
+    made.placement = placement
+    made.roles = []
+}
+
+/// Forms the set across the outputs picked, asking each of the person's devices to join: the
+/// person there answers, so no speaker starts playing unasked. It takes the name typed so far,
+/// or the placement's own.
+action create_speaker_set() -> SpeakerSetup (label: "Create speaker set") {
+    let s = root Settings
+    if s.setups.is_empty() { std.refuse("Start a set first.") }
+    let made = s.setups.first() ?? s.setups.insert(SpeakerSetup())
+    if made.chosen.is_empty() { std.refuse("Pick the speakers first.") }
+    let problem = placement_problem(made.placement, made.chosen.len())
+    if problem != "" { std.refuse(problem) }
+    let name = if made.name.trim() == "" {
+        placement_title(made.placement)
+    } else { made.name.trim() }
+    made.roles = made.chosen.map((key, i) -> default_role(made.placement, i))
+    if made.placement == "room" {
+        made.xs = made.chosen.map((key, i) -> arc_x(i, made.chosen.len()))
+        made.ys = made.chosen.map((key, i) -> arc_y(i, made.chosen.len()))
+    }
+    device.create_group(device.speakers, name: name, members: setup_members(made))
+    made.made_as = name
+    made.step = "identify"
+    made.at = 0
+    made.played = false
+    made
+}
+
+/// The members a set is formed with, as the flow's picks and places name them.
+fn setup_members(made: SpeakerSetup) -> List<device.SpeakerMemberChoice> {
+    made.chosen.map(
+        (key, i) -> device.SpeakerMemberChoice(
+            device: speaker_device(key),
+            output: speaker_output(key),
+            role: role_choice(
+                made.roles.at(i) ?? default_role(made.placement, i),
+                made.xs.at(i) ?? 0,
+                made.ys.at(i) ?? 0,
+            ),
+        ),
+    )
+}
+
+/// Plays the sound of the speaker being identified, so the person can say which one it is.
+action identify_speaker(made: SpeakerSetup) (icon: .volume_2, label: "Play sound") {
+    if let key = made.chosen.at(made.at) {
+        device.identify(device.speakers, device: speaker_device(key), output: speaker_output(key))
+        made.played = true
+    }
+}
+
+/// Says where the speaker being identified stands.
+action assign_speaker_role(made: SpeakerSetup, role: Text) {
+    require made.played "Play a sound first."
+    let answered = answered_roles(role, made.at, made.roles, made.placement)
+    made.roles = answered
+    if let next = answered.index_of("") {
+        made.at = next
+        made.played = false
+    } else {
+        made.step = "name"
+    }
+}
+
+/// Goes on to the next speaker around the room, or to placing them.
+action next_speaker(made: SpeakerSetup, at: Int = made.at + 1) {
+    if at < made.chosen.len() {
+        made.at = at
+        made.played = false
+    } else {
+        made.step = "layout"
+    }
+}
+
+/// Takes a step back: to the pick, the speaker before, or the places.
+action speaker_setup_back(made: SpeakerSetup) {
+    if made.step == "choose" {
+        made.step = "overview"
+    } else if made.step == "identify" {
+        // Back starts the sounds over, so a person who misheard one hears it again.
+        if made.at > 0 {
+            made.at = 0
+            made.played = false
+        } else {
+            made.step = "choose"
+            made.played = false
+        }
+    } else if made.step == "layout" {
+        made.at = (made.chosen.len() - 1).max(0)
+        made.step = "identify"
+    } else if made.step == "name" {
+        made.step = if made.placement == "room" { "layout" } else { "identify" }
+    }
+}
+
+/// Stands the speaker at `index` at a point of the room, as the person drags it.
+action place_speaker(made: SpeakerSetup, index: Int, at: List<Float>) {
+    made.xs = placed(made.xs, index, at, true)
+    made.ys = placed(made.ys, index, at, false)
+}
+
+/// Goes from placing the speakers to naming the set.
+action speaker_setup_placed(made: SpeakerSetup) {
+    require crowded(made.chosen, made.xs, made.ys) == "" "Place each speaker apart"
+    made.step = "name"
+}
+
+/// Names the set it made, and keeps the places the person gave each speaker.
+action save_speaker_set(made: SpeakerSetup) -> SpeakerSetup {
+    let problem = name_problem(made.name, made.roles)
+    if problem != "" { std.refuse(problem) }
+    if let known = device.speakers.groups.find(g -> g.name == made.made_as) {
+        device.update_group(
+            device.speakers,
+            group: known.id,
+            name: made.name.trim(),
+            members: setup_members(made),
+        )
+    } else {
+        device.create_group(device.speakers, name: made.name.trim(), members: setup_members(made))
+    }
+    made.made_as = made.name.trim()
+    made.step = "overview"
+    made
+}
+
+/// Puts the set being made away, keeping what the person already gave.
+action close_speaker_setup(made: SpeakerSetup) {
+    made.step = "overview"
+}
+
 /// The person's speakers: sets that play across their devices, each set up here, placed in the
 /// room and measured against where the person sits.
 ///
 /// Everything shown is `device.speakers`, the session's reading: the devices with the outputs and
 /// microphones they offer, the sets they form, and any measurement under way. Every press is one
-/// of that resource's published actions, so a set formed here is the set the shell, a script and
-/// an agent see and change, and nothing here keeps a copy of one.
-view speakers_page() {
-    // The setup flow as the person walks it: the step, the outputs they picked, the role or place
-    // each one takes, and the set a measurement belongs to. This is the window's own
-    // presentation, so it is view state and belongs to the person looking, never a resource.
-    state step: Text = "overview"
-    state placement: Text = "stereo"
-    state chosen: List<Text> = []
-    state roles: List<Text> = []
-    state xs: List<Int> = []
-    state ys: List<Int> = []
-    state name: Text = ""
-    state at: Int = 0
-    state played: Bool = false
-    state group: Text = ""
+/// of a resource's published actions — the set being made is `Settings`'s own `SpeakerSetup` — so
+/// a set formed here is the set the shell, a script and an agent see and change.
+view speakers_page(s: Settings) {
+    // The measurement under way in this window, and the answers it waits on: the run itself is
+    // the device's, kept by `device.speakers`, so what a draw reads is where it stands.
+    state calibrating: Text = ""
     state listening: Text = ""
     state mic_on: List<Text> = []
     state mic_off: List<Text> = []
     state selected: Int = 0
     state confirming: Text = ""
+    every 1s: sync_speakers()
     let sp = device.speakers
     if not sp.media_enabled {
         section("Speakers across your devices") {
@@ -33,139 +311,63 @@ view speakers_page() {
                 secondary: true,
             )
         }
-    } else if step == "overview" {
-        speakers_overview(
-            sp,
-            step,
-            group,
-            listening,
-            mic_on,
-            mic_off,
-            confirming,
-            placement,
-            chosen,
-            roles,
-            xs,
-            ys,
-            name,
-            at,
-            played,
-        )
-    } else if step == "choose" or step == "identify" or step == "layout" or step == "name" {
-        // Making a set is one page per step: where the person is among the steps, the step's
-        // page, and the ways forward under it, drawn by the toolkit's guided page.
-        ui.GuidedPage(
-            steps: if placement == "room" {
-                ["Choose", "Identify", "Place", "Name"]
-            } else { ["Choose", "Identify", "Name"] },
-            current: set_station(step, placement),
-            shows_bar: false,
-            reveals_focus: false,
-        ) {
-            body: {
-                if step == "choose" {
-                    speakers_choose(sp, placement, chosen, roles)
-                } else if step == "identify" {
-                    speakers_identify(placement, chosen, roles, at, played, step)
-                } else if step == "layout" {
-                    speakers_layout(sp, chosen, xs, ys, selected)
-                } else {
-                    speakers_name(sp, chosen, roles, name)
+    } else if calibrating != "" {
+        speakers_calibrate(sp, calibrating, listening, mic_on, mic_off)
+    } else if let made = s.setups.first() {
+        if made.step == "overview" {
+            speakers_overview(sp, calibrating, listening, mic_on, mic_off, confirming)
+        } else {
+            // Making a set is one page per step: where the person is among the steps, the step's
+            // page, and the ways forward under it, drawn by the toolkit's guided page.
+            ui.GuidedPage(
+                steps: if made.placement == "room" {
+                    ["Choose", "Identify", "Place", "Name"]
+                } else { ["Choose", "Identify", "Name"] },
+                current: set_station(made.step, made.placement),
+                shows_bar: false,
+                reveals_focus: false,
+            ) {
+                body: {
+                    if made.step == "choose" {
+                        speakers_choose(s, made)
+                    } else if made.step == "identify" {
+                        speakers_identify(made)
+                    } else if made.step == "layout" {
+                        speakers_layout(sp, made, selected)
+                    } else {
+                        speakers_name(sp, made)
+                    }
                 }
-            }
-            actions: {
-                if step == "choose" {
-                    let problem = placement_problem(placement, chosen.len())
+                actions: {
                     row(fill, distribute: .end) {
                         ui.Button("Back") {
-                            on press: set(step, "overview")
+                            on press: speaker_setup_back(made)
                         }
-                        ui.Button(
-                            "Continue",
-                            role: .primary,
-                            enabled: problem == "",
-                            description: problem,
-                        ) {
-                            on press: set(roles, outputs_roles(placement, chosen))
-                                .then(
-                                    set(xs, outputs_xs(placement, chosen, xs)),
-                                )
-                                .then(
-                                    set(ys, outputs_ys(placement, chosen, ys)),
-                                )
-                                .then(set(step, "identify"))
-                                .then(set(at, 0))
-                                .then(set(played, false))
-                        }
-                    }
-                } else if step == "identify" {
-                    row(fill, distribute: .end) {
-                        ui.Button("Back") {
-                            on press: if at == 0 {
-                                set(step, "choose").then(set(played, false))
-                            } else { set(at, at - 1).then(set(played, false)) }
-                        }
-                        if placement == "room" {
-                            ui.Button("Next speaker", role: .primary) {
-                                on press: if at + 1 < chosen.len() {
-                                    set(at, at + 1)
-                                } else { set(step, "layout") }
+                        if made.step == "choose" {
+                            ui.Button("Continue", role: .primary) {
+                                on press: create_speaker_set()
                             }
-                        }
-                    }
-                } else if step == "layout" {
-                    let problem = crowded(chosen, xs, ys)
-                    row(fill, distribute: .end) {
-                        ui.Button("Back") {
-                            on press: set(at, (chosen.len() - 1).max(0)).then(set(step, "identify"))
-                        }
-                        ui.Button(
-                            "Continue",
-                            role: .primary,
-                            enabled: problem == "",
-                            description: problem,
-                        ) {
-                            on press: set(step, "name")
-                        }
-                    }
-                } else {
-                    let problem = name_problem(name, roles)
-                    row(fill, distribute: .end) {
-                        ui.Button("Back") {
-                            on press: if placement == "room" {
-                                set(step, "layout")
-                            } else { set(step, "identify") }
-                        }
-                        ui.Button(
-                            "Save",
-                            role: .primary,
-                            enabled: problem == "",
-                            description: problem,
-                        ) {
-                            on press: device
-                                .create_group(
-                                    device.speakers,
-                                    name: name.trim(),
-                                    members: chosen.map(
-                                        (key, i) -> device.SpeakerMemberChoice(
-                                            device: speaker_device(key),
-                                            output: speaker_output(key),
-                                            role: role_choice(
-                                                roles.at(i) ?? "",
-                                                xs.at(i) ?? 0,
-                                                ys.at(i) ?? 0,
-                                            ),
-                                        ),
-                                    ),
-                                )
-                                .then(set(step, "overview"))
+                        } else if made.step == "identify" {
+                            if made.placement == "room" {
+                                ui.Button("Next speaker", role: .primary) {
+                                    on press: next_speaker(made)
+                                }
+                            }
+                        } else if made.step == "layout" {
+                            ui.Button("Continue", role: .primary) {
+                                on press: speaker_setup_placed(made)
+                            }
+                        } else {
+                            ui.Button("Save", role: .primary) {
+                                on press: save_speaker_set(made)
+                            }
                         }
                     }
                 }
             }
         }
-    } else if step == "calibrate" {
-        speakers_calibrate(sp, group, listening, mic_on, mic_off, step)
+    } else {
+        speakers_overview(sp, calibrating, listening, mic_on, mic_off, confirming)
     }
 }
 
@@ -181,20 +383,11 @@ fn set_station(step: Text, placement: Text) -> Int {
 /// Every set the person has, the way to make one, and the question a removal waits on.
 template view speakers_overview(
     sp: device.Speakers,
-    step: State<Text>,
-    group: State<Text>,
+    calibrating: State<Text>,
     listening: State<Text>,
     mic_on: State<List<Text>>,
     mic_off: State<List<Text>>,
     confirming: State<Text>,
-    placement: State<Text>,
-    chosen: State<List<Text>>,
-    roles: State<List<Text>>,
-    xs: State<List<Int>>,
-    ys: State<List<Int>>,
-    name: State<Text>,
-    at: State<Int>,
-    played: State<Bool>,
 ) {
     section("Speakers across your devices") {
         if sp.groups.is_empty() {
@@ -233,13 +426,10 @@ template view speakers_overview(
                         }
                         if g.led_here {
                             ui.Button("Calibrate", size: .small) {
-                                on press: set(group, g.id)
+                                on press: set(calibrating, g.id)
                                     .then(set(listening, ""))
                                     .then(set(mic_on, []))
                                     .then(set(mic_off, []))
-                                    .then(
-                                        set(step, "calibrate"),
-                                    )
                             }
                             ui.MenuButton(
                                 "More for {g.name}",
@@ -257,15 +447,7 @@ template view speakers_overview(
         }
         row(fill) {
             ui.Button("Set up speakers", icon: .plus, role: .primary) {
-                on press: set(step, "choose")
-                    .then(set(placement, "stereo"))
-                    .then(set(chosen, []))
-                    .then(set(roles, []))
-                    .then(set(xs, []))
-                    .then(set(ys, []))
-                    .then(set(name, ""))
-                    .then(set(at, 0))
-                    .then(set(played, false))
+                on press: begin_speaker_setup()
             }
         }
     }
@@ -287,58 +469,51 @@ template view speakers_overview(
 
 /// Where the speakers stand and which outputs join the set. Changing either clears the roles
 /// assigned so far: they were answers about outputs picked before.
-template view speakers_choose(
-    sp: device.Speakers,
-    placement: State<Text>,
-    chosen: State<List<Text>>,
-    roles: State<List<Text>>,
-) {
+template view speakers_choose(s: Settings, made: SpeakerSetup) {
     stack(gap: .section) {
         ui.ToggleGroup(caption: "Placement", fill: true) {
             for each in ["stereo", "surround", "room"] {
-                ui.Segment(placement_title(each), chosen: placement == each) {
-                    on press: set(placement, each).then(set(roles, []))
+                ui.Segment(placement_title(each), chosen: made.placement == each) {
+                    on press: choose_placement(made, each)
                 }
             }
         }
-        text(placement_description(placement), role: .caption, secondary: true)
-        if sp.devices.all(d -> not d.online or not d.can_join or d.outputs.is_empty()) {
+        text(placement_description(made.placement), role: .caption, secondary: true)
+        if s.outputs.is_empty() {
             text(
                 "No output of your devices can join a set yet: turn on Media in Sync for the devices whose speakers you want, and check they are online.",
                 role: .caption,
                 secondary: true,
             )
         }
-        for d in sp.devices {
-            if d.online and d.can_join {
-                for o in d.outputs {
-                    let key = speaker_key(d.id, o.selector)
-                    ui.ListRow(
-                        "{d.label} ({o.label})",
-                        secondary: if d.local {
-                            "This device"
-                        } else {
-                            "Asks for approval on that device when you save"
-                        },
-                        icon: .speaker,
-                        selected: chosen.contains(key),
+        for o in s.outputs {
+            let key = speaker_key(o.device, o.selector)
+            ui.ListRow(
+                "{o.device_label} ({o.label})",
+                secondary: if o.local {
+                    "This device"
+                } else {
+                    "Asks for approval on that device when you save"
+                },
+                icon: .speaker,
+                selected: made.chosen.contains(key),
+            ) {
+                trailing: {
+                    ui.Button(
+                        "Use {o.device_label} ({o.label})",
+                        icon: .check,
+                        icon_only: true,
+                        toggled: made.chosen.contains(key),
+                        role: .plain,
                     ) {
-                        trailing: {
-                            ui.Button(
-                                "Use {d.label} ({o.label})",
-                                icon: .check,
-                                icon_only: true,
-                                toggled: chosen.contains(key),
-                                role: .plain,
-                            ) {
-                                on press: set(chosen, toggled(chosen, key)).then(set(roles, []))
-                            }
-                        }
+                        on press: if made.chosen.contains(key) {
+                            unpick_speaker(made, o)
+                        } else { pick_speaker(made, o) }
                     }
                 }
             }
         }
-        let problem = placement_problem(placement, chosen.len())
+        let problem = placement_problem(made.placement, made.chosen.len())
         if problem != "" {
             text(problem, role: .caption)
         }
@@ -347,53 +522,28 @@ template view speakers_choose(
 
 /// Play a sound on one output and answer which speaker it was, so the set knows where each one
 /// stands. Around the room this step only plays each speaker in turn; the places come next.
-template view speakers_identify(
-    placement: State<Text>,
-    chosen: State<List<Text>>,
-    roles: State<List<Text>>,
-    at: State<Int>,
-    played: State<Bool>,
-    step: State<Text>,
-) {
+template view speakers_identify(made: SpeakerSetup) {
     stack(gap: .section) {
         text(
-            "Speaker {at + 1} of {chosen.len()}. Play a sound and listen for which speaker it comes from.",
+            "Speaker {made.at + 1} of {made.chosen.len()}. Play a sound and listen for which speaker it comes from.",
             role: .caption,
             secondary: true,
         )
-        if let key = chosen.at(at) {
-            ui.Button("Play sound", icon: .volume_2) {
-                on press: device
-                    .identify(
-                        device.speakers,
-                        device: speaker_device(key),
-                        output: speaker_output(key),
-                    )
-                    .then(set(played, true))
-            }
+        ui.Button("Play sound", icon: .volume_2) {
+            on press: identify_speaker(made)
         }
-        if placement == "room" {
+        if made.placement == "room" {
             text(
                 "You will place it on the room layout next; each speaker starts on an arc in front of you.",
                 role: .caption,
                 secondary: true,
             )
         } else {
-            text(if played { "Which one just played?" } else { "Play the sound first." })
+            text(if made.played { "Which one just played?" } else { "Play the sound first." })
             row(gap: .related, wrap: true) {
-                for each in free_roles(placement, roles, at) {
-                    ui.Button(
-                        role_answer(each),
-                        enabled: played,
-                        description: "Play a sound first.",
-                    ) {
-                        on press: set(roles, answered_roles(each, at, roles, placement))
-                            .then(
-                                if let next = answered_roles(each, at, roles, placement)
-                                        .index_of("") {
-                                    set(at, next)
-                                } else { set(step, "name") },
-                            )
+                for each in free_roles(made.placement, made.roles, made.at) {
+                    ui.Button(role_answer(each)) {
+                        on press: assign_speaker_role(made, each)
                     }
                 }
             }
@@ -403,13 +553,7 @@ template view speakers_identify(
 
 /// Where each speaker stands: dragged to its place on a plan of the room, snapping to the centre
 /// line and to the lines the other speakers stand on.
-template view speakers_layout(
-    sp: device.Speakers,
-    chosen: State<List<Text>>,
-    xs: State<List<Int>>,
-    ys: State<List<Int>>,
-    selected: State<Int>,
-) {
+template view speakers_layout(sp: device.Speakers, made: SpeakerSetup, selected: State<Int>) {
     stack(gap: .section) {
         text(
             "Drag each speaker to where it stands. You sit at the marker.",
@@ -417,24 +561,23 @@ template view speakers_layout(
             secondary: true,
         )
         ui.Drawing(
-            room_shapes(sp, chosen, xs, ys, selected),
+            room_shapes(sp, made.chosen, made.xs, made.ys, selected),
             meaning: .picture,
-            label: room_label(sp, chosen, xs, ys),
+            label: room_label(sp, made.chosen, made.xs, made.ys),
             height: .some(320.0),
         ) {
             on press(at: Int): set(selected, at)
-            on drag_at(at: List<Float>): set(xs, placed(xs, selected, at, true))
-                .then(set(ys, placed(ys, selected, at, false)))
+            on drag_at(at: List<Float>): place_speaker(made, selected, at)
         }
-        if let picked = chosen.at(selected) {
+        if let picked = made.chosen.at(selected) {
             ui.ListRow(
                 "Position",
-                secondary: position_text(xs.at(selected) ?? 0, ys.at(selected) ?? 0),
+                secondary: position_text(made.xs.at(selected) ?? 0, made.ys.at(selected) ?? 0),
                 icon: .map_pin,
             ) {
                 trailing: {
                     ui.Button(
-                        "Play a sound on {speaker_name(sp, chosen, selected)}",
+                        "Play a sound on {speaker_name(sp, made.chosen, selected)}",
                         icon: .volume_2,
                     ) {
                         on press: device.identify(
@@ -446,7 +589,7 @@ template view speakers_layout(
                 }
             }
         }
-        let problem = crowded(chosen, xs, ys)
+        let problem = crowded(made.chosen, made.xs, made.ys)
         if problem != "" {
             text(problem, role: .caption)
         }
@@ -454,21 +597,16 @@ template view speakers_layout(
 }
 
 /// What the set is called, and the role or place each speaker took.
-template view speakers_name(
-    sp: device.Speakers,
-    chosen: State<List<Text>>,
-    roles: State<List<Text>>,
-    name: State<Text>,
-) {
+template view speakers_name(sp: device.Speakers, made: SpeakerSetup) {
     stack(gap: .section) {
         ui.Labelled("Name") {
-            ui.TextInput(bind: name, placeholder: "Living room")
+            ui.TextInput(bind: made.name, placeholder: "Living room")
         }
         text("Shown wherever you can play to these speakers.", role: .caption, secondary: true)
-        for each in chosen {
+        for each in made.chosen {
             ui.ListRow(
-                speaker_name(sp, chosen, chosen.index_of(each) ?? 0),
-                secondary: role_text(roles.at(chosen.index_of(each) ?? 0) ?? ""),
+                speaker_name(sp, made.chosen, made.chosen.index_of(each) ?? 0),
+                secondary: role_text(made.roles.at(made.chosen.index_of(each) ?? 0) ?? ""),
                 icon: .speaker,
             )
         }
@@ -477,7 +615,7 @@ template view speakers_name(
             role: .caption,
             secondary: true,
         )
-        let problem = name_problem(name, roles)
+        let problem = name_problem(made.name, made.roles)
         if problem != "" {
             text(problem, role: .caption)
         }
@@ -488,13 +626,12 @@ template view speakers_name(
 /// proposal until the person keeps it.
 template view speakers_calibrate(
     sp: device.Speakers,
-    group: State<Text>,
+    calibrating: State<Text>,
     listening: State<Text>,
     mic_on: State<List<Text>>,
     mic_off: State<List<Text>>,
-    step: State<Text>,
 ) {
-    if let known = sp.groups.find(g -> g.id == group) {
+    if let known = sp.groups.find(g -> g.id == calibrating) {
         let run = sp.calibrations.find(c -> c.group == known.id)
         section("Calibrate {known.name}") {
             for m in known.members {
@@ -592,7 +729,7 @@ template view speakers_calibrate(
             }
             row(gap: .related, wrap: true, fill) {
                 ui.Button("Done") {
-                    on press: set(step, "overview").then(set(group, ""))
+                    on press: set(calibrating, "")
                 }
                 spacer
                 if let r = run {
@@ -648,7 +785,7 @@ template view speakers_calibrate(
             text("Saving your speakers…", role: .caption, secondary: true)
             row(fill, distribute: .end) {
                 ui.Button("Done") {
-                    on press: set(step, "overview").then(set(group, ""))
+                    on press: set(calibrating, "")
                 }
             }
         }

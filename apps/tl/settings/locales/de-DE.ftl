@@ -1779,7 +1779,6 @@ d-psdd5qyk = Speakers page
     .w-you-will-place-it-on-the = Als Nächstes platzierst du ihn im Raumplan; jeder Lautsprecher beginnt auf einem Bogen vor dir.
     .w-which-one-just-played = Welcher hat gerade gespielt?
     .w-play-the-sound-first = Spiele zuerst den Ton ab.
-    .w-play-a-sound-first = Spiele zuerst einen Ton.
     .w-drag-each-speaker-to-where-it = Zieh jeden Lautsprecher dorthin, wo er steht. Du sitzt an der Markierung.
     .w-position = Position
     .w-play-a-sound-on = Einen Ton auf { $speaker_name } spielen
@@ -3385,3 +3384,157 @@ d-behatesi-incoming = Posteingang
 d-behatesi-outgoing = Postausgang
 
 d-behatesi-sign_in = Anmelden
+
+d-cyy2etwp = Einrichtungen
+    .doc = Die Lautsprechereinrichtung, die gerade entsteht, damit ihr Beginn, die Auswahl ihrer Lautsprecher, ihre Benennung und ihr Bilden Aktionen sind, die die Seite, die Shell und ein Agent gleichermaßen erreichen, nie eine Kopie in einem Fenster.
+
+d-6huqytvq = Lautsprechereinrichtung
+    .doc = Die Lautsprechereinrichtung, die gerade entsteht, und die bisherigen Antworten: wo die Person unter den Schritten steht, welche Ausgänge mitmachen, welche Rolle oder welchen Platz jeder einnimmt und wie sie heißen wird. Sie ist eine eigene Ressource, damit ihr Beginn, die Auswahl ihrer Lautsprecher, ihre Benennung und ihr Bilden Aktionen sind, die die Seite, die Shell, ein Skript und ein Agent gleichermaßen erreichen.
+    .noun = { $count ->
+        [one] Einrichtung
+       *[other] Einrichtungen
+    }
+
+d-fudrwjjk = Schritt
+    .doc = Der Schritt, bei dem der Ablauf steht: `choose`, `identify`, `layout`, `name` oder `overview`, solange keine Einrichtung entsteht.
+
+d-q3go4ctu = Aufstellung
+    .doc = Wie die Lautsprecher stehen: ein `stereo`-Paar, `surround` oder `room`.
+
+d-spp5w44x = Ausgewählt
+    .doc = Die gewählten Ausgänge, nach Gerät und Auswahl.
+
+d-mmn42pn2 = Rollen
+    .doc = Die Rolle oder der Platz, den jeder gewählte Ausgang einnimmt, in der Reihenfolge der Auswahl.
+
+d-5fa7ngyf = Quer
+    .doc = Wo jeder im Raum steht, in Millimetern quer und nach oben.
+
+d-fzln7xrc = Hoch
+
+d-rx4alkwr = Bei
+    .doc = Der Lautsprecher, der gerade erkannt oder platziert wird.
+
+d-lxvl2oba = Erklungen
+    .doc = Ob sein Klang zu hören war, damit die Person antworten kann, welcher es war.
+
+d-g7omj566 = Name
+    .doc = Wie die Einrichtung heißt.
+
+d-pxjmk4pd = Gebildet als
+    .doc = Der Name, unter dem die Einrichtung gebildet wurde, damit ihr späterer Name die gebildete ändert.
+
+d-6huqytvq-filter-at = Bei
+
+d-6huqytvq-filter-played = Erklungen
+
+d-eqo7o57u = Lautsprecher einrichten
+    .doc = Beginnt eine Einrichtung: die Seite geht zur Auswahl der Lautsprecher, und was vorher hier als Entwurf stand, beginnt von vorn.
+
+d-tg4mlp4x = Lautsprecher wählen
+    .doc = Wählt den Ausgang `output` für die Einrichtung: ihre Lautsprecher sind die Ausgänge, die die Person gewählt hat.
+
+d-7ug2pnm5 = Aufstellung wählen
+    .doc = Sagt, wie die Lautsprecher der Einrichtung stehen: ein Paar, Surround oder im Raum.
+
+d-7ug2pnm5-placement = Aufstellung
+
+d-2rb6vnvl = Lautsprechergruppe bilden
+    .doc = Bildet die Einrichtung über die gewählten Ausgänge und bittet jedes Gerät der Person, beizutreten: die Person dort antwortet, sodass kein Lautsprecher ungefragt zu spielen beginnt. Sie nimmt den bisher getippten Namen oder den der Aufstellung.
+    .w-start-a-set-first = Beginne zuerst eine Einrichtung.
+    .w-pick-the-speakers-first = Wähle zuerst die Lautsprecher.
+
+d-i6w6nzw4 = Klang abspielen
+    .doc = Spielt den Klang des Lautsprechers ab, der gerade erkannt wird, damit die Person sagen kann, welcher es ist.
+
+d-cfj6lreu = Rolle des Lautsprechers sagen
+    .doc = Sagt, wo der Lautsprecher steht, der gerade erkannt wird.
+    .w-play-a-sound-first = Spiele zuerst einen Klang ab.
+
+d-cfj6lreu-role = Rolle
+
+d-vna7hqi7 = Nächster Lautsprecher
+    .doc = Geht zum nächsten Lautsprecher im Raum weiter oder zum Platzieren.
+
+d-vna7hqi7-at = Bei
+
+d-wtnlr3ft = Schritt zurück
+    .doc = Geht einen Schritt zurück: zur Auswahl, zum Lautsprecher davor oder zu den Plätzen.
+
+d-6emaeqyt = Lautsprecher platzieren
+    .doc = Stellt den Lautsprecher an `index` auf einen Punkt im Raum, wie die Person ihn zieht.
+
+d-6emaeqyt-index = Index
+
+d-6emaeqyt-at = Bei
+
+d-zto62ttn = Platzierung abgeschlossen
+    .doc = Geht vom Platzieren der Lautsprecher zum Benennen der Einrichtung.
+    .w-place-each-speaker-apart = Stelle die Lautsprecher mit Abstand auf
+
+d-wtxhhaon = Einrichtung speichern
+    .doc = Benennt die gebildete Einrichtung und behält die Plätze, die die Person jedem Lautsprecher gegeben hat.
+
+d-jfhvcswx = Einrichtung schließen
+    .doc = Legt die entstehende Einrichtung weg und behält, was die Person schon gesagt hat.
+
+d-7l6w43cx = Rolle des Lautsprechers sagen~present
+
+d-habocyj4 = Platzierung abgeschlossen~present
+
+d-tg4mlp4x-output = Ausgang
+
+
+d-nqgkikbm = Ausgänge
+    .doc = Die Ausgänge, die die Geräte der Person jetzt anbieten, jeder eine Ressource, die eine Einrichtung nennt, wenn sie ihn wählt.
+
+d-qybncvwd = Lautsprecherausgang
+    .doc = Ein Ausgang, den ein Gerät der Person jetzt anbietet, wie die Lautsprecherlesung ihn führt: eine eigene Ressource, damit eine Einrichtung den Ausgang selbst wählt und die Seite, ein Menü und ein Agent die Ausgänge anbieten, die hier sind.
+    .noun = { $count ->
+        [one] Ausgang
+       *[other] Ausgänge
+    }
+
+d-tre3mwue = Gerät
+    .doc = Das Gerät, das durch ihn spielt.
+
+d-pkrdjets = Gerätename
+    .doc = Wie dieses Gerät heißt.
+
+d-lvbiueog = Auswahl
+    .doc = Die Auswahl des Ausgangs auf seinem Gerät.
+
+d-2v3rna7k = Name
+    .doc = Wie der Ausgang heißt.
+
+d-4le46ixo = Lokal
+    .doc = Ob er auf diesem Gerät ist.
+
+d-qybncvwd-filter-local = Lokal
+
+d-iqolfjji = Ausgangswahl
+    .doc = Ein Ausgang, den die Lesung anbietet, wie der Abgleich ihn vergleicht und schreibt.
+    .noun = { $count ->
+        [one] Ausgangswahl
+       *[other] Ausgangswahlen
+    }
+
+d-q7g2tpij = Gerät
+
+d-umbkbl67 = Gerätename
+
+d-hdbgvnpz = Auswahl
+
+d-3efbk6f4 = Name
+
+d-o56r2xrn = Lokal
+
+d-iqolfjji-filter-local = Lokal
+
+d-dfqrxp7h = Lautsprecher abgleichen
+    .doc = Hält die Ausgänge, die diese App veröffentlicht, im Gleichschritt mit der Lautsprecherlesung: eine Ressource pro Ausgang, den ein Gerät der Person jetzt anbietet, damit eine Einrichtung ihn wählt und ein Agent ihn anbietet.
+
+d-jzh3ri2l = Lautsprecher abwählen
+    .doc = Lässt den Ausgang `output` aus der Einrichtung gehen: ihre Lautsprecher sind die Ausgänge, die die Person behalten hat.
+
+d-jzh3ri2l-output = Ausgang

@@ -1406,6 +1406,68 @@ class AKindAStepNames(unittest.TestCase):
         )
 
 
+class AParameterThatPicksAResource(unittest.TestCase):
+    """`{pick:param}` is the resource a row's parameter offers: the first candidate its kind
+    lists, as a person takes the first device a menu offers. A parameter whose kind lists none
+    is the step's finding, said whole."""
+
+    class Session:
+        def __init__(self, rows):
+            self.rows = rows
+            self.invoked = []
+
+        def actions(self, query="", app=None):
+            return self.rows
+
+        def invoke_row(self, row, args=None):
+            self.invoked.append(args)
+            return {"value": None}
+
+    row = {
+        "app_id": "so.tilo.feeds",
+        "action": {
+            "address": {"resource": "tl:so.tilo.feeds:f1", "action": "send"},
+            "resource_kind": "tl.so.tilo.feeds.Feed",
+            "params": [
+                {"name": "target",
+                 "schema": {"pick": "resource",
+                            "resource_kind": "tl.so.tilo.feeds.Device"}},
+            ],
+        },
+        "resource": {"id": "tl:so.tilo.feeds:f1", "kind": "tl.so.tilo.feeds.Feed",
+                     "label": "Feeds"},
+    }
+    device = {
+        "app_id": "so.tilo.feeds",
+        "resource": {"id": "tl:so.tilo.feeds:d1",
+                     "kind": "tl.so.tilo.feeds.Device", "label": "phone"},
+    }
+
+    def use(self, rows):
+        session = self.Session(rows)
+        walked = walk.Walk({"tl": {"id": "so.tilo.feeds"}, "steps": []}, "tl",
+                           Path("/nonexistent"), Path("/nonexistent"), session=session)
+        walked.op_use({"kind": "Feed", "app": "so.tilo.feeds", "action": "send",
+                       "args": {"target": "{pick:target}"}})
+        return session
+
+    def test_the_first_resource_of_the_kind_is_passed(self):
+        session = self.use([self.row, self.device])
+        self.assertEqual(session.invoked, [{
+            "target": {
+                "app": "so.tilo.feeds",
+                "kind": "tl.so.tilo.feeds.Device",
+                "id": "tl:so.tilo.feeds:d1",
+                "label": "phone",
+            },
+        }])
+
+    def test_a_kind_with_no_candidate_is_the_steps_finding(self):
+        with self.assertRaises(walk.Failed) as caught:
+            self.use([self.row])
+        self.assertIn("offers no tl.so.tilo.feeds.Device to pick", str(caught.exception))
+
+
 class AThemeThatIsAlreadySet(unittest.TestCase):
     """A theme op is the person looking at what they had: asking for the theme already shown
     changes nothing, and only the other one switches the desktop."""
