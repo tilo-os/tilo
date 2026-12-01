@@ -71,8 +71,24 @@ impl AppDirectory for NoAppDirectory {
 }
 
 fn app_display_name(apps: &dyn AppDirectory, app_id: &str) -> String {
+    // A development build runs under an id of its own (`<app>.dev.<device>`), and is named as
+    // that app's development build.
+    if let Some(of) = dev_build_of(app_id) {
+        return t_args(
+            "workspace-settings-dev-build",
+            &[("app", app_display_name(apps, of).into())],
+        );
+    }
     apps.app_display_name(app_id)
         .unwrap_or_else(|| tilo_desktop_search::names::app_name(app_id))
+}
+
+/// The app `app_id` is a development build of, when it is one's id
+/// (`tilo_app_package::dev_app_id`): the app's id, `.dev.` and 16 hex digits of its device's key.
+fn dev_build_of(app_id: &str) -> Option<&str> {
+    let (of, device) = app_id.rsplit_once(".dev.")?;
+    (device.len() == 16 && device.bytes().all(|byte| byte.is_ascii_hexdigit()) && !of.is_empty())
+        .then_some(of)
 }
 
 /// What one action of an app is called to the person: the name the app's own catalogue gives it, as
@@ -2115,6 +2131,19 @@ mod permissions_tests {
                 .any(|row| row.id == grant.id.as_str()),
             "Settings' grant over the system's settings lists"
         );
+        // A development build of Settings holding it is named as one.
+        let dev = tilo_action_policy::roles::app_settings_grant(
+            &front,
+            "so.tilo.settings.dev.0303030303030303",
+            OWNER,
+        );
+        ws.policy.grant(dev.clone());
+        let rows = listed_permissions(&ws, &ChatCatalogue, OWNER);
+        let row = rows
+            .iter()
+            .find(|row| row.id == dev.id.as_str())
+            .expect("the development build's grant lists");
+        assert_eq!(row.holder, "Settings (development build)");
     }
 }
 

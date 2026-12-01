@@ -18,9 +18,18 @@
 //! setup writing a store before any daemon starts (`app --offline-store`). A session, an app or
 //! another command refuses to, so the account the list may be owned by is always the store
 //! keeper's own.
+//!
+//! A development build of this software (the build profile [`crate::dev_env::DEV_ENV_OVERRIDES`]
+//! says so, which no app can change and no release build is) is a development state: its daemon
+//! lists its own device key beside the file's keys as it reads them ([`list_dev_device`]), so a
+//! development build of a system app, which that key signs, holds the system app's capability on
+//! the device that built it. In any other state the list is exactly the file.
 
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+use tilo_lock::MutexRecover as _;
 
 use crate::StoreError;
 use crate::catalog::SystemStore;
@@ -48,6 +57,48 @@ pub fn keep_the_device_stores() {
     KEEPS_THE_DEVICE_STORES.store(true, Ordering::Release);
 }
 
+/// The device key a development state's daemon lists beside the file's keys
+/// ([`list_dev_device`]).
+static DEV_DEVICE: Mutex<Option<[u8; 32]>> = Mutex::new(None);
+
+/// List `device`, this daemon's own device key, among the system's app publishers it reads, when
+/// this is a development build ([`crate::dev_env::DEV_ENV_OVERRIDES`]): what lets the development
+/// builds it signs of a system app hold that app's capability here. Whether it listed it: never
+/// in a release build.
+pub fn list_dev_device(device: [u8; 32]) -> bool {
+    listed_dev_device(crate::dev_env::DEV_ENV_OVERRIDES, device)
+}
+
+/// [`list_dev_device`] as a function of the build profile, so a release build's answer is
+/// assertable from a development one.
+fn listed_dev_device(development: bool, device: [u8; 32]) -> bool {
+    if development {
+        *DEV_DEVICE.lock_recover() = Some(device);
+    }
+    development
+}
+
+/// The device key this development state's daemon listed ([`list_dev_device`]), if it did.
+#[must_use]
+pub fn dev_device() -> Option<[u8; 32]> {
+    *DEV_DEVICE.lock_recover()
+}
+
+/// `keys`, with this development state's device key ([`dev_device`]) beside them.
+fn with_dev_device(keys: Vec<[u8; 32]>) -> Vec<[u8; 32]> {
+    with_device(keys, dev_device())
+}
+
+/// `keys`, with `device` beside them when there is one.
+fn with_device(mut keys: Vec<[u8; 32]>, device: Option<[u8; 32]>) -> Vec<[u8; 32]> {
+    if let Some(device) = device
+        && !keys.contains(&device)
+    {
+        keys.push(device);
+    }
+    keys
+}
+
 /// Whether `manifest` asks for [`SETTINGS_SYSTEM`], required or optional.
 #[must_use]
 pub fn declares(manifest: &tilo_app_package::Manifest) -> bool {
@@ -69,21 +120,23 @@ pub fn image_publishers_in(data_dir: &Path) -> Result<Vec<[u8; 32]>, StoreError>
     read_kept(data_dir, SYSTEM_IMAGE_PUBLISHERS_FILE, true)
 }
 
-/// The app publishers the system store at `data_dir` lists ([`SYSTEM_APP_PUBLISHERS_FILE`]).
+/// The app publishers the system store at `data_dir` lists ([`SYSTEM_APP_PUBLISHERS_FILE`]), and
+/// in a development state its daemon's device key ([`list_dev_device`]).
 ///
 /// # Errors
 /// As [`read_owned`].
 pub fn app_publishers_in(data_dir: &Path) -> Result<Vec<[u8; 32]>, StoreError> {
-    read_owned(data_dir, SYSTEM_APP_PUBLISHERS_FILE)
+    read_owned(data_dir, SYSTEM_APP_PUBLISHERS_FILE).map(with_dev_device)
 }
 
-/// The app publishers this device's system store lists: none when it has none.
+/// The app publishers this device's system store lists, and in a development state its daemon's
+/// device key: none when it has neither.
 ///
 /// # Errors
 /// As [`read_owned`].
 pub fn system_app_publishers() -> Result<Vec<[u8; 32]>, StoreError> {
     SystemStore::from_env().map_or_else(
-        || Ok(Vec::new()),
+        || Ok(with_dev_device(Vec::new())),
         |system| app_publishers_in(&system.data_dir),
     )
 }
@@ -280,6 +333,64 @@ mod tests {
         assert_eq!(
             app_publishers_in(empty.path()).expect("a missing list reads"),
             Vec::<[u8; 32]>::new()
+        );
+    }
+
+    /// A development build of a system app, signed by its device's own key, asks for the system
+    /// app's capability: a release build never lists that key, so it is refused there; a
+    /// development state lists it beside the file's keys, and it holds the capability; a build
+    /// another key signed holds nothing either way.
+    #[test]
+    fn only_a_development_state_lists_its_own_device() {
+        let device = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        let other = ed25519_dalek::SigningKey::from_bytes(&[4; 32]);
+        let image = [0x11; 32];
+        let manifest = tilo_app_package::Manifest::from_toml_str(
+            r#"
+[package]
+id = "so.tilo.settings"
+version = "0.1.0"
+kind = "app"
+
+[publisher]
+identity = "ed25519:0303030303030303030303030303030303030303030303030303030303030303"
+signature = ""
+
+[sandbox]
+namespaces = ["user", "pid", "uts", "ipc", "mount", "net"]
+seccomp = "tilo-default"
+landlock = "strict"
+
+[sandbox.net]
+mode = "off"
+
+[capabilities]
+optional = ["settings.system"]
+
+[entrypoint]
+bin = "bin/app"
+"#,
+        )
+        .expect("the manifest reads");
+        let signed_by = |key: &ed25519_dalek::SigningKey| key.verifying_key().to_bytes();
+        assert!(
+            !listed_dev_device(false, signed_by(&device)),
+            "a release build lists no device"
+        );
+        let release = with_device(vec![image], None);
+        let said = changes_every_setting(&manifest, &signed_by(&device), &release)
+            .expect_err("a release build refuses the device's own build");
+        assert!(said.contains("asks to change every setting"), "{said}");
+        let development = with_device(vec![image], Some(signed_by(&device)));
+        assert_eq!(development, [image, signed_by(&device)]);
+        assert_eq!(
+            changes_every_setting(&manifest, &signed_by(&device), &development),
+            Ok(true),
+            "a development state's own build holds it"
+        );
+        assert!(
+            changes_every_setting(&manifest, &signed_by(&other), &development).is_err(),
+            "a build another key signed holds nothing"
         );
     }
 

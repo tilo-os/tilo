@@ -372,6 +372,8 @@ workspace-settings-emoji-no-name = Sein Dateiname enthält keine Buchstaben oder
 workspace-settings-emoji-too-large = Das Bild ist zu groß, um ein Emoji zu werden. Wähle eines unter 8 MB.
 workspace-settings-emoji-unreadable = Das Bild konnte nicht gelesen werden.
 workspace-settings-role-owner = Eigentümer
+# An app's build made on a developer's own device, named after the app it is a build of.
+workspace-settings-dev-build = { $app } (Entwicklungsversion)
 workspace-settings-role-moderator = Moderator
 workspace-settings-role-editor = Bearbeiter
 workspace-settings-role-commenter = Kommentator

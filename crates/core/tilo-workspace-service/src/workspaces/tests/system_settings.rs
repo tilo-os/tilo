@@ -5,7 +5,7 @@
 
 use serde_json::json;
 use tilo_actions::remote::ReceiptStatus;
-use tilo_app_package::{Manifest, SigningIdentity, pack};
+use tilo_app_package::{Manifest, SigningIdentity, pack, pack_dev};
 
 use super::super::fixtures;
 
@@ -14,6 +14,16 @@ use super::super::fixtures;
 fn settings_package(
     app: &str,
     key: &ed25519_dalek::SigningKey,
+) -> (Vec<u8>, tilo_app_package::PackageId) {
+    packed_settings(app, key, false)
+}
+
+/// `app`'s package as [`settings_package`] makes it, or, when `dev`, the development build of it
+/// the device whose key is `key` marks, packs and signs: run as `<app>.dev.<device>`.
+fn packed_settings(
+    app: &str,
+    key: &ed25519_dalek::SigningKey,
+    dev: bool,
 ) -> (Vec<u8>, tilo_app_package::PackageId) {
     let dir = tempfile::tempdir().expect("a payload directory");
     std::fs::create_dir_all(dir.path().join("bin")).expect("the payload's bin");
@@ -47,7 +57,12 @@ bin = "bin/app"
     ))
     .expect("the manifest reads");
     let identity = SigningIdentity::from_signing_key(key.clone());
-    let packed = pack(dir.path(), &manifest, &identity).expect("the package packs");
+    let packed = if dev {
+        pack_dev(dir.path(), &manifest, app, &identity)
+    } else {
+        pack(dir.path(), &manifest, &identity)
+    }
+    .expect("the package packs");
     let bytes =
         tilo_app_package::tapp::to_bytes(&packed.meta, Some(&packed)).expect("the package writes");
     (bytes, packed.id())
@@ -181,6 +196,105 @@ async fn only_the_systems_settings_changes_the_systems_settings() {
     assert!(
         grants(&kept, "so.tilo.settings").is_empty(),
         "an uninstalled Settings holds nothing over the system's settings"
+    );
+    drop(env);
+}
+
+/// A development build of the system's Settings, which a development state's own device signed,
+/// gets the system Settings' grant under its own id, and that grant alone; one another device
+/// signed gets nothing, and neither holds its own records.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_development_build_of_settings_gets_settings_grant_in_a_development_state() {
+    let state = tempfile::tempdir().expect("a state directory");
+    let system = state.path().join("system");
+    std::fs::create_dir_all(&system).expect("the system store");
+    let image = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+    std::fs::write(
+        system.join(package_store::system_settings::SYSTEM_APP_PUBLISHERS_FILE),
+        format!("{}\n", hex::encode(image.verifying_key().to_bytes())),
+    )
+    .expect("the system's publishers");
+    package_store::system_settings::keep_the_device_stores();
+    let mut env = tilo_test_env::ScopedEnv::new();
+    env.set("TILO_APPS_SYSTEM_DIR", &system);
+    let (serving, _device, created, _invitation) =
+        fixtures::shared(state.path(), "Settings dev", 63).await;
+    let workspace = created.workspace.clone();
+    let workspaces = serving.workspaces().clone();
+    let caller = fixtures::caller(workspaces.device_cert()).in_workspace(workspace.as_str());
+    // This development state's device, as its daemon lists it when it starts serving.
+    let device = ed25519_dalek::SigningKey::from_bytes(&[10; 32]);
+    let device_key = device.verifying_key().to_bytes();
+    assert!(
+        package_store::system_settings::list_dev_device(device_key),
+        "a test build is a development build"
+    );
+    tilo_peer_state::admit_dev_builds_of(device_key);
+    let install = |key: &ed25519_dalek::SigningKey| {
+        let (bytes, id) = packed_settings("so.tilo.settings", key, true);
+        let file = workspaces
+            .keep_app_file(workspace.as_str(), &bytes)
+            .expect("the workspace's host keeps the package file");
+        let app = tilo_app_package::manifest::dev_app_id(
+            "so.tilo.settings",
+            &key.verifying_key().to_bytes(),
+        );
+        let request = fixtures::request(
+            workspace.as_str(),
+            "install-app",
+            json!({
+                "app": app,
+                "version": "0.1.0",
+                "package": hex::encode(id.0),
+                "publisher": hex::encode(key.verifying_key().to_bytes()),
+                "file": file,
+                "dev": true,
+            }),
+        );
+        (app, request)
+    };
+
+    let (ours, request) = install(&device);
+    workspaces
+        .providers()
+        .invoke(&caller, request)
+        .expect("the device answers its workspace's install")
+        .await
+        .expect("the install answers")
+        .expect("the workspace takes the development build");
+    let kept = policy(&workspaces, workspace.as_str()).await;
+    let held = grants(&kept, &ours);
+    assert_eq!(
+        held.iter()
+            .map(|grant| (grant.node.to_string(), grant.kinds))
+            .collect::<Vec<_>>(),
+        [(
+            tilo_action_policy::TreePath::workspace(workspace.as_str())
+                .app(tilo_action_policy::roles::SYSTEM_SETTINGS)
+                .to_string(),
+            tilo_action_types::KindSet::READ_UNDOABLE
+        )],
+        "the development build holds exactly the system Settings' grant, under its own id"
+    );
+    let records = tilo_action_policy::roles::app_records_grant_id(&ours);
+    assert!(
+        !kept.grants.iter().any(|grant| grant.id == records),
+        "a development build holds none of its own records"
+    );
+
+    // A development build another device signed gets nothing.
+    let stranger = ed25519_dalek::SigningKey::from_bytes(&[11; 32]);
+    let (theirs, request) = install(&stranger);
+    let _answered = workspaces
+        .providers()
+        .invoke(&caller, request)
+        .expect("the device answers its workspace's install")
+        .await
+        .expect("the install answers");
+    let kept = policy(&workspaces, workspace.as_str()).await;
+    assert!(
+        grants(&kept, &theirs).is_empty(),
+        "another device's development build holds nothing over the system's settings"
     );
     drop(env);
 }

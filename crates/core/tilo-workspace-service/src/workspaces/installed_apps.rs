@@ -212,6 +212,44 @@ impl Workspaces {
         changes_every_setting_by(manifest, &publisher)
     }
 
+    /// The Settings the system ships changes the system's settings too; a package that asks to
+    /// and is not the system's is refused here, as its device's installer refuses it. A
+    /// development build gets nothing, unless it is a development build of the system's Settings
+    /// its own device signed, in a development state: then the system Settings' grant, to its own
+    /// id.
+    fn settles(&self, workspace: &str, app: &str, release: &AppRelease) -> Result<bool, String> {
+        if release.dev {
+            self.dev_build_changes_every_setting(workspace, app, release)
+        } else {
+            self.changes_every_setting(workspace, release)
+        }
+    }
+
+    /// Whether the development build `release`, run as `app`, is one of the system's Settings in a
+    /// development state: signed by this development state's own device key
+    /// ([`package_store::system_settings::dev_device`]), run under the id that key's development
+    /// builds run under, and asking, in its signed package, to change every setting. `false` for
+    /// any other development build, which gets nothing.
+    ///
+    /// # Errors
+    /// Its package file does not read, verify or match the release.
+    fn dev_build_changes_every_setting(
+        &self,
+        workspace: &str,
+        app: &str,
+        release: &AppRelease,
+    ) -> Result<bool, String> {
+        let Some(device) = package_store::system_settings::dev_device() else {
+            return Ok(false);
+        };
+        let signed_here = release.publisher.eq_ignore_ascii_case(&hex::encode(device))
+            && app.ends_with(&format!(".dev.{}", hex::encode(&device[..8])));
+        if !signed_here || release.file.is_none() {
+            return Ok(false);
+        }
+        self.changes_every_setting(workspace, release)
+    }
+
     /// Follow a change of the apps `hosted` runs its store took in since this last asked: its
     /// replica reads them again, the link this device serves tells them to the devices that keep
     /// no store, and the writes reading them let in are taken in as the writes before them were.
@@ -437,14 +475,11 @@ impl Workspaces {
             .is_some_and(|release| release.pending.is_none());
         let dev = release.as_ref().is_some_and(|release| release.dev);
         let uninstalls = release.is_none();
-        // The Settings the system ships changes the system's settings too; a package that asks
-        // to and is not the system's is refused here, as its device's installer refuses it.
         let settles = match &release {
-            Some(release) if installs_a_version && !dev => self
-                .changes_every_setting(workspace, release)
-                .map_err(|error| refused(&error))?,
-            _ => false,
-        };
+            Some(release) if installs_a_version => self.settles(workspace, &app, release),
+            _ => Ok(false),
+        }
+        .map_err(|error| refused(&error))?;
         let key = self.inner.host.key.clone();
         let done = self
             .administer(
@@ -454,6 +489,8 @@ impl Workspaces {
                 |peer| {
                     if installs_a_version && !dev {
                         peer.grant_installed_app(device, &app, settles, &key, system_time(now))
+                    } else if installs_a_version {
+                        peer.grant_dev_build(device, &app, settles, &key, system_time(now))
                     } else if uninstalls {
                         peer.uninstall_app_records(device, &app, &key, system_time(now))
                     } else {

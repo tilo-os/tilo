@@ -3984,6 +3984,14 @@ impl Daemon {
         // blocking pool would hold that answer for as long as the fetch takes.
         let (serves, _) = tokio::sync::watch::channel(false);
         let mut part_dev_builds: Option<Arc<super::dev_builds::DevBuilds>> = None;
+        // A development build of this software is a development state: its own device key, which
+        // signs the development builds made here, is among the system's app publishers, so a
+        // development build of the system's Settings holds what the system's Settings does. A
+        // release build lists nothing.
+        let device = identity.key.verifying_key().to_bytes();
+        if package_store::system_settings::list_dev_device(device) {
+            tilo_peer_state::admit_dev_builds_of(device);
+        }
         match super::packages::PackageCache::this_device(&identity.key) {
             Ok(cache) => {
                 // An app whose connection stopped coming up says why in its row.

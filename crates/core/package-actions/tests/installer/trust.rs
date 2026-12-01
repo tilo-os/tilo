@@ -491,4 +491,56 @@ tilo_test_env::scenario! {
         let (ok, _stdout, stderr) = crate::installer::support::run(cmd);
         assert!(ok, "the system's publisher's package installs: {stderr}");
     }
+
+    phase a_development_build_is_refused_where_no_daemon_lists_its_device;
+    {
+        // A development build of Settings, its device's own key signing it: only a development
+        // state's daemon lists that key, so any other install, an image's or a setup's, refuses
+        // it, as a release build's daemon does.
+        let env = TestEnv::new();
+        let (device_sk, device_pub_hex) = fresh_key();
+        let mut manifest = manifest(&device_pub_hex);
+        manifest
+            .capabilities
+            .optional
+            .push(package_store::system_settings::SETTINGS_SYSTEM.to_owned());
+        let payload_dir = tempfile::tempdir().unwrap();
+        write_payload(payload_dir.path());
+        let tapp_path = env.home.path().join("settings-dev.tapp");
+        let identity = tilo_app_package::SigningIdentity::from_signing_key(device_sk);
+        let packed = tilo_app_package::pack_dev(
+            payload_dir.path(),
+            &manifest,
+            &manifest.package.id,
+            &identity,
+        )
+        .unwrap();
+        tilo_app_package::tapp::write(
+            std::fs::File::create(&tapp_path).unwrap(),
+            &packed.meta,
+            Some(&packed),
+        )
+        .unwrap();
+        let system = env.home.path().join("system");
+        std::fs::create_dir_all(&system).unwrap();
+        let (image, _) = fresh_key();
+        std::fs::write(
+            system.join(package_store::system_settings::SYSTEM_APP_PUBLISHERS_FILE),
+            format!("{}\n", hex::encode(image.verifying_key().to_bytes())),
+        )
+        .unwrap();
+        let mut cmd = crate::installer::support::cmd(env.home.path());
+        cmd.env("TILO_APPS_SYSTEM_DIR", &system).args([
+            "install",
+            tapp_path.to_str().unwrap(),
+            "--ignore-missing-runtime",
+            "--allow-self-signed",
+        ]);
+        let (ok, _stdout, stderr) = crate::installer::support::run(cmd);
+        assert!(!ok, "a development build no daemon lists the device of is refused");
+        assert!(
+            stderr.contains("asks to change every setting") && stderr.contains(&device_pub_hex),
+            "the refusal names what it asked for and who signed it: {stderr}"
+        );
+    }
 }

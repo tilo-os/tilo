@@ -17,7 +17,9 @@
 //! the workspace over writes what it names into the resource; it is never written again.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+use tilo_lock::MutexRecover as _;
 
 use automerge::{AutoCommit, ROOT, ReadDoc};
 use collab_types::signer::DeviceSigner;
@@ -276,6 +278,32 @@ impl StatePeer {
         Ok(records || settings)
     }
 
+    /// Write the grants installing the development build `app` gives it, as `caller`: none of its
+    /// own records, which a development build never holds, and the system's settings when
+    /// `settles` (a development build of the system's Settings its own device signed, in a
+    /// development state, as the caller checked). Whether it wrote or revoked one.
+    ///
+    /// # Errors
+    /// The caller may not install apps, or the workspace refused the change.
+    pub fn grant_dev_build(
+        &mut self,
+        caller: &DeviceCert,
+        app: &str,
+        settles: bool,
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
+        self.check_app_governance(caller, now)?;
+        let records = roles::app_records_grant_id(app);
+        let revoked = if self.stored_grant(&records) {
+            self.write_app_grant(Change::Revoke(records), key, now)?
+        } else {
+            false
+        };
+        let settings = self.settle_app_settings(caller, app, settles, key, now)?;
+        Ok(revoked || settings)
+    }
+
     /// Write or revoke the grant over the system's settings that `app`, as `caller` installs it,
     /// holds beside its own records ([`roles::app_settings_grant`]): written when `settles` (the
     /// package is the Settings the system ships, as its installer checked), revoked where the
@@ -495,10 +523,12 @@ pub(crate) fn with_installed_apps(
     apps: &WorkspaceApps,
     recorded: &[tilo_action_policy::Grant],
 ) -> tilo_action_policy::WorkspacePolicy {
+    let signers = dev_build_signers();
     let installed = |app: &str| {
-        apps.running
-            .get(app)
-            .is_some_and(|row| row.release.pending.is_none())
+        apps.running.get(app).is_some_and(|row| {
+            row.release.pending.is_none()
+                && (!row.release.dev || signed_here(&row.release, app, &signers))
+        })
     };
     policy.grants.extend(
         recorded
@@ -508,6 +538,34 @@ pub(crate) fn with_installed_apps(
             .cloned(),
     );
     policy
+}
+
+/// The device keys whose development builds this process lets hold what installing them gave
+/// ([`admit_dev_builds_of`]).
+static DEV_BUILD_SIGNERS: Mutex<Vec<[u8; 32]>> = Mutex::new(Vec::new());
+
+/// Let the development builds `device` signs hold the grants installing them gave, in every
+/// workspace this process decides calls for: what a development state's daemon says of its own
+/// device key, and no other process says at all. A development build any other device signed, or
+/// one in a process that never said this (a release build's), holds nothing.
+pub fn admit_dev_builds_of(device: [u8; 32]) {
+    let mut signers = DEV_BUILD_SIGNERS.lock_recover();
+    if !signers.contains(&device) {
+        signers.push(device);
+    }
+}
+
+fn dev_build_signers() -> Vec<[u8; 32]> {
+    DEV_BUILD_SIGNERS.lock_recover().clone()
+}
+
+/// Whether the development build `release`, run as `app`, is one of `signers`': signed by one of
+/// their keys, and run under the id a development build of that key runs under.
+fn signed_here(release: &AppRelease, app: &str, signers: &[[u8; 32]]) -> bool {
+    signers.iter().any(|device| {
+        release.publisher.eq_ignore_ascii_case(&hex::encode(device))
+            && app.ends_with(&format!(".dev.{}", hex::encode(&device[..8])))
+    })
 }
 
 impl PeerGovernance<'_> {
