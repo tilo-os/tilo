@@ -3408,7 +3408,11 @@ class Walk:
             self.session.open(ident, deadline)
             self.op_wait_for({"shown": {"prefix": answer}})
             self.op_press_any([{"prefix": answer}])
-            until_value(f"the window of {ident}", self.window_of, deadline)
+            # The window waited for is the app this op named, never the walk's own: a walk that
+            # opens every app (capabilities) names none, and an answer's launch is still its.
+            until_value(f"the window of {ident}", lambda: next(
+                (w for w in self.session.windows(ident) if w.get("app_id") == ident), None),
+                deadline)
             opened = {**self.session.opened_took,
                       "asked_ms": round((time.monotonic() - began) * 1000)}
         else:

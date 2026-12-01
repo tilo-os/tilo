@@ -2002,6 +2002,49 @@ class ServingAPageAndAPicture(unittest.TestCase):
         self.assertTrue(Path(found["image"]).read_bytes().startswith(b"\x89PNG"))
 
 
+class AnOpensAnswerWaitsForTheAppItNamed(unittest.TestCase):
+    """A walk's `open` op that answers a question waits for the window of the app it named. A
+    walk that opens every app (capabilities) names no app of its own, so waiting for `self.v`'s
+    window would wait for one that never comes."""
+
+    class Session:
+        """What the op asks during an answered open: the launch, the question, and the windows."""
+
+        opened_took = {"listing_ms": 1, "invoke_ms": 1}
+
+        def __init__(self):
+            self.opened = []
+            self.window_reads = []
+
+        def open(self, ident, deadline=120.0):
+            self.opened.append(ident)
+
+        def windows(self, app=None):
+            self.window_reads.append(app)
+            if app == "so.tilo.browser":
+                return [{"app_id": app, "frames": 1}]
+            return []
+
+        def answering(self, app, deadline):
+            return {}
+
+    def test_the_window_waited_for_is_the_one_the_open_named(self):
+        import tempfile
+        out = Path(tempfile.mkdtemp(prefix="app-walk-open-"))
+        session = self.Session()
+        # The version names no app: the capabilities walk opens every app in turn.
+        walked = walk.Walk({"tl": {"session_args": []}, "steps": []}, "tl", out, out / "state",
+                           session=session)
+        walked.op_wait_for = lambda value: {}
+        walked.op_press_any = lambda value: {}
+        found = walked.op_open(
+            {"app": "so.tilo.browser", "answer": "Allow", "deadline": 0.3})
+        self.assertEqual(found["opened"], "so.tilo.browser")
+        self.assertEqual(session.opened, ["so.tilo.browser"], "the ask starts one launch")
+        self.assertEqual(session.window_reads[-1], "so.tilo.browser",
+                         "the window waited for is the app the op named")
+
+
 class HoldingEachOpenToTheBar(unittest.TestCase):
     """Every open in a walk that starts its app, read from the session's launch timings and held
     to the open bar: the session's log is all a walk's verdict reads, so the log here is one a
