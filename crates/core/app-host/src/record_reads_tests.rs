@@ -1000,20 +1000,7 @@ async fn what_the_session_publishes_is_read_by_the_person_here_alone(
     let power = format!("devices/{here}/settings/power");
     let mut row = tilo_actions::remote::CatalogueRow::default();
     row.resource.id.clone_from(&power);
-    let session = std::sync::Arc::new(
-        tilo_actions::remote::TestProvider::new()
-            .with_catalogue(move |_, query| {
-                Ok(CataloguePage::from_rows(
-                    String::new(),
-                    vec![row.clone()],
-                    &query,
-                ))
-            })
-            .completing(|_| tilo_actions::ActionOutput {
-                value: Some(serde_json::json!({"revision": 1, "reading": {"lock_minutes": 5}})),
-                resources: Vec::new(),
-            }),
-    );
+    let session = std::sync::Arc::new(seat_deciding_as_settings(row));
     let providers = h.workspaces().providers();
     session.reading(std::sync::Arc::new(crate::seat::SeatReads {
         seat: crate::seat::Seat::new(providers.clone(), tokio::runtime::Handle::current()),
@@ -1052,6 +1039,23 @@ async fn what_the_session_publishes_is_read_by_the_person_here_alone(
         Some(serde_json::json!({"lock_minutes": 5})),
         "the person here reads the section"
     );
+    // An app the person runs reads as itself: addressing Settings' section does not make it
+    // Settings, so the seat is told the app and refuses it.
+    let notes = Caller::authenticated(h.cert.user_public_key, h.cert.device_public_key)
+        .in_workspace(h.kitchen.clone())
+        .through_app(NOTES);
+    assert_eq!(
+        published(notes).await,
+        None,
+        "an app naming Settings as the reader is refused"
+    );
+    let told = session.take_asked();
+    assert!(
+        matches!(&told[..], [_, asked] if matches!(&asked.argument,
+            tilo_actions::remote::InvokeArgument::Json(asked)
+                if asked.get("caller").and_then(|caller| caller.get("app_id")) == Some(&serde_json::json!(NOTES)))),
+        "the seat is told the app that reads: {told:?}"
+    );
     // An agent, and a program another seat handed over, never reach the seat for it.
     let agent = h.agent("helper", &h.kitchen).handed_by_seat(7, "helper");
     for caller in [agent, h.person().handed_by_seat(8, "program")] {
@@ -1061,12 +1065,59 @@ async fn what_the_session_publishes_is_read_by_the_person_here_alone(
             "only the person here reads it"
         );
     }
-    let asked = session.asked();
     assert!(
-        matches!(&asked[..], [once] if matches!(&once.argument,
+        matches!(&told[..], [once, _] if matches!(&once.argument,
             tilo_actions::remote::InvokeArgument::Json(asked) if asked["resource"] == power)),
-        "the seat is asked once, at this device's address: {asked:?}"
+        "the seat is asked at this device's address: {told:?}"
     );
+    assert!(
+        session.asked().is_empty(),
+        "nobody else reaches the seat: {:?}",
+        session.asked()
+    );
+}
+
+/// The desktop session's seat as the daemon reaches it, listing `row` under Settings and
+/// deciding a reading the person keeps as the session does: Settings, which it runs itself,
+/// reads it, and any other app is told no.
+fn seat_deciding_as_settings(
+    row: tilo_actions::remote::CatalogueRow,
+) -> tilo_actions::remote::TestProvider {
+    tilo_actions::remote::TestProvider::new()
+        .with_catalogue(move |_, query| {
+            Ok(CataloguePage::from_rows(
+                String::new(),
+                vec![row.clone()],
+                &query,
+            ))
+        })
+        // As the session decides a reading the person keeps: Settings, which it runs itself,
+        // reads it, and an app is told no.
+        .answering(|_, request| {
+            let tilo_actions::remote::InvokeArgument::Json(asked) = &request.argument else {
+                unreachable!("the seat is asked with named arguments");
+            };
+            let settings = serde_json::json!(settings_resources::APP);
+            let answer =
+                if asked.get("caller").and_then(|caller| caller.get("app_id")) == Some(&settings) {
+                    Ok(tilo_actions::remote::InvocationReceipt {
+                        invocation: request.invocation,
+                        status: tilo_actions::remote::ReceiptStatus::Completed {
+                            output: tilo_actions::ActionOutput {
+                                value: Some(serde_json::json!(
+                                    {"revision": 1, "reading": {"lock_minutes": 5}}
+                                )),
+                                resources: Vec::new(),
+                            },
+                        },
+                    })
+                } else {
+                    Err(ActionCallError::Refused {
+                        reason: "caller does not declare reading power".to_owned(),
+                    })
+                };
+            tilo_actions::remote::Pending::ready(answer)
+        })
 }
 
 /// An administrator of a workspace this device serves, named by no grant, reads no setting of

@@ -482,7 +482,15 @@ impl tilo_actions::remote::ResourceReads for SeatReads {
                 tilo_actions::remote::ActionCallError::NotPermitted,
             )));
         }
-        let caller = json!({"app_id": address.app, "workspace": address.workspace});
+        // The seat decides the read as the app that makes it, as the daemon attested it: an app
+        // names whose records it reads, never who reads them, so it does not borrow Settings'
+        // standing by addressing Settings' sections. The person reading here through no app
+        // reads as the app whose records they are.
+        let reader = caller
+            .acting()
+            .app()
+            .map_or(address.app.as_str(), |app| app.as_str());
+        let caller = json!({"app_id": reader, "workspace": address.workspace});
         let asked = self.seat.call(
             calls::PUBLISHED,
             calls::SNAPSHOT,
