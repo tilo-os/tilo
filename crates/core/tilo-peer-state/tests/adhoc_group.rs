@@ -273,6 +273,17 @@ impl Desktop {
             .map(|(value, _)| value.into_string().unwrap_or_default())
     }
 
+    /// The epochs this device's copies of the app's records hold writes sealed under.
+    fn sealed_epochs(&self) -> std::collections::BTreeSet<u64> {
+        self.link().read(|peer| {
+            peer.sealed_routes()
+                .into_iter()
+                .filter(|(app, _)| app == APP)
+                .flat_map(|(app, record)| peer.publication().sealed_epochs(&app, &record))
+                .collect()
+        })
+    }
+
     /// Every change of the resource `resource` this device has, each as its
     /// bytes: the resource as it stands, byte for byte.
     fn changes_of(&self, resource: &str) -> Option<std::collections::BTreeSet<Vec<u8>>> {
@@ -1275,4 +1286,71 @@ async fn a_device_the_workspace_does_not_take_and_cannot_renew_says_so() {
     let heard = why_no_dial(&desktop, Some(stranger), true).await;
     drop(desktop);
     assert_eq!(heard, (CannotDial::NotRenewed, CannotDial::NotRenewed));
+}
+
+/// Wait until `desktop` writes the workspace's own group under an epoch past `past`.
+async fn epoch_past(desktop: &Desktop, past: u64) {
+    tilo_test_env::within("the desktop holds keys of an epoch past the first", async {
+        loop {
+            if let Some(keys) = write_keys_of(desktop, WORKSPACE, collab_types::EVERY_MEMBER).await
+                && keys.epoch() > past
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
+/// A write sealed before anyone else joined the workspace is read by every device that joins
+/// after: each joining device rotates the workspace's group past the epoch the write was sealed
+/// under, and the keys a newcomer is let in with open that older epoch through the group's chain
+/// of epochs, never by having the write sealed again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_desktop_that_joins_after_a_rotation_reads_what_was_sealed_under_the_epoch_before() {
+    let directory = tempfile::tempdir().unwrap();
+    let root_a = SigningKey::from_bytes(&[0xc1; 32]);
+    let root_b = SigningKey::from_bytes(&[0xd1; 32]);
+    let (a1_key, a1_cert) = certify(&root_a, 0xc2, DeviceCapabilities::member());
+    let (a2_key, a2_cert) = certify(&root_a, 0xc3, DeviceCapabilities::member());
+    let (b1_key, b1_cert) = certify(&root_b, 0xd2, DeviceCapabilities::member());
+    let a1 = Desktop::start(directory.path(), "a1", a1_key, a1_cert).await;
+    a1.founds().await;
+    a1.starts(DOCUMENT).await;
+    a1.write("before", "sealed before anyone joined").await;
+    let first = write_keys_of(&a1, WORKSPACE, collab_types::EVERY_MEMBER)
+        .await
+        .expect("the desktop the workspace was made on holds its group's keys")
+        .epoch();
+    assert_eq!(
+        a1.sealed_epochs(),
+        std::collections::BTreeSet::from([first]),
+        "the record is sealed under the group's first epoch alone"
+    );
+
+    // The person's other desktop enters, and a coworker joins from an invitation.
+    let a2 = Desktop::start(directory.path(), "a2", a2_key, a2_cert).await;
+    a2.enters_as_member(&a1.own_address().await).await;
+    let b1 = Desktop::start(directory.path(), "b1", b1_key, b1_cert).await;
+    b1.joins(a1.invitation([2; 32]).await).await;
+    until(
+        &[&a2, &b1],
+        "each newcomer reads the earlier write",
+        |desktop| desktop.value("before").as_deref() == Some("sealed before anyone joined"),
+    )
+    .await;
+    // Joining rotated the group: every device writes under an epoch past the first.
+    for desktop in [&a1, &a2, &b1] {
+        epoch_past(desktop, first).await;
+    }
+    for newcomer in [&a2, &b1] {
+        assert!(
+            newcomer.sealed_epochs().contains(&first),
+            "the newcomer reads the write as it was sealed, under the epoch before it joined"
+        );
+    }
+    for desktop in [a1, a2, b1] {
+        desktop.leaves().await;
+    }
 }
