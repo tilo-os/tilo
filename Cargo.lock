@@ -29332,6 +29332,7 @@ dependencies = [
  "tilolang-process",
  "tilolang-runtime",
  "tilolang-rust",
+ "tilolang-rust-macros",
  "tilolang-service",
  "tilolang-tilo",
  "tilolang-web",

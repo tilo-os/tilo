@@ -1559,7 +1559,7 @@ codegen-units = 16
 [profile.wasm-split-local]
 inherits = "wasm-split-check"
 incremental = true
-codegen-units = 256
+codegen-units = 32
 lto = "off"
 
 # `wasm-release` with the assertions the qualification surface is behind. A
@@ -1641,12 +1641,12 @@ opt-level = "z"
 [profile.thin-dev]
 inherits = "thin-app"
 opt-level = 1
-codegen-units = 256
+codegen-units = 32
 incremental = true
 debug = false
 
 [profile.thin-dev.package.tilo-ui]
-codegen-units = 256
+codegen-units = 32
 
 # The published graph's size setting is for a tapp a person downloads; a
 # developer session builds for speed.
@@ -1711,7 +1711,7 @@ codegen-units = 16
 [profile.lounge-local]
 inherits = "lounge-check"
 incremental = true
-codegen-units = 256
+codegen-units = 32
 lto = "off"
 
 # Vendored winit fork adds Wayland `zwp_pointer_gestures_v1` support and maps
