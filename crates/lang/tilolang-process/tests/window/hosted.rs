@@ -175,6 +175,8 @@ const TODAY: &str = "so.tilo.lang.today";
 const SIGNED: &str = "so.tilo.lang.signed";
 /// The page whose one box edits a field and runs no action of its own.
 const FIELDBOX: &str = "so.tilo.lang.fieldbox";
+/// A page whose view says so of a code written in it: a code editor typed into and what reads it.
+const DIRTYBOX: &str = "so.tilo.lang.dirtybox";
 /// The shelf whose rows open a type the app gives a view of, and one it does not.
 const OPENBY: &str = "so.tilo.lang.openby";
 /// The shelf, whose window its own view composes of the toolkit's components.

@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tilolang_tilo::bundle::Bundle;
 
 use super::{
-    CHAT, FIELDBOX, GALLERY, HANDMADE, NOTES, OPENBY, RICHBODY, SIGNED, SOUND, TASKS, TODAY,
+    CHAT, DIRTYBOX, FIELDBOX, GALLERY, HANDMADE, NOTES, OPENBY, RICHBODY, SIGNED, SOUND, TASKS,
+    TODAY,
 };
 
 /// The package in `dir` (from this crate's), built with the packages it uses.
@@ -82,6 +83,7 @@ pub(super) fn package_of(app: &str) -> &'static str {
         RICHBODY => "tests/window/richbody",
         SIGNED => "tests/window/signed",
         FIELDBOX => "tests/window/fieldbox",
+        DIRTYBOX => "tests/window/dirtybox",
         OPENBY => "tests/window/openby",
         HANDMADE => "tests/window/handmade",
         SOUND => "tests/window/sound",

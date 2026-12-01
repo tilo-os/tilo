@@ -626,3 +626,26 @@ fn ten_thousand_keys_typed_into_a_rich_note_cost_as_much_at_its_end_as_at_its_st
         "every key typed reached the app's document, in order"
     );
 }
+
+/// A view that reads a field the person types into a code editor is drawn again with the typing:
+/// the title written in the editor puts the badge that says so in the window's tree.
+#[test]
+fn a_view_that_reads_the_field_the_person_typed_into_a_code_editor_is_drawn_again() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::open(DIRTYBOX, "ada", Window::in_harness);
+    let at = session.field("title");
+    session.window.click_at(at.0, at.1);
+    session.settle();
+    session.window.type_text("hello");
+    session.settle();
+    let said: Vec<String> = session
+        .window
+        .a11y()
+        .into_iter()
+        .filter_map(|(_, node)| node.label().map(|label| label.trim().to_owned()))
+        .collect();
+    assert!(
+        said.iter().any(|label| label == "Changed"),
+        "the view that reads the title is drawn again with it: {said:?}"
+    );
+}
