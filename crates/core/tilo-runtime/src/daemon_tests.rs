@@ -3643,9 +3643,13 @@ fn the_accounts_person_answers_the_token_and_the_seat_that_made_them_links() {
     let other = Arc::new(Linked::default());
     other.person([0x52; 32]);
     founded.native.seats.serve(Arc::clone(&other) as _);
+    // The account gets the daemon's own arriving secret for the link it starts, but never the
+    // other person's part's: that part's secret is its person's, and this account is not them.
+    let other_secret = hex::encode([7u8; 32]);
+    let answered = sign_in();
     assert!(
-        !sign_in().contains("\"token\":\""),
-        "another person's part names a secret"
+        !answered.contains(&other_secret),
+        "another person's part names its secret to this account: {answered}"
     );
     let serving = Arc::new(Linked::default());
     serving.person(founded.person);
