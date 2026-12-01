@@ -223,6 +223,7 @@ impl StatePeer {
     /// # Errors
     ///
     /// As [`Self::draft_write`].
+    #[tracing::instrument(level = "trace", name = "peer.draft", skip_all)]
     pub(crate) fn draft_checked_write(
         &self,
         (app, record): (&str, &str),

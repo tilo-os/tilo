@@ -632,6 +632,7 @@ impl Workspaces {
                 };
                 let workspace = workspace.clone();
                 let taken = tokio::task::spawn_blocking(move || {
+                    let _takes = tracing::trace_span!("content.intake").entered();
                     for (from, message) in run {
                         workspaces.content_message_for_host(&workspace, from, message);
                     }

@@ -173,6 +173,7 @@ impl Workspaces {
             // A file's bytes may be read from its Files daemon: on a thread of its own.
             let read_cluster = cluster.clone();
             let read = tokio::task::spawn_blocking(move || {
+                let _reads = tracing::trace_span!("pushes.read").entered();
                 let wanted: Vec<neighbour_wire::content::Wanted> = contents
                     .iter()
                     .map(|(app_id, hash)| neighbour_wire::content::Wanted {

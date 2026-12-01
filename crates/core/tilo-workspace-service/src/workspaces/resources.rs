@@ -1965,6 +1965,7 @@ impl HostedWorkspace {
     ///
     /// # Errors
     /// The store cannot keep it.
+    #[tracing::instrument(level = "trace", name = "records.take_drafted", skip_all)]
     pub(super) fn take_drafted(
         &mut self,
         author: [u8; 32],
@@ -2094,6 +2095,7 @@ impl HostedWorkspace {
 
     /// Take `changes`, `author`'s write `envelope` of `doc` of `app` for `readers`, into the
     /// store: whether any of them took effect.
+    #[tracing::instrument(level = "trace", name = "records.receive", skip_all)]
     fn receive_changes(
         &mut self,
         author: [u8; 32],
@@ -4339,6 +4341,7 @@ impl Workspaces {
     /// takes it in ([`Self::take_resource_write`]), before a frame of it is carried, so a write
     /// it refuses leaves nothing on the wire. A write whose earlier change is not here would be
     /// held there instead, and the folder must hear that it is not sent.
+    #[tracing::instrument(level = "trace", name = "records.check_batch", skip_all)]
     fn check_batch_here(
         &self,
         hosted: &mut HostedWorkspace,
@@ -4419,6 +4422,7 @@ impl Workspaces {
     /// [`Unkept::Keys`] when a write needs keys this device does not hold yet, before any of
     /// them is kept: the caller lets the lock go, waits for them and drafts the writes again
     /// ([`write_with_keys`]).
+    #[tracing::instrument(level = "trace", name = "records.keep_writes", skip_all)]
     pub(super) async fn keep_writes(
         &self,
         mut hosted: tokio::sync::OwnedMutexGuard<HostedWorkspace>,

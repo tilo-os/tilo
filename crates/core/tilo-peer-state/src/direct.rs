@@ -4653,6 +4653,7 @@ impl DirectSync {
 
     /// [`Self::receive_live`], with the frame noted as being admitted while it is
     /// ([`Self::let_live_through`]).
+    #[tracing::instrument(level = "trace", name = "link.receive_live", skip_all)]
     async fn receive_live_counted(
         &self,
         remote: [u8; 32],
@@ -4880,6 +4881,7 @@ impl DirectSync {
     /// is settled: it took it in, or refused it for good. A frame that waits for history, or was
     /// refused for now, is answered nothing yet. A live frame that is `history` is judged as
     /// history all the same ([`Self::member_history`]).
+    #[tracing::instrument(level = "trace", name = "link.admit", skip_all)]
     async fn admit_kept(
         &self,
         claimed: [u8; 32],
@@ -5142,6 +5144,7 @@ impl DirectSync {
     /// the workspace decided of it, as its engine hears it. A retained frame, or
     /// one that is `history` ([`Self::member_history`]), is decided as history: as of
     /// when its author signed it, never refused for how long it took to come.
+    #[tracing::instrument(level = "trace", name = "link.judge", skip_all)]
     async fn judge(
         &self,
         author: [u8; 32],

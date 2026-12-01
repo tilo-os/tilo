@@ -898,6 +898,7 @@ impl KeptContent {
     /// `workspace`: gathered until whole, checked against their address, and
     /// kept within the limits. A content kept here already is the device's
     /// member's hold on it, and answered at once.
+    #[tracing::instrument(level = "trace", name = "server.take_pushed", skip_all)]
     fn take_pushed(&self, workspace: &str, from: [u8; 32], pieces: Vec<Piece>) {
         let limits = self.limits_of(workspace);
         let now = now_ms();

@@ -56,6 +56,7 @@ impl StatePeer {
     /// Admit a message from `origin` on a copy of this state, and keep the
     /// copy once the message is decided. `exact` decides record writes
     /// against the exact admission index rather than the writers' floors.
+    #[tracing::instrument(level = "trace", name = "peer.admit", skip_all)]
     fn admit_from(
         &mut self,
         origin: TransportOrigin,

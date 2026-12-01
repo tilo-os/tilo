@@ -315,6 +315,7 @@ impl HostedWorkspace {
     ///
     /// A change that cannot be logged is written whole here instead, and nothing is left; one
     /// that cannot be written whole either is the caller's error.
+    #[tracing::instrument(level = "trace", name = "records.keep_later", skip_all)]
     pub(super) fn keep_later(&mut self) -> Result<Option<peer_parts::Kept>, String> {
         self.unkept = false;
         let logged = {
