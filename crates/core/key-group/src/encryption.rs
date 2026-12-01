@@ -317,6 +317,16 @@ pub trait KeyDirectory: collab_types::signer::MaybeSendSync {
     /// Whether this device created `workspace` and so founds its group. Every
     /// other device waits for the genesis and joins by Welcome.
     fn founds(&self, workspace: WorkspaceId) -> bool;
+    /// Whether this device may found the group of `person`'s own reader set in `workspace`
+    /// (the set naming them alone) when it needs the group's keys and no genesis reached it:
+    /// what the workspace's own rule says of this device. Every path that would found the group
+    /// asks this, so a device that is to join the group never founds a second genesis beside it.
+    /// A directory that reads no workspace's rule lets whichever reader first needs the keys
+    /// found it.
+    fn founds_own_group(&self, workspace: WorkspaceId, person: &[u8; 32]) -> bool {
+        let _ = (workspace, person);
+        true
+    }
     /// Whether this device reads `workspace`'s state here now: a settle that arrives before it
     /// does is kept ([`WorkspaceKeys::pump`]), never used up, so the pass after the workspace is
     /// here judges what waited for the readers it names.
@@ -2345,6 +2355,7 @@ impl WorkspaceKeys {
         self.allowed_devices(group, wall)
             .zip(self.device())
             .is_some_and(|(allowed, device)| allowed.contains(&device))
+            && self.directory.founds_reader_group(group)
     }
 
     /// Create `group`'s group when this device creates it ([`Self::creates`]), may read it and

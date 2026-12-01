@@ -2,13 +2,14 @@
 //! that names them alone ([`collab_types::reader_group`]), what a record only its author reads
 //! (`readers: author`) seals under.
 //!
-//! The group follows the person's devices, never the way a copy came here. The device that made
-//! the workspace founds it as it comes to hold the workspace, and every other device of the
-//! person asks to be let in and waits until it is, whether its copy arrived by join or was handed
-//! to it to keep. A device founding a second genesis beside the first would leave each device's
-//! private records sealed where the other cannot open them. Only a device the workspace
-//! certifies under the person's own root ever asks, and a copy waits until the workspace does: a
-//! keeper run by someone else reads none of the group.
+//! The group follows the person's devices, never the way a copy came here. Who may found it is
+//! one rule ([`tilo_peer_state::StatePeer::founds_own_group`]), which the device's key service
+//! asks too before any write founds it. The device that made the workspace founds it as it comes
+//! to keep the workspace, and every other device of the person asks to be let in and waits until
+//! it is, whether its copy arrived by join or was handed to it to keep. Where no device of the
+//! person made the workspace, the first of theirs to write privately founds it. Only a device the
+//! workspace certifies under the person's own root ever asks, and a copy waits until the
+//! workspace does: a keeper run by someone else reads none of the group.
 
 use std::sync::Arc;
 
@@ -25,23 +26,11 @@ pub(super) enum OwnGroup {
     /// It cannot tell yet: the workspace does not certify this device, or the device it was made
     /// on, so far. Decided again once the workspace's governance moves.
     Waits,
-    /// It takes no part: the workspace certifies this device under another root than the
-    /// person's, or it was made on a device of another person, which founded no group of this
-    /// person's. It keeps what is sealed under the group and opens none of it.
+    /// It asks nothing as it comes to keep the workspace: the workspace certifies this device
+    /// under another root than the person's, and it reads none of the group; or the workspace
+    /// was made on another person's device, and the first private write of the person's founds
+    /// the group where the rule lets it.
     Outside,
-}
-
-/// Whether the workspace `hosted` certifies `device` as one of `person`'s own: `Some(true)` when
-/// a certificate of `device` names the person's root, `Some(false)` when it names another root
-/// only, `None` when the workspace holds no certificate of `device` yet.
-fn persons_device(hosted: &HostedWorkspace, person: [u8; 32], device: [u8; 32]) -> Option<bool> {
-    let certificates = hosted.peer().certificates();
-    let mut of_device = certificates
-        .iter()
-        .filter(|cert| cert.device_public_key == device)
-        .peekable();
-    of_device.peek()?;
-    Some(of_device.any(|cert| cert.user_public_key == person))
 }
 
 impl Workspaces {
@@ -52,53 +41,45 @@ impl Workspaces {
         own
     }
 
-    /// Whether this device made the workspace `hosted` holds: its governance names this device
-    /// as the one it was founded on.
-    fn made_here(&self, hosted: &HostedWorkspace) -> bool {
-        hosted
-            .peer()
-            .governance()
-            .founder()
-            .is_some_and(|founder| self.own_devices().contains(&founder))
-    }
-
     /// How the copy `hosted` comes to `person`'s own reader group ([`OwnGroup`]). Only the
     /// device the workspace was made on founds it, as it comes to keep the workspace. Every other
     /// copy joins it once the workspace certifies both this device and the device the workspace
     /// was made on as the person's, whichever way the copy came here: the group is that device's
     /// genesis, and its other devices let this one in.
     pub(super) fn own_group_of(&self, hosted: &HostedWorkspace, person: [u8; 32]) -> OwnGroup {
-        if hosted.member.is_none() && self.made_here(hosted) {
-            return OwnGroup::Founds;
+        let own = self.own_devices();
+        let keeps = hosted.member.is_none();
+        let serving = hosted.member.as_ref().map(super::member::Member::serving);
+        let peer = hosted.peer();
+        let founder = peer.governance().founder();
+        if peer.founds_own_group(&own, keeps, person).is_ok() {
+            let made_here = keeps && founder.is_some_and(|founder| own.contains(&founder));
+            return if made_here {
+                OwnGroup::Founds
+            } else {
+                OwnGroup::Outside
+            };
         }
-        let own = self
-            .own_devices()
-            .into_iter()
-            .map(|device| persons_device(hosted, person, device))
-            .max();
-        match own.flatten() {
+        match own
+            .iter()
+            .map(|device| peer.certifies_as(*device, person))
+            .max()
+            .flatten()
+        {
             Some(true) => {}
             Some(false) => return OwnGroup::Outside,
             None => return OwnGroup::Waits,
         }
-        // Read on its own: the copy's state is locked while it is read, and naming the founder
-        // the person's reads it again.
-        let founder = hosted.peer().governance().founder();
         let Some(founder) = founder else {
             return OwnGroup::Waits;
         };
-        match persons_device(hosted, person, founder) {
-            Some(true) => {}
-            Some(false) => return OwnGroup::Outside,
-            None => return OwnGroup::Waits,
+        if peer.certifies_as(founder, person) != Some(true) {
+            return OwnGroup::Waits;
         }
         // The device serving a copy that arrived by join is waited on when it is the person's: it
         // keeps the group's keys, and hands this copy what it writes.
-        let serving = hosted
-            .member
-            .as_ref()
-            .map(super::member::Member::serving)
-            .filter(|serving| persons_device(hosted, person, *serving) == Some(true));
+        let serving = serving.filter(|serving| peer.certifies_as(*serving, person) == Some(true));
+        drop(peer);
         OwnGroup::Joins(serving.unwrap_or(founder))
     }
 
@@ -111,10 +92,10 @@ impl Workspaces {
     ///
     /// # Errors
     ///
-    /// The workspace is not kept here, this device acts for no person or keeps no keys, or the
-    /// copy here is one a device keeps of a workspace made elsewhere, or a store of its
-    /// ciphertext: such a copy joins the group its person's devices hold, or takes no part, and
-    /// never founds a genesis of its own beside theirs.
+    /// The workspace is not kept here, this device acts for no person or keeps no keys, the
+    /// copy here is a store of its ciphertext, or the rule lets this device found no group of
+    /// its person's own here ([`tilo_peer_state::StatePeer::founds_own_group`]): it joins the
+    /// group its person's devices hold, waits for the workspace to certify it, or takes no part.
     pub async fn found_own_group(&self, workspace: &str) -> Result<(), String> {
         let state = self
             .workspace(workspace)
@@ -132,13 +113,16 @@ impl Workspaces {
                      them, so it founds no group of its readers"
                 ));
             }
-            if hosted.member.is_some() || !self.made_here(&hosted) {
-                return Err(format!(
-                    "this device keeps a copy of workspace {workspace}, which was made on another \
-                     device: it joins the group its person's own records seal under from that \
-                     person's devices and never founds a second one beside theirs"
-                ));
-            }
+            let own = self.own_devices();
+            hosted
+                .peer()
+                .founds_own_group(&own, hosted.member.is_none(), person)
+                .map_err(|why| {
+                    format!(
+                        "this device never founds the group its person's own records seal under \
+                         in {workspace}: {why}"
+                    )
+                })?;
         }
         let readers = collab_types::Readers::people([person])
             .map(|set| set.text())

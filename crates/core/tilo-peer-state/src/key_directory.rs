@@ -27,6 +27,9 @@ pub trait KeyStates: MaybeSendSync {
         read: impl FnOnce(&StatePeer, Option<Follower>, Readers<'_>) -> R,
     ) -> Option<R>;
     fn founds(&self, workspace: WorkspaceId) -> bool;
+    /// Whether this device may found the group of `person`'s own reader set in `workspace`
+    /// ([`StatePeer::founds_own_group`]).
+    fn founds_own_group(&self, workspace: WorkspaceId, person: [u8; 32]) -> bool;
     /// Whether this device reads `workspace`'s state here now.
     fn reads(&self, workspace: WorkspaceId) -> bool {
         self.with_key_state(workspace, |_, _, _| ()).is_some()
@@ -119,6 +122,10 @@ impl<S: KeyStates> KeyDirectory for StateDirectory<S> {
 
     fn founds(&self, workspace: WorkspaceId) -> bool {
         self.states.founds(workspace)
+    }
+
+    fn founds_own_group(&self, workspace: WorkspaceId, person: &[u8; 32]) -> bool {
+        self.states.founds_own_group(workspace, *person)
     }
 
     fn reads(&self, workspace: WorkspaceId) -> bool {

@@ -792,6 +792,21 @@ async fn holds_keys_of(desktop: &Desktop, workspace: &str, readers: &str) -> boo
     )
 }
 
+/// The keys `desktop` writes the group of `readers` in `workspace` under, when it holds them: a
+/// lookup alone, as [`holds_keys_of`].
+async fn write_keys_of(
+    desktop: &Desktop,
+    workspace: &str,
+    readers: &str,
+) -> Option<collab_types::content_keys::ContentKeys> {
+    let keys = desktop
+        .service
+        .workspaces()
+        .device_keys()
+        .expect("the desktop keeps keys");
+    keys.group_keys(workspace, readers, false).await?.ok()
+}
+
 /// A copy a device keeps of a workspace made on another device founds no group of its own
 /// beside the one the person's devices hold: asked to, it refuses in words. The device the
 /// workspace was made on founds it.
@@ -1024,6 +1039,107 @@ async fn a_server_another_root_certified_reads_none_of_the_persons_workspace() {
     assert!(refused.contains("never founds"), "{refused}");
     a1.leaves().await;
     site.leaves().await;
+}
+
+/// Two devices of a coworker, in a workspace another person made, each write a record only the
+/// coworker reads at the same moment: no device of theirs made the workspace, so each may found
+/// the group their own records seal under, and both do. They settle on one group: both write
+/// under its keys.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_coworkers_two_devices_writing_privately_at_once_settle_on_one_group() {
+    const OWN: &str = "test.own";
+    let directory = tempfile::tempdir().unwrap();
+    let root_a = SigningKey::from_bytes(&[0xe1; 32]);
+    let root_b = SigningKey::from_bytes(&[0xf1; 32]);
+    let (a1_key, a1_cert) = certify(&root_a, 0xe2, DeviceCapabilities::member());
+    let (b1_key, b1_cert) = certify(&root_b, 0xf2, DeviceCapabilities::member());
+    let (b2_key, b2_cert) = certify(&root_b, 0xf3, DeviceCapabilities::member());
+    let a1 = Desktop::start(directory.path(), "a1", a1_key, a1_cert).await;
+    let b1 = Desktop::start(directory.path(), "b1", b1_key, b1_cert).await;
+    let b2 = Desktop::start(directory.path(), "b2", b2_key, b2_cert).await;
+    a1.founds().await;
+    b1.joins(a1.invitation([2; 32]).await).await;
+    b2.enters_as_member(&a1.own_address().await).await;
+    let readers = own_readers(&b1);
+    let invoker = hex::encode(b1.cert.user_public_key);
+    let mut kinds = Vec::new();
+    for desktop in [&a1, &b1, &b2] {
+        kinds.push(
+            tilo_workspace_service::workspaces::fixtures::declare_naming_kind(
+                desktop.service.workspaces(),
+                OWN,
+            ),
+        );
+    }
+    // The person who made the workspace has it run the app; the coworker's devices write into it
+    // once they read that it does.
+    tilo_workspace_service::workspaces::fixtures::runs_app(a1.service.workspaces(), WORKSPACE, OWN)
+        .await
+        .expect("the workspace runs the app");
+    for desktop in [&b1, &b2] {
+        let workspaces = desktop.service.workspaces();
+        let runs = tokio::time::timeout(Duration::from_secs(30), async {
+            while !workspaces
+                .app_versions(WORKSPACE)
+                .await
+                .unwrap_or_default()
+                .iter()
+                .any(|installed| installed.release.app == OWN)
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        assert!(
+            runs.is_ok(),
+            "the coworker's devices read the app the workspace runs"
+        );
+    }
+    let write = |desktop: &Desktop, id: &'static str| {
+        let workspaces = desktop.service.workspaces().clone();
+        let command = tilo_workspace_service::workspaces::fixtures::names_content(
+            &kinds[0],
+            id,
+            "blob",
+            &"cd".repeat(32),
+            &readers,
+            &invoker,
+        );
+        async move {
+            tilo_workspace_service::workspaces::fixtures::write_store(
+                &workspaces,
+                WORKSPACE,
+                OWN,
+                command,
+            )
+            .await
+            .expect("the coworker writes a record only they read");
+        }
+    };
+    tokio::join!(write(&b1, "from-b1"), write(&b2, "from-b2"));
+    // Both geneses met: the devices write under the keys of one group, never each under its own.
+    let one_group = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let (first, second) = tokio::join!(
+                write_keys_of(&b1, WORKSPACE, &readers),
+                write_keys_of(&b2, WORKSPACE, &readers)
+            );
+            if let (Some(first), Some(second)) = (first, second)
+                && first.same_write_key(&second)
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        one_group.is_ok(),
+        "the coworker's two devices settle on one group their own records seal under"
+    );
+    for desktop in [a1, b1, b2] {
+        desktop.leaves().await;
+    }
 }
 
 /// A holder that hears why its hold dials no holder of the workspace, and

@@ -334,4 +334,22 @@ impl KeyStates for Directory {
         };
         founder.is_some_and(|founder| self.founders.lock_recover().contains(&founder))
     }
+
+    /// The workspace's rule, read off its copy as the service keeps it: a copy it keeps itself, or
+    /// one it joined through another device.
+    fn founds_own_group(&self, workspace: WorkspaceId, person: [u8; 32]) -> bool {
+        let own: Vec<_> = self.founders.lock_recover().iter().copied().collect();
+        let Some((copy, (keeps, joined))) = self.read(workspace, |state| {
+            (
+                state.founds_own_group(&own, true, person).is_ok(),
+                state.founds_own_group(&own, false, person).is_ok(),
+            )
+        }) else {
+            return false;
+        };
+        match copy {
+            Held::Hosts => keeps,
+            Held::MemberCopy => joined,
+        }
+    }
 }

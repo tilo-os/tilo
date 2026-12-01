@@ -148,6 +148,21 @@ impl Directory {
             .flatten()
     }
 
+    /// Whether this device may found `group` when it needs its keys and no genesis reached it:
+    /// the group of one person's own reader set is founded only where the workspace's rule says
+    /// ([`KeyDirectory::founds_own_group`]); any other group by whichever of its readers first
+    /// needs its keys.
+    pub(super) fn founds_reader_group(&self, group: WorkspaceId) -> bool {
+        let Some(set) = self.groups.get(&group) else {
+            return true;
+        };
+        let mut people = set.named.people.iter();
+        match (set.named.role, people.next(), people.next()) {
+            (None, Some(person), None) => self.workspaces.founds_own_group(set.workspace, person),
+            _ => true,
+        }
+    }
+
     /// The workspace and readers of the reader set whose group `group` is, as a store keeps
     /// them; `None` for any other group.
     pub(super) fn reader_set(&self, group: WorkspaceId) -> Option<(WorkspaceId, String)> {
@@ -252,6 +267,10 @@ impl KeyDirectory for Directory {
         now: u64,
     ) -> Option<BTreeSet<Ed25519PublicKey>> {
         self.workspaces.reader_devices(workspace, named, now)
+    }
+
+    fn founds_own_group(&self, workspace: WorkspaceId, person: &[u8; 32]) -> bool {
+        self.workspaces.founds_own_group(workspace, person)
     }
 
     fn policy_epoch(&self) -> Option<u64> {

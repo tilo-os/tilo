@@ -60,6 +60,7 @@ pub(crate) mod certificate_renewal;
 mod copies;
 pub(super) mod delegates;
 mod device_rows;
+mod own_group;
 pub use copies::{
     COPY_POLICY_KEY, CopyPolicy, CopyRole, CopyStatus, HELD_COPIES_KEY, HeldCopy, HolderCopy,
     Missing, Shortfall,

@@ -68,6 +68,20 @@ impl KeyStates for OwnerDirectory {
             .unwrap_or(false)
     }
 
+    /// The workspace's rule, for this device's own enrollment: a copy it founded itself, or one it
+    /// joined through the workspace's host.
+    fn founds_own_group(&self, workspace: ModelWorkspaceId, person: [u8; 32]) -> bool {
+        self.owner
+            .with_current(workspace, |view| {
+                let own = [view.device().device_public_key];
+                Ok(view
+                    .peer()
+                    .founds_own_group(&own, view.founded_here(), person)
+                    .is_ok())
+            })
+            .unwrap_or(false)
+    }
+
     /// Announced whenever a workspace's governance moves, so a group re-checks on the change itself
     /// rather than on a clock; without the announcements the service keeps its one-second re-check.
     fn policy_epoch(&self) -> Option<u64> {
