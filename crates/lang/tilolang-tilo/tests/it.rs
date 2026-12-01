@@ -246,6 +246,7 @@ mod typst_editor;
 mod unions;
 mod upgrade;
 mod vault_package;
+mod video;
 mod video_editor;
 mod vision;
 mod weather;
