@@ -2397,9 +2397,9 @@ impl Widget for ToggleGroup {
             } else {
                 fitted
             };
-        if !self.fill {
-            self.measured_width = Some(standing);
-        }
+        // What it answers here is for the room it was offered now, never the width it keeps: a
+        // strip measured before its window has a size would otherwise pin that squeezed width
+        // and stand at the smallest press, its tabs hidden, once the room comes.
         Size {
             width: known.width.unwrap_or(standing),
             height: known

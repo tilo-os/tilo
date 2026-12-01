@@ -231,16 +231,6 @@ fn settings_tab(session: &mut Session, socket: &Path, name: &str) -> Option<([f6
 /// Press the tab `name` of workspace settings with the pointer where it is drawn, as the person
 /// does.
 fn press_tab(session: &mut Session, socket: &Path, name: &str) {
-    // The strip settles its tabs over the sheet's first frames, as the sheet comes up: the press
-    // waits for the tab to stand, as the person waits to see it.
-    for _ in 0..200 {
-        if settings_tab(session, socket, name).is_some() {
-            break;
-        }
-        session
-            .step(std::time::Duration::from_millis(16))
-            .expect("a frame");
-    }
     let ([x, y, w, h], _) = settings_tab(session, socket, name).unwrap_or_else(|| {
         let listed = crate::common::control(session, socket, &json!({"op": "list_targets"}));
         let named: Vec<&Value> = listed["targets"]
@@ -251,6 +241,10 @@ fn press_tab(session: &mut Session, socket: &Path, name: &str) {
             .collect();
         panic!("the sheet's {name} tab stands on the strip's line: {named:?}")
     });
+    assert!(
+        w > 20.0 && h > 20.0,
+        "the {name} tab stands at its own size, not squeezed: {w}×{h}"
+    );
     let pressed = crate::common::control(
         session,
         socket,
@@ -264,12 +258,28 @@ fn press_tab(session: &mut Session, socket: &Path, name: &str) {
 /// together with its page, never ahead of it.
 #[test]
 fn pressing_a_workspace_settings_tab_shows_its_page() {
+    tabs_show_their_pages(true);
+}
+
+/// Workspace settings opened before the shell has drawn a frame, as an agent or a shortcut opens
+/// them at once: the strip is laid out before its sheet has any room, and still stands with every
+/// tab at its own size, listed and pressed as after the shell drew.
+#[test]
+fn workspace_settings_opened_before_the_first_frame_list_their_tabs() {
+    tabs_show_their_pages(false);
+}
+
+/// Open workspace settings, the shell drawn first when `drawn_first`, and press People, then
+/// Emoji, checking each page shows with its tab lit.
+fn tabs_show_their_pages(drawn_first: bool) {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = crate::common::private_home();
     let socket = root.path().join("test-control.sock");
     let mut session = session(&socket);
-    // The shell is up and drawn before the person opens the settings from its bar.
-    snapshot(&mut session, &socket, &root.path().join("shell.png"));
+    if drawn_first {
+        // The shell is up and drawn before the person opens the settings from its bar.
+        snapshot(&mut session, &socket, &root.path().join("shell.png"));
+    }
     invoke(&mut session, CHROME_RESOURCE, "workspace-settings");
     let shown = |session: &Session| {
         session

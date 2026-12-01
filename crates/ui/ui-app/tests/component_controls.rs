@@ -242,6 +242,39 @@ tilo_test_env::scenario! {
         assert!(queue.take().is_empty(), "the view's own change reports nothing back");
     }
 
+    phase tabs_laid_out_before_their_room_stand_whole_once_it_comes;
+    {
+        // A sheet opened before its surface has a size lays its strip out in no room at all; the
+        // room arriving lays it out again, and every tab stands in it at its own width.
+        let queue = tilo_ui_base::Intents::default();
+        let tab = |key: &str, label: &str| Node::new("Segment", key, &queue).prop("label", text(label));
+        let mut node = Node::new("ViewTabs", "views", &queue)
+            .prop("selected", Value::Int(0))
+            .holding("tabs", tab("general", "General"))
+            .holding("tabs", tab("people", "People"))
+            .holding("tabs", tab("agents", "Agents"))
+            .holding("tabs", tab("emoji", "Emoji"))
+            .on("change");
+        let props = ViewTabsProps::from_source(&mut node).unwrap();
+        let mut host = tilo_ui_app::headless::Driver::for_root(
+            tilo_ui_app::State::new(),
+            ViewTabs::from_props("views", props),
+            (0, 0),
+            tilo_ui_base::theme::Theme::light(),
+        );
+        host.resize((900, 600)).unwrap();
+        host.relayout_at((900, 600)).unwrap();
+        let tabs = host.root::<ViewTabs>();
+        let rects: Vec<_> = (0..4).map(|i| tabs.tab_rect(i)).collect();
+        assert!(
+            rects.iter().all(|rect| rect.is_some_and(|rect| rect.width() > 20.0)),
+            "every tab stands whole once the room comes: {rects:?}, the strip {:?}",
+            tabs.get_rect()
+        );
+        let listed = Widget::accessibility(tabs).expect("the tabs describe themselves");
+        assert_eq!(listed.children.len(), 4, "every tab is one a reader and an agent reach");
+    }
+
     phase a_stepper_shows_where_it_is_and_reports_a_station_gone_back_to;
     {
         let queue = tilo_ui_base::Intents::default();
