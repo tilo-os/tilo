@@ -348,6 +348,17 @@ pub fn declared_by(app: &str, resources: &[crate::surface::Surface]) -> Vec<Show
             .into_iter()
             .map(|kind| ShownAction::app(app, kind)),
     );
+    // And each outside capability its verbs declare on the signed surface: the reach is decided
+    // with the launch (allowed, unless a grant took the app's reach back), so an effect its code
+    // queues is not left waiting on an ask a window may never answer. The surface names what its
+    // code may reach, and installing the app is the consent.
+    for resource in resources {
+        for verb in &resource.verbs {
+            for capability in &verb.outside {
+                actions.push(ShownAction::reach(app, capability));
+            }
+        }
+    }
     // And the role the person holds, which the app's code decides `require` by.
     actions.extend(ShownAction::roles());
     actions.sort();
@@ -835,6 +846,33 @@ mod tests {
             ActionKind::Read
         );
     }
+    /// An app's declared origin reach is decided with its launch: a verb that names an outside
+    /// capability on the signed surface puts that reach among the actions handed to the window,
+    /// so the device answers it (allowing it, unless a grant took the app's reach back) instead
+    /// of a window asking it later over a lane a local one never hears.
+    #[test]
+    fn a_surfaces_declared_reach_is_decided_with_the_launch() {
+        use crate::surface::Surface;
+        let surface: Surface = serde_json::from_value(serde_json::json!({
+            "kind": "video",
+            "label": "Video",
+            "version": 1,
+            "verbs": [{
+                "id": "search",
+                "kind": "outside",
+                "outside": ["youtube.search"],
+            }],
+        }))
+        .expect("a surface naming its reach");
+        let actions = declared_by("so.tilo.tube", std::slice::from_ref(&surface));
+        assert!(
+            actions
+                .iter()
+                .any(|action| action.reached() == Some(("so.tilo.tube", "youtube.search"))),
+            "the app's declared origin reach is among the actions decided with its launch"
+        );
+    }
+
     /// Whether an app reaches outside is the workspace's say over the app, answered only by its
     /// own question: a denial of the app's whole outside reach refuses every capability, one
     /// naming a capability refuses that one alone, and the person's answer for the app's outside

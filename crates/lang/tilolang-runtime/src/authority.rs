@@ -60,6 +60,25 @@ pub struct ActionTarget {
     pub kind: String,
 }
 
+/// What an authority says of an app's outside reach: whether the effect its code queued may go,
+/// or the words a person reads for why it stays. A decided ask is a refusal in words until a real
+/// ask path exists, so an effect neither waits forever nor refuses silently.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// It may go, and reaches the sink.
+    Allowed,
+    /// It stays, and this is what the person reads.
+    Refused(String),
+}
+
+impl Reach {
+    /// Whether the effect may go.
+    #[must_use]
+    pub fn allows(&self) -> bool {
+        matches!(self, Self::Allowed)
+    }
+}
+
 pub trait Authority {
     /// `chain` is the authorship chain, outermost first: each code author between the
     /// invoker and the action. It is empty for a call made straight by an actor.
@@ -108,8 +127,12 @@ pub trait Authority {
     /// rather than when it is queued. An entry the workspace does not let the app carry out
     /// settles as refused, and never reaches the sink. `None` while whoever decides it has not
     /// said yet: the entry stays queued until they do.
-    fn may_reach(&self, _app: &str, _capability: &str) -> Option<bool> {
-        Some(true)
+    /// What `app` may do with the outside effect `capability` (`smtp.send`) that its code queued:
+    /// the workspace's say, judged when the effect is carried out rather than when it is queued.
+    /// [`Reach::Refused`] carries the words a person reads. `None` while whoever decides it has
+    /// not said yet: the entry stays queued until they do.
+    fn may_reach(&self, _app: &str, _capability: &str) -> Option<Reach> {
+        Some(Reach::Allowed)
     }
 
     /// The role `who` holds in the workspace, where whoever decides here said it: `Some(None)`

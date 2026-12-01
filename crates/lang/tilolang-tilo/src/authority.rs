@@ -28,6 +28,7 @@ use tilo_action_policy::{
 };
 use tilo_member_types::MemberId;
 use tilolang_runtime::meta::Meta;
+use tilolang_runtime::authority::Reach;
 use tilolang_runtime::{ActionInfo, Actor, Authority, Decision, ModuleHash, Refusal};
 
 use crate::meta::{MetaExt as _, action_kind};
@@ -306,32 +307,44 @@ impl Authority for TiloAuthority {
     /// the workspace naming the app denies it reaching outside. An app this host does not know,
     /// or a capability its package does not declare, is carried out nowhere; a member who revokes
     /// the app's outside reach stops what it queued from going. A window keeps no grants: its
-    /// device says, and until it has, the effect waits.
-    fn may_reach(&self, app: &str, capability: &str) -> Option<bool> {
+    /// device says, and until it has, the effect waits. A decided ask is a refusal in words until
+    /// a real ask path exists, so an effect neither waits forever nor refuses silently.
+    fn may_reach(&self, app: &str, capability: &str) -> Option<Reach> {
+        let denied = format!("this workspace does not let {app} use {capability}, so nothing went out");
         let state = self.state.borrow();
         if !state
             .outside
             .get(app)
             .is_some_and(|declared| declared.contains(capability))
         {
-            return Some(false);
+            return Some(Reach::Refused(denied));
         }
         drop(state);
         let Some(access) = (self.access)() else {
             return match &*self.verdicts.borrow() {
-                Some(verdicts) => verdicts(
-                    &tilo_actions::shown::ShownAction::reach(app, capability).node,
-                    tilo_action_types::ActionKind::Outside,
-                )
-                .map(|verdict| verdict.answer() == Answer::Allow),
-                None => Some(true),
+                Some(verdicts) => {
+                    verdicts(
+                        &tilo_actions::shown::ShownAction::reach(app, capability).node,
+                        tilo_action_types::ActionKind::Outside,
+                    )
+                    .map(|verdict| match verdict.answer() {
+                        Answer::Allow => Reach::Allowed,
+                        // The real ask path is a later diff: until then the ask is a refusal in
+                        // words, so the effect does not wait with nothing on screen.
+                        Answer::Ask => Reach::Refused(format!(
+                            "{app} needs your OK to use {capability}"
+                        )),
+                        Answer::Deny => Reach::Refused(denied),
+                    })
+                }
+                None => Some(Reach::Allowed),
             };
         };
         let earlier = crate::schema::earlier_ids();
         let cx = Context::at_time(tilo_clock::wall()).with_earlier_ids(&earlier);
         let node = TreePath::workspace(access.workspace()).app(app.to_owned());
         Some(
-            !access
+            if access
                 .policy
                 .grants
                 .iter()
@@ -340,7 +353,12 @@ impl Authority for TiloAuthority {
                     tilo_action_policy::roles::outside_denial_stops(grant, app, capability)
                         && grant.is_live(&cx)
                         && cx.covers(&grant.node, &node)
-                }),
+                })
+            {
+                Reach::Refused(denied)
+            } else {
+                Reach::Allowed
+            },
         )
     }
 
@@ -989,20 +1007,40 @@ mod tests {
         };
         let one = with(vec![deny(&format!("outside:{APP}:smtp.send"))]);
         assert_eq!(
-            one.may_reach(APP, "smtp.send"),
+            one.may_reach(APP, "smtp.send").map(|r| r.allows()),
             Some(false),
             "the denied one stops"
         );
         assert_eq!(
-            one.may_reach(APP, "imap.search"),
+            one.may_reach(APP, "imap.search").map(|r| r.allows()),
             Some(true),
             "the app's other capability still goes"
         );
         let whole = with(vec![deny("mail-denied")]);
-        assert_eq!(whole.may_reach(APP, "smtp.send"), Some(false));
-        assert_eq!(whole.may_reach(APP, "imap.search"), Some(false));
+        assert_eq!(whole.may_reach(APP, "smtp.send").map(|r| r.allows()), Some(false));
+        assert_eq!(whole.may_reach(APP, "imap.search").map(|r| r.allows()), Some(false));
         // A capability no package declared never goes, granted or not.
-        assert_eq!(with(Vec::new()).may_reach(APP, "music.stream"), Some(false));
+        assert_eq!(with(Vec::new()).may_reach(APP, "music.stream").map(|r| r.allows()), Some(false));
+    }
+
+    /// A decided ask neither waits nor refuses silently: until a real ask path exists it is a
+    /// refusal in words, naming the capability the person must OK.
+    #[test]
+    fn a_decided_ask_is_a_refusal_in_words() {
+        let authority = TiloAuthority::new(Actor::from(MemberId::person(PERSON)), || None);
+        authority.state.borrow_mut().outside.insert(
+            APP.to_owned(),
+            ["youtube.search".to_owned()].into_iter().collect(),
+        );
+        authority.set_verdicts(Rc::new(|_, _| {
+            Some(tilo_actions::shown::ActionVerdict::AsksFirst)
+        }));
+        assert_eq!(
+            authority.may_reach(APP, "youtube.search"),
+            Some(Reach::Refused(format!(
+                "{APP} needs your OK to use youtube.search"
+            )))
+        );
     }
 
     #[test]

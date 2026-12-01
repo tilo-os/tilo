@@ -2406,22 +2406,21 @@ impl Runtime {
         settle: &ChangeNote,
         report: &mut SettleReport,
     ) -> Result<bool, RuntimeError> {
-        let Some(reaches) = self.core.authority.may_reach(&entry.app, &entry.capability) else {
+        let Some(reach) = self.core.authority.may_reach(&entry.app, &entry.capability) else {
             return Ok(false);
         };
-        if !reaches {
-            let reason = format!(
-                "this workspace does not let {} use {}, so nothing went out",
-                entry.app, entry.capability
-            );
-            self.core.store.borrow_mut().settle_effect(
-                entry,
-                &crate::store::Settled::Rejected(reason.clone()),
-                settle,
-            )?;
-            report.failed.push((entry.id.clone(), reason));
-        }
-        Ok(reaches)
+        // A decided ask is a refusal in words until a real ask path exists, so an effect never
+        // waits forever with nothing on screen nor refuses silently.
+        let crate::authority::Reach::Refused(reason) = reach else {
+            return Ok(true);
+        };
+        self.core.store.borrow_mut().settle_effect(
+            entry,
+            &crate::store::Settled::Rejected(reason.clone()),
+            settle,
+        )?;
+        report.failed.push((entry.id.clone(), reason));
+        Ok(false)
     }
 
     /// Carry the queued outside effects out (convergence.md, "What people see"). An entry is
