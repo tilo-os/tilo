@@ -602,8 +602,14 @@ impl ViewInstance {
     #[must_use]
     pub fn event_action(&self, key: &str, event: &str) -> Option<ActionRef> {
         let node = self.live.find(key)?;
-        let retained = node.events.get(event)?;
-        match self.core.frames.borrow().retained(*retained) {
+        self.held_action(*node.events.get(event)?)
+    }
+
+    /// The action reference the retained event `held` applies, as the view attached it: what a
+    /// walk of the tree reads without looking the node it stands on up again.
+    #[must_use]
+    pub fn held_action(&self, held: crate::handles::Retained) -> Option<ActionRef> {
+        match self.core.frames.borrow().retained(held) {
             Some(Value::Action(aref)) => Some(aref.clone()),
             _ => None,
         }

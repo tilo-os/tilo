@@ -124,6 +124,39 @@ fn an_item_a_view_draws_through_show_is_published_while_drawn_and_let_go_when_it
     );
 }
 
+/// A record a control the view draws acts on is shown by that control: the window publishes the
+/// record with its own actions while it draws it, though the view shows no page of it. A press at
+/// the control runs that action on that record, so the dispatch must be offered it.
+#[test]
+fn a_record_a_drawn_control_acts_on_is_published_with_its_action() {
+    let directory = Rc::new(RefCell::new(tilolang_process::testing::Directory::default()));
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/window/drawn");
+    let (app, bundle) = shipped(&fixture);
+    let (mut host, mut window, sent, _inbox, _route) = running_with("ada", &app, bundle, directory);
+    settle(&mut host, &mut window);
+    let item = items_under(&sent, &app)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| {
+            panic!(
+                "the record the drawn control acts on is in the surface the window offers: {:?}",
+                published(&sent)
+            )
+        });
+    let hosted = host.instances().next().expect("the instance runs");
+    let offered: Vec<&ui::tilo_actions::ActionAddress> = hosted
+        .published()
+        .iter()
+        .map(|descriptor| &descriptor.address)
+        .filter(|address| address.resource == item)
+        .collect();
+    assert!(
+        offered.iter().any(|address| address.action == "touch"),
+        "the record the drawn control acts on offers the action its press runs, by its own \
+         address: {offered:?}"
+    );
+}
+
 #[test]
 fn a_shown_resources_row_is_still_a_call_the_workspace_may_refuse() {
     let directory = Rc::new(RefCell::new(tilolang_process::testing::Directory::default()));

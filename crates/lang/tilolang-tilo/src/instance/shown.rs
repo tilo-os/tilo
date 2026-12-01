@@ -13,7 +13,7 @@ use tilo_render_protocol::patch::Level;
 
 use super::{Instance, Shown};
 use crate::naming::resource_id;
-use crate::runtime::{ResourceRef, UiNode, Value};
+use crate::runtime::{ResourceRef, UiNode, Value, ViewInstance};
 
 impl Instance {
     /// The root view and, when a row went somewhere, the detail view.
@@ -55,7 +55,7 @@ impl Instance {
             for path in view.shown_refs() {
                 out.insert(resource_id(&self.app, &path));
             }
-            referents(view.tree(), &self.app, &mut out);
+            referents(&view, view.tree(), &self.app, &mut out);
         }
         // The facts page says of its resource what its fields hold: the resource is what the
         // window shows.
@@ -127,13 +127,26 @@ impl Instance {
     }
 }
 
-/// Every resource the props of `node` and its children refer to, as the app publishes it.
-fn referents(node: &UiNode, app: &str, out: &mut BTreeSet<String>) {
+/// Every resource the props of `node` and its children refer to, and every record a control the
+/// view draws runs an action on, as the app publishes them: a control that acts on a record
+/// shows it, so the window's surface offers the action the press runs.
+fn referents(view: &ViewInstance, node: &UiNode, app: &str, out: &mut BTreeSet<String>) {
     for value in node.props.values() {
         referred(value, app, out);
     }
+    // What each event runs, on the record the view gave it: the address a press of the control
+    // makes ([`crate::instance::press::address`]). A reading of another app's record names that
+    // app's address, which this window publishes nothing of.
+    for held in node.events.values() {
+        let Some(action) = view.held_action(*held) else {
+            continue;
+        };
+        if let Some(Value::Ref(target)) = action.acting().args.first() {
+            out.insert(crate::call::address_of(app, &target.target));
+        }
+    }
     for child in &node.children {
-        referents(child, app, out);
+        referents(view, child, app, out);
     }
 }
 
