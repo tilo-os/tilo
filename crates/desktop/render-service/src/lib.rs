@@ -27,6 +27,8 @@ pub mod broker;
 pub mod buffers;
 #[cfg(target_os = "linux")]
 mod confine;
+#[cfg(target_os = "linux")]
+mod gbm;
 mod gpu;
 #[cfg(target_os = "linux")]
 pub mod host;

@@ -28,7 +28,8 @@ workspace-hack = { version = "0.1" }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
+# libgbm, loaded when a render node is opened (src/gbm.rs).
+libloading = "0.8"
 rustix = { workspace = true, features = ["event", "fs", "mm", "net", "process", "std", "time"] }
 libc.workspace = true
 tilo-sandbox-core = { path = "../../platform/sandbox-core" }

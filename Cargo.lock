@@ -19937,8 +19937,8 @@ dependencies = [
 name = "tilo-render-service"
 version = "0.1.0"
 dependencies = [
- "gbm",
  "libc",
+ "libloading 0.8.9",
  "pollster",
  "rustix 1.1.6",
  "serde",

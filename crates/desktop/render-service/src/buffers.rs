@@ -136,7 +136,7 @@ pub const WL_SHM_XRGB8888: u32 = 1;
 
 /// What allocates dma-bufs on a render node.
 #[cfg(target_os = "linux")]
-pub type Allocator = gbm::Device<std::fs::File>;
+pub type Allocator = crate::gbm::Device;
 
 /// An allocator on the render node at `path` (`/dev/dri/renderD128`).
 ///
@@ -149,7 +149,7 @@ pub fn allocator(path: &std::path::Path) -> std::io::Result<Allocator> {
         .read(true)
         .write(true)
         .open(path)?;
-    gbm::Device::new(file)
+    crate::gbm::Device::new(file)
 }
 
 /// Where one buffer's pixels are.
@@ -165,7 +165,7 @@ pub struct Dmabuf {
     /// The import aliasing the allocation; dropped before it.
     pub target: tilo_ui_render::dmabuf_import::ImportedRenderTarget,
     pub fd: OwnedFd,
-    _bo: gbm::BufferObject<()>,
+    _bo: crate::gbm::BufferObject,
 }
 
 #[cfg(target_os = "linux")]
@@ -272,9 +272,9 @@ impl BufferSet {
         generation: u32,
     ) -> Result<Self, BufferError> {
         let gbm_format = if format.fourcc == DRM_FORMAT_XBGR8888 {
-            gbm::Format::Xbgr8888
+            crate::gbm::FORMAT_XBGR8888
         } else {
-            gbm::Format::Abgr8888
+            crate::gbm::FORMAT_ABGR8888
         };
         let mut buffers = Vec::with_capacity(BUFFERS);
         let mut planes = Vec::with_capacity(BUFFERS);
@@ -283,21 +283,7 @@ impl BufferSet {
             // buffer by its flag alone: NVIDIA's GBM refuses one with
             // `RENDERING` as well, though the GPU draws into it.
             let bo = allocator
-                .create_buffer_object_with_modifiers2::<()>(
-                    width,
-                    height,
-                    gbm_format,
-                    [gbm::Modifier::Linear].into_iter(),
-                    gbm::BufferObjectFlags::RENDERING,
-                )
-                .or_else(|_| {
-                    allocator.create_buffer_object::<()>(
-                        width,
-                        height,
-                        gbm_format,
-                        gbm::BufferObjectFlags::LINEAR,
-                    )
-                })
+                .linear_buffer((width, height), gbm_format, crate::gbm::USE_LINEAR)
                 .map_err(|error| BufferError::Allocate(error.to_string()))?;
             let fd = bo
                 .fd_for_plane(0)
