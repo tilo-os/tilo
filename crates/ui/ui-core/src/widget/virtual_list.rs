@@ -107,6 +107,10 @@ enum FitShown {
     Band(f64, f64),
 }
 
+/// The least height the list measures a row at, and lays it out at
+/// ([`VirtualRows::place_rows`]): a row that draws nothing yet still has a place in the column.
+pub(super) const ROW_FLOOR: f64 = 1.0;
+
 fn px(value: f64) -> f32 {
     #[allow(
         clippy::cast_possible_truncation,
@@ -2335,7 +2339,7 @@ impl Widget for VirtualRows {
                 self.viewport.item_height(index).map(f64::to_bits),
                 self.viewport.content_extent().to_bits(),
             );
-            let shown = self.grown_height(index, &key, height.max(1.0), true);
+            let shown = self.grown_height(index, &key, height.max(ROW_FLOOR), true);
             self.viewport.measure(index, key, shown);
             moved |= before
                 != (
@@ -2496,7 +2500,7 @@ impl Widget for VirtualRows {
             };
             let first = !self.viewport.is_measured(&key);
             let before = geometry(&self.viewport);
-            let shown = self.grown_height(index, &key, height.max(1.0), first);
+            let shown = self.grown_height(index, &key, height.max(ROW_FLOOR), first);
             self.viewport.measure(index, key, shown);
             remeasured |= geometry(&self.viewport) != before && (shown - height).abs() > 0.25;
         }

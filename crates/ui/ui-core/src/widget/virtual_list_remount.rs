@@ -7,8 +7,8 @@ use std::ops::Range;
 use taffy::style_helpers::length;
 use taffy::{Dimension, NodeId};
 
-use super::px;
 use super::{ListKey, VirtualRows};
+use super::{ROW_FLOOR, px};
 use tilo_ui_base::widget::Remount;
 use tilo_ui_base::widget::layout::Styles;
 
@@ -185,6 +185,10 @@ impl VirtualRows {
                 bottom: length(0.0_f32),
             };
             style.size.width = Dimension::auto();
+            // The list measures a row at least a pixel tall (one not drawn yet comes to none):
+            // laid as tall as it is measured, the rows end where the list's heights say, and a
+            // list as tall as its rows settles rather than remounting them on every pass.
+            style.min_size.height = Dimension::length(px(ROW_FLOOR));
             if style != *current {
                 let _ = taffy.set_style_of(child, style);
             }

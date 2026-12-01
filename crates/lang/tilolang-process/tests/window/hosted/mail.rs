@@ -2888,6 +2888,48 @@ fn a_message_written_with_no_account_is_kept_and_sends_once_one_is_added() {
     );
 }
 
+// USER REQUIREMENT: a message delivered from outside, with no account yet, is read where the
+// person finds it: the window opens on its drafts, and choosing Recovered mail in the sidebar
+// shows the message there.
+#[test]
+fn a_delivered_message_shows_in_recovered_mail_with_no_account() {
+    let _settled = ui::motion::testing::settled();
+    let connector = MailConnector::new(Vec::new);
+    let mut session = connector.window_live();
+    session.settle();
+    let root = session.mail_root();
+    session.call(
+        "deliver_message",
+        &root,
+        &json!({
+            "from": "Grace Hopper <grace@navy.example>", "to": "Office <office@company.example>",
+            "subject": "Quarterly invoices", "body": "Please confirm the totals by Friday.",
+            "date": "2026-11-12T09:30:00Z", "folder": "inbox",
+            "message_id": "invoices-q3@navy.example",
+        }),
+    );
+    session.settle();
+
+    let identity = session.identity_named("Recovered mail");
+    assert!(
+        session
+            .window
+            .app()
+            .press_window_control(&identity, ui::window_targets::TargetAction::Activate),
+        "the window presses the Recovered mail it lists"
+    );
+    session.settle();
+    let shown: Vec<String> = session
+        .controls()
+        .into_iter()
+        .map(|control| control.name)
+        .collect();
+    assert!(
+        shown.iter().any(|name| name.contains("Grace Hopper")),
+        "Recovered mail lists the delivered message: {shown:?}"
+    );
+}
+
 // USER REQUIREMENT: with no account yet, the bar's New message opens the composer of the message
 // it made, where the person writes it. A press of the app's primary action opens what it made.
 #[test]
