@@ -324,8 +324,8 @@ fn a_call_that_stops_for_the_persons_yes_after_it_was_taken_asks_them() {
     let standing = tilo_test_env::wait_for("Scout reads its call", || device.standing(&call));
     assert!(
         matches!(
-            standing,
-            InvocationUpdate::Progress { phase, .. } if phase == asked::ASKED_PHASE
+            &standing,
+            InvocationUpdate::Progress { phase, .. } if phase.as_str() == asked::ASKED_PHASE
         ),
         "Scout reads that it is asked, not that it failed: {standing:?}"
     );
