@@ -1060,22 +1060,74 @@ struct Tee;
 
 impl std::io::Write for Tee {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        // The site's record is kept first, and its lock let go before the stderr lock is taken:
+        // another logging path may keep the one while it waits on the other, and holding both in
+        // turn is the inversion that hangs the session loop. The stderr lock is held for its one
+        // write alone, and never while anything else is awaited.
+        {
+            let mut held = SITE_LOG
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            held.extend_from_slice(bytes);
+            let excess = held.len().saturating_sub(SITE_LOG_KEEP);
+            if excess > 0 {
+                held.drain(..excess);
+            }
+        }
         let mut stderr = std::io::stderr().lock();
         stderr.write_all(bytes)?;
         stderr.flush()?;
-        let mut held = SITE_LOG
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        held.extend_from_slice(bytes);
-        let excess = held.len().saturating_sub(SITE_LOG_KEEP);
-        if excess > 0 {
-            held.drain(..excess);
-        }
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
         std::io::stderr().lock().flush()
+    }
+}
+
+#[cfg(test)]
+mod tee_tests {
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        reason = "test fixtures: a failed step is the assertion"
+    )]
+
+    use std::io::Write as _;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::{SITE_LOG, Tee};
+
+    /// The site's log and this process's stderr are taken in one order and never nested: a thread
+    /// keeping the site's log while it takes stderr, beside a writer logging through [`Tee`], must
+    /// not deadlock. The writer keeps its record first and lets that lock go before it waits on
+    /// stderr, so the keeper's stderr is free by the time it asks for it.
+    #[test]
+    fn a_writer_takes_the_site_log_and_stderr_one_after_the_other() {
+        let (ready, ack) = mpsc::channel();
+        let (finished, done) = mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let guard = SITE_LOG
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            ready.send(()).expect("the tee starts");
+            std::thread::sleep(Duration::from_millis(50));
+            let mut stderr = std::io::stderr().lock();
+            let _ = stderr.write_all(b"");
+            drop(stderr);
+            drop(guard);
+        });
+        ack.recv().expect("the holder keeps the site's log");
+        let logger = std::thread::spawn(move || {
+            let mut tee = Tee;
+            let _ = tee.write_all(b"a line through the tee\n");
+            finished.send(()).expect("the tee is done");
+        });
+        done.recv_timeout(Duration::from_secs(5))
+            .expect("the tee finishes instead of waiting on the holder's log and stderr in turn");
+        logger.join().expect("the tee thread ends");
+        holder.join().expect("the holder thread ends");
     }
 }
 
