@@ -1138,15 +1138,22 @@ impl HostedWindow {
             }
             return true;
         }
-        // An instance that hung up sends nothing more: nothing is left to wait for.
-        let Some(watch) = connected.watch.as_ref().filter(|watch| !watch.gone()) else {
+        let Some(watch) = connected.watch.as_ref() else {
             return false;
         };
-        watch.woke.wait(None);
+        // An instance that hung up before this pass sends nothing more: nothing is left to wait
+        // for, and it is read as hung up below rather than waited on. One that hangs up while
+        // the window waits is found the same way when the wait returns.
+        let gone = if watch.gone() {
+            true
+        } else {
+            watch.woke.wait(None);
+            watch.gone()
+        };
         // The instance hung up without a view: the window says so rather than waiting for one
         // that will never come. What it sent before it went is read first: a session that
         // refused it said why ([`tilo_render_protocol::patch::ToUi::NotStarted`]).
-        if watch.gone() {
+        if gone {
             connected.view.receive();
             connected
                 .view
