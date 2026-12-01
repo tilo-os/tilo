@@ -1168,7 +1168,6 @@ d-qe5s5jlf = Projekt head
     .w-open-a-terminal = Ein Terminal öffnen
 
 d-744hb56m = Projekt
-    .w-no-files-yet-a-project-starts = Noch keine Dateien: a project starts with its first file
     .w-unsaved = Ungespeichert
     .w-changed-on-disk = Auf der Platte geändert
     .w-file = Datei
