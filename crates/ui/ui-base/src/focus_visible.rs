@@ -8,6 +8,9 @@ use winit::event::{ElementState, WindowEvent};
 
 thread_local! {
     static POINTER_LAST: Cell<bool> = const { Cell::new(false) };
+    /// The built-in screen reader is on: it draws no cursor of its own, so the ring is where a
+    /// person who also sees the screen follows it, whatever input moved the focus.
+    static READER_ON: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Note `event`: a key press makes focus visible, a pointer press or a touch hides it.
@@ -55,11 +58,18 @@ pub fn hide() {
     POINTER_LAST.with(|last| last.set(true));
 }
 
-/// Whether a focus ring should show now: the last focusing input was the keyboard (or there has been
-/// none yet).
+/// The built-in screen reader is on (`on`) or off: while it is on the ring shows whatever input
+/// moved the focus, a reader's double tap on touch included, since the reader draws no cursor of
+/// its own. Like [`note`], it holds for every window this thread hosts.
+pub fn reader(on: bool) {
+    READER_ON.with(|reader| reader.set(on));
+}
+
+/// Whether a focus ring should show now: the screen reader is on, or the last focusing input was
+/// the keyboard (or there has been none yet).
 #[must_use]
 pub fn shown() -> bool {
-    !POINTER_LAST.with(Cell::get)
+    READER_ON.with(Cell::get) || !POINTER_LAST.with(Cell::get)
 }
 
 #[cfg(test)]

@@ -165,3 +165,30 @@ fn a_tap_shows_no_ring_and_a_key_shows_one() {
         );
     }
 }
+
+/// The built-in screen reader draws no cursor of its own, so the focus ring is where a person who
+/// reads the screen too follows it: with the reader on, a touch window and a press that places
+/// focus both keep the ring, and turning the reader off hides it again until a key brings it back.
+#[test]
+fn a_screen_reader_rings_the_focus_whatever_moved_it() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut driver = window(InteractionEnvironment::TOUCH);
+    driver.app_mut().set_screen_reader_enabled(true);
+    assert!(
+        focus_visible::shown(),
+        "with the reader on, a finger's window rings its focus"
+    );
+    let (x, y) = centre(&driver, "one");
+    driver.click_at(x, y);
+    assert_eq!(focused_name(&driver), "One", "the press places focus");
+    assert!(
+        focus_visible::shown(),
+        "with the reader on, the focus a press placed rings"
+    );
+
+    driver.app_mut().set_screen_reader_enabled(false);
+    assert!(
+        !focus_visible::shown(),
+        "with the reader off, the press's focus rings nothing again"
+    );
+}

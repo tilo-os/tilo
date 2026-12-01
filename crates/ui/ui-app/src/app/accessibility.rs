@@ -209,6 +209,7 @@ impl App {
             }
             _ => {}
         }
+        tilo_ui_base::focus_visible::reader(enabled);
     }
 
     /// Turn the screen reader on or off at `settings`' rate and voice, for a
@@ -350,6 +351,7 @@ impl App {
     #[doc(hidden)]
     pub fn set_screen_reader(&mut self, reader: Option<tilo_ui_base::screen_reader::ScreenReader>) {
         let _entry = self.enter_wake_scope();
+        tilo_ui_base::focus_visible::reader(reader.is_some());
         self.accessibility.screen_reader = reader;
     }
 

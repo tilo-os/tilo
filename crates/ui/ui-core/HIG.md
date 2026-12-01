@@ -1296,7 +1296,7 @@ these intents (`colors.intent`):
 |---|---|---|
 | inverted | `intent.inverted` / `inverted_hover` + `intent.on_inverted` | a primary action, a switch that is on, a checked box, a slider's filled track, a progress fill |
 | selection | `intent.selection` / `lift_on(ground, t)` | a selected row, tab, segment or item, and a menu's armed row at the overlay step (§9.3) |
-| your colour | `intent.you` (= `border_focus`) | the keyboard focus ring (never focus a click gave), the text caret, selection handles, a drop or insertion indicator |
+| your colour | `intent.you` (= `border_focus`) | the keyboard focus ring (never focus a click or tap gave, except while the built-in screen reader is on: it draws no cursor of its own, so the ring shows the focus whatever moved it), the text caret, selection handles, a drop or insertion indicator |
 | selection tint | `intent.selection_tint` | the text-selection highlight (your colour, translucent) |
 | status | `semantic.{danger, warning, success, info}` | status only, muted (chroma at most 0.13), never decoration. A destructive button is danger ink on a wash of the danger hue, filled solid only inside the confirmation step |
 | presence | `presence.of_rgb(user_color(id))`, `presence.get(slot)`, `presence.series(i)` | a member's cursor, selection, avatar and attribution; chart and tag series |
