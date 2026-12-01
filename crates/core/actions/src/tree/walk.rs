@@ -1993,7 +1993,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             // under, whose title it may share.
             let mut named = siblings.clone();
             named.extend(previous.clone());
-            written = format!("{written}/{}", node.name(&named));
+            written = format!("{written}/{}", node.found_name(&named));
             previous = Some(node.clone());
         }
         Ok(Resolved {

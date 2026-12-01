@@ -452,6 +452,13 @@ fn an_agent_finds_the_appearance_page_and_lists_its_settings_with_their_values()
         let (listed, failed) =
             host::said(&agent.tool("tilo_ls", &json!({"path": APPEARANCE})).await);
         assert!(
+            listed
+                .lines()
+                .next()
+                .is_some_and(|header| header.starts_with(&format!("{APPEARANCE}  ("))),
+            "the listing is headed by the path the page was found at: {listed}"
+        );
+        assert!(
             !failed
                 && listed
                     .lines()
