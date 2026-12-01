@@ -3504,7 +3504,7 @@ impl super::at_root::RootKept for RootIn {
         let scope =
             tilo_user_identity::AgentScope::parse(workspace).and_then(|scope| match scope {
                 tilo_user_identity::AgentScope::Workspace(id) => {
-                    Some(tilo_user_identity::AgentScope::agent_in(id, agent))
+                    Some(tilo_user_identity::AgentScope::of_key_in(id, &key, agent))
                 }
                 _ => None,
             });

@@ -624,7 +624,9 @@ impl tilo_app_host::agents::agent_keys::AgentGrants for GrantsOf {
         let copies = workspaces.copies().clone();
         // An agent that is the key itself names no agent of the person's: its key is let into
         // the workspace as itself.
-        let asked = if tilo_member_types::key_of_agent(agent) == Some(grant) {
+        let asked = if let AgentScope::Workspace(_) =
+            AgentScope::of_key_in(*workspace.as_uuid().as_bytes(), &grant, agent)
+        {
             KeyAsked::Itself(workspace)
         } else {
             KeyAsked::For(tilo_device_identity::login::KeyFor::Agent(

@@ -295,6 +295,17 @@ impl AgentScope {
         })
     }
 
+    /// What `key` acting as `agent` reaches in `workspace`: a key acting as itself names no
+    /// agent and reaches the workspace as itself; a named agent's key acts as that agent there.
+    #[must_use]
+    pub fn of_key_in(workspace: [u8; 16], key: &[u8; 32], agent: &str) -> Self {
+        if collab_types::workspace_grant::key_of_agent(agent) == Some(*key) {
+            Self::Workspace(workspace)
+        } else {
+            Self::agent_in(workspace, agent)
+        }
+    }
+
     /// What an [`AgentScope::AgentHash`] grant names an agent by: the hash of its id.
     #[must_use]
     pub fn agent_of(agent: &str) -> [u8; 32] {

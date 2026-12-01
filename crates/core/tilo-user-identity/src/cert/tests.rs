@@ -2227,3 +2227,45 @@ tilo_test_env::scenario! {
         assert!(revoked(host.device_public_key).refuses(&placed));
     }
 }
+
+/// A key acting as itself reaches its workspace as itself, though its id is longer than any
+/// agent's id may be; a named agent's key acts as that agent. Both certificates encode.
+#[test]
+fn of_key_in_tells_a_key_acting_as_itself_from_a_named_agent() {
+    let workspace = [7u8; 16];
+    let key = [9u8; 32];
+    let itself = collab_types::workspace_grant::key_agent_id(&key);
+    assert!(
+        itself.len() > 64,
+        "a key's own id is longer than an agent's id may be"
+    );
+    let plain = AgentScope::of_key_in(workspace, &key, &itself);
+    assert_eq!(plain, AgentScope::Workspace(workspace));
+    let named = AgentScope::of_key_in(workspace, &key, "scribe");
+    assert_eq!(named, AgentScope::agent_in(workspace, "scribe"));
+    // Another key's own id names an agent other than this key.
+    let other = collab_types::workspace_grant::key_agent_id(&[8u8; 32]);
+    assert!(
+        AgentScope::of_key_in(workspace, &key, &other)
+            .agent_grant()
+            .is_some()
+    );
+    for scope in [plain, named] {
+        let (root, user) = UserIdentity::generate("Bob", 1_720_000_000_000_000_000);
+        let mut cert = DeviceCert {
+            user_public_key: user.public_key,
+            device_public_key: key,
+            device_label: "agent".to_owned(),
+            capabilities: DeviceCapabilities::agent_grant(scope.clone()),
+            issued_at_ns: 1_720_000_000_000_000_200,
+            expires_at_ns: Some(1_720_000_000_000_000_200 + MAX_AGENT_GRANT_LIFETIME_NS),
+            signature: [0u8; 64],
+            issuer: None,
+        };
+        sign_device_cert(&mut cert, &root).unwrap();
+        let bytes = crate::canonical::canonical_bytes(&cert).unwrap();
+        let read = crate::canonical::from_canonical_bytes::<DeviceCert>(&bytes).unwrap();
+        assert_eq!(read.capabilities.agent, Some(scope));
+        verify_device_cert(&read).unwrap();
+    }
+}
