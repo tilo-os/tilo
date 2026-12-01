@@ -4,18 +4,17 @@
 
 use crate::change_marks::TestApp;
 use crate::change_marks::{at_rest as settle, flattened, menu_items, right_click};
-use tilolang_process::window::app::TlApp;
 
 const DESKTOP: (u32, u32) = (1280, 800);
 
 /// The board with its release scenario staged: three columns with cards in each.
-fn staged() -> TestApp<TlApp> {
+fn staged() -> TestApp {
     crate::change_marks::staged("board", "a release board", DESKTOP)
 }
 
 /// The controls bound to an action the window does not publish: the live host refuses to
 /// publish any action while one is.
-fn stale_bindings(app: &mut TestApp<TlApp>) -> Vec<String> {
+fn stale_bindings(app: &mut TestApp) -> Vec<String> {
     app.harness()
         .native_app_audit()
         .issues
@@ -27,7 +26,7 @@ fn stale_bindings(app: &mut TestApp<TlApp>) -> Vec<String> {
 
 /// Where the card titled `title` is drawn, `[x, y, width, height]`: a card is its row, which
 /// says what the card stands for.
-fn card_rect(app: &mut TestApp<TlApp>, title: &str) -> [f64; 4] {
+fn card_rect(app: &mut TestApp, title: &str) -> [f64; 4] {
     let snapshot = app.harness().inspection();
     let all = snapshot.root.nodes();
     all.iter()

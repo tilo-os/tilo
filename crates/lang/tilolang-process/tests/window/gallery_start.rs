@@ -9,7 +9,6 @@ use std::process::Command;
 
 use crate::change_marks::TestApp;
 use tilo_test_env::SpawnUnderEnvLock;
-use tilolang_process::window::app::TlApp;
 use ui::tilo_resource::profiling::observe;
 
 /// The profile a started process opens, when it is one ([`start`]).
@@ -88,11 +87,11 @@ fn started(profile: &Path) {
         .with_writer(std::io::stderr)
         .try_init();
     crate::support::installed("gallery");
-    let (app, opening) = observe(|| TestApp::<TlApp>::open_data_dir(profile));
+    let (app, opening) = observe(|| TestApp::open_data_dir(profile));
     let mut app = app.expect("the gallery opens");
     // What the window reads off the frame lands, and its pages are listed, as they are by the
     // time a person closes the window or the process is killed.
-    let listed = |app: &mut TestApp<TlApp>| {
+    let listed = |app: &mut TestApp| {
         app.harness()
             .targets()
             .keys()

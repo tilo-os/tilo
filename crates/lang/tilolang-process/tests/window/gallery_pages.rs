@@ -5,7 +5,6 @@
 //! performs.
 
 use crate::change_marks::TestApp;
-use tilolang_process::window::app::TlApp;
 use ui::a11y::{Action, Role};
 use ui::composition::page::Page;
 use ui::composition::{Composed, Composition};
@@ -153,7 +152,7 @@ fn named<'a>(composition: &'a Composition, widget: &str) -> Vec<&'a Composed> {
 fn every_chart_has_room_of_its_own_at_any_width() {
     crate::support::installed("gallery");
     for size in SIZES {
-        let mut app = TestApp::<TlApp>::drive_at("custom", size).expect("the scenario stages");
+        let mut app = TestApp::drive_at("custom", size).expect("the scenario stages");
         let harness = app.harness();
         for (place, charts) in CHARTS {
             let _ = pick(harness, place);
@@ -206,7 +205,7 @@ fn every_chart_has_room_of_its_own_at_any_width() {
 #[test]
 fn the_states_page_draws_each_control_still_in_its_state() {
     crate::support::installed("gallery");
-    let mut app = TestApp::<TlApp>::drive_at("states", (1280, 800)).expect("the scenario stages");
+    let mut app = TestApp::drive_at("states", (1280, 800)).expect("the scenario stages");
     let harness = app.harness();
     let composition = pick(harness, "States");
     // Each sample is a picture of the control drawn in its state: on a page too, with nothing in
@@ -249,7 +248,7 @@ fn the_states_page_draws_each_control_still_in_its_state() {
 #[test]
 fn a_radio_group_chooses_by_its_radios() {
     crate::support::installed("gallery");
-    let mut app = TestApp::<TlApp>::drive_at("controls", (1280, 800)).expect("the scenario stages");
+    let mut app = TestApp::drive_at("controls", (1280, 800)).expect("the scenario stages");
     let harness = app.harness();
     let composition = pick(harness, "Controls");
     let groups = named(&composition, "RadioGroup");
@@ -340,7 +339,7 @@ fn describe(composition: &Composition) -> String {
 #[test]
 fn the_wheel_over_the_page_scrolls_its_content_and_the_next_page_opens_at_its_top() {
     crate::support::installed("gallery");
-    let mut app = TestApp::<TlApp>::drive_at("controls", (1280, 800)).expect("the scenario stages");
+    let mut app = TestApp::drive_at("controls", (1280, 800)).expect("the scenario stages");
     let harness = app.harness();
     let composition = pick(harness, "Controls");
     // The content column's right edge: over the page, not the sidebar.
@@ -404,7 +403,7 @@ const VISITS: [(&str, &str); 6] = [
 #[test]
 fn one_window_shows_each_page_it_is_switched_to_in_turn() {
     crate::support::installed("gallery");
-    let mut app = TestApp::<TlApp>::drive_at("custom", (1280, 800)).expect("the scenario stages");
+    let mut app = TestApp::drive_at("custom", (1280, 800)).expect("the scenario stages");
     let harness = app.harness();
     for (place, heading) in VISITS {
         let _ = pick(harness, place);
@@ -430,7 +429,7 @@ fn sections_x(composition: &Composition) -> f64 {
 #[test]
 fn the_places_page_starts_at_the_inset_and_shows_its_canvas_whole() {
     crate::support::installed("gallery");
-    let mut app = TestApp::<TlApp>::drive_at("basics", (1280, 800)).expect("the scenario stages");
+    let mut app = TestApp::drive_at("basics", (1280, 800)).expect("the scenario stages");
     let harness = app.harness();
     let inset = sections_x(&pick(harness, "Data"));
     let places = pick(harness, "Places");
@@ -507,7 +506,7 @@ fn lightness(harness: &Driver, [x, y, w, h]: [f64; 4]) -> f64 {
 #[test]
 fn places_open_in_the_light_turns_dark_whole_when_the_session_says_so() {
     crate::support::installed("gallery");
-    let mut app = TestApp::<TlApp>::drive_at("basics", (1280, 1600)).expect("the scenario stages");
+    let mut app = TestApp::drive_at("basics", (1280, 1600)).expect("the scenario stages");
     let harness = app.harness();
     let tell = |harness: &mut Driver, theme: &ui::Theme| {
         let message = ui::floating_surface::FloatingSurfaceHostMessage::appearance_with_theme(
@@ -556,7 +555,7 @@ fn places_open_in_the_light_turns_dark_whole_when_the_session_says_so() {
 #[test]
 fn a_window_told_reduce_transparency_samples_no_backdrop() {
     crate::support::installed("gallery");
-    let mut app = TestApp::<TlApp>::drive_at("basics", (1280, 800)).expect("the scenario stages");
+    let mut app = TestApp::drive_at("basics", (1280, 800)).expect("the scenario stages");
     let harness = app.harness();
     let _ = pick(harness, "Places");
     let seen = |harness: &mut Driver, reduce: bool| {

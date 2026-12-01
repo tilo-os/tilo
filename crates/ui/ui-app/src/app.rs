@@ -740,6 +740,27 @@ impl AppConstructionInputs {
         )
     }
 
+    /// What a mounted window is made with: the process's installed services and the launch's
+    /// identity, with the app's own theme, fonts and presence.
+    #[cfg(feature = "model")]
+    fn mounted(
+        inputs: crate::application::ComponentRunnerInputs,
+        identity: &crate::application::MountIdentity,
+        manager: CollaborationManager,
+    ) -> Self {
+        let mut services = Self::production().with_manager(manager);
+        services.configured_theme = ConstructionValue::Ready(inputs.theme);
+        services.text_renderer = ConstructionValue::Ready(inputs.text_renderer);
+        services.palette_source = PaletteSource::Host;
+        let mut presence = services.presence_ctx.resolve();
+        presence.add_own_identity(identity.author.clone());
+        services.presence_ctx = ConstructionValue::Ready(presence);
+        services.local_author = ConstructionValue::Ready(identity.author.clone());
+        services.surface_id =
+            ConstructionValue::Ready(format!("mounted:{}", identity.instance));
+        services
+    }
+
     #[cfg(feature = "model")]
     fn component_with_services(
         inputs: crate::application::ComponentRunnerInputs,
@@ -992,6 +1013,33 @@ impl App {
     }
 
     #[cfg(feature = "model")]
+    /// Mount a root that keeps no record of its own, with the process's installed system services
+    /// and collaboration: the window of an app whose instance keeps its own state.
+    ///
+    /// # Errors
+    /// As [`Self::from_component`]: the window could not be laid out or bound.
+    #[cfg(feature = "model")]
+    pub fn from_mounted(
+        root: Box<dyn crate::widget::AppWidget>,
+        inputs: crate::application::ComponentRunnerInputs,
+        identity: &crate::application::MountIdentity,
+        behaviour: crate::application::ComponentBehaviour,
+    ) -> Result<Self, crate::launch_error::LaunchError> {
+        let scope = ::collaboration::native_initial::take_component_scope().unwrap_or_default();
+        let manager = ::collaboration::native_initial::take_manager()
+            .unwrap_or_else(::collaboration::CollaborationManager::disabled);
+        let _entry = scope.enter();
+        let construction = AppConstructionInputs::mounted(inputs, identity, manager);
+        let mut app = Self::with_parts(Some(scope), State::new(), root, construction);
+        app.autofocus_on_structure_change = behaviour.autofocus_on_structure_change;
+        app.appearance_reconcile = behaviour.appearance_reconcile;
+        app.set_capture_protected(behaviour.capture_protected);
+        if behaviour.window == crate::application::WindowRole::InputSurface {
+            app.window.app_id = Some(identity.app_id.clone());
+        }
+        Ok(*app)
+    }
+
     fn from_component_using(
         mut component: crate::application::AppComponent,
         inputs: crate::application::ComponentRunnerInputs,

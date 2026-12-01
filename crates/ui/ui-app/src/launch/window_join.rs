@@ -21,11 +21,16 @@ enum LocalFirst {
 /// invocation, the action surface it publishes) wakes the app the same way: so the join starts in the
 /// wake scope the app is built in, made here, before the app is.
 pub(super) fn start_join(spec: &LaunchSpec, args: &LaunchArgs) -> Option<Joining> {
+    // A mounted window owns no record, so it has nothing to wait for over the workspace's join.
+    if spec.mount().is_some() {
+        return None;
+    }
     (live_native(spec, args) && spec.attaches_runtime(args)).then(|| {
         join_in_scope(|| {
             ::collaboration::native_initial::ensure_unoccupied().map_err(LaunchError::Operation)?;
+            let definition = spec.definition().ok_or(LaunchError::MissingComponentHost)?;
             ::collaboration::CollaborationManager::join_native(
-                &spec.definition.resource_type,
+                &definition.resource_type,
                 native_connection()?,
             )
             .map_err(LaunchError::from)

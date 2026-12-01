@@ -313,7 +313,7 @@ fn launched_workspace() -> Option<String> {
 }
 
 #[derive(Default)]
-struct NativeProcessEnvironment {
+pub(crate) struct NativeProcessEnvironment {
     package_id: Option<String>,
     surface: Option<PathBuf>,
     surface_hash: Option<String>,
@@ -333,20 +333,20 @@ struct NativeProcessEnvironment {
     home: Option<PathBuf>,
 }
 
-struct ResolvedNativeProcessHost {
-    package_id: String,
-    device_id: String,
+pub(crate) struct ResolvedNativeProcessHost {
+    pub(crate) package_id: String,
+    pub(crate) device_id: String,
     /// The workspace the launch names, when it names one: a session view before anyone signs in
     /// has none.
-    workspace_id: Option<String>,
-    workspace_scoped: bool,
-    instance_id: InstanceId,
+    pub(crate) workspace_id: Option<String>,
+    pub(crate) workspace_scoped: bool,
+    pub(crate) instance_id: InstanceId,
     documents: Option<(Rc<dyn crate::resource::DocumentPort>, bool)>,
     no_workspace_connection: bool,
 }
 
 impl NativeProcessEnvironment {
-    fn capture() -> Self {
+    pub(crate) fn capture() -> Self {
         fn string(name: &str) -> Option<String> {
             std::env::var(name)
                 .ok()
@@ -375,7 +375,7 @@ impl NativeProcessEnvironment {
         }
     }
 
-    fn resolve(
+    pub(crate) fn resolve(
         self,
         app_id: &str,
         author: &MemberId,

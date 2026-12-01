@@ -139,6 +139,10 @@ mod app_core;
 pub mod headless;
 #[cfg(feature = "model")]
 pub mod launch;
+/// A window that shows a view and keeps no record of its own: the mount a tl window and the Phone
+/// run on.
+#[cfg(feature = "model")]
+pub mod mount;
 #[cfg(feature = "model")]
 pub mod profiling;
 

@@ -456,6 +456,27 @@ impl Driver {
         driver
     }
 
+    /// Show the mounted root `root` over an empty document: the window a capture of a window that
+    /// keeps no record of its own draws, its bar wearing the app's kind and title.
+    #[cfg(feature = "model")]
+    pub fn for_mounted(
+        root: Box<dyn crate::widget::AppWidget>,
+        viewport: (u32, u32),
+        inputs: crate::application::ComponentRunnerInputs,
+        author: tilo_actions::MemberId,
+    ) -> Self {
+        let kind = root.app_kind();
+        let title = root.app_title().to_owned();
+        let inputs = DriverInputs {
+            theme: inputs.theme,
+            text: inputs.text_renderer,
+            author,
+        };
+        let mut driver = Self::with_inputs(State::new(), root, viewport, inputs);
+        driver.window_app = Some((kind, title));
+        driver
+    }
+
     /// Show the app `root` is, whose kind and title its window's bar wears.
     pub fn for_app<W: crate::widget::AppWidget + 'static>(
         state: State,

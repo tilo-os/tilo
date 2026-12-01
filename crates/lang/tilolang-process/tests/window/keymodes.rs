@@ -4,15 +4,14 @@
 
 use crate::change_marks::TestApp;
 use crate::change_marks::at_rest as settle;
-use tilolang_process::window::app::TlApp;
 
 const DESKTOP: (u32, u32) = (1280, 800);
 
-fn staged() -> TestApp<TlApp> {
+fn staged() -> TestApp {
     crate::change_marks::staged("keymodes", "two modes", DESKTOP)
 }
 
-fn said(app: &mut TestApp<TlApp>) -> Vec<String> {
+fn said(app: &mut TestApp) -> Vec<String> {
     crate::change_marks::said(app)
 }
 

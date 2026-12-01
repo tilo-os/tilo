@@ -4,11 +4,10 @@
 //! phone's width, light and dark, for review against the design language.
 
 use crate::change_marks::TestApp;
-use tilolang_process::window::app::TlApp;
 
 /// Every text the rich text in the window shows and says, as its inspection reads it, a line
 /// each.
-fn said(app: &mut TestApp<TlApp>) -> String {
+fn said(app: &mut TestApp) -> String {
     fn strings(value: &serde_json::Value, out: &mut Vec<String>) {
         match value {
             serde_json::Value::String(text) if !text.is_empty() => out.push(text.clone()),
@@ -53,7 +52,7 @@ fn references_and_times_read_for_the_reader_at_every_size_and_theme() {
     let out = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("richtext-shots");
     for (size, viewport) in [("desktop", (1280, 800)), ("phone", (420, 860))] {
         for (theme, dark) in [("light", false), ("dark", true)] {
-            let mut app = TestApp::<TlApp>::capture_at(Some("mentions"), viewport)
+            let mut app = TestApp::capture_at(Some("mentions"), viewport)
                 .expect("the scenario stages");
             app.harness().set_theme(if dark {
                 ui::Theme::dark()

@@ -9,12 +9,11 @@
 
 use crate::change_marks::TestApp;
 use crate::change_marks::{at_rest as settle, right_click};
-use tilolang_process::window::app::TlApp;
 
 const DESKTOP: (u32, u32) = (1280, 800);
 const PHONE: (u32, u32) = (420, 860);
 
-fn staged(viewport: (u32, u32)) -> TestApp<TlApp> {
+fn staged(viewport: (u32, u32)) -> TestApp {
     let mut app = crate::change_marks::staged("tasks", "a busy week", viewport);
     // The scenario answers with a task, shown open where it stands. Choosing a place leaves it,
     // as a person does, so what the test reads next is the list.
@@ -24,7 +23,7 @@ fn staged(viewport: (u32, u32)) -> TestApp<TlApp> {
 
 /// Chooses the sidebar's place `label`, as a person does: what is due before today waits in
 /// Today, and the inbox holds only what no day and no project sorts.
-fn open_place(app: &mut TestApp<TlApp>, label: &str) {
+fn open_place(app: &mut TestApp, label: &str) {
     let bounds = accessible(app)
         .into_iter()
         .find(|node| {
@@ -44,7 +43,7 @@ fn open_place(app: &mut TestApp<TlApp>, label: &str) {
 }
 
 /// Every accessible node of the window.
-fn accessible(app: &mut TestApp<TlApp>) -> Vec<ui::a11y::AccessNode> {
+fn accessible(app: &mut TestApp) -> Vec<ui::a11y::AccessNode> {
     let snapshot = app.harness().inspection();
     (snapshot.root.nodes().into_iter())
         .filter_map(|node| node.semantics.as_ref())
@@ -55,7 +54,7 @@ fn accessible(app: &mut TestApp<TlApp>) -> Vec<ui::a11y::AccessNode> {
 
 /// Where the accessible node named `name` (of `role`, when given) is drawn.
 fn bounds_of(
-    app: &mut TestApp<TlApp>,
+    app: &mut TestApp,
     name: &str,
     role: Option<ui::a11y::Role>,
 ) -> Option<ui::kurbo::Rect> {
@@ -69,7 +68,7 @@ fn bounds_of(
 }
 
 /// Every accessible name in the window, for a failure's message.
-fn all_names(app: &mut TestApp<TlApp>) -> Vec<String> {
+fn all_names(app: &mut TestApp) -> Vec<String> {
     accessible(app)
         .into_iter()
         .filter_map(|node| node.name)
@@ -77,7 +76,7 @@ fn all_names(app: &mut TestApp<TlApp>) -> Vec<String> {
 }
 
 /// Whether some node in the window says `text`.
-fn reads(app: &mut TestApp<TlApp>, text: &str) -> bool {
+fn reads(app: &mut TestApp, text: &str) -> bool {
     accessible(app).iter().any(|node| {
         node.name.as_deref().is_some_and(|name| name.contains(text))
             || node
@@ -88,7 +87,7 @@ fn reads(app: &mut TestApp<TlApp>, text: &str) -> bool {
 }
 
 /// The open menu's items, in order.
-fn menu_items(app: &mut TestApp<TlApp>) -> Vec<String> {
+fn menu_items(app: &mut TestApp) -> Vec<String> {
     accessible(app)
         .into_iter()
         .filter(|node| node.role == ui::a11y::Role::MenuItem)
@@ -97,7 +96,7 @@ fn menu_items(app: &mut TestApp<TlApp>) -> Vec<String> {
 }
 
 /// The form's submit button, by its label: whether it can be pressed.
-fn submit(app: &mut TestApp<TlApp>, label: &str) -> Option<((), bool)> {
+fn submit(app: &mut TestApp, label: &str) -> Option<((), bool)> {
     accessible(app)
         .into_iter()
         .rev()
@@ -106,31 +105,31 @@ fn submit(app: &mut TestApp<TlApp>, label: &str) -> Option<((), bool)> {
 }
 
 /// Close the form the way a person does from the keyboard: Escape is its Cancel.
-fn escape(app: &mut TestApp<TlApp>) {
+fn escape(app: &mut TestApp) {
     app.harness().key("Escape");
     settle(app);
 }
 
-fn click(app: &mut TestApp<TlApp>, at: ui::kurbo::Point) {
+fn click(app: &mut TestApp, at: ui::kurbo::Point) {
     app.harness().click_at(at.x, at.y);
     settle(app);
 }
 
 /// The row of the task `title` in the list: a task opened in the window's content column titles
 /// its page with the same name, and the person's menu is the row's.
-fn task_row(app: &mut TestApp<TlApp>, title: &str) -> ui::kurbo::Rect {
+fn task_row(app: &mut TestApp, title: &str) -> ui::kurbo::Rect {
     bounds_of(app, title, Some(ui::a11y::Role::ListItem))
         .unwrap_or_else(|| panic!("the task {title} shows: {:?}", all_names(app)))
 }
 
 /// Open the menu of the task `title` and choose `item`.
-fn choose(app: &mut TestApp<TlApp>, title: &str, item: &str) {
+fn choose(app: &mut TestApp, title: &str, item: &str) {
     choose_in(app, title, None, item);
 }
 
 /// Open the menu of the task `title`, the run `run` of it when one is named, and choose `item`:
 /// a command the view puts in a run stands under that run's row.
-fn choose_in(app: &mut TestApp<TlApp>, title: &str, run: Option<&str>, item: &str) {
+fn choose_in(app: &mut TestApp, title: &str, run: Option<&str>, item: &str) {
     let row = task_row(app, title);
     right_click(app, (row.center().x, row.center().y));
     if let Some(run) = run {
@@ -147,13 +146,13 @@ fn choose_in(app: &mut TestApp<TlApp>, title: &str, run: Option<&str>, item: &st
 
 /// Opens the run `run` of the task `title`'s menu, as a person opens a group of commands, and
 /// answers the commands it holds.
-fn open_run(app: &mut TestApp<TlApp>, title: &str, run: &str) -> Vec<String> {
+fn open_run(app: &mut TestApp, title: &str, run: &str) -> Vec<String> {
     choose_open(app, title, run);
     menu_items(app)
 }
 
 /// Opens the menu of the task `title` and the run `run` of it, without choosing a command.
-fn choose_open(app: &mut TestApp<TlApp>, title: &str, run: &str) {
+fn choose_open(app: &mut TestApp, title: &str, run: &str) {
     let row = task_row(app, title);
     right_click(app, (row.center().x, row.center().y));
     let items = menu_items(app);
@@ -163,7 +162,7 @@ fn choose_open(app: &mut TestApp<TlApp>, title: &str, run: &str) {
 }
 
 /// The form's field named `label`, which has the keyboard: a form opens on its first field.
-fn field(app: &mut TestApp<TlApp>, label: &str) {
+fn field(app: &mut TestApp, label: &str) {
     let focused = accessible(app).into_iter().any(|node| {
         node.role == ui::a11y::Role::TextInput
             && node.name.as_deref() == Some(label)

@@ -69,7 +69,7 @@ pub(super) fn first_frame(spec: &LaunchSpec, args: &LaunchArgs) -> Result<(), La
         fn request_redraw(&self) {}
         fn set_cursor(&self, _: winit::window::CursorIcon) {}
     }
-    let viewport = args.viewport.unwrap_or_else(|| (spec.shot_viewport)(args));
+    let viewport = args.viewport.unwrap_or_else(|| spec.viewport(args));
     let (constructed, construction) =
         tilo_actions::profiling::observe(|| dispatch_definition(spec, args));
     let DefinitionDispatch::Native(mut app) = constructed? else {

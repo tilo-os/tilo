@@ -1,79 +1,41 @@
-//! The symbols a `thin` app library exports so `tilolang dev` can run new
-//! code inside the windows the process already has.
+//! The symbols a `thin` app library exports so `tilolang dev` can run new code inside the windows
+//! the process already has.
 
-use tilo_resource::{Doc, Reader};
-use tilo_ui_base::permissions::LivePermissions;
 use ui_app::widget::AppWidget;
 
-use super::app::{Editing, ResourceApp, action_registry, build_root};
-use super::scenario::Run;
-
-/// Address of the `ui` this library linked. The host compares it with its own
-/// and refuses the library when they differ.
+/// Address of the `ui` this library linked. The host compares it with its own and refuses the
+/// library when they differ.
 pub fn linked_ui() -> *const () {
     ui_app::app::dev_stamp_addr()
 }
 
-/// Build `A`'s current view and hand it, with the decoders of the edits it
-/// makes, to the host's `ui`.
+/// Build the mounted window's root again and hand it, with the decoders of the edits it makes, to
+/// the host's `ui`.
 ///
-/// Returns `1` when the view was published. The document, route and caret
-/// already in the open windows are restored by the host after it installs
-/// this view. The decoders must come from this library too: the view encodes
-/// its edits with this code, which the running code may not read.
-pub fn publish_root<A: ResourceApp>() -> i32 {
-    let mut reader = None;
-    // A record of no workspace's, made only for the view to read its first state.
-    match tilo_resource::founding::new_record::<A::Resource>("", "") {
-        Ok(doc) => on_doc(doc, &mut |doc| {
-            reader = match Reader::<A::Resource>::read(doc) {
-                Ok(reader) => Some(reader),
-                Err(error) => {
-                    tracing::warn!(%error, "the view's first state could not be read");
-                    None
-                }
-            };
-        }),
+/// Returns `1` when the root was published. The carets and selections already in the open windows
+/// are restored by the host after it installs this tree. The decoders must come from this library
+/// too: the view encodes its edits with this code, which the running code may not read.
+pub fn publish_root(mount: &'static dyn ui_app::mount::Mounted) -> i32 {
+    let prepared = match super::mount::prepare(mount, &ui_app::launch::LaunchArgs::component()) {
+        Ok(prepared) => prepared,
         Err(error) => {
-            tracing::warn!(%error, "no record could be founded for the view's first state");
+            tracing::error!(%error, "the window's root could not be built again");
+            return 0;
         }
-    }
-    let Some(reader) = reader else {
-        return 0;
     };
-    let permissions = LivePermissions::fixed(tilo_ui_base::permissions::Verdicts::default());
-    let me = ::collaboration::local_user_id();
-    let root = build_root::<A>(
-        reader,
-        Editing::Live {
-            permissions,
-            me,
-            run: Box::new(Run::live(None)),
-        },
-        ui_app::storage::AppStorage::for_app(super::app::hooks::<A>().id()),
-        super::settings::Hosted::default(),
-    );
-    let view: Box<dyn AppWidget> = root.into_widget();
+    let view: Box<dyn AppWidget> = prepared.root;
     ui_app::app::publish_dev_root(ui_app::app::DevRoot {
         view,
-        registry: action_registry::<A>(),
+        registry: tilo_actions::ActionRegistry::new(),
     });
     1
-}
-
-/// `apply` to `doc`, dropped here: not generic, so a document's teardown is
-/// compiled once rather than in every app.
-#[inline(never)]
-fn on_doc(doc: Doc, apply: &mut dyn FnMut(&Doc)) {
-    apply(&doc);
-    drop(doc);
 }
 
 /// Copy one window's state back to the host.
 ///
 /// # Safety
-/// `state` points at `state_len` readable bytes. `out` points at `out_cap`
-/// writable bytes. Both live for this call.
+/// `state` points at `state_len` readable bytes. `out` points at `out_cap` writable bytes. Both
+/// live for this call.
 pub unsafe fn copy_window_state(
     state: *const u8,
     state_len: usize,

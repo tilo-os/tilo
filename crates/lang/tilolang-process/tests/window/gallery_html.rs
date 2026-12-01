@@ -5,7 +5,6 @@
 
 use crate::change_marks::TestApp;
 use base64::Engine as _;
-use tilolang_process::window::app::TlApp;
 use ui::a11y::Role;
 use ui::composition::page::{Page, PageAction, Patch};
 use ui::composition::{Composed, Composition};
@@ -35,7 +34,7 @@ const PLACES: [&str; 15] = [
 #[test]
 fn every_place_is_picked_and_patched_on_the_page() {
     crate::support::installed("gallery");
-    let mut app = TestApp::<TlApp>::drive_at("custom", (1280, 800)).expect("the scenario stages");
+    let mut app = TestApp::drive_at("custom", (1280, 800)).expect("the scenario stages");
     let harness = app.harness();
     let mut composition = until(harness, "the sidebar lists its places", |composition| {
         PLACES.iter().all(|place| row(composition, place).is_some())

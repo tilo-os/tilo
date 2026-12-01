@@ -8,12 +8,11 @@
 
 use crate::change_marks::TestApp;
 use crate::change_marks::{at_rest as settle, menu_items, right_click};
-use tilolang_process::window::app::TlApp;
 
 const DESKTOP: (u32, u32) = (1280, 800);
 const PHONE: (u32, u32) = (420, 860);
 
-fn staged(viewport: (u32, u32)) -> TestApp<TlApp> {
+fn staged(viewport: (u32, u32)) -> TestApp {
     crate::change_marks::staged("interaction", "a conversation", viewport)
 }
 
@@ -28,7 +27,7 @@ pub(crate) fn rects_of(window: &ui::headless::Driver, widget: &str) -> Vec<[f64;
 }
 
 /// Where the open menu draws its item `name`.
-fn menu_item_bounds(app: &mut TestApp<TlApp>, name: &str) -> Option<ui::kurbo::Rect> {
+fn menu_item_bounds(app: &mut TestApp, name: &str) -> Option<ui::kurbo::Rect> {
     fn find(node: &ui::a11y::AccessNode, name: &str) -> Option<ui::kurbo::Rect> {
         if node.role == ui::a11y::Role::MenuItem && node.name.as_deref() == Some(name) {
             return node
@@ -49,7 +48,7 @@ fn menu_item_bounds(app: &mut TestApp<TlApp>, name: &str) -> Option<ui::kurbo::R
 }
 
 /// Every accessible name in the window, for a failure's message.
-fn all_names(app: &mut TestApp<TlApp>) -> Vec<String> {
+fn all_names(app: &mut TestApp) -> Vec<String> {
     let snapshot = app.harness().inspection();
     let all = snapshot.root.nodes();
     all.iter()
@@ -58,7 +57,7 @@ fn all_names(app: &mut TestApp<TlApp>) -> Vec<String> {
 }
 
 /// Whether some text in the window reads `text`.
-fn shows(app: &mut TestApp<TlApp>, text: &str) -> bool {
+fn shows(app: &mut TestApp, text: &str) -> bool {
     let snapshot = app.harness().inspection();
     let all = snapshot.root.nodes();
     all.iter().any(|node| {
@@ -73,7 +72,7 @@ pub(crate) fn center(rect: [f64; 4]) -> (f64, f64) {
 }
 
 /// The last message's row.
-fn last_message(app: &mut TestApp<TlApp>) -> [f64; 4] {
+fn last_message(app: &mut TestApp) -> [f64; 4] {
     if let Some(rect) = rects_of(app.harness(), "SwipeRow").last() {
         return *rect;
     }

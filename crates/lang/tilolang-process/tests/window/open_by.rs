@@ -5,21 +5,20 @@
 
 use crate::change_marks::TestApp;
 use crate::change_marks::at_rest as settle;
-use tilolang_process::window::app::TlApp;
 
 const DESKTOP: (u32, u32) = (1280, 800);
 
-fn staged() -> TestApp<TlApp> {
+fn staged() -> TestApp {
     crate::change_marks::staged("openby", "two books", DESKTOP)
 }
 
 /// Every text the window says, as a screen reader hears it.
-fn said(app: &mut TestApp<TlApp>) -> Vec<String> {
+fn said(app: &mut TestApp) -> Vec<String> {
     crate::change_marks::said(app)
 }
 
 /// The middle of the row whose words are `title`, as the window draws it.
-fn row_at(app: &mut TestApp<TlApp>, title: &str) -> (f64, f64) {
+fn row_at(app: &mut TestApp, title: &str) -> (f64, f64) {
     let snapshot = app.harness().inspection();
     let all = snapshot.root.nodes();
     let row = all

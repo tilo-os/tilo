@@ -742,9 +742,3 @@ impl Platform for PhonePlatform {
         Arc::clone(&self.waker)
     }
 }
-
-/// The framework hosts the phone over a workspace resource it keeps nothing in: what the phone
-/// shows is the device's, read through its daemon.
-impl ui::framework::ResourceSurface<tilolang_process::window::resource::Workspace> for PhoneWindow {
-    fn present(&mut self, _state: &Rc<tilolang_process::window::resource::WorkspaceState>) {}
-}

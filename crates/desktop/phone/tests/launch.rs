@@ -26,7 +26,7 @@ fn the_phone_opens_its_window_on_the_device_it_started() {
     // What the APK's `android_main` does before it runs the window.
     tilo_phone::start().expect("the phone's device starts as its launch starts it");
 
-    let spec = ui::framework::launch_spec::<tilo_phone::Phone>();
+    let spec = ui::mount::spec(tilo_phone::mount());
     let args = LaunchArgs::component();
     assert!(
         !ui::launch::connection_handed() && !spec.attaches_runtime(&args),
@@ -37,11 +37,10 @@ fn the_phone_opens_its_window_on_the_device_it_started() {
         "nothing handed the phone a connection"
     );
     let prepared = spec
-        .prepare_hosted(&args)
-        .expect("the window's records open on the device without a connection");
+        .prepare_mounted(&args)
+        .expect("the window's files open on the device without a connection");
     let data = tilo_paths::data_dir().expect("the phone's data directory");
-    let storage = prepared.context.storage();
-    let app_files = storage.files();
+    let app_files = prepared.plan.files.clone();
     let paths = app_files.paths();
     let data_dir = paths.data();
     let files = data_dir
@@ -53,12 +52,13 @@ fn the_phone_opens_its_window_on_the_device_it_started() {
         files.display(),
         data.display()
     );
-    let component = spec
-        .prepare_component(&args, prepared.context, prepared.target, prepared.restore)
-        .expect("the phone's window is built");
-    let mut window =
-        ui::headless::Driver::from_component(component, (412, 915), prepared.runner_inputs)
-            .expect("the phone's window opens");
+    let author = prepared.plan.identity.author.clone();
+    let mut window = ui::headless::Driver::for_mounted(
+        prepared.root,
+        (412, 915),
+        prepared.runner_inputs,
+        author,
+    );
     window.relayout();
     let shown = window.inspection_json().expect("the window's contents");
     assert!(

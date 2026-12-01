@@ -236,7 +236,8 @@ impl LaunchArgs {
 #[cfg(feature = "model")]
 #[derive(Clone)]
 pub struct LaunchSpec {
-    definition: &'static crate::application::ApplicationDefinition,
+    definition: Option<&'static crate::application::ApplicationDefinition>,
+    mount: Option<&'static dyn crate::mount::Mounted>,
     component_host: Option<ComponentHostPreparer>,
     component_capture_scenario: Option<ComponentCaptureScenario>,
     component_native_services: bool,
@@ -273,7 +274,8 @@ impl LaunchSpec {
     /// Adapt one common application definition. A runner must install an explicit host.
     pub fn from_definition(definition: &'static crate::application::ApplicationDefinition) -> Self {
         Self {
-            definition,
+            definition: Some(definition),
+            mount: None,
             component_host: None,
             component_capture_scenario: None,
             component_native_services: false,
@@ -292,9 +294,58 @@ impl LaunchSpec {
         }
     }
 
-    /// The application this specification launches.
+    /// A window that mounts the view of an app instance and keeps no record of its own: the
+    /// launch takes no application definition and opens no store.
     #[must_use]
-    pub fn definition(&self) -> &'static crate::application::ApplicationDefinition {
+    pub fn mounted(mount: &'static dyn crate::mount::Mounted) -> Self {
+        Self {
+            definition: None,
+            mount: Some(mount),
+            component_host: None,
+            component_capture_scenario: None,
+            component_native_services: false,
+            app_id: mount.app_id(),
+            shot_viewport: |_| DEFAULT_VIEWPORT,
+            command_handler: None,
+            headless_enabled: true,
+            runtime_attachment: |_| true,
+            allowed_flags: &[],
+            allowed_options: &[],
+            allowed_live_flags: &[],
+            allowed_live_options: &[],
+            max_positionals: 0,
+            scenarios: &[],
+            host_sources: &[],
+        }
+    }
+
+    /// The mount this specification launches, when it launches one.
+    #[must_use]
+    pub fn mount(&self) -> Option<&'static dyn crate::mount::Mounted> {
+        self.mount
+    }
+
+    /// The scenarios this launch may name: the mount's, or the ones a definition's app declared.
+    #[must_use]
+    pub fn declared_scenarios(&self) -> &'static [&'static str] {
+        match self.mount {
+            Some(mount) => mount.scenarios(),
+            None => self.scenarios,
+        }
+    }
+
+    /// The viewport a capture is drawn at when `--viewport` names none.
+    #[must_use]
+    pub fn viewport(&self, args: &LaunchArgs) -> (u32, u32) {
+        match self.mount {
+            Some(mount) => mount.shot_viewport(args.scenario.as_deref()),
+            None => (self.shot_viewport)(args),
+        }
+    }
+
+    /// The application this specification launches, when it launches a definition's.
+    #[must_use]
+    pub fn definition(&self) -> Option<&'static crate::application::ApplicationDefinition> {
         self.definition
     }
 
@@ -335,7 +386,24 @@ impl LaunchSpec {
         let prepare = self
             .component_host
             .ok_or(LaunchError::MissingComponentHost)?;
-        prepare(self.definition, args)
+        let definition = self.definition().ok_or(LaunchError::MissingComponentHost)?;
+        prepare(definition, args)
+    }
+
+    /// Prepare a mounted window: its identity, the profile it keeps its files in, its save status
+    /// and its root, built by the mount.
+    ///
+    /// # Errors
+    /// The launch names another package, or its profile cannot be made.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn prepare_mounted(
+        &self,
+        args: &LaunchArgs,
+    ) -> Result<crate::mount::PreparedMount, LaunchError> {
+        validate_spec_args(args, self)?;
+        self.mount
+            .ok_or(LaunchError::MissingComponentHost)?
+            .prepare(args)
     }
 
     /// Prepare this definition using already authenticated host inputs.
@@ -347,7 +415,9 @@ impl LaunchSpec {
         restore: crate::application::RestoreInput,
     ) -> Result<crate::application::AppComponent, LaunchError> {
         validate_spec_args(args, self)?;
-        self.definition.instantiate(context, target, restore)
+        self.definition()
+            .ok_or(LaunchError::MissingComponentHost)?
+            .instantiate(context, target, restore)
     }
 
     /// The live window `args` launch, built as [`run`] builds its first window, joined to its
@@ -370,13 +440,35 @@ impl LaunchSpec {
     #[cfg(feature = "host")]
     pub fn build_displayless_window(&self, args: &LaunchArgs) -> Result<Driver, LaunchError> {
         validate_spec_args(args, self)?;
+        let viewport = args.viewport.unwrap_or_else(|| self.viewport(args));
+        if let Some(mount) = self.mount {
+            let prepared = mount.prepare(args)?;
+            let author = prepared.plan.identity.author.clone();
+            let mut driver = Driver::for_mounted(
+                prepared.root,
+                viewport,
+                prepared.runner_inputs,
+                author,
+            );
+            let staged = args.shots.is_some()
+                || args.responsive_matrix.is_some()
+                || args.headless.is_some();
+            if staged
+                && let Err(source) =
+                    crate::mount::stage(&mut driver, mount, args.scenario.as_deref())
+            {
+                driver.close_components();
+                return Err(source);
+            }
+            return Ok(driver);
+        }
         let prepare = self
             .component_host
             .ok_or(LaunchError::MissingComponentHost)?;
-        let prepared = prepare(self.definition, args)?;
+        let definition = self.definition().ok_or(LaunchError::MissingComponentHost)?;
+        let prepared = prepare(definition, args)?;
         let component =
             self.prepare_component(args, prepared.context, prepared.target, prepared.restore)?;
-        let viewport = args.viewport.unwrap_or_else(|| (self.shot_viewport)(args));
         let mut driver = Driver::from_component(component, viewport, prepared.runner_inputs)?;
         // A capture or a drive stages the scenario it names; a `--data-dir` window opens on what
         // the profile holds and stages none.
@@ -681,10 +773,10 @@ fn capture_every_scenario(
     directory: &std::path::Path,
 ) -> Result<(), LaunchError> {
     capture_directory(directory, "--shots-dir")?;
-    let scenarios: Vec<Option<&str>> = if spec.scenarios.is_empty() {
+    let scenarios: Vec<Option<&str>> = if spec.declared_scenarios().is_empty() {
         vec![None]
     } else {
-        spec.scenarios.iter().copied().map(Some).collect()
+        spec.declared_scenarios().iter().copied().map(Some).collect()
     };
     for (index, scenario) in scenarios.into_iter().enumerate() {
         let name = scenario.unwrap_or("default");
@@ -926,6 +1018,121 @@ fn dispatch_definition_with_manager(
     dispatch_definition_with(spec, args, native, scope, manager).map_err(Unbuilt::into_error)
 }
 
+/// Dispatch a mounted launch: its root is built by the mount and shown by an [`App`] that owns no
+/// record. A capture renders it, a headless drive drives it, and a live launch mounts it in the
+/// window the process made.
+#[cfg(feature = "host")]
+fn dispatch_mounted(
+    spec: &LaunchSpec,
+    args: &LaunchArgs,
+    scope: Option<tilo_process_services::wake::WakeScope>,
+) -> Result<DefinitionDispatch, LaunchError> {
+    let mount = spec.mount.ok_or(LaunchError::MissingComponentHost)?;
+    let _selected_local = (!opens_native_window(args))
+        .then(selected_local_construction)
+        .transpose()?;
+    let _wake_entry = scope
+        .as_ref()
+        .map(tilo_process_services::wake::WakeScope::enter);
+    // A mounted window owns no record, so its construction joins no route: it takes the
+    // presentation and the session's services, and nothing else.
+    let manager = scope
+        .as_ref()
+        .map(|_| mounted_launch_manager(spec, args))
+        .transpose()?;
+    let _construction = scope
+        .zip(manager)
+        .map(|(scope, manager)| {
+            ::collaboration::native_initial::NativeConstruction::enter_component(manager, scope)
+                .map_err(LaunchError::Operation)
+        })
+        .transpose()?;
+    let prepared = mount.prepare(args)?;
+    if let Some(headless) = &args.headless {
+        return Ok(DefinitionDispatch::Headless(Driver::run_mounted_staged(
+            headless,
+            mount,
+            prepared,
+            args.scenario.clone(),
+        )));
+    }
+    if args.shots.is_some() || args.responsive_matrix.is_some() {
+        let viewport = args.viewport.unwrap_or_else(|| spec.viewport(args));
+        let author = prepared.plan.identity.author.clone();
+        let mut driver = Box::new(Driver::for_mounted(
+            prepared.root,
+            viewport,
+            prepared.runner_inputs,
+            author,
+        ));
+        if args.theme.is_some() || std::env::var_os("TILO_SHOTS_THEME").is_some() {
+            driver.set_theme(shot_theme(args));
+        }
+        if args.touch {
+            driver.set_interaction_environment(
+                tilo_ui_base::interaction::InteractionEnvironment::TOUCH,
+            );
+        }
+        if let Err(source) = crate::mount::stage(&mut driver, mount, args.scenario.as_deref()) {
+            driver.close_components();
+            return Err(LaunchError::ComponentCapture {
+                source: Box::new(source),
+                recovery: LaunchRecovery::reports(driver.take_component_close_reports()),
+            }
+            .into());
+        }
+        driver.present_history_in_header();
+        if let Err(source) = show_history_for_capture(&mut driver, args) {
+            driver.close_components();
+            return Err(LaunchError::ComponentCapture {
+                source: Box::new(source),
+                recovery: LaunchRecovery::reports(driver.take_component_close_reports()),
+            }
+            .into());
+        }
+        return Ok(DefinitionDispatch::Rendered(driver));
+    }
+    let crate::mount::PreparedMount {
+        plan,
+        root,
+        runner_inputs,
+        ..
+    } = prepared;
+    let behaviour = mount.behaviour();
+    let app = ::collaboration::native_initial::transfer_to_app(|| {
+        App::from_mounted(root, runner_inputs, &plan.identity, behaviour)
+    })
+    .map_err(LaunchError::Operation)??;
+    ::collaboration::native_initial::check_current().map_err(LaunchError::Operation)?;
+    Ok(DefinitionDispatch::Native(Box::new(app)))
+}
+
+/// The collaboration manager a mounted window is built on, as a definition's window has one: the
+/// session's actions when it serves them, the route the launch attaches it to when
+/// [`LaunchSpec::attaches_runtime`] says so (the Phone after sign-in, over the connection it was
+/// handed), and otherwise none.
+#[cfg(feature = "host")]
+fn mounted_launch_manager(
+    spec: &LaunchSpec,
+    args: &LaunchArgs,
+) -> Result<::collaboration::CollaborationManager, LaunchError> {
+    if let Some(peer) = surface_peer() {
+        return Ok(::collaboration::CollaborationManager::with_peer_transport(
+            peer,
+        ));
+    }
+    ::collaboration::native_initial::ensure_unoccupied().map_err(LaunchError::Operation)?;
+    if !(spec.runtime_attachment)(args) {
+        return Ok(::collaboration::CollaborationManager::disabled());
+    }
+    let mount = spec.mount().ok_or(LaunchError::MissingComponentHost)?;
+    ::collaboration::CollaborationManager::for_native_launch(
+        &crate::resource::ResourceType::new(mount.kind()),
+        native_connection()?,
+    )
+    .map_err(LaunchError::from)
+}
+
 #[cfg(feature = "host")]
 fn dispatch_definition_with(
     spec: &LaunchSpec,
@@ -939,6 +1146,9 @@ fn dispatch_definition_with(
     manager: impl FnOnce() -> Result<::collaboration::CollaborationManager, LaunchError>,
 ) -> Result<DefinitionDispatch, Unbuilt> {
     validate_spec_args(args, spec)?;
+    if spec.mount.is_some() {
+        return dispatch_mounted(spec, args, scope).map_err(Unbuilt::Failed);
+    }
     let _selected_local = (!opens_native_window(args))
         .then(selected_local_construction)
         .transpose()?;
@@ -955,7 +1165,10 @@ fn dispatch_definition_with(
         .component_host
         .ok_or(LaunchError::MissingComponentHost)?;
     let mut prepared =
-        match tilo_startup_metrics::span("app-prepare", || prepare(spec.definition, args)) {
+        match tilo_startup_metrics::span("app-prepare", || {
+            let definition = spec.definition().ok_or(LaunchError::MissingComponentHost)?;
+            prepare(definition, args)
+        }) {
             Ok(prepared) => prepared,
             Err(LaunchError::Record(error)) if args.headless.is_some() => {
                 eprintln!("headless: state open failed: {error}");
@@ -997,7 +1210,7 @@ fn dispatch_definition_with(
         )));
     }
     if args.shots.is_some() || args.responsive_matrix.is_some() {
-        let viewport = args.viewport.unwrap_or_else(|| (spec.shot_viewport)(args));
+        let viewport = args.viewport.unwrap_or_else(|| spec.viewport(args));
         let mut driver = Box::new(Driver::from_component(
             component,
             viewport,
@@ -1098,8 +1311,9 @@ fn native_launch_manager(
     if !(spec.runtime_attachment)(args) {
         return Ok(::collaboration::CollaborationManager::disabled());
     }
+    let definition = spec.definition().ok_or(LaunchError::MissingComponentHost)?;
     ::collaboration::CollaborationManager::for_native_launch(
-        &spec.definition.resource_type,
+        &definition.resource_type,
         native_connection()?,
     )
     .map_err(LaunchError::from)

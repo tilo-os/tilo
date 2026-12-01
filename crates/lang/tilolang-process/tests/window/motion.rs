@@ -20,7 +20,6 @@
 use crate::change_marks::Driven;
 use crate::change_marks::TestApp;
 use tilo_process_services::time::testing::with_monotonic_time;
-use tilolang_process::window::app::TlApp;
 use ui::headless::InspectionNode;
 
 const DESKTOP: (u32, u32) = (1280, 800);
@@ -52,9 +51,9 @@ fn at_now() -> tilo_process_services::time::Instant {
 
 /// The scene the scenario stages in a window a person drives: the same fixtures, with the
 /// theme's motion playing as it plays live, at rest.
-fn staged(scenario: &str) -> TestApp<TlApp> {
+fn staged(scenario: &str) -> TestApp {
     crate::support::installed("tasks");
-    let mut app = TestApp::<TlApp>::drive_at(scenario, DESKTOP).expect("the scenario stages");
+    let mut app = TestApp::drive_at(scenario, DESKTOP).expect("the scenario stages");
     set_at(tilo_process_services::time::Instant::now());
     settle(&mut app);
     app
@@ -67,7 +66,7 @@ const SETTLE_HORIZON: tilo_process_services::time::Duration =
 
 /// Run the frames the window asks for until it asks for none, then the idle pass that finishes
 /// what they started: the scene at rest, as a person sees it a moment after it opened.
-fn settle(app: &mut TestApp<TlApp>) {
+fn settle(app: &mut TestApp) {
     for _ in 0..600 {
         let now = at_now();
         let schedule = with_monotonic_time(now, || app.harness().frame_schedule());
@@ -96,13 +95,13 @@ fn settle(app: &mut TestApp<TlApp>) {
 }
 
 /// Run the frame due at `at`: whether the window wanted one.
-fn draw(app: &mut TestApp<TlApp>, at: tilo_process_services::time::Instant) -> bool {
+fn draw(app: &mut TestApp, at: tilo_process_services::time::Instant) -> bool {
     set_at(at);
     with_monotonic_time(at, || app.frame_if_owed())
 }
 
 /// Run the frame due at `at` and draw it: whether the window wanted a frame, and what it drew.
-fn frame_at(app: &mut TestApp<TlApp>, at: tilo_process_services::time::Instant) -> (bool, Vec<u8>) {
+fn frame_at(app: &mut TestApp, at: tilo_process_services::time::Instant) -> (bool, Vec<u8>) {
     set_at(at);
     with_monotonic_time(at, || {
         let drew = app.frame_if_owed();
@@ -113,7 +112,7 @@ fn frame_at(app: &mut TestApp<TlApp>, at: tilo_process_services::time::Instant) 
 
 /// The rows the list shows, by the name each says, and where each is. A tree draws rows of its
 /// own for the branches it holds, which the list does not list.
-fn rows(app: &mut TestApp<TlApp>) -> Vec<(String, [f64; 4])> {
+fn rows(app: &mut TestApp) -> Vec<(String, [f64; 4])> {
     fn collect(node: &InspectionNode, in_tree: bool, out: &mut Vec<(String, [f64; 4])>) {
         let in_tree = in_tree || node.widget == "TreeView";
         if !in_tree
@@ -134,7 +133,7 @@ fn rows(app: &mut TestApp<TlApp>) -> Vec<(String, [f64; 4])> {
 
 /// Chooses the sidebar's place `label`, as a person does: what is due before today waits in
 /// Today, and the inbox holds only what no day and no project sorts.
-fn open_place(app: &mut TestApp<TlApp>, label: &str) {
+fn open_place(app: &mut TestApp, label: &str) {
     fn place<'a>(node: &'a ui::a11y::AccessNode, label: &str) -> Option<&'a ui::a11y::AccessNode> {
         if node.role == ui::a11y::Role::TreeItem
             && node
@@ -166,7 +165,7 @@ fn open_place(app: &mut TestApp<TlApp>, label: &str) {
 /// The space the list of rows takes: from the first row's top to the last one's bottom, as
 /// wide as the widest row, and one row taller, since a row a person adds arrives under the
 /// last one.
-fn list_band(app: &mut TestApp<TlApp>) -> [f64; 4] {
+fn list_band(app: &mut TestApp) -> [f64; 4] {
     let rows = rows(app);
     let first = rows.first().expect("the list shows rows").1;
     let mut bottom = first[1] + first[3];
@@ -194,7 +193,7 @@ fn moving(app: &mut impl Driven) -> bool {
 
 /// The rect of the text field the window shows under the semantics name `name`: the entry at a
 /// list's foot, which the window also offers as a button of its own.
-fn field(app: &mut TestApp<TlApp>, name: &str) -> [f64; 4] {
+fn field(app: &mut TestApp, name: &str) -> [f64; 4] {
     let snapshot = app.harness().inspection();
     let all = snapshot.root.nodes();
     all.into_iter()
@@ -220,7 +219,7 @@ enum Delete {
 
 /// The button the window shows under `name`, which a person presses, or nothing when the bar
 /// has no room for it and keeps it behind the header's menu instead.
-fn shown_button(app: &mut TestApp<TlApp>, name: &str) -> Option<[f64; 4]> {
+fn shown_button(app: &mut TestApp, name: &str) -> Option<[f64; 4]> {
     let snapshot = app.harness().inspection();
     let all = snapshot.root.nodes();
     all.into_iter()
@@ -236,7 +235,7 @@ fn shown_button(app: &mut TestApp<TlApp>, name: &str) -> Option<[f64; 4]> {
 /// Bring the window's Delete command within reach: a button of its own, or the task's own
 /// command on the row's menu, opened here so that only the press that follows is what the
 /// frames measure.
-fn reach_delete(app: &mut TestApp<TlApp>, title: &str) -> Delete {
+fn reach_delete(app: &mut TestApp, title: &str) -> Delete {
     if let Some(rect) = shown_button(app, "Delete") {
         return Delete::Button(rect);
     }
@@ -264,7 +263,7 @@ fn reach_delete(app: &mut TestApp<TlApp>, title: &str) -> Delete {
     });
     settle(app);
     // The row's menu keeps Delete behind More, with the task's other rarer commands.
-    let item = |app: &mut TestApp<TlApp>, label: &str| {
+    let item = |app: &mut TestApp, label: &str| {
         app.harness()
             .a11y_nodes()
             .into_iter()
@@ -287,7 +286,7 @@ fn reach_delete(app: &mut TestApp<TlApp>, title: &str) -> Delete {
 
 /// Press what `reach_delete` reached, at `at`.
 fn press_delete(
-    app: &mut TestApp<TlApp>,
+    app: &mut TestApp,
     remove: &Delete,
     at: tilo_process_services::time::Instant,
 ) {
@@ -300,7 +299,7 @@ fn press_delete(
 }
 
 /// Whether the row titled `title` is drawn marked.
-fn marked(app: &mut TestApp<TlApp>, title: &str) -> bool {
+fn marked(app: &mut TestApp, title: &str) -> bool {
     let snapshot = app.harness().inspection();
     let all = snapshot.root.nodes();
     all.iter()
@@ -409,7 +408,7 @@ fn settles(series: &[f64]) -> bool {
 
 /// Open the task titled `title` from the inbox: its own window's box is the one a check-off
 /// stays on, where a list row's closes the row out of the list.
-fn open_task(app: &mut TestApp<TlApp>, title: &str) {
+fn open_task(app: &mut TestApp, title: &str) {
     let [x, y, w, h] = rows(app)
         .into_iter()
         .find(|(name, _)| name == title)
@@ -423,7 +422,7 @@ fn open_task(app: &mut TestApp<TlApp>, title: &str) {
 
 /// The box of the task a person opened: the window's own checkbox, which the list's rows do
 /// not have (a row draws its box), and whether it holds.
-fn page_box(app: &mut TestApp<TlApp>) -> ([f64; 4], bool) {
+fn page_box(app: &mut TestApp) -> ([f64; 4], bool) {
     let snapshot = app.harness().inspection();
     let all = snapshot.root.nodes();
     all.iter()
@@ -839,7 +838,7 @@ pub(crate) fn a_mark_costs_a_still_frame(app: &mut impl Framed) {
 /// Half a second of the window's idle ticks, as a live window runs them: how many frames it
 /// asked for, and the CPU they cost.
 fn idle_ticks(
-    app: &mut TestApp<TlApp>,
+    app: &mut TestApp,
     start: tilo_process_services::time::Instant,
 ) -> (usize, std::time::Duration) {
     let mut produced = 0;
@@ -859,7 +858,7 @@ fn idle_ticks(
 
 /// How many of the controls the window shows are bound to an action the app publishes, as the
 /// actions' own controls are (an invocation's is the press that runs it).
-fn bound_controls(app: &mut TestApp<TlApp>) -> usize {
+fn bound_controls(app: &mut TestApp) -> usize {
     ui::widget::controls::control_action_bindings(app.harness().root_widget())
         .into_iter()
         .filter(|binding| {

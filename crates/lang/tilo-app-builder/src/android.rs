@@ -1242,8 +1242,8 @@ pub fn android_manifest(
     )
 }
 
-/// Check that the app at `app_dir` has an Android entry: `ui::dev_reload_entry!` at the root of
-/// its library, which defines the `android_main` the activity enters.
+/// Check that the app at `app_dir` has an Android entry: `ui::android_main!` at the root of its
+/// library, which defines the `android_main` the activity enters.
 pub fn check_library_entry(app_dir: &Path) -> Result<()> {
     let manifest_path = app_dir.join("Cargo.toml");
     let manifest: toml::Table = std::fs::read_to_string(&manifest_path)
@@ -1256,12 +1256,12 @@ pub fn check_library_entry(app_dir: &Path) -> Result<()> {
         .and_then(toml::Value::as_str)
         .unwrap_or("src/lib.rs");
     let lib = std::fs::read_to_string(app_dir.join(lib_path)).unwrap_or_default();
-    if lib.contains("dev_reload_entry!") {
+    if lib.contains("android_main!") {
         return Ok(());
     }
     bail!(
-        "{} has no Android entry: call `ui::dev_reload_entry!(App);` at the root of its library, \
-         as `tilolang new` does (docs/android.md)",
+        "{} has no Android entry: call `ui::android_main!(..)` at the root of its library \
+         (docs/android.md)",
         app_dir.display()
     )
 }
@@ -3102,7 +3102,7 @@ type = "gui"
             std::fs::write(app.join("Cargo.toml"), "[package]\nname = \"calc\"\n").unwrap();
             std::fs::write(app.join("src/lib.rs"), "pub struct App;\n").unwrap();
             assert!(check_library_entry(app).is_err());
-            std::fs::write(app.join("src/lib.rs"), "ui::dev_reload_entry!(App);\n").unwrap();
+            std::fs::write(app.join("src/lib.rs"), "ui::android_main!(|| {});\n").unwrap();
             check_library_entry(app).unwrap();
         }
 

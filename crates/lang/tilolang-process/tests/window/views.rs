@@ -4,10 +4,9 @@
 //! desktop's and a phone's width, light and dark, for review against the design language.
 
 use crate::change_marks::TestApp;
-use tilolang_process::window::app::TlApp;
 
 /// Every text the window shows, as its inspection reads it, a line each.
-fn said(app: &mut TestApp<TlApp>) -> String {
+fn said(app: &mut TestApp) -> String {
     fn strings(value: &serde_json::Value, out: &mut Vec<String>) {
         match value {
             serde_json::Value::String(text) if !text.is_empty() => out.push(text.clone()),
@@ -38,7 +37,7 @@ fn an_answer_is_a_live_view_over_other_apps_at_every_size_and_theme() {
     let out = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("views-shots");
     for (size, viewport) in [("desktop", (1280, 800)), ("phone", (420, 860))] {
         for (theme, dark) in [("light", false), ("dark", true)] {
-            let mut app = TestApp::<TlApp>::capture_at(Some("a release answer"), viewport)
+            let mut app = TestApp::capture_at(Some("a release answer"), viewport)
                 .expect("the scenario stages");
             app.harness().set_theme(if dark {
                 ui::Theme::dark()
@@ -68,7 +67,7 @@ fn an_answer_is_a_live_view_over_other_apps_at_every_size_and_theme() {
 #[test]
 fn a_written_view_is_html_on_the_page() {
     crate::support::installed_beside("views", &["tasks"]);
-    let mut app = TestApp::<TlApp>::capture_at(Some("a release answer"), (1280, 800))
+    let mut app = TestApp::capture_at(Some("a release answer"), (1280, 800))
         .expect("the scenario stages");
     app.harness()
         .settle_for_capture(tilo_process_services::time::Duration::from_millis(600));

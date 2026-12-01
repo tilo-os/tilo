@@ -3,6 +3,7 @@
 //! explicit `--data-dir` one. Each keeps its settings, files, content and
 //! records in the profile, never in the person's.
 
+#![allow(dead_code, reason = "kept for the parts that read it next")]
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -142,9 +143,13 @@ pub(crate) fn data_dir_root(directory: &std::path::Path) -> std::path::PathBuf {
 }
 
 pub(crate) fn data_dir_content(directory: &std::path::Path) -> tilo_content::ContentStore {
-    super::app::profile_content(
-        &std::path::absolute(directory).unwrap_or_else(|_| directory.to_path_buf()),
-    )
+    profile_content(&data_dir_root(directory))
+}
+
+/// The content store of a profile the launch keeps in `directory`: the bytes it names live with
+/// it, and go with it.
+pub(crate) fn profile_content(directory: &std::path::Path) -> tilo_content::ContentStore {
+    tilo_content::ContentStore::in_dir(directory.join("content"))
 }
 
 /// The instance a `--data-dir` profile mounts.
@@ -194,12 +199,20 @@ pub(crate) fn data_dir_host(
 /// (`collaboration::broker_key_fetch`).
 ///
 /// # Errors
-/// A record with no route ([`super::app::resource_route`]).
+/// A record with no route.
 pub(crate) fn hold_workspace_keys(
     context: &ProcessContext,
     workspace: &str,
 ) -> Result<(), LaunchError> {
-    let route = super::app::resource_route(context)?;
+    let route = context
+        .records()
+        .wire_route(&context.record().id)
+        .map_err(|error| {
+            LaunchError::Operation(format!(
+                "{} has no workspace on this device to keep its records in ({error})",
+                context.app_id()
+            ))
+        })?;
     ::collaboration::document_content::ContentLink::of(&route)
         .hold_secret(workspace_secret(workspace));
     Ok(())
@@ -225,7 +238,7 @@ fn workspace_secret(workspace: &str) -> Option<tilo_seal::SymmetricKey> {
 /// The content store of the temporary profile `directory`, as a window of it
 /// holds it: one workspace's, named by plain address.
 pub(crate) fn window_content(directory: &std::path::Path) -> tilo_content::ContentStore {
-    super::app::profile_content(directory).for_one_workspace()
+    profile_content(directory).for_one_workspace()
 }
 
 /// A launch that failed for `error`.

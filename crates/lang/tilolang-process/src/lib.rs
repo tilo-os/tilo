@@ -134,7 +134,7 @@ mod reload_in_place {
             crate::window::updates::catch_up(&bundle.meta.app);
             crate::window::updates::start(&bundle.meta.app);
         }
-        ui::framework::dev_reload::publish_root::<crate::window::app::TlApp>()
+        ui::framework::dev_reload::publish_root(crate::window::mount::mount())
     }
 }
 

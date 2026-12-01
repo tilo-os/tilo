@@ -2,7 +2,6 @@
 //! example's sources compiled as `tilolang build` compiles them, its crate linked into this
 //! process instead of carried as wasm, and the window the runtime draws every package in.
 
-use tilolang_process::window::app::TlApp;
 use tilolang_process::window::rust_app;
 
 use crate::change_marks::{TestApp, said, settle};
@@ -52,7 +51,7 @@ fn a_package_in_rust_runs_as_a_program_with_its_crate_linked_in() {
     );
 
     let data = tempfile::tempdir().expect("a data directory");
-    let mut window = TestApp::<TlApp>::open_data_dir(data.path()).expect("the window opens");
+    let mut window = TestApp::open_data_dir(data.path()).expect("the window opens");
     settle(&mut window);
     let shown = said(&mut window);
     for control in ["Add one", "Spell it", "Reset"] {

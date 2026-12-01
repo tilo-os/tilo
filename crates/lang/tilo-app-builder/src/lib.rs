@@ -1188,17 +1188,12 @@ pub(crate) fn doctor_app_with_entry(app_dir: PathBuf, entry: Entry) -> DoctorRep
         .as_ref()
         .map(|manifest| manifest.package.id.clone());
 
-    check_app_root(&app_dir, &mut checks);
     if entry == Entry::Program {
         check_source_file(
             &app_dir,
             "src/main.rs",
             "launch lifecycle",
-            &[
-                "ui::main!",
-                "framework::run::<",
-                "framework::launch_spec::<",
-            ],
+            &["ui::mount::run", "ui::launch::run_or_exit", "android_main!"],
             &mut checks,
         );
     }
@@ -1253,94 +1248,6 @@ fn rust_sources(
     Ok(())
 }
 
-/// Where an app's sources use the app framework, read from the parsed items rather than their text, so
-/// `#[resource(..)]`, `#[ui::tilo_resource::resource(..)]` and `impl ui::framework::ResourceApp for`
-/// are all recognised.
-#[derive(Debug, Default)]
-struct FrameworkUse {
-    resource: Option<PathBuf>,
-    host: Option<PathBuf>,
-}
-
-impl FrameworkUse {
-    fn of(sources: &[(PathBuf, String)]) -> Self {
-        let mut found = Self::default();
-        for (file, text) in sources {
-            // A file that does not parse fails the build, which reports it better than this check
-            // could.
-            if let Ok(parsed) = syn::parse_file(text) {
-                found.visit(&parsed.items, file);
-            }
-        }
-        found
-    }
-
-    fn visit(&mut self, items: &[syn::Item], file: &Path) {
-        fn last_segment(path: &syn::Path) -> Option<String> {
-            path.segments
-                .last()
-                .map(|segment| segment.ident.to_string())
-        }
-        for item in items {
-            match item {
-                syn::Item::Impl(item) => {
-                    let attribute = item.attrs.iter().any(|attribute| {
-                        last_segment(attribute.path()).as_deref() == Some("resource")
-                    });
-                    let implemented = item
-                        .trait_
-                        .as_ref()
-                        .and_then(|(_, path, _)| last_segment(path));
-                    if attribute || implemented.as_deref() == Some("Resource") {
-                        self.resource.get_or_insert_with(|| file.to_path_buf());
-                    }
-                    if implemented.as_deref() == Some("ResourceApp") {
-                        self.host.get_or_insert_with(|| file.to_path_buf());
-                    }
-                }
-                syn::Item::Mod(module) => {
-                    if let Some((_, items)) = &module.content {
-                        self.visit(items, file);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-/// The app's root: `src/lib.rs` declares `pub fn app_root`, or the crate implements `ResourceApp`, in
-/// whichever module it keeps it.
-fn check_app_root(app_dir: &Path, checks: &mut Vec<DoctorCheck>) {
-    let (status, detail) = match std::fs::read_to_string(app_dir.join("src/lib.rs")) {
-        Err(error) => (DoctorStatus::Fail, format!("src/lib.rs: {error}")),
-        Ok(source) if rust_code_only(&source).contains("pub fn app_root") => {
-            (DoctorStatus::Pass, "src/lib.rs".to_owned())
-        }
-        Ok(_) => {
-            let mut sources = Vec::new();
-            // An unreadable source directory leaves the host unfound, which the warning below reports.
-            let _ = rust_sources(app_dir, &app_dir.join("src"), &mut sources);
-            match FrameworkUse::of(&sources).host {
-                Some(file) => (
-                    DoctorStatus::Pass,
-                    format!("{} implements ResourceApp", file.display()),
-                ),
-                None => (
-                    DoctorStatus::Warning,
-                    "src/lib.rs does not use the generated impl ResourceApp for contract"
-                        .to_owned(),
-                ),
-            }
-        }
-    };
-    checks.push(DoctorCheck {
-        status,
-        label: "app root",
-        detail,
-    });
-}
-
 fn check_resource_action_surface(app_dir: &Path, checks: &mut Vec<DoctorCheck>) {
     let mut sources = Vec::new();
     if rust_sources(app_dir, &app_dir.join("src"), &mut sources).is_err() {
@@ -1379,18 +1286,11 @@ fn check_resource_action_surface(app_dir: &Path, checks: &mut Vec<DoctorCheck>) 
     let tilolang_window = code.contains("tilolang_process::window::");
     let toolkit_surface = toolkit_host && toolkit_descriptor;
     let custom_surface = custom_catalogue && (!custom_operation || custom_invocation);
-    // `#[resource]` publishes the model's field edits and turns `#[action]` methods into verbs, the
-    // replayable catalogue `ResourceApp` hosts; a hand-written `impl Resource` (a custom storage
-    // layout) is the same contract.
-    let framework_use = FrameworkUse::of(&sources);
-    let framework = framework_use.resource.is_some() && framework_use.host.is_some();
-    let (status, detail) = if framework || toolkit_surface || custom_surface || tilolang_window {
+    let (status, detail) = if toolkit_surface || custom_surface || tilolang_window {
         (
             DoctorStatus::Pass,
-            if tilolang_window && !framework {
+            if tilolang_window {
                 "its windows are tilolang views, whose package publishes their resources and actions"
-            } else if framework {
-                "the app framework publishes the resource's field edits and verbs"
             } else if toolkit_surface {
                 "native SDK host publishes a typed resource/action catalogue"
             } else if custom_operation {

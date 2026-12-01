@@ -148,7 +148,7 @@ while read -r name; do echo "entry:$name" >> "$archive"; done
     ),
 ];
 
-/// A small native app, shaped like `crates/desktop/phone`: a library whose `dev_reload_entry!`
+/// A small native app, shaped like `crates/desktop/phone`: a library whose `android_main!`
 /// defines the Android entry, and `[package.metadata.tilo-app]` naming what the APK carries.
 fn write_app(app: &Path) {
     std::fs::create_dir_all(app.join("src")).unwrap();
@@ -207,7 +207,7 @@ impl ResourceApp for App {
     }
 }
 
-ui::dev_reload_entry!(App);
+ui::android_main!(|| {});
 "#;
 
 const APP_TILO_MANIFEST: &str = r#"[package]

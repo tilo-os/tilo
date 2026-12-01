@@ -1,9 +1,8 @@
 //! The Tilo application SDK.
 //!
-//! [`framework`] is the window root every app runs in: a record kept in the
-//! app's workspace, a view over it ([`framework::ViewCx`]) and the window
-//! around that view, run with [`framework::run`]. Apps themselves are written
-//! in tilolang, or as Rust components the tilolang host runs.
+//! [`framework`] is the window an app's instance is shown in: the view the mount
+//! builds, its save status and the presentation around it (`ui_app::mount`). Apps
+//! themselves are written in tilolang, or as Rust components the tilolang host runs.
 //!
 //! The rendering toolkit is re-exported unchanged for widgets, custom
 //! surfaces and the imperative escape hatches.
@@ -103,8 +102,7 @@ pub use tilo_ui_map as map;
 #[doc(hidden)]
 pub mod host_operation {}
 
-/// The window root every app runs in: a record of the app's workspace, the
-/// view over it and the window around that view.
+/// The window a mounted app runs in: its view, its save status and the presentation around it.
 pub mod framework;
 /// Record trees the framework builds at runtime from what a type cannot
 /// spell in its declaration: settings sections' setters, an app's
@@ -119,130 +117,6 @@ pub mod launch {
     #[cfg(not(target_family = "wasm"))]
     pub use crate::runner::{run, run_or_exit};
     pub use ui_app::launch::*;
-}
-
-/// The binary entry point of an app, identical on every target.
-///
-/// ```ignore
-/// ui::main!(hello::App);                           // a `ResourceApp`
-/// ui::main!(hello::App, init = hello::initialize);  // optional process setup
-/// ui::main!(definition = hello::definition);       // fn() -> &'static ApplicationDefinition
-/// ```
-///
-/// On Linux and macOS it runs the native runner with the standard launch
-/// modes (`--shots`, `--headless`, …). A wasm build's binary is empty: what
-/// hosts it mounts the app's definition itself.
-#[macro_export]
-macro_rules! main {
-    (definition = $definition:expr) => {
-        fn main() {
-            // A browser page mounts the definition itself; its binary is empty.
-            #[cfg(not(target_arch = "wasm32"))]
-            $crate::launch::run_or_exit(&$crate::framework::definition_launch_spec($definition()));
-        }
-    };
-    ($app:ty) => {
-        $crate::main!($app, init = || {});
-    };
-    ($app:ty, init = $init:expr) => {
-        fn main() {
-            ($init)();
-            #[cfg(not(target_arch = "wasm32"))]
-            $crate::framework::run::<$app>();
-        }
-    };
-}
-
-/// Export the entry points every platform's host enters the app library by.
-///
-/// Invoke it once at the root of the app library, naming the [`framework::ResourceApp`]
-/// type. The reload symbols `tilolang dev` loads into the process that already
-/// owns the windows compile only for a `thin` build, the build that links one
-/// shared `ui` so the new view is the same type as the windows already on
-/// screen. On every target it also defines the library's `definition()`, the
-/// entry a web build registers with the browser's toolkit core, as component
-/// apps define theirs. On Android it defines `android_main`, which the
-/// `NativeActivity` of `tilolang build --platform android` enters: the library
-/// built as a `cdylib` is the whole app there, run as [`framework::run`] runs it, after
-/// `init` when one is named (`ui::dev_reload_entry!(App, init = ..)`).
-#[macro_export]
-macro_rules! dev_reload_entry {
-    ($app:ty) => {
-        $crate::dev_reload_entry!($app, init = || {});
-    };
-    ($app:ty, init = $init:expr) => {
-        $crate::android_main!(|| {
-            ($init)();
-            $crate::framework::run::<$app>()
-        });
-
-        #[cfg(feature = "thin")]
-        extern crate runtime_dylib;
-
-        #[cfg(feature = "thin")]
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn tilo_dev_apply(
-            id: *const u8,
-            id_len: usize,
-            state: *const u8,
-            state_len: usize,
-            out: *mut u8,
-            out_cap: usize,
-        ) -> isize {
-            let _ = (id, id_len);
-            unsafe {
-                $crate::framework::dev_reload::copy_window_state(state, state_len, out, out_cap)
-            }
-        }
-
-        #[cfg(feature = "thin")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn tilo_dev_linked_ui() -> *const () {
-            $crate::framework::dev_reload::linked_ui()
-        }
-
-        #[cfg(feature = "thin")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn tilo_dev_publish_root() -> i32 {
-            $crate::framework::dev_reload::publish_root::<$app>()
-        }
-
-        /// The app's toolkit definition, which a host running the app in its
-        /// own process (the web build, the shell's built-in apps) mounts. It
-        /// carries the app's committed surface: such a host runs no package
-        /// whose payload could name one. The app's own binary never calls it.
-        #[must_use]
-        pub fn definition() -> &'static $crate::prelude::ApplicationDefinition {
-            $crate::built_in_definition!($app)
-        }
-    };
-}
-
-/// The definition of the [`framework::ResourceApp`] `$app` for a process that
-/// starts the app itself (the shell's built-in apps, the web desktop, an
-/// agent's member process), naming the app crate's compiled surface
-/// (`surface.json`) through `tilo_resource::committed_surface!`: such a process
-/// loads no package whose payload names one. An app's library defines its `definition()` with it; the app's
-/// own binary uses [`framework::definition`], so it does not carry the file.
-#[macro_export]
-macro_rules! built_in_definition {
-    ($app:ty) => {{
-        $crate::register_built_in_surface(
-            <$app as $crate::framework::ResourceApp>::ID,
-            $crate::tilo_resource::committed_surface!(),
-        );
-        $crate::framework::definition::<$app>()
-    }};
-}
-
-/// Name the committed surface of an app a process starts itself, unless a
-/// package already named one. Called by [`built_in_definition!`] with the
-/// compiled surface the app ships.
-#[doc(hidden)]
-pub fn register_built_in_surface(app_id: &str, surface: Option<&'static str>) {
-    if let Some(json) = surface {
-        ui_app::app_surface::register_built_in(app_id, json);
-    }
 }
 
 /// The resource layer, re-exported under its own name so `#[resource]` and
@@ -280,9 +154,8 @@ pub mod written_view;
 /// would fail on the web.
 pub use tilo_files as files;
 
-/// What a hand-written [`Widget`] draws and lays
-/// out with: the renderer's scene and transforms, the layout tree and the
-/// windowing events. Views built from [`framework::ViewCx`] never name them.
+/// What a hand-written [`Widget`] draws and lays out with: the renderer's scene and transforms,
+/// the layout tree and the windowing events.
 pub mod advanced {
     pub use ui_app::taffy::{NodeId, TaffyTree};
     pub use ui_app::vello::Scene;
@@ -292,12 +165,7 @@ pub mod advanced {
 
 /// The usual imports for application code.
 pub mod prelude {
-    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
-    pub use crate::framework::run;
-    pub use crate::framework::{
-        LaunchInput, Live, ResourceApp, ResourceSelection, ResourceSurface, RunMode, Setting,
-        ViewCx,
-    };
+    pub use crate::mount::{MountCx, Mounted, RunMode, Staged};
     pub use tilo_resource::{
         self, ActionCx, ActionDecl, ActionKind, Atom, Collection, Counter, Delta, Demand, Edit,
         Effect, Id, Invoke, MemberId, Model, Outbox, Params, Path, PlainText, Refusal, Replica,

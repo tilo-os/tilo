@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use ui::application::ApplicationDefinition;
+use ui::mount::Mounted;
 
 /// The packages `apps` and everything they import, in load order, and the platform's packages
 /// their imports name where no directory holds them: a package comes after those it imports, so
@@ -31,12 +31,17 @@ pub fn ordered(apps: &[&str]) -> (Vec<PathBuf>, Vec<tilolang::PackageMeta>) {
     (dirs, platform)
 }
 
+/// The mount of the package installed in this process: the one its windows open.
+pub fn mount() -> &'static dyn Mounted {
+    tilolang_process::window::mount::mount()
+}
+
 /// The definition of the package `apps/tl/<name>`, installed in this process.
 ///
 /// # Panics
 /// Another package is installed in this process, or the package does not compile.
 #[allow(dead_code, reason = "each test binary uses part of the support")]
-pub fn installed(name: &str) -> &'static ApplicationDefinition {
+pub fn installed(name: &str) -> &'static dyn Mounted {
     static INSTALLED: OnceLock<String> = OnceLock::new();
     let installed = INSTALLED.get_or_init(|| {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -66,7 +71,7 @@ pub fn installed(name: &str) -> &'static ApplicationDefinition {
         name.to_owned()
     });
     assert_eq!(installed, name, "a process runs one package");
-    tilolang_process::window::definition()
+    tilolang_process::window::mount::mount()
 }
 
 /// [`installed`] for a package that draws the person's own views, which the session hands every
@@ -76,7 +81,7 @@ pub fn installed(name: &str) -> &'static ApplicationDefinition {
 /// # Panics
 /// As [`installed`].
 #[allow(dead_code, reason = "each test binary uses part of the support")]
-pub fn installed_beside(name: &str, beside: &[&str]) -> &'static ApplicationDefinition {
+pub fn installed_beside(name: &str, beside: &[&str]) -> &'static dyn Mounted {
     static INSTALLED: OnceLock<String> = OnceLock::new();
     let installed = INSTALLED.get_or_init(|| {
         let mut apps: Vec<&str> = beside.to_vec();
@@ -92,5 +97,5 @@ pub fn installed_beside(name: &str, beside: &[&str]) -> &'static ApplicationDefi
         name.to_owned()
     });
     assert_eq!(installed, name, "a process runs one package");
-    tilolang_process::window::definition()
+    tilolang_process::window::mount::mount()
 }

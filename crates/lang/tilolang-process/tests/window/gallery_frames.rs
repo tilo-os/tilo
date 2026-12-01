@@ -11,7 +11,6 @@
 
 use std::collections::HashMap;
 
-use tilolang_process::window::app::TlApp;
 use ui::app::EmbeddedApp;
 use ui::text_render::TextRenderer;
 use ui::tilo_resource::profiling::{Sample, observe};
@@ -155,7 +154,7 @@ fn placed(tile: &mut EmbeddedApp) -> HashMap<String, f64> {
 fn switching_pages_resizing_the_sidebar_and_scrolling_do_only_what_changed() {
     crate::support::installed("gallery");
     let _alone = alone();
-    ui::framework::testing::drive_live_embedded::<TlApp, _>(|tile| {
+    ui::framework::testing::drive_live_embedded(crate::support::mount(), |tile| {
         let mut text = TextRenderer::new();
         opened(tile, &mut text);
         {
@@ -185,7 +184,7 @@ fn a_band_coming_to_rest_joins_its_column_in_place() {
     // rest, not until nothing moves.
     crate::support::installed("gallery");
     let _alone = alone();
-    ui::framework::testing::drive_live_embedded::<TlApp, _>(|tile| {
+    ui::framework::testing::drive_live_embedded(crate::support::mount(), |tile| {
         let mut text = TextRenderer::new();
         opened(tile, &mut text);
         let mut moved = false;
@@ -231,7 +230,7 @@ fn the_gallery_reads_only_the_faces_its_text_is_set_in() {
     // list is the thread laying the window out, and this file's windows are drawn one at a time.
     crate::support::installed("gallery");
     let _alone = alone();
-    ui::framework::testing::drive_live_embedded::<TlApp, _>(|tile| {
+    ui::framework::testing::drive_live_embedded(crate::support::mount(), |tile| {
         let mut text = TextRenderer::new();
         opened(tile, &mut text);
         let read: Vec<String> = ui::font_catalog::font_files_read()
@@ -440,7 +439,7 @@ fn scrollers(tile: &mut EmbeddedApp) -> Vec<Scroller> {
 fn the_wheel_over_the_embedded_gallery_scrolls_its_content() {
     crate::support::installed("gallery");
     let _alone = alone();
-    ui::framework::testing::drive_live_embedded::<TlApp, _>(|tile| {
+    ui::framework::testing::drive_live_embedded(crate::support::mount(), |tile| {
         let mut text = TextRenderer::new();
         opened(tile, &mut text);
         let _ = click(tile, &mut text, (120.0, 132.0));

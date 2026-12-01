@@ -65,18 +65,19 @@ fn the_phone_shows_its_installed_shell_without_compiling_it() {
 
     let launched = Instant::now();
     tilo_phone::start().expect("the phone's device starts as its launch starts it");
-    let spec = ui::framework::launch_spec::<tilo_phone::Phone>();
+    let spec = ui::mount::spec(tilo_phone::mount());
     let args = LaunchArgs::component();
     let prepared = spec
-        .prepare_hosted(&args)
-        .expect("the window's records open on the device");
+        .prepare_mounted(&args)
+        .expect("the window's files open on the device");
     let building = Instant::now();
-    let component = spec
-        .prepare_component(&args, prepared.context, prepared.target, prepared.restore)
-        .expect("the phone's window is built");
-    let mut window =
-        ui::headless::Driver::from_component(component, (412, 915), prepared.runner_inputs)
-            .expect("the phone's window opens");
+    let author = prepared.plan.identity.author.clone();
+    let mut window = ui::headless::Driver::for_mounted(
+        prepared.root,
+        (412, 915),
+        prepared.runner_inputs,
+        author,
+    );
     let built = building.elapsed();
     assert!(
         built < BUILT_WITHIN,

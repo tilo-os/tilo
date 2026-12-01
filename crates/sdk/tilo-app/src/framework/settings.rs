@@ -2,6 +2,7 @@
 //! their context, scoped to the app and the settings document its host gave
 //! it.
 
+#![allow(dead_code, reason = "kept for the parts that read it next")]
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 

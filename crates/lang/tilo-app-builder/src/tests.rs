@@ -67,7 +67,7 @@ fn write_fixture_app(destination: &Path) {
     std::fs::write(destination.join("src/lib.rs"), FIXTURE_APP_LIB).unwrap();
     std::fs::write(
         destination.join("src/main.rs"),
-        "ui::main!(reading_list::App);\n",
+        "fn main() { ui::mount::run(&READING_LIST); }\n",
     )
     .unwrap();
     std::fs::write(
@@ -150,7 +150,12 @@ impl ResourceApp for App {
     }
 }
 
-ui::dev_reload_entry!(App);
+/// The window's catalogue of the actions it offers.
+pub fn resources() -> Vec<ActionSpec> {
+    vec![ActionSpec::immediate("clear", "Clear", "doc.action", &())]
+}
+
+ui::android_main!(|| ui::mount::run(&App::MOUNT));
 "#;
 
 const FIXTURE_CATALOG: &str = r"starter-title = Hello
@@ -1902,53 +1907,7 @@ fn wait_for_file(path: &Path) {
 }
 
 tilo_test_env::scenario! {
-    fn doctor_reads_an_apps_framework_manifest_and_surface;
-
-    phase doctor_recognises_the_framework_by_its_parsed_items;
-    {
-        let app = |files: &[(&str, &str)]| {
-            let temp = tempfile::tempdir().expect("temp dir");
-            std::fs::create_dir(temp.path().join("src")).expect("source directory");
-            for (name, text) in files {
-                std::fs::write(temp.path().join("src").join(name), text).expect("source file");
-            }
-            let mut checks = Vec::new();
-            check_app_root(temp.path(), &mut checks);
-            check_resource_action_surface(temp.path(), &mut checks);
-            checks
-                .into_iter()
-                .map(|check| (check.status, check.detail))
-                .collect::<Vec<_>>()
-        };
-
-        let qualified = app(&[
-            ("lib.rs", "pub mod record;\npub mod resource;\n"),
-            (
-                "record.rs",
-                "#[ui::tilo_resource::resource(kind = \"demo.thing\")]\nimpl Thing {}\n",
-            ),
-            (
-                "resource.rs",
-                "impl ui::framework::ResourceApp for App { type Resource = Thing; }\n",
-            ),
-        ]);
-        assert_eq!(qualified[0].0, DoctorStatus::Pass, "{qualified:#?}");
-        assert!(
-            qualified[0]
-                .1
-                .contains("resource.rs implements ResourceApp"),
-            "{qualified:#?}"
-        );
-        assert_eq!(qualified[1].0, DoctorStatus::Pass, "{qualified:#?}");
-
-        let mentioned = app(&[(
-            "lib.rs",
-            "// #[resource(kind = \"x\")] and impl ResourceApp for App\n\
-         const NOTE: &str = \"impl ResourceApp for App\";\n",
-        )]);
-        assert_eq!(mentioned[0].0, DoctorStatus::Warning, "{mentioned:#?}");
-        assert_eq!(mentioned[1].0, DoctorStatus::Fail, "{mentioned:#?}");
-    }
+    fn doctor_reports_actionable_failures_in_app_manifests;
 
     phase doctor_reports_actionable_failures_in_app_manifests;
     {
@@ -1970,7 +1929,7 @@ tilo_test_env::scenario! {
                     .iter()
                     .filter(|check| check.status == DoctorStatus::Fail)
                     .count()
-                    >= 4,
+                    >= 3,
                 "{:#?}",
                 report.checks
             );

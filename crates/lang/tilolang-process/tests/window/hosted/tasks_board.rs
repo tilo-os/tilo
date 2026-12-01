@@ -10,7 +10,6 @@
 use crate::change_marks::Driven as _;
 use crate::change_marks::TestApp;
 use crate::change_marks::at_rest as settle;
-use tilolang_process::window::app::TlApp;
 use ui::a11y::Role;
 
 const DESKTOP: (u32, u32) = (1280, 800);
@@ -18,7 +17,7 @@ const PHONE: (u32, u32) = (420, 860);
 
 /// The project board scenario staged, and the project's bar switched to its board: a list of no
 /// section and two sections with tasks.
-fn staged(viewport: (u32, u32)) -> TestApp<TlApp> {
+fn staged(viewport: (u32, u32)) -> TestApp {
     let mut app = crate::change_marks::staged("tasks", "a project board", viewport);
     show_board(&mut app);
     app
@@ -26,7 +25,7 @@ fn staged(viewport: (u32, u32)) -> TestApp<TlApp> {
 
 /// Switches the project's window from its list to its board, as a person does: the bar's switch
 /// offers the views its type declares, the board the second.
-fn show_board(app: &mut TestApp<TlApp>) {
+fn show_board(app: &mut TestApp) {
     let snapshot = app.harness().inspection();
     let all = snapshot.root.nodes();
     let bar = all
@@ -55,7 +54,7 @@ fn show_board(app: &mut TestApp<TlApp>) {
 
 /// The cards on the board, `(title, [x, y, width, height])`, in the order they are drawn: a
 /// card is its row, which says what the card stands for.
-fn cards(app: &mut TestApp<TlApp>) -> Vec<(String, [f64; 4])> {
+fn cards(app: &mut TestApp) -> Vec<(String, [f64; 4])> {
     let snapshot = app.harness().inspection();
     let all = snapshot.root.nodes();
     all.into_iter()
@@ -70,7 +69,7 @@ fn cards(app: &mut TestApp<TlApp>) -> Vec<(String, [f64; 4])> {
 }
 
 /// The titles of the cards whose left edge is at `x`, top to bottom: one list.
-fn list(app: &mut TestApp<TlApp>, x: f64) -> Vec<String> {
+fn list(app: &mut TestApp, x: f64) -> Vec<String> {
     let mut list: Vec<(String, [f64; 4])> = cards(app)
         .into_iter()
         .filter(|(_, rect)| (rect[0] - x).abs() < 1.0)
@@ -79,7 +78,7 @@ fn list(app: &mut TestApp<TlApp>, x: f64) -> Vec<String> {
     list.into_iter().map(|(name, _)| name).collect()
 }
 
-fn rect_of(app: &mut TestApp<TlApp>, title: &str) -> [f64; 4] {
+fn rect_of(app: &mut TestApp, title: &str) -> [f64; 4] {
     cards(app)
         .into_iter()
         .find(|(name, _)| name.contains(title))
@@ -87,7 +86,7 @@ fn rect_of(app: &mut TestApp<TlApp>, title: &str) -> [f64; 4] {
 }
 
 /// Drag the card `title` to just inside the top of the card `onto`, or below it.
-fn drag(app: &mut TestApp<TlApp>, title: &str, onto: &str, below: bool) {
+fn drag(app: &mut TestApp, title: &str, onto: &str, below: bool) {
     let from = rect_of(app, title);
     let to = rect_of(app, onto);
     let y = if below {
@@ -122,7 +121,7 @@ fn names(list: &[String]) -> Vec<&str> {
 }
 
 /// The fields a board draws for a person to add from: each list's entry, where it is drawn.
-fn entries(app: &mut TestApp<TlApp>) -> Vec<ui::kurbo::Rect> {
+fn entries(app: &mut TestApp) -> Vec<ui::kurbo::Rect> {
     let snapshot = app.harness().inspection();
     let all = snapshot.root.nodes();
     all.into_iter()
@@ -477,14 +476,14 @@ fn local(
 }
 
 /// Whether some accessible node of the window is named with `text`.
-fn shows(app: &mut TestApp<TlApp>, text: &str) -> bool {
+fn shows(app: &mut TestApp, text: &str) -> bool {
     accessible(app)
         .iter()
         .any(|node| node.name.as_deref().is_some_and(|name| name.contains(text)))
 }
 
 /// Every accessible node of the window.
-fn accessible(app: &mut TestApp<TlApp>) -> Vec<ui::a11y::AccessNode> {
+fn accessible(app: &mut TestApp) -> Vec<ui::a11y::AccessNode> {
     let snapshot = app.harness().inspection();
     (snapshot.root.nodes().into_iter())
         .filter_map(|node| node.semantics.as_ref())
@@ -497,7 +496,7 @@ fn accessible(app: &mut TestApp<TlApp>) -> Vec<ui::a11y::AccessNode> {
 /// over a day shares the label and folds its group, so the item clicked is the one the sidebar
 /// holds: the tree's. A row is named by its title, which the label may be the start of (a task
 /// quoted by the first words of its title).
-fn click_item(app: &mut TestApp<TlApp>, label: &str) {
+fn click_item(app: &mut TestApp, label: &str) {
     let all = accessible(app);
     let found = all
         .iter()
@@ -528,7 +527,7 @@ fn the_home_list_shows_the_inbox_tasks_of_a_busy_week() {
     // Today, what is due after it in Upcoming.
     tilo_process_services::time::testing::with_wall(local(7, 1, (9, 0, 0)), || {
         crate::support::installed("tasks");
-        let mut app = TestApp::<TlApp>::capture_at(Some("a busy week"), DESKTOP)
+        let mut app = TestApp::capture_at(Some("a busy week"), DESKTOP)
             .expect("the scenario stages");
         settle(&mut app);
         click_item(&mut app, "Inbox");
@@ -595,7 +594,7 @@ fn the_home_list_shows_the_inbox_tasks_of_a_busy_week() {
 
 /// The box of the row the keyboard is on: moving through a list focuses a row without
 /// choosing it, so the row the keyboard is on is the focused one.
-fn keyboard_row(app: &mut TestApp<TlApp>) -> Option<[f64; 4]> {
+fn keyboard_row(app: &mut TestApp) -> Option<[f64; 4]> {
     let snapshot = app.harness().inspection();
     let all = snapshot.root.nodes();
     all.into_iter()
@@ -608,7 +607,7 @@ fn keyboard_row(app: &mut TestApp<TlApp>) -> Option<[f64; 4]> {
         .map(|node| node.rect)
 }
 
-fn open_menu(app: &mut TestApp<TlApp>) -> Option<[f64; 4]> {
+fn open_menu(app: &mut TestApp) -> Option<[f64; 4]> {
     let snapshot = app.harness().inspection();
     let all = snapshot.root.nodes();
     all.into_iter()
@@ -628,7 +627,7 @@ fn a_row_menu_opened_from_the_keyboard_stands_under_that_row() {
     let _settled = ui::motion::testing::settled();
     crate::support::installed("tasks");
     let mut app =
-        TestApp::<TlApp>::capture_at(Some("a busy week"), DESKTOP).expect("the scenario stages");
+        TestApp::capture_at(Some("a busy week"), DESKTOP).expect("the scenario stages");
     settle(&mut app);
     // Choosing a place leaves the task the scenario showed open, as a person does.
     click_item(&mut app, "Today");
@@ -671,7 +670,7 @@ fn the_today_list_takes_in_tomorrows_task_when_the_persons_midnight_passes() {
     // 23:59 on the scenario's day: "Reply to Mia" is due tomorrow, so Today leaves it out.
     let mut app = with_wall(before, || {
         crate::support::installed("tasks");
-        let mut app = TestApp::<TlApp>::capture_at(Some("a busy week"), DESKTOP)
+        let mut app = TestApp::capture_at(Some("a busy week"), DESKTOP)
             .expect("the scenario stages");
         settle(&mut app);
         // Choosing a place leaves the task the scenario showed open.

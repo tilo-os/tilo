@@ -115,9 +115,9 @@ fn what_an_agent_session_does_is_its_own_for_the_person() {
 
 #[test]
 fn the_installed_package_is_the_app_and_opens_on_its_root_the_action_api_committed() {
-    let definition = crate::support::installed("notes");
-    assert_eq!(definition.app_id(), NOTES, "the app's id is the package's");
-    assert_eq!(definition.title(), "Notes");
+    let mount = crate::support::installed("notes");
+    assert_eq!(mount.app_id(), NOTES, "the app's id is the package's");
+    assert_eq!(mount.title(), "Notes");
     let app = Session::notes();
     assert_eq!(
         app.instance_host()

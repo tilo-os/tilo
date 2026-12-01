@@ -1,15 +1,16 @@
-//! The notification a framework window raises when its save gave up while
-//! nobody could see it, and that notification's "Try again" coming back.
+//! The notification a mounted window raises when its save gave up while nobody could see it, and
+//! that notification's "Try again" coming back.
 //!
 //! The save status surface decides when (see
-//! [`ui_app::SaveStatusSurface::take_notice`]); this posts it through the
-//! host's notifications under a tag of this window's own, and routes the
-//! click back to the window that raised it.
+//! [`SaveStatusSurface::take_notice`](crate::SaveStatusSurface::take_notice)); this posts it
+//! through the host's notifications under a tag of this window's own, and routes the click back
+//! to the window that raised it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Once};
-use ui_app::lock::MutexRecover as _;
+
+use tilo_ui_base::lock::MutexRecover as _;
 
 /// The activation URI scheme of framework windows' save notifications.
 const SCHEME: &str = "tilo-save";
@@ -31,12 +32,7 @@ fn retries() -> MutexGuard<'static, Retries> {
 
 /// A click on "Try again", from whatever thread the platform reports it.
 fn activated(uri: &str) {
-    let Some(id) = uri.strip_prefix(RETRY).and_then(|id| {
-        tilo_failure::ignored!(
-            "an activation that names no retry belongs to another notification",
-            id.parse::<u64>().ok()
-        )
-    }) else {
+    let Some(id) = uri.strip_prefix(RETRY).and_then(|id| id.parse::<u64>().ok()) else {
         return;
     };
     let mut retries = retries();
@@ -66,8 +62,8 @@ impl SaveNotices {
         Self { id, notifier: None }
     }
 
-    /// The tag this window's notification shows under: one per window, so
-    /// two notes that both failed to save each say so.
+    /// The tag this window's notification shows under: one per window, so two notes that both
+    /// failed to save each say so.
     fn tag(&self) -> String {
         format!("save-{}", self.id)
     }
@@ -79,13 +75,12 @@ impl SaveNotices {
             .clone()
     }
 
-    /// Raise or take down what `surface` asks at `now` about the document
-    /// titled `title` in `app`, and take a "Try again" chosen on the
-    /// notification. Returns whether the person asked to try again, so the
-    /// document's changes are submitted once more.
+    /// Raise or take down what `surface` asks at `now` about the document titled `title` in
+    /// `app`, and take a "Try again" chosen on the notification. Returns whether the person asked
+    /// to try again, so the save is submitted once more.
     pub(crate) fn deliver(
         &mut self,
-        surface: &mut ui_app::SaveStatusSurface,
+        surface: &mut crate::SaveStatusSurface,
         title: Option<&str>,
         app: &str,
         now: tilo_process_services::time::Instant,
@@ -115,20 +110,6 @@ impl SaveNotices {
         asked
     }
 
-    /// Use `notifier` instead of the host's.
-    #[cfg(test)]
-    pub(crate) fn set_notifier(
-        &mut self,
-        notifier: Arc<dyn tilo_process_services::notify::Notifier>,
-    ) {
-        self.notifier = Some(notifier);
-    }
-
-    /// Click this window's notification, as the platform reports it.
-    #[cfg(test)]
-    pub(crate) fn click(&self) {
-        activated(&format!("{RETRY}{}", self.id));
-    }
 }
 
 impl Drop for SaveNotices {

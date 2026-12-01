@@ -5,7 +5,6 @@
 use crate::change_marks::TestApp;
 use tilo_process_services::time::testing::with_monotonic_time;
 use tilo_process_services::time::{Instant, now};
-use tilolang_process::window::app::TlApp;
 use ui::headless::{Driver, FrameSchedule};
 use ui::motion::{Direction, Drill};
 use ui::tokens::MotionSource;
@@ -17,22 +16,22 @@ const PHONE: (u32, u32) = (390, 844);
 
 /// Notes at a phone's width with the week of notes staged, as `--shots` stages it: the scenario
 /// opens its first note. A capture is photographed at rest, so this window moves on no frame.
-fn staged() -> TestApp<TlApp> {
+fn staged() -> TestApp {
     crate::support::installed("notes");
-    TestApp::<TlApp>::capture_at(Some("a week of notes"), NARROW).expect("the scenario stages")
+    TestApp::capture_at(Some("a week of notes"), NARROW).expect("the scenario stages")
 }
 
 /// Mail at a phone's width with its inbox staged, in a window a person drives: the scenario's
 /// conversation opens beside the list, which at this width stands in front of it.
-fn mail_driven() -> TestApp<TlApp> {
+fn mail_driven() -> TestApp {
     crate::support::installed("mail");
-    TestApp::<TlApp>::drive_at("a busy inbox", NARROW).expect("the scenario stages")
+    TestApp::drive_at("a busy inbox", NARROW).expect("the scenario stages")
 }
 
 /// The same week of notes in a phone's own window, a person driving it.
-fn phone_driven() -> TestApp<TlApp> {
+fn phone_driven() -> TestApp {
     crate::support::installed("notes");
-    TestApp::<TlApp>::drive_at("a week of notes", PHONE).expect("the scenario stages")
+    TestApp::drive_at("a week of notes", PHONE).expect("the scenario stages")
 }
 
 /// Whether the live window would take a frame: for an animation, queued work (a component's
@@ -61,7 +60,7 @@ fn later(after: tilo_process_services::time::Duration) -> Instant {
 }
 
 /// Frames as the live window's clock takes them while `until` has not passed.
-fn frames_until(app: &mut TestApp<TlApp>, until: Instant) -> usize {
+fn frames_until(app: &mut TestApp, until: Instant) -> usize {
     let mut frames: usize = 0;
     while now() < until {
         if demands_frame(&app.harness().frame_schedule()) && app.frame_if_owed() {
@@ -80,7 +79,7 @@ const LANDING_FRAMES: usize = 3;
 /// Take the frames the window asks for until `within` has passed, then the frames landing
 /// owes: the window asks for no frame now, and none for a while after. Idle is zero frames.
 fn assert_settles(
-    app: &mut TestApp<TlApp>,
+    app: &mut TestApp,
     within: tilo_process_services::time::Duration,
     what: &str,
 ) {

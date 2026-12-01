@@ -1,27 +1,22 @@
 //! Native presentation actions and their caches, selected by the SDK runner boundary.
 
 use super::RENDER_TYPE;
-use crate::framework::ViewCx;
 use collab_types::app_actions::{ACTIVATE_OPERATION, AppOutline};
 use std::cell::Cell;
-use tilo_resource::Resource;
 use tilo_ui_base::presence::PresenceCtx;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{Theme, text_render::TextRenderer};
 use ui_app::automerge::AutoCommit;
 use ui_app::vello::{
     Scene,
-    kurbo::{Affine, Rect},
+    kurbo::Affine,
     peniko::Color,
 };
-
-pub(crate) type DrawPast = fn(AutoCommit, Rect, &mut Scene, Affine, &Theme) -> Result<(), String>;
 
 pub(crate) struct Presentation {
     store: Option<tilo_content::ContentStore>,
     drawn_theme: Option<Theme>,
     render_text: Option<TextRenderer>,
-    past: Option<DrawPast>,
     activation_requested: Cell<bool>,
     /// Whether the window's picture is cleared to the window's ground: off
     /// for a window that stands on nothing, whose picture is cleared to
@@ -30,12 +25,12 @@ pub(crate) struct Presentation {
 }
 
 impl Presentation {
-    pub(crate) fn new<R: Resource>(cx: &ViewCx<R>) -> Self {
+    /// The presentation of a window writing its pictures into `store` (in memory without one).
+    pub(crate) fn new(store: Option<tilo_content::ContentStore>) -> Self {
         Self {
-            store: cx.run.content(),
+            store,
             drawn_theme: None,
             render_text: None,
-            past: None,
             activation_requested: Cell::new(false),
             ground: true,
         }
@@ -45,10 +40,6 @@ impl Presentation {
     /// the window under it.
     pub(crate) fn without_ground(&mut self) {
         self.ground = false;
-    }
-
-    pub(crate) fn drawing_past(&mut self, past: DrawPast) {
-        self.past = Some(past);
     }
 
     pub(crate) fn track_theme(&mut self, theme: &Theme) {
@@ -166,26 +157,8 @@ impl Presentation {
         };
         let text = self.render_text.get_or_insert_with(TextRenderer::new);
         let mut scene = Scene::new();
-        let shown = if let Some(version) = version {
-            let draw = self
-                .past
-                .ok_or_else(|| "this view cannot show another version".to_owned())?;
-            let heads = ui_app::history_source::steps::resolve(doc, version)?;
-            let past = doc
-                .clone()
-                .fork_at(&heads)
-                .map_err(|error| format!("version {version} is not in this document: {error}"))?;
-            let bounds = ui_app::vello::kurbo::Rect::new(0.0, 0.0, rect.width(), rect.height());
-            let transform = Affine::scale(scale);
-            scene.fill(
-                ui_app::vello::peniko::Fill::NonZero,
-                transform,
-                ground,
-                None,
-                &bounds,
-            );
-            draw(past, bounds, &mut scene, transform, &theme)?;
-            ui_app::history_source::verbs::version_name(&heads)
+        let shown = if version.is_some() {
+            return Err("this view cannot show another version".to_owned());
         } else {
             let transform = Affine::translate((-rect.x0, -rect.y0)).then_scale(scale);
             scene.fill(

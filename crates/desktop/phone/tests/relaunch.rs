@@ -20,12 +20,8 @@ tilo_automerge_isolate::test_worker!();
 mod server;
 mod support;
 
-use collab_types::store::wire::{Command, Reply};
 use server::Server;
 use ui::launch::LaunchArgs;
-
-/// The phone app's id: the app its window joins the workspace as.
-const PHONE: &str = "so.tilo.phone";
 
 #[test]
 fn a_signed_in_phone_opens_its_window_in_the_workspace() {
@@ -60,7 +56,7 @@ fn a_signed_in_phone_opens_its_window_in_the_workspace() {
         hex::encode(server.person.verifying_key().to_bytes()),
         "the phone's windows act as the person who signed in"
     );
-    let spec = ui::framework::launch_spec::<tilo_phone::Phone>();
+    let spec = ui::mount::spec(tilo_phone::mount());
     let args = LaunchArgs::component();
     assert!(
         ui::launch::connection_handed() && spec.attaches_runtime(&args),
@@ -69,43 +65,16 @@ fn a_signed_in_phone_opens_its_window_in_the_workspace() {
     let app = spec
         .build_window(&args)
         .expect("the phone's window opens, joined to the workspace");
-    let mut window = ui::headless::Driver::showing(app, (412, 915));
-    assert!(
-        ui::application::NativeProcess::connected(),
-        "the window reads and writes its records over its connection"
-    );
+    let window = ui::headless::Driver::showing(app, (412, 915));
     let shown = window.inspection_json().expect("the window's contents");
     assert!(
         !shown.contains("did not start") && !shown.contains("couldn't connect"),
         "the window shows the phone, not why it could not: {shown}"
     );
 
-    // Before the person picks a workspace the window is in their own: their server, which keeps
-    // it for their other devices, holds the window's record.
-    let own = server.own();
-    let kept = support::until(
-        "the phone's window record is in the person's own workspace",
-        || match windows_in(&server, &own, &mut window)? {
-            0 => Err("the person's own workspace holds no window of the phone yet".to_owned()),
-            count => Ok(count),
-        },
-    );
-    assert!(kept > 0);
-    assert_eq!(
-        windows_in(&server, &server.workspace, &mut window),
-        Ok(0),
-        "the window is in the person's own workspace, not in Studio, before they pick it"
-    );
-
+    // The person picks Studio on the phone's page: the window gives its place and is built again
+    // joined to Studio, as the launch builds it.
     let mut window = pick_studio(&server, window, &spec, &args);
-    let kept = support::until(
-        "the phone's window record is in Studio",
-        || match windows_in(&server, &server.workspace, &mut window)? {
-            0 => Err("Studio holds no window of the phone yet".to_owned()),
-            count => Ok(count),
-        },
-    );
-    assert!(kept > 0);
     assert!(
         named_rect(&window, "Back").is_some(),
         "the window built again shows Studio's page, the pick kept: {}",
@@ -114,12 +83,6 @@ fn a_signed_in_phone_opens_its_window_in_the_workspace() {
     assert!(
         !ui::launch::window_gives_place(),
         "the window built again stays in Studio"
-    );
-    // The phone shows its own page in place of the record its window was built on, and goes on
-    // over the connection it was handed: there is no other for it to take.
-    assert!(
-        ui::application::NativeProcess::connected(),
-        "the window keeps its connection once it shows the phone's page"
     );
 
     window.app_mut().close_components();
@@ -189,30 +152,4 @@ fn pick_studio(
         "the window built again takes part in Studio"
     );
     window
-}
-
-/// How many windows of the phone `workspace` keeps on the person's server, after the window's
-/// next frame.
-fn windows_in(
-    server: &Server,
-    workspace: &str,
-    window: &mut ui::headless::Driver,
-) -> Result<usize, String> {
-    let _ = window.poll_frame();
-    let reply = server
-        .runtime
-        .block_on(server.workspaces().own_resource_command(
-            &tilo_app_host::services::DeviceSelf::for_tests(),
-            workspace,
-            PHONE,
-            Command::Count {
-                kind: tilolang_process::window::RESOURCE_TYPE.to_owned(),
-                filters: Vec::new(),
-            },
-            Vec::new(),
-        ))?;
-    match reply {
-        Reply::Count(count) => Ok(count),
-        other => Err(format!("the server answers {other:?}")),
-    }
 }

@@ -1,9 +1,6 @@
 //! What tests of change marks read of a window: the marks it shows, their pixels, and the
 //! api the run goes through.
 
-use std::marker::PhantomData;
-
-use tilolang_process::window::app::TlApp;
 use ui::headless::Driver;
 use ui::tilo_actions::{ActionContext, ActionInvoker};
 
@@ -46,15 +43,14 @@ pub(crate) fn at_rest(app: &mut impl Driven) {
 
 /// A window the installed package's app runs, in a display-less driver: the window `--shots`,
 /// `--headless-drive` and `--data-dir` open.
-pub(crate) struct TestApp<A> {
+pub(crate) struct TestApp {
     /// The display-less driver the window is drawn in.
     driver: Box<Driver>,
     /// While held, every motion reads arrived: what a capture photographs is the window at rest.
     _settled: Option<ui::motion::testing::Settled>,
-    _app: PhantomData<fn() -> A>,
 }
 
-impl<A> TestApp<A> {
+impl TestApp {
     /// The window `--shots --scenario` draws: the package installed in this process's app on a
     /// fresh profile, the scenario staged, at `viewport`, at rest.
     pub(crate) fn capture_at(scenario: Option<&str>, viewport: (u32, u32)) -> Result<Self, String> {
@@ -108,7 +104,6 @@ impl<A> TestApp<A> {
         Ok(Self {
             driver: Box::new(window),
             _settled: settled,
-            _app: PhantomData,
         })
     }
 
@@ -145,7 +140,7 @@ impl<A> TestApp<A> {
     }
 }
 
-impl<A> Driven for TestApp<A> {
+impl Driven for TestApp {
     fn harness(&mut self) -> &mut Driver {
         &mut self.driver
     }
@@ -156,10 +151,10 @@ impl<A> Driven for TestApp<A> {
 }
 
 /// The package `name` installed and its scenario `scenario` staged at `viewport`, at rest.
-pub(crate) fn staged(name: &str, scenario: &str, viewport: (u32, u32)) -> TestApp<TlApp> {
+pub(crate) fn staged(name: &str, scenario: &str, viewport: (u32, u32)) -> TestApp {
     crate::support::installed(name);
     let mut app =
-        TestApp::<TlApp>::capture_at(Some(scenario), viewport).expect("the scenario stages");
+        TestApp::capture_at(Some(scenario), viewport).expect("the scenario stages");
     at_rest(&mut app);
     app
 }

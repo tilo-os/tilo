@@ -779,7 +779,7 @@ pub struct HostedWindow {
     visitor: bool,
     /// The window's one save status, the framework's: this page's saves are reported into it, so
     /// the bar says one save — the app's — and the framework's record adds to the same one.
-    saves: Option<ui::framework::Saves>,
+    saves: Option<ui::mount::Saves>,
     /// The instance sent something no frame placed yet: the frame that puts it on screen is
     /// still owed, so a host waiting for the window to come to rest draws it.
     received: std::cell::Cell<bool>,
@@ -811,7 +811,7 @@ impl HostedWindow {
 
     /// Present this page's save status in the window's framework bar, as its own: the bar says
     /// one save, the app's, and a refusal the person's Try again answers.
-    pub fn present_saves(&mut self, saves: ui::framework::Saves) {
+    pub fn present_saves(&mut self, saves: ui::mount::Saves) {
         self.saves = Some(saves);
         if let Some(connected) = &mut self.connected {
             Self::report_saves(connected, self.saves.clone());
@@ -819,7 +819,7 @@ impl HostedWindow {
     }
 
     /// Hand the window's save status the page's: what it says is the app's save.
-    fn report_saves(connected: &mut Connected, saves: Option<ui::framework::Saves>) {
+    fn report_saves(connected: &mut Connected, saves: Option<ui::mount::Saves>) {
         if let Some(saves) = saves {
             connected
                 .view
@@ -1012,6 +1012,54 @@ impl HostedWindow {
             hosted.add_origin(origin);
         }
     }
+
+    /// Keep the types of the package with an origin in step with its service, in a window whose
+    /// instance runs in this process.
+    ///
+    /// A window that runs its instance here has no more network than a host has, so it reaches the
+    /// service over the connection the device's daemon made for it, as a hosted instance is handed
+    /// its own: the daemon runs the origin's connector, and the launch handed this process the
+    /// connection that reaches it ([`runtime_portal::origin_connector::take_reader`]). A window
+    /// the daemon did not start has none. A package declares one origin.
+    #[cfg(all(unix, feature = "app-launch"))]
+    pub fn attach_handed_origins(&mut self) {
+        let Some(meta) = super::installed_bundle().map(|bundle| &bundle.meta) else {
+            return;
+        };
+        let Some(label) = ["youtube", "music"]
+            .into_iter()
+            .find(|origin| tilolang_tilo::origin::uses_origin(meta, origin))
+        else {
+            return;
+        };
+        let Some(connection) = runtime_portal::origin_connector::take_reader() else {
+            return;
+        };
+        let wake = tilo_process_services::wake::WakeHandle::new();
+        let waker = std::sync::Arc::new(move || wake.wake());
+        let attached = match label {
+            "youtube" => tilolang_youtube::remote_origin(connection.into(), waker)
+                .map(|origin| origin as tilolang_tilo::origin::SharedOrigin),
+            "music" => tilolang_music::remote_origin(connection.into(), waker)
+                .map(|origin| origin as tilolang_tilo::origin::SharedOrigin),
+            other => Err(format!("there is no connector for the origin `{other}`")),
+        };
+        match attached {
+            Ok(origin) => self.add_origin(origin),
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    origin = label,
+                    "the app's origin is not kept in step with its service"
+                );
+            }
+        }
+    }
+
+    /// Keep the types of the package with an origin in step with its service, where this build
+    /// runs no origin connector.
+    #[cfg(not(all(unix, feature = "app-launch")))]
+    pub fn attach_handed_origins(&mut self) {}
 
     /// The app the window runs, when it runs one in this process.
     #[must_use]
@@ -1277,11 +1325,9 @@ impl Drop for HostedWindow {
     }
 }
 
-/// A window running its instance in this process is the framework's surface of the app: what a
-/// capture stages runs in the instance, and is shown once the instance settled.
-impl ui::framework::ResourceSurface<super::resource::Workspace> for HostedWindow {
-    fn present(&mut self, _state: &Rc<super::resource::WorkspaceState>) {}
-
+/// A window running its instance in this process is its mount's staged view: what a capture
+/// stages runs in the instance, and is shown once the instance settled.
+impl ui::mount::Staged for HostedWindow {
     fn stage(&mut self, scenario: Option<&str>) {
         let Some(running) = &mut self.in_process else {
             return;
@@ -1544,6 +1590,7 @@ impl ui::widget::Decorator for HostedWindow {
         dyn ui::component_lifecycle::HearsElsewhere,
         dyn ui::widget::AwaitsContent,
         dyn ui::widget::WindowHistory,
+        dyn ui::mount::Staged,
         dyn tilo_ui_base::host_operation::ResourceOperations;
         decorated
     );
@@ -1587,7 +1634,7 @@ impl ui::widget::Decorator for HostedWindow {
                 if self
                     .saves
                     .as_ref()
-                    .is_some_and(ui::framework::Saves::take_retry)
+                    .is_some_and(ui::mount::Saves::take_retry)
                 {
                     connected.view.save_again();
                 }

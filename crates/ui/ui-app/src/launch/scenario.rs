@@ -55,11 +55,11 @@ impl LaunchSpec {
 #[cfg(feature = "model")]
 pub(super) fn check(args: &LaunchArgs, spec: &LaunchSpec) -> Result<(), LaunchError> {
     if let Some(scenario) = args.scenario.as_deref()
-        && !spec.scenarios.contains(&scenario)
+        && !spec.declared_scenarios().contains(&scenario)
     {
         return Err(LaunchError::Scenario(unknown_scenario(
             scenario,
-            spec.scenarios,
+            spec.declared_scenarios(),
         )));
     }
     let captures = args
@@ -81,10 +81,10 @@ fn live_capture(spec: &LaunchSpec) -> String {
         .iter()
         .map(|source| source.describe())
         .collect();
-    let choose = if spec.scenarios.is_empty() {
+    let choose = if spec.declared_scenarios().is_empty() {
         "it declares none yet".to_owned()
     } else {
-        format!("one of {}", quoted(spec.scenarios))
+        format!("one of {}", quoted(spec.declared_scenarios()))
     };
     format!(
         "{} shows {} of this machine, so a drive that captures it must name a scenario \

@@ -12,6 +12,7 @@
 //! agent's) reads the members lent to the app's code
 //! ([`tilo_resource::members`]) where the resource named none of them.
 
+#![allow(dead_code, reason = "kept for the parts that read it next")]
 use std::cell::RefCell;
 use std::rc::Rc;
 

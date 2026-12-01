@@ -280,6 +280,52 @@ pub struct PreparedComponentInputs {
     pub runner_inputs: ComponentRunnerInputs,
 }
 
+/// Who a window that keeps no record of its own is for: the app it shows, the device it runs on,
+/// the workspace the launcher named, and the instance the shell asked for.
+pub struct MountIdentity {
+    pub app_id: String,
+    pub device_id: String,
+    /// The workspace the launch names, when it names one: a window of a device no person signed in
+    /// on has none.
+    pub workspace: Option<String>,
+    pub author: MemberId,
+    pub instance: InstanceId,
+}
+
+impl MountIdentity {
+    /// This process's launch identity for `app_id`, resolved as [`NativeProcess`] resolves its
+    /// windows and stopping before any record: no store is opened, nothing is read.
+    ///
+    /// # Errors
+    /// As [`NativeProcess::open`]: a package identity that is not the launch's, or a launch with
+    /// no persistent profile root.
+    pub fn open(app_id: &str) -> Result<Self, LaunchError> {
+        let author = ::collaboration::local_user_id();
+        let resolved = runner::NativeProcessEnvironment::capture().resolve(app_id, &author)?;
+        Ok(Self {
+            app_id: resolved.package_id,
+            device_id: resolved.device_id,
+            workspace: resolved.workspace_id,
+            author,
+            instance: tilo_ui::window_link::requested_instance()
+                .unwrap_or(resolved.instance_id),
+        })
+    }
+
+    /// The identity a capture or a test window is built for: `workspace` of its own, the capture
+    /// author, the capture device and `instance`.
+    #[must_use]
+    pub fn capture(app_id: &str, workspace: String, instance: InstanceId) -> Self {
+        Self {
+            app_id: app_id.to_owned(),
+            device_id: "capture-device".to_owned(),
+            workspace: Some(workspace),
+            author: MemberId::person("capture-author"),
+            instance,
+        }
+    }
+}
+
 /// A component an app built to show another record in the place of the one it shows now, and the launch
 /// that names that record (the path a person chose to open).
 pub struct ComponentReplacement {

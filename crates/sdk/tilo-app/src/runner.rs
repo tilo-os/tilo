@@ -66,7 +66,7 @@ pub(crate) fn with_view_operations(
 #[cfg(not(target_family = "wasm"))]
 mod presentation;
 #[cfg(not(target_family = "wasm"))]
-pub(crate) use presentation::{DrawPast, Presentation, operation_types, with_native_presentations};
+pub(crate) use presentation::{Presentation, operation_types, with_native_presentations};
 
 /// The item a payload of [`RENDER_TYPE`] asks to be shown first, when it asks for one: the
 /// app stages that item before it reads its view. An `outline` asks through its declaration

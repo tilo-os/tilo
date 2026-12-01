@@ -36,7 +36,7 @@ impl Driver {
     ) -> i32 {
         tilo_startup_metrics::mark("headless-setup-start");
         let records = component.callback_binding().records;
-        let mut driver = match Self::from_component(
+        let driver = match Self::from_component(
             component,
             spec.viewport.unwrap_or(DEFAULT_VIEWPORT),
             inputs,
@@ -48,6 +48,44 @@ impl Driver {
                 return 3;
             }
         };
+        Self::run_staged(spec, driver, stage, Some(&records))
+    }
+
+    #[cfg(feature = "model")]
+    /// Drive a mounted window with `spec`'s steps, audit it and write the outputs the spec names.
+    /// The window keeps no record, so nothing is flushed when it closes.
+    pub fn run_mounted_staged(
+        spec: &Spec,
+        mount: &'static dyn crate::mount::Mounted,
+        prepared: crate::mount::PreparedMount,
+        scenario: Option<String>,
+    ) -> i32 {
+        tilo_startup_metrics::mark("headless-setup-start");
+        let author = prepared.plan.identity.author.clone();
+        let driver = Self::for_mounted(
+            prepared.root,
+            spec.viewport.unwrap_or(DEFAULT_VIEWPORT),
+            prepared.runner_inputs,
+            author,
+        );
+        Self::run_staged(
+            spec,
+            driver,
+            |driver| {
+                crate::mount::stage(driver, mount, scenario.as_deref())
+                    .map_err(|error| error.to_string())
+            },
+            None,
+        )
+    }
+
+    #[cfg(feature = "model")]
+    fn run_staged(
+        spec: &Spec,
+        mut driver: Driver,
+        stage: impl FnOnce(&mut Self) -> Result<(), String>,
+        records: Option<&crate::resource::ResourceStore>,
+    ) -> i32 {
         tilo_startup_metrics::mark("headless-setup-ready");
         if spec.window_bar {
             driver.present_in_window_bar();
@@ -88,7 +126,9 @@ impl Driver {
             eprintln!("headless: component close could not persist all state");
             return 3;
         }
-        if let Err(error) = records.try_flush() {
+        if let Some(records) = records
+            && let Err(error) = records.try_flush()
+        {
             tilo_startup_metrics::mark("headless-durability-failed");
             eprintln!("headless: state write failed: {error}");
             return 3;

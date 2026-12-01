@@ -47,13 +47,47 @@ pub(crate) fn files_changed(_workspace: &str, _folders: &[String]) {}
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use ui::framework::{ResourceApp, ViewCx};
-use ui::widget::Element;
+/// The phone window's mount: the shell's own view, run in this process.
+pub fn mount() -> &'static dyn ui::mount::Mounted {
+    static PHONE: PhoneMount = PhoneMount;
+    &PHONE
+}
 
-use tilolang_process::window::resource::Workspace;
+/// The phone's mount. See [`mount`].
+struct PhoneMount;
 
-/// The app. See the module docs.
-pub struct Phone;
+impl ui::mount::Mounted for PhoneMount {
+    fn app_id(&self) -> &'static str {
+        TILO_PHONE
+    }
+
+    fn title(&self) -> &'static str {
+        "Tilo"
+    }
+
+    fn icon(&self) -> Option<&'static str> {
+        Some("tilo")
+    }
+
+    fn kind(&self) -> &'static str {
+        tilolang_process::window::RESOURCE_TYPE
+    }
+
+    fn label(&self) -> &'static str {
+        "Apps"
+    }
+
+    fn build_root(&self, cx: &ui::mount::MountCx<'_>) -> Box<dyn ui::widget::AppWidget> {
+        ui::framework::launch_root(cx, opened())
+    }
+
+    fn prepare(
+        &self,
+        args: &ui::launch::LaunchArgs,
+    ) -> Result<ui::mount::PreparedMount, ui::launch::LaunchError> {
+        ui::framework::prepare_mount(mount(), args)
+    }
+}
 
 /// The daemon's profile on this device: this computer's own, as `tilo` names it.
 #[must_use]
@@ -410,38 +444,28 @@ fn install_carried_packages() -> Result<(), String> {
     }
 }
 
-fn opened(_cx: &ViewCx<Workspace>) -> Result<view::PhoneWindow, String> {
-    let worker = worker()?.clone();
-    let storage = storage_dir();
-    let wake = tilo_process_services::wake::WakeHandle::new();
-    let woken = WindowWake::take_place(wake.clone());
-    Ok(view::PhoneWindow::new(
-        worker,
-        storage,
-        std::sync::Arc::new(move || wake.wake()),
-        woken,
-    ))
-}
-
-impl ResourceApp for Phone {
-    type Resource = Workspace;
-    const ID: &'static str = "so.tilo.phone";
-    const TITLE: &'static str = "Tilo";
-    const ICON: Option<&'static str> = Some("tilo");
-    /// The phone runs the device's daemon in its own process ([`start`]): there is no runtime
-    /// beside it to attach to. Once a person signed in, its window joins their workspace over
-    /// the connection [`start`] handed it; before that its records are this device's own.
-    const ATTACHES_RUNTIME: bool = false;
-
-    fn view(cx: &mut ViewCx<Workspace>) -> Element {
-        match opened(cx) {
-            Ok(view) => cx.surface(view),
-            Err(why) => {
-                tracing::error!(why, "the phone's view did not open");
-                Box::new(ui::widget::EmptyState::new(why))
-            }
+/// The phone's window view: the shell's own, over what this device reads.
+fn opened() -> Box<dyn ui::widget::Widget> {
+    let opened = worker().map(|worker| {
+        let wake = tilo_process_services::wake::WakeHandle::new();
+        let woken = WindowWake::take_place(wake.clone());
+        view::PhoneWindow::new(
+            worker.clone(),
+            storage_dir(),
+            std::sync::Arc::new(move || wake.wake()),
+            woken,
+        )
+    });
+    match opened {
+        Ok(view) => Box::new(view),
+        Err(why) => {
+            tracing::error!(why, "the phone's view did not open");
+            ui::framework::failed(why)
         }
     }
 }
 
-ui::dev_reload_entry!(Phone, init = start_device);
+ui::android_main!(|| {
+    start_device();
+    ui::launch::run_or_exit(&ui::mount::spec(mount()));
+});

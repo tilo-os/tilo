@@ -4,7 +4,6 @@
 //! release or not, and when the press lands before the page of the place chosen just before. A
 //! phone-wide window pushes the page it shows over the places, with Back to them.
 
-use tilolang_process::window::app::TlApp;
 use ui::app::{App, AppSurface};
 use ui::framework::testing::drive_live_window;
 use ui::vello::Scene;
@@ -157,7 +156,7 @@ fn press(app: &mut App, (x, y): (f64, f64)) {
 #[test]
 fn one_press_on_a_place_shows_its_page() {
     crate::support::installed("gallery");
-    drive_live_window::<TlApp, _>(|app| {
+    drive_live_window(crate::support::mount(), |app| {
         until(app, "the sidebar lists its places", lists_places);
         for (turn, place) in PLACES.iter().rev().enumerate() {
             let framed = turn % 2 == 1;
@@ -200,7 +199,7 @@ fn one_press_on_a_place_shows_its_page() {
 fn a_phone_pushes_the_chosen_page_over_the_places() {
     crate::support::installed("gallery");
     SIZE.with(|size| size.set(ui::winit::dpi::PhysicalSize::new(390, 844)));
-    drive_live_window::<TlApp, _>(|app| {
+    drive_live_window(crate::support::mount(), |app| {
         until(app, "the sidebar lists its places", lists_places);
         for place in PLACES {
             let at = row(app, place);
