@@ -711,3 +711,35 @@ fn a_template_view_given_state_is_drawn_again_with_typing() {
         "the template's head reads the title it edits: {said:?}"
     );
 }
+
+/// Three tasks typed into the entry one after another, each put down with Enter, as a person
+/// writes a list: all three are made, the last as surely as the first.
+#[test]
+fn three_tasks_typed_one_after_another_are_all_made() {
+    for settle_between in [false, true] {
+        let mut session = Session::live_tasks();
+        choose(&mut session, "New task");
+        for (at, title) in ["Buy milk", "Call the landlord", "Ship the release"]
+            .into_iter()
+            .enumerate()
+        {
+            if at > 0 {
+                session.window.chord(&["ctrl"], "a");
+            }
+            session.window.type_text(title);
+            session
+                .window
+                .press_key(ui::winit::keyboard::NamedKey::Enter);
+            if settle_between {
+                session.settle();
+            }
+        }
+        let titles = task_titles(&mut session);
+        for title in ["Buy milk", "Call the landlord", "Ship the release"] {
+            assert!(
+                titles.iter().any(|made| made == title),
+                "{title:?} was made (settled between: {settle_between}): {titles:?}"
+            );
+        }
+    }
+}
