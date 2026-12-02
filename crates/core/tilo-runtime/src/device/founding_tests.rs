@@ -1707,8 +1707,10 @@ fn the_persons_server(
 }
 
 /// The workspace's own `action` on its servers, called over the frame wire as a client of this
-/// computer does, in the person's own workspace: its receipt, or none when the daemon closed the
-/// connection without one.
+/// computer does, in the person's own workspace: how it ended, or none when the daemon closed the
+/// connection without saying. A call still running when its receipt is due is answered as
+/// accepted, and followed on the same connection as a client follows it, until it ends, waits
+/// for its person, or `wait_ms` ran out.
 fn workspace_call(
     socket: &Path,
     workspace: &str,
@@ -1738,23 +1740,52 @@ fn workspace_call(
         appearance: None,
         signed: None,
     });
+    let started = std::time::Instant::now();
     let stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
     stream
         .set_read_timeout(Some(tilo_test_env::hang_bound()))
         .unwrap();
     let mut writer = stream.try_clone().unwrap();
-    let frame = RemoteActionFrame::new(request).in_workspace(Some(workspace.to_owned()));
-    writer.write_all(&frame.encode().unwrap()).unwrap();
-    writer.write_all(b"\n").unwrap();
-    let mut line = String::new();
-    std::io::BufReader::new(stream).read_line(&mut line).ok()?;
-    match RemoteActionFrame::decode(line.trim_end().as_bytes())
-        .ok()?
-        .message
-    {
-        RemoteActionMessage::Receipt(receipt) => Some(receipt.status),
+    let mut reader = std::io::BufReader::new(stream);
+    let mut ask = |message: RemoteActionMessage| -> Option<RemoteActionMessage> {
+        let frame = RemoteActionFrame::new(message).in_workspace(Some(workspace.to_owned()));
+        writer.write_all(&frame.encode().unwrap()).unwrap();
+        writer.write_all(b"\n").unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).ok()?;
+        Some(
+            RemoteActionFrame::decode(line.trim_end().as_bytes())
+                .ok()?
+                .message,
+        )
+    };
+    let receipt = match ask(request)? {
+        RemoteActionMessage::Receipt(receipt) => receipt,
         other => panic!("a call is answered with a receipt, not {other:?}"),
+    };
+    let mut status = receipt.status;
+    let mut seen = None;
+    while status == tilo_actions::remote::ReceiptStatus::Accepted
+        && started.elapsed() < Duration::from_millis(u64::from(wait_ms))
+    {
+        let RemoteActionMessage::Update {
+            state: Some(state), ..
+        } = ask(RemoteActionMessage::Observe {
+            correlation: 0,
+            invocation: receipt.invocation,
+            wait_ms: Some(tilo_peer_state::actions::CHANGE_WAIT_MS),
+            seen,
+        })?
+        else {
+            panic!("the daemon follows the call it accepted");
+        };
+        seen = Some(tilo_actions::remote::UpdateMark::of(&state.update));
+        status = state.receipt().status;
+        if tilo_actions::remote::asked::RecordRef::waited_in(&state.update).is_some() {
+            break;
+        }
     }
+    Some(status)
 }
 
 /// The device's own `action` with `args`, called over the frame wire every client reaches it
