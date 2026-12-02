@@ -151,12 +151,18 @@
           "open": "settings"
         },
         {
-          "press_any": [
-            "Show sidebar"
-          ]
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "apps"
+            }
+          }
         },
         {
-          "press": "Apps"
+          "wait_for": {
+            "shown": "Take back"
+          }
         },
         {
           "must": [
