@@ -142,9 +142,20 @@ fn swap_app(repo: &Path, state: &Path, ready_text: &str, package: &Path) -> Resu
         })
         .collect();
     packages.sort();
+    // The session's system store, beside its app store, lists the publisher the session's apps are
+    // signed by as the system's own, as the session's start reads it: a swapped Settings holds
+    // what the system's own Settings may.
+    let system = store
+        .parent()
+        .map(|state| state.join("system"))
+        .filter(|system| system.join("system-app-publishers").is_file());
     for package in &packages {
-        let status = std::process::Command::new(bin.join("app"))
-            .env_remove("TILO_APPS_SYSTEM_DIR")
+        let mut install = std::process::Command::new(bin.join("app"));
+        match &system {
+            Some(system) => install.env("TILO_APPS_SYSTEM_DIR", system),
+            None => install.env_remove("TILO_APPS_SYSTEM_DIR"),
+        };
+        let status = install
             .env("TILO_RUNTIME_BUNDLE_DIR", &runtimes)
             .arg("--offline-store")
             .arg(&store)
