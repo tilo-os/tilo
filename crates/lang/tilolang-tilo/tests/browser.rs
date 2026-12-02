@@ -629,6 +629,43 @@ mod cases {
 
     /// A window's commands are command chords: a browser's new page answers Ctrl+T, the key a
     /// person presses, never the plain letter a page's own typing takes.
+    /// What the page records of each ask (its steps, a thousand kept) is shown apart from the
+    /// page's window: a step the page writes runs again only what shows the steps, never the
+    /// address bar, the page's banners and controls, so an ask costs what it changed however
+    /// many came before it.
+    #[test]
+    fn a_step_the_page_records_runs_again_only_what_shows_the_steps() {
+        let b = Browser::new();
+        for _ in 0..300 {
+            b.page("read_page", &[]);
+        }
+        let mut view =
+            b.rt.open_view(
+                &me(),
+                &b.app.view("page_view"),
+                vec![Value::resource(&b.opened)],
+            )
+            .unwrap();
+        view.poll_patches().unwrap();
+        let before = view.stats();
+        let started = std::time::Instant::now();
+        b.page("read_page", &[]);
+        view.poll_patches().unwrap();
+        let took = started.elapsed();
+        let after = view.stats();
+        assert_eq!(
+            after.root_runs,
+            before.root_runs,
+            "a step does not run the page's window again ({} boundaries ran, {took:?})",
+            after.renders - before.renders
+        );
+        assert!(
+            after.renders - before.renders <= 3,
+            "a step runs again only what shows the steps: {} boundaries ran, {took:?}",
+            after.renders - before.renders
+        );
+    }
+
     #[test]
     fn the_new_page_action_answers_ctrl_t() {
         let b = Browser::new();
