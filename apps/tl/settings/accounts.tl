@@ -395,6 +395,125 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
         if problem != "" {
             ui.Banner("The account was not added", message: problem, kind: .warning)
         }
+        ui.Text(
+            if kind == .calendar {
+                "Calendar accounts are connected here, once, for the whole workspace."
+            } else {
+                "Mail, calendars and cloud storage are connected here, once, for the whole workspace."
+            },
+            role: .caption,
+            secondary: true,
+        )
+        row(gap: .related, align: .center, wrap: true) {
+            if kind == .none {
+                // iCloud brings the account's mail and calendars from one Apple ID and its
+                // app-specific password, the one provider with a sign-in of its own.
+                ui.Button("iCloud", icon: .cloud) {
+                    on press: set(editing, "")
+                        .then(set(form, false))
+                        .then(set(cloud_kind, "icloud-account"))
+                        .then(set(address, ""))
+                        .then(set(password, ""))
+                }
+            }
+            ui.Button("Connect", icon: .plus) {
+                on press: set(editing, "")
+                    .then(set(name, ""))
+                    .then(set(address, ""))
+                    .then(set(username, ""))
+                    .then(set(incoming, ""))
+                    .then(set(outgoing, ""))
+                    .then(set(password, ""))
+                    .then(set(identities, ""))
+                    .then(set(cloud_kind, ""))
+                    .then(set(form, true))
+            }
+        }
+        ui.MenuButton(
+            if kind == .calendar { "Add a calendar account" } else { "Add an account" },
+            icon: .plus,
+        ) {
+            if kind == .none {
+                ui.MenuItem("Email") {
+                    on choose: set(editing, "")
+                        .then(set(name, ""))
+                        .then(set(address, ""))
+                        .then(set(username, ""))
+                        .then(set(incoming, ""))
+                        .then(set(outgoing, ""))
+                        .then(set(password, ""))
+                        .then(set(identities, ""))
+                        .then(set(cloud_kind, ""))
+                        .then(set(form, true))
+                }
+            }
+            ui.MenuItem("Calendar server (CalDAV)") {
+                on choose: set(form, false)
+                    .then(set(password, ""))
+                    .then(set(cloud_kind, "caldav"))
+                    .then(set(cloud_name, ""))
+                    .then(set(cloud_server, ""))
+                    .then(set(cloud_username, ""))
+                    .then(set(cloud_password, ""))
+                    .then(set(cloud_read_only, false))
+                    .then(set(sign_in, ""))
+                    .then(set(sign_in_open, ""))
+                    .then(set(sign_in_prompt, ""))
+                    .then(set(sign_in_code, ""))
+            }
+            for storage in [
+                "nextcloud",
+                "google-drive",
+                "onedrive",
+                "dropbox",
+                "icloud-drive",
+                "webdav",
+                "sftp",
+                "smb",
+                "ftps",
+            ] {
+                if kind == .none or storage == "nextcloud" {
+                    ui.MenuItem(
+                        if storage == "nextcloud" {
+                            "Nextcloud"
+                        } else if storage == "google-drive" {
+                            "Google Drive"
+                        } else if storage == "onedrive" {
+                            "OneDrive"
+                        } else if storage == "dropbox" {
+                            "Dropbox"
+                        } else if storage == "icloud-drive" {
+                            "iCloud Drive"
+                        } else if storage == "sftp" {
+                            "SFTP server"
+                        } else if storage == "smb" {
+                            "Windows share (SMB)"
+                        } else if storage == "ftps" { "FTPS server" } else { "WebDAV" },
+                    ) {
+                        on choose: set(form, false)
+                            .then(set(password, ""))
+                            .then(set(cloud_kind, storage))
+                            .then(set(cloud_name, ""))
+                            .then(set(cloud_server, ""))
+                            .then(set(cloud_username, ""))
+                            .then(set(cloud_password, ""))
+                            .then(set(cloud_share, ""))
+                            .then(set(cloud_guest, false))
+                            .then(set(cloud_key, false))
+                            .then(set(host_key_host, ""))
+                            .then(set(host_key_port, 0))
+                            .then(set(host_key_fingerprint, ""))
+                            .then(set(host_key_pinned, ""))
+                            .then(set(host_key_changed, false))
+                            .then(set(host_key_trust, false))
+                            .then(set(sign_in, ""))
+                            .then(set(sign_in_open, ""))
+                            .then(set(sign_in_prompt, ""))
+                            .then(set(sign_in_code, ""))
+                    }
+                }
+            }
+        }
         if cloud_kind == "icloud-account" {
             ui.Text(
                 "iCloud Mail and Calendar take an app-specific password. Make one on Apple's account page under Sign-In and Security, then paste it here.",
@@ -652,119 +771,6 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                         .then(set(editing, ""))
                         .then(set(password, ""))
                         .then(set(sign_in_item, ""))
-                }
-            }
-        } else {
-            ui.Text(
-                if kind == .calendar {
-                    "Calendar accounts are connected here, once, for the whole workspace."
-                } else {
-                    "Mail, calendars and cloud storage are connected here, once, for the whole workspace."
-                },
-                role: .caption,
-                secondary: true,
-            )
-            row(gap: .related, align: .center, wrap: true) {
-                if kind == .none {
-                    // iCloud brings the account's mail and calendars from one Apple ID and its
-                    // app-specific password, the one provider with a sign-in of its own.
-                    ui.Button("iCloud", icon: .cloud) {
-                        on press: set(editing, "")
-                            .then(set(cloud_kind, "icloud-account"))
-                            .then(set(address, ""))
-                            .then(set(password, ""))
-                    }
-                }
-                ui.Button("Connect", icon: .plus) {
-                    on press: set(editing, "")
-                        .then(set(name, ""))
-                        .then(set(address, ""))
-                        .then(set(username, ""))
-                        .then(set(incoming, ""))
-                        .then(set(outgoing, ""))
-                        .then(set(password, ""))
-                        .then(set(identities, ""))
-                        .then(set(form, true))
-                }
-            }
-            ui.MenuButton(
-                if kind == .calendar { "Add a calendar account" } else { "Add an account" },
-                icon: .plus,
-            ) {
-                if kind == .none {
-                    ui.MenuItem("Email") {
-                        on choose: set(editing, "")
-                            .then(set(name, ""))
-                            .then(set(address, ""))
-                            .then(set(username, ""))
-                            .then(set(incoming, ""))
-                            .then(set(outgoing, ""))
-                            .then(set(password, ""))
-                            .then(set(identities, ""))
-                            .then(set(form, true))
-                    }
-                }
-                ui.MenuItem("Calendar server (CalDAV)") {
-                    on choose: set(cloud_kind, "caldav")
-                        .then(set(cloud_name, ""))
-                        .then(set(cloud_server, ""))
-                        .then(set(cloud_username, ""))
-                        .then(set(cloud_password, ""))
-                        .then(set(cloud_read_only, false))
-                        .then(set(sign_in, ""))
-                        .then(set(sign_in_open, ""))
-                        .then(set(sign_in_prompt, ""))
-                        .then(set(sign_in_code, ""))
-                }
-                for storage in [
-                    "nextcloud",
-                    "google-drive",
-                    "onedrive",
-                    "dropbox",
-                    "icloud-drive",
-                    "webdav",
-                    "sftp",
-                    "smb",
-                    "ftps",
-                ] {
-                    if kind == .none or storage == "nextcloud" {
-                        ui.MenuItem(
-                            if storage == "nextcloud" {
-                                "Nextcloud"
-                            } else if storage == "google-drive" {
-                                "Google Drive"
-                            } else if storage == "onedrive" {
-                                "OneDrive"
-                            } else if storage == "dropbox" {
-                                "Dropbox"
-                            } else if storage == "icloud-drive" {
-                                "iCloud Drive"
-                            } else if storage == "sftp" {
-                                "SFTP server"
-                            } else if storage == "smb" {
-                                "Windows share (SMB)"
-                            } else if storage == "ftps" { "FTPS server" } else { "WebDAV" },
-                        ) {
-                            on choose: set(cloud_kind, storage)
-                                .then(set(cloud_name, ""))
-                                .then(set(cloud_server, ""))
-                                .then(set(cloud_username, ""))
-                                .then(set(cloud_password, ""))
-                                .then(set(cloud_share, ""))
-                                .then(set(cloud_guest, false))
-                                .then(set(cloud_key, false))
-                                .then(set(host_key_host, ""))
-                                .then(set(host_key_port, 0))
-                                .then(set(host_key_fingerprint, ""))
-                                .then(set(host_key_pinned, ""))
-                                .then(set(host_key_changed, false))
-                                .then(set(host_key_trust, false))
-                                .then(set(sign_in, ""))
-                                .then(set(sign_in_open, ""))
-                                .then(set(sign_in_prompt, ""))
-                                .then(set(sign_in_code, ""))
-                        }
-                    }
                 }
             }
         }

@@ -717,6 +717,12 @@ file = "apps/tl/settings/0007-a-server-waiting-for-admins.scenario.tl"
 title = "a server waiting for admins"
 
 [[scenario]]
+name = "settings/adding-an-account"
+app = "settings"
+file = "apps/tl/settings/0008-adding-an-account.scenario.tl"
+title = "adding an account"
+
+[[scenario]]
 name = "shell/the-default-shell"
 app = "shell"
 file = "apps/tl/shell/0001-the-default-shell.scenario.tl"

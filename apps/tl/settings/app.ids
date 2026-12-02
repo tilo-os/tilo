@@ -540,6 +540,7 @@ scale_label = gohvmxo5
 scenario "a connected computer" = kcn7wdfx
 scenario "a person's devices" = xptu43fp
 scenario "a server waiting for admins" = rxj477n6
+scenario "adding an account" = cos3zxqq
 scenario "apps from several publishers" = bqz25f75
 scenario "the themes of a person" = l43btocc
 scenario "the wallpaper picker at night" = erc2z7e7
