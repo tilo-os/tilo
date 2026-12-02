@@ -76,9 +76,20 @@ impl Mounts {
             return None;
         }
         for (workspace, root) in &self.projected {
-            if let Ok(rest) = host.strip_prefix(root)
-                && let Some(tree) = tree_of(rest)
-            {
+            let Ok(rest) = host.strip_prefix(root) else {
+                continue;
+            };
+            // A root that stands at the mount itself names the tree under `.workspaces/<id>`
+            // too: the layout the mount shows is the same tree.
+            let mut parts = rest.components();
+            let tree = match parts.next() {
+                Some(Component::Normal(first)) if first == ".workspaces" => match parts.next() {
+                    Some(Component::Normal(id)) if id == OsStr::new(workspace) => parts.as_path(),
+                    _ => rest,
+                },
+                _ => rest,
+            };
+            if let Some(tree) = tree_of(tree) {
                 return Some((workspace.clone(), tree));
             }
         }
@@ -875,6 +886,15 @@ mod tests {
         let shown = table.grant(&key(), &pinned, Kind::Read).unwrap();
         assert_eq!(shown.on, id, "the projection form names the same node");
         assert_eq!(shown.node, "Plans/trip.md");
+
+        // The same tree seen from a root that stands at the mount itself.
+        let table = ChosenTable::new();
+        table.set_mounts(Mounts {
+            projected: vec![(id.to_owned(), dir.path().join("mount"))],
+            layout: Vec::new(),
+        });
+        let mounted = table.grant(&key(), &plan, Kind::Read).unwrap();
+        assert_eq!(mounted.node, "Plans/trip.md");
 
         let outside = dir.path().join("notes.txt");
         std::fs::write(&outside, b"hi").unwrap();
