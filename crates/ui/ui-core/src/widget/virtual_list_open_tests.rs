@@ -258,3 +258,49 @@ fn a_row_held_open_below_the_fold_is_scrolled_into_view_at_ten_thousand_rows() {
         list.visible_range()
     );
 }
+
+/// A row on its way to another height when the person takes up a mouse (opening, or closing)
+/// keeps the height it stood at: the floor the finger held the rows to is forgotten, the height
+/// it moves from is not, and the list ends where the row does once it is there.
+#[test]
+fn a_row_on_its_way_when_the_finger_goes_keeps_its_height() {
+    use tilo_ui_base::interaction::InteractionEnvironment;
+    use tilo_ui_base::widget::Widget as _;
+    let mut list = VirtualList::new(
+        super::VecListModel::new((0..4_u64).collect(), |row| *row).expect("the rows"),
+        20.0,
+        |_, _, key| {
+            Box::new(ProbeRow::new(
+                format!("row {key}"),
+                20.0,
+                false,
+                Rc::new(Cell::new(0)),
+            )) as Element
+        },
+    )
+    .with_viewport_height(400.0);
+    list.set_interaction_environment(InteractionEnvironment::TOUCH);
+    let _ = lay_out(&mut list, 300.0);
+    assert_eq!(list.viewport.item_height(2), Some(48.0), "a finger's reach");
+    // The row moves to its height on the expand/collapse motion, as one the list opens or closes.
+    list.growing.insert(ListKey::new(2_u64));
+    list.set_interaction_environment(InteractionEnvironment::POINTER);
+    assert_eq!(
+        list.viewport.item_height(2),
+        Some(48.0),
+        "the row on its way stands where it stood"
+    );
+    assert_eq!(
+        list.viewport.item_height(1),
+        Some(20.0),
+        "a row at rest comes back to what it holds"
+    );
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let _ = lay_out(&mut list, 300.0);
+    assert_eq!(list.viewport.item_height(2), Some(20.0), "the row arrived");
+    assert!(
+        (list.viewport.content_extent() - 4.0 * 20.0).abs() < 0.5,
+        "the list ends where the row does: {}",
+        list.viewport.content_extent()
+    );
+}

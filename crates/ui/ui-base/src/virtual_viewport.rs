@@ -1069,6 +1069,9 @@ pub struct SparseVirtualViewport<K> {
     height_by_index: HashMap<usize, f64>,
     lead: f64,
     trail: f64,
+    /// The row the view reads from, kept through [`Self::forget_measured`]: when it is measured
+    /// again, the view stays as far into it as it was read, by its share of the row.
+    reread: Option<K>,
 }
 
 impl<K> SparseVirtualViewport<K>
@@ -1091,6 +1094,7 @@ where
             height_by_index: HashMap::new(),
             lead: 0.0,
             trail: 0.0,
+            reread: None,
         }
     }
 
@@ -1163,6 +1167,48 @@ where
     #[must_use]
     pub fn minimum_height(&self) -> f64 {
         self.minimum_height
+    }
+
+    /// The rows measured, each by its key and the index it was measured at.
+    pub fn measured(&self) -> impl Iterator<Item = (&K, usize)> {
+        self.positions.iter().map(|(key, index)| (key, *index))
+    }
+
+    /// Forget the measured heights `forget` names, never a row folded away: what holds them laid
+    /// them at a height that no longer stands (a floor it held them up to and has lowered), and
+    /// measures each again where it lays it out next. The row the view reads from keeps its
+    /// height until then, so nothing moves now, and when it is measured again the view stays as
+    /// far into it as it was read, by its share of the row.
+    pub fn forget_measured(&mut self, forget: impl Fn(&K) -> bool) {
+        let anchor = self.capture_numeric_anchor();
+        let read = anchor.and_then(|(index, _)| {
+            self.positions
+                .iter()
+                .find(|(_, at)| **at == index)
+                .map(|(key, _)| key.clone())
+        });
+        let positions = &mut self.positions;
+        let mut reread = None;
+        self.measurements.retain(|key, height| {
+            if *height <= 0.0 || !forget(key) {
+                return true;
+            }
+            if read.as_ref() == Some(key) {
+                reread = Some(key.clone());
+                return true;
+            }
+            positions.remove(key);
+            false
+        });
+        self.reread = reread;
+        self.rebuild_prefix();
+        self.restore_numeric_anchor(anchor);
+    }
+
+    /// Whether a row kept by [`Self::forget_measured`] waits to be measured again.
+    #[cfg(test)]
+    fn reread_pending(&self) -> bool {
+        self.reread.is_some()
     }
 
     fn effective_estimated_height(&self) -> f64 {
@@ -1253,6 +1299,14 @@ where
             self.positions.insert(key.clone(), index);
             true
         });
+        // A row kept to be measured again that the model no longer holds is not read again.
+        if self
+            .reread
+            .as_ref()
+            .is_some_and(|key| !self.positions.contains_key(key))
+        {
+            self.reread = None;
+        }
         self.rebuild_prefix();
 
         if let Some(anchor) = anchor {
@@ -1284,6 +1338,10 @@ where
             return false;
         }
         let next = valid_height(height);
+        let reread = self.reread.as_ref() == Some(&key);
+        if reread {
+            self.reread = None;
+        }
         if self
             .measurements
             .get(&key)
@@ -1292,7 +1350,16 @@ where
         {
             return false;
         }
-        let anchor = self.capture_numeric_anchor();
+        let mut anchor = self.capture_numeric_anchor();
+        if reread
+            && let Some((at, within)) = anchor.as_mut()
+            && *at == index
+            && let Some(old) = self.measurements.get(&key).copied()
+            && old > 0.0
+            && (0.0..=old).contains(within)
+        {
+            *within *= next / old;
+        }
         self.measurements.insert(key.clone(), next);
         self.positions.insert(key, index);
         self.rebuild_prefix();
@@ -1344,6 +1411,9 @@ where
         }
         let measurement = self.measurements.remove(old);
         let position = self.positions.remove(old);
+        if self.reread.as_ref() == Some(old) {
+            self.reread = Some(new.clone());
+        }
         let changed = measurement.is_some() || position.is_some();
         if let Some(height) = measurement {
             self.measurements.insert(new.clone(), height);
@@ -2058,6 +2128,72 @@ mod tests {
                 assert_eq!(view.item_height(0), Some(20.0));
                 assert_eq!(view.item_height(1), Some(12.0));
                 assert_eq!(view.content_extent(), 52.0);
+
+                assert!(view.collapse(2, "folded"));
+                assert!(view.measure(0, "kept", 30.0));
+                view.forget_measured(|key| *key != "kept");
+                assert_eq!(view.item_height(0), Some(30.0), "a row it keeps stays measured");
+                assert_eq!(view.item_height(1), Some(20.0), "measured again where laid out");
+                assert_eq!(view.item_height(2), Some(0.0), "a folded row stays folded");
+                assert_eq!(view.content_extent(), 50.0);
+            }
+
+            {
+                // The row read at the top stays there, as far into it as it was read.
+                let mut view = SparseVirtualViewport::new(20.0);
+                view.reconcile(100, |_| None::<usize>, None);
+                view.set_viewport(100.0);
+                for index in 0..100 {
+                    view.measure(index, index, 48.0);
+                }
+                view.set_offset(50.0 * 48.0 + 36.0);
+                view.forget_measured(|_| true);
+                assert_eq!(view.hit_test(0.0), Some(50), "nothing moves until it is measured");
+                assert_eq!(view.item_view_top(50), Some(-36.0));
+                assert_eq!(view.item_height(51), Some(20.0), "the rows after it are forgotten");
+                view.measure(50, 50, 24.0);
+                assert_eq!(view.hit_test(0.0), Some(50));
+                assert_eq!(view.item_view_top(50), Some(-18.0), "its share of it read: 36 of 48");
+            }
+
+            {
+                // A row kept to be read again follows its key when it is renamed, and is let go
+                // when the model no longer holds it.
+                let mut view = SparseVirtualViewport::new(20.0);
+                view.reconcile(100, |key: &usize| Some(*key), None);
+                view.set_viewport(100.0);
+                for index in 0..100 {
+                    view.measure(index, index, 48.0);
+                }
+                view.set_offset(50.0 * 48.0 + 36.0);
+                view.forget_measured(|_| true);
+                assert!(view.remap_key(&50, 500));
+                view.measure(50, 500, 24.0);
+                assert_eq!(view.item_view_top(50), Some(-18.0), "renamed, it is read again");
+
+                view.measure(60, 60, 48.0);
+                view.set_offset(view.item_top(60).expect("the row") + 30.0);
+                view.forget_measured(|_| true);
+                assert_eq!(view.hit_test(0.0), Some(60));
+                // The model drops the row: the one that takes its place is a row of its own.
+                view.reconcile(99, |key| (*key < 60).then_some(*key), None);
+                view.measure(60, 61, 48.0);
+                assert!(!view.reread_pending(), "a row the model let go is not read again");
+            }
+
+            {
+                // A view at its top, over its lead, stays there.
+                let mut view = SparseVirtualViewport::new(20.0);
+                view.reconcile(10, |_| None::<usize>, None);
+                view.set_viewport(100.0);
+                assert!(view.set_edges(12.0, 8.0));
+                for index in 0..10 {
+                    view.measure(index, index, 48.0);
+                }
+                view.forget_measured(|_| true);
+                view.measure(0, 0, 24.0);
+                assert_eq!(view.offset(), 0.0);
+                assert_eq!(view.item_view_top(0), Some(12.0));
             }
         }
 

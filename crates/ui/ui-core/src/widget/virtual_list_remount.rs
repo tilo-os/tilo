@@ -186,11 +186,14 @@ impl VirtualRows {
             };
             style.size.width = Dimension::auto();
             // The list holds a row at least a pixel tall (one not drawn yet comes to none), and
-            // under a touch pointer at least a finger's reach with its band: laid as tall as the
-            // list holds it, the rows end where the list's heights say, and a list as tall as
-            // its rows settles rather than remounting them on every pass.
+            // under a touch pointer at least a finger's reach: laid as tall as the list holds it,
+            // the rows end where the list's heights say, and a list as tall as its rows settles
+            // rather than remounting them on every pass. The reach is the row's own: the band of
+            // a heading over it is the heading's, and a press there opens no row. It stands on
+            // whole device pixels, so the row it holds up is drawn at no less than it.
             let least = if self.row_open(index) {
-                (self.viewport.minimum_height() - band).max(ROW_FLOOR)
+                let grid = f64::from(tilo_ui_base::widget::layout::device_scale());
+                ((self.viewport.minimum_height() * grid - 1e-6).ceil() / grid).max(ROW_FLOOR)
             } else {
                 ROW_FLOOR
             };

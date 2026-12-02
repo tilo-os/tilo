@@ -4,7 +4,7 @@
 //! [`DataTable::from_model`] delegates order and paging to [`TableModel`].
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use taffy::style_helpers::{length, percent};
@@ -3892,8 +3892,25 @@ impl Widget for DataTableCore {
             return;
         }
         self.interaction = environment;
-        self.viewport
-            .set_minimum_height(f64::from(environment.minimum_collection_row()));
+        let least = f64::from(environment.minimum_collection_row());
+        let floor = self.viewport.minimum_height();
+        self.viewport.set_minimum_height(least);
+        // Rows are measured at least as tall as the floor: one that came to no more comes to what
+        // it holds under a lower one, measured again as it is laid out. A row taller than the
+        // floor was measured at its own height and keeps it.
+        if least < floor {
+            let floored: HashSet<_> = self
+                .viewport
+                .measured()
+                .filter(|(_, index)| {
+                    self.viewport.item_height(*index).is_some_and(|height| {
+                        height <= floor + super::virtual_list::FLOORED_EPSILON
+                    })
+                })
+                .map(|(key, _)| *key)
+                .collect();
+            self.viewport.forget_measured(|key| floored.contains(key));
+        }
         self.viewport
             .set_overscan(self.viewport.estimated_height() * 2.0);
         for cell in &mut self.mounted_cells {

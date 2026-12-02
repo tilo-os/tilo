@@ -111,6 +111,10 @@ enum FitShown {
 /// ([`VirtualRows::place_rows`]): a row that draws nothing yet still has a place in the column.
 pub(super) const ROW_FLOOR: f64 = 1.0;
 
+/// How far over a floor a row measured on its device pixels may stand and still be one the floor
+/// held up rather than one as tall as what it holds.
+pub(super) const FLOORED_EPSILON: f64 = 1.0;
+
 fn px(value: f64) -> f32 {
     #[allow(
         clippy::cast_possible_truncation,
@@ -2064,8 +2068,30 @@ impl Widget for VirtualRows {
             return;
         }
         self.interaction = environment;
-        self.viewport
-            .set_minimum_height(f64::from(environment.minimum_collection_row()));
+        let least = f64::from(environment.minimum_collection_row());
+        let floor = self.viewport.minimum_height();
+        self.viewport.set_minimum_height(least);
+        // Rows were laid at least as tall as the floor, and one that came to no more was
+        // measured at it: under a lower floor it comes to what it holds, measured again as it is
+        // laid out. A row taller than the floor was measured at its own height and keeps it. A
+        // row a closed group folds under its heading was measured as the band alone, and one
+        // opening or closing is on its way to a height of its own: both keep theirs.
+        if least < floor {
+            let floored: HashSet<ListKey> = self
+                .viewport
+                .measured()
+                .filter(|(key, index)| {
+                    self.row_open(*index)
+                        && !self.growing.contains(*key)
+                        && !self.growth.iter().any(|(grown, _)| grown == *key)
+                        && self.viewport.item_height(*index).is_some_and(|height| {
+                            height - self.band_gap(*index) <= floor + FLOORED_EPSILON
+                        })
+                })
+                .map(|(key, _)| key.clone())
+                .collect();
+            self.viewport.forget_measured(|key| floored.contains(key));
+        }
         self.viewport
             .set_overscan(self.viewport.estimated_height() * 2.0);
         for row in &mut self.mounted {

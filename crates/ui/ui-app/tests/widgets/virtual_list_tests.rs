@@ -427,57 +427,506 @@ fn a_row_that_grows_in_place_takes_its_height_and_its_presses() {
     assert_eq!(saved.get(), 1, "the press on Save reached Save");
 }
 
-#[test]
-fn rows_under_a_finger_stand_a_finger_apart_and_settle() {
-    // Under a touch pointer the list holds every row at least a finger's reach tall. Rows whose
-    // content comes to less stand that far apart too: a list that held them taller than it laid
-    // them never found its end where its heights put it, and asked to lay out again on every pass.
-    fn boxes(node: &InspectionNode, name: &str, out: &mut Vec<[f64; 4]>) {
+/// The boxes of every widget called `name` in the window, in the order the tree holds them.
+fn boxes_of(window: &Driver, name: &str) -> Vec<[f64; 4]> {
+    fn walk(node: &InspectionNode, name: &str, out: &mut Vec<[f64; 4]>) {
         if node.widget == name {
             out.push(node.rect);
         }
         for child in &node.children {
-            boxes(child, name, out);
+            walk(child, name, out);
         }
     }
-    let build = |_: &VecListModel<u32, u32>, _: usize, key: &u32| {
-        Box::new(Text::new(&format!("Row {key}"))) as Element
-    };
+    let mut out = Vec::new();
+    walk(&window.inspection().root, name, &mut out);
+    out
+}
+
+/// Rows of a fixed 20 px, under a heading for each three of them when `grouped`.
+struct Spaced {
+    count: usize,
+    grouped: bool,
+}
+
+impl ListModel for Spaced {
+    type Key = usize;
+
+    fn len(&self) -> usize {
+        self.count
+    }
+
+    fn key_at(&self, index: usize) -> Option<usize> {
+        (index < self.count).then_some(index)
+    }
+
+    fn index_of(&self, key: &usize) -> Option<usize> {
+        (*key < self.count).then_some(*key)
+    }
+
+    fn group_at(&self, index: usize) -> Option<RowGroup> {
+        self.grouped
+            .then(|| RowGroup::heading(format!("Group {}", index / 3)))
+    }
+}
+
+/// A list as tall as its `count` rows of 20 px, in a column at the top of a window, reached
+/// by `environment` at `scale`, run until it rests.
+fn spaced_column(
+    count: usize,
+    grouped: bool,
+    environment: InteractionEnvironment,
+    scale: f64,
+) -> Driver {
     let list = VirtualList::new(
-        VecListModel::new((0..3_u32).collect(), |item| *item).expect("the rows"),
+        Spaced { count, grouped },
         20.0,
-        build,
+        |_: &Spaced, _, _: &usize| Box::new(Spacer::fixed(20.0)) as Element,
     )
     .fitting_rows();
-    let column = tilo_ui_app::widget::arrange::Stack::stack().push(Box::new(list));
+    let column = tilo_ui_app::widget::arrange::Stack::stack()
+        .fill_width()
+        .push(Box::new(list));
     let mut window = Driver::for_root(
         tilo_ui_app::State::new(),
         column,
         (390, 480),
         Theme::light(),
     );
+    window.set_input_scale(scale).expect("a scale");
+    window.set_interaction_environment(environment);
+    for _ in 0..4 {
+        window.relayout();
+    }
+    window
+}
+
+#[test]
+fn rows_under_a_finger_stand_a_finger_apart_and_settle() {
+    // Under a touch pointer the list holds every row at least a finger's reach tall. Rows whose
+    // content comes to less stand that far apart too: a list that held them taller than it laid
+    // them never found its end where its heights put it, and asked to lay out again on every pass.
+    // The reach stands on whole device pixels: at 1.1x it is 53 of them.
+    for (scale, pitch) in [(1.0, 48.0), (1.25, 60.0 / 1.25), (1.1, 53.0 / 1.1)] {
+        let mut window = spaced_column(3, false, InteractionEnvironment::TOUCH, scale);
+        assert_eq!(
+            window.take_skip_report(),
+            None,
+            "the list settles at {scale}x"
+        );
+        let tops: Vec<f64> = boxes_of(&window, "Spacer")
+            .iter()
+            .map(|row| row[1])
+            .collect();
+        assert_eq!(tops.len(), 3, "every row is drawn at {scale}x: {tops:?}");
+        for pair in tops.windows(2) {
+            assert!(
+                (pair[1] - pair[0] - pitch).abs() < 0.05,
+                "rows stand {pitch} apart at {scale}x: {tops:?}"
+            );
+        }
+        let list = boxes_of(&window, "VirtualList")[0];
+        let end = list[1] + list[3];
+        assert!(
+            (end - tops[2] - pitch).abs() < 0.05,
+            "the list ends {pitch} under its last row at {scale}x: {list:?} holds {tops:?}"
+        );
+    }
+}
+
+#[test]
+fn rows_under_a_mouse_stand_at_their_own_height() {
+    // A fine pointer reaches a short row: the rows stand at what they hold.
+    let mut window = spaced_column(3, false, InteractionEnvironment::POINTER, 1.0);
+    assert_eq!(window.take_skip_report(), None, "the list settles");
+    let tops: Vec<f64> = boxes_of(&window, "Spacer")
+        .iter()
+        .map(|row| row[1])
+        .collect();
+    assert_eq!(tops.len(), 3, "every row is drawn: {tops:?}");
+    assert_eq!(
+        tops,
+        vec![tops[0], tops[0] + 20.0, tops[0] + 40.0],
+        "the rows stand 20 px apart"
+    );
+}
+
+/// The heading over the group `group` of a [`Spaced`] list: the control its band is.
+fn heading_of(window: &Driver, group: usize) -> accesskit::Rect {
+    let name = format!("Group {group}");
+    window
+        .a11y_nodes()
+        .into_iter()
+        .find(|(_, node)| {
+            node.role() == AkRole::Button
+                && node.label().is_some_and(|label| label.starts_with(&name))
+        })
+        .and_then(|(_, node)| node.bounds())
+        .unwrap_or_else(|| panic!("the heading {name} is drawn"))
+}
+
+/// A list of `count` rows `row` px tall that scrolls itself in a 480 px window, estimated at
+/// `estimate` a row, reached by a finger.
+fn spaced_scroller(count: usize, grouped: bool, row: f32, estimate: f32) -> Driver {
+    let list = VirtualList::new(
+        Spaced { count, grouped },
+        estimate,
+        move |_: &Spaced, _, _: &usize| Box::new(Spacer::fixed(row)) as Element,
+    )
+    .with_viewport_height(480.0);
+    let mut window = Driver::for_root(tilo_ui_app::State::new(), list, (390, 480), Theme::light());
+    window.set_interaction_environment(InteractionEnvironment::TOUCH);
+    window.relayout();
+    window
+}
+
+/// The row at the top of a [`spaced_scroller`], how far into it the view reads, and its height.
+fn read_top(window: &mut Driver) -> (usize, f64, f64) {
+    let view = spaced_list(window).test_viewport();
+    let top = view.hit_test(0.0).expect("a row at the top");
+    let into = -view.item_view_top(top).expect("its place");
+    (top, into, view.item_height(top).expect("its height"))
+}
+
+/// Scroll a [`spaced_scroller`] so its view reads `into` px into the row `index`, and lay it out.
+fn read_into(window: &mut Driver, index: usize, into: f64) {
+    for _ in 0..4 {
+        let top = spaced_list(window)
+            .test_viewport()
+            .item_top(index)
+            .expect("the row");
+        spaced_list(window).set_scroll_offset(top + into);
+        window.relayout();
+    }
+    let (top, read, _) = read_top(window);
+    assert!(
+        top == index && (read - into).abs() < 0.5,
+        "the view reads {into} into {index}, not {read} into {top}"
+    );
+}
+
+/// Take up a mouse and let the list lay out what it measures again.
+fn take_up_a_mouse(window: &mut Driver) {
+    window.set_interaction_environment(InteractionEnvironment::POINTER);
+    for _ in 0..4 {
+        window.relayout();
+    }
+    assert_eq!(window.take_skip_report(), None, "the list settles");
+}
+
+fn spaced_list(window: &mut Driver) -> &mut VirtualList<Spaced> {
+    window
+        .root_widget_mut()
+        .as_any_mut()
+        .and_then(|any| any.downcast_mut::<VirtualList<Spaced>>())
+        .expect("the list")
+}
+
+#[test]
+fn a_finger_reaches_the_row_under_a_heading_whole() {
+    // The band of a heading is the heading's: a press there opens no row. The row under it is a
+    // finger's reach tall itself, and the next group's heading stands right under the reach of
+    // the row above it.
+    let list = VirtualList::new(
+        Spaced {
+            count: 6,
+            grouped: true,
+        },
+        20.0,
+        |_: &Spaced, _, _: &usize| Box::new(Spacer::fixed(20.0)) as Element,
+    )
+    .with_viewport_height(480.0);
+    let mut window = Driver::for_root(tilo_ui_app::State::new(), list, (390, 480), Theme::light());
     window.set_interaction_environment(InteractionEnvironment::TOUCH);
     for _ in 0..4 {
         window.relayout();
     }
     assert_eq!(window.take_skip_report(), None, "the list settles");
-    let root = window.inspection().root;
-    let mut texts = Vec::new();
-    boxes(&root, "Text", &mut texts);
-    let tops: Vec<f64> = texts.iter().map(|[_, y, _, _]| *y).collect();
-    assert_eq!(tops.len(), 3, "every row is drawn: {tops:?}");
-    for pair in tops.windows(2) {
+    let tops: Vec<f64> = boxes_of(&window, "Spacer")
+        .iter()
+        .map(|row| row[1])
+        .collect();
+    assert_eq!(tops.len(), 6, "every row is drawn: {tops:?}");
+    let heading = heading_of(&window, 1);
+    for (at, pair) in tops.windows(2).enumerate() {
+        let apart = pair[1] - pair[0];
+        let band = if at == 2 {
+            heading.y1 - heading.y0
+        } else {
+            0.0
+        };
         assert!(
-            pair[1] - pair[0] >= 47.5,
-            "rows stand a finger's reach apart: {tops:?}"
+            (apart - 48.0 - band).abs() < 0.5,
+            "row {at} is a finger's reach, then its heading's band of {band}: {tops:?}"
         );
     }
-    let mut lists = Vec::new();
-    boxes(&root, "VirtualList", &mut lists);
     assert!(
-        (lists[0][3] - 144.0).abs() < 0.5,
-        "the list is as tall as the rows it holds: {lists:?}"
+        (heading.y0 - (tops[2] + 48.0)).abs() < 0.5,
+        "the heading stands under the reach of the row above it: {heading:?} after {tops:?}"
     );
+
+    window.tap_at(100.0, (heading.y0 + heading.y1) / 2.0);
+    window.relayout();
+    assert!(
+        spaced_list(&mut window)
+            .selection()
+            .stored_keys()
+            .next()
+            .is_none(),
+        "a press on the band opens no row"
+    );
+    window.tap_at(100.0, tops[0] + 10.0);
+    window.relayout();
+    assert!(
+        spaced_list(&mut window).selection().is_selected(&0_usize),
+        "a press on a row reaches it"
+    );
+}
+
+#[test]
+fn a_closed_group_keeps_its_band_when_the_finger_goes() {
+    // A closed group's rows fold under its heading, measured as the band alone: a mouse taken up
+    // after keeps that band, and the list still ends where the closed heading does.
+    let mut window = spaced_column(6, true, InteractionEnvironment::TOUCH, 1.0);
+    let heading = heading_of(&window, 1);
+    window.tap_at(100.0, (heading.y0 + heading.y1) / 2.0);
+    for _ in 0..4 {
+        window.relayout();
+    }
+    window.set_interaction_environment(InteractionEnvironment::POINTER);
+    for _ in 0..4 {
+        window.relayout();
+    }
+    assert_eq!(window.take_skip_report(), None, "the list settles");
+    let heading = heading_of(&window, 1);
+    let list = boxes_of(&window, "VirtualList")[0];
+    assert!(
+        (list[1] + list[3] - heading.y1).abs() < 0.5,
+        "the list ends where its closed group's heading does: {list:?}, {heading:?}"
+    );
+}
+
+#[test]
+fn rows_measured_under_a_finger_come_back_to_their_height_under_a_mouse() {
+    // Every row of a long list is laid under a finger, at a finger's reach, and the list is
+    // reached by a mouse after: no row keeps the reach. Each comes back to what it holds where
+    // the list lays it out again, and to the estimate until then: the 24 px a row holds is not
+    // known for a row last laid at the reach.
+    let count = 2_000;
+    let mut window = spaced_scroller(count, false, 24.0, 20.0);
+    for key in (0..count).step_by(8) {
+        spaced_list(&mut window).reveal(&key);
+        window.relayout();
+    }
+    let view = spaced_list(&mut window).test_viewport();
+    assert_eq!(
+        view.item_height(1_000),
+        Some(48.0),
+        "under a finger a row is a finger's reach"
+    );
+    take_up_a_mouse(&mut window);
+    let view = spaced_list(&mut window).test_viewport();
+    let heights: Vec<f64> = (0..count)
+        .map(|index| view.item_height(index).expect("a row"))
+        .collect();
+    let off = heights
+        .iter()
+        .position(|height| *height != 20.0 && *height != 24.0);
+    assert_eq!(
+        off,
+        None,
+        "every row stands at what it holds or at the estimate, none at the reach: {:?}",
+        off.map(|index| heights[index])
+    );
+    let (top, _, height) = read_top(&mut window);
+    assert_eq!(
+        height, 24.0,
+        "the rows the list shows are measured again: row {top}"
+    );
+}
+
+#[test]
+fn rows_measured_under_a_finger_at_a_fractional_scale_come_back_under_a_mouse() {
+    // At 1.25x and 1.1x the reach stands on whole device pixels, 60 and 53 of them: the rows a
+    // finger held there come back to what they hold under a mouse, as at 1x.
+    for (scale, reach) in [(1.25, 60.0 / 1.25), (1.1, 53.0 / 1.1)] {
+        let mut window = spaced_scroller(200, false, 24.0, 20.0);
+        window.set_input_scale(scale).expect("a scale");
+        window.relayout();
+        for key in (0..200).step_by(8) {
+            spaced_list(&mut window).reveal(&key);
+            window.relayout();
+        }
+        let view = spaced_list(&mut window).test_viewport();
+        let held = view.item_height(100).expect("a row");
+        assert!(
+            (held - reach).abs() < 0.05,
+            "under a finger a row is the reach at {scale}x: {held}"
+        );
+        take_up_a_mouse(&mut window);
+        let view = spaced_list(&mut window).test_viewport();
+        let off = (0..200)
+            .map(|index| view.item_height(index).expect("a row"))
+            .find(|height| *height > 24.5);
+        // A row stands at the estimate or at what it holds on the device pixels, 26 of them
+        // (23.6 px) at 1.1x.
+        assert_eq!(off, None, "no row keeps the reach at {scale}x");
+    }
+}
+
+#[test]
+fn the_row_read_at_the_top_stays_there_when_the_finger_goes() {
+    // Deep in a long list, part way into a row: when the person takes up a mouse the rows come to
+    // what they hold, and the row at the top stays there, as far into it as it was read. The
+    // rows hold 36 px, the list estimates them at 56 and a finger holds them at 48: the share
+    // read is the row's own, not the estimate's.
+    let mut window = spaced_scroller(2_000, false, 36.0, 56.0);
+    read_into(&mut window, 1_000, 40.0);
+    take_up_a_mouse(&mut window);
+    let (top, into, height) = read_top(&mut window);
+    assert_eq!(
+        (top, height),
+        (1_000, 36.0),
+        "the same row is at the top, at what it holds"
+    );
+    assert!(
+        (into - 40.0 * 36.0 / 48.0).abs() < 0.5,
+        "as far into it as it was read, 40 of 48: {into}"
+    );
+}
+
+#[test]
+fn a_group_s_first_row_read_at_the_top_stays_there_when_the_finger_goes() {
+    // The row read at the top starts a group: it holds the heading's band over it, and the view
+    // stays as far into the whole of it as it was read.
+    let mut window = spaced_scroller(2_001, true, 36.0, 56.0);
+    read_into(&mut window, 999, 4.0);
+    let before = read_top(&mut window).2;
+    assert!(before > 48.5, "the row starts a group: {before}");
+    // The same row under a mouse alone: its band and what it holds.
+    let mut mouse = spaced_scroller(2_001, true, 36.0, 56.0);
+    mouse.set_interaction_environment(InteractionEnvironment::POINTER);
+    read_into(&mut mouse, 999, 4.0);
+    let at_rest = read_top(&mut mouse).2;
+    assert!(
+        at_rest > 36.5 && at_rest < before,
+        "a band over 36 px: {at_rest}"
+    );
+    read_into(&mut window, 999, before - 18.0);
+    take_up_a_mouse(&mut window);
+    let (top, into, height) = read_top(&mut window);
+    assert_eq!(
+        (top, height),
+        (999, at_rest),
+        "the same row is at the top, at rest"
+    );
+    assert!(
+        (into - (before - 18.0) * at_rest / before).abs() < 0.5,
+        "as far into it as it was read: {into} of {height}"
+    );
+}
+
+#[test]
+fn a_closed_group_off_screen_keeps_its_band_when_the_finger_goes() {
+    // A group closed further down the list folds its rows under its heading, the first measured
+    // as the band alone. A mouse taken up while it is off screen keeps that band.
+    let mut window = spaced_scroller(60, true, 24.0, 20.0);
+    read_into(&mut window, 45, 0.0);
+    let heading = heading_of(&window, 15);
+    window.tap_at(100.0, (heading.y0 + heading.y1) / 2.0);
+    for _ in 0..4 {
+        window.relayout();
+    }
+    let folded = |window: &mut Driver| {
+        let view = spaced_list(window).test_viewport();
+        [45, 46, 47].map(|index| view.item_height(index).expect("the row"))
+    };
+    let closed = folded(&mut window);
+    assert!(
+        closed[0] > 0.5 && closed[1] == 0.0 && closed[2] == 0.0,
+        "the group closed under its band: {closed:?}"
+    );
+    spaced_list(&mut window).set_scroll_offset(0.0);
+    for _ in 0..4 {
+        window.relayout();
+    }
+    take_up_a_mouse(&mut window);
+    assert_eq!(
+        folded(&mut window),
+        closed,
+        "the closed group keeps its band off screen"
+    );
+}
+
+#[test]
+fn a_table_measured_under_a_finger_comes_back_to_its_height_under_a_mouse() {
+    // A table's rows are measured at least a finger's reach tall under touch; a mouse taken up
+    // after brings the table back to the height a table only ever reached by a mouse has.
+    use tilo_ui_app::widget::data_table::{ColumnDef, ColumnWidth, DataTable};
+    struct Table(DataTable<usize>);
+    impl tilo_ui_base::widget::Decorator for Table {
+        type Inner = DataTable<usize>;
+        fn inner(&self) -> &Self::Inner {
+            &self.0
+        }
+        fn inner_mut(&mut self) -> &mut Self::Inner {
+            &mut self.0
+        }
+        fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+            Some(self)
+        }
+    }
+    let table = || {
+        let mut table = DataTable::new(vec![
+            ColumnDef::new("mark", "Mark", ColumnWidth::Flex(1.0))
+                .with_widget(|_: &usize, _| Box::new(Spacer::fixed(40.0)) as Element),
+        ]);
+        table.set_rows((0..10_000).collect());
+        Driver::new(
+            tilo_ui_app::State::new(),
+            Box::new(Table(table)),
+            (400, 480),
+        )
+    };
+    let height = |window: &mut Driver| {
+        window
+            .with_widget_mut::<Table, _>(|table| table.0.content_height())
+            .expect("the table")
+    };
+    // Rows holding a control are measured where the table shows them: it is read a screen at a
+    // time from the top to deep into it, and back.
+    let read_down = |window: &mut Driver| {
+        for screen in (0..20_u16).chain([0]) {
+            window
+                .with_widget_mut::<Table, _>(|table| {
+                    table.0.set_scroll_y(f32::from(screen) * 400.0)
+                })
+                .expect("the table");
+            window.relayout();
+        }
+    };
+    let mut mouse = table();
+    mouse.set_interaction_environment(InteractionEnvironment::POINTER);
+    read_down(&mut mouse);
+    let only_mouse = height(&mut mouse);
+    let mut window = table();
+    window.set_interaction_environment(InteractionEnvironment::TOUCH);
+    read_down(&mut window);
+    let touched = height(&mut window);
+    assert!(
+        touched > only_mouse,
+        "under a finger the rows are taller: {touched}"
+    );
+    // Taken up by a mouse, and read the same way again, it comes to the table only a mouse read:
+    // no row the finger held at its reach keeps it.
+    window.set_interaction_environment(InteractionEnvironment::POINTER);
+    read_down(&mut window);
+    read_down(&mut mouse);
+    let only_mouse = height(&mut mouse);
+    let back = height(&mut window);
+    assert!(
+        (back - only_mouse).abs() < 0.5 && back < touched,
+        "the table comes back to {only_mouse}, not {back}"
+    )
 }
 
 /// A grid of cards, each a card under its hover toolbar: a card that layers its parts stands at the
