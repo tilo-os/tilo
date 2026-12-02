@@ -1866,6 +1866,11 @@ def press(session: Session, selector, verb: str = "activate", window: dict | Non
     raise Failed(f"the control {selector!r} is neither named nor does an action")
 
 
+#: The ops by which a step opens an app: asking for it, or pressing what opens it.
+OPENING_OPS = ("open", "launch", "key", "chord", "click", "click_at", "press", "choose",
+               "choose_result")
+
+
 #: How long a press waits for the control it names to be drawn: a window that has just opened,
 #: or changed what it shows, offers it a frame or two later.
 PRESS_WITHIN = 10.0
@@ -2455,11 +2460,12 @@ class Walk:
         that gave `budget` did not walk when its first frame is slower; one whose open the
         timings record not at all records none, and a step that gave no budget is not failed
         for it."""
-        # The press is the op that opened or launched the app: a step that only finds a window
-        # another step opened (a device showing what the first one opened) pressed nothing, and
-        # waits for no first frame of its own.
+        # The press is the op that opened or launched the app, or the person's own press that
+        # did (Enter on a search result, a click on it): a step that only finds a window another
+        # step opened (a device showing what the first one opened) pressed nothing, and waits for
+        # no first frame of its own.
         pressed = next((op["epoch"] for op in record["ops"]
-                        if ("open" in op or "launch" in op) and "epoch" in op), None)
+                        if any(kind in op for kind in OPENING_OPS) and "epoch" in op), None)
         ident = next((op["window_of"] for op in record["ops"] if "window_of" in op), None)
         if pressed is None or ident is None:
             if budget is not None:

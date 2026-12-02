@@ -2542,6 +2542,29 @@ class HoldingEachOpenToTheBar(unittest.TestCase):
         return (verdict, (root / "open" / "opens.md").read_text(),
                 json.loads((root / "open" / "opens.json").read_text()))
 
+    def test_an_open_by_a_key_is_held_from_that_key_to_the_first_frame(self):
+        # Enter on a search result opens the app: that key is the press a person waited from.
+        named = f"launch_id=3 launch_generation=41 package_id={self.APP}"
+        walked = self.walk_with([
+            self.line("1", f"application launch requested {named}"),
+            self.line("1", f"application launcher spawned {named} pid=7 "
+                           f"request_to_spawn_us=12000"),
+            self.line("1", f"application toplevel mapped {named} spawn_to_map_us=31000"),
+            self.line("1", f"application first frame presented {named} "
+                           f"request_to_first_present_us=90000 map_to_first_present_us=47000")])
+        pressed = time.time()
+        record = {"ops": [{"key": "Enter", "epoch": pressed},
+                          {"window_of": self.APP, "epoch": pressed + 0.1}]}
+        walked.hold_open(record, 60_000)
+        self.assertGreater(record["open_ms"], 0)
+        self.assertIn("map 31", record["open_where"])
+
+    def test_a_step_that_only_finds_a_window_waits_for_no_first_frame(self):
+        walked = self.walk_with([])
+        record = {"ops": [{"window_of": self.APP, "epoch": time.time()}]}
+        walked.hold_open(record, None)
+        self.assertNotIn("open_ms", record)
+
     def test_the_first_open_is_cold_and_each_later_one_follows_a_quit(self):
         walked = self.walk_with(self.opened(1, "01", 9000, 80000)
                                 + self.opened(2, "05", 8000, 95000)
