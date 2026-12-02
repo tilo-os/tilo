@@ -115,7 +115,56 @@ if [[ $mode == layers ]]; then
   step build
   layers=$out/layers
   mkdir -p "$layers"
+  # Pre-build all plain release-profile components (no extra/dev features) in one unified
+  # cargo invocation so Cargo resolves features once and compiles crates in parallel instead
+  # of running 10+ sequential `cargo build --release` invocations. Pack those layers with
+  # `--no-build` BEFORE building any component with extra/dev features (such as
+  # `native-runtime-host` with `tilo-daemon/dev-overrides`, which shares the `tilo-runtime`
+  # binary name with `host-server`).
+  manifest_json=$(python3 "$repo/os/scripts/install-components.py" --list --format json)
+  batch_components=()
+  other_components=()
   for component in $components; do
+    if jq -e --arg c "$component" '
+      .[] | select(.name == $c)
+      | .profile == "release"
+        and (.packages | length > 0)
+        and (.features | length == 0)
+        and (.dev_features | length == 0)
+    ' <<<"$manifest_json" >/dev/null; then
+      batch_components+=("$component")
+    else
+      other_components+=("$component")
+    fi
+  done
+  if (( ${#batch_components[@]} >= 2 )); then
+    mapfile -t batch_args < <(jq -r --argjson names "$(printf '%s\n' "${batch_components[@]}" | jq -R . | jq -s .)" '
+      [ .[] | select(.name as $n | $names | index($n)) ] as $sel
+      | (($sel | map(.packages[]) | unique | map("-p", .))
+         + ($sel | map(.bins[]) | unique | map("--bin", .)))[]
+    ' <<<"$manifest_json")
+    note "unified release build for ${#batch_components[@]} components: ${batch_components[*]}"
+    (cd "$repo" && cargo build --locked --profile release \
+      --config 'profile.release.lto="off"' \
+      --config 'profile.release.codegen-units=16' \
+      --config 'profile.release.debug=0' \
+      "${batch_args[@]}")
+    if printf '%s\n' "${batch_args[@]}" | grep -qx 'pam-tilo'; then
+      (cd "$repo" && cargo build --locked --profile release \
+        --config 'profile.release.lto="off"' \
+        --config 'profile.release.codegen-units=16' \
+        --config 'profile.release.debug=0' \
+        -p pam-tilo --lib)
+    fi
+    for component in "${batch_components[@]}"; do
+      bash "$repo/tools/ci/server-plan-layer.sh" "$component" "$layers" --no-build
+    done
+  else
+    for component in "${batch_components[@]}"; do
+      bash "$repo/tools/ci/server-plan-layer.sh" "$component" "$layers"
+    done
+  fi
+  for component in "${other_components[@]}"; do
     # tilo-vm's own packer: the same build and layout `tilo-vm swap --builder remote` makes.
     bash "$repo/tools/ci/server-plan-layer.sh" "$component" "$layers"
   done

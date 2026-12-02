@@ -4570,6 +4570,7 @@ default = false
 [[check]]
 name = "tilo-vm-binary-x86_64"
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "build --locked -p tilo-vm --bin tilo-vm -p tilo-cli --bin tilo -p tilo-daemon --bin tilo-runtime"
 run = "cargo build --locked -p tilo-vm --bin tilo-vm -p tilo-cli --bin tilo -p tilo-daemon --bin tilo-runtime\nrm -rf /target/tilo-vm-bin && mkdir -p /target/tilo-vm-bin\ncd \"$CARGO_TARGET_DIR/debug\" && cp tilo-vm tilo tilo-runtime /target/tilo-vm-bin/\n"
 requires = ["arch=x86_64"]
 outputs = ["/target/tilo-vm-bin/**"]
@@ -4578,6 +4579,7 @@ default = false
 [[check]]
 name = "tilo-vm-binary-aarch64"
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "build --locked -p tilo-vm --bin tilo-vm -p tilo-cli --bin tilo -p tilo-daemon --bin tilo-runtime"
 run = "cargo build --locked -p tilo-vm --bin tilo-vm -p tilo-cli --bin tilo -p tilo-daemon --bin tilo-runtime\nrm -rf /target/tilo-vm-bin && mkdir -p /target/tilo-vm-bin\ncd \"$CARGO_TARGET_DIR/debug\" && cp tilo-vm tilo tilo-runtime /target/tilo-vm-bin/\n"
 requires = ["arch=arm64"]
 outputs = ["/target/tilo-vm-bin/**"]
@@ -6663,8 +6665,9 @@ name = "server-plan-retry-layers"
 egress = { to = ["code.tilo.so:443"] }
 run = "bash tools/ci/server-plan-retry.sh layers /target/server-plan-retry-layers"
 needs = ["tilo-vm-binary-x86_64"]
-env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm", CARGO_BUILD_JOBS = "32", CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16" }
+env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm", CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16", CARGO_PROFILE_RELEASE_DEBUG = "0" }
 requires = ["arch=x86_64"]
+heavy = true
 outputs = ["/target/server-plan-retry-layers/**"]
 git = true
 timeout_secs = 3600
@@ -9979,8 +9982,8 @@ run = "bash tools/ci/publish/server-binaries.sh host /target/publish/host/binari
 # One feature resolution for the whole server; the links are most of a server
 # build, and the compiler cache the builder gives this check is what keeps a
 # one-crate change at a relink.
-env = { CARGO_BUILD_JOBS = "8" }
 requires = ["arch=x86_64"]
+heavy = true
 outputs = ["/target/publish/host/binaries/**"]
 timeout_secs = 7200
 default = false
@@ -10069,8 +10072,8 @@ default = false
 name = "host-binaries-dev"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "TILO_SERVER_LTO=off bash tools/ci/publish/server-binaries.sh host host-dev /target/publish/host-dev/binaries"
-env = { CARGO_BUILD_JOBS = "8" }
 requires = ["arch=x86_64"]
+heavy = true
 outputs = ["/target/publish/host-dev/binaries/**"]
 timeout_secs = 7200
 default = false

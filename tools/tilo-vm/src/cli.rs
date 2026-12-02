@@ -292,6 +292,10 @@ pub enum Command {
         /// incoming layers instead of the framed stream.
         #[arg(long)]
         incoming: Option<PathBuf>,
+        /// Skip running `cargo build`; pack the binaries already built under
+        /// `$CARGO_TARGET_DIR/<profile>/`.
+        #[arg(long)]
+        no_build: bool,
     },
     /// Package one app on the architecture-configured remote builder.
     #[command(

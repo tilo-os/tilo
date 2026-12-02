@@ -76,7 +76,7 @@ pub fn remote_command(builder: &[String], component: &Component, extra: &[String
 }
 
 pub fn pack(name: &str, profile: &str, extra: &[String]) -> Result<(), CliError> {
-    pack_with_source(name, profile, extra, None, &[], None)
+    pack_with_source(name, profile, extra, None, &[], None, false)
 }
 
 #[expect(
@@ -90,6 +90,7 @@ pub(crate) fn pack_with_source(
     inventory: Option<&Path>,
     cached: &[String],
     incoming: Option<&Path>,
+    no_build: bool,
 ) -> Result<(), CliError> {
     if cached.len() > 8 || cached.iter().any(|hash| !valid_hash(hash)) {
         return Err(CliError::InvalidInput(
@@ -120,7 +121,9 @@ pub(crate) fn pack_with_source(
         .with_profile(Some(profile));
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     if !component.image_assembled {
-        run_to_stderr(Command::new(&cargo).args(component.cargo_args(extra)))?;
+        if !no_build {
+            run_to_stderr(Command::new(&cargo).args(component.cargo_args(extra)))?;
+        }
     } else if component.name != "apps+runtime" {
         return Err(CliError::InvalidInput(
             "no maintained assembler for this image component".into(),

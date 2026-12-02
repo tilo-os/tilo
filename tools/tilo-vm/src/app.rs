@@ -1118,6 +1118,7 @@ impl App {
                 source_inventory,
                 cached_layer,
                 incoming,
+                no_build,
             } => Self::packed(crate::builderlayer::pack_with_source(
                 &component,
                 &profile,
@@ -1125,6 +1126,7 @@ impl App {
                 source_inventory.as_deref(),
                 &cached_layer,
                 incoming.as_deref(),
+                no_build,
             )),
             Command::AppPack {
                 app,
