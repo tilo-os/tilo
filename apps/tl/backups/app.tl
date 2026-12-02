@@ -1266,6 +1266,13 @@ view setup_sheet(b: Backups) {
             }
             if b.step == "what" {
                 stack(gap: .related) {
+                    // What a backup never holds stands over the list, where a person reads it as
+                    // the sheet opens, however long the apps the device lists make the list.
+                    ui.Text(
+                        "No keys of devices or people are ever in a backup.",
+                        role: .caption,
+                        secondary: true,
+                    )
                     stack(gap: .tight) {
                         ui.Text("Name", role: .label)
                         ui.TextInput(bind: b.draft_name, placeholder: here_name())
@@ -1288,11 +1295,6 @@ view setup_sheet(b: Backups) {
                             on activate: choose_app(b, a.key)
                         }
                     }
-                    ui.Text(
-                        "No keys of devices or people are ever in a backup.",
-                        role: .caption,
-                        secondary: true,
-                    )
                 }
             } else if b.step == "where" {
                 stack(gap: .related) {

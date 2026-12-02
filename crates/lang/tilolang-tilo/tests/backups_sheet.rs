@@ -123,6 +123,42 @@ fn the_setup_sheet_offers_the_apps_the_device_lists_and_takes_up_more() {
     }
 }
 
+/// What a backup never holds is the first thing read on the step that chooses what it keeps: a
+/// device that lists many apps makes a long list, and a note under it is met only by scrolling
+/// the sheet to its end.
+#[test]
+fn the_reassurance_stands_over_the_apps_a_backup_can_keep() {
+    let (host, mut view) = window();
+    crate::fixtures::set_reading(
+        &host,
+        "session:apps",
+        &device_apps(&[
+            ("so.tilo.activity", "Activity"),
+            ("so.tilo.api-tester", "Api Tester"),
+            ("so.tilo.assistant", "Assistant"),
+            ("so.tilo.browser", "Browser"),
+            ("so.tilo.calendar", "Calendar"),
+            ("so.tilo.chat", "Chat"),
+            ("so.tilo.notes", "Notes"),
+            ("so.tilo.tasks", "Tasks"),
+        ]),
+    );
+    opened_sheet(&mut view);
+    let shown = texts(&view);
+    let keys = shown
+        .iter()
+        .position(|line| line == "No keys of devices or people are ever in a backup.")
+        .unwrap_or_else(|| panic!("the sheet says no keys are in a backup: {shown:?}"));
+    let options = shown
+        .iter()
+        .position(|line| line.starts_with("Everything in "))
+        .unwrap_or_else(|| panic!("the sheet offers everything: {shown:?}"));
+    assert!(
+        keys < options,
+        "the reassurance is read before the list of apps: {shown:?}"
+    );
+}
+
 /// Next stands on where the backup is kept: the sheet asks for the place, and says there is
 /// none until a person connects an account, plugs a drive in or picks a folder.
 #[test]
