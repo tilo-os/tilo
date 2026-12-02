@@ -449,6 +449,49 @@ class TheQuestionAWalkPressesIfAsked(unittest.TestCase):
         self.assertLess(time.monotonic() - began, 2, "it waits only its own time")
 
 
+class TheControlAWaits(unittest.TestCase):
+    """A `wait_for` looks a short while for a control before opening the window's own Show
+    sidebar, where a window narrow enough keeps its places; a control no sidebar holds — a page
+    a press opened — keeps the wait going instead, so a loaded machine that draws the page
+    after those first seconds is not a step that failed."""
+
+    class Screen:
+        """A session that draws the control only after `appears_after` looks."""
+
+        def __init__(self, appears_after):
+            self.appears_after, self.looked = appears_after, 0
+
+        def targets(self, names=(), identities=(), prefixes=(), doing=None):
+            self.looked += 1
+            if self.looked <= self.appears_after:
+                return []
+            return [{"name": "Edit event title",
+                     "identity": "root-53uahg6d\x1f5b3dmvgx",
+                     "rect": [10, 20, 300, 30]}]
+
+    def wait_for(self, screen, probe, whole):
+        driver = type("Driver", (), {})()
+        driver.session, driver.variant = screen, "tl"
+        driver.identity = lambda _target: {}
+        driver.show_sidebar_for = lambda _offered: False
+        driver.SHOWN_BEHIND_SIDEBAR_WITHIN = probe
+        driver.SHOWN_WITHIN = whole
+        return walk.Walk.op_wait_for(driver, {"shown": {"doing": "5b3dmvgx"}})
+
+    def test_a_page_drawn_after_the_sidebars_look_is_still_waited_for(self):
+        screen = self.Screen(appears_after=4)
+        found = self.wait_for(screen, probe=0.05, whole=1.0)
+        self.assertEqual(found["shown"], {"doing": "5b3dmvgx"})
+        self.assertGreaterEqual(screen.looked, 5)
+
+    def test_a_control_that_never_comes_fails_in_the_waits_own_time(self):
+        screen = self.Screen(appears_after=10**6)
+        began = time.monotonic()
+        with self.assertRaises(walk.Failed):
+            self.wait_for(screen, probe=0.05, whole=0.2)
+        self.assertLess(time.monotonic() - began, 2)
+
+
 class ThePlacesAWalkPicks(unittest.TestCase):
     """A window's leading column holds its own places and, below them, what it shows:
     Tasks' Done list heads a group "Today" under the place Today, and a row taken for
