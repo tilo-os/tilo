@@ -707,6 +707,51 @@ fn the_lists_entry_makes_a_task_only_on_enter_where_it_stands_and_undo_takes_it_
     assert_eq!(entry(&mut session), "", "and leaves the entry empty");
 }
 
+/// A word typed into a note's rich body one key a frame, each key a press the person's device
+/// signed and so written under a call of its own, is one step of theirs: one undo takes the whole
+/// word back, and a redo brings it back.
+#[test]
+fn a_word_of_signed_keys_in_a_rich_body_is_one_undo() {
+    let _settled = ui::motion::testing::settled();
+    let bus = Rc::new(tilolang_process::testing::Bus::default());
+    let route = RouteSpec::app(RICHBODY, uuid::Uuid::new_v4());
+    let workspace = route.cluster_id.to_string();
+    let spec = spec_of(&route, "ada");
+    let mut session = Session::on_bus_window(&bus, &route, spec, move |mut hosted| {
+        hosted.sign_presses(Box::new(move |press| {
+            let call = signed_press((&workspace, RICHBODY), press);
+            let ada = ui::tilo_actions::Actor::member(ui::tilo_actions::MemberId::person("ada"));
+            Some((
+                serde_json::to_vec(&call).ok()?,
+                serde_json::to_string(&ada).ok()?,
+            ))
+        }));
+        Window::in_harness(hosted)
+    });
+    new_note(&mut session, "Errands");
+    let body = |session: &mut Session| -> String {
+        session.settle();
+        body_blocks(session)
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    for key in "later".chars() {
+        session.window.type_text(&key.to_string());
+        session.settle();
+    }
+    assert_eq!(body(&mut session), "later");
+    session.window.chord(&["ctrl"], "z");
+    assert_eq!(
+        body(&mut session),
+        "",
+        "one undo takes back every key of the word, each a call of its own"
+    );
+    session.window.chord(&["ctrl", "shift"], "z");
+    assert_eq!(body(&mut session), "later", "and a redo brings it all back");
+}
+
 /// An action the person runs from the window's palette, and their undo, are theirs as much as a
 /// press of a control: each is carried out, in the frame after the one it came in, under the call
 /// their device signed for it, so what it writes is theirs and not the app's shared process's.

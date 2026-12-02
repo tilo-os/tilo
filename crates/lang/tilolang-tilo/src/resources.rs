@@ -431,7 +431,7 @@ struct Burst {
     resource: String,
     field: String,
     by: Option<Actor>,
-    invocation: String,
+    invocation: uuid::Uuid,
     at: u64,
     /// The shape of the rich text the last keystroke left: its blocks' kinds and attributes.
     shape: Option<Json>,
@@ -1489,7 +1489,7 @@ impl ResourceStore {
     /// Another member's words arriving between two letters do not end the burst, whether the
     /// control shows them by the next letter (the store's read has them) or does not yet (the
     /// person's last write has not been overtaken by a read).
-    fn burst_invocation(&self, note: &ChangeNote, state: &TxnState) -> Option<String> {
+    fn burst_invocation(&self, note: &ChangeNote, state: &TxnState) -> Option<uuid::Uuid> {
         let typed = note.action == RUNTIME_EDIT
             && note.invocation.is_none()
             && self.inner.runs.borrow().is_empty()
@@ -1529,13 +1529,13 @@ impl ResourceStore {
             {
                 held.invocation
             }
-            _ => uuid::Uuid::new_v4().to_string(),
+            _ => uuid::Uuid::new_v4(),
         };
         *burst = Some(Burst {
             resource: resource.clone(),
             field: field.to_owned(),
             by: note.invoker.clone(),
-            invocation: invocation.clone(),
+            invocation,
             at: now,
             shape,
             text,
@@ -4730,8 +4730,6 @@ impl ResourceStore {
     fn stamp(&self, state: &TxnState, note: &ChangeNote, migration: bool) -> Stamp {
         let burst = self.burst_invocation(note, state);
         let (acted_for, acting) = self.acted_for();
-        // Who reads the change is the store's to mark, as it places what the change touched.
-        let context = acting;
         // A write made while serving an invocation is that invocation's, whatever run of the
         // runtime made it: the caller's id is what history and the workspace know it by.
         let invocation = self
@@ -4747,8 +4745,23 @@ impl ResourceStore {
                     .first()
                     .map(|(_, _, invocation)| invocation.clone())
             })
-            .or(burst)
+            .or_else(|| burst.map(|burst| burst.to_string()))
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        // A letter its window signed as a press of its own is written as that call, which every
+        // holder checks the change against; the burst it is a letter of is its gesture, which
+        // undo takes back as one step with the rest of the burst.
+        let gesture = burst
+            .filter(|burst| burst.to_string() != invocation)
+            .map(tilo_actions::ActionId);
+        // Who reads the change is the store's to mark, as it places what the change touched.
+        let context = match gesture {
+            Some(gesture) => {
+                let mut context = acting.unwrap_or_default();
+                context.gesture = Some(gesture);
+                Some(context)
+            }
+            None => acting,
+        };
         let from = self.stamp_from(note);
         // A scenario's writes are the package's seed data, under the verb every store admits
         // for it.

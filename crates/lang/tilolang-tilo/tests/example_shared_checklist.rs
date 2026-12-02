@@ -250,6 +250,38 @@ fn a_slow_write_between_two_letters_does_not_end_the_burst() {
     );
 }
 
+/// A window that signs each of the person's keys sends every letter as a press of its own, and
+/// the store writes each under that call, which the workspace checks it against. The letters are
+/// still one burst: one undo takes the whole run back, and a redo brings it all back.
+#[test]
+fn a_run_of_signed_keystrokes_is_one_undo() {
+    let (ada, at) = checklist();
+    let item = add(&ada, &at, "Buy milk");
+    let view = ada.view(APP);
+    let store = ada.host.store();
+    let mut text = String::from("Buy milk");
+    for letter in " today".chars() {
+        text.push(letter);
+        store.serve(Some(uuid::Uuid::new_v4().to_string()));
+        type_into(&ada, &view, "Item", "title", &text);
+        store.serve(None);
+    }
+    assert_eq!(title(&ada, &item), "Buy milk today");
+    assert!(ada.undo_last());
+    assert_eq!(
+        title(&ada, &item),
+        "Buy milk",
+        "one undo takes back every letter of the run, each a call of its own"
+    );
+    assert_eq!(
+        store
+            .redo_steps(1, Some(&tilolang_tilo::personal::actor("ada")))
+            .unwrap(),
+        1
+    );
+    assert_eq!(title(&ada, &item), "Buy milk today");
+}
+
 /// Different fields of one item never conflict, and a register written on both sides settles on
 /// the same value everywhere.
 #[test]

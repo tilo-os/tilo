@@ -1902,6 +1902,31 @@ impl Store {
         }
     }
 
+    /// The gesture a change of `invocation` in `docs` names, with the invoker it names: `None`
+    /// for an invocation that is a step of its own.
+    fn gesture_of(&mut self, docs: &[String], invocation: &str) -> Option<(String, String)> {
+        for doc_id in docs {
+            let Ok(Some(doc)) = self.existing(doc_id) else {
+                continue;
+            };
+            let found = doc.get_changes_meta(&[]).into_iter().find_map(|meta| {
+                let made = meta
+                    .message
+                    .as_deref()
+                    .and_then(Stamp::of_message)
+                    .filter(|made| made.invocation == invocation)?;
+                Some((
+                    collab_types::history::revert::gesture_of(&made)?,
+                    made.invoker,
+                ))
+            });
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+
     /// Takes back the invocation `invocation`, in every document it changed: what its changes
     /// did, and nothing a later change did besides. A resource it made is removed, one it removed
     /// is put back, a field or place it changed holds what it held before, and a part of a
@@ -1918,6 +1943,13 @@ impl Store {
         // content again, and the content of one it removes goes with it.
         let mut docs: Vec<String> = self.index.documents().map(str::to_owned).collect();
         docs.sort_by_key(|doc| collab_types::touch::content_resource(doc).is_some());
+        // The gesture the invocation is one call of (a letter of a burst of typing, each letter a
+        // press of its own), and whose: the undo takes back the whole of it, in one change of
+        // each document, as it takes back one invocation.
+        let gesture = self.gesture_of(&docs, invocation);
+        let gesture = gesture
+            .as_ref()
+            .map(|(gesture, invoker)| (gesture.as_str(), invoker.as_str()));
         let mut written = Vec::new();
         for doc_id in docs {
             let readers = self.index.readers(&doc_id).unwrap_or_default().to_owned();
@@ -1932,7 +1964,7 @@ impl Store {
                 continue;
             };
             let Some(change) = collab_types::history::revert::revert_changes_stamped(
-                doc, invocation, &called, &kept,
+                doc, invocation, gesture, &called, &kept,
             )?
             else {
                 continue;
@@ -1949,8 +1981,9 @@ impl Store {
     }
 
     /// The invocations of `invoker`'s last `steps` steps still in effect (`undo`), newest first: a
-    /// step is one invocation, and a change an undo took back is no step of its own until a redo
-    /// brings it back. And the invocations of the undos of theirs still in effect (`redo`), newest
+    /// step is one invocation, and the invocations of one gesture (the letters of a burst of
+    /// typing, each a press its window signed) are one step, which its newest invocation stands
+    /// for. A change an undo took back is no step of its own until a redo brings it back. And the invocations of the undos of theirs still in effect (`redo`), newest
     /// first: taking each back is bringing back the step it took back. One read of the log answers
     /// what a window's Undo and Redo both offer.
     ///
@@ -1971,12 +2004,6 @@ impl Store {
         invoker: &str,
         kinds: &[String],
     ) -> (Vec<String>, Vec<String>) {
-        struct Step {
-            moment: u64,
-            op: u64,
-            invocation: String,
-            undoes: Option<String>,
-        }
         let named = Stamp {
             invoker: invoker.to_owned(),
             ..Stamp::default()
@@ -2042,44 +2069,17 @@ impl Store {
                 all.push(Step {
                     moment: stamp.moment,
                     op: change.start_op().get(),
+                    gesture: stamp
+                        .context
+                        .as_ref()
+                        .and_then(|context| context.gesture)
+                        .map(|gesture| gesture.0.to_string()),
                     invocation: stamp.invocation,
                     undoes: stamp.undoes,
                 });
             }
         }
-        // An undo stands while nothing has taken it back since: the newest changes decide which
-        // steps are in effect.
-        let undos: Vec<(String, String)> = all
-            .iter()
-            .filter_map(|step| Some((step.invocation.clone(), step.undoes.clone()?)))
-            .collect();
-        let undone: std::collections::HashSet<&str> = undos
-            .iter()
-            .filter(|(undo, _)| !undos.iter().any(|(_, taken)| taken == undo))
-            .map(|(_, taken)| taken.as_str())
-            .collect();
-        all.sort_by_key(|step| std::cmp::Reverse((step.moment, step.op)));
-        let mut seen = std::collections::HashSet::new();
-        let mut undo = Vec::new();
-        let mut redo = Vec::new();
-        for step in all {
-            if undone.contains(step.invocation.as_str()) {
-                continue;
-            }
-            let picked = if step.undoes.is_some() {
-                &mut redo
-            } else {
-                &mut undo
-            };
-            if picked.len() >= steps || !seen.insert(step.invocation.clone()) {
-                continue;
-            }
-            picked.push(step.invocation);
-            if undo.len() >= steps && redo.len() >= steps {
-                break;
-            }
-        }
-        (undo, redo)
+        latest_steps(all, steps)
     }
 
     /// The document `doc` when it exists, in memory or at the source; `None` for one never
@@ -5315,4 +5315,69 @@ fn heads_at(doc: &Automerge, version: ChangeHash, moment: u64) -> Vec<ChangeHash
     }
     kept.retain(|hash| !deps.contains(hash));
     kept.into_iter().collect()
+}
+
+/// One change of a caller's in a record's log, as [`Store::steps`] reads it: when it was written,
+/// the invocation it is of, the one it takes back when it is an undo, and the gesture it is one
+/// change of, where it names one.
+struct Step {
+    moment: u64,
+    op: u64,
+    invocation: String,
+    undoes: Option<String>,
+    gesture: Option<String>,
+}
+
+/// The invocations of the last `steps` steps of `all` still in effect, and of the last undos still
+/// in effect, newest first ([`Store::steps`]).
+fn latest_steps(mut all: Vec<Step>, steps: usize) -> (Vec<String>, Vec<String>) {
+    // An undo stands while nothing has taken it back since: the newest changes decide which
+    // steps are in effect.
+    let undos: Vec<(String, String)> = all
+        .iter()
+        .filter_map(|step| Some((step.invocation.clone(), step.undoes.clone()?)))
+        .collect();
+    let mut undone: std::collections::HashSet<&str> = undos
+        .iter()
+        .filter(|(undo, _)| !undos.iter().any(|(_, taken)| taken == undo))
+        .map(|(_, taken)| taken.as_str())
+        .collect();
+    // An undo of one call of a gesture took the whole gesture back ([`Store::undo`]).
+    let gone: std::collections::HashSet<&str> = all
+        .iter()
+        .filter(|step| undone.contains(step.invocation.as_str()))
+        .filter_map(|step| step.gesture.as_deref())
+        .collect();
+    undone.extend(
+        all.iter()
+            .filter(|step| step.gesture.as_deref().is_some_and(|of| gone.contains(of)))
+            .map(|step| step.invocation.as_str()),
+    );
+    let undone: std::collections::HashSet<String> = undone.into_iter().map(str::to_owned).collect();
+    all.sort_by_key(|step| std::cmp::Reverse((step.moment, step.op)));
+    // Each step once, by its gesture where it is one: the newest call of a gesture stands for
+    // it, and an undo of that call takes the rest of it back too.
+    let mut seen = std::collections::HashSet::new();
+    let mut undo = Vec::new();
+    let mut redo = Vec::new();
+    for step in all {
+        if undone.contains(&step.invocation) {
+            continue;
+        }
+        let (picked, of) = match &step.undoes {
+            Some(_) => (&mut redo, step.invocation.clone()),
+            None => (
+                &mut undo,
+                step.gesture.unwrap_or_else(|| step.invocation.clone()),
+            ),
+        };
+        if picked.len() >= steps || !seen.insert(of) {
+            continue;
+        }
+        picked.push(step.invocation);
+        if undo.len() >= steps && redo.len() >= steps {
+            break;
+        }
+    }
+    (undo, redo)
 }

@@ -792,9 +792,10 @@ fn revert_changes_keeping(
         .collect())
 }
 
-/// Take back in `doc` every change stamped with the invocation `invocation`, and nothing a later
-/// change did besides, as one change stamped `stamp`: an invocation of its own, which names the
-/// verb it takes back and the invocation in `undoes`. The change, written and not yet applied to `doc`; `None` where the invocation changed nothing of
+/// Take back in `doc` every change stamped with the invocation `invocation`, and every change of
+/// the gesture `gesture` names (its id and invoker: the other letters of a burst of typing, each a
+/// call of its own), and nothing a later change did besides, as one change stamped `stamp`: an
+/// invocation of its own, which names the verb it takes back and the invocation in `undoes`. The change, written and not yet applied to `doc`; `None` where the invocation changed nothing of
 /// it, or what it changed is taken back already.
 ///
 /// Every patch `keep` refuses is left as it stands: a step that touched a field the document's
@@ -806,6 +807,7 @@ fn revert_changes_keeping(
 pub fn revert_changes_stamped(
     doc: &automerge::Automerge,
     invocation: &str,
+    gesture: Option<(&str, &str)>,
     stamp: &tilo_actions::stamp::Stamp,
     keep: &dyn Fn(&Patch) -> bool,
 ) -> Result<Option<automerge::Change>, automerge::AutomergeError> {
@@ -820,7 +822,12 @@ pub fn revert_changes_stamped(
                 .message
                 .as_deref()
                 .and_then(tilo_actions::stamp::Stamp::of_message)
-                .filter(|made| made.invocation == invocation)
+                .filter(|made| {
+                    made.invocation == invocation
+                        || gesture.is_some_and(|(gesture, invoker)| {
+                            made.invoker == invoker && gesture_of(made).as_deref() == Some(gesture)
+                        })
+                })
             else {
                 return false;
             };
@@ -948,6 +955,17 @@ pub fn latest_invocation_by(doc: &mut AutoCommit, actor_hex: &str) -> Option<Cha
         entry_id_from_hash(end_hash),
     ))
 }
+/// The gesture the change stamped `stamp` is one change of, as its context names it: the id
+/// every letter of one burst of typing carries, each written under a call of its own.
+#[must_use]
+pub fn gesture_of(stamp: &tilo_actions::stamp::Stamp) -> Option<String> {
+    stamp
+        .context
+        .as_ref()
+        .and_then(|context| context.gesture)
+        .map(|gesture| gesture.0.to_string())
+}
+
 #[cfg(test)]
 mod replay_regressions {
     use super::*;
