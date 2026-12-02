@@ -231,15 +231,28 @@ impl BlockedKeys {
         self.devices.contains(device) || self.users.contains(user)
     }
 
-    /// Whether the record of the person's devices holds a revocation for `cert`: its own key, or
-    /// the grant key that minted it, since a minted key is that grant narrowed and never outlives
-    /// it.
+    /// Whether the revocations the record of the person's devices holds refuse `cert`, by the one
+    /// rule every revocation is read by ([`tilo_user_identity::revocation::cert_refused`]): its own key, and
+    /// what issued it when that does not outlive its issuer, such as a device's workspace service,
+    /// a placed key or an agent grant.
     #[must_use]
-    pub fn revokes(&self, cert: &tilo_user_identity::DeviceCert) -> bool {
-        self.revokes_key(&cert.device_public_key)
-            || cert.issuer.as_ref().is_some_and(|issuer| {
-                issuer.capabilities.agent.is_some() && self.revokes_key(&issuer.device_public_key)
+    pub fn refuses(&self, cert: &tilo_user_identity::DeviceCert) -> bool {
+        tilo_user_identity::revocation::cert_refused(cert, None, |root, key| {
+            self.revoked_at(root, key)
+        })
+    }
+
+    /// When the person's root `root` took its device `key` back, as the record of their devices
+    /// says, if it did.
+    #[must_use]
+    pub fn revoked_at(&self, root: &[u8; 32], key: &[u8; 32]) -> Option<u64> {
+        self.revocations
+            .iter()
+            .filter(|entry| {
+                entry.user_public_key == *root && entry.revoked_device_public_key == *key
             })
+            .map(|entry| entry.revoked_at_ns)
+            .min()
     }
 }
 
@@ -437,7 +450,7 @@ mod tests {
             read.confined_keys().collect::<Vec<_>>(),
             vec![(vm.device_public_key, workspace)]
         );
-        assert!(!read.revokes(&vm));
+        assert!(!read.refuses(&vm));
 
         let mut entry = RevocationEntry {
             user_public_key: person,
@@ -454,6 +467,54 @@ mod tests {
             )))
             .unwrap();
         let read = BlockedKeys::revoking(&record.state().unwrap(), &person);
-        assert!(read.revokes(&vm), "the person's root took the VM back");
+        assert!(read.refuses(&vm), "the person's root took the VM back");
+    }
+
+    /// A device's workspace service goes with the device once the person's root revokes it,
+    /// though no revocation names the service: the record answers by the rule every revocation
+    /// is read by.
+    #[test]
+    fn what_a_revoked_device_issued_is_refused_with_it() {
+        let desk = crate::workspaces::fixtures::person_device(0x33);
+        let person = desk.user_public_key;
+        let mut service = tilo_user_identity::prepare_service_cert(
+            &desk,
+            ed25519_dalek::SigningKey::from_bytes(&[0x57; 32])
+                .verifying_key()
+                .to_bytes(),
+            "Desk's workspaces",
+            desk.issued_at_ns,
+        );
+        sign_device_cert(
+            &mut service,
+            &ed25519_dalek::SigningKey::from_bytes(&[0x33; 32]),
+        )
+        .unwrap();
+        let mut record = tilo_resource::Replica::<Devices>::new().in_app("so.tilo.model", "Model");
+        record.apply(Devices::keeping(&desk).unwrap()).unwrap();
+        let read = BlockedKeys::revoking(&record.state().unwrap(), &person);
+        assert!(!read.refuses(&service));
+
+        let mut entry = RevocationEntry {
+            user_public_key: person,
+            revoked_device_public_key: desk.device_public_key,
+            revoked_at_ns: desk.issued_at_ns + 1,
+            reason: RevocationReason::Compromised,
+            signature: [0; 64],
+        };
+        sign_revocation_entry(
+            &mut entry,
+            &ed25519_dalek::SigningKey::from_bytes(&[0x50; 32]),
+        )
+        .unwrap();
+        record
+            .apply(Devices::REVOKE_DEVICE.with((
+                hex::encode(desk.device_public_key),
+                hex::encode(postcard::to_allocvec(&entry).unwrap()),
+            )))
+            .unwrap();
+        let read = BlockedKeys::revoking(&record.state().unwrap(), &person);
+        assert!(read.refuses(&desk));
+        assert!(read.refuses(&service), "what the desk issued goes with it");
     }
 }

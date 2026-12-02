@@ -24,44 +24,34 @@
 use tilo_lock::RwLockRecover as _;
 use tilo_user_identity::{DeviceCert, RevocationEntry, verify_revocation_entry};
 
-use tilo_actions::remote::Caller;
-
 use super::{HostedWorkspace, Refusal, Workspaces};
 
 impl Workspaces {
-    /// Why `caller` may make no call here: the key it acts under is one its person's root
-    /// revoked, and every call it makes is refused from the answer that revoked it — on a
-    /// session admitted before that answer as on any other, and in every workspace this host
-    /// serves. The refusal says the key was revoked and what to do about it. `None` while the
-    /// key acts, and for a caller with no key of its own.
+    /// Why the key `cert` certifies may make no call here: its person's root revoked it, or the
+    /// key it is the work of ([`tilo_user_identity::revocation::cert_refused`]), such as the
+    /// device a workspace service or a placed key is of. Every call it makes is refused from the
+    /// answer that revoked it — on a session admitted before that answer as on any other, and in
+    /// every workspace this host serves. The refusal says the key was revoked and what to do
+    /// about it. `None` while the key acts.
     #[must_use]
-    pub fn revoked(&self, caller: &Caller) -> Option<Refusal> {
-        let (Some(person), Some(device)) = (caller.user_public_key(), caller.device_public_key())
-        else {
-            return None;
-        };
+    pub fn revoked(&self, cert: &DeviceCert) -> Option<Refusal> {
         // The revocations this host took in from the person's devices' announcement, and the
         // record of their devices itself: one of the two holds a revocation first, and either
         // refuses the key from the entry's own moment on.
-        let revoked_at_ns = self
-            .inner
-            .host
-            .revocations
-            .read_recover()
-            .revoked_at(person, device)
-            .or_else(|| {
-                self.inner
-                    .host
-                    .blocked
-                    .read_recover()
-                    .revocations()
-                    .iter()
-                    .find(|entry| {
-                        entry.user_public_key == *person
-                            && entry.revoked_device_public_key == *device
-                    })
-                    .map(|entry| entry.revoked_at_ns)
-            })?;
+        let held = self.inner.host.revocations.read_recover();
+        let listed = self.inner.host.blocked.read_recover();
+        let revoked_at = |root: &[u8; 32], key: &[u8; 32]| {
+            held.revoked_at(root, key)
+                .into_iter()
+                .chain(listed.revoked_at(root, key))
+                .min()
+        };
+        if !tilo_user_identity::revocation::cert_refused(cert, None, revoked_at) {
+            return None;
+        }
+        // The rule refuses a certificate only for a revocation of a key in its chain.
+        let revoked_at_ns = std::iter::successors(Some(cert), |cert| cert.issuer.as_deref())
+            .find_map(|cert| revoked_at(&cert.user_public_key, &cert.device_public_key))?;
         Some(Refusal::Revoked {
             reason: format!(
                 "key_revoked: this key was revoked at {}",

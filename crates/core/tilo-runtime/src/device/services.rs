@@ -7312,15 +7312,12 @@ impl AdmittedRuntimeSession {
             );
             return Err(Refusal::Stranger);
         }
-        // A key its person revoked acts no more: the call that finds it is refused, whichever
-        // session it was admitted in and whatever the run serves, and the refusal says the key
-        // was revoked and what to do. The agent's own key is what its calls go as, beside the
-        // admission's caller for a run on the person's own device.
-        if let Some(revoked) = workspaces.copies().revoked(caller).or_else(|| {
-            self.agent
-                .as_ref()
-                .and_then(|agent| workspaces.copies().revoked(agent))
-        }) {
+        // A key its person revoked acts no more, nor one the revoked device issued: the call that
+        // finds it is refused, whichever session it was admitted in and whatever the run serves,
+        // and the refusal says the key was revoked and what to do. Every caller the run admits
+        // goes as the key its admission certified: the agent's own, or the person's device the
+        // shell runs on.
+        if let Some(revoked) = workspaces.copies().revoked(self.admission.certificate()) {
             tracing::warn!("a revoked key asked to act; this call is refused");
             return Err(revoked);
         }

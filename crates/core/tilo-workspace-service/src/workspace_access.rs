@@ -265,7 +265,7 @@ impl ServerTrust<'_> {
             || !self
                 .blocked
                 .read()
-                .is_ok_and(|keys| !keys.revokes(&peer.cert))
+                .is_ok_and(|keys| !keys.refuses(&peer.cert))
         {
             return Err(DenyReason::Revoked);
         }

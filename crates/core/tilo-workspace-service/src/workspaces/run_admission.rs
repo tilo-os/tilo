@@ -142,9 +142,9 @@ impl SessionAdmission {
         if !self.caller.execution_is_live() {
             return Err(self.ended(workspaces));
         }
-        // A key its person revoked acts no more: the run ends with its key, however long it
-        // was admitted before the revocation answered.
-        if let Some(revoked) = workspaces.revoked(&self.caller) {
+        // A key its person revoked acts no more, nor one whose device was: the run ends with its
+        // key, however long it was admitted before the revocation answered.
+        if let Some(revoked) = workspaces.revoked(&self.certificate) {
             return Err(revoked);
         }
         self.check_original_ownership(workspaces)

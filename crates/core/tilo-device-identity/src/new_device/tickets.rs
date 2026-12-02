@@ -969,12 +969,10 @@ impl Tickets {
         // The served ticket kept the revocations known when it was minted: a page whose device
         // was removed since approves nothing, which only the host's live list knows.
         let removed = |approved: &Approved| {
-            self.0.serving_host.get().is_some_and(|host| {
-                host.revocations().is_revoked(
-                    &approved.approver.user_public_key,
-                    &approved.approver.device_public_key,
-                )
-            })
+            self.0
+                .serving_host
+                .get()
+                .is_some_and(|host| host.revocations().refuses(&approved.approver))
         };
         let decision = match (&answer.approved, &answer.declined) {
             (Some(approved), None) if removed(approved) => Err(Declined(

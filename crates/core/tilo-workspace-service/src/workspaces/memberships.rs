@@ -153,7 +153,7 @@ impl super::Workspaces {
         let host = &self.inner.host;
         let person = certificate.user_public_key;
         let blocked = host.blocked.read_recover();
-        if blocked.blocks(&certificate.device_public_key, &person) || blocked.revokes(certificate) {
+        if blocked.blocks(&certificate.device_public_key, &person) || blocked.refuses(certificate) {
             return false;
         }
         drop(blocked);

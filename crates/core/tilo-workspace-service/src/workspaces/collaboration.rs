@@ -1201,12 +1201,7 @@ impl Workspaces {
         command.validate()?;
         // A key its person's root revoked signs nothing here, in a workspace whose member list
         // carries the revocation as in one this host only keeps.
-        if let Some(super::Refusal::Revoked { reason }) =
-            self.revoked(&tilo_actions::remote::Caller::authenticated(
-                ask.device.user_public_key,
-                ask.device.device_public_key,
-            ))
-        {
+        if let Some(super::Refusal::Revoked { reason }) = self.revoked(ask.device) {
             return Err(CollaborationError::new(reason));
         }
         let now = tilo_clock::unix_now_ns();

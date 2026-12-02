@@ -256,7 +256,7 @@ impl Workspaces {
             .host
             .environments
             .refuse_joining(&device.device_public_key, now)?;
-        if self.revocations().refuses(device) || self.blocked_keys().revokes(device) {
+        if self.revocations().refuses(device) || self.blocked_keys().refuses(device) {
             return Err(CollaborationError::new("device revoked"));
         }
         tilo_user_identity::verify_device_cert_at(device, now)

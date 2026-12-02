@@ -161,7 +161,7 @@ impl TicketedAgentKeys {
                 .ok()
             })
             .is_some_and(|cert| {
-                workspaces.revocations().refuses(&cert) || workspaces.blocked_keys().revokes(&cert)
+                workspaces.revocations().refuses(&cert) || workspaces.blocked_keys().refuses(&cert)
             });
         if revoked {
             return;
@@ -545,7 +545,7 @@ fn holds(
         .map_err(|error| format!("the certificate of the key does not hold: {error}"))?;
     // The key's own person's devices record, and the revocations the workspace announces: a
     // member's root revokes the key it approved for its agent on its own devices.
-    if workspaces.revocations().refuses(cert) || workspaces.blocked_keys().revokes(cert) {
+    if workspaces.revocations().refuses(cert) || workspaces.blocked_keys().refuses(cert) {
         return Err("the agent's person revoked the key".to_owned());
     }
     Ok(())

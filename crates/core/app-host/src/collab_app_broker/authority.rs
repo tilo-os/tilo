@@ -294,7 +294,7 @@ impl AppBrokerState {
                             "this device holds no revocations of the workspace".into(),
                         )
                     })?
-                    .is_revoked(&cert.user_public_key, &cert.device_public_key);
+                    .refuses(cert);
                 if revoked {
                     return Err(BrokerError::failed("the key was revoked".into()));
                 }

@@ -108,8 +108,9 @@ impl PersonalDevices {
         if certificate.user_public_key != self.root {
             return Ok(Whose::Member);
         }
-        // A grant a revoked device minted ends with it.
-        if self.workspaces.blocked_keys().revokes(certificate) {
+        // A grant a revoked device minted, its workspace service or a key placed for it ends
+        // with it.
+        if self.workspaces.blocked_keys().refuses(certificate) {
             return Err(Refusal::Revoked);
         }
         Ok(Whose::Own)
