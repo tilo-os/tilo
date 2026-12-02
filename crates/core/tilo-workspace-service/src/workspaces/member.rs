@@ -355,17 +355,6 @@ impl ServedWrites {
 /// device it syncs with ([`member_of`]).
 pub(super) const MEMBER: &str = "member";
 
-/// The extension of the marker beside a member copy's workspace saying the copy caught up with
-/// the device serving it at least once ([`Workspaces::caught_up_once`]): kept across a restart,
-/// so a copy that starts with no link up answers from what it holds.
-const CAUGHT_UP: &str = "caught-up";
-
-/// [`CAUGHT_UP`]'s marker for the copy of `workspace` kept in `dir`.
-fn caught_up_marker(dir: &Path, workspace: &str) -> PathBuf {
-    dir.join(format!("{workspace}.workspace"))
-        .with_extension(CAUGHT_UP)
-}
-
 /// How long one workspace's member copy is waited for as the device takes it in
 /// ([`Workspaces::hold_as_members`]).
 const HOLD_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
@@ -609,12 +598,38 @@ pub struct MemberMaterial {
 }
 
 /// What the file beside a workspace served by another device records: that device's signed
-/// address, and whether the person joined the workspace here while their list did not read
-/// yet, so the list's follower lists it once it reads, across a restart.
+/// address, whether the person joined the workspace here while their list did not read yet, so
+/// the list's follower lists it once it reads, and whether the copy caught up with that device
+/// at least once ([`Workspaces::caught_up_once`]), each across a restart.
+///
+/// Read by [`MemberFile::decode`]: a file written before `caught_up` was kept ends after
+/// `listing_due`, and reads as a copy that has not caught up.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct MemberFile {
     hint: TransportHint,
     listing_due: bool,
+    caught_up: bool,
+}
+
+impl MemberFile {
+    /// The file `bytes` hold: its first fields, and `caught_up` where it goes on past them.
+    ///
+    /// # Errors
+    /// The bytes are no member copy's file.
+    fn decode(bytes: &[u8]) -> Result<Self, postcard::Error> {
+        let ((hint, listing_due), rest) =
+            postcard::take_from_bytes::<(TransportHint, bool)>(bytes)?;
+        let caught_up = if rest.is_empty() {
+            false
+        } else {
+            postcard::from_bytes(rest)?
+        };
+        Ok(Self {
+            hint,
+            listing_due,
+            caught_up,
+        })
+    }
 }
 
 /// The file beside `path`'s copy: none for a workspace this device serves itself. A file that
@@ -633,7 +648,7 @@ fn member_file(path: &Path) -> Result<Option<MemberFile>, String> {
             return Err(format!("{} was not read: {error}", file.display()));
         }
     };
-    match postcard::from_bytes(&bytes) {
+    match MemberFile::decode(&bytes) {
         Ok(kept) => Ok(Some(kept)),
         Err(error) => {
             tracing::warn!(file = %file.display(), %error,
@@ -688,15 +703,38 @@ fn keeps_itself(peer: &StatePeer, own: &[u8; 32]) -> bool {
 /// Keep `hint`, the address of the device `path`'s member copy syncs with,
 /// beside its workspace, with whether it is still to go on the person's list.
 fn keep_member(path: &Path, hint: &TransportHint) -> Result<(), String> {
-    write_member(path, hint, listing_due(path)?)
+    let kept = member_file(path)?;
+    write_member(
+        path,
+        &MemberFile {
+            hint: hint.clone(),
+            listing_due: kept.as_ref().is_some_and(|kept| kept.listing_due),
+            caught_up: kept.is_some_and(|kept| kept.caught_up),
+        },
+    )
 }
 
-fn write_member(path: &Path, hint: &TransportHint, due: bool) -> Result<(), String> {
-    let kept = MemberFile {
-        hint: hint.clone(),
-        listing_due: due,
-    };
-    let bytes = postcard::to_stdvec(&kept).map_err(|error| error.to_string())?;
+/// Keep that `path`'s member copy caught up with the device serving it.
+///
+/// # Errors
+/// The copy has no file beside it, or the file could not be read or written.
+fn keep_caught_up(path: &Path) -> Result<(), String> {
+    let kept = member_file(path)?
+        .ok_or_else(|| format!("{} keeps no member copy's file", path.display()))?;
+    if kept.caught_up {
+        return Ok(());
+    }
+    write_member(
+        path,
+        &MemberFile {
+            caught_up: true,
+            ..kept
+        },
+    )
+}
+
+fn write_member(path: &Path, kept: &MemberFile) -> Result<(), String> {
+    let bytes = postcard::to_stdvec(kept).map_err(|error| error.to_string())?;
     tilo_files::native::atomic::write(&path.with_extension(MEMBER), &bytes)
         .map_err(|error| error.to_string())
 }
@@ -714,7 +752,15 @@ pub(super) fn listing_due(path: &Path) -> Result<bool, String> {
 /// # Errors
 /// Its file could not be written.
 pub(super) fn mark_listing(path: &Path, hint: &TransportHint, due: bool) -> Result<(), String> {
-    write_member(path, hint, due)
+    let caught_up = member_file(path)?.is_some_and(|kept| kept.caught_up);
+    write_member(
+        path,
+        &MemberFile {
+            hint: hint.clone(),
+            listing_due: due,
+            caught_up,
+        },
+    )
 }
 
 /// The replica of a member copy: the workspace as that device answered it,
@@ -1438,7 +1484,7 @@ impl Workspaces {
             } else {
                 // A copy taken in afresh has caught up with nothing yet, whatever a copy of the
                 // same workspace held here before said.
-                let _ = std::fs::remove_file(path.with_extension(CAUGHT_UP));
+                forget_member(&path)?;
                 HostedWorkspace::adopt_member(
                     path.clone(),
                     name.clone(),
@@ -1642,7 +1688,14 @@ impl Workspaces {
     /// or before a restart: until it has, what it reads as none is never the workspace's answer.
     #[must_use]
     pub fn caught_up_once(&self, workspace: WorkspaceId) -> bool {
-        caught_up_marker(&self.inner.dir, &workspace.to_string()).exists()
+        let path = self.inner.dir.join(format!("{workspace}.workspace"));
+        match member_file(&path) {
+            Ok(kept) => kept.is_some_and(|kept| kept.caught_up),
+            Err(error) => {
+                tracing::warn!(%workspace, %error, "whether a member copy caught up does not read, so it waits to catch up");
+                false
+            }
+        }
     }
 
     /// [`Self::member_caught_up`]'s watch, one per member copy while its link lasts: false until
@@ -1671,7 +1724,7 @@ impl Workspaces {
         let caught_up = said.subscribe();
         let weak = Arc::downgrade(&self.inner);
         tokio::spawn(async move {
-            // Whether this copy's marker of having caught up once is kept.
+            // Whether this copy's file keeps that it caught up once.
             let mut kept_once = false;
             loop {
                 link.mark_unchanged();
@@ -1704,12 +1757,9 @@ impl Workspaces {
                     let Some(inner) = weak.upgrade() else {
                         return;
                     };
-                    let at = caught_up_marker(&inner.dir, &name);
+                    let at = inner.dir.join(format!("{name}.workspace"));
                     drop(inner);
-                    let kept = tokio::task::spawn_blocking(move || {
-                        tilo_files::native::atomic::write(&at, b"")
-                    })
-                    .await;
+                    let kept = tokio::task::spawn_blocking(move || keep_caught_up(&at)).await;
                     match kept {
                         Ok(Ok(())) => kept_once = true,
                         Ok(Err(error)) => {

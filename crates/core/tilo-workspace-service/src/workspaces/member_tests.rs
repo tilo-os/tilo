@@ -2661,6 +2661,55 @@ async fn every_copy_admits_by_the_apps_its_own_store_holds() {
     serving.shutdown().await;
 }
 
+/// A hint to keep in a member copy's file: what is read back is what was kept, whether or not it
+/// reaches a device.
+fn kept_hint() -> tilo_workspace_join::TransportHint {
+    let (_, cert) = super::super::fixtures::device_cert(
+        &SigningKey::from_bytes(&[3; 32]),
+        "home",
+        DeviceCapabilities::member(),
+    );
+    tilo_workspace_join::TransportHint {
+        kind: "iroh".to_owned(),
+        opaque_json: "{}".to_owned(),
+        host: cert,
+        service_public_key: [4; 32],
+        host_signature: [5; 64],
+    }
+}
+
+// A member copy's file keeps whether the copy caught up once, and one written before it kept
+// that ends after whether it is still to be listed: it reads as a copy that has not caught up,
+// and keeps its listing when it is kept caught up.
+#[test]
+fn a_member_file_keeps_that_its_copy_caught_up_and_an_older_one_reads_as_not() {
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().join("workspace");
+    let hint = kept_hint();
+    let older = postcard::to_stdvec(&(hint.clone(), true)).unwrap();
+    std::fs::write(path.with_extension(super::MEMBER), older).unwrap();
+    let read = super::member_file(&path)
+        .unwrap()
+        .expect("the older file reads");
+    assert_eq!(read.hint, hint);
+    assert!(read.listing_due, "the older file keeps its listing");
+    assert!(
+        !read.caught_up,
+        "the older file says its copy has not caught up"
+    );
+    super::keep_caught_up(&path).unwrap();
+    let read = super::member_file(&path).unwrap().expect("the file reads");
+    assert!(read.caught_up, "the copy caught up");
+    assert!(
+        read.listing_due,
+        "keeping that it caught up keeps its listing"
+    );
+    super::mark_listing(&path, &hint, false).unwrap();
+    let read = super::member_file(&path).unwrap().expect("the file reads");
+    assert!(read.caught_up, "listing it keeps that it caught up");
+    assert!(!read.listing_due);
+}
+
 // A member copy's file that does not decode names no device to sync with: the copy reads as this
 // device's own, and the file goes, so the next start does not read and refuse it again.
 #[test]
