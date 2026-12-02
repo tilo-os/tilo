@@ -1312,7 +1312,9 @@ pub async fn admit_planned(
 /// The document could not be read.
 pub async fn read(workspaces: &Workspaces) -> Result<Servers, String> {
     let admin = person_workspace_id(&workspaces.device_cert().user_public_key);
-    read_on(workspaces, &admin).await
+    // A device that reads the servers its person keeps reads them once the copy's record is
+    // here: its own list reaches it by sync, a moment after it is written elsewhere.
+    super::person_workspace::read_waiting_on::<Servers>(workspaces, &admin, SERVERS).await
 }
 
 /// [`read`] of the workspace `workspace`.
