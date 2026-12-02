@@ -997,7 +997,10 @@ fn service_rows(
 ) -> Vec<tilo_actions::remote::CatalogueRow> {
     let offered = |resource: &&tilo_actions::ResourceSpec| {
         let id = resource.id.as_str();
+        // This session's mirror of a record the workspace keeps is no second owner: the
+        // workspace's service publishes it, and lists it, as the app whose record it is.
         id != tilo_app_host::nearby_send::RESOURCE
+            && id != crate::agents::RESOURCE
             && !(seat_served
                 && (crate::settings_steps::SettingsSteps::offers(id)
                     || id == crate::activity_service::RESOURCE))
