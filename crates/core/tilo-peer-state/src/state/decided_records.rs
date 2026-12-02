@@ -30,25 +30,94 @@ const MAX_KEPT_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Clone, Default)]
 pub(crate) struct DecidedRecords(Arc<Mutex<Records>>);
 
+/// Each record under a lock of its own: opening one record's history never holds up a write of
+/// another, which opens its own meanwhile. The map is held only to find a record, to note what
+/// a use of it left kept, and to let the least recently used ones go.
 #[derive(Default)]
 struct Records {
-    records: BTreeMap<Route, Decided>,
+    records: BTreeMap<Route, Slot>,
     /// A count of uses, the last of each record's kept beside it.
     uses: u64,
+}
+
+/// A record kept opened, with its last use and the bytes that use left kept: read without the
+/// record's own lock, which a use of it may hold meanwhile.
+#[derive(Default)]
+struct Slot {
+    decided: Arc<Mutex<Decided>>,
+    used: u64,
+    size: usize,
 }
 
 #[derive(Default)]
 struct Decided {
     kept: KeptDocument,
-    used: u64,
 }
 
 /// A write of a sealed record this device's verdict refuses: the write, and the refusal.
 pub(crate) type Verdict = (SignedOp, Box<crate::ChangeRefused>);
 
-impl Records {
-    /// `route` opened as far as its history goes, for `device` to decide over: `None` where it is
-    /// kept in the clear, or its history does not open here now.
+impl DecidedRecords {
+    /// `route`'s record, kept or new, marked as used now.
+    fn record(&self, route: &Route) -> Arc<Mutex<Decided>> {
+        let mut records = self.0.lock();
+        records.uses = records.uses.saturating_add(1);
+        let uses = records.uses;
+        let slot = records.records.entry(route.clone()).or_default();
+        slot.used = uses;
+        let decided = Arc::clone(&slot.decided);
+        drop(records);
+        decided
+    }
+
+    /// `route`'s record where one is kept.
+    fn kept(&self, route: &Route) -> Option<Arc<Mutex<Decided>>> {
+        self.0
+            .lock()
+            .records
+            .get(route)
+            .map(|slot| Arc::clone(&slot.decided))
+    }
+
+    /// Note that a use of `route`'s record left `size` bytes kept, and let go of the least
+    /// recently used records, `route` aside, until what is kept fits. A record another use holds
+    /// now is passed over: a later trim lets it go once it is not held.
+    #[allow(
+        clippy::significant_drop_tightening,
+        reason = "the records are let go of under the map's lock, which no other use may take meanwhile"
+    )]
+    fn trim(&self, route: &Route, size: usize) {
+        let mut records = self.0.lock();
+        if let Some(slot) = records.records.get_mut(route) {
+            slot.size = size;
+        }
+        let mut kept: usize = records.records.values().map(|slot| slot.size).sum();
+        if kept <= MAX_KEPT_BYTES {
+            return;
+        }
+        let mut idle: Vec<(u64, &mut Slot)> = records
+            .records
+            .iter_mut()
+            .filter(|(at, slot)| *at != route && slot.size > 0)
+            .map(|(_, slot)| (slot.used, slot))
+            .collect();
+        idle.sort_by_key(|(used, _)| *used);
+        for (_, slot) in idle {
+            if kept <= MAX_KEPT_BYTES {
+                return;
+            }
+            if let Some(mut decided) = slot.decided.try_lock() {
+                kept = kept.saturating_sub(slot.size);
+                decided.kept.forget();
+                slot.size = 0;
+            }
+        }
+    }
+}
+
+impl Decided {
+    /// The record opened as far as its history goes, for `device` to decide over: `None` where it
+    /// is kept in the clear, or its history does not open here now.
     fn opened(
         &mut self,
         peer: &StatePeer,
@@ -56,11 +125,7 @@ impl Records {
         route: &Route,
         now: SystemTime,
         open: OpenSealed<'_>,
-    ) -> Option<&mut Decided> {
-        self.uses = self.uses.saturating_add(1);
-        let uses = self.uses;
-        let decided = self.records.entry(route.clone()).or_default();
-        decided.used = uses;
+    ) -> Option<&mut Self> {
         let opened = peer
             .open_document(
                 device,
@@ -68,36 +133,10 @@ impl Records {
                 now,
                 usize::MAX,
                 Some(open),
-                &mut decided.kept,
+                &mut self.kept,
             )
             .is_ok();
-        self.trim(route);
-        let decided = self.records.get_mut(route)?;
-        (opened && decided.kept.is_open()).then_some(decided)
-    }
-
-    /// Let go of the least recently used records, `route` aside, until what is kept fits.
-    fn trim(&mut self, route: &Route) {
-        let mut kept: usize = self
-            .records
-            .values()
-            .map(|decided| decided.kept.size())
-            .sum();
-        while kept > MAX_KEPT_BYTES {
-            let Some(oldest) = self
-                .records
-                .iter()
-                .filter(|(at, decided)| *at != route && decided.kept.is_open())
-                .min_by_key(|(_, decided)| decided.used)
-                .map(|(at, _)| at.clone())
-            else {
-                return;
-            };
-            if let Some(decided) = self.records.get_mut(&oldest) {
-                kept = kept.saturating_sub(decided.kept.size());
-                decided.kept.forget();
-            }
-        }
+        (opened && self.kept.is_open()).then_some(self)
     }
 }
 
@@ -127,10 +166,16 @@ impl StatePeer {
             app: app.into(),
             record: record.into(),
         };
-        let mut records = self.decided.0.lock();
-        let opened = records.opened(self, device, &route, now, open);
-        let at = opened.as_ref().and_then(|decided| decided.kept.opened_to());
-        (decide(opened.and_then(|decided| decided.kept.record())), at)
+        let record = self.decided.record(&route);
+        let (decided, size) = {
+            let mut record = record.lock();
+            let opened = record.opened(self, device, &route, now, open);
+            let at = opened.as_ref().and_then(|decided| decided.kept.opened_to());
+            let decided = (decide(opened.and_then(|decided| decided.kept.record())), at);
+            (decided, record.kept.size())
+        };
+        self.decided.trim(&route, size);
+        decided
     }
 
     /// Keep `write`, this device's own write of `record` of `app` drafted as `plaintext` and
@@ -149,14 +194,14 @@ impl StatePeer {
             app: app.into(),
             record: record.into(),
         };
-        let mut records = self.decided.0.lock();
         let decided = if at == OpenedTo::NOTHING {
-            Some(records.records.entry(route).or_default())
+            Some(self.decided.record(&route))
         } else {
-            records.records.get_mut(&route)
+            self.decided.kept(&route)
         };
         if let Some(decided) = decided {
             decided
+                .lock()
                 .kept
                 .keep_drafted(at, DraftedWrite::of(write, plaintext));
         }
@@ -166,10 +211,6 @@ impl StatePeer {
     /// opens its history with `open`. A refused write its author wrote past (a later write of
     /// theirs was taken in) is no longer said: a refusal shows until its author's next write
     /// lands.
-    #[allow(
-        clippy::significant_drop_tightening,
-        reason = "what is kept is read under its lock, which no other use of it may take meanwhile"
-    )]
     pub(crate) fn opened_verdicts(
         &self,
         device: [u8; 32],
@@ -181,12 +222,31 @@ impl StatePeer {
             app: app.into(),
             record: record.into(),
         };
-        let Some(document) = self.core.documents.get(&route) else {
-            return Vec::new();
+        let (verdicts, size) = self.verdicts_opened(device, &route, now, open);
+        self.decided.trim(&route, size);
+        verdicts
+    }
+
+    /// [`Self::opened_verdicts`] of `route`, opened as far as its history goes, and the bytes the
+    /// record keeps opened now.
+    #[allow(
+        clippy::significant_drop_tightening,
+        reason = "what is kept is read under its lock, which no other use of it may take meanwhile"
+    )]
+    fn verdicts_opened(
+        &self,
+        device: [u8; 32],
+        route: &Route,
+        now: SystemTime,
+        open: OpenSealed<'_>,
+    ) -> (Vec<Verdict>, usize) {
+        let Some(document) = self.core.documents.get(route) else {
+            return (Vec::new(), 0);
         };
-        let mut records = self.decided.0.lock();
-        let Some(decided) = records.opened(self, device, &route, now, open) else {
-            return Vec::new();
+        let record = self.decided.record(route);
+        let mut record = record.lock();
+        let Some(decided) = record.opened(self, device, route, now, open) else {
+            return (Vec::new(), record.kept.size());
         };
         let refused: BTreeSet<usize> = decided
             .kept
@@ -207,7 +267,7 @@ impl StatePeer {
                 verdicts.push((write.into_owned(), refusal.clone()));
             }
         }
-        verdicts
+        (verdicts, decided.kept.size())
     }
 
     /// The sealed records this state holds, by app and record.
