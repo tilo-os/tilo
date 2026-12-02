@@ -96,17 +96,6 @@ fn state_words(state: device.ContainerState) -> Text {
     } else if state == .restarting { std.say("Restarting") } else { std.say("Needs attention") }
 }
 
-/// A size in the words a person reads: `18.2 MB`, `1.5 GB`.
-fn size_words(bytes: Int) -> Text {
-    if bytes < 1000 {
-        std.say("{bytes} B")
-    } else if bytes < 1000000 {
-        std.say("{bytes / 1000} KB")
-    } else if bytes < 1000000000 {
-        std.say("{bytes / 1000000} MB")
-    } else { std.say("{bytes / 1000000000} GB") }
-}
-
 /// How many containers use an image or a volume.
 fn used_by(count: Int) -> Text {
     if count == 0 {
@@ -118,10 +107,11 @@ fn used_by(count: Int) -> Text {
 
 /// What the images take together, as one sentence.
 fn images_summary(count: Int, bytes: Int) -> Text {
+    let size = std.size(bytes)
     if count == 1 {
-        std.say("One image uses {size_words(bytes)} of disk space.")
+        std.say("One image uses {size} of disk space.")
     } else {
-        std.say("{count} images use {size_words(bytes)} of disk space.")
+        std.say("{count} images use {size} of disk space.")
     }
 }
 
@@ -615,12 +605,12 @@ view stats_pane(item: device.Container) {
             ui.ProgressBar(value: mem_fraction(item.stats), label: "Memory")
             if item.stats.mem_limit_bytes > 0 {
                 ui.Text(
-                    "{size_words(item.stats.mem_bytes)} of {size_words(item.stats.mem_limit_bytes)}",
+                    "{std.size_of(item.stats.mem_bytes, item.stats.mem_limit_bytes)}",
                     role: .caption,
                     secondary: true,
                 )
             } else {
-                ui.Text("{size_words(item.stats.mem_bytes)}", role: .caption, secondary: true)
+                ui.Text("{std.size(item.stats.mem_bytes)}", role: .caption, secondary: true)
             }
             ui.PropertyList {
                 ui.Property("Processes", "{item.stats.pids}")
@@ -628,10 +618,10 @@ view stats_pane(item: device.Container) {
         }
         ui.Section("Activity") {
             row(gap: .related, wrap: true) {
-                ui.StatTile("Received", size_words(item.stats.net_rx_bytes))
-                ui.StatTile("Sent", size_words(item.stats.net_tx_bytes))
-                ui.StatTile("Read from disk", size_words(item.stats.block_read_bytes))
-                ui.StatTile("Written to disk", size_words(item.stats.block_write_bytes))
+                ui.StatTile("Received", std.size(item.stats.net_rx_bytes))
+                ui.StatTile("Sent", std.size(item.stats.net_tx_bytes))
+                ui.StatTile("Read from disk", std.size(item.stats.block_read_bytes))
+                ui.StatTile("Written to disk", std.size(item.stats.block_write_bytes))
             }
         }
     }
@@ -712,7 +702,7 @@ view terminal_pane(item: device.Container) {
 /// What a pull has fetched of its layers, in the words a person reads while it runs.
 fn downloaded(p: Pull) -> Text {
     if p.total_bytes > 0 {
-        std.say("Downloading layers: {std.size(p.done_bytes)} of {std.size(p.total_bytes)}")
+        std.say("Downloading layers: {std.size_of(p.done_bytes, p.total_bytes)}")
     } else if p.done_bytes > 0 {
         std.say("Downloading layers: {std.size(p.done_bytes)} so far")
     } else {
@@ -767,7 +757,7 @@ view images_page(c: Containers, engine_now: device.Containers, prompt: State<Tex
                 ui.ListRow(
                     reference_of(image),
                     secondary: used_by(image.in_use_by),
-                    meta: size_words(image.size_bytes),
+                    meta: std.size(image.size_bytes),
                     icon: .layers,
                 ) {
                     trailing: {

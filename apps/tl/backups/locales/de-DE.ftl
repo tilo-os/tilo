@@ -496,7 +496,7 @@ d-7lta4opr = Einrichtungsblatt
     .w-drives = Laufwerke
     .w-no-drive-plugged-in = Kein Laufwerk eingesteckt
     .w-plug-in-a-usb-drive-or = Stecke einen USB-Stick oder eine Festplatte ein, um die Sicherung darauf abzulegen.
-    .w-free-of = { $size } frei von { $size2 }
+    .w-free = { $size_of } frei
     .w-a-folder-on = Ein Ordner auf { $this_device_name }
     .w-choose-a-folder = Ordner wählen
     .w-backed-up-while-is-on = Gesichert, solange { $this_device_name } läuft
@@ -534,7 +534,7 @@ d-yxekxs3f = Erster Lauf
     .w-the-first-one-runs-or-back = Der erste läuft { $when }, oder du sicherst jetzt.
 
 d-6tjbu3uz = Fortschritt
-    .w-of-items-of-on = { $done_items } von { $total_items } Einträgen, { $size } von { $size2 }, auf { $working_device }
+    .w-of-items-on = { $done_items } von { $total_items } Einträgen, { $size_of }, auf { $working_device }
     .w-starting-on = Beginnt auf { $working_device }
 
 d-6uotuoni = Alles sichern

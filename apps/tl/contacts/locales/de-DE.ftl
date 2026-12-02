@@ -333,7 +333,6 @@ d-6o6vmpkz = Adressbuchfenster
     .w-to-review = Zur Prüfung
     .w-dismiss = Schließen
     .w-importing = { $filename } wird importiert
-    .w-of = { $size } von { $size2 }
     .w-cards = { $cards } Karten
     .w-sort = Sortieren
     .w-by-name = Nach Name

@@ -196,6 +196,42 @@ struct Installed {
 }
 
 impl Installed {
+    /// The app as a German window reads it: its catalogue installed in German and resolved by the
+    /// toolkit's words.
+    fn in_german(reading_json: &str) -> Self {
+        let german = tilolang::messages::module_catalogue(include_str!(
+            "../../../../apps/tl/containers/locales/de-DE.ftl"
+        ));
+        tilo_ui_base::i18n::I18nManager::install(
+            "en-US",
+            "de-DE",
+            &[("en-US", ""), ("de-DE", german.as_str())],
+        )
+        .expect("the German words");
+        let app = Self::new(reading_json);
+        app.host.set_words(Toolkit);
+        // The host's sizes read in German too: a host that runs no window keeps no person's
+        // formats, so the test hands it the same formatter a task host sets.
+        app.host.runtime().set_size_by(|bytes, binary| {
+            let formats = tilo_formats::RegionFormats::default();
+            if binary {
+                tilo_formats::mebibytes(bytes, formats, "de-DE")
+            } else {
+                tilo_formats::size(bytes, formats, "de-DE")
+            }
+        });
+        app.host.runtime().set_size_of_by(|part, whole| {
+            tilo_formats::size_of(
+                part,
+                whole,
+                tilo_formats::RegionFormats::default(),
+                "de-DE",
+                tilo_ui_base::format::words(),
+            )
+        });
+        app
+    }
+
     fn new(reading_json: &str) -> Self {
         let host = Host::new(me(), || None).expect("a host");
         // Only the packages the app `use`s: the whole platform carries the actions package the
@@ -207,7 +243,9 @@ impl Installed {
                 .load_foreign(meta.clone())
                 .expect("the device is loaded");
         }
-        let compiled = tilolang::compile_package(SOURCE, &IdsLock::new(), &metas)
+        let ids = IdsLock::parse(include_str!("../../../../apps/tl/containers/app.ids"))
+            .expect("the app's ids");
+        let compiled = tilolang::compile_package(SOURCE, &ids, &metas)
             .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"));
         let package = host.load_compiled(&compiled).expect("the app loads");
         let view = package
@@ -343,6 +381,28 @@ impl Installed {
     }
 }
 
+/// The toolkit's words, as a host resolves them: the catalogues a package carries and the one
+/// installed for the person's language.
+struct Toolkit;
+
+impl tilolang_runtime::Words for Toolkit {
+    fn add(&self, catalogues: &[(String, String)]) {
+        tilo_app_window::i18n::add_catalogues(catalogues);
+    }
+
+    fn add_used(&self, catalogues: &[(String, String)]) {
+        tilo_app_window::i18n::add_shared_catalogues(catalogues);
+    }
+
+    fn word(&self, key: &str, args: &[(String, String)], source: &str) -> String {
+        tilo_app_window::i18n::word(key, args, source)
+    }
+
+    fn revision(&self) -> u64 {
+        tilo_app_window::i18n::revision()
+    }
+}
+
 fn has(view: &ViewInstance, wanted: &str) -> bool {
     shown(view).iter().any(|text| text == wanted)
 }
@@ -437,6 +497,16 @@ fn the_usage_tab_shows_what_the_container_used() {
     assert!(words.iter().any(|text| text == "Processor"), "{words:?}");
     assert!(words.iter().any(|text| text == "Received"), "{words:?}");
     assert!(words.iter().any(|text| text == "Processes"), "{words:?}");
+}
+
+#[test]
+fn the_usage_tab_reads_memory_in_german() {
+    let app = Installed::in_german(READING);
+    let window = app.window_showing(&[
+        ("chosen", "9f3c1a7be4d2c0118af26b5d4e9f01a2"),
+        ("tab", "stats"),
+    ]);
+    assert!(has(&window, "18,9 MB von 268,4 MB"), "{:?}", shown(&window));
 }
 
 #[test]
@@ -751,6 +821,34 @@ fn a_pull_runs_in_the_apps_engine_and_its_output_shows() {
             .iter()
             .any(|text| text == "The image is ready to create containers from."),
         "{words:?}"
+    );
+}
+
+/// A German window reads a pull's progress in German: the sentence is the app's own message with
+/// the sizes joined by the standard library's own words, so they read with a comma and with
+/// "von".
+#[test]
+fn a_pull_reads_in_german() {
+    let app = Installed::in_german(READING).with_engine();
+    app.call(
+        "begin_pull",
+        vec![app.root_value(), Value::text("nginx:alpine")],
+    );
+    app.moves(
+        |handlers| handlers.progress.clone(),
+        &record(
+            "running",
+            serde_json::json!({
+                "lines": ["Copying blob nginx 2.2MB / 3.6MB"],
+                "done": 2_202_009,
+                "total": 3_565_158,
+            }),
+        ),
+    );
+    let words = shown(&app.window());
+    assert!(
+        words.iter().any(|text| text.contains("2,2 MB von 3,6 MB")),
+        "a German window reads the pull's sizes joined in German: {words:?}"
     );
 }
 

@@ -157,7 +157,7 @@ fn progress_words(p: plans.Plan) -> Text {
     if p.total_items == 0 {
         "Starting on {working_device(p)}"
     } else {
-        "{p.done_items} of {p.total_items} items, {std.size(p.done_bytes)} of {std.size(p.total_bytes)}, on {working_device(p)}"
+        "{p.done_items} of {p.total_items} items, {std.size_of(p.done_bytes, p.total_bytes)}, on {working_device(p)}"
     }
 }
 
@@ -1341,7 +1341,7 @@ view setup_sheet(b: Backups) {
                             let uuid = part.uuid ?? ""
                             ui.ListRow(
                                 title: named,
-                                secondary: "{std.size(part.size_bytes - (part.used_bytes ?? 0))} free of {std.size(part.size_bytes)}",
+                                secondary: "{std.size_of(part.size_bytes - (part.used_bytes ?? 0), part.size_bytes)} free",
                                 icon: if b.draft_place == "drive" and b.draft_account == uuid {
                                     .circle_check
                                 } else { .hard_drive },

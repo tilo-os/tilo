@@ -199,27 +199,21 @@ d-nqlyjo45 = Standeswörter
     .w-restarting = Startet neu
     .w-needs-attention = Braucht Aufmerksamkeit
 
-d-wkkxefqe = Größenwörter
-    .w-b = { $bytes } B
-    .w-kb = { $value } KB
-    .w-mb = { $value } MB
-    .w-gb = { $value } GB
-
 d-lexzqqtm = Verwendet von
     .w-used-by-no-container = Von keinem Container verwendet
     .w-used-by-1-container = Von 1 Container verwendet
     .w-used-by-containers = Von { $count } Containern verwendet
 
 d-2q7ehgyb = Image-Übersicht
-    .w-one-image-uses-of-disk-space = Ein Image belegt { $size_words } Speicherplatz.
-    .w-images-use-of-disk-space = { $count } Images belegen { $size_words } Speicherplatz.
+    .w-one-image-uses-of-disk-space = Ein Image belegt { $size } Speicherplatz.
+    .w-images-use-of-disk-space = { $count } Images belegen { $size } Speicherplatz.
 
 d-6inrmjr5 = Volume-Übersicht
     .w-1-of-volumes-is-in-use = 1 von { $total } Volumes wird verwendet.
     .w-of-volumes-are-in-use = { $in_use } von { $total } Volumes werden verwendet.
 
 d-ua6m55k2 = Geladen
-    .w-downloading-layers-of = Ebenen werden geladen: { $size } von { $size2 }
+    .w-downloading-layers = Ebenen werden geladen: { $size_of }
     .w-downloading-layers-so-far = Ebenen werden geladen: { $size } bisher
     .w-the-engine-is-fetching-the-image = Die Engine lädt das Image.
 
@@ -322,7 +316,6 @@ d-dyv52unk = Auslastungsbereich
     .w-processor = Prozessor
     .w-of-one-processor = { $value } % eines Prozessors
     .w-memory = Speicher
-    .w-of = { $size_words } von { $size_words2 }
     .w-processes = Prozesse
     .w-activity = Aktivität
     .w-received = Empfangen
