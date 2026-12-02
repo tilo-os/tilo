@@ -4913,7 +4913,8 @@ fn a_conversation_offers_its_actions_at_its_window() {
 
     // Archiving at the window files it out of the inbox, as the list's menu does. The list's
     // rows offer Archive too, so the press is the conversation window's own control, the one
-    // standing at the trailing edge of the pane the conversation opened in.
+    // standing at the trailing edge of the pane the conversation opened in, clicked as the person
+    // clicks it.
     let archive = session
         .window
         .a11y()
@@ -4922,16 +4923,13 @@ fn a_conversation_offers_its_actions_at_its_window() {
             node.role() == ui::accesskit::Role::Button
                 && node.label().map(str::trim) == Some("Archive")
         })
-        .max_by(|a, b| {
-            let left = a.1.bounds().map_or(f64::MIN, |rect| rect.x0);
-            let right = b.1.bounds().map_or(f64::MIN, |rect| rect.x0);
-            left.total_cmp(&right)
-        })
-        .expect("the conversation's window offers Archive")
-        .0;
-    session
-        .window
-        .a11y_action(archive, &ui::a11y::Action::Activate);
+        .filter_map(|(_, node)| node.bounds())
+        .max_by(|a, b| a.x0.total_cmp(&b.x0))
+        .expect("the conversation's window offers Archive");
+    session.window.click_at(
+        f64::midpoint(archive.x0, archive.x1),
+        f64::midpoint(archive.y0, archive.y1),
+    );
     session.settle();
     assert!(
         !matches!(session.value_of(&plan, "boxes"), RtValue::List(ref boxes)
