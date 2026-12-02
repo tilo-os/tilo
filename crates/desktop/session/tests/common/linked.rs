@@ -227,7 +227,8 @@ impl Builder {
 /// This computer's home, as a device that installed this tree's apps holds it: the identity its
 /// daemon keeps for the person and certifies this device with, the run's launcher its daemon
 /// starts apps with, and, when `installs`, the store of apps and the runtimes their windows run on,
-/// with the publisher its launcher trusts to run them. Answers the launcher.
+/// with the publisher its launcher trusts to run them and its system store lists as its own.
+/// Answers the launcher.
 ///
 /// # Panics
 /// The home cannot be made, a package cannot be installed, or no run built the launcher.
@@ -254,6 +255,12 @@ fn home_with_apps(
         "TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE",
         &crate::common::dev_apps::runtimes().trusted,
     );
+    // The system store lists the build's publisher as its own, as an image lists the key it signs
+    // its apps with, so the Settings installed here holds what only the system's Settings may.
+    let system = home.root().join("system/tilo-apps");
+    crate::common::dev_apps::list_as_the_systems_publisher(&system);
+    home.env()
+        .set(package_store::layout::SYSTEM_DIR_ENV, &system);
     (home, launcher)
 }
 
