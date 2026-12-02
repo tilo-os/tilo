@@ -285,7 +285,8 @@ async fn a_persons_own_key_removes_no_member_however_they_may() {
 
 /// `answer` for every outside effect of `app`, set for the agent `claude` by
 /// `owner` in the workspace's settings, under Agents: the bound the
-/// workspace's list of its agents keeps for it.
+/// workspace's list of its agents keeps for it, at the scopes the row keeps it
+/// at (the workspace's own row at the kinds it names).
 async fn set_under_agents(
     workspaces: &Workspaces,
     workspace: &str,
@@ -295,17 +296,21 @@ async fn set_under_agents(
 ) {
     use tilo_action_policy::agent_answers::{self, AnswerScope};
     let person = hex::encode(owner.user_public_key);
-    let grant = agent_answers::grant(
-        workspace,
-        ("claude", &person),
-        (
-            &AnswerScope::app(app),
-            tilo_action_types::ActionKind::Outside,
-        ),
-        tilo_action_policy::Answer::parse(answer).expect("an answer"),
-        tilo_action_policy::Grantee::person(person.clone()),
-    );
-    crate::workspaces::fixtures::record_grants(workspaces, workspace, &[grant]).await;
+    let answer = tilo_action_policy::Answer::parse(answer).expect("an answer");
+    let grants: Vec<_> = AnswerScope::app(app)
+        .kept_at()
+        .iter()
+        .map(|scope| {
+            agent_answers::grant(
+                workspace,
+                ("claude", &person),
+                (scope, tilo_action_types::ActionKind::Outside),
+                answer,
+                tilo_action_policy::Grantee::person(person.clone()),
+            )
+        })
+        .collect();
+    crate::workspaces::fixtures::record_grants(workspaces, workspace, &grants).await;
 }
 
 #[tokio::test]
