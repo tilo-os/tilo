@@ -45,6 +45,64 @@ pub fn keeping_devices_of(doc: &automerge::AutoCommit) -> Vec<TransportHint> {
         .collect()
 }
 
+/// Whether the change from `at` to `after` only narrows the address the device `author` signed
+/// for itself: the workspace's hosts and how many copies they keep read the same but for that
+/// device's own entry, which it signed again, saying no more than before. It may run none of the
+/// workspace's work, or none of its members', where it ran it; everything else it says of itself
+/// stays as it was. What a host may write whatever its person's role: an administrator naming a
+/// host is the workspace's trust in it, and it only takes back some of what it offered.
+pub(crate) fn narrows_own_entry(
+    (at, after): (&automerge::AutoCommit, &automerge::AutoCommit),
+    author: &[u8; 32],
+) -> bool {
+    use tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1;
+    let copies = |doc: &automerge::AutoCommit| {
+        doc.get(ROOT, super::COPY_POLICY_KEY)
+            .ok()
+            .flatten()
+            .map(|(value, _)| format!("{value:?}"))
+    };
+    if copies(at) != copies(after) {
+        return false;
+    }
+    let entries =
+        |doc: &automerge::AutoCommit| -> Option<std::collections::BTreeMap<String, String>> {
+            match doc.get(ROOT, WORKSPACE_KEEPING_DEVICES_KEY).ok()? {
+                Some((Value::Object(ObjType::Map), hosts)) => Some(
+                    doc.keys(&hosts)
+                        .map(|device| {
+                            let value = doc.get(&hosts, device.as_str()).ok().flatten();
+                            (device, format!("{:?}", value.map(|(value, _)| value)))
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            }
+        };
+    let own = hex::encode(author);
+    let (Some(mut named), Some(mut written)) = (entries(at), entries(after)) else {
+        return false;
+    };
+    if named.remove(&own).is_none() || written.remove(&own).is_none() || named != written {
+        return false;
+    }
+    let address = |doc: &automerge::AutoCommit| {
+        keeping_devices_of(doc)
+            .into_iter()
+            .find(|hint| hint.host.device_public_key == *author)
+            .and_then(|hint| WorkspaceDeviceHintV1::from_transport_hint(&hint).ok())
+    };
+    let (Some(named), Some(written)) = (address(at), address(after)) else {
+        return false;
+    };
+    let mut kept = written.clone();
+    kept.runs_work = named.runs_work;
+    kept.takes_members_work = named.takes_members_work;
+    kept == named
+        && (named.runs_work || !written.runs_work)
+        && (named.takes_members_work || !written.takes_members_work)
+}
+
 /// How the holder whose signed address is `hint` holds the workspace, as the
 /// address says: with its keys, or as a store of its ciphertext. An address
 /// that does not say is read as a store's: nobody is given keys it did not

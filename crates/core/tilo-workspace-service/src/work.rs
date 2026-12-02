@@ -1108,13 +1108,21 @@ async fn once_as_person(
     if excluded_from_work(workspaces, workspace, person).await {
         return Err(Ineligible::Excluded);
     }
-    let serving = hex::encode(workspaces.device_cert().user_public_key);
     let device = workspaces.device_cert().device_public_key;
-    if workspaces
-        .state(workspace)
-        .await
-        .is_some_and(|state| state.runs_shortcuts_of(&device, &serving, person))
-    {
+    let state = workspaces.state(workspace).await;
+    // This device's person is the one the workspace knows it as, as every device admitting what
+    // it writes reads it ([`tilo_peer_state::StatePeer::person_of_device`]).
+    let serving = state
+        .as_ref()
+        .and_then(|state| state.person_of_device(&device))
+        .map(hex::encode);
+    // Another member's work runs here only while this device's work setting takes it, whatever
+    // its address in the workspace still says.
+    let runs = state.zip(serving).is_some_and(|(state, serving)| {
+        (person.eq_ignore_ascii_case(&serving) || workspaces.takes_members_work_in(workspace))
+            && state.runs_shortcuts_of(&device, &serving, person)
+    });
+    if runs {
         Ok(())
     } else {
         Err(Ineligible::CannotActAs(

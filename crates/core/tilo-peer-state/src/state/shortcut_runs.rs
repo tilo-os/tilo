@@ -1,0 +1,375 @@
+//! A run of a person's saved shortcut, as a write names it: which device may make it, what it
+//! may take, and whose access decides it. One reading of the shortcut, the devices that run it
+//! and its steps, at the governance a write is judged by, for every device that arms, runs,
+//! signs or takes in a run.
+
+use tilo_member_types::{Acting, Actor};
+
+use super::{ActionKind, MemberAccess, StatePeer, SystemTime, TreePath, now_ns};
+
+/// One thing a change takes, as a shortcut's run is bound to it: what its claim names
+/// ([`Self::of_claim`]), whether the change is sealed or in the clear.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// The verb `action`, on the record `record` where the deciding device knows it.
+    Verb {
+        action: tilo_actions::ActionKey,
+        record: Option<String>,
+    },
+    /// A field edit of a record of `kind` in `app`.
+    Edit {
+        app: String,
+        kind: String,
+        record: Option<String>,
+    },
+    /// A step through a record's history, or a change of the framework's: no saved step takes
+    /// one.
+    Other,
+}
+
+impl Taken {
+    /// What `claim`, a change of the record `record` of `app`, takes: each verb and edit it is
+    /// made of, a group's every distinct member among them. The verb a resource store's change
+    /// was written under is the store's verb on the record's kind
+    /// ([`collab_types::claim::ClaimedAction::store_write`]).
+    #[must_use]
+    pub fn of_claim(
+        claim: &collab_types::claim::ChangeClaim,
+        (app, record): (&str, Option<&str>),
+    ) -> Vec<Self> {
+        use collab_types::claim::ClaimedAction;
+        let members = claim.action.members();
+        let store_kind = members.iter().find_map(|member| match member {
+            ClaimedAction::Edit { kind, .. } if !kind.is_empty() => Some(kind.as_str()),
+            _ => None,
+        });
+        let record = record.map(str::to_owned);
+        members
+            .into_iter()
+            .map(|member| match member {
+                ClaimedAction::Verb { action, .. }
+                    if action.app.is_empty() && action.kind.is_empty() =>
+                {
+                    Self::Verb {
+                        action: tilo_actions::ActionKey::new(
+                            app,
+                            store_kind.unwrap_or_default(),
+                            &action.action,
+                        ),
+                        record: record.clone(),
+                    }
+                }
+                ClaimedAction::Verb { action, .. } => Self::Verb {
+                    action: action.clone(),
+                    record: record.clone(),
+                },
+                ClaimedAction::Edit { kind, .. } => Self::Edit {
+                    app: app.to_owned(),
+                    kind: kind.clone(),
+                    record: record.clone(),
+                },
+                ClaimedAction::Group(_)
+                | ClaimedAction::History(_)
+                | ClaimedAction::Framework(_) => Self::Other,
+            })
+            .collect()
+    }
+}
+
+/// Why a write naming a shortcut's run is not that run, in the words its author is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunRefused {
+    /// The workspace holds no shortcut by the id the run names.
+    NotSaved,
+    /// The shortcut's saved record proves no saver now: the device or agent that saved it was
+    /// revoked, or the proof is not theirs.
+    SaverRevoked,
+    /// The run names someone other than the shortcut's saver.
+    NotForSaver,
+    /// An agent saved the shortcut, and the run does not name it.
+    NoAgent,
+    /// Its saver keeps their work off the device that made the run.
+    Excluded,
+    /// The device that made the run is neither its saver's nor one the workspace names as
+    /// running its members' work.
+    WrongDevice,
+    /// The run takes something no saved step takes.
+    OutsideSteps,
+}
+
+impl RunRefused {
+    /// What the run's author is told.
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::NotSaved => "the workspace has no saved shortcut by the name the run gives",
+            Self::SaverRevoked => {
+                "the shortcut's saver no longer stands behind it: the device or agent that saved \
+                 it was taken out, or its proof is not theirs"
+            }
+            Self::NotForSaver => "the run names someone other than the person who saved it",
+            Self::NoAgent => "an agent saved the shortcut, and the run does not name that agent",
+            Self::Excluded => "the shortcut's saver keeps their work off the device that ran it",
+            Self::WrongDevice => {
+                "the device that ran it is not its saver's, and the workspace does not name it as \
+                 running its members' work"
+            }
+            Self::OutsideSteps => "the run did something none of the shortcut's saved steps does",
+        }
+    }
+}
+
+/// Whether `member`, the device that signed a change, lets its invoker take the action at
+/// `node`, decided as the person whose saved shortcut it is a run of where `owner_of` names
+/// them: the one rule a device signing a change, and every receiver taking it in, decides an
+/// invoker by ([`super::authority::allowing`]), with no caller's own call beside it.
+#[must_use]
+pub fn decides_invoked(
+    member: &MemberAccess,
+    owner_of: &dyn Fn(&Acting) -> Option<MemberAccess>,
+    invoker: &Acting,
+    (node, kind): (&TreePath, ActionKind),
+    cx: &tilo_action_policy::Context,
+) -> bool {
+    let refused = std::cell::RefCell::new(None);
+    super::authority::allowing(None, member, owner_of, cx, &refused)(Some(invoker), node, kind)
+}
+
+impl StatePeer {
+    /// Whether the device `device`, of the person `device_person` (their root, hex), runs the
+    /// shortcuts `saver` saved in this workspace ([`Self::shortcut_host`]). What arms a saved
+    /// shortcut's triggers on a device and what admits its runs' writes from one.
+    #[must_use]
+    pub fn runs_shortcuts_of(&self, device: &[u8; 32], device_person: &str, saver: &str) -> bool {
+        self.shortcut_host(device, device_person, saver).is_ok()
+    }
+
+    /// Whether the device `device` of `device_person` runs `saver`'s shortcuts, in the
+    /// governance this copy judges by: one `saver` did not keep their work off
+    /// ([`tilo_action_policy::WorkspacePolicy::excludes_work`]) that is a device of theirs, or
+    /// one this workspace's governance names among the devices keeping it, by the address that
+    /// device signed for this workspace saying it runs the work of its members, as its person
+    /// chose.
+    fn shortcut_host(
+        &self,
+        device: &[u8; 32],
+        device_person: &str,
+        saver: &str,
+    ) -> Result<(), RunRefused> {
+        let doc = self
+            .core
+            .workspace_doc
+            .as_ref()
+            .ok_or(RunRefused::NotSaved)?;
+        if doc
+            .shared_policy(&self.core.workspace)
+            .excludes_work(saver, device)
+        {
+            return Err(RunRefused::Excluded);
+        }
+        if device_person.eq_ignore_ascii_case(saver) {
+            return Ok(());
+        }
+        let workspace = tilo_server_protocol::WorkspaceId::parse(&self.core.workspace);
+        let listed = super::keeping_devices::keeping_devices_of(doc)
+            .iter()
+            .filter_map(|hint| {
+                tilo_failure::ignored!(
+                    "an address another build signed is not one this one reads: it runs nothing",
+                    tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::from_transport_hint(hint)
+                        .ok()
+                )
+            })
+            .any(|address| {
+                address.takes_members_work
+                    && Some(&address.workspace_id) == workspace.as_ref()
+                    && address.device_certificate.device_public_key == *device
+            });
+        if listed {
+            Ok(())
+        } else {
+            Err(RunRefused::WrongDevice)
+        }
+    }
+
+    /// The access of the person who saved the shortcut `invoker` is a run of, when the device
+    /// `source` (the access `member`) signed it, held to the rules saved with it, and the
+    /// shortcut: the saver its record in the governance this copy judges by proves
+    /// ([`crate::workspace::proven`]), the agent of theirs that saved it named in the run, the
+    /// run acting for the saver alone ([`MemberAccess::may_write_for`]) and `source` a device
+    /// that runs their shortcuts ([`Self::shortcut_host`]).
+    pub(super) fn shortcut_run(
+        &self,
+        invoker: &Acting,
+        (source, member): (&[u8; 32], &MemberAccess),
+        now: SystemTime,
+    ) -> Result<(MemberAccess, tilo_automation::Shortcut), RunRefused> {
+        let Actor::Automation(id) = &invoker.by else {
+            return Err(RunRefused::NotSaved);
+        };
+        let doc = self
+            .core
+            .workspace_doc
+            .as_deref()
+            .ok_or(RunRefused::NotSaved)?;
+        let record = tilo_desktop_model::projection::workspace_shortcuts_of(doc)
+            .into_iter()
+            .find(|saved| saved.id() == id.as_str())
+            .ok_or(RunRefused::NotSaved)?;
+        let shortcut = tilo_failure::ignored!(
+            "a record that does not decode proves no saver",
+            record.decode().ok()
+        )
+        .ok_or(RunRefused::SaverRevoked)?;
+        let saver = crate::workspace::proven(
+            &self.core.workspace,
+            &shortcut,
+            &crate::workspace::workspace_revocations(doc),
+            now_ns(now),
+        )
+        .ok_or(RunRefused::SaverRevoked)?;
+        // A shortcut an agent saved runs through that agent, for its person
+        // (`tilo_actions::remote::Caller::running_shortcut`): the agent's own grants bound it.
+        if let Some(agent) = &saver.agent {
+            let names_agent = invoker.nodes().into_iter().any(|node| {
+                node.member_id()
+                    .and_then(tilo_member_types::MemberId::as_agent)
+                    .is_some_and(|(id, of)| id == agent && of.as_str() == saver.person)
+            });
+            if !names_agent {
+                return Err(RunRefused::NoAgent);
+            }
+        }
+        let person = member.person_id().ok_or(RunRefused::WrongDevice)?;
+        self.shortcut_host(source, person, &saver.person)?;
+        let owner = MemberAccess::person(member.policy.clone(), saver.person)
+            .granted(self.approved_keys(now))
+            .within_shortcut(Some(shortcut.grant.as_slice()));
+        if !owner.may_write_for(invoker) {
+            return Err(RunRefused::NotForSaver);
+        }
+        Ok((owner, shortcut))
+    }
+
+    /// The access of the person whose saved shortcut `invoker` is a run of, signed by the device
+    /// `source` (the access `member`), when everything in `takes` is a step of it
+    /// ([`stepped`]): refused as [`Self::shortcut_run`] refuses it, for a change that takes
+    /// nothing, and for one that takes anything outside the saved steps.
+    pub(crate) fn automation_owner(
+        &self,
+        invoker: &Acting,
+        (source, member): (&[u8; 32], &MemberAccess),
+        takes: &[Taken],
+        now: SystemTime,
+    ) -> Result<MemberAccess, RunRefused> {
+        let (owner, shortcut) = self.shortcut_run(invoker, (source, member), now)?;
+        let steps = tilo_automation::requirements::invoked(&shortcut);
+        if takes.is_empty() || !takes.iter().all(|taken| stepped(taken, takes, &steps)) {
+            return Err(RunRefused::OutsideSteps);
+        }
+        Ok(owner)
+    }
+
+    /// Whether the change `source` (the access `member`) signed naming `invoker`, taking
+    /// `takes`, may take the action at `node`: decided as every device that takes it in decides
+    /// it ([`decides_invoked`]): the signer alone, then the invoker as the signer's own, or as
+    /// the person whose saved shortcut it is a run of. The one rule a device signing a change on
+    /// another's behalf decides it by.
+    #[must_use]
+    pub fn decides_invoked(
+        &self,
+        invoker: &Acting,
+        (source, member): (&[u8; 32], &MemberAccess),
+        takes: &[Taken],
+        (node, kind): (&TreePath, ActionKind),
+        now: SystemTime,
+    ) -> bool {
+        let owner_of = |acting: &Acting| {
+            self.automation_owner(acting, (source, member), takes, now)
+                .ok()
+        };
+        decides_invoked(
+            member,
+            &owner_of,
+            invoker,
+            (node, kind),
+            &tilo_action_policy::Context::at_time(now),
+        )
+    }
+
+    /// Whether a change `source` (the access `member`) signed with no call, naming `acting`,
+    /// stays within what it may take: any change the device may write for its invoker
+    /// ([`MemberAccess::may_write_for`]), and a shortcut's run only its saved steps
+    /// ([`Self::automation_owner`]). The run's writes are then decided as its saver's.
+    pub(super) fn run_takes(
+        &self,
+        acting: &Acting,
+        (source, member): (&[u8; 32], &MemberAccess),
+        takes: &[Taken],
+        now: SystemTime,
+    ) -> Result<(), RunRefused> {
+        if !acting.is_automation() || member.may_write_for(acting) {
+            return Ok(());
+        }
+        self.automation_owner(acting, (source, member), takes, now)
+            .map(|_| ())
+    }
+}
+
+/// Whether `taken`, one of what a change takes (`change`), is something one of `steps` takes:
+/// the step's own action (on its record, where the step names one), an action that step
+/// declares it takes ([`tilo_server_protocol::invocation::declares`]), or an edit of a record of
+/// a kind it declares a step in. An edit of the step's own record is the step's only beside its
+/// verb in the same change, as an action that records the fields it sets writes them: an edit
+/// alone takes no step.
+fn stepped(
+    taken: &Taken,
+    change: &[Taken],
+    steps: &[(&tilo_actions::ActionKey, &tilo_automation::Selector)],
+) -> bool {
+    let binds = |resource: &tilo_automation::Selector, record: Option<&String>| match resource {
+        tilo_automation::Selector::Fixed(id) => record.is_none_or(|record| record == id),
+        tilo_automation::Selector::FromBinding(_) | tilo_automation::Selector::FirstOfKind(_) => {
+            true
+        }
+    };
+    let target = |step: &tilo_actions::ActionKey, resource: &tilo_automation::Selector| {
+        tilo_actions::remote::RemoteActionTarget {
+            provider: step.app.clone(),
+            address: tilo_actions::ActionAddress::new(
+                match resource {
+                    tilo_automation::Selector::Fixed(id) => id.as_str(),
+                    tilo_automation::Selector::FromBinding(_)
+                    | tilo_automation::Selector::FirstOfKind(_) => "",
+                },
+                step.action.as_str(),
+            ),
+        }
+    };
+    steps.iter().any(|(step, resource)| match taken {
+        Taken::Verb { action, record } => {
+            (*step == action && binds(resource, record.as_ref()))
+                || tilo_server_protocol::invocation::declares(
+                    &target(step, resource),
+                    &action.app,
+                    &action.kind,
+                    &action.action,
+                )
+        }
+        Taken::Edit { app, kind, record } => {
+            (step.app == *app
+                && step.kind == *kind
+                && binds(resource, record.as_ref())
+                && change.iter().any(|beside| {
+                    matches!(beside, Taken::Verb { action, record: at }
+                        if *step == action && binds(resource, at.as_ref()))
+                }))
+                || tilo_server_protocol::invocation::declares_kind(
+                    &target(step, resource),
+                    app,
+                    kind,
+                )
+        }
+        Taken::Other => false,
+    })
+}

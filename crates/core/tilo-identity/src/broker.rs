@@ -495,17 +495,13 @@ fn decide_written(
         document: document_id,
     };
     let access = std::cell::OnceCell::new();
-    // The actions the op's changes take, which a shortcut's run is bound to. Bytes that do not
-    // parse take none, so no run of another person's shortcut is decided for them, and
-    // `decide_op` refuses them below.
+    // What the op's changes take, which a shortcut's run is bound to, change by change. Bytes
+    // that do not parse take nothing, so no run of another person's shortcut is decided for
+    // them, and `decide_op` refuses them below.
     let claims = collab_types::DocumentMutation::decode(&op.payload)
         .ok()
         .and_then(|mutation| collab_admission::mutation_claims(&mutation, |_| Vec::new()).ok())
         .unwrap_or_default();
-    let takes: Vec<&tilo_actions::ActionKey> = claims
-        .iter()
-        .flat_map(collab_types::claim::ChangeClaim::verbs)
-        .collect();
     let id = workspace.id();
     let allows = |invoker: Option<&tilo_member_types::Acting>,
                   node: &tilo_action_policy::TreePath,
@@ -520,14 +516,17 @@ fn decide_written(
             let access = access.get_or_init(|| {
                 tilo_action_policy::MemberAccess::person(workspace.policy.clone(), actor_key)
             });
-            tree.decided_access(&id, (device, access), invoker, &takes)
-                .is_some_and(|access| {
-                    access.answer(
-                        node,
-                        kind,
-                        &tilo_action_policy::Context::at_secs(unix_now()),
-                    ) == Answer::Allow
-                })
+            let written: Vec<&collab_types::claim::ChangeClaim> = claims
+                .iter()
+                .filter(|claim| claim.invoker.as_deref() == Some(invoker))
+                .collect();
+            tree.decides_invoked(
+                &id,
+                (device, access),
+                invoker,
+                (app_id, document_id, &written),
+                (node, kind),
+            )
         }
     };
     collab_admission::decide_op(
@@ -849,14 +848,19 @@ mod tests {
         }
     }
     impl WorkspaceMembership for SharedTree {
-        fn decided_access(
+        fn decides_invoked(
             &self,
             _: &WorkspaceId,
             (_, signer): (&[u8; 32], &tilo_action_policy::MemberAccess),
             invoker: &tilo_member_types::Acting,
-            _: &[&tilo_actions::ActionKey],
-        ) -> Option<tilo_action_policy::MemberAccess> {
-            signer.invoked_by(invoker)
+            _: (&str, &str, &[&collab_types::claim::ChangeClaim]),
+            (node, kind): (&tilo_action_policy::TreePath, tilo_action_types::ActionKind),
+        ) -> bool {
+            let cx = tilo_action_policy::Context::at_secs(unix_now());
+            signer.answer(node, kind, &cx) == Answer::Allow
+                && signer
+                    .invoked_by(invoker)
+                    .is_some_and(|access| access.answer(node, kind, &cx) == Answer::Allow)
         }
         fn with_workspace(&self, workspace: &WorkspaceId, read: &mut dyn FnMut(&Workspace)) {
             if let Some(committed) = self

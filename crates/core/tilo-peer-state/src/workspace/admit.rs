@@ -316,7 +316,10 @@ pub fn admit_workspace_changes(
             // and gives only their own shares, and writes their own way in as
             // a device holding no role does: a reader's device redeeming its
             // invitation, or listing itself.
-            if !writes && !super::only_reader_writes_differ(input.before, &candidate) {
+            if !writes
+                && !super::only_reader_writes_differ(input.before, &candidate)
+                && !narrows_own_address(&input, &candidate)
+            {
                 return enrolling_writes(&input, &changes);
             }
             // What a batch changes in the workspace's governance is what its
@@ -476,6 +479,28 @@ fn first_member_list(
         rebased,
         checkpoints_only: None,
     })
+}
+
+/// Whether `candidate` changes nothing of the workspace's governance but the address its
+/// sender's device signed for itself among the workspace's hosts, signed again to offer less
+/// ([`crate::state::narrows_own_entry`]), and the operation recording it: what a host writes
+/// whatever its person's role. The operation is then judged as every writer's is.
+fn narrows_own_address(input: &WorkspaceAdmission<'_>, candidate: &AutoCommit) -> bool {
+    let Some(before) = input.before else {
+        return false;
+    };
+    let mut device = [0; 32];
+    if hex::decode_to_slice(input.source.key, &mut device).is_err() {
+        return false;
+    }
+    super::only_keys_differ(
+        Some(before),
+        candidate,
+        &[
+            crate::state::WORKSPACE_KEEPING_DEVICES_KEY,
+            crate::members::MEMBERS_KEY,
+        ],
+    ) && crate::state::narrows_own_entry((before, candidate), &device)
 }
 
 /// What a governance batch from a sender holding no role may change: the

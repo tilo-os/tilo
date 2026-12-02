@@ -244,9 +244,18 @@ async fn a_host_signs_whether_it_takes_the_members_work_as_its_setting_changes()
     assert!(first.runs_work && first.takes_members_work, "{first:?}");
     assert!(runs_members().await, "it runs a member's shortcuts");
 
-    workspaces
-        .take_work(tilo_server_protocol::WorkSetting::own_person())
-        .await;
+    assert!(workspaces.takes_members_work_in(&created.workspace));
+
+    // Taking less is the host's own to sign, whatever its person's role: nothing waits.
+    assert!(
+        !workspaces
+            .take_work(tilo_server_protocol::WorkSetting::own_person())
+            .await
+    );
+    assert!(
+        !workspaces.takes_members_work_in(&created.workspace),
+        "what arms and runs a member's shortcut here reads the setting as it is now"
+    );
     let after = signed().await;
     assert!(after.runs_work, "it still runs its own person's work");
     assert!(

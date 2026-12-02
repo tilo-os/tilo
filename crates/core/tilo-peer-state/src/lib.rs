@@ -92,6 +92,7 @@ pub use state::{Captured, changes_since, saved_whole};
 /// The durable layout a replica's state is written in ([`StatePeer::durable`]).
 pub use state::{DURABLE_VERSION, DurableLayout, LayoutChange, PartRun};
 pub use state::{IMPORTED_HISTORY_PREFIX, Imported};
+pub use state::{RunRefused, Taken, decides_invoked};
 pub use state::{vm_lease, vm_rank};
 pub mod coverage;
 pub mod removals;

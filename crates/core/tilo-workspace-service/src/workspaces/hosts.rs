@@ -254,9 +254,10 @@ impl Workspaces {
     /// every member reads where the workspace is served from the replica it
     /// already holds. Naming it as it is named changes nothing. A host
     /// keeping another person's workspace, as neither its owner nor one of
-    /// its administrators, names nothing: its holders are
-    /// that person's to name, and the address it signed is the one they
-    /// named. Nor does a holder its owners have not named yet, other than the
+    /// its administrators, names no new address: its holders are that
+    /// person's to name, and the address it signed is the one they named. It
+    /// signs that address anew only to take less work than it says, as its
+    /// work setting changed. Nor does a holder its owners have not named yet, other than the
     /// device the workspace was founded on: whoever hands it the workspace
     /// names it, in the role they chose for it.
     pub(super) async fn name_own_host(&self, hosted: &mut HostedWorkspace) -> Result<(), String> {
@@ -270,12 +271,29 @@ impl Workspaces {
                     && peer.governance().founder() != Some(own),
             )
         };
-        if others || unnamed {
+        if unnamed {
             return Ok(());
         }
-        let hint = self
-            .transport_hint(hosted)
-            .map_err(|error| error.to_string())?;
+        let hint = if others {
+            // A device signs its own address anew, as neither the workspace's owner nor one of
+            // its administrators, only to take less than it named: offering more is theirs to
+            // allow.
+            let Some((named, wanted)) = self.own_address(hosted) else {
+                return Ok(());
+            };
+            let mut narrowed = named.clone();
+            narrowed.runs_work &= wanted.runs_work;
+            narrowed.takes_members_work &= wanted.takes_members_work;
+            if narrowed == named {
+                return Ok(());
+            }
+            narrowed
+                .transport_hint(&host.key)
+                .map_err(|error| error.to_string())?
+        } else {
+            self.transport_hint(hosted)
+                .map_err(|error| error.to_string())?
+        };
         // A start that answers where it answered before changes nothing: the copy is cloned for
         // a change only when the workspace names another address for this host.
         if hosted.peer().governance().keeping_devices().contains(&hint) {
@@ -2082,15 +2100,81 @@ impl Workspaces {
     /// address anew in every workspace it serves when that changed anything: the address says
     /// whether it runs the members' work there, their shortcuts among it
     /// ([`tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::takes_members_work`]).
-    pub async fn take_work(&self, work: tilo_server_protocol::WorkSetting) {
-        {
+    ///
+    /// Answers whether a workspace it keeps still names it as taking less than the setting now
+    /// gives, which only one of that workspace's administrators can widen: a device signs its
+    /// own address anew, whatever its person's role, only to take less.
+    pub async fn take_work(&self, work: tilo_server_protocol::WorkSetting) -> bool {
+        let changed = {
             let mut current = self.inner.host.work.write_recover();
-            if *current == work {
-                return;
-            }
+            let changed = *current != work;
             *current = work;
+            changed
+        };
+        if changed {
+            self.name_own_hosts().await;
         }
-        self.name_own_hosts().await;
+        let workspaces = self
+            .inner
+            .workspaces
+            .lock()
+            .await
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        for workspace in workspaces {
+            let hosted = workspace.lock().await;
+            if self
+                .own_address(&hosted)
+                .is_some_and(|(named, wanted)| widens(&named, &wanted))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The address `hosted`'s governance names this device by, and the same address as this
+    /// device's work setting says it now: what it runs of the workspace's work, and whether its
+    /// members' too. `None` while the workspace names no address of this device's.
+    fn own_address(
+        &self,
+        hosted: &HostedWorkspace,
+    ) -> Option<(WorkspaceDeviceHintV1, WorkspaceDeviceHintV1)> {
+        let own = self.inner.host.cert.device_public_key;
+        let named = hosted
+            .peer()
+            .governance()
+            .keeping_devices()
+            .into_iter()
+            .find(|hint| hint.host.device_public_key == own)?;
+        let named = tilo_failure::ignored!(
+            "an address another build signed is not one this one changes",
+            WorkspaceDeviceHintV1::from_transport_hint(&named).ok()
+        )?;
+        let mut wanted = named.clone();
+        {
+            let work = self.inner.host.work.read_recover();
+            wanted.runs_work = named.holds_keys && !work.takes_nothing();
+            wanted.takes_members_work =
+                wanted.runs_work && work.from.takes_members_of(&named.workspace_id);
+        }
+        Some((named, wanted))
+    }
+
+    /// Whether this device takes the work of `workspace`'s members other than its own person, as
+    /// its work setting says now: whatever the address it signed there says, it runs none of
+    /// their shortcuts once its person stopped it.
+    #[must_use]
+    pub fn takes_members_work_in(&self, workspace: &str) -> bool {
+        WorkspaceId::parse(workspace).is_some_and(|workspace| {
+            self.inner
+                .host
+                .work
+                .read_recover()
+                .from
+                .takes_members_of(&workspace)
+        })
     }
 
     /// Change what this keeper says of itself among the holders with
@@ -2105,6 +2189,13 @@ impl Workspaces {
         }
         self.name_own_hosts().await;
     }
+}
+
+/// Whether `wanted` offers more than `named`: work, or its members' work, that the address a
+/// workspace names leaves out.
+fn widens(named: &WorkspaceDeviceHintV1, wanted: &WorkspaceDeviceHintV1) -> bool {
+    (wanted.runs_work && !named.runs_work)
+        || (wanted.takes_members_work && !named.takes_members_work)
 }
 
 /// Whether `hosted`'s member list holds `handed`'s own row at `now`, or needs none: its person

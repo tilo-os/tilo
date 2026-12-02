@@ -107,6 +107,21 @@ impl Served {
         }
     }
 
+    /// Say beside the settings, when `waits`, that a workspace this device keeps names it as
+    /// taking less work than its setting gives until one of its administrators allows more; and
+    /// say it no more otherwise. Answers whether the reading changed.
+    fn waits_for_admin(&mut self, waits: bool) -> bool {
+        let said = crate::i18n::t("device-server-work-waits-for-admin");
+        let problem = match (&self.current.problem, waits) {
+            (None, true) => Some(said),
+            (Some(problem), false) if *problem == said => None,
+            _ => return false,
+        };
+        self.current.problem = problem;
+        self.revision = self.revision.wrapping_add(1).max(1);
+        true
+    }
+
     /// The reading as it stands.
     #[must_use]
     pub fn reading(&self) -> ServerSettings {
@@ -275,7 +290,7 @@ pub struct Published {
     /// The workspaces this device serves, which take a changed work setting at once and sign
     /// it in their addresses ([`tilo_workspace_service::workspaces::Workspaces::take_work`]).
     taking: Option<tilo_workspace_service::workspaces::Workspaces>,
-    watches: std::sync::Mutex<Vec<Watch>>,
+    watches: Arc<std::sync::Mutex<Vec<Watch>>>,
     next_watch: AtomicU64,
 }
 
@@ -298,7 +313,7 @@ impl Published {
         Self {
             served: Arc::new(std::sync::Mutex::new(served)),
             taking: None,
-            watches: std::sync::Mutex::default(),
+            watches: Arc::default(),
             next_watch: AtomicU64::new(1),
         }
     }
@@ -318,30 +333,40 @@ impl Published {
 
     /// The reading as it stands, encoded for the wire.
     fn encoded(&self) -> (u64, Option<Vec<u8>>) {
-        let served = self.served.lock_recover();
-        let reading = serde_json::to_vec(&served.reading()).ok();
-        (served.revision(), reading)
+        encoded(&self.served)
     }
 
     /// Send every watcher of the resource the reading as it stands now.
     fn publish(&self) {
-        let (revision, reading) = self.encoded();
-        let mut watches = self.watches.lock_recover();
-        watches.retain_mut(|watch| {
-            if watch.revision == revision {
-                return true;
-            }
-            watch.revision = revision;
-            watch
-                .sink
-                .send(runtime_collab::wire::Event::Reading {
-                    resource: SERVER.to_owned(),
-                    revision,
-                    reading: reading.clone(),
-                })
-                .is_ok()
-        });
+        publish(&self.served, &self.watches);
     }
+}
+
+/// `served`'s reading as it stands, encoded for the wire.
+fn encoded(served: &std::sync::Mutex<Served>) -> (u64, Option<Vec<u8>>) {
+    let served = served.lock_recover();
+    let reading = serde_json::to_vec(&served.reading()).ok();
+    (served.revision(), reading)
+}
+
+/// Send each of `watches` `served`'s reading as it stands now.
+fn publish(served: &std::sync::Mutex<Served>, watches: &std::sync::Mutex<Vec<Watch>>) {
+    let (revision, reading) = encoded(served);
+    let mut watches = watches.lock_recover();
+    watches.retain_mut(|watch| {
+        if watch.revision == revision {
+            return true;
+        }
+        watch.revision = revision;
+        watch
+            .sink
+            .send(runtime_collab::wire::Event::Reading {
+                resource: SERVER.to_owned(),
+                revision,
+                reading: reading.clone(),
+            })
+            .is_ok()
+    });
 }
 
 impl PublishedResources for Published {
@@ -431,7 +456,13 @@ impl PublishedResources for Published {
         };
         if let (Ok(work), Some(workspaces)) = (&answer, &self.taking) {
             let (work, workspaces) = (work.clone(), workspaces.clone());
-            tokio::spawn(async move { workspaces.take_work(work).await });
+            let (served, watches) = (Arc::clone(&self.served), Arc::clone(&self.watches));
+            tokio::spawn(async move {
+                let waits = workspaces.take_work(work).await;
+                if served.lock_recover().waits_for_admin(waits) {
+                    publish(&served, &watches);
+                }
+            });
         }
         let answer = answer.map(|_| ());
         let receipt = match answer {

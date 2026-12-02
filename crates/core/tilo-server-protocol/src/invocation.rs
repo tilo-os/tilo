@@ -751,6 +751,20 @@ pub fn declares(
         .any(|effect| effect.app == app && effect.kind == kind && effect.verb == verb)
 }
 
+/// Whether the action `target` names declares a step in records of `kind` in `app`, whichever
+/// verb.
+#[must_use]
+pub fn declares_kind(
+    target: &tilo_actions::remote::RemoteActionTarget,
+    app: &str,
+    kind: &str,
+) -> bool {
+    !kind.is_empty()
+        && tilo_workspace_records::effects::declared_effects(target)
+            .iter()
+            .any(|effect| effect.app == app && effect.kind == kind)
+}
+
 /// Check the call a sealed op's claim carries, as a receiver that keeps the
 /// op without opening it does, and return the certificate of the caller who
 /// asked. The call is the caller's own signed statement, so this reads no

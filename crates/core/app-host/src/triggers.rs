@@ -858,7 +858,6 @@ impl Runner {
     /// savers this device runs the shortcuts of there
     /// ([`tilo_peer_state::StatePeer::runs_shortcuts_of`]).
     pub async fn arm(&mut self) {
-        let person = hex::encode(self.workspaces.device_cert().user_public_key);
         let device = self.workspaces.device_cert().device_public_key;
         let described = self.workspaces.described().await;
         let mut kept = BTreeMap::new();
@@ -868,22 +867,28 @@ impl Runner {
                 && let Some(doc) = state.admitted_workspace()
             {
                 let revocations = tilo_peer_state::workspace::workspace_revocations(doc);
-                kept.insert(id, (revocations, state));
+                // This device's person in the workspace is the one it knows the device as, as
+                // every device admitting what it writes reads it.
+                let person = state.person_of_device(&device).map(hex::encode);
+                kept.insert(id, (revocations, state, person));
             }
         }
         self.armed = armed(
             &described,
             |workspace| {
                 kept.get(workspace)
-                    .map(|(revocations, _)| revocations.clone())
+                    .map(|(revocations, _, _)| revocations.clone())
             },
             // The saver's own devices arm their shortcuts even where the saver excluded them, so
             // a firing no allowed device takes waits in sight; taking it decides again.
             |workspace, saver| {
-                saver == person
-                    || kept
-                        .get(workspace)
-                        .is_some_and(|(_, state)| state.runs_shortcuts_of(&device, &person, saver))
+                kept.get(workspace).is_some_and(|(_, state, person)| {
+                    person.as_deref().is_some_and(|person| {
+                        saver == person
+                            || (self.workspaces.takes_members_work_in(workspace)
+                                && state.runs_shortcuts_of(&device, person, saver))
+                    })
+                })
             },
             tilo_clock::unix_now_ns(),
         );

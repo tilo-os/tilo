@@ -20,7 +20,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tilo_action_policy::{Answer, Context, MemberAccess, WorkspacePolicy};
+use tilo_action_policy::{Answer, Context, MemberAccess, TreePath, WorkspacePolicy};
 use tilo_action_types::ActionKind;
 use tilo_lock::MutexRecover as _;
 use tilo_member_types::{Acting, MemberId};
@@ -44,12 +44,12 @@ pub type PolicySource = dyn Fn() -> Option<WorkspacePolicy> + Send + Sync;
 /// workspace now; `None` while it holds no policy, or names the device as no one's yet.
 pub type AdmittingSource = dyn Fn() -> Option<(WorkspacePolicy, MemberId)> + Send + Sync;
 
-/// The access a file action this device signs, naming `invoker` and taking `action`, is decided
-/// by, from the device's own access in the workspace: what every receiver of the change decides
-/// it by (`tilo_peer_state::StatePeer::decided_access`). `None` when the device writes for no
-/// such invoker.
-pub type Decides =
-    dyn Fn(&MemberAccess, &Acting, &tilo_actions::ActionKey) -> Option<MemberAccess> + Send + Sync;
+/// Whether a file action this device signs, naming `invoker` and taking `action`, may take the
+/// action at the node and kind `at` names, from the device's own access in the workspace: what
+/// every receiver of the change decides it by (`tilo_peer_state::StatePeer::decides_invoked`).
+pub type Decides = dyn Fn(&MemberAccess, &Acting, &tilo_actions::ActionKey, (&TreePath, ActionKind)) -> bool
+    + Send
+    + Sync;
 
 /// A policy held, with the person at this device it answers for.
 type Held = (Arc<WorkspacePolicy>, Acting);
@@ -181,25 +181,20 @@ impl FileAdmission {
             return false;
         };
         let access = MemberAccess::new(policy, signer);
-        let access = match invoker {
-            Some(invoker) => {
-                let action = tilo_actions::ActionKey::new(
-                    fs_protocol::tree::FILES_APP,
-                    fs_protocol::file_action::FILE_ACTION_TYPE,
-                    verb,
-                );
-                match (self.decides)(&access, invoker, &action) {
-                    Some(access) => access,
-                    None => return false,
-                }
-            }
-            None => access,
-        };
         let at = access.node(&fs_protocol::file_action::verb_node(node, verb));
-        let cx = Context::at_time(tilo_clock::wall());
         // An ask is a refusal: nobody answers one for a file operation, and no receiver takes a
         // change on one.
-        access.answer(&at, ActionKind::Undoable, &cx) == Answer::Allow
+        if let Some(invoker) = invoker {
+            let action = tilo_actions::ActionKey::new(
+                fs_protocol::tree::FILES_APP,
+                fs_protocol::file_action::FILE_ACTION_TYPE,
+                verb,
+            );
+            (self.decides)(&access, invoker, &action, (&at, ActionKind::Undoable))
+        } else {
+            let cx = Context::at_time(tilo_clock::wall());
+            access.answer(&at, ActionKind::Undoable, &cx) == Answer::Allow
+        }
     }
 }
 
@@ -223,7 +218,13 @@ pub(crate) mod tests {
     /// A device's own access invoked by the invoker, as a workspace with no saved shortcuts
     /// decides it.
     pub(crate) fn invoked_by() -> Box<Decides> {
-        Box::new(|access, invoker, _| access.invoked_by(invoker))
+        Box::new(|access, invoker, _, (node, kind)| {
+            let cx = Context::at_time(tilo_clock::wall());
+            access.answer(node, kind, &cx) == Answer::Allow
+                && access
+                    .invoked_by(invoker)
+                    .is_some_and(|access| access.answer(node, kind, &cx) == Answer::Allow)
+        })
     }
 
     fn admission(person: &str, policy: Option<WorkspacePolicy>) -> FileAdmission {
@@ -334,12 +335,15 @@ pub(crate) mod tests {
             let run = Acting::automation("nightly").acting_for(Acting::person(OWNER));
             let asked = Arc::new(Mutex::new(Vec::new()));
             let seen = Arc::clone(&asked);
-            let decides: Box<Decides> = Box::new(move |access, invoker, action| {
+            let decides: Box<Decides> = Box::new(move |access, invoker, action, (node, kind)| {
                 seen.lock_recover().push(action.clone());
-                (action.action == verbs::WRITE).then(|| {
-                    MemberAccess::person(access.policy.clone(), OWNER)
+                action.action == verbs::WRITE
+                    && MemberAccess::person(access.policy.clone(), OWNER)
                         .invoked_by(invoker)
-                })?
+                        .is_some_and(|access| {
+                            access.answer(node, kind, &Context::at_time(tilo_clock::wall()))
+                                == Answer::Allow
+                        })
             });
             let policy = policy();
             let admission =

@@ -649,8 +649,8 @@ impl ServiceWorkspaces {
         }
     }
 
-    /// Whom a file action `device` signs in `workspace` naming an invoker is decided as, by the
-    /// workspace's copy here as it reads now ([`tilo_peer_state::StatePeer::decided_access`]):
+    /// How a file action `device` signs in `workspace` naming an invoker is decided, by the
+    /// workspace's copy here as it reads now ([`tilo_peer_state::StatePeer::decides_invoked`]):
     /// what every receiver of the change decides it by.
     pub(crate) fn decides(
         &self,
@@ -658,12 +658,19 @@ impl ServiceWorkspaces {
         device: [u8; 32],
     ) -> Box<tilo_fs::admission::Decides> {
         let copies = self.copies().clone();
-        Box::new(move |access, invoker, action| {
-            copies.copy_now(workspace)?.peer.decided_access(
-                invoker,
+        Box::new(move |access, invoker, action, at| {
+            // A file action is a change of the workspace's file tree, the record every receiver
+            // judges it on.
+            let takes = [tilo_peer_state::Taken::Verb {
+                action: action.clone(),
+                record: Some(fs_protocol::tree::document_id()),
+            }];
+            decided_here(
+                copies.copy_now(workspace).as_ref().map(|copy| &*copy.peer),
                 (&device, access),
-                &[action],
-                tilo_clock::wall(),
+                invoker,
+                &takes,
+                at,
             )
         })
     }
@@ -1037,19 +1044,59 @@ impl WorkspaceMembership for ServiceWorkspaces {
         }
     }
 
-    fn decided_access(
+    fn decides_invoked(
         &self,
         workspace: &WorkspaceId,
-        (device, signer): (&[u8; 32], &tilo_action_policy::MemberAccess),
+        signer: (&[u8; 32], &tilo_action_policy::MemberAccess),
         invoker: &tilo_member_types::Acting,
-        takes: &[&tilo_actions::ActionKey],
-    ) -> Option<tilo_action_policy::MemberAccess> {
-        self.copies().copy_now(*workspace)?.peer.decided_access(
+        (app, record, claims): (&str, &str, &[&collab_types::claim::ChangeClaim]),
+        at: (&tilo_action_policy::TreePath, tilo_action_types::ActionKind),
+    ) -> bool {
+        let copy = self.copies().copy_now(*workspace);
+        let decided = |takes: &[tilo_peer_state::Taken]| {
+            decided_here(
+                copy.as_ref().map(|copy| &*copy.peer),
+                signer,
+                invoker,
+                takes,
+                at,
+            )
+        };
+        // Each claim is a change of its own, and every receiver decides each change by what it
+        // takes: one claim's steps never cover another's.
+        if claims.is_empty() {
+            return decided(&[]);
+        }
+        claims.iter().all(|claim| {
+            decided(&tilo_peer_state::Taken::of_claim(
+                claim,
+                (app, Some(record)),
+            ))
+        })
+    }
+}
+
+/// How a change `signer` signs naming `invoker`, taking `takes`, is decided at `at`: by the
+/// workspace's copy `copy` here ([`tilo_peer_state::StatePeer::decides_invoked`]), or with none
+/// loaded, by the signer alone and as its own person's ([`tilo_peer_state::decides_invoked`]),
+/// as it was before any copy names a shortcut.
+fn decided_here(
+    copy: Option<&tilo_peer_state::StatePeer>,
+    signer: (&[u8; 32], &tilo_action_policy::MemberAccess),
+    invoker: &tilo_member_types::Acting,
+    takes: &[tilo_peer_state::Taken],
+    at: (&tilo_action_policy::TreePath, tilo_action_types::ActionKind),
+) -> bool {
+    let now = tilo_clock::wall();
+    match copy {
+        Some(copy) => copy.decides_invoked(invoker, signer, takes, at, now),
+        None => tilo_peer_state::decides_invoked(
+            signer.1,
+            &|_| None,
             invoker,
-            (device, signer),
-            takes,
-            tilo_clock::wall(),
-        )
+            at,
+            &tilo_action_policy::Context::at_time(now),
+        ),
     }
 }
 
