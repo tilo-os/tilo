@@ -122,6 +122,10 @@ cleanup() {
     # asked, whether polkitd says anything or not.
     TILO_SSH_BOUND=60 "$vm" ssh 'journalctl -b --no-pager -o short-monotonic | grep -a "shell::polkit" | tail -n 40' \
       | tee -a "$out/polkit-journal.txt" >&2 || true
+    # The processes those lines named, while they still run: the action's
+    # requester in full.
+    TILO_SSH_BOUND=60 "$vm" ssh 'pids=$(journalctl -b --no-pager -o cat | sed -n "s/.*requester=\([0-9][0-9]*\).*/\1/p" | sort -u | tr "\n" " "); [ -z "$pids" ] || ps -o pid,ppid,user,args -p $pids' \
+      | tee -a "$out/polkit-journal.txt" >&2 || true
   fi
   "$vm" stop >/dev/null 2>&1 || true
   cp -f "$TILO_RUN/qemu.log" "$TILO_RUN/serial.log" "$TILO_RUN"/*.png "$out/" 2>/dev/null || true
