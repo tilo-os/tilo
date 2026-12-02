@@ -30,8 +30,11 @@
 //! window's barrier syncs the packs it appended to before the log, so a power loss takes at most
 //! the window.
 //!
-//! Nothing here verifies content: callers write only verified bytes, and chunks are re-verified
-//! against their hash before being served.
+//! Callers write only verified bytes, and a chunk served to a peer is checked against its hash
+//! first; a version read here is not hashed again. What keeps a record's bytes the ones it names
+//! across a power loss is the log ([`commit_log`]): a barrier syncs them before the records, and
+//! opening checks the bytes of the records no barrier finished against their chunks' hashes,
+//! dropping a version whose bytes the disk lost as it drops one whose pack is too short.
 
 mod commit_log;
 mod overlay;
@@ -52,7 +55,7 @@ use redb::{Database, MultimapTableDefinition, ReadableDatabase, ReadableTable, T
 use serde::{Deserialize, Serialize};
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 
-use self::commit_log::{CommitLog, Write};
+use self::commit_log::{CommitLog, Logged, Write};
 use self::overlay::{Layers, Overlay};
 
 const ENTRIES: TableDefinition<[u8; 32], &[u8]> = TableDefinition::new("area_entries");
@@ -423,6 +426,9 @@ pub struct FileArea {
     /// Run once by the next barrier between syncing the data and syncing the log.
     #[cfg(test)]
     before_log_sync: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Bytes opening hashed to check the log's tail ([`check_tail`]).
+    #[cfg(test)]
+    tail_hashed: u64,
 }
 
 fn db_error(error: impl std::fmt::Display) -> io::Error {
@@ -484,6 +490,96 @@ fn sync_named(data: &Path, packs: &Path, writes: &[Write<'_>]) -> io::Result<()>
         tilo_files::native::atomic::sync_directory(data)?;
     }
     Ok(())
+}
+
+/// Where the bytes of a version a log record names, made before they were on the disk, are:
+/// its pack and where in it they start, or a file of its own; and its chunks.
+struct Unsure {
+    packed: Option<(u64, u64)>,
+    chunks: Vec<([u8; 32], u64, u32)>,
+}
+
+/// The versions whose records `logged` holds while no barrier is known to have synced their
+/// bytes ([`Logged::unsure`]), as the last of those records left them. A later record that
+/// moves or removes the version's bytes (a compaction, which syncs before it records; an
+/// eviction; a removal) or stores it again with its bytes synced settles it.
+fn unsure_versions(logged: &[Logged]) -> HashMap<AreaKey, Unsure> {
+    fn apply(write: &Write<'_>, unsure: bool, versions: &mut HashMap<AreaKey, Unsure>) {
+        match write {
+            Write::Chunks(key, chunks) if unsure => {
+                let version = versions.entry(*key).or_insert(Unsure {
+                    packed: None,
+                    chunks: Vec::new(),
+                });
+                version.chunks = chunks.to_vec();
+                version.packed = None;
+            }
+            Write::Packed(key, Some(at)) if unsure => {
+                if let Some(version) = versions.get_mut(key) {
+                    version.packed = Some(*at);
+                }
+            }
+            Write::Chunks(key, _) | Write::Packed(key, _) | Write::Unpersist(key) => {
+                versions.remove(key);
+            }
+            // An entry file whose bytes were dropped since holds none to check.
+            Write::Entries(list) => {
+                for (key, state) in list {
+                    if postcard::from_bytes::<Stored>(state)
+                        .is_ok_and(|stored| stored.resident.is_empty())
+                    {
+                        versions.remove(key);
+                    }
+                }
+            }
+            Write::Batch(writes) => {
+                for write in writes {
+                    apply(write, unsure, versions);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut versions = HashMap::new();
+    for logged in logged {
+        apply(&logged.write, logged.unsure, &mut versions);
+    }
+    versions
+}
+
+/// Check the bytes of the versions `unsure` names against their chunks' hashes: those of a
+/// version whose record reached the disk before its bytes, which a power loss can leave a
+/// hole of zeros in or cut short. Answers the versions whose bytes are not their chunks, and
+/// how many bytes it hashed.
+fn check_tail(data: &Path, packs: &Path, unsure: &HashMap<AreaKey, Unsure>) -> (Vec<AreaKey>, u64) {
+    let mut opened: HashMap<u64, Option<File>> = HashMap::new();
+    let mut lost = Vec::new();
+    let mut hashed = 0_u64;
+    for (key, version) in unsure {
+        let own;
+        let (file, base) = if let Some((pack, base)) = version.packed {
+            let file = opened
+                .entry(pack)
+                .or_insert_with(|| File::open(packs.join(format!("{pack:016x}"))).ok());
+            (file.as_ref(), base)
+        } else {
+            own = File::open(data.join(hex::encode(key))).ok();
+            (own.as_ref(), 0)
+        };
+        let whole = file.is_some_and(|file| {
+            let mut bytes = Vec::new();
+            version.chunks.iter().all(|(hash, offset, len)| {
+                bytes.resize(*len as usize, 0);
+                hashed = hashed.saturating_add(u64::from(*len));
+                file.read_exact_at(&mut bytes, base.saturating_add(*offset))
+                    .is_ok_and(|()| blake3::hash(&bytes).as_bytes() == hash)
+            })
+        });
+        if !whole {
+            lost.push(*key);
+        }
+    }
+    (lost, hashed)
 }
 
 /// A power cut, simulated: how long each file was when it was last flushed to the disk.
@@ -573,6 +669,8 @@ impl FileArea {
         log: Option<CommitLog>,
     ) -> io::Result<Self> {
         let durable = log.is_some();
+        #[cfg(test)]
+        let mut tail_hashed = 0;
         let data = data_dir(dir);
         std::fs::create_dir_all(&data)?;
         let packs = dir.join("packs");
@@ -590,7 +688,28 @@ impl FileArea {
             // What the log kept since the last checkpoint goes in, as it was committed, before
             // anything reads the index.
             if let Some(log) = &log {
-                let writes = log.read()?;
+                let logged = log.read()?;
+                // A power loss may have kept a record of a version and not its bytes, which the
+                // record named before they were on the disk: such a version goes, in the same
+                // transaction, as one whose pack is too short does when the index is read.
+                let (lost, hashed) = check_tail(&data, &packs, &unsure_versions(&logged));
+                #[cfg(test)]
+                {
+                    tail_hashed = hashed;
+                }
+                tracing::debug!(hashed, lost = lost.len(), "checked the area log's tail");
+                if !lost.is_empty() {
+                    tracing::warn!(
+                        versions = lost.len(),
+                        "a power loss kept versions' records and not their bytes: they are \
+                         dropped, and read as not stored here"
+                    );
+                }
+                let writes: Vec<Write<'static>> = logged
+                    .into_iter()
+                    .map(|logged| logged.write)
+                    .chain(lost.into_iter().map(Write::Unpersist))
+                    .collect();
                 // A process killed before its barrier left the bytes the log names unsynced: they
                 // are on the disk before the database names them.
                 sync_named(&data, &packs, &writes)?;
@@ -632,6 +751,8 @@ impl FileArea {
             written: Mutex::new(Vec::new()),
             #[cfg(test)]
             before_log_sync: Mutex::new(None),
+            #[cfg(test)]
+            tail_hashed,
         };
         area.load()?;
         Ok(area)
@@ -808,7 +929,7 @@ impl FileArea {
         if names_unsynced && kept.syncing() {
             self.seal(kept)?;
         }
-        let logged = kept.append(write)?;
+        let logged = kept.append(write, names_unsynced)?;
         self.overlay
             .write_recover()
             .current
@@ -855,7 +976,7 @@ impl FileArea {
     /// The bytes or the log could not be synced: what was taken goes back for the next call.
     fn make_durable(&self) -> io::Result<()> {
         let _one = self.durability.lock_recover();
-        let (unsynced, current, (segments, names)) = {
+        let (unsynced, current, (segments, names), marks, dir) = {
             let mut log = self.log.lock_recover();
             let Some(kept) = log.as_mut() else {
                 return Ok(());
@@ -871,12 +992,9 @@ impl FileArea {
                 }
                 None
             };
-            let (segments, names) = kept.take_unsynced_segments();
-            (
-                unsynced,
-                current,
-                (segments, names.then(|| kept.dir().to_path_buf())),
-            )
+            let segments = kept.take_unsynced_segments();
+            let marks = kept.take_unmarked();
+            (unsynced, current, segments, marks, kept.dir().to_path_buf())
         };
         let _syncs = tracing::trace_span!("area.sync_log").entered();
         let synced = self.sync_unsynced(&unsynced).and_then(|()| {
@@ -890,8 +1008,15 @@ impl FileArea {
             for (_, segment) in &segments {
                 sync_data(segment)?;
             }
-            if let Some(dir) = &names {
-                tilo_files::native::atomic::sync_directory(dir)?;
+            // Every byte the frames of the segments sealed before this took name is on the disk
+            // now: opening need not check them.
+            let marked = self
+                .log
+                .lock_recover()
+                .as_ref()
+                .map_or(Ok(false), |kept| kept.mark_synced(&marks))?;
+            if names || marked {
+                tilo_files::native::atomic::sync_directory(&dir)?;
             }
             current.as_ref().map_or(Ok(()), commit_log::ToSync::sync)
         });
@@ -900,7 +1025,8 @@ impl FileArea {
                 kept.sync_ended(current, synced.is_ok());
             }
             if synced.is_err() {
-                kept.unsynced_again(segments, names.is_some());
+                kept.unsynced_again(segments, names);
+                kept.unmarked_again(marks);
             }
         }
         if synced.is_err() {
@@ -3077,8 +3203,8 @@ mod tests {
                 sizes.insert(key.value(), stored.size);
             }
         }
-        for write in CommitLog::open(image).unwrap().read().unwrap() {
-            apply(&write, &mut packed, &mut sizes);
+        for logged in CommitLog::open(image).unwrap().read().unwrap() {
+            apply(&logged.write, &mut packed, &mut sizes);
         }
         let mut missing = 0_usize;
         for (key, (pack, base)) in &packed {
@@ -3196,6 +3322,110 @@ mod tests {
         every_record_names_bytes_on_disk(&cut);
     }
 
+    /// Zero `len` bytes of the file at `path` from `at`, inside its length: a page the disk
+    /// never got although the file's length did.
+    fn zero(path: &Path, at: u64, len: u64) {
+        let file = OpenOptions::new().write(true).open(path).unwrap();
+        assert!(
+            at.saturating_add(len) <= file.metadata().unwrap().len(),
+            "inside what survived"
+        );
+        file.write_all_at(&vec![0; usize::try_from(len).unwrap()], at)
+            .unwrap();
+    }
+
+    /// A power cut can keep a record the log took after a barrier's seal and lose the page of
+    /// the pack it names, the pack keeping its length: opening finds those bytes are not the
+    /// version's, drops it as it drops one whose pack is too short, and no read returns the
+    /// zeros. It hashes only what no barrier synced.
+    #[test]
+    fn a_tail_naming_zeroed_bytes_drops_its_versions_and_no_read_returns_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        let area = FileArea::open(&live, u64::MAX).unwrap();
+        area.set_sync_writes(false);
+        let mut all = versions(150);
+        // A version too large for a pack, in an entry file of its own.
+        let mut large = vec![0_u8; 2 * 1024 * 1024];
+        blake3::Hasher::new()
+            .update(b"large")
+            .finalize_xof()
+            .fill(&mut large);
+        all.push((*blake3::hash(&large).as_bytes(), large));
+        let (synced, tail) = all.split_at(100);
+        for version in synced {
+            adopt_version(&area, version);
+        }
+        assert!(area.sync_written().unwrap());
+        for version in tail {
+            adopt_version(&area, version);
+        }
+        let (packed, own) = (&tail[7], &tail[tail.len() - 1]);
+        let pack = area.lock().entries[&packed.0].packed.unwrap();
+        assert!(area.lock().entries[&own.0].packed.is_none());
+        let cut = dir.path().join("cut");
+        left_by_a_kill(&live, &cut);
+        zero(
+            &cut.join("packs").join(format!("{:016x}", pack.pack)),
+            pack.base,
+            packed.1.len() as u64,
+        );
+        zero(&data_dir(&cut).join(hex::encode(own.0)), 4096, 8192);
+
+        let opened = FileArea::open(&cut, u64::MAX).unwrap();
+        assert_eq!(
+            opened.tail_hashed,
+            tail.iter()
+                .map(|(_, bytes)| bytes.len() as u64)
+                .sum::<u64>(),
+            "opening hashes the versions no barrier synced, and only those"
+        );
+        let survivors: Vec<_> = tail
+            .iter()
+            .filter(|(key, _)| *key != packed.0 && *key != own.0)
+            .cloned()
+            .collect();
+        reads_back(&opened, synced);
+        reads_back(&opened, &survivors);
+        for (key, bytes) in [packed, own] {
+            let len = bytes.len() as u64;
+            assert!(opened.entry(key).is_none(), "the version is dropped");
+            assert!(opened.read_at(key, 0, len).is_err());
+            assert_eq!(opened.read_version(key, len, 0..len), None);
+            assert!(opened.backing(key).is_err());
+            assert_eq!(opened.find_chunk(blake3::hash(bytes).as_bytes()), None);
+        }
+        drop(opened);
+        let again = FileArea::open(&cut, u64::MAX).unwrap();
+        assert!(again.entry(&packed.0).is_none(), "the drop is durable");
+        assert!(again.entry(&own.0).is_none());
+        reads_back(&again, &survivors);
+    }
+
+    /// A barrier marks what it synced: opening after a kill that followed it hashes nothing,
+    /// and neither does opening after a clean close.
+    #[test]
+    fn opening_hashes_nothing_a_barrier_synced() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        let area = FileArea::open(&live, u64::MAX).unwrap();
+        area.set_sync_writes(false);
+        let versions = versions(100);
+        for version in &versions {
+            adopt_version(&area, version);
+        }
+        assert!(area.sync_written().unwrap());
+        let killed = dir.path().join("killed");
+        left_by_a_kill(&live, &killed);
+        let opened = FileArea::open(&killed, u64::MAX).unwrap();
+        assert_eq!(opened.tail_hashed, 0);
+        reads_back(&opened, &versions);
+        drop(area);
+        let reopened = FileArea::open(&live, u64::MAX).unwrap();
+        assert_eq!(reopened.tail_hashed, 0);
+        reads_back(&reopened, &versions);
+    }
+
     /// Versions as a copy of small files closes them: 1 KiB to about 60 KiB, each unlike the
     /// others, keyed apart from their one chunk.
     fn versions(count: usize) -> Vec<(AreaKey, Vec<u8>)> {
@@ -3282,7 +3512,7 @@ mod tests {
             &key(1),
             &[3; 5000],
             Retention::LocalOnly,
-            &[([4; 32], 0, 5000)],
+            &[(*blake3::hash(&[3; 5000]).as_bytes(), 0, 5000)],
         )
         .unwrap();
         let versions = versions(1000);
@@ -3316,7 +3546,13 @@ mod tests {
         let reopened = FileArea::open(&killed, u64::MAX).unwrap();
         reads_back(&reopened, &versions);
         assert_eq!(reopened.read_at(&key(1), 0, 5000).unwrap(), vec![3; 5000]);
-        assert_eq!(reopened.find_chunk(&[4; 32]).unwrap().key, key(1));
+        assert_eq!(
+            reopened
+                .find_chunk(blake3::hash(&[3; 5000]).as_bytes())
+                .unwrap()
+                .key,
+            key(1)
+        );
 
         assert!(area.sync_written().unwrap());
         assert!(!area.has_unsynced_data(), "the barrier synced the pack");
@@ -3438,7 +3674,7 @@ mod tests {
             &key(2),
             &[9; 4096],
             Retention::LocalOnly,
-            &[([3; 32], 0, 4096)],
+            &[(*blake3::hash(&[9; 4096]).as_bytes(), 0, 4096)],
         )
         .unwrap();
         assert!(area.has_unsynced());
@@ -3449,7 +3685,13 @@ mod tests {
         assert_eq!(reopened.get_inline(&key(1)).unwrap(), b"a closed file");
         assert_eq!(reopened.reference("media/one"), Some(key(1)));
         assert!(reopened.entry(&key(2)).unwrap().complete());
-        assert_eq!(reopened.find_chunk(&[3; 32]).unwrap().key, key(2));
+        assert_eq!(
+            reopened
+                .find_chunk(blake3::hash(&[9; 4096]).as_bytes())
+                .unwrap()
+                .key,
+            key(2)
+        );
         assert!(
             !reopened.has_unsynced(),
             "opening applies the log and empties it"
@@ -3472,7 +3714,13 @@ mod tests {
         std::fs::remove_file(checkpointed.join("area.log")).unwrap();
         let reopened = FileArea::open(&checkpointed, u64::MAX).unwrap();
         assert_eq!(reopened.get_inline(&key(1)).unwrap(), b"a closed file");
-        assert_eq!(reopened.find_chunk(&[3; 32]).unwrap().key, key(2));
+        assert_eq!(
+            reopened
+                .find_chunk(blake3::hash(&[9; 4096]).as_bytes())
+                .unwrap()
+                .key,
+            key(2)
+        );
     }
 
     /// A store's commits go on while a checkpoint writes the log into the database, and every

@@ -21,9 +21,19 @@
 //! they held into the database in one transaction that waits for the disk, and removes them.
 //! Opening the area applies the segments in order and then `area.log`, and checkpoints them.
 //!
+//! Ordering syncs cannot keep a commit made after the barrier's seal from reaching the disk
+//! before the bytes it names: the kernel writes a page of the log back whenever it likes, and a
+//! power loss may then leave a pack or entry file at its length with a hole of zeros inside. So a
+//! frame naming bytes not on the disk yet says so, and a barrier that synced the bytes the
+//! frames of a segment name renames it `area.log.<n>.synced`. Opening the area checks the bytes
+//! the other such frames name (those of `area.log` and of segments no barrier finished) against
+//! their chunks' hashes ([`Logged::unsure`]): what it reads costs the commits since the last
+//! barrier, not the area's size.
+//!
 //! A frame is the length of its writes, a checksum of them and the writes: a frame cut off by a
 //! kill in the middle of its `write`, or not whole on disk, ends the log there. An append that
-//! fails is cut off again before the next one, so it never hides the frames after it.
+//! fails is cut off again before the next one, so it never hides the frames after it. The
+//! length's top bit says the frame named bytes not on the disk when it was appended.
 
 use std::borrow::Cow;
 use std::fs::{File, OpenOptions};
@@ -68,6 +78,8 @@ const PACKED: u8 = 10;
 
 /// A frame's length and checksum before its writes.
 const HEADER: usize = 8;
+/// Set in a frame's length when its writes name bytes not on the disk yet.
+const NAMES_UNSYNCED: u32 = 1 << 31;
 
 impl Write<'_> {
     /// The inline blobs this write removes.
@@ -298,22 +310,51 @@ fn segment_name(n: u64) -> String {
     format!("{LOG}.{n:016x}")
 }
 
+/// What segment `n` is renamed to once a barrier synced every byte its frames name.
+const SYNCED: &str = ".synced";
+
+/// A sealed segment on disk.
+struct Segment {
+    n: u64,
+    path: PathBuf,
+    /// Whether a barrier synced the bytes its frames name.
+    synced: bool,
+}
+
 /// The log's sealed segments under `dir`, oldest first.
-fn segments(dir: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
+fn segments(dir: &Path) -> io::Result<Vec<Segment>> {
     let mut segments = Vec::new();
     for file in std::fs::read_dir(dir)? {
         let file = file?;
-        let number = file
-            .file_name()
+        let name = file.file_name();
+        let Some(rest) = name
             .to_str()
             .and_then(|name| name.strip_prefix(LOG)?.strip_prefix('.'))
-            .and_then(|n| u64::from_str_radix(n, 16).ok());
-        if let Some(n) = number {
-            segments.push((n, file.path()));
+        else {
+            continue;
+        };
+        let (number, synced) = rest
+            .strip_suffix(SYNCED)
+            .map_or((rest, false), |number| (number, true));
+        if let Ok(n) = u64::from_str_radix(number, 16) {
+            segments.push(Segment {
+                n,
+                path: file.path(),
+                synced,
+            });
         }
     }
-    segments.sort_unstable_by_key(|(n, _)| *n);
+    segments.sort_unstable_by_key(|segment| segment.n);
     Ok(segments)
+}
+
+/// A write the log holds.
+#[derive(Debug)]
+pub(super) struct Logged {
+    pub(super) write: Write<'static>,
+    /// Whether it names bytes no barrier is known to have synced: it was appended naming bytes
+    /// not on the disk, and no barrier marked its segment synced since.
+    pub(super) unsure: bool,
 }
 
 /// The log of an area kept under one directory: the file commits are appended to, and the
@@ -343,6 +384,10 @@ pub(super) struct CommitLog {
     names_unsynced: bool,
     /// The segments a checkpoint is writing into the database: every one numbered below this.
     checkpointing_below: Option<u64>,
+    /// Segments sealed that no barrier marked synced yet, oldest first.
+    unmarked: Vec<u64>,
+    /// Every segment numbered below this is gone: a checkpoint wrote it into the database.
+    removed_below: u64,
 }
 
 /// What a sync of the file appended to flushes: the file as it stood, and how far it reached.
@@ -376,7 +421,7 @@ impl CommitLog {
         let len = file.metadata()?.len();
         let next_segment = segments(dir)?
             .last()
-            .map_or(0, |(n, _)| n.saturating_add(1));
+            .map_or(0, |segment| segment.n.saturating_add(1));
         Ok(Self {
             dir: dir.to_path_buf(),
             file: Arc::new(file),
@@ -391,17 +436,19 @@ impl CommitLog {
             unsynced_segments: Vec::new(),
             names_unsynced: false,
             checkpointing_below: None,
+            unmarked: Vec::new(),
+            removed_below: 0,
         })
     }
 
     /// The writes the log holds, its segments' first, in the order they were committed, each
     /// file's up to its first frame that is not whole.
-    pub(super) fn read(&self) -> io::Result<Vec<Write<'static>>> {
+    pub(super) fn read(&self) -> io::Result<Vec<Logged>> {
         let mut writes = Vec::new();
-        for (_, path) in segments(&self.dir)? {
-            writes.extend(read_frames(&path)?);
+        for segment in segments(&self.dir)? {
+            writes.extend(read_frames(&segment.path, !segment.synced)?);
         }
-        writes.extend(read_frames(&self.dir.join(LOG))?);
+        writes.extend(read_frames(&self.dir.join(LOG), true)?);
         Ok(writes)
     }
 
@@ -458,6 +505,7 @@ impl CommitLog {
         if self.synced < self.len || self.syncing > 0 {
             self.unsynced_segments.push((self.next_segment, sealed));
         }
+        self.unmarked.push(self.next_segment);
         self.next_segment = self.next_segment.saturating_add(1);
         self.sealed = self.sealed.saturating_add(1);
         self.len = 0;
@@ -485,6 +533,38 @@ impl CommitLog {
         self.names_unsynced |= names;
     }
 
+    /// The sealed segments no barrier marked synced, for one to mark once it synced the bytes
+    /// their frames name ([`Self::mark_synced`]): every frame of them was appended before this,
+    /// so the bytes it names were taken by this barrier or an earlier one.
+    pub(super) fn take_unmarked(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.unmarked)
+    }
+
+    /// Segments [`Self::take_unmarked`] took that a barrier did not mark.
+    pub(super) fn unmarked_again(&mut self, segments: Vec<u64>) {
+        let later = std::mem::replace(&mut self.unmarked, segments);
+        self.unmarked.extend(later);
+    }
+
+    /// Mark `segments` synced: the bytes their frames name are on the disk, so opening the
+    /// area does not check them. A rename is a name only: it is on the disk once the directory
+    /// is synced, and until then opening checks the segment. Answers whether it renamed any.
+    pub(super) fn mark_synced(&self, segments: &[u64]) -> io::Result<bool> {
+        let mut renamed = false;
+        // A segment a checkpoint removed stays gone: this runs under the log's lock, which a
+        // checkpoint removes segments under, so none comes back under the other name.
+        for &n in segments.iter().filter(|&&n| n >= self.removed_below) {
+            let name = segment_name(n);
+            let marked = format!("{name}{SYNCED}");
+            match std::fs::rename(self.dir.join(&name), self.dir.join(marked)) {
+                Ok(()) => renamed = true,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(renamed)
+    }
+
     /// Set the log aside for a checkpoint: everything committed so far is in segments the
     /// checkpoint writes into the database, and commits go on in a new file.
     pub(super) fn set_aside(&mut self) -> io::Result<()> {
@@ -503,23 +583,26 @@ impl CommitLog {
             return Ok(());
         };
         self.unsynced_segments.retain(|(n, _)| *n >= below);
-        for (n, path) in segments(&self.dir)? {
-            if n >= below {
+        self.unmarked.retain(|n| *n >= below);
+        for segment in segments(&self.dir)? {
+            if segment.n >= below {
                 break;
             }
-            match std::fs::remove_file(path) {
+            match std::fs::remove_file(segment.path) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}
             }
         }
+        self.removed_below = self.removed_below.max(below);
         self.checkpointing_below = None;
         Ok(())
     }
 }
 
 /// The writes the log at `path` holds, up to its first frame that is not whole; none when there
-/// is no such log.
-fn read_frames(path: &Path) -> io::Result<Vec<Write<'static>>> {
+/// is no such log. One that named bytes not on the disk when it was appended is unsure while
+/// no barrier marked the file synced (`unsynced`).
+fn read_frames(path: &Path, unsynced: bool) -> io::Result<Vec<Logged>> {
     let mut bytes = Vec::new();
     match File::open(path) {
         Ok(mut file) => drop(file.read_to_end(&mut bytes)?),
@@ -533,7 +616,9 @@ fn read_frames(path: &Path) -> io::Result<Vec<Write<'static>>> {
         .and_then(<[u8]>::split_first_chunk::<HEADER>)
     {
         let (len, sum) = header.split_at(4);
-        let len = u32::from_le_bytes(len.try_into().unwrap_or_default()) as usize;
+        let len = u32::from_le_bytes(len.try_into().unwrap_or_default());
+        let names_unsynced = len & NAMES_UNSYNCED != 0;
+        let len = (len & !NAMES_UNSYNCED) as usize;
         let Some(frame) = after.get(..len) else {
             break;
         };
@@ -544,16 +629,23 @@ fn read_frames(path: &Path) -> io::Result<Vec<Write<'static>>> {
         let Some(write) = Write::decode(&mut reader) else {
             break;
         };
-        writes.push(write);
+        writes.push(Logged {
+            write,
+            unsure: names_unsynced && unsynced,
+        });
         at = at.saturating_add(HEADER).saturating_add(len);
     }
     Ok(writes)
 }
 
 impl CommitLog {
-    /// Adds `write` to the log, in one `write` of the file. Where in the log each inline blob's
-    /// bytes are, in the order the write lists them.
-    pub(super) fn append(&mut self, write: &Write<'_>) -> io::Result<Vec<u64>> {
+    /// Adds `write` to the log, in one `write` of the file, noting whether it `names_unsynced`
+    /// bytes. Where in the log each inline blob's bytes are, in the order the write lists them.
+    pub(super) fn append(
+        &mut self,
+        write: &Write<'_>,
+        names_unsynced: bool,
+    ) -> io::Result<Vec<u64>> {
         // The writes are encoded once, straight after room for the frame's header, which is
         // filled in once their length and checksum are known: a blob's bytes are copied once.
         let mut frame = Vec::with_capacity(HEADER.saturating_add(write.encoded_len()));
@@ -562,10 +654,17 @@ impl CommitLog {
         write.encode(&mut frame, &mut inline_at);
         let (header, writes) = frame.split_at_mut(HEADER);
         let len = u32::try_from(writes.len())
-            .map_err(|_| io::Error::other("a commit too large for the log"))?;
+            .ok()
+            .filter(|len| len & NAMES_UNSYNCED == 0)
+            .ok_or_else(|| io::Error::other("a commit too large for the log"))?;
         let sum = checksum(writes);
         let (at_len, at_sum) = header.split_at_mut(4);
-        at_len.copy_from_slice(&len.to_le_bytes());
+        let flagged = if names_unsynced {
+            len | NAMES_UNSYNCED
+        } else {
+            len
+        };
+        at_len.copy_from_slice(&flagged.to_le_bytes());
         at_sum.copy_from_slice(&sum);
         if let Err(error) = (&*self.file).write_all(&frame) {
             // Whatever part of the frame got out is cut off again: a frame after it would read as
@@ -624,6 +723,7 @@ impl CommitLog {
         self.frames = 0;
         self.sealed = 0;
         self.unsynced_segments.clear();
+        self.unmarked.clear();
         Ok(())
     }
 }
@@ -653,16 +753,49 @@ mod tests {
         ]
     }
 
+    fn read(log: &CommitLog) -> Vec<Write<'static>> {
+        log.read()
+            .unwrap()
+            .into_iter()
+            .map(|logged| logged.write)
+            .collect()
+    }
+
     #[test]
     fn every_write_reads_back_in_order() {
         let dir = tempfile::tempdir().unwrap();
         let mut log = CommitLog::open(dir.path()).unwrap();
         for write in writes() {
-            log.append(&write).unwrap();
+            log.append(&write, false).unwrap();
         }
+        assert_eq!(read(&CommitLog::open(dir.path()).unwrap()), writes());
+    }
+
+    /// A frame naming bytes not on the disk is unsure until a barrier marks its segment synced.
+    #[test]
+    fn a_frame_naming_unsynced_bytes_is_unsure_until_its_segment_is_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = CommitLog::open(dir.path()).unwrap();
+        let unsure = |log: &CommitLog| -> Vec<bool> {
+            log.read().unwrap().iter().map(|l| l.unsure).collect()
+        };
+        log.append(&writes()[0], true).unwrap();
+        log.append(&writes()[1], false).unwrap();
+        assert_eq!(unsure(&log), [true, false]);
+        log.seal().unwrap();
+        log.append(&writes()[2], true).unwrap();
+        assert_eq!(unsure(&log), [true, false, true]);
+        let marks = log.take_unmarked();
+        assert!(log.mark_synced(&marks).unwrap());
         assert_eq!(
-            CommitLog::open(dir.path()).unwrap().read().unwrap(),
-            writes()
+            unsure(&CommitLog::open(dir.path()).unwrap()),
+            [false, false, true],
+            "the segment marked synced is sure; what was appended after its seal is not"
+        );
+        assert_eq!(
+            read(&CommitLog::open(dir.path()).unwrap()),
+            writes()[..3],
+            "a marked segment is still read, in order"
         );
     }
 
@@ -673,29 +806,29 @@ mod tests {
         let mut last = 0;
         for write in writes() {
             last = usize::try_from(log.len()).unwrap();
-            log.append(&write).unwrap();
+            log.append(&write, false).unwrap();
         }
         let whole = std::fs::read(dir.path().join("area.log")).unwrap();
         let cut = last + HEADER + 1;
         std::fs::write(dir.path().join("area.log"), &whole[..cut]).unwrap();
-        let read = CommitLog::open(dir.path()).unwrap().read().unwrap();
-        assert_eq!(read, writes()[..writes().len() - 1]);
+        let back = read(&CommitLog::open(dir.path()).unwrap());
+        assert_eq!(back, writes()[..writes().len() - 1]);
         // A frame whose bytes are not the ones written (a page never written) ends it too.
         let mut damaged = whole;
         damaged[last + HEADER] ^= 0xff;
         std::fs::write(dir.path().join("area.log"), &damaged).unwrap();
-        let read = CommitLog::open(dir.path()).unwrap().read().unwrap();
-        assert_eq!(read.len(), writes().len() - 1);
+        let back = read(&CommitLog::open(dir.path()).unwrap());
+        assert_eq!(back.len(), writes().len() - 1);
     }
 
     #[test]
     fn a_cleared_log_holds_nothing_and_takes_new_writes() {
         let dir = tempfile::tempdir().unwrap();
         let mut log = CommitLog::open(dir.path()).unwrap();
-        log.append(&writes()[0]).unwrap();
+        log.append(&writes()[0], false).unwrap();
         log.clear().unwrap();
         assert_eq!(log.len(), 0);
-        log.append(&writes()[1]).unwrap();
-        assert_eq!(log.read().unwrap(), vec![writes()[1].clone()]);
+        log.append(&writes()[1], false).unwrap();
+        assert_eq!(read(&log), vec![writes()[1].clone()]);
     }
 }
