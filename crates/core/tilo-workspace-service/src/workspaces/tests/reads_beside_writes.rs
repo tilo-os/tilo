@@ -279,22 +279,20 @@ async fn a_store_read_waits_for_a_write_off_the_asking_thread() {
         read_on, asking,
         "a read asked on the broker's thread is made off it"
     );
+    // The write holds the store here while this thread runs on: the read is asked on this thread
+    // and made on the reads threads, where it waits for the write. Asking it once does not
+    // answer it, and nothing else is polled until the hold lets go, so no task of the service
+    // can reach the store on this thread behind the write.
     let held = reading.store.lock();
-    let read = tokio::spawn({
-        let (workspaces, store) = (workspaces.clone(), Arc::clone(&reading.store));
-        async move { workspaces.read_held_store(&store, notes).await }
-    });
-    // The asking thread's runtime runs on while the read waits: this sleep ends.
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let mut read = Box::pin(workspaces.read_held_store(&reading.store, notes));
     assert!(
-        !read.is_finished(),
+        futures::poll!(read.as_mut()).is_pending(),
         "the read waits for the write that holds the store"
     );
     drop(held);
     let read = tokio::time::timeout(std::time::Duration::from_secs(10), read)
         .await
-        .expect("the read is answered once the write lets go")
-        .unwrap();
+        .expect("the read is answered once the write lets go");
     assert_eq!(read, 1);
     server.shutdown().await;
 }
