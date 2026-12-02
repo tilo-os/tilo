@@ -47,7 +47,9 @@ Options:
   --state DIR         state directory (default: $XDG_STATE_HOME/tilo-nested);
                       the desktop, identity and apps survive restarts there
   --fresh             forget workspaces and open windows; keep identity and apps
-  --reset-identity    discard the throwaway identity and mint a new one
+  --reset-identity    discard the throwaway identity and its workspaces and
+                      mint a new one; --prepare-only ignores it, and a failed
+                      build leaves it reset
   --no-build          run the last build (target/nested-session) as it is
   --software          render on the CPU (lavapipe) and never open the GPU
   --ready FILE        write the session's control socket, runtime and state
@@ -97,7 +99,9 @@ Options:
                       so each worktree has its own session; tilo-control run
                       anywhere in the worktree reaches it)
   --fresh             forget workspaces and open windows; keep identity and apps
-  --reset-identity    discard the throwaway identity and mint a new one
+  --reset-identity    discard the throwaway identity and its workspaces and
+                      mint a new one; --prepare-only ignores it, and a failed
+                      build leaves it reset
   --no-build          run the last build (target/nested-session) as it is
   --gpu               render on this machine's GPU instead of the CPU
   --ready FILE        write {control, runtime, state, bin} to FILE as JSON once
@@ -250,7 +254,7 @@ pub fn build_dir(repo: &Path) -> PathBuf {
 }
 
 /// nested-session.sh with `options`, writing its readiness to `ready`.
-pub fn script(repo: &Path, options: &Options, ready: &Path, build: bool) -> Command {
+pub fn script(repo: &Path, options: &Options, ready: &Path, build: bool, first: bool) -> Command {
     let mut command = crate::bash();
     command
         .arg(repo.join("dist/dev/nested-session.sh"))
@@ -258,7 +262,17 @@ pub fn script(repo: &Path, options: &Options, ready: &Path, build: bool) -> Comm
         .arg(&options.state)
         .arg("--ready")
         .arg(ready)
-        .args(&options.script);
+        // `--reset-identity` and `--fresh-desktop` are one start's: a restart on a new build
+        // keeps the person the first start made.
+        .args(
+            options
+                .script
+                .iter()
+                .filter(|arg| {
+                    first || !matches!(arg.as_str(), "--reset-identity" | "--fresh-desktop")
+                })
+                .map(String::as_str),
+        );
     if !build {
         command.arg("--no-build");
     }
@@ -324,9 +338,10 @@ fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
     }
     let starting = options.state.join(STARTING_FILE);
     let mut build = options.build;
+    let mut first = true;
     loop {
         let _ = std::fs::remove_file(&starting);
-        let mut child = started(repo, options, &starting, build)?;
+        let mut child = started(repo, options, &starting, build, first)?;
         // A build and first install take minutes; a session that never answers says why in its log.
         match wait_ready(&mut child, &starting, Duration::from_secs(3 * 3600)) {
             Ok(text) => {
@@ -368,6 +383,7 @@ fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
             let _ = std::fs::remove_file(&ready);
             check::stop_group(&mut child);
             build = false;
+            first = false;
             continue;
         };
         return Ok(status
@@ -470,8 +486,14 @@ fn drawn_window(windows: &str, app: &str) -> Option<bool> {
 /// (a restart stops the group) and ends when this process does: its stdin is a pipe only this
 /// process writes, and the script ends the session when that pipe closes
 /// (`--until-stdin-closes`), so a runner killed outright leaves no session behind.
-fn started(repo: &Path, options: &Options, ready: &Path, build: bool) -> Result<Child, String> {
-    let mut command = script(repo, options, ready, build);
+fn started(
+    repo: &Path,
+    options: &Options,
+    ready: &Path,
+    build: bool,
+    first: bool,
+) -> Result<Child, String> {
+    let mut command = script(repo, options, ready, build, first);
     // A desktop stays in this terminal's process group, which Ctrl-C stops as a whole.
     if options.mode == Mode::Headless {
         command.stdin(std::process::Stdio::piped());
@@ -518,7 +540,30 @@ fn reach(options: &Options, ready: &str, took: Duration) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::drawn_window;
+    use super::{Mode, Options, drawn_window, script};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_restart_keeps_the_person_the_first_start_reset_to() {
+        let options = Options {
+            mode: Mode::Headless,
+            state: PathBuf::new(),
+            build: false,
+            check: false,
+            ready: None,
+            apps: None,
+            script: vec!["--reset-identity".into(), "--apps".into(), "notes".into()],
+            session: Vec::new(),
+        };
+        let has = |first: bool, flag: &str| {
+            script(Path::new(""), &options, Path::new(""), false, first)
+                .get_args()
+                .any(|arg| arg == flag)
+        };
+        assert!(has(true, "--reset-identity"));
+        assert!(!has(false, "--reset-identity"));
+        assert!(has(false, "notes"));
+    }
 
     #[test]
     fn an_apps_window_is_found_by_its_name_and_drawn_once_it_has_a_frame() {

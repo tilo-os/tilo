@@ -12,6 +12,9 @@
 #   tools/dev/headless.sh shot FILE            a PNG of the session's screen, brought here
 #   tools/dev/headless.sh status | log | down
 #
+# `up --reset-identity` starts a new person in a fresh workspace: apps installed in the state
+# stay and `--apps` adds to them, `--prepare-only` ignores the flag, and a build that fails leaves
+# the reset done. `dist/dev/nested-session.sh --help` says the rest.
 # TILO_DEV_EXEC is the command that runs a program in this checkout's copy on the build server,
 # in the same container and target directory every call (a cargo drop-in's `exec`, given as a
 # prefix such as `my-exec --`); each call sees the checkout as it is now. Unset, everything runs

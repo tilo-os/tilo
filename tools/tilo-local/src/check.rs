@@ -511,7 +511,7 @@ fn launch(
             .args(["--die-with-parent", "--", "bash"]);
         command
     };
-    let script = session::script(repo, options, ready, false);
+    let script = session::script(repo, options, ready, false, true);
     command.args(script.get_args());
     for (key, value) in script.get_envs() {
         match value {

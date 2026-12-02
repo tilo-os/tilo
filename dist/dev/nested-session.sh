@@ -33,8 +33,12 @@
 #   --no-build         use the last build in target/nested-session (or in
 #                      $TILO_NESTED_SESSION_BUILD, where a check hands its
 #                      build over in a read-only tree)
-#   --prepare-only     build and install, then exit without starting the session
-#   --reset-identity   discard the development identity and found a new one
+#   --prepare-only     build, install and exit; --reset-identity is ignored
+#   --reset-identity   discard the development person with their workspaces and
+#                      found a new one: the new person's workspace starts fresh.
+#                      Apps already installed in this state stay installed; --apps
+#                      adds to them. A build that fails after the reset leaves
+#                      the state reset: the next start founds a new person.
 #   --fresh-desktop    forget workspaces and open windows; keep identity and apps
 #   --headless         run without a window on the offscreen backend, for
 #                      scripted runs driven only through tilo-control. Its
@@ -182,7 +186,23 @@ if ((!headless && !print_runtime && !prepare_only)); then
 fi
 
 state=$(realpath -m "$state")
-[[ $state != "$HOME" && $state != / ]] || die "refusing state directory $state"
+[[ $state != / ]] || die "refusing state directory $state"
+# A state directory this session keeps its own XDG tree in is not the caller's: a start removes
+# fonts, bin and system below it. Refuse the caller's configuration, data, state or cache, a
+# parent of one, or a Tilo tree containing it.
+for base in ${HOME:+"$HOME/.config" "$HOME/.local/share" "$HOME/.local/state" "$HOME/.cache"} \
+            "${XDG_CONFIG_HOME:-}" "${XDG_DATA_HOME:-}" "${XDG_STATE_HOME:-}" "${XDG_CACHE_HOME:-}"; do
+    [[ -n $base ]] || continue
+    base=$(realpath -m "$base")
+    # A caller naming the trees the session re-exports (a CI seat does) is the session's own.
+    case $base in
+        "$state"/config|"$state"/data|"$state"/state|"$state"/cache|"$state"/home|"$state"/home/*) continue ;;
+    esac
+    [[ $base != "$state" && $base != "$state"/* ]] \
+        || die "refusing state directory $state: it holds the caller's $base"
+    [[ $state != "$base/tilo" && $state != "$base/tilo"/* ]] \
+        || die "refusing state directory $state: it is inside the person's own $base/tilo"
+done
 # The compositor's own runtime directory: private sockets, services and the
 # control socket, under a login runtime directory so it stays on tmpfs and
 # per-user. Never under the state directory: a unix socket's path holds 108
@@ -269,9 +289,32 @@ else
     export DBUS_SYSTEM_BUS_ADDRESS=unix:path=$runtime/no-system-bus
 fi
 
-for tool in jq bwrap readelf python3 sha256sum; do
-    command -v "$tool" >/dev/null || die "$tool is required on PATH"
-done
+# A live session is checked before anything is discarded.
+pidfile=$state/session.pid
+if [[ -f $pidfile ]] && kill -0 "$(<"$pidfile")" 2>/dev/null; then
+    die "a nested session for $state is already running (pid $(<"$pidfile"))"
+fi
+
+# `--reset-identity` discards the development person and founds a new one before the build;
+# `--prepare-only` ignores it, and a build that then fails leaves the reset done.
+if ((reset_identity)) && ((!prepare_only)); then
+    [[ $state != /var/lib/tilo && $state != /var/lib/tilo/* && /var/lib/tilo != "$state"/* ]] \
+        || die "refusing state directory $state: it is the machine's own person store"
+    if [[ ${TILO_SESSION_MACHINE_DAEMON:-} == 1 || ${TILO_SESSION_MACHINE_FILES:-} == 1 ]]; then
+        die "--reset-identity cannot start a new person here: the machine serves this computer's \
+device daemon or Files, and the person is in /var/lib/tilo. Run the session as its own device, \
+with TILO_SESSION_MACHINE_DAEMON and TILO_SESSION_MACHINE_FILES unset."
+    fi
+    say "discarding the development identity and its workspaces"
+    # shellcheck source=dist/dev/session-reset.sh
+    . "$repo_root/dist/dev/session-reset.sh"
+    discard_person_in "$state"
+elif ((!prepare_only)) && compgen -G "$state/identity/device/certs/*.bin" >/dev/null; then
+    say "keeping the identity already in $state/identity"
+fi
+
+mkdir -p "$state"
+chmod 700 "$state"
 
 # An app name is a directory under apps/ (a thin app this build carries) or
 # under apps/tl (a tilolang package, built into its signed package below from
@@ -301,12 +344,9 @@ for app in $apps; do
     fi
 done
 
-mkdir -p "$state"
-chmod 700 "$state"
-pidfile=$state/session.pid
-if [[ -f $pidfile ]] && kill -0 "$(<"$pidfile")" 2>/dev/null; then
-    die "a nested session for $state is already running (pid $(<"$pidfile"))"
-fi
+for tool in jq bwrap readelf python3 sha256sum; do
+    command -v "$tool" >/dev/null || die "$tool is required on PATH"
+done
 
 # --- 1. Build -------------------------------------------------------------------
 # One build (nested-session-build.sh) makes the host programs, the thin apps
@@ -1033,23 +1073,6 @@ if ((fresh_desktop)); then
     say "forgetting the saved desktop"
     rm -rf "$XDG_CONFIG_HOME"/tilo/state.json "$XDG_CONFIG_HOME"/tilo/state.json.* \
         "$XDG_CONFIG_HOME"/tilo/state.owner.json "$XDG_CONFIG_HOME"/tilo/state.automerge*
-fi
-
-# A state directory the caller filled with a real identity keeps it: the two trees a session reads
-# it from (`TILO_IDENTITY_ROOT`, holding `device/certs/*.bin`) are the person's. `--reset-identity`
-# discards the development person and their desktop; the device daemon founds a new one below.
-identity_dir=$XDG_CONFIG_HOME/tilo/identity
-if ((reset_identity)); then
-    # A new identity is a new person: the workspace the old one owns belongs to
-    # someone else now.
-    say "discarding the development identity and its desktop"
-    rm -rf "$identity_dir" "$TILO_IDENTITY_ROOT" "$state/secrets" "$HOME/.local/state/tilo/runtime" \
-        "$XDG_CONFIG_HOME"/tilo/state.json "$XDG_CONFIG_HOME"/tilo/state.json.* \
-        "$XDG_CONFIG_HOME"/tilo/state.owner.json "$XDG_CONFIG_HOME"/tilo/state.automerge*
-    mkdir -p "$TILO_IDENTITY_ROOT"
-    mkdir -m 700 "$state/secrets"
-elif compgen -G "$TILO_IDENTITY_ROOT/device/certs/*.bin" >/dev/null; then
-    say "keeping the identity already in $TILO_IDENTITY_ROOT"
 fi
 
 # This computer's device daemon, started first, as the person's own service starts it: it keeps
