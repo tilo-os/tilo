@@ -95,6 +95,14 @@ pub struct Rendered {
     pub spot: Option<(crate::value::ResourceRef, [f64; 6])>,
 }
 
+/// Whether a boundary drew the waiting state for a reading on its way
+/// ([`Core::render_boundary_waiting`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Waited {
+    Yes,
+    No,
+}
+
 pub(crate) struct Acc {
     pub reads: Vec<(String, String)>,
     pub colls: Vec<CollSeen>,
@@ -496,6 +504,9 @@ impl Core {
     /// Only a view *call* gets that: the boundary of a window's own root view is the window
     /// itself, and a fault in it must reach the caller (the window's host says the app could
     /// not be drawn), never stand in as a page that could not be shown.
+    ///
+    /// Whether it drew the waiting state comes with it: a boundary that showed its content
+    /// before keeps it while a run again waits ([`crate::live`]).
     pub(crate) fn render_boundary_waiting(
         &self,
         key: &str,
@@ -503,23 +514,23 @@ impl Core {
         args: &[Value],
         offer: Offer<'_>,
         scoped: Option<Scoped<'_, '_>>,
-    ) -> Result<Rendered, RuntimeError> {
+    ) -> Result<(Rendered, Waited), RuntimeError> {
         let is_root = key.is_empty();
         match self.render_boundary(target, args, offer, None, scoped) {
             Ok(rendered) => {
                 if !is_root {
                     self.failed_views.borrow_mut().cleared(key);
                 }
-                Ok(rendered)
+                Ok((rendered, Waited::No))
             }
-            Err(error) if self.read_waited(&error) => Ok(self.waiting_rendered(key)),
+            Err(error) if self.read_waited(&error) => Ok((self.waiting_rendered(key), Waited::Yes)),
             Err(error) if crate::store::unanswered(&error.to_string()) => {
-                Ok(self.unanswered_rendered(key))
+                Ok((self.unanswered_rendered(key), Waited::No))
             }
             Err(error) if is_root => Err(error),
             Err(RuntimeError::ViewFailed(failure)) => {
                 self.failed_views.borrow_mut().note(key, (*failure).clone());
-                Ok(self.failed_rendered(key, &failure))
+                Ok((self.failed_rendered(key, &failure), Waited::No))
             }
             // A call whose own view failed when it ran: its export is the view it named, and
             // its failure is that call's, not the screen's.
@@ -531,7 +542,7 @@ impl Core {
                     reason: error.to_string(),
                 };
                 self.failed_views.borrow_mut().note(key, failure.clone());
-                Ok(self.failed_rendered(key, &failure))
+                Ok((self.failed_rendered(key, &failure), Waited::No))
             }
         }
     }

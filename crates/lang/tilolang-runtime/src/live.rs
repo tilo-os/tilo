@@ -1297,12 +1297,28 @@ impl Live {
 
     /// Run boundary `id` and build its tree, re-running only the view calls inside it that
     /// changed. Returns the tree; the boundary's record is updated.
+    fn render(&mut self, core: &Rc<Core>, id: BoundId) -> Result<UiNode, RuntimeError> {
+        self.render_again(core, id, false)?
+            .ok_or_else(|| RuntimeError::Package("a first render kept nothing".into()))
+    }
+
+    /// [`Self::render`], for a boundary that may have drawn its content before (`again`): when
+    /// its run waits on a reading on its way, what it drew stands, and the boundary runs again
+    /// when the reading comes. `None` then: its tree is the one it has. A person's hand on what
+    /// it drew (a window's bar they carry, a field they type in) stays there, rather than the
+    /// screen flashing to its waiting state and back each time a write of theirs moves the
+    /// records it reads.
     #[allow(
         clippy::too_many_lines,
         reason = "one boundary's whole pass, in the order its parts must be taken: the render, \
                   the calls that left, the record it replaces and the index it updates"
     )]
-    fn render(&mut self, core: &Rc<Core>, id: BoundId) -> Result<UiNode, RuntimeError> {
+    fn render_again(
+        &mut self,
+        core: &Rc<Core>,
+        id: BoundId,
+        again: bool,
+    ) -> Result<Option<UiNode>, RuntimeError> {
         // No render holds the window for the store: a tree drawn after the first waits a
         // render's own patience for what it reads, then draws what the device did not answer
         // while the rest of the screen stands (see [`crate::store::drawing_view`]).
@@ -1366,6 +1382,14 @@ impl Live {
         let Builder {
             old, new, loops, ..
         } = builder;
+        if again
+            && let Ok((waiting, crate::render::Waited::Yes)) = &rendered
+            && self.bound(id).is_some_and(|b| b.rendered)
+        {
+            self.keep_drawn(id, &old_children, &new, waiting);
+            return Ok(None);
+        }
+        let rendered = rendered.map(|(rendered, _)| rendered);
         for list in held {
             if !self.row_changes.contains_key(&list) {
                 self.remove_list(&list);
@@ -1421,7 +1445,33 @@ impl Live {
             }
         }
         self.dirty.remove(id);
-        Ok(root)
+        Ok(Some(root))
+    }
+
+    /// The boundary `id` drew its content, and its run again waits on a reading on its way
+    /// (`waiting`, the waiting state it would draw): what the run built before it waited goes
+    /// (the calls of `made` not among the boundary's `drawn` ones), the calls it drew before
+    /// stand, and it runs again on what wakes a waiting view.
+    fn keep_drawn(
+        &mut self,
+        id: BoundId,
+        drawn: &[BoundId],
+        made: &[BoundId],
+        waiting: &crate::render::Rendered,
+    ) {
+        for call in made.iter().filter(|call| !drawn.contains(call)) {
+            self.drop_bound(*call);
+        }
+        if let Some(mut b) = self.bounds.get_mut(id).and_then(Option::take) {
+            self.index.remove(id, &b);
+            b.state_reads.extend(waiting.state_reads.iter().cloned());
+            b.state_seen.extend(waiting.state_seen.iter().cloned());
+            self.index.add(id, &b);
+            if let Some(slot) = self.bounds.get_mut(id) {
+                *slot = Some(b);
+            }
+        }
+        self.dirty.remove(id);
     }
 
     /// The virtual lists the boundary `id` holds. One its next render no longer builds left the
@@ -1756,10 +1806,16 @@ impl Live {
         self.row_changes.clear();
         let rendered = {
             let _phase = tilo_resource::profiling::Phase::start("tl.view.render");
-            self.render(core, id)
+            self.render_again(core, id, true)
         };
         let new_content = match rendered {
-            Ok(tree) => tree,
+            Ok(Some(tree)) => tree,
+            // It waits on a reading, and what it drew stands until that comes.
+            Ok(None) => {
+                self.row_changes.clear();
+                self.reused.clear();
+                return Ok(());
+            }
             Err(e) => {
                 self.dirty.remove(id);
                 self.row_changes.clear();

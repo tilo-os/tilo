@@ -231,15 +231,14 @@ view layout(a: Layout) {
 default view layout for Layout
 "#;
 
-/// The workspace's strip holds a place, and the store has not answered the filtered listings the
-/// view reads when it first runs: the view waits rather than offering the start cards of an empty
-/// workspace, and shows the window once the store answers.
-#[test]
-fn a_filtered_listing_the_store_has_not_answered_waits_rather_than_reading_empty() {
+/// A host over a store that answers listings as on their way while it holds them (only the
+/// narrowed ones, with `narrowed_only`), with [`SHELL_LIKE`] loaded and its workspace's strip
+/// holding a place.
+fn shell_like(narrowed_only: bool) -> (Rc<Held>, Host) {
     let held = Rc::new(Held {
         inner: Rc::new(tilo_resource_store::LocalPort::in_memory()),
         holding: Cell::new(false),
-        narrowed_only: true,
+        narrowed_only,
         asked_narrowed: Cell::new(false),
     });
     let store = ResourceStore::new(Rc::clone(&held) as Rc<dyn tilo_resource_store::Port>);
@@ -295,6 +294,15 @@ fn a_filtered_listing_the_store_has_not_answered_waits_rather_than_reading_empty
         )
         .expect("the strip and its place are written");
 
+    (held, host)
+}
+
+/// The workspace's strip holds a place, and the store has not answered the filtered listings the
+/// view reads when it first runs: the view waits rather than offering the start cards of an empty
+/// workspace, and shows the window once the store answers.
+#[test]
+fn a_filtered_listing_the_store_has_not_answered_waits_rather_than_reading_empty() {
+    let (held, host) = shell_like(true);
     held.holding.set(true);
     let mut view = host
         .open_main("test.strips")
@@ -317,5 +325,44 @@ fn a_filtered_listing_the_store_has_not_answered_waits_rather_than_reading_empty
     assert!(
         answered.iter().any(|text| text == "A window stands"),
         "the workspace's window shows once the store answers: {answered:?}"
+    );
+}
+
+/// A view that shows the workspace's window and runs again while the store re-reads what it
+/// reads (the shell after its own write came back as a move of its record) keeps showing the
+/// window until the store answers: what the person sees, and a window bar they are carrying,
+/// never flashes to the waiting state and back.
+#[test]
+fn a_view_that_showed_its_content_keeps_it_while_a_run_again_waits() {
+    let (held, host) = shell_like(false);
+    let mut view = host
+        .open_main("test.strips")
+        .expect("the layout's view opens");
+    let drawn = view.tree().clone();
+    assert!(
+        shown(&drawn).iter().any(|text| text == "A window stands"),
+        "the window shows: {:?}",
+        shown(&drawn)
+    );
+
+    held.holding.set(true);
+    host.store().moved();
+    view.poll_patches().expect("the view runs again");
+    assert_eq!(
+        view.tree(),
+        &drawn,
+        "the window stands while the store re-reads the layout"
+    );
+
+    held.holding.set(false);
+    host.runtime().store_answered();
+    view.poll_patches()
+        .expect("the view runs again once the store answers");
+    assert!(
+        shown(view.tree())
+            .iter()
+            .any(|text| text == "A window stands"),
+        "the window shows after the store answers: {:?}",
+        shown(view.tree())
     );
 }

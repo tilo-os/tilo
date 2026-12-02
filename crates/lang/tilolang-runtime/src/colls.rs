@@ -357,10 +357,10 @@ impl Core {
             return Ok(Rc::clone(listing));
         }
         let listing = listing_of(&**self.store.borrow(), coll).map_err(|e| e.to_string())?;
-        // A view's first tree reads what the store has answered so far: a listing it has not
-        // answered yet is waiting, never one that holds nothing, and the view draws its waiting
-        // state for it until the answer comes.
-        if crate::store::in_view() {
+        // A view reads what the store has answered so far: a listing it has not answered yet is
+        // waiting, never one that holds nothing. A view's first tree draws its waiting state for
+        // it until the answer comes; a tree drawn after it keeps what it drew until then.
+        if crate::store::in_view() || crate::store::in_render() {
             listing.answered()?;
         }
         if let Some(vs) = self.frames.borrow_mut().view_mut() {
