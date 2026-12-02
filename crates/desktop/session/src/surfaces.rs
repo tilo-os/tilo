@@ -597,6 +597,33 @@ impl Published for SurfaceWindow {
         self.press_action(name, TargetAction::Activate)
     }
 
+    fn press_inside(&mut self, name: &str, area: (f64, f64, f64, f64)) -> Result<(), String> {
+        // The target among those of the name that stands inside `area`, where it is drawn on the
+        // desktop: what tells one window's control from another's of the same words.
+        let (ox, oy) = match self.rect {
+            Some((x, y, _, _)) => (f64::from(x), f64::from(y)),
+            None => return Err(format!("no control named {name} stands there")),
+        };
+        let stands = |[x0, y0, x1, y1]: [f64; 4]| {
+            let (across, down) = (ox + x0 + (x1 - x0) / 2.0, oy + y0 + (y1 - y0) / 2.0);
+            across >= area.0
+                && across <= area.0 + area.2
+                && down >= area.1
+                && down <= area.1 + area.3
+        };
+        let target = self
+            .targets
+            .iter()
+            .find(|target| {
+                target.name == name
+                    && target.actions.contains(&TargetAction::Activate)
+                    && stands(target.rect)
+            })
+            .cloned()
+            .ok_or_else(|| format!("no control named {name} stands there"))?;
+        self.send_press(&target, TargetAction::Activate)
+    }
+
     fn press_action(&mut self, name: &str, action: TargetAction) -> Result<(), String> {
         let target = self
             .targets

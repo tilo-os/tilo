@@ -1880,8 +1880,25 @@ fn clicked_named(request: &Json, session: &Session<'_>) -> Json {
             );
         }
     };
+    // A press may be told apart by where it stands: a name more than one window goes by (each
+    // window's Show sidebar) is pressed on the window the caller names, as a person's click in
+    // the window they are looking at lands there.
+    let within = request
+        .get("within")
+        .and_then(Json::as_array)
+        .and_then(|at| {
+            let four = at.iter().map(Json::as_f64).collect::<Option<Vec<f64>>>()?;
+            match four.as_slice() {
+                [x, y, w, h] => Some((*x, *y, *w, *h)),
+                _ => None,
+            }
+        });
     let pressed = if let Some(identity) = identity {
         session.published.press_identity(identity, action)
+    } else if let Some(area) =
+        within.filter(|_| matches!(action, ui::window_targets::TargetAction::Activate))
+    {
+        session.published.press_inside(name, area)
     } else {
         session.published.press_action(name, action)
     };

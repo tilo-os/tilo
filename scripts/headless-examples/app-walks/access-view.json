@@ -151,13 +151,12 @@
           "open": "settings"
         },
         {
-          "do_app": {
-            "app": "so.tilo.settings",
-            "operation": "open_pane",
-            "args": {
-              "page": "apps"
-            }
-          }
+          "press_any": [
+            "Show sidebar"
+          ]
+        },
+        {
+          "press": "Apps"
         },
         {
           "must": [
@@ -198,9 +197,12 @@
             "tl.so.tilo.file-explorer.Files",
             "show",
             {
-              "path": "$FILES/Shared plan.md"
+              "path": "$FILES"
             }
           ]
+        },
+        {
+          "click": "Shared plan.md"
         },
         {
           "press_any": [
@@ -238,9 +240,12 @@
             "tl.so.tilo.file-explorer.Files",
             "show",
             {
-              "path": "$FILES/Shared plan.md"
+              "path": "$FILES"
             }
           ]
+        },
+        {
+          "click": "Shared plan.md"
         },
         {
           "press_any": [
@@ -261,13 +266,12 @@
           "open": "settings"
         },
         {
-          "do_app": {
-            "app": "so.tilo.settings",
-            "operation": "open_pane",
-            "args": {
-              "page": "apps"
-            }
-          }
+          "press_any": [
+            "Show sidebar"
+          ]
+        },
+        {
+          "press": "Apps"
         },
         {
           "must": [

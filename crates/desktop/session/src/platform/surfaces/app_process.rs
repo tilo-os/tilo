@@ -340,6 +340,39 @@ impl Published for AppProcess {
         shown.into_values().collect()
     }
 
+    /// Press the control `name` that stands inside `area` of the desktop: the node of the app's
+    /// tree drawn there, as assistive technology presses it. What tells one window's control
+    /// from another's of the same words.
+    fn press_inside(&mut self, name: &str, area: (f64, f64, f64, f64)) -> Result<(), String> {
+        let (ox, oy) = self.placement.origin;
+        let stands = |node: &ui::accesskit::Node| {
+            node.bounds().is_some_and(|b| {
+                let (across, down) = (
+                    f64::from(ox) + b.x0 + (b.x1 - b.x0) / 2.0,
+                    f64::from(oy) + b.y0 + (b.y1 - b.y0) / 2.0,
+                );
+                across >= area.0
+                    && across <= area.0 + area.2
+                    && down >= area.1
+                    && down <= area.1 + area.3
+            })
+        };
+        let node = self
+            .app
+            .build_a11y_tree_update(self.placement.scale)
+            .nodes
+            .into_iter()
+            .find(|(_, described)| {
+                !described.is_hidden()
+                    && described.label().map(str::trim) == Some(name)
+                    && stands(described)
+            })
+            .map(|(node, _)| node)
+            .ok_or_else(|| format!("no control named {name} stands there"))?;
+        self.act(node, &tilo_ui_base::a11y::Action::Activate);
+        Ok(())
+    }
+
     /// Press the control `name` the app's window shows: the activation an
     /// assistive technology performs on it.
     fn press(&mut self, name: &str) -> Result<(), String> {

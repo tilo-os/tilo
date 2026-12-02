@@ -1393,6 +1393,15 @@ class Session:
         """Press the control `name`; `verb` is `activate` or `show-context-menu`."""
         return self.control({"op": "click_named", "name": name, "verb": verb})
 
+    def click_named_within(self, name: str, within, verb: str = "activate") -> dict:
+        """Press the control `name` that stands in the window whose rect `within` is `(x, y, w,
+        h)`: a name more than one window goes by (each window's Show sidebar) is pressed on the
+        one the step names, as a person's click lands in the window they are looking at."""
+        return self.control({
+            "op": "click_named", "name": name, "verb": verb,
+            "within": [float(v) for v in within],
+        })
+
     def targets(self, names=(), identities=(), prefixes=(), doing: str | None = None) -> list:
         """The controls the session shows now, narrowed to those `names`, `identities` or
         `prefixes` name, and to identities doing `doing`; none of them lists every control.

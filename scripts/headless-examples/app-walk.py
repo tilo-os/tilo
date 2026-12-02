@@ -1810,7 +1810,7 @@ def show_sidebar(session: Session, window: dict | None, name: str) -> bool:
     return False
 
 
-def press(session: Session, selector, verb: str = "activate") -> dict:
+def press(session: Session, selector, verb: str = "activate", window: dict | None = None) -> dict:
     """Press the control `selector` names, as a person's pointer does; `verb`
     opens its context menu where the control offers one.
 
@@ -1849,7 +1849,14 @@ def press(session: Session, selector, verb: str = "activate") -> dict:
             and len(session.targets(identities=[identity])) == 1):
         return session.click_doing(identity, verb)
     name = (target.get("name") or "").strip()
+    # A name more than one window goes by is pressed on the window the step is in, as a person's
+    # click lands in the window they are looking at: the session presses the one whose control
+    # stands there.
+    area = (window or {}).get("rect")
+    scoped = getattr(session, "click_named_within", None)
     if name:
+        if area is not None and len(area) == 4 and scoped is not None:
+            return scoped(name, area, verb)
         return session.click_named(name, verb)
     # Two controls run one action with different arguments (a question's Allow and Don't
     # allow both answer its record's `resolve`): the identity names either, and the press goes
@@ -2871,7 +2878,7 @@ class Walk:
     def op_press(self, value) -> dict:
         selector = pick(value, self.variant)
         found = control(self.session, selector)
-        press(self.session, selector)
+        press(self.session, selector, window=self.opened_window)
         return {"pressed": selector, "offered": found is not None, **self.identity(found)}
 
     def op_early_press(self, value) -> dict:
@@ -3034,7 +3041,7 @@ class Walk:
                                               self.PRESS_ANY_WITHIN, 0.05)
             except Failed:
                 return {"pressed": None, "offered_none": offered}
-        press(self.session, selector)
+        press(self.session, selector, window=self.opened_window)
         return {"pressed": selector, **self.identity(found)}
 
     def op_offered(self, value) -> dict:
