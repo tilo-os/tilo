@@ -282,6 +282,9 @@ struct Spent {
     count: u32,
     wall: Duration,
     cpu: Duration,
+    /// The longest one time it was in: a span that stalls a thread shows here, where its total
+    /// spreads the stall over every file.
+    longest: Duration,
 }
 
 /// What times the spans into [`SpanTimes`].
@@ -355,6 +358,7 @@ where
         spent.count = spent.count.saturating_add(1);
         spent.wall = spent.wall.saturating_add(wall);
         spent.cpu = spent.cpu.saturating_add(cpu);
+        spent.longest = spent.longest.max(wall);
     }
 }
 
@@ -368,7 +372,7 @@ impl SpanTimes {
             let each = spent.count.max(1);
             let _ = writeln!(
                 report,
-                "{name}: {} in {:.2?} ({:.2?} CPU), per file {:.3?} ({:.3?} CPU), each {:.3?} ({:.3?} CPU)",
+                "{name}: {} in {:.2?} ({:.2?} CPU), per file {:.3?} ({:.3?} CPU), each {:.3?} ({:.3?} CPU), longest {:.2?}",
                 spent.count,
                 spent.wall,
                 spent.cpu,
@@ -376,6 +380,7 @@ impl SpanTimes {
                 spent.cpu / files,
                 spent.wall / each,
                 spent.cpu / each,
+                spent.longest,
             );
         }
         let _ = writeln!(
@@ -580,10 +585,14 @@ fn copy_into_folder(
     let mut folders = std::collections::HashMap::<&str, u64>::new();
     let window = names.len().div_ceil(20).max(1);
     let (mut at, mut thread_at, mut process_at) = (Instant::now(), thread_cpu(), cpu_used().0);
+    // The longest a file took from its create to its release in each window, and which: a copy
+    // that stalls shows here, where the window's mean spreads it over every file.
+    let mut longest = (Duration::ZERO, 0_usize);
     for (index, (name, path)) in names.iter().zip(in_folder).enumerate() {
         if Instant::now() >= until {
             return;
         }
+        let file_at = Instant::now();
         let (folder, file) = path.split_once('/').expect("each file is in a folder");
         let parent = match folders.get(folder) {
             Some(parent) => *parent,
@@ -620,16 +629,21 @@ fn copy_into_folder(
         fs.release_request(ino, handle)
             .unwrap_or_else(|errno| panic!("the folder releases {path}: errno {errno}"));
         copying.files.fetch_add(1, Ordering::Relaxed);
+        longest = longest.max((file_at.elapsed(), index));
         if (index + 1) % window == 0 {
             let (thread, process) = (thread_cpu(), cpu_used().0);
             let files = u32::try_from(window).unwrap_or(u32::MAX);
             eprintln!(
-                "copied {}: per file {:.3?} ({:.3?} on the copying thread, {:.3?} in the process)",
+                "copied {}: per file {:.3?} ({:.3?} on the copying thread, {:.3?} in the process), \
+                 the longest {:.2?} (file {})",
                 index + 1,
                 at.elapsed() / files,
                 thread.saturating_sub(thread_at) / files,
                 process.saturating_sub(process_at) / files,
+                longest.0,
+                longest.1,
             );
+            longest = (Duration::ZERO, 0);
             (at, thread_at, process_at) = (Instant::now(), thread, process);
         }
     }
