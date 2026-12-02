@@ -1030,8 +1030,10 @@ impl QuickFS {
         let Node::Tree(parent) = self.layout.node(parent) else {
             return Err(EROFS);
         };
+        let admits = tracing::trace_span!("folder.admit").entered();
         let writer = self.admit_writer(pid, None, fs_protocol::file_action::verbs::NEW_FILE)?;
         self.check_new_name(parent, name)?;
+        drop(admits);
         let (_, attr, opened_path) = self.create_for_write(parent, name, mode)?;
         self.publish();
         drop(writer);
@@ -1078,7 +1080,7 @@ impl QuickFS {
             return Ok(());
         };
         let _writer = self.note_writer(pid);
-        let flushed = self.flush_inode(ino);
+        let flushed = tracing::trace_span!("folder.flush").in_scope(|| self.flush_inode(ino));
         // A file created and closed with nothing written is kept as the close answers.
         self.keep_held();
         flushed
@@ -1098,7 +1100,8 @@ impl QuickFS {
         if let Some(passthrough) = &self.passthrough {
             passthrough.release(fh);
         }
-        let released = self.release_handle(ino, fh);
+        let released =
+            tracing::trace_span!("folder.release").in_scope(|| self.release_handle(ino, fh));
         self.keep_held();
         released
     }

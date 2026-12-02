@@ -267,6 +267,7 @@ impl ChangeTrackedDoc {
         if self.doc.pending_ops() == 0 {
             return;
         }
+        let messages = tracing::trace_span!("namespace.change_message").entered();
         let mut naming = naming.and_then(|naming| naming.context());
         if let Some(context) = naming.as_mut()
             && context.invoker.is_none()
@@ -282,6 +283,8 @@ impl ChangeTrackedDoc {
                 ),
                 None => FrameworkChange::Native.change_message(),
             });
+        drop(messages);
+        let _commits = tracing::trace_span!("namespace.commit").entered();
         self.doc
             .commit_with(CommitOptions::default().with_message(message));
     }

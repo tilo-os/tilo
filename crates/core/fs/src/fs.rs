@@ -1442,12 +1442,15 @@ impl QuickFS {
         name: &[u8],
         mode: u32,
     ) -> Result<(u64, FileAttr, Option<String>), i32> {
+        let _creates = tracing::trace_span!("folder.create").entered();
         let (ino, attr, path) = {
             // The file is the open file's until it is closed: kept with its close.
             let mut ns = self.ns_held();
+            let created = tracing::trace_span!("namespace.create_file").entered();
             let ino = ns
                 .create_file(parent, name, None, 0, now_ms())
                 .ok_or(ENOENT)?;
+            drop(created);
             let record = ns.document_id_for(ino).ok_or(EIO)?;
             let attrs = crate::namespace::PosixAttrs::of_local(mode, false, false);
             if ns
@@ -2046,6 +2049,7 @@ impl QuickFS {
     /// [`Self::with_written_content`] names.
     fn wrote_content(&self, ino: u64, hash: Option<Hash>) {
         if let (Some(written), Some(hash)) = (&self.written, hash) {
+            let _tells = tracing::trace_span!("folder.wrote_content").entered();
             written(ino, hash);
         }
     }
@@ -3414,6 +3418,7 @@ impl QuickFS {
             self.check_access(ino, Access::Write)
                 .map_err(crate::errno::error)?;
         }
+        let _installs = tracing::trace_span!("folder.install").entered();
         let document_id = {
             let mut ns = self.ns();
             self.check_version_scope(&ns, ino, workspace)?;
@@ -3435,6 +3440,7 @@ impl QuickFS {
             {
                 return Err(io::Error::other("could not tag the version with its lease"));
             }
+            let _sets = tracing::trace_span!("namespace.set_content").entered();
             ns.set_content(ino, hash.as_ref(), byte_len, stamp);
             document_id
         };

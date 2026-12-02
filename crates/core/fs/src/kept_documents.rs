@@ -366,6 +366,7 @@ impl KeptDocuments {
     /// The frames that carry what `namespace` changed since each document was last kept, in the
     /// order they must reach the disk: the tree's own document, which lists the chunks, last.
     fn pending(namespace: &mut Namespace, kept: &Heads) -> Vec<Frame> {
+        let _reads = tracing::trace_span!("journal.pending").entered();
         let mut chunks = namespace.records();
         chunks.sort_by_key(|chunk| (*chunk == 0, *chunk));
         chunks
