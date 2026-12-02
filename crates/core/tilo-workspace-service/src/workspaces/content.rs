@@ -1782,6 +1782,52 @@ mod tests {
             .is_some(),
             "a stranger's device is answered as content not kept"
         );
+
+        // A link serves its own workspace alone. An ask on it naming another workspace is not
+        // answered, even for content its own workspace names.
+        let other = fixture.workspaces.create("Other").await.unwrap().workspace;
+        assert!(
+            fixture
+                .workspaces
+                .content_answer(
+                    &fixture.workspace,
+                    &owner,
+                    &want(&other, &owner, &hash(&shared))
+                )
+                .is_empty(),
+            "an ask naming another workspace is not answered on this one's link"
+        );
+        // A record of the other workspace names nothing here: content only it names, kept and
+        // served here, is answered on this workspace's link as content not kept.
+        let elsewhere = vec![5_u8; 32];
+        write_store(
+            &fixture.workspaces,
+            &other,
+            APP,
+            names_content(
+                &fixture.kind,
+                "elsewhere",
+                "blob",
+                &hash(&elsewhere),
+                EVERY_MEMBER,
+                &fixture.person,
+            ),
+        )
+        .await
+        .expect("the other workspace keeps its record");
+        fixture.workspaces.serve_content(Arc::new(One {
+            workspace: fixture.workspace.clone(),
+            bytes: elsewhere.clone(),
+        }));
+        assert!(
+            lacks_of(&fixture.workspaces.content_answer(
+                &fixture.workspace,
+                &owner,
+                &want(&fixture.workspace, &owner, &hash(&elsewhere))
+            ))
+            .is_some(),
+            "content another workspace's record names is answered here as content not kept"
+        );
         fixture.server.shutdown().await;
     }
 
