@@ -382,9 +382,9 @@ mod tests {
             let refusal = admit("a/default", VmSize::Xlarge, &[], 0, true).unwrap_err();
             assert_eq!(
                 refusal.to_string(),
-                "This workspace's Linux VM is xlarge (16 vCPU, 32 GB, 250 GB disk), which your \
-                 plan does not include. Your plan includes: small (2 vCPU, 4 GB, 50 GB disk), \
-                 default (4 vCPU, 8 GB, 50 GB disk). Choose one of those for the workspace, or \
+                "This workspace's Linux VM is xlarge (16 vCPU, 32 GiB, 250 GiB disk), which your \
+                 plan does not include. Your plan includes: small (2 vCPU, 4 GiB, 50 GiB disk), \
+                 default (4 vCPU, 8 GiB, 50 GiB disk). Choose one of those for the workspace, or \
                  upgrade the plan."
             );
         }

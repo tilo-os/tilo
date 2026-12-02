@@ -342,9 +342,9 @@ program the shell hands on (tier 3: `cargo`, `npm`, `python`) runs in a VM of
 that workspace environment's own, never in a guest sharing the host's kernel
 (`crates/vm/linux-vm/src/hosted`).
 
-- **One VM per workspace environment,** with a size (`small` 2 vCPU / 4 GB,
+- **One VM per workspace environment,** with a size (`small` 2 vCPU / 4 GiB,
   `default` 4 / 8, `large` 8 / 16, `xlarge` 16 / 32) and a persistent disk of
-  50, 50, 110 or 250 GB.
+  50, 50, 110 or 250 GiB.
 - **Lifecycle:** the first program boots it; once no program has run for the
   idle limit (30 s by default) it is snapshotted to disk and its process
   ends; the next program restores it. It is the Linux VM's lifecycle and
