@@ -70,6 +70,8 @@ pub struct DesktopServices {
     _lockdown: Option<tilo_portal::lockdown::PolicyWatch>,
     /// What the sound service heard, handed to privacy each pass it moves.
     heard: crate::privacy::Hearing,
+    /// What wakes the session's loop: privacy's worker wakes it with the machine's reading.
+    wake: tilo_service::Wake,
 }
 
 impl DesktopServices {
@@ -142,6 +144,7 @@ impl DesktopServices {
             system,
             _lockdown: lockdown,
             heard: crate::privacy::Hearing::default(),
+            wake: Arc::clone(wake),
         })
     }
 
@@ -181,12 +184,14 @@ impl DesktopServices {
                 Some(portal.captures().clone()),
                 Some(portal.consents().clone()),
                 self.heard.clone(),
+                Arc::clone(&self.wake),
             )));
         } else {
             services.push(Box::new(crate::privacy::Privacy::new(
                 None,
                 None,
                 self.heard.clone(),
+                Arc::clone(&self.wake),
             )));
         }
         if let Some((tray, _)) = &self.tray {

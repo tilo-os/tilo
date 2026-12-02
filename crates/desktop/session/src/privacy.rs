@@ -13,6 +13,7 @@
 //! does not see in use: its posture says so instead of counting no use.
 
 use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -64,8 +65,10 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 const COMMAND_OUTPUT_LIMIT: usize = 1024 * 1024;
 
 /// Where the session reads the privacy of this machine's devices: the machine itself in a
-/// session, a stand-in in a test.
-pub(crate) trait Sources {
+/// session, a stand-in in a test. What the machine says ([`Facts`]) is read on a worker of its
+/// own; what the session itself holds (what it heard, the captures it brokers, the names of apps)
+/// is read on its loop.
+pub(crate) trait Sources: Send + Sync {
     /// What the machine says of its switches and whether it has a camera.
     fn status(&self) -> os_actions::PrivacyStatus;
 
@@ -157,10 +160,6 @@ impl Hearing {
     fn now(&self) -> (u64, Heard) {
         let ear = self.0.lock_recover();
         (ear.revision, ear.heard.clone())
-    }
-
-    fn revision(&self) -> u64 {
-        self.0.lock_recover().revision
     }
 
     /// Follow the sound service's reading among `services`: when what it heard moved, the
@@ -282,74 +281,184 @@ impl Sources for ThisMachine {
     }
 }
 
+/// What the machine says of its devices, read on a worker of its own: asking for the switches,
+/// the person's answers, the secret store and the device's protection waits on the kernel, on
+/// the workspace's records and on processes, and none of that ever runs on the session's loop.
+#[derive(Clone)]
+struct Facts {
+    status: os_actions::PrivacyStatus,
+    location: bool,
+    answers: Vec<tilo_capabilities::device_answers::Kept>,
+    secrets: SavedSecrets,
+    security: Security,
+}
+
+/// What `sources` says of the machine now: a read that waits, for a worker.
+fn facts_of(sources: &dyn Sources) -> Facts {
+    Facts {
+        status: sources.status(),
+        location: !matches!(
+            tilo_location::availability(tilo_location::Feature::Locate),
+            tilo_location::Availability::Unsupported(_)
+        ),
+        answers: sources.answers(),
+        secrets: sources.secret_apps(),
+        security: sources.security(),
+    }
+}
+
+/// The machine's facts as the worker last read them, shared with the loop.
+struct Read {
+    sources: Arc<dyn Sources>,
+    /// The facts last read: the number of the read they came from, and when it began.
+    facts: Mutex<Option<(u64, Instant, Facts)>>,
+    /// The number the next read takes: a read that began earlier never replaces a later one.
+    next: AtomicU64,
+    /// Whether a read was asked for and has not landed yet: the loop asks once at a time.
+    asked: AtomicBool,
+    /// What wakes the session's loop once a read landed.
+    wake: tilo_service::Wake,
+}
+
+impl Read {
+    /// Read the machine's facts and keep them, unless a read that began later already landed,
+    /// then wake the loop to take them in.
+    fn read(&self) {
+        let number = self.next.fetch_add(1, Ordering::AcqRel);
+        let began = Instant::now();
+        let facts = facts_of(self.sources.as_ref());
+        {
+            let mut held = self.facts.lock_recover();
+            if held.as_ref().is_none_or(|(landed, _, _)| *landed < number) {
+                *held = Some((number, began, facts));
+            }
+        }
+        (self.wake)();
+    }
+}
+
 /// The privacy of this machine's devices, published as `session:privacy`.
 pub(crate) struct Privacy {
-    sources: Box<dyn Sources>,
-    /// The reading last published, when it was read and what had been heard by then: the machine
-    /// is asked again after [`REFRESH`], or once more was heard.
-    last: Mutex<Option<(Instant, u64, Reading)>>,
+    read: Arc<Read>,
+    /// Where the loop asks the worker for the machine's facts again; `None` when no worker could
+    /// start, which the error said.
+    asks: Option<std::sync::mpsc::Sender<()>>,
+    /// The reading last published, and what it was made of: the read of the facts and the
+    /// revision of what had been heard.
+    last: Mutex<Option<((u64, u64), Reading)>>,
     /// When something last read the resource: nothing follows it while nothing reads it.
     asked: Cell<Option<Instant>>,
 }
 
 impl Privacy {
     /// The privacy of `portal`'s captures and answers, of what the sound service hears and of the
-    /// machine's own switches: the session's reading.
+    /// machine's own switches: the session's reading. `wake` wakes the loop once the machine's
+    /// facts were read.
     pub(crate) fn new(
         captures: Option<tilo_portal::captures::Captures>,
         consents: Option<tilo_portal::consent::Consents>,
         heard: Hearing,
+        wake: tilo_service::Wake,
     ) -> Self {
-        Self::over(Box::new(ThisMachine {
-            heard,
-            captures,
-            consents,
-            secrets: Mutex::default(),
-            security: Mutex::default(),
-        }))
+        Self::over(
+            Arc::new(ThisMachine {
+                heard,
+                captures,
+                consents,
+                secrets: Mutex::default(),
+                security: Mutex::default(),
+            }),
+            wake,
+        )
     }
 
-    /// The privacy as `sources` reads it.
-    pub(crate) fn over(sources: Box<dyn Sources>) -> Self {
-        Self {
+    /// The privacy as `sources` reads it, waking the loop with `wake`.
+    pub(crate) fn over(sources: Arc<dyn Sources>, wake: tilo_service::Wake) -> Self {
+        let read = Arc::new(Read {
             sources,
+            facts: Mutex::new(None),
+            next: AtomicU64::new(0),
+            asked: AtomicBool::new(false),
+            wake,
+        });
+        let (asks, asked) = std::sync::mpsc::channel::<()>();
+        let reading = Arc::clone(&read);
+        let started = std::thread::Builder::new()
+            .name("privacy-facts".into())
+            .spawn(move || {
+                while asked.recv().is_ok() {
+                    while asked.try_recv().is_ok() {}
+                    reading.asked.store(false, Ordering::Release);
+                    reading.read();
+                }
+            });
+        let asks = match started {
+            Ok(_) => Some(asks),
+            Err(error) => {
+                tracing::error!(%error, "the privacy of this machine's devices is not read: its worker did not start");
+                None
+            }
+        };
+        Self {
+            read,
+            asks,
             last: Mutex::new(None),
             asked: Cell::new(None),
         }
     }
 
-    /// Whether the reading last read still stands at `now`: younger than [`REFRESH`], and read
-    /// after everything heard since.
-    fn stands(&self, now: Instant) -> bool {
-        let heard = self.sources.heard().revision();
+    /// Ask the worker for the machine's facts when none were read, or the last read is older
+    /// than [`REFRESH`], and none is asked for yet.
+    fn ask_when_aged(&self, now: Instant) {
+        let aged = self
+            .read
+            .facts
+            .lock_recover()
+            .as_ref()
+            .is_none_or(|(_, at, _)| now.duration_since(*at) >= REFRESH);
+        if aged
+            && !self.read.asked.swap(true, Ordering::AcqRel)
+            && let Some(asks) = &self.asks
+        {
+            let _ = asks.send(());
+        }
+    }
+
+    /// Make the reading again from the facts last read and what was heard since, when either
+    /// moved: whether the reading moved. Nothing here waits: the facts are the worker's, and what
+    /// was heard and the captures are the session's own.
+    fn take_in(&self) -> bool {
+        let heard = self.read.sources.heard().now();
+        let Some((landed, facts)) = self
+            .read
+            .facts
+            .lock_recover()
+            .as_ref()
+            .map(|(landed, _, facts)| (*landed, facts.clone()))
+        else {
+            return false;
+        };
+        let made_of = (landed, heard.0);
+        if self
+            .last
+            .lock_recover()
+            .as_ref()
+            .is_some_and(|(of, _)| *of == made_of)
+        {
+            return false;
+        }
+        let reading = reading_from(&facts, self.read.sources.as_ref(), &heard.1);
+        let was = self.last.lock_recover().replace((made_of, reading.clone()));
+        was.is_none_or(|(_, was)| reading != was)
+    }
+
+    /// The reading last made, `None` while the machine's facts were never read.
+    fn current(&self) -> Option<Reading> {
+        self.take_in();
         self.last
             .lock_recover()
             .as_ref()
-            .is_some_and(|(at, revision, _)| {
-                *revision == heard && now.duration_since(*at) < REFRESH
-            })
-    }
-
-    /// The reading last read, read now when it no longer [stands](Self::stands).
-    fn current(&self) -> Reading {
-        let now = Instant::now();
-        if self.stands(now)
-            && let Some((_, _, reading)) = self.last.lock_recover().as_ref()
-        {
-            return reading.clone();
-        }
-        self.read_again(now).1
-    }
-
-    /// Read the sources again: whether the reading moved, and the reading.
-    fn read_again(&self, now: Instant) -> (bool, Reading) {
-        let (revision, heard) = self.sources.heard().now();
-        let reading = reading_of(self.sources.as_ref(), &heard);
-        let was = self
-            .last
-            .lock_recover()
-            .replace((now, revision, reading.clone()));
-        (was.is_none_or(|(_, _, was)| reading != was), reading)
+            .map(|(_, reading)| reading.clone())
     }
 }
 
@@ -363,12 +472,10 @@ impl Service for Privacy {
         if now.duration_since(asked) > KEEP_WARM {
             return false;
         }
-        // A reading that still stands is not read again: the loop polls on every pass, a key's
-        // included.
-        if self.stands(now) {
-            return false;
-        }
-        self.read_again(now).0
+        // The machine is asked again at the pace of the refresh, on the worker; what was heard
+        // or read since moves the reading on this pass.
+        self.ask_when_aged(now);
+        self.take_in()
     }
 
     fn resources(&self) -> Vec<ResourceSpec> {
@@ -382,8 +489,12 @@ impl Service for Privacy {
         if resource != RESOURCE {
             return None;
         }
-        self.asked.set(Some(Instant::now()));
-        serde_json::to_value(self.current()).ok()
+        let now = Instant::now();
+        self.asked.set(Some(now));
+        self.ask_when_aged(now);
+        // Until the machine's facts are read the reading is not there yet, rather than a
+        // machine with no devices.
+        serde_json::to_value(self.current()?).ok()
     }
 
     fn invoke(
@@ -395,28 +506,45 @@ impl Service for Privacy {
         if resource != RESOURCE {
             return Err(ApiError::Unknown(ActionAddress::new(resource, action)));
         }
-        match decode::<PrivacyAction>(&self.resources(), resource, action, arguments)? {
-            PrivacyAction::SetSecretsAccess { app, allowed } => {
-                let verb = if allowed { "allow" } else { "revoke" };
-                secret_command(&["apps", verb, &app]).map_err(ApiError::Failed)?;
-            }
-            PrivacyAction::ForgetSecrets { app } => {
-                secret_command(&["apps", "forget", &app]).map_err(ApiError::Failed)?;
-            }
-        }
-        // What the person changed is read again at once, rather than after the pace of the
-        // reading or of the store: the next read lists what they left.
-        self.sources.changed();
-        *self.last.lock_recover() = None;
-        Ok(Started::Done(ActionOutput::default()))
+        let args: Vec<String> =
+            match decode::<PrivacyAction>(&self.resources(), resource, action, arguments)? {
+                PrivacyAction::SetSecretsAccess { app, allowed } => {
+                    let verb = if allowed { "allow" } else { "revoke" };
+                    vec!["apps".into(), verb.into(), app]
+                }
+                PrivacyAction::ForgetSecrets { app } => {
+                    vec!["apps".into(), "forget".into(), app]
+                }
+            };
+        // The store's console is a process: it runs off the loop, and the call is answered once
+        // it ended. What the person changed is read again at once, rather than after the pace of
+        // the reading or of the store, before the answer: the reading the caller reads next
+        // lists what they left.
+        let (done, answer) = tilo_actions::remote::pending();
+        let read = Arc::clone(&self.read);
+        let changing = std::thread::Builder::new()
+            .name("privacy-secrets".into())
+            .spawn(move || {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                let changed = secret_command(&args).map_err(ApiError::Failed);
+                read.sources.changed();
+                read.read();
+                done.complete(changed.map(|()| ActionOutput::default()));
+            });
+        changing.map_err(|error| {
+            ApiError::Failed(format!("the secret store was not asked: {error}"))
+        })?;
+        Ok(Started::Later(answer))
     }
 }
 
 /// The answers the person gave, as the reading lists them.
-fn answers_of(sources: &dyn Sources) -> Vec<Answer> {
-    let mut answers: Vec<Answer> = sources
-        .answers()
-        .into_iter()
+fn answers_of(
+    kept: &[tilo_capabilities::device_answers::Kept],
+    sources: &dyn Sources,
+) -> Vec<Answer> {
+    let mut answers: Vec<Answer> = kept
+        .iter()
         .filter_map(|kept| {
             let capability = capability_of_device(kept.answer.cap)?;
             let (standing, until_unix_ms) = standing_of(kept.answer.lifetime);
@@ -430,7 +558,7 @@ fn answers_of(sources: &dyn Sources) -> Vec<Answer> {
                 allowed: kept.answer.answer == tilo_action_policy::Answer::Allow,
                 standing,
                 until_unix_ms,
-                device: kept.device_label,
+                device: kept.device_label.clone(),
                 this_device: kept.this_device,
             })
         })
@@ -452,8 +580,8 @@ fn answers_of(sources: &dyn Sources) -> Vec<Answer> {
 
 /// The reading `sources` gives now, with what the sound service `heard`: the four devices, and the
 /// answers the person gave.
-fn reading_of(sources: &dyn Sources, heard: &Heard) -> Reading {
-    let status = sources.status();
+fn reading_from(facts: &Facts, sources: &dyn Sources, heard: &Heard) -> Reading {
+    let status = &facts.status;
     let captures = sources.captures();
     let uses = |cap: Capability| -> Vec<InUse> {
         let mut found: Vec<InUse> = Vec::new();
@@ -522,21 +650,24 @@ fn reading_of(sources: &dyn Sources, heard: &Heard) -> Reading {
         // cannot say who asks.
         posture(
             Capability::Location,
-            !matches!(
-                tilo_location::availability(tilo_location::Feature::Locate),
-                tilo_location::Availability::Unsupported(_)
-            ),
+            facts.location,
             SwitchState::Unavailable,
             (false, false),
         ),
     ];
-    let answers = answers_of(sources);
+    let answers = answers_of(&facts.answers, sources);
     Reading {
         capabilities,
         answers,
-        secrets: Some(sources.secret_apps()),
-        security: Some(sources.security()),
+        secrets: Some(facts.secrets.clone()),
+        security: Some(facts.security.clone()),
     }
+}
+
+/// The reading `sources` gives now, read in one go: what a test reads.
+#[cfg(test)]
+fn reading_of(sources: &dyn Sources, heard: &Heard) -> Reading {
+    reading_from(&facts_of(sources), sources, heard)
 }
 
 /// The applications that use this device's saved passwords and keys, as the store lists them.
@@ -868,6 +999,30 @@ mod tests {
         hearing
     }
 
+    /// `sources` as the session's service, and what tells the test the worker read the machine:
+    /// each read wakes it once.
+    fn served(sources: impl Sources + 'static) -> (Privacy, std::sync::mpsc::Receiver<()>) {
+        let (woke, woken) = std::sync::mpsc::channel();
+        let woke = Mutex::new(woke);
+        let privacy = Privacy::over(
+            Arc::new(sources),
+            Arc::new(move || {
+                let _ = woke.lock_recover().send(());
+            }),
+        );
+        (privacy, woken)
+    }
+
+    /// `privacy` once its worker read the machine: a first read asks for it, and nothing is
+    /// published before it lands.
+    fn read_once(privacy: &Privacy, woken: &std::sync::mpsc::Receiver<()>) {
+        assert!(
+            privacy.read(RESOURCE).is_none(),
+            "nothing is published before the machine was read"
+        );
+        woken.recv().expect("the worker reads the machine");
+    }
+
     /// What `privacy` reads as using `cap`.
     fn in_use(privacy: &Privacy, cap: Capability) -> Vec<String> {
         let reading: Reading =
@@ -1040,11 +1195,12 @@ mod tests {
         );
     }
 
-    /// The session's service publishes the reading on its resource and on no other, and reads it
-    /// before anything has: the first read is the machine's, not an empty one.
+    /// The session's service publishes the reading on its resource and on no other, once the
+    /// machine was read: never an empty machine before it.
     #[test]
     fn the_service_publishes_the_reading_where_a_view_reads_it() {
-        let privacy = Privacy::over(Box::new(machine()));
+        let (privacy, woken) = served(machine());
+        read_once(&privacy, &woken);
         let published = privacy.resources();
         assert_eq!(published.len(), 1);
         assert_eq!(published[0].id.as_str(), RESOURCE);
@@ -1086,9 +1242,9 @@ mod tests {
             }
         }
         let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let mut privacy =
-            Privacy::over(Box::new(Counted(std::sync::Arc::clone(&asked), machine())));
-        let _ = privacy.read(RESOURCE);
+        let (mut privacy, woken) = served(Counted(std::sync::Arc::clone(&asked), machine()));
+        read_once(&privacy, &woken);
+        let _ = privacy.read(RESOURCE).expect("the reading");
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert!(!privacy.poll(), "nothing moved in the reading");
         let _ = privacy.read(RESOURCE);
@@ -1099,6 +1255,52 @@ mod tests {
         );
     }
 
+    /// The machine is read on a worker, never on the loop: while reading it waits, the service
+    /// answers every pass at once, and the reading lands once the machine answered.
+    #[test]
+    fn a_machine_that_answers_slowly_holds_up_no_pass() {
+        struct Held(std::sync::Mutex<std::sync::mpsc::Receiver<()>>, Stand);
+        impl Sources for Held {
+            fn status(&self) -> os_actions::PrivacyStatus {
+                // The machine answers once the test lets it.
+                let _ = self.0.lock_recover().recv();
+                self.1.status()
+            }
+            fn heard(&self) -> &Hearing {
+                self.1.heard()
+            }
+            fn captures(&self) -> Vec<Capture> {
+                self.1.captures()
+            }
+            fn answers(&self) -> Vec<tilo_capabilities::device_answers::Kept> {
+                self.1.answers()
+            }
+            fn app_name(&self, app: &str) -> String {
+                self.1.app_name(app)
+            }
+        }
+        let (answer, answered) = std::sync::mpsc::channel();
+        let (mut privacy, woken) = served(Held(std::sync::Mutex::new(answered), machine()));
+        assert!(
+            privacy.read(RESOURCE).is_none(),
+            "the machine is still being read"
+        );
+        for _ in 0..100 {
+            assert!(!privacy.poll(), "nothing landed while the machine is read");
+            assert!(privacy.read(RESOURCE).is_none());
+        }
+        answer.send(()).expect("the worker waits on the machine");
+        woken.recv().expect("the reading lands");
+        assert!(
+            privacy.poll(),
+            "the machine's reading is taken in on the next pass"
+        );
+        assert_eq!(
+            in_use(&privacy, Capability::Camera),
+            vec!["so.tilo.recorder"]
+        );
+    }
+
     /// A camera use that starts shows in the reading on the pass the sound service publishes it,
     /// well within the refresh: no timer stands between the use and the person seeing it.
     #[test]
@@ -1106,7 +1308,8 @@ mod tests {
         let mut stand = machine();
         stand.heard = Hearing::default();
         let hearing = stand.heard.clone();
-        let mut privacy = Privacy::over(Box::new(stand));
+        let (mut privacy, woken) = served(stand);
+        read_once(&privacy, &woken);
         assert!(in_use(&privacy, Capability::Camera).is_empty());
         assert!(!privacy.poll(), "nothing was heard yet");
         assert!(hearing.hear(heard_recorder().now().1));
@@ -1149,7 +1352,9 @@ mod tests {
         let hearing = stand.heard.clone();
         let mut services = tilo_service::Services::default();
         services.add(Box::new(Published(std::rc::Rc::clone(&sound))));
-        services.add(Box::new(Privacy::over(Box::new(stand))));
+        let (privacy, woken) = served(stand);
+        read_once(&privacy, &woken);
+        services.add(Box::new(privacy));
         let read = |services: &tilo_service::Services| {
             services
                 .published::<Reading>(RESOURCE)
