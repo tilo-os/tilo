@@ -8834,6 +8834,13 @@
           }
         },
         {
+          "name": "title_short",
+          "doc": "The content's title in a form that fits a tighter row — a date span numbers only, where the month names do not fit. The header stands it where the title's words would not fit.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "content_key",
           "doc": "What the content shows, as the app names it (the pane in front, the place opened): when it changes, what the content shows fades in where the one before it stood, on the theme's cross-fade. Nothing when the content is not a thing that changes.",
           "type": {

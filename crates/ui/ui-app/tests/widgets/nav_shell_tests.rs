@@ -647,7 +647,10 @@ tilo_test_env::scenario! {
         );
         assert!(h.dispatch_to_root_with(&key, &modifiers));
         assert!(!h.root::<NavShell>().is_sidebar_open());
+        // The key that shows or hides the sidebar holds the next one until the frame that draws
+        // the change: this frame is that one, and the key held for it is taken here.
         assert!(h.dispatch_to_root_with(&key, &modifiers));
+        settle(&mut h, 1280, 800);
         assert!(h.root::<NavShell>().is_sidebar_open());
     }
 }

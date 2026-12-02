@@ -618,6 +618,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "IMPORTS::date_show" = "ii -> i"
 "IMPORTS::day_parse" = "ii -> i"
 "IMPORTS::day_part" = "ii -> l"
+"IMPORTS::day_range_numeric" = "ii -> i"
 "IMPORTS::day_shift" = "ili -> i"
 "IMPORTS::day_start_of_week" = "i -> i"
 "IMPORTS::day_weekday" = "i -> l"

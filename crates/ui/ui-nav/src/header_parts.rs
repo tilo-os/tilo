@@ -19,6 +19,9 @@ use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
 /// start where the title ends.
 pub(super) struct HeaderTitle {
     pub(super) title: Option<String>,
+    /// The same title in a form that fits a tighter row: a date span numbers only, where the
+    /// month names do not fit. The row's layout says when it stands instead of the title.
+    pub(super) short: Option<String>,
     pub(super) count: Option<usize>,
     /// The window's sidebar stands beside the content drawing this same count for the place
     /// chosen in it: the header leaves the number to the place.
@@ -35,8 +38,13 @@ pub(super) struct HeaderTitle {
     /// The least width the title and its count need to read as words rather than as an ellipsis
     /// alone, as the last measure found it.
     least_width: f64,
+    /// The width the title's words take whole, as the last measure found it.
+    title_width: f64,
+    /// The width the short form takes whole, as the last measure found it (0 without one).
+    short_width: f64,
     /// The title, count, cover and edited place the last measure saw; a change needs another.
     measured: Option<(
+        Option<String>,
         Option<String>,
         Option<usize>,
         bool,
@@ -44,13 +52,14 @@ pub(super) struct HeaderTitle {
     )>,
     /// The title, count, place and cover the last draw painted; a change needs
     /// another. `None` until drawn in the current theme.
-    painted: Option<(Option<String>, Option<usize>, Rect, bool)>,
+    painted: Option<(Option<String>, Option<String>, Option<usize>, Rect, bool)>,
 }
 
 impl HeaderTitle {
     pub(super) fn new() -> Self {
         Self {
             title: None,
+            short: None,
             count: None,
             repeated_by_sidebar: false,
             covered: false,
@@ -58,9 +67,16 @@ impl HeaderTitle {
             theme: Theme::dark(),
             rect: Rect::ZERO,
             least_width: 0.0,
+            title_width: 0.0,
+            short_width: 0.0,
             measured: None,
             painted: None,
         }
+    }
+
+    /// The width the short form takes whole, 0 without one.
+    pub(super) fn short_width(&self) -> f64 {
+        self.short_width
     }
 
     /// Whether the row's `has` leaves the title width to show its first letter and an ellipsis,
@@ -133,13 +149,23 @@ impl Widget for HeaderTitle {
         text: &mut TextRenderer,
     ) -> taffy::Size<f32> {
         let count = self.shown_count();
-        self.measured = Some((self.title.clone(), count, self.covered, self.edited.clone()));
+        self.measured = Some((
+            self.title.clone(),
+            self.short.clone(),
+            count,
+            self.covered,
+            self.edited.clone(),
+        ));
+        self.short_width = self.short.as_deref().map_or(0.0, |short| {
+            header_row::measure_title(text, &self.theme, short, None).0
+        });
         let Some(title) = self.title.as_deref() else {
             return taffy::Size::ZERO;
         };
         if self.covered {
             return taffy::Size::ZERO;
         }
+        self.title_width = header_row::measure_title(text, &self.theme, title, None).0;
         let (w, h) = header_row::measure_title(text, &self.theme, title, count);
         self.least_width = header_row::least_title_width(text, &self.theme, title);
         taffy::Size {
@@ -159,10 +185,19 @@ impl Widget for HeaderTitle {
         let (scene, transform, text, theme, mut env) = ctx.parts();
         // A title the row cannot give its least reading goes away whole: a lone ellipsis names
         // nothing, and the window's menu still names the window.
-        if self.covered || self.rect.width() <= 0.0 || self.rect.width() + 0.5 < self.least_width {
+        if self.covered || self.rect.width() <= 0.0 {
             return;
         }
-        if let Some(title) = self.title.as_deref() {
+        // The short form stands where the row's layout gave the title only its room: the date
+        // span numbers only, in the same band.
+        let words = if self.rect.width() + 0.5 >= self.title_width {
+            self.title.as_deref()
+        } else {
+            self.short
+                .as_deref()
+                .filter(|_| self.rect.width() + 0.5 >= self.short_width)
+        };
+        if let Some(title) = words {
             let count = self.shown_count();
             header_row::paint_title_in(scene, transform, text, theme, self.rect, title, count);
         }
@@ -182,8 +217,9 @@ impl Widget for HeaderTitle {
         let count = self.shown_count();
         self.painted
             .as_ref()
-            .is_none_or(|(title, painted, rect, covered)| {
+            .is_none_or(|(title, short, painted, rect, covered)| {
                 *title != self.title
+                    || *short != self.short
                     || *painted != count
                     || *rect != self.rect
                     || *covered != self.covered
@@ -193,6 +229,7 @@ impl Widget for HeaderTitle {
     fn mark_drawn(&mut self) {
         self.painted = Some((
             self.title.clone(),
+            self.short.clone(),
             self.shown_count(),
             self.rect,
             self.covered,
@@ -203,8 +240,9 @@ impl Widget for HeaderTitle {
         let count = self.shown_count();
         self.measured
             .as_ref()
-            .is_none_or(|(title, measured, covered, edited)| {
+            .is_none_or(|(title, short, measured, covered, edited)| {
                 *title != self.title
+                    || *short != self.short
                     || *measured != count
                     || *covered != self.covered
                     || *edited != self.edited

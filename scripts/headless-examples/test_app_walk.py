@@ -2398,9 +2398,9 @@ class AControlBehindANarrowWindowsSidebar(unittest.TestCase):
         session = self.Session()
         found = self.walk_with(session).op_press_any(["Sub-agents"])
         self.assertEqual(found["pressed"], "Sub-agents")
-        self.assertEqual(session.clicks, [(24.0, 24.0)],
-                         "the window's Show sidebar is pressed where it stands")
-        self.assertEqual(session.pressed, ["Sub-agents"], "then the place behind it is pressed")
+        self.assertEqual(session.clicks, [(24.0, 24.0), (70.0, 72.0)],
+                         "the window's Show sidebar is pressed where it stands, then the "
+                         "place behind it where it draws: presses are a pointer's")
 
     def test_a_wait_for_a_control_behind_the_sidebar_opens_it_then_finds_it(self):
         session = self.Session()

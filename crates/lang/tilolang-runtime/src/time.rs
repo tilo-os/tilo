@@ -23,6 +23,31 @@ use crate::value::Value;
 
 impl Core {
     /// A day (`a.h(1)` 0) or a moment as a sentence names it, in the person's formats (`Imp::DateShow`).
+    /// A span of days numbers only (`6/29–7/5`), in the person's order and separators: the
+    /// catalogue's own word for it, as every other formatted value reads (`Imp::DayRangeNumeric`).
+    fn day_range_numeric(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
+        let from = self.day(a.h(0)?)?;
+        let to = self.day(a.h(1)?)?;
+        let args = vec![
+            ("day".to_owned(), from.day().to_string()),
+            ("month".to_owned(), from.month().to_string()),
+            ("day2".to_owned(), to.day().to_string()),
+            ("month2".to_owned(), to.month().to_string()),
+        ];
+        let source = format!(
+            "{}/{}\u{2013}{}/{}",
+            from.month(),
+            from.day(),
+            to.month(),
+            to.day()
+        );
+        let text = self
+            .words
+            .borrow()
+            .word("format-day-range-numeric", &args, &source);
+        self.ret_h(Value::Text(text))
+    }
+
     fn date_show(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
         let text = self.text(a.h(0)?)?;
         let kind = if a.h(1)? == 0 { "date" } else { "time" };
@@ -119,6 +144,7 @@ impl Core {
             // `Jun 29, 2025` another year, `Jun 29, 6:00 PM` a moment. The person's words, and
             // its stored text where none is set.
             Imp::DateShow => self.date_show(a),
+            Imp::DayRangeNumeric => self.day_range_numeric(a),
             Imp::DayParse => self.day_parse(a),
             Imp::WallClock => {
                 self.clock()?;

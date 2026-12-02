@@ -1825,6 +1825,14 @@ def press(session: Session, selector, verb: str = "activate") -> dict:
     if target is None:
         raise Failed(f"no control named {selector!r} is offered")
     identity = target.get("identity") or ""
+    # A pointer press where the control is drawn, as the person's own: an assistive activation
+    # (a press by name) names no press of theirs, so a call it makes runs as the app's own and
+    # asks before it changes anything — and a walk answers no question. Where the control is
+    # drawn, the press lands on it.
+    rect = target.get("rect") or ()
+    click_at = getattr(session, "click_at", None)
+    if verb == "activate" and click_at and len(rect) == 4 and rect[2] > 0 and rect[3] > 0:
+        return click_at(rect[0] + rect[2] / 2, rect[1] + rect[3] / 2)
     # A control named by its stable key is pressed by it, whatever it is called and whatever
     # else is called the same.
     if isinstance(selector, dict) and "key" in selector:

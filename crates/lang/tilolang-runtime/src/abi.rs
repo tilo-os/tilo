@@ -35,6 +35,7 @@ imports! {
     (FloatToStr, "float_to_str", "f", "i"),
     (DurationText, "duration_text", "l", "i"),
     (RelativeAgo, "relative_ago", "l", "i"),
+    (DayRangeNumeric, "day_range_numeric", "ii", "i"),
     (StrCmp, "str_cmp", "ii", "i"),
     (StrFind, "str_find", "ii", "i"),
     (StrSlice, "str_slice", "ill", "i"),

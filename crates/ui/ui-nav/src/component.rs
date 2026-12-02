@@ -17,6 +17,9 @@ pub struct NavShellProps {
     pub content_kind: ContentKind,
     /// The content's title, in its header.
     pub title: Option<String>,
+    /// The content's title in a form that fits a tighter row — a date span numbers only, where
+    /// the month names do not fit. The header stands it where the title's words would not fit.
+    pub title_short: Option<String>,
     /// What the content shows, as the app names it (the pane in front, the place opened): when
     /// it changes, what the content shows fades in where the one before it stood, on the theme's
     /// cross-fade. Nothing when the content is not a thing that changes.
@@ -225,6 +228,7 @@ impl Described for NavShell {
         let NavShellProps {
             content_kind,
             title,
+            title_short,
             content_key,
             count,
             overview_title,
@@ -294,6 +298,7 @@ impl Described for NavShell {
         if title.is_some() || !actions.is_empty() {
             shell = shell.content_header(title.unwrap_or_default(), actions);
         }
+        shell.set_content_title_short(title_short.unwrap_or_default());
         if let Some(count) = count_of(count) {
             shell = shell.content_count(count);
         }
@@ -335,6 +340,7 @@ impl Described for NavShell {
         self.set_overview_title(props.overview_title.unwrap_or_default());
         self.set_overview_count(count_of(props.overview_count));
         self.set_content_title(props.title.unwrap_or_default());
+        self.set_content_title_short(props.title_short.unwrap_or_default());
         self.set_content_count(count_of(props.count));
         self.content_replaced(props.content_key);
         if let Some(can) = &self.can_back {

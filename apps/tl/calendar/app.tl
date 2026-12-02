@@ -2730,7 +2730,19 @@ view window(c: Calendars) {
         std.say("Calendar accounts")
     } else { "{week_start} – {week_start + 6d}" }
     let title = period
-    ui.NavShell(content_kind: .page, title: title, sidebar_title: "Calendar") {
+    // The span numbers only (`6/29–7/5`), which the window's bar stands where the month names do
+    // not fit: a phone's bar keeps its title and the app's primary together.
+    let title_short = if place == "week" {
+        std.day_range(week_start, week_start + 6d)
+    } else if place == "month" {
+        std.day_range(first_of_month(day), first_of_month(first_of_month(day) + 32d) - 1d)
+    } else { "" }
+    ui.NavShell(
+        content_kind: .page,
+        title: title,
+        title_short: title_short,
+        sidebar_title: "Calendar",
+    ) {
         on search(q: Text): set(searched, q)
         // What each account's server says of itself stands beside the sidebar's name, so a
         // calendar whose server will not answer is seen from wherever the person is.

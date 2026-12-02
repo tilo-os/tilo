@@ -1521,6 +1521,11 @@ impl NavShell {
         self.set_title(Column::Content, title.into());
     }
 
+    /// The content's title in the form that fits a tighter row, where the title's words do not.
+    pub fn set_content_title_short(&mut self, title: impl Into<String>) {
+        self.set_title_short(Column::Content, title.into());
+    }
+
     pub fn set_inspector_title(&mut self, title: impl Into<String>) {
         self.set_title(Column::Inspector, title.into());
     }
@@ -1565,6 +1570,20 @@ impl NavShell {
         } else {
             self.invalidate();
         }
+    }
+
+    fn set_title_short(&mut self, column: Column, short: String) {
+        let short = (!short.trim().is_empty()).then_some(short);
+        let Some(header) = self.headers.get_mut(column.index()) else {
+            return;
+        };
+        if header.title.short == short {
+            return;
+        }
+        header.title.short = short;
+        // What stands changes only where the short form was already the one read: a title whole
+        // in its words keeps them until the layout finds it no room.
+        self.invalidate();
     }
 
     fn set_count(&mut self, column: Column, count: Option<usize>) {

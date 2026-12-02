@@ -477,6 +477,9 @@ imports! {
     // `Jun 29, 2025`, `Jun 29, 6:00 PM`, in the zone the person's device reads clocks in. Its stored
     // text where no formats are known.
     DateShow = "date_show" ([H, I32] -> [H]);
+    // A span of days in a tight space, numbers only (`6/29–7/5`), in the person's order and
+    // separators: what a title too narrow for the month names says instead.
+    DayRangeNumeric = "day_range_numeric" ([H, H] -> [H]);
     // A draw (`uses random`): a number in `0..upto`, one call per number, which the invocation records so
     // a replay reads the same value.
     RandomInt = "random_int" ([I64, I64] -> [I64]);

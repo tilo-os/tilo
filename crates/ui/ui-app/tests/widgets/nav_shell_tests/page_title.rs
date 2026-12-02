@@ -312,15 +312,18 @@ tilo_test_env::scenario! {
                 controls_width: 48.0,
                 lists_actions: false,
             }));
+        // The short form of the title: `6/29–7/5` for the week `Jun 29 – Jul 5`.
+        tight
+            .root_mut::<NavShell>()
+            .set_content_title_short("6/29–7/5");
         settle(&mut tight, 320, 844);
         assert!(
             title_rect(&tight).width() > 0.0,
-            "the title stays when the primary and it no longer fit"
+            "the title's short form stands where its words no longer fit"
         );
-        assert_eq!(
-            primary(&tight),
-            0.0,
-            "the primary waits in the row's menu rather than crowding the title out"
+        assert!(
+            primary(&tight) > 0.0,
+            "and the primary stands beside it: the short form gave it the room"
         );
     }
 }

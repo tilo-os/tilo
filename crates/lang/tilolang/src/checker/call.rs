@@ -105,6 +105,11 @@ impl Checker<'_> {
                     if name.name == "sha256" || name.name == "blake3" {
                         return self.builtin_digest(&name.name, args, span);
                     }
+                    // `std.day_range(from, to)`: a span of days in a tight space, numbers only
+                    // (`6/29–7/5`), in the person's order and separators.
+                    if name.name == "day_range" {
+                        return self.builtin_day_range(args, span);
+                    }
                     // `std.ago(seconds)`: how long ago, in the words a person reads
                     // (`3 min ago`, `yesterday`), in their language.
                     if name.name == "ago" {
@@ -3186,6 +3191,26 @@ impl Checker<'_> {
         }
         let words = self.expr_as(&args[0].value, &Ty::Text);
         Ex::host(Imp::Quoted, vec![words], Ty::Text)
+    }
+
+    /// `std.day_range(from, to)`: a span of days in a tight space, numbers only (`6/29–7/5`),
+    /// in the person's order and separators: what a title too narrow for the month names says.
+    /// No effect: both days are given, so it reads no clock.
+    fn builtin_day_range(&mut self, args: &[ast::Arg], span: Span) -> Ex {
+        if args.len() != 2 || args.iter().any(|a| a.name.is_some()) {
+            self.err(
+                "E022",
+                span,
+                "`std.day_range` takes two days: `std.day_range(week_start, week_end)`",
+            );
+            for a in args {
+                let _ = self.expr(&a.value, None);
+            }
+            return Ex::error();
+        }
+        let from = self.expr_as(&args[0].value, &Ty::Date);
+        let to = self.expr_as(&args[1].value, &Ty::Date);
+        Ex::host(Imp::DayRangeNumeric, vec![from, to], Ty::Text)
     }
 
     fn builtin_ago(&mut self, args: &[ast::Arg], span: Span) -> Ex {
