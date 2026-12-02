@@ -383,6 +383,17 @@ impl WakeHandle {
         self.route.is_none()
     }
 
+    /// Whether this scope holds a wake its owner has not taken yet.
+    #[must_use]
+    pub fn is_pending(&self) -> bool {
+        self.route
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .is_some_and(|route| {
+                route.open.load(Ordering::Acquire) && route.destination.lock_recover().pending
+            })
+    }
+
     pub fn is_active(&self) -> bool {
         match &self.route {
             None => true,

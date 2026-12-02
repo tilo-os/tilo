@@ -1255,7 +1255,10 @@ impl BridgeState {
     }
 
     fn notify_events(&self) {
-        if !self.wake_pending.swap(true, Ordering::AcqRel) {
+        // A wake the owner already holds tells it of this event too. One it took but no longer
+        // holds (a launch handing its scope to the app it builds) is no reason to swallow this
+        // wake: it is sent again, so no event waits for a wake taken from under it.
+        if !self.wake_pending.swap(true, Ordering::AcqRel) || !self.owner_wake.is_pending() {
             self.owner_wake.notify_events();
         }
     }

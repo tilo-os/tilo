@@ -386,10 +386,24 @@ mod tests {
         let broker = broker.unwrap();
         let manager = joining.manager.as_ref().unwrap();
         assert!(manager.is_joining());
-        let _ = joining.scope.take_unbound();
+        // The join's start wakes the scope while no owner holds it yet. A launch hands that wake
+        // on by taking it, and the answer that follows must wake the scope again.
+        let deadline = tilo_test_env::hang_deadline();
+        while !joining.scope.is_pending() {
+            assert!(
+                tilo_process_services::time::now() < deadline,
+                "the join's start never woke the scope"
+            );
+            std::thread::yield_now();
+        }
+        let started = joining.scope.take_unbound();
+        assert!(
+            started.is_some_and(|(pending, _)| pending),
+            "the join's start woke the scope"
+        );
+        assert!(!joining.scope.is_pending(), "the launch took that wake");
 
         broker.answer();
-        let deadline = tilo_test_env::hang_deadline();
         while !joining.scope.is_pending() {
             assert!(
                 tilo_process_services::time::now() < deadline,
