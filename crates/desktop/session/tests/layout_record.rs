@@ -1283,7 +1283,10 @@ fn every_arranging_press_reaches_the_record_on_a_salted_device() {
     // Close names its place too: only that place goes. The shell keeps a window that left the
     // layout in its reading while its frame flies back into its control, so the place close named
     // is the one leaving, and the window it did not name reads live: once the departure has
-    // played, only the other one is there.
+    // played, only the other one is there. The clock stands still while the test looks, so a
+    // loaded machine taking longer than the departure between the press and the look still sees
+    // the frame it pressed in.
+    let frozen = tilo_ui_base::motion::testing::frozen();
     invoke_as(
         &mut session,
         &place_resource(window),
@@ -1298,6 +1301,7 @@ fn every_arranging_press_reaches_the_record_on_a_salted_device() {
         place_of(&session, other).is_some_and(|place| !place.leaving),
         "and closed no other place: the other window stands"
     );
+    drop(frozen);
     crate::common::wait_for(&mut session, "the closed place to go", |session| {
         place_of(session, window).is_none().then_some(())
     });

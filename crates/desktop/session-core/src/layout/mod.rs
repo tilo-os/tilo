@@ -1355,8 +1355,9 @@ impl Layout {
             .extend(self.queries.borrow().values().cloned());
         // A window that just closed keeps its frame, where it stood, while the shell draws it back
         // into the control the person opened it from; a window opening now comes out of the
-        // control they pressed.
-        let now = tilo_process_services::time::now();
+        // control they pressed. Both are read on the motion clock the shell draws them by, so a
+        // frame read at one instant sees the departure where that frame's motions stand.
+        let now = tilo_ui_base::motion::frame_now();
         let control = tilo_ui_base::motion::recent_input(now)
             .filter(|source| !source.lands_at_once())
             .and_then(|_| tilo_ui_base::motion::last_pointer());
