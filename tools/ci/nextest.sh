@@ -172,8 +172,12 @@ compose_filter() {
 }
 
 # Whether this run is one of the checks that runs `group`'s tests itself, named in its T_NEXTEST_RUNS
-# (its t.toml command): its leave-out is then not added.
+# (its t.toml command), or a run narrowed by hand to tests of its own (t's `t cargo test -p NAME --
+# FILTER`, which it hands as a nextest run and names in T_NEXTEST_NO_LEAVE_OUT): its leave-out is
+# then not added, since the run's own filter decides what runs and a filter naming one of these
+# groups' tests must run it, as `cargo test` did.
 runs_group() {
+    [[ ${T_NEXTEST_NO_LEAVE_OUT:-} == 1 ]] && return 0
     [[ ",${T_NEXTEST_RUNS:-}," == *",$1,"* ]]
 }
 

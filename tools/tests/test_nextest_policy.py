@@ -813,6 +813,20 @@ class WrapperHandedProgramTests(unittest.TestCase):
                     ],
                 )
 
+    def test_a_run_narrowed_by_hand_keeps_its_own_filter(self):
+        # t hands a `cargo test -p NAME -- FILTER` it runs as the project's nextest run with the
+        # filter after its `--`, and T_NEXTEST_NO_LEAVE_OUT=1: the person's filter decides what
+        # runs, so a filter naming a flow's or a golden's test runs it and no leave-out narrows
+        # the run further.
+        command = ("cargo", "nextest", "run", "--locked", "--profile", "ci", "--test", "it",
+                   "--", "window_share")
+        result, ran, _ = self.run_wrapper("tilo-collab-types", T_NEXTEST_NO_LEAVE_OUT="1", command=command)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            ran,
+            ["nextest run --locked --profile ci --test it --no-fail-fast -- window_share"],
+        )
+
     def test_a_family_build_through_the_wrapper_starts_no_test(self):
         # t's build of a family lists its test binaries and then builds the programs their tests
         # start, both through this wrapper. Neither starts a test: the listing builds no program
