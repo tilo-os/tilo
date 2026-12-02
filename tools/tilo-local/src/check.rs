@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::session::{self, Mode, Options};
-use crate::{json, seconds, target_dir};
+use crate::{json, seconds};
 
 /// One trap: a listening socket, and who connected to it.
 struct Trap {
@@ -366,10 +366,12 @@ pub fn session(repo: &Path, asked: &Options) -> Result<ExitCode, String> {
             bin.display()
         ));
     }
-    // The check's own state, in the target directory rather than the developer's.
+    // The check's own state, in the temporary directory rather than the developer's or the
+    // checkout's target: a target a build server hands over may be a mount the device keeps no
+    // private state on (the state's helper in this crate says why).
     let mut options = Options {
         mode: asked.mode,
-        state: target_dir(repo).join(format!("tilo-local-check/{label}")),
+        state: crate::check_state(repo, label),
         build: false,
         check: true,
         ready: None,

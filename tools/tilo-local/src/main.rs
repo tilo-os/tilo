@@ -132,6 +132,22 @@ fn target_dir(repo: &Path) -> PathBuf {
         .map_or_else(|| repo.join("target"), |dir| repo.join(dir))
 }
 
+/// The throwaway state a `--check` run keeps under `label`, in the temporary directory rather
+/// than the checkout's target directory. A check's target may sit on a mount handed over by a
+/// build server, and a device keeps no private state on a filesystem it cannot prove a
+/// permission profile for: there no key group is founded and no workspace settles. The name is
+/// stable per checkout and label, so a developer's repeated runs reuse what they founded, and
+/// two checkouts of one person never share it.
+pub(crate) fn check_state(repo: &Path, label: &str) -> PathBuf {
+    // FNV-1a of the checkout's path, as a short stable name.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in repo.as_os_str().as_encoded_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    std::env::temp_dir().join(format!("tilo-local-{label}-{hash:016x}"))
+}
+
 /// `$XDG_STATE_HOME/NAME`, where the development session keeps its state by default.
 fn state_home(name: &str) -> PathBuf {
     let base = std::env::var_os("XDG_STATE_HOME")

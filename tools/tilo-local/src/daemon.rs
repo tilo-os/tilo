@@ -719,7 +719,7 @@ fn signal_group(pid: u32, signal: &str) -> bool {
 /// action, stop it, and say whether all of that worked.
 fn check(repo: &Path, asked: &Options) -> Result<ExitCode, String> {
     let began = Instant::now();
-    let state = target_dir(repo).join("tilo-local-check/daemon");
+    let state = crate::check_state(repo, "daemon");
     let profile = state.join(PROFILE_DIR);
     end_daemon(&state, &profile);
     fs::remove_dir_all(&state)
