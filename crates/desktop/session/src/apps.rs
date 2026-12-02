@@ -1829,8 +1829,8 @@ impl Apps {
             .clone()
             .map(|desktop| desktop.with_policy(|policy| policy.handle().clone()));
         let workspace = self.active_workspace();
-        let Some(launch) = crate::documents::opener(shell.as_ref(), &workspace.id, &person, url)
-        else {
+        let defaults = crate::documents::workspace_defaults(shell.as_ref(), &workspace.id);
+        let Some(launch) = crate::documents::opener(defaults.as_ref(), &person, url) else {
             return false;
         };
         match self.ask_shell(&launch, &workspace, true, None, Some(page)) {
@@ -3262,17 +3262,17 @@ impl Apps {
             .borrow()
             .clone()
             .map(|desktop| desktop.with_policy(|policy| policy.handle().clone()));
+        let defaults = crate::documents::workspace_defaults(shell.as_ref(), workspace);
         let launch = match uri.strip_prefix("file://") {
             // A file URI is percent-encoded; the path it names is not.
             Some(path) => crate::documents::openers(
-                shell.as_ref(),
-                workspace,
+                defaults.as_ref(),
                 &person,
                 Path::new(&tilo_ui_base::uri::decode(path)),
             )
             .into_iter()
             .next(),
-            None => crate::documents::opener(shell.as_ref(), workspace, &person, uri),
+            None => crate::documents::opener(defaults.as_ref(), &person, uri),
         };
         let Some(launch) = launch else {
             return Ok(None);

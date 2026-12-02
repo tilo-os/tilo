@@ -730,34 +730,19 @@ impl Shared {
         let mut backups = Vec::new();
         tools.saw_apps(&crate::app_icons::app_lists().unwrap_or_default().tools);
         tools.saw_media(media);
+        // Which app opens a file or a link is decided on the tools service's own thread, from the
+        // defaults each workspace keeps as the shell shows them: read again only when the shell's
+        // tree moved.
+        tools.saw_defaults(self.handle.revision(), &self.person, || {
+            self.handle.read(|tree| {
+                tree.workspaces
+                    .iter()
+                    .map(|shown| (shown.id().to_string(), shown.default_apps.clone()))
+                    .collect()
+            })
+        });
         for ask in tools.take_asks() {
             match ask {
-                // Which app opens a file is decided here, where the shell's workspaces and the
-                // person's defaults are read.
-                crate::tools::Ask::Openers {
-                    path,
-                    workspace,
-                    reply,
-                } => {
-                    let _ = reply.send(crate::documents::openers(
-                        Some(&self.handle),
-                        &workspace,
-                        &self.person,
-                        &path,
-                    ));
-                }
-                crate::tools::Ask::LinkOpener {
-                    url,
-                    workspace,
-                    reply,
-                } => {
-                    let _ = reply.send(crate::documents::opener(
-                        Some(&self.handle),
-                        &workspace,
-                        &self.person,
-                        &url,
-                    ));
-                }
                 crate::tools::Ask::WorkspaceSettings {
                     workspace,
                     route,

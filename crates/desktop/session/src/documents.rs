@@ -22,72 +22,80 @@ use runtime_interface::tools::{AppKind, DocumentApp};
 
 /// What this session decides an open with, read once: this device's apps, the defaults that
 /// decide among them, and the machine's own lists.
-struct Deciding {
+struct Deciding<'a> {
     lists: Arc<AppLists>,
     personal: desktop_policy::PersonalDefaults,
     host: desktop_policy::MimeAppsChain,
-    workspace: Option<desktop_policy::WorkspaceDefaults>,
+    workspace: Option<&'a desktop_policy::WorkspaceDefaults>,
 }
 
-impl Deciding {
-    /// Read what decides an open in `workspace`: its own record when the shell shows it, the
-    /// person's defaults as their settings hold them, and the machine's default applications.
-    fn read(shell: Option<&DesktopHandle>, workspace: &str) -> Self {
+impl<'a> Deciding<'a> {
+    /// Read what decides an open in a workspace whose own defaults are `workspace`: the person's
+    /// defaults as their settings hold them, and the machine's default applications. Both are
+    /// files, read on whichever thread asks.
+    fn read(workspace: Option<&'a desktop_policy::WorkspaceDefaults>) -> Self {
         Self {
             // The lists search reads, kept current by their own worker: the same apps a row, a
             // card and this answer name.
             lists: crate::app_icons::app_lists().unwrap_or_default(),
             personal: desktop_policy::PersonalDefaults::load(),
             host: desktop_policy::mimeapps::session_chain(),
-            workspace: shell.and_then(|shell| {
-                shell.read(|tree| {
-                    tree.workspaces
-                        .iter()
-                        .find(|shown| shown.id().to_string() == workspace)
-                        .map(|shown| shown.default_apps.clone())
-                })
-            }),
+            workspace,
         }
     }
 
     /// The defaults that decide among `self`'s apps, for `person`.
-    fn defaults<'a>(&'a self, person: &'a str) -> routing::Defaults<'a> {
+    fn defaults<'b>(&'b self, person: &'b str) -> routing::Defaults<'b> {
         routing::Defaults {
             person,
             personal: &self.personal,
-            workspace: self.workspace.as_ref(),
+            workspace: self.workspace,
             host: Some(&self.host),
         }
     }
 }
 
-/// Every app that opens the document at `path` in `workspace`, the one it opens with today first:
-/// what Files' "Open with" lists, and what opening the file starts.
-pub(crate) fn openers(
+/// The defaults `workspace` keeps for opening each kind of file and link, as the shell `shell`
+/// shows it: `None` when it shows no such workspace.
+pub(crate) fn workspace_defaults(
     shell: Option<&DesktopHandle>,
     workspace: &str,
+) -> Option<desktop_policy::WorkspaceDefaults> {
+    shell?.read(|tree| {
+        tree.workspaces
+            .iter()
+            .find(|shown| shown.id().to_string() == workspace)
+            .map(|shown| shown.default_apps.clone())
+    })
+}
+
+/// Every app that opens the document at `path` in a workspace whose own defaults are
+/// `workspace`, the one it opens with today first: what Files' "Open with" lists, and what
+/// opening the file starts.
+pub(crate) fn openers(
+    workspace: Option<&desktop_policy::WorkspaceDefaults>,
     person: &str,
     path: &Path,
 ) -> Vec<Launch> {
-    let deciding = Deciding::read(shell, workspace);
+    let deciding = Deciding::read(workspace);
     tracing::debug!(
         path = %path.display(),
         candidates = deciding.lists.candidates.len(),
         handlers = deciding.personal.handlers.len(),
-        workspace_defaults = deciding.workspace.as_ref().map_or(0, |ws| ws.policy.len()),
+        workspace_defaults = deciding.workspace.map_or(0, |ws| ws.policy.len()),
         "which apps open a file"
     );
     routing::documents(path, &deciding.lists.candidates, &deciding.defaults(person))
 }
 
-/// The app that opens `uri` in `workspace`; `None` when nothing here takes it.
+/// The app that opens `uri` in a workspace whose own defaults are `workspace`; `None` when
+/// nothing here takes it.
 pub(crate) fn opener(
-    shell: Option<&DesktopHandle>,
-    workspace: &str,
+    workspace: Option<&desktop_policy::WorkspaceDefaults>,
     person: &str,
     uri: &str,
 ) -> Option<Launch> {
-    let deciding = Deciding::read(shell, workspace);
+    let deciding = Deciding::read(workspace);
     routing::link(uri, &deciding.lists.candidates, &deciding.defaults(person))
 }
 

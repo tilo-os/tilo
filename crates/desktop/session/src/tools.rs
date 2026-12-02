@@ -39,8 +39,7 @@ pub(crate) const SERVICE: &str = "tools";
 const ANSWER_WAIT: Duration = Duration::from_secs(2);
 
 /// A question the tools service leaves for the session's loop: only a pass of the loop can put a
-/// sheet up, or read the defaults of the workspace an open belongs to. Each ask carries the
-/// channel its answer goes back on.
+/// sheet up. Each ask carries the channel its answer goes back on.
 pub(crate) enum Ask {
     /// Show workspace settings for `workspace` , on `route` 's tab.
     WorkspaceSettings {
@@ -52,18 +51,6 @@ pub(crate) enum Ask {
     Uninstall {
         app: String,
         reply: SyncSender<Result<(), String>>,
-    },
-    /// The apps that open `path` in `workspace` , the workspace's own default first.
-    Openers {
-        path: std::path::PathBuf,
-        workspace: String,
-        reply: SyncSender<Vec<Launch>>,
-    },
-    /// The app that opens the link `url` in `workspace` , as a press on a link asks.
-    LinkOpener {
-        url: String,
-        workspace: String,
-        reply: SyncSender<Option<Launch>>,
     },
     /// Put the identity backup up, where the person writes a backup of this computer's identity:
     /// the layer only a pass of the loop can raise. The answer says why it could not.
@@ -86,12 +73,23 @@ struct Inner {
     asks: std::sync::Mutex<Vec<Ask>>,
     /// The drives and the apps as they were last told.
     now: std::sync::Mutex<Now>,
+    /// What decides which app opens a file or a link, as the shell last showed it.
+    defaults: std::sync::Mutex<Defaults>,
 }
 
 #[derive(Default)]
 struct Now {
     media: Vec<Medium>,
     apps: Option<Vec<AppEntry>>,
+}
+
+/// The person at this device, and the defaults each workspace the shell shows keeps for opening
+/// files and links, as of the shell's tree at `revision`.
+#[derive(Default)]
+struct Defaults {
+    revision: Option<u64>,
+    person: String,
+    workspaces: std::collections::BTreeMap<String, desktop_policy::WorkspaceDefaults>,
 }
 
 /// The tools service, served until the session ends.
@@ -131,6 +129,7 @@ impl Handle {
                 wake,
                 asks: std::sync::Mutex::new(Vec::new()),
                 now: std::sync::Mutex::new(Now::default()),
+                defaults: std::sync::Mutex::new(Defaults::default()),
             }),
         }
     }
@@ -143,6 +142,23 @@ impl Handle {
     /// The person's apps, as the session's lists last read them.
     pub(crate) fn saw_apps(&self, apps: &[AppEntry]) {
         self.inner.now.lock_recover().apps = Some(apps.to_vec());
+    }
+
+    /// The person at this device, and the defaults each workspace keeps as the shell's tree at
+    /// `revision` holds them: `read` is asked for them only when the tree moved since.
+    pub(crate) fn saw_defaults(
+        &self,
+        revision: u64,
+        person: &str,
+        read: impl FnOnce() -> std::collections::BTreeMap<String, desktop_policy::WorkspaceDefaults>,
+    ) {
+        let mut defaults = self.inner.defaults.lock_recover();
+        if defaults.revision == Some(revision) && defaults.person == person {
+            return;
+        }
+        defaults.workspaces = read();
+        person.clone_into(&mut defaults.person);
+        defaults.revision = Some(revision);
     }
 
     /// The sheet questions left for the loop since its last pass: taken once,
@@ -499,17 +515,9 @@ fn opens_files(inner: &Inner, caller: &Caller) -> bool {
 /// pressing a link does: the app the person or the workspace chose for the scheme, else a Tilo
 /// app that claims it, else the app this machine opens it with.
 fn open_link(inner: &Inner, caller: &Caller, url: &str) -> ToolReply {
-    let (reply, answered) = std::sync::mpsc::sync_channel(1);
-    inner.asks.lock_recover().push(Ask::LinkOpener {
-        url: url.to_owned(),
-        workspace: caller.workspace.clone(),
-        reply,
-    });
-    (inner.wake)();
-    let launch = match answered.recv_timeout(ANSWER_WAIT) {
-        Ok(Some(launch)) => launch,
-        Ok(None) => return refused("nothing on this device opens this link"),
-        Err(_) => return refused("this session did not say which app opens the link"),
+    let (workspace, person) = defaults_of(inner, caller);
+    let Some(launch) = crate::documents::opener(workspace.as_ref(), &person, url) else {
+        return refused("nothing on this device opens this link");
     };
     match inner
         .launches
@@ -520,20 +528,25 @@ fn open_link(inner: &Inner, caller: &Caller, url: &str) -> ToolReply {
     }
 }
 
+/// The defaults the caller's workspace keeps, and the person at this device, as the shell last
+/// showed them.
+fn defaults_of(
+    inner: &Inner,
+    caller: &Caller,
+) -> (Option<desktop_policy::WorkspaceDefaults>, String) {
+    let defaults = inner.defaults.lock_recover();
+    (
+        defaults.workspaces.get(&caller.workspace).cloned(),
+        defaults.person.clone(),
+    )
+}
+
 /// The apps that open the document at `path` in the caller's workspace, the one it opens with
-/// today first: what Files' "Open with" lists and what opening the document starts.
-fn openers(inner: &Inner, caller: &Caller, path: &Path) -> Result<Vec<Launch>, String> {
-    let (reply, answered) = std::sync::mpsc::sync_channel(1);
-    inner.asks.lock_recover().push(Ask::Openers {
-        path: path.to_path_buf(),
-        workspace: caller.workspace.clone(),
-        reply,
-    });
-    (inner.wake)();
-    match answered.recv_timeout(ANSWER_WAIT) {
-        Ok(openers) => Ok(openers),
-        Err(_) => Err("this session did not say which apps open the file".into()),
-    }
+/// today first: what Files' "Open with" lists and what opening the document starts. Decided on
+/// the asking thread, from what the shell last showed: no pass of the session's loop is waited on.
+fn openers(inner: &Inner, caller: &Caller, path: &Path) -> Vec<Launch> {
+    let (workspace, person) = defaults_of(inner, caller);
+    crate::documents::openers(workspace.as_ref(), &person, path)
 }
 
 /// The apps that open the document at `path` , the one this workspace opens it with today first:
@@ -552,10 +565,7 @@ fn document_apps(inner: &Inner, caller: &Caller, path: &str) -> ToolReply {
         path,
     )
     .unwrap_or_else(|_| std::path::PathBuf::from(path));
-    let launches = match openers(inner, caller, &shown) {
-        Ok(launches) => launches,
-        Err(message) => return refused(&message),
-    };
+    let launches = openers(inner, caller, &shown);
     let lists = crate::app_icons::app_lists().unwrap_or_default();
     let documents = crate::documents::candidates(&launches, &lists)
         .into_iter()
@@ -591,10 +601,7 @@ fn open_document(inner: &Inner, caller: &Caller, path: &str, app: Option<&str>) 
         Ok(shown) => shown,
         Err(message) => return refused(&message),
     };
-    let launches = match openers(inner, caller, &shown) {
-        Ok(launches) => launches,
-        Err(message) => return refused(&message),
-    };
+    let launches = openers(inner, caller, &shown);
     let launch = match app {
         Some(app) => launches
             .into_iter()
@@ -846,6 +853,74 @@ mod tests {
                 document_path(&roots, &other, "Plans/trip.pdf").is_err(),
                 "another workspace's path never reaches this workspace's tree"
             );
+        }
+    }
+
+    /// Which app opens a file is decided on the asking thread, from what the shell last showed:
+    /// two opens at once both reach the launcher with the app that opens the file while the
+    /// session's loop makes no pass, as when it is busy starting what the last open asked for.
+    #[test]
+    fn two_opens_at_once_are_routed_while_the_loop_makes_no_pass() {
+        const READER: &str = "so.tilo.reader";
+        crate::app_icons::set_lists(crate::lists::Lists::fixed(crate::lists::AppLists {
+            candidates: vec![desktop_policy::AppCandidate::package(
+                READER.into(),
+                "Reader".into(),
+                &["md".into()],
+                &[],
+                &[],
+                false,
+            )],
+            ..crate::lists::AppLists::default()
+        }));
+        let launches = Arc::new(Launches::default());
+        let (woke, wakes) = std::sync::mpsc::channel();
+        launches.waking(Arc::new(move || {
+            let _ = woke.send(());
+        }));
+        let handle = Handle::new(Arc::clone(&launches), Arc::new(|| {}));
+        handle.saw_defaults(1, "person", std::collections::BTreeMap::new);
+        let folder = tempfile::tempdir().unwrap();
+        let walk = folder.path().join("walk.md");
+        std::fs::write(&walk, "# A walk").unwrap();
+
+        let opens: Vec<_> = (0..2)
+            .map(|_| {
+                let inner = Arc::clone(&handle.inner);
+                let path = walk.display().to_string();
+                std::thread::spawn(move || {
+                    let files = Caller {
+                        app: files(),
+                        workspace: "ws".into(),
+                    };
+                    open_document(&inner, &files, &path, None)
+                })
+            })
+            .collect();
+        // Nothing takes the tools service's asks: each open is decided where it was asked, and
+        // reaches the launcher as a launch of the app that opens the file.
+        for _ in 0..2 {
+            wakes
+                .recv_timeout(Duration::from_secs(60))
+                .expect("each open reaches the launcher without a pass of the loop");
+        }
+        let waiting = launches.take_waiting();
+        assert_eq!(waiting.len(), 2, "both opens reach the launcher");
+        assert!(
+            handle.take_asks().is_empty(),
+            "no open asked the loop anything"
+        );
+        for request in waiting {
+            assert_eq!(
+                crate::documents::app_of(&request.launch),
+                Some(READER),
+                "the app that opens Markdown opens it"
+            );
+            request.answer(Ok(()));
+        }
+        for open in opens {
+            let reply = open.join().expect("the opening thread");
+            assert!(reply.accepted, "{}", reply.message);
         }
     }
 }
