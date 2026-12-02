@@ -116,6 +116,9 @@ case $command in
             # What the build and start say as they go, not only once the session answers: a cold
             # build takes minutes, and a caller shown nothing cannot tell it from a hang.
             echo "==> building the session and starting it ($state/runner.log follows)" >&2
+            # Every `t` run of the build says its id as it starts, in the file and here; say how
+            # to follow one, so a wait names the run to look at.
+            echo "==> each t run of the build is named 't: run <id>'; follow one with 't follow <id>'" >&2
             seen=0
             until [[ -f $state/ready.json ]]; do
                 kill -0 "$(<"$state/runner.pid")" 2>/dev/null \
