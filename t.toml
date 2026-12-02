@@ -3677,8 +3677,9 @@ default = false
 # would run them in a micro-VM of their own, three virtualisation levels deep.
 [[check]]
 name = "image-os-vm-{arch}"
-# dnf installs from Fedora's mirrors, which are no fixed host list.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# dnf installs from Fedora's release repository, which never changes once the release is out, so
+# what the package lists name is what it gets: pinned, and served from the cache.
+egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "SOURCE_DATE_EPOCH=$(cat /target/source-date/os-vm)\nexport SOURCE_DATE_EPOCH\n# The package lists are the build's context, so the image installs exactly what they name.\ncontext=$TMPDIR/os-vm-context\nrm -rf \"$context\"\nmkdir -p \"$context\"\ncp tools/ci/packages/os-vm.txt \"$context/os-vm.txt\"\ncp tools/ci/packages/qemu-{arch}.txt \"$context/qemu.txt\"\nbash tools/ci/publish/oci-build.sh \"$context\" os/Containerfile.os-vm /target/publish/os-vm/{arch} --build-arg \"TILO_BUILD_EPOCH=$SOURCE_DATE_EPOCH\"\n"
 needs = ["source-date-os-vm"]
 image = "registry.tilo.so/tilo/buildah@sha256:07e637ad7a1df37f44afea8287935b350224ac193d63e5cc96debb50a366853c"

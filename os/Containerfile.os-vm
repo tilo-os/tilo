@@ -6,15 +6,17 @@
 #
 # The base is the pinned Fedora bootc image every Tilo image builds FROM, for the kernel the
 # sandbox's boot proof reads (tools/ci/kvm-boot.sh) and for a release the package names agree
-# with. The packages come from Fedora's mirrors, named rather than pinned by bytes, as the
-# ci-fast image's do.
+# with. The packages come from the release's own repository, which never changes once the release
+# is out (updates go to another), so the same package lists install the same packages and t serves
+# the image from its cache instead of rebuilding it, minutes long, in every run.
 ARG BASE_REF=registry.tilo.so/tilo/fedora-bootc@sha256:5da3e5d18dfc666e6c3bc7d47cb7abde0d75492cafc924f65a8f70a937aa20c5
 FROM ${BASE_REF}
 COPY os-vm.txt qemu.txt /tmp/os-vm/
 ARG TILO_BUILD_EPOCH
 RUN test -n "${TILO_BUILD_EPOCH}" \
     && export SOURCE_DATE_EPOCH="${TILO_BUILD_EPOCH}" \
-    && dnf install -y --setopt=install_weak_deps=False \
+    && dnf install -y --setopt=install_weak_deps=False --repo=fedora --setopt=fedora.metalink= \
+         '--setopt=fedora.baseurl=https://dl.fedoraproject.org/pub/fedora/linux/releases/$releasever/Everything/$basearch/os/' \
          $(sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' /tmp/os-vm/os-vm.txt /tmp/os-vm/qemu.txt) \
     && dnf clean all \
     && rm -rf /tmp/os-vm
