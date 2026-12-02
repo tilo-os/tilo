@@ -698,6 +698,31 @@ tilo_test_env::scenario! {
         assert_eq!(built.last().unwrap().compiled.meta.app, "t.top");
     }
 
+    phase a_package_reads_the_packages_it_uses_and_no_other;
+    {
+        // A package beside it that none of its imports names is no input of its build: here it
+        // is no text at all, so reading it would fail the order. A package whose directory is
+        // not named like its id is still found, by reading every package beside it.
+        let scratch = Scratch::new("unread");
+        scratch.package("base", &[("app.tl", "app t.base \"Base\"\n\ntype Note {\n    title: Text\n}\n")]);
+        let unread = scratch.package("unread", &[]);
+        std::fs::write(unread.join("app.tl"), [0xff, 0xfe, 0x00]).unwrap();
+        let top = scratch.package(
+            "top",
+            &[("app.tl", "app t.top \"Top\"\n\nuse t.base as base\n\ntype Pin {\n    note: Option<base.Note> = .none\n}\n")],
+        );
+        let order = dependency_order(&top, &[]).unwrap_or_else(|e| panic!("{e}"));
+        let names: Vec<String> =
+            order.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["base", "top"]);
+        let renamed = scratch.package("top-of-another-name", &[("app.tl", "app t.elsewhere \"Elsewhere\"\n")]);
+        let user = scratch.package("user", &[("app.tl", "app t.user \"User\"\n\nuse t.elsewhere as e\n")]);
+        let error = dependency_order(&user, &[]).unwrap_err();
+        assert!(error.contains("unread"), "every package beside it is read once no directory is named like the id: {error}");
+        std::fs::remove_dir_all(&unread).unwrap();
+        assert_eq!(dependency_order(&user, &[]).unwrap(), vec![renamed, user]);
+    }
+
     // Every example package building from its directory is `tilolang-cli`'s test rather than this one: a
     // package may `use` a native app (the shell calls the session's actions), and the native app's described
     // package, which only the catalogue reads, is what compiling it needs.

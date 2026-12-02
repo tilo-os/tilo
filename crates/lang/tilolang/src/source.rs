@@ -367,7 +367,14 @@ pub fn dependency_order_where(
 ) -> Result<Vec<PathBuf>, String> {
     let read = |dir: &Path| PackageSource::read_dir_where(dir, &|file| keep(dir, file));
     let search = &search_of(root, search);
+    let searched: Vec<String> = search.iter().map(|p| p.display().to_string()).collect();
     let mut packages = vec![(root.to_path_buf(), read(root)?)];
+    if by_name(&mut packages, search, provided, &read)? {
+        return order_of(&packages, provided, &searched.join(", "));
+    }
+    // An import no directory names: every package of the search is read, in its order, as
+    // before.
+    packages.truncate(1);
     for entry in search {
         let candidates: Vec<PathBuf> = if source_paths(entry).is_ok_and(|p| !p.is_empty()) {
             vec![entry.clone()]
@@ -388,8 +395,89 @@ pub fn dependency_order_where(
             }
         }
     }
-    let searched: Vec<String> = search.iter().map(|p| p.display().to_string()).collect();
     order_of(&packages, provided, &searched.join(", "))
+}
+
+/// Read the packages `packages`' imports name, each from the directory its app id names (`use
+/// so.tilo.chat` from `chat`, `use so.tilo.migrate.engine` from `migrate-engine`), until every
+/// import is read: true when each was found so, its package declaring that id as its own. False
+/// leaves the rest to the search over every package, which reads them all.
+///
+/// So a package reads the packages it uses and no other: what it compiled from is what it read,
+/// and an edit to a package beside it that it doesn't use is no input of its build. Reading every
+/// package of the search first, a check of one of the 72 apps of `apps/tl` (a scenario's layout,
+/// a package's build) read all of their sources, and an edit to any app ran every app's checks
+/// again.
+fn by_name(
+    packages: &mut Vec<(PathBuf, PackageSource)>,
+    search: &[PathBuf],
+    provided: &[String],
+    read: &dyn Fn(&Path) -> Result<PackageSource, String>,
+) -> Result<bool, String> {
+    let mut known: BTreeSet<String> = BTreeSet::new();
+    let mut at = 0;
+    while let Some((_, source)) = packages.get(at) {
+        at += 1;
+        let (app, _, uses) = source.header_with_previously();
+        known.extend(app);
+        for id in uses {
+            if id == crate::host::HOST_APP
+                || id == crate::agent::APP
+                || provided.contains(&id)
+                || known.contains(&id)
+            {
+                continue;
+            }
+            let Some(found) = named_package(&id, search, packages, read)? else {
+                return Ok(false);
+            };
+            known.insert(id);
+            packages.push(found);
+        }
+    }
+    Ok(true)
+}
+
+/// The package declaring `id` as its own in the directory `id` names in `search`, or a search
+/// entry that is itself a package (as the search over every package takes it); none where no such
+/// directory declares it.
+fn named_package(
+    id: &str,
+    search: &[PathBuf],
+    packages: &[(PathBuf, PackageSource)],
+    read: &dyn Fn(&Path) -> Result<PackageSource, String>,
+) -> Result<Option<(PathBuf, PackageSource)>, String> {
+    let segments: Vec<&str> = id.split('.').collect();
+    let mut names: Vec<String> = Vec::new();
+    // The name after the publisher's (`so.tilo.migrate.engine`'s `migrate-engine`), then the
+    // last segment alone.
+    for skip in [2, 1] {
+        if segments.len() > skip {
+            names.push(segments[skip..].join("-"));
+        }
+    }
+    names.extend(segments.last().map(|s| (*s).to_owned()));
+    let mut seen = BTreeSet::new();
+    names.retain(|name| seen.insert(name.clone()));
+    for entry in search {
+        let mut dirs: Vec<PathBuf> = names.iter().map(|name| entry.join(name)).collect();
+        if source_paths(entry).is_ok_and(|p| !p.is_empty()) {
+            dirs = vec![entry.clone()];
+        }
+        for dir in dirs {
+            if !dir.is_dir() || packages.iter().any(|(known, _)| same_dir(known, &dir)) {
+                continue;
+            }
+            if !source_paths(&dir).is_ok_and(|p| !p.is_empty()) {
+                continue;
+            }
+            let source = read(&dir)?;
+            if source.header().0.as_deref() == Some(id) {
+                return Ok(Some((dir, source)));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The packages the first of `packages` needs, dependencies first and it last, each named by the

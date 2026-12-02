@@ -4379,11 +4379,11 @@ default = false
 # `scenario "..."` the apps of apps/tl declare). A check's run reads that scenario's file, its
 # app's package and the shared toolkit, and no other scenario of the app. The checks run side by
 # side, so the shell's 124 finish in about ten minutes under load where the one pass took an hour,
-# and an unchanged run comes back from the cache. A change under apps/tl still moves every check's
-# key today: the tool's run reads only its own scenario and the tool's build is cached across such
-# an edit, so the extra dependency is in how t keys the job. A scenario edit therefore reruns that
-# app's checks in parallel, not only the one it changed; narrowing a check's key to what its job
-# records it read is t's to do.
+# and an unchanged run comes back from the cache. A check is keyed by what its job read, and the
+# tool reads its app's package and the packages that package uses (`use so.tilo.chat` from
+# apps/tl/chat), no other app's sources: an edit to one app reruns the checks of that app and of
+# the apps that use it. Every app's surface (`tilo-app.toml`, `surface.*`) is still read, as the
+# native apps a package may use are found among them.
 #
 # The run merging the reports reads every scenario's, lays out the views no scenario showed once,
 # and reports the whole tree as one pass used to: every finding together, the allow-list lines no
