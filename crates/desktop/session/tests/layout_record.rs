@@ -47,6 +47,12 @@ fn person() -> String {
     DEVICE.with(|device| device.person.clone())
 }
 
+/// The person's agent at this device: an agent is held to its person's reach, so one of someone
+/// who is not a member of the workspace reaches nothing of it.
+fn agent() -> ui::tilo_actions::Actor {
+    ui::tilo_actions::MemberId::agent("reading", person()).into()
+}
+
 /// A session on a computer of someone else's: its layouts are the layouts of the workspaces it
 /// holds, and it holds none of this one's.
 fn another_computer() -> Session {
@@ -589,7 +595,7 @@ fn an_agents_move_through_the_action_is_attributed_and_undone() {
 
     session
         .invoke_with_actor(
-            &crate::common::agent("reading"),
+            &agent(),
             &place_resource(window),
             "move",
             &serde_json::json!({"row": row_resource(second)}),
@@ -603,11 +609,7 @@ fn an_agents_move_through_the_action_is_attributed_and_undone() {
         "the agent's move is in the record"
     );
     let who = crate::common::last_step(&mut session, "move");
-    assert_eq!(
-        who,
-        crate::common::agent("reading"),
-        "attributed to the agent"
-    );
+    assert_eq!(who, agent(), "attributed to the agent");
 
     undone(&mut session, |session| {
         strip_of(session, window).map(|strip| row_of(session, strip)) == Some(from)
@@ -821,7 +823,7 @@ fn an_agents_move_waits_while_the_person_types_and_applies_after() {
     step(&mut session);
     session
         .invoke_with_actor(
-            &crate::common::agent("reading"),
+            &agent(),
             &place_resource(window),
             "move",
             &serde_json::json!({"row": row_resource(second)}),
@@ -860,11 +862,7 @@ fn an_agents_move_waits_while_the_person_types_and_applies_after() {
         "it applies once the person is done"
     );
     let who = crate::common::last_step(&mut session, "move");
-    assert_eq!(
-        who,
-        crate::common::agent("reading"),
-        "still attributed to the agent"
-    );
+    assert_eq!(who, agent(), "still attributed to the agent");
 }
 
 // An agent's layout leaves a place the person pinned where it is (shell.md §5's default).
@@ -888,7 +886,7 @@ fn a_pinned_place_stays_where_the_person_put_it() {
 
     // The agent's move is refused, and the place stands.
     let refused = session.invoke_with_actor(
-        &crate::common::agent("reading"),
+        &agent(),
         &place_resource(window),
         "move",
         &serde_json::json!({"row": row_resource(second)}),

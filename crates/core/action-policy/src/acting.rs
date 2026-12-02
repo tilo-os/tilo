@@ -997,5 +997,26 @@ mod tests {
             Answer::Deny,
             "nor by a change naming the agent alone"
         );
+        // An agent whose person is not a member reaches nothing, however much a member granted it
+        // and whoever handed it the call.
+        let mut granted = self::policy();
+        let stranger = ("scribe", "stranger");
+        granted.grants.extend(Preset::Operator.grants(
+            WORKSPACE,
+            stranger,
+            &Grantee::person("editor"),
+        ));
+        for acting in [
+            Acting::agent(stranger.0, stranger.1).acting_for(Acting::person("editor")),
+            Acting::agent(stranger.0, stranger.1),
+        ] {
+            for kind in kinds {
+                assert_eq!(
+                    answer(&acting, &granted, &[], kind),
+                    Answer::Deny,
+                    "{acting:?} is the agent of no member, for {kind:?}"
+                );
+            }
+        }
     }
 }
