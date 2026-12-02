@@ -449,6 +449,31 @@ class TheQuestionAWalkPressesIfAsked(unittest.TestCase):
         self.assertLess(time.monotonic() - began, 2, "it waits only its own time")
 
 
+class TheAskAStepAnswers(unittest.TestCase):
+    """An `answer` takes the call this step's press raised — the one that started after the step
+    began — never one a step before it left waiting, which is what answered the internet ask
+    instead of the delete's."""
+
+    OLDER = {"id": "older", "status": "waiting", "started_ms": 1_000,
+             "asked": {"words": "Calendar wants to use the internet", "files": None}}
+    OWN = {"id": "own", "status": "waiting", "started_ms": 5_000,
+           "asked": {"words": "Delete event?", "files": None}}
+    CHOOSER = {"id": "file", "status": "waiting", "started_ms": 5_100, "asked": {"files": {}}}
+    ENDED = {"id": "done", "status": "ended", "started_ms": 5_200, "asked": {"files": None}}
+
+    def test_the_steps_own_ask_is_the_one_picked(self):
+        rows = [self.OLDER, self.OWN, self.CHOOSER, self.ENDED]
+        self.assertEqual([q["id"] for q in walk.asks_since_start(rows, 4_000)], ["own"])
+
+    def test_an_ask_that_waited_before_the_step_is_not_picked(self):
+        self.assertEqual(walk.asks_since_start([self.OLDER], 4_000), [])
+
+    def test_two_asks_raised_in_the_step_are_both_named_never_one_guessed(self):
+        twin = dict(self.OWN, id="twin", started_ms=5_001)
+        self.assertEqual([q["id"] for q in walk.asks_since_start([self.OWN, twin], 4_000)],
+                         ["own", "twin"])
+
+
 class ThePlacesAWalkPicks(unittest.TestCase):
     """A window's leading column holds its own places and, below them, what it shows:
     Tasks' Done list heads a group "Today" under the place Today, and a row taken for

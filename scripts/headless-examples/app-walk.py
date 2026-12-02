@@ -182,6 +182,24 @@ def asked_rows(reading) -> list:
     return [row for row in items or [] if isinstance(row, dict)]
 
 
+def asks_since_start(rows, since_ms: int) -> list:
+    """The calls `rows` lists that wait for the person's yes alone and started after `since_ms`,
+    in the order the reading lists them: the ones this step's press raised. A step answers
+    exactly one of them, never a call a step before it left waiting."""
+    found = []
+    for row in rows or []:
+        asked = row.get("asked") or {}
+        if row.get("status") != "waiting" or not asked or asked.get("files") is not None:
+            continue
+        try:
+            started = int(row.get("started_ms") or 0)
+        except (TypeError, ValueError):
+            started = 0
+        if started > since_ms:
+            found.append(row)
+    return found
+
+
 def answerable_ask(questions) -> dict | None:
     """The first call waiting for the person's yes that takes their yes alone: a
     file chooser's `asked` names files, whatever roots it offers, and its answer
@@ -5109,11 +5127,23 @@ class Walk:
         its shot is the step's evidence that the person was asked, not only that
         a call waited: `<step>-asked.png`, linked with the step's shots."""
         resolution = value if isinstance(value, str) else (value or {}).get("resolution", "approve")
+        since_ms = int(getattr(self, "step_epoch", 0.0) * 1000)
+
+        def one_raised_here() -> dict | None:
+            asks = asks_since_start(self.waiting_asks(), since_ms)
+            return asks[0] if len(asks) == 1 else None
+
         try:
-            question = until_value("the call waiting for the person's yes",
-                                   self.answerable_question, 30)
+            question = until_value("the call this step raised waiting for the person's yes",
+                                   one_raised_here, 30)
         except Failed as error:
-            raise Failed(f"{error}; {getattr(self, 'asks_read', 'nothing was read')}") from None
+            seen = [row for row in self.waiting_asks()
+                    if not (row.get("asked") or {}) or
+                    (row.get("asked") or {}).get("files") is None]
+            raise Failed(
+                f"{error}: this step's press raised no one yes-only call waiting now; "
+                f"the calls waiting are {json.dumps(seen)}; "
+                f"{getattr(self, 'asks_read', 'nothing was read')}") from None
         invocation = question.get("id") or ""
         if not invocation:
             raise Failed(f"the question names no asked record: {question!r}")
@@ -5187,6 +5217,9 @@ class Walk:
     def step(self, index: int, step: dict) -> dict:
         global patience_cut_by
         began = time.monotonic()
+        # When this step began, on the clock the calls' own records keep: an `answer` takes the
+        # call this step's press raised, never one that waited before it.
+        self.step_epoch = time.time()
         self.step_index, self.step_id = index, step["id"]
         theme_waited_before = self.theme_waited_ms
         record = {"id": step["id"], "said": step["said"], "ops": [], "found": []}
