@@ -38,6 +38,7 @@ allowed = [
     "tilo-headless-schema",
     "tilo-highlight-grammars",
     "tilo-history",
+    "tilo-i18n",
     "tilo-image-codec",
     "tilo-image-info",
     "tilo-local-identity",

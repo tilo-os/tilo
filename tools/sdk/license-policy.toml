@@ -180,6 +180,7 @@ toolkit_reaches = [
     "tilo-headless-schema",             # crates/platform/headless-schema
     "tilo-highlight-grammars",          # crates/ui/highlight-grammars
     "tilo-history",                     # crates/core/tilo-history
+    "tilo-i18n",                        # crates/ui/tilo-i18n
     "tilo-identity-client",             # crates/core/tilo-identity-client
     "tilo-image-codec",                 # crates/platform/image-codec
     "tilo-image-info",                  # crates/platform/image-info
