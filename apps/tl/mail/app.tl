@@ -1383,7 +1383,7 @@ action open_attachment(m: Message, name: Text) uses files (
 action attach(d: Draft, file: File) (icon: .paperclip, label: "Attach a file") {
     require open_to_change(d) "This message went already"
     require d.attachments.len() < 16 "A message takes up to 16 files"
-    require file.size <= 33554432 "{file.name} is larger than 32 MB"
+    require file.size <= 33554432 "{file.name} is larger than {std.mib(33554432)}"
     d.attachments = [d.attachments, [file]].flat_map(x -> x)
 }
 

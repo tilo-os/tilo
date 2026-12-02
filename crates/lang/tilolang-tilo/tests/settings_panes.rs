@@ -1622,7 +1622,7 @@ fn the_apps_cache_preview_names_each_app_before_clearing_it() {
     let view = open_window(&host);
     let shown = texts(&view);
     for words in [
-        "Clearing gives back 1 KB from 2 apps.",
+        "Clearing gives back 1.1 kB from 2 apps.",
         "so.tilo.mail",
         "500 B in 3 files",
         "so.tilo.notes",

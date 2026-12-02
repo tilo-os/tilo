@@ -94,7 +94,7 @@ fn the_updates_pane_shows_the_windows_layer_and_offers_what_it_allows() {
         "the layer shows where the image, the firmware and the codecs do: {shown:?}"
     );
     assert!(
-        shown.contains(&"Fetching Windows support 120 of 800 MB (step 2 of 3)…".to_owned()),
+        shown.contains(&"Fetching Windows support 120 MB of 800 MB (step 2 of 3)…".to_owned()),
         "{shown:?}"
     );
     let installing = named(

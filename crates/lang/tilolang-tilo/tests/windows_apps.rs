@@ -841,7 +841,7 @@ fn windows_support_says_its_size_its_progress_and_why_it_failed() {
         shown(&window)
     );
     assert!(
-        contains(&window, "Fetching Wine: 120 of 400 MB"),
+        contains(&window, "Fetching Wine: 120 MB of 400 MB"),
         "the step it is on and the bytes it fetched: {:?}",
         shown(&window)
     );

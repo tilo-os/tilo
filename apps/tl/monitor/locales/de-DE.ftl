@@ -45,12 +45,6 @@ d-nqpvnf2v = Standeswörter
     .w-idle = Untätig
     .w-dead = Tot
 
-d-5kjrbacm = Ratenwörter
-    .w-b-s = { $to_int } B/s
-    .w-kib-s = { $to_int } KiB/s
-    .w-mib-s = { $to_int } MiB/s
-    .w-gib-s = { $to_int } GiB/s
-
 d-ty7iq25n = Laufzeitwörter
     .w-d-h-m = { $days }d { $hours }h { $minutes }m
     .w-h-m = { $hours }h { $minutes }m
@@ -93,6 +87,7 @@ d-byhoiade = Fenster
     .w-end-process = Prozess beenden
     .w-kill-process = Prozess abbrechen
     .w-no-process-selected = Kein Prozess ausgewählt
+    .w-s = { $size }/s
 
 d-prvlvs67 = Engine fehlt
     .w-processes-unavailable = Prozesse nicht verfügbar
@@ -130,7 +125,8 @@ d-fvsvp5iz = Ressourcenbereich
     .w-network-throughput = Netzwerkdurchsatz
     .w-received = Empfangen
     .w-sent = Gesendet
-    .w-in-out = { $rate_words } ein, { $rate_words2 } aus
+    .w-s = { $size }/s
+    .w-s-in-s-out = { $size }/s ein, { $size2 }/s aus
     .w-at = { $size_of } unter { $mount }
     .w-disk = Platte
     .w-disk-throughput = Plattendurchsatz

@@ -610,7 +610,7 @@ action import_markdown(nb: Notebook, file: File) -> Note (
         if let held = nb.notes.find(n -> n.source == file.url) {
             return held
         }
-        return nb.notes.insert(failed_note(file, "The Markdown is larger than 1 MiB"))
+        return nb.notes.insert(failed_note(file, "The Markdown is larger than {std.mib(1048576)}"))
     }
     import_page(nb, file, "", "", "", "", "")
 }

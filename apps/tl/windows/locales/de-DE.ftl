@@ -199,8 +199,6 @@ d-cntd43bo = Zweck in Worten
     .w-windows-update = Windows Update
 
 d-esxjlyfo = Fortschritt der Unterstützung
-    .w-of-mb = { $label }: { $done } von { $total } MB
-    .w-mb = { $label }: { $done } MB
     .w-step-of = { $label } (Schritt { $number } von { $count })
 
 d-livb5iyq = Angebot der Unterstützung

@@ -28,16 +28,6 @@ fn drive_name(d: Disks, drive: device.Drive) -> Text {
     } else if let model = drive.model { model } else { drive.name }
 }
 
-fn rate_words(bytes: Float) -> Text {
-    if bytes < 1000000.0 {
-        std.say("{(bytes / 1000.0).to_int()} kB/s")
-    } else if bytes < 1000000000.0 {
-        std.say("{(bytes / 1000000.0).to_int()} MB/s")
-    } else {
-        std.say("{(bytes / 1000000000.0).to_int()} GB/s")
-    }
-}
-
 /// The size a drive allocates to its partitions.
 fn allocated(drive: device.Drive, at: Int) -> Int {
     if at >= drive.partitions.len() {
@@ -416,7 +406,7 @@ view overview_pane(
     if let benchmark = disks.benchmark {
         if benchmark.device == drive.name {
             ui.Banner(
-                "The drive read {rate_words(benchmark.read_per_sec)}",
+                "The drive read {std.size(benchmark.read_per_sec.to_int(), false)}/s",
                 message: "{benchmark.reads_per_sec.to_int()} random reads a second",
                 kind: .info,
                 icon: .gauge,

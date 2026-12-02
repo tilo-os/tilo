@@ -1653,7 +1653,7 @@ action send_there(d: Discord, op: json.Value) {
     require read_send(op).content.len() <= 2000
         and (read_send(op).content.len() > 0 or not read_send(op).attachments.is_empty()) "A Discord message is 1 to 2000 characters"
     require read_send(op).attachments.len() <= 10
-        and not read_send(op).attachments.any(a -> a.size > 10 * 1024 * 1024) "Discord takes at most ten files of 10 MiB from a webhook"
+        and not read_send(op).attachments.any(a -> a.size > 10 * 1024 * 1024) "Discord takes at most ten files of {std.mib(10 * 1024 * 1024)} from a webhook"
 }
 
 /// Edits a message the bridge sent.
@@ -1843,7 +1843,7 @@ action set_overwrite(d: Discord, op: json.Value) {
 action fetch_asset(d: Discord, op: json.Value) {
     require reads_asset(op) "A Discord file does not read"
     require the_bridge(invoker) "The bridge copies Discord's files"
-    require read_asset(op).max_bytes <= 32 * 1024 * 1024 "Chat holds files of at most 32 MiB"
+    require read_asset(op).max_bytes <= 32 * 1024 * 1024 "Chat holds files of at most {std.mib(32 * 1024 * 1024)}"
 }
 
 /// Uploads a workspace emoji to the server, or renames one the bridge uploaded.

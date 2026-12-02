@@ -509,13 +509,9 @@ view widget_load(unfolded: Bool) {
                 max: .some(100.0),
                 leading_dot: .some(2.0),
             )
-            let gigabyte = 1000000000.0
-            let used = if machine.memory.total > 0 {
-                (machine.memory.total - machine.memory.available).to_float() / gigabyte
-            } else { 0.0 }
-            let total = machine.memory.total.to_float() / gigabyte
+            let used = machine.memory.total - machine.memory.available
             ui.Text(
-                "{used.to_int()} of {total.to_int()} GB memory",
+                std.say("{std.size_of(used, machine.memory.total, true)} memory"),
                 role: .caption,
                 secondary: true,
                 numeric: true,

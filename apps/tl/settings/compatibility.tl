@@ -135,7 +135,9 @@ fn windows_state_words(state: device.WindowsState) -> Text {
 fn windows_step_words(step: device.WindowsStep) -> Text {
     if let done = step.megabytes_done {
         if let total = step.megabytes_total {
-            std.say("{step.label} {done} of {total} MB (step {step.number} of {step.count})…")
+            std.say(
+                "{step.label} {std.size_of(done * 1000000, total * 1000000, false)} (step {step.number} of {step.count})…",
+            )
         } else {
             std.say("{step.label} (step {step.number} of {step.count})…")
         }

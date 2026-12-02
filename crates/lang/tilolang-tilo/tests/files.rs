@@ -1924,12 +1924,10 @@ fn a_move_says_how_far_it_got_and_stops_when_asked() {
     );
     // The row says how much of how much, as the standard library joins two sizes: a transfer
     // this host formats in the source words, `1 MB of 4.2 MB`.
-    let words = shown(&mut window);
     assert!(
-        words
-            .iter()
-            .any(|said| said.contains("1 MB") && said.contains("4.2 MB")),
-        "it says how much of how much: {words:?}"
+        has(&mut window, "1 MB of 4.2 MB"),
+        "it says how much of how much: {:?}",
+        shown(&mut window)
     );
     let stop = nodes_of(&mut window, "ui.Button")
         .into_iter()

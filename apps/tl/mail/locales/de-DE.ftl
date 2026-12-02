@@ -363,7 +363,7 @@ d-dshny4x3 = Datei anhängen
     .doc = Nimmt eine Datei mit der Nachricht mit: eine, die die Person wählt, oder eine, die ein Agent übergibt.
     .w-this-message-went-already = Diese Nachricht ist schon raus
     .w-a-message-takes-up-to-16 = Eine Nachricht nimmt bis zu 16 Dateien mit
-    .w-is-larger-than-32-mb = { $name } ist größer als 32 MB
+    .w-is-larger-than = { $name } ist größer als { $mib }
 
 d-dshny4x3-file = Datei
 

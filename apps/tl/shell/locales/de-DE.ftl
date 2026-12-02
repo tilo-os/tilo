@@ -2466,7 +2466,7 @@ d-6pn3zoo7 = Monatsraster
 d-zx3hotic = Last-Widget
     .w-cpu = CPU
     .w-processor-load = Prozessorlast
-    .w-of-gb-memory = { $to_int } von { $to_int2 } GB Speicher
+    .w-memory = { $size_of } Speicher
 
 d-q6dyi7r7 = Zugriffsangabe
     .w-only-you = Nur du

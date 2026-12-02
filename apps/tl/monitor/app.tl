@@ -59,19 +59,6 @@ fn tab_key(index: Int) -> Text {
     if index == 1 { "resources" } else { "processes" }
 }
 
-/// Bytes a second in the words a person reads.
-fn rate_words(bytes: Float) -> Text {
-    if bytes < 1024.0 {
-        std.say("{bytes.to_int()} B/s")
-    } else if bytes < 1048576.0 {
-        std.say("{(bytes / 1024.0).to_int()} KiB/s")
-    } else if bytes < 1073741824.0 {
-        std.say("{(bytes / 1048576.0).to_int()} MiB/s")
-    } else {
-        std.say("{(bytes / 1073741824.0).to_int()} GiB/s")
-    }
-}
-
 /// A percentage, whole.
 fn percent_words(percent_value: Float) -> Text {
     std.say("{percent_value.to_int()}%")
@@ -494,12 +481,12 @@ view processes_pane(
         )
         ui.StatTile(
             "Network",
-            rate_words(machine.network.rx_per_sec + machine.network.tx_per_sec),
+            "{std.size((machine.network.rx_per_sec + machine.network.tx_per_sec).to_int(), false)}/s",
             samples: machine.network.rx_history,
         )
         ui.StatTile(
             "Disk",
-            rate_words(machine.disk_read_history.last() ?? 0.0),
+            "{std.size((machine.disk_read_history.last() ?? 0.0).to_int(), false)}/s",
             samples: machine.disk_read_history,
         )
     }
@@ -709,12 +696,12 @@ view resources_pane(now: device.Processes) {
             title: .some("Network throughput"),
         )
         ui.PropertyList {
-            ui.Property("Received", rate_words(machine.network.rx_per_sec))
-            ui.Property("Sent", rate_words(machine.network.tx_per_sec))
+            ui.Property("Received", "{std.size(machine.network.rx_per_sec.to_int(), false)}/s")
+            ui.Property("Sent", "{std.size(machine.network.tx_per_sec.to_int(), false)}/s")
             for interface in machine.network.interfaces {
                 ui.Property(
                     interface.name,
-                    "{rate_words(interface.rx_per_sec)} in, {rate_words(interface.tx_per_sec)} out",
+                    "{std.size(interface.rx_per_sec.to_int(), false)}/s in, {std.size(interface.tx_per_sec.to_int(), false)}/s out",
                 )
             }
         }

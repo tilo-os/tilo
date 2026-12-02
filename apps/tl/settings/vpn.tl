@@ -38,11 +38,11 @@ view vpn_pane(page: State<Text>, chosen: State<Text>, s: Settings) {
                     ui.PropertyList {
                         ui.Property(
                             "Received",
-                            "{rate_words(p.received_rate)} · {std.size(p.received, false)}",
+                            "{std.size(p.received_rate.to_int(), false)}/s · {std.size(p.received, false)}",
                         )
                         ui.Property(
                             "Sent",
-                            "{rate_words(p.sent_rate)} · {std.size(p.sent, false)}",
+                            "{std.size(p.sent_rate.to_int(), false)}/s · {std.size(p.sent, false)}",
                         )
                         if let seconds = p.handshake {
                             ui.Property("Last handshake", std.ago(seconds))
@@ -515,26 +515,6 @@ fn server_host(server: Text) -> Text {
     } else if first.contains(":") and first.contains("::") {
         first
     } else { first.split(":").at(0) ?? first }
-}
-
-/// A rate of bytes per second, split into its value and its unit: `6.7 MB/s`.
-fn rate_words(bytes_per_second: Float) -> Text {
-    if bytes_per_second < 1000.0 {
-        "{bytes_per_second.to_int()} B/s"
-    } else if bytes_per_second < 1000000.0 {
-        "{tenths_of(bytes_per_second, 1000.0)} kB/s"
-    } else if bytes_per_second < 1000000000.0 {
-        "{tenths_of(bytes_per_second, 1000000.0)} MB/s"
-    } else {
-        "{tenths_of(bytes_per_second, 1000000000.0)} GB/s"
-    }
-}
-
-/// `value` in units of `unit`, to a tenth when it is not whole: `1.5`, `1`.
-fn tenths_of(value: Float, unit: Float) -> Text {
-    let parts = (value / unit * 10.0 + 0.5).to_int()
-    let rest = parts - parts / 10 * 10
-    if rest == 0 { "{parts / 10}" } else { "{parts / 10}.{rest}" }
 }
 
 /// The VPNs in one word for the network page's row.

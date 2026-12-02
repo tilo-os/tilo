@@ -43,11 +43,6 @@ d-hagdje6k-device_name = Gerätename
 
 d-hagdje6k-filesystem = Dateisystem
 
-d-mtgfincv = Ratenwörter
-    .w-kb-s = { $to_int } kB/s
-    .w-mb-s = { $to_int } MB/s
-    .w-gb-s = { $to_int } GB/s
-
 d-q7p23wal = Gesundheitswörter
     .w-predicted-to-fail = Voraussichtlicher Ausfall
     .w-healthy = Gesund
@@ -133,7 +128,7 @@ d-iq7enjwf = Fenster
     .w-how-it-is-divided = Wie es aufgeteilt ist
     .w-the-whole-drive = Das ganze Laufwerk
     .w-unallocated = Nicht zugeteilt
-    .w-the-drive-read = Das Laufwerk las { $rate_words }
+    .w-the-drive-read-s = Das Laufwerk las { $size }/s
     .w-random-reads-a-second = { $to_int } wahlfreie Lesezugriffe pro Sekunde
     .w-filesystems = Dateisysteme
     .w-no-filesystems-are-mounted = Keine Dateisysteme sind eingehängt.

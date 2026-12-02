@@ -103,7 +103,7 @@ view storage_pane() {
             setting("Space for fetched files", "How much of this disk fetched files may take") {
                 ui.Dropdown(
                     value: cache_size_label(policy.budget_bytes),
-                    options: cache_sizes(),
+                    options: cache_size_options(),
                     caption: "Space for fetched files",
                 ) {
                     on change(size): device.set_cache_size(device.storage, size: size)
@@ -344,23 +344,24 @@ fn seen_words(seen_ms: Int) -> Text {
     }
 }
 
-/// The spaces fetched files may take, as the storage resource's action takes them.
-fn cache_sizes() -> List<Text> {
-    ["Automatic", "5 GB", "10 GB", "25 GB", "50 GB", "100 GB"]
+/// The spaces fetched files may take, in bytes: the storage resource's action takes them.
+fn cache_bytes() -> List<Int> {
+    [5000000000, 10000000000, 25000000000, 50000000000, 100000000000]
 }
 
-/// The space fetched files may take, as the dropdown shows it: what the person chose, "Automatic"
-/// for the daemon's own share of the disk, or the size in words when it is none of those.
+/// The spaces the dropdown offers, in the words a person reads: "Automatic", then each space.
+fn cache_size_options() -> List<Text> {
+    let options = ["Automatic"]
+    for bytes in cache_bytes() {
+        options = options + [std.size(bytes, false)]
+    }
+    options
+}
+
+/// The space fetched files may take, as the dropdown shows it: `10 GB` for a space it offers,
+/// "Automatic" for the daemon's own share of the disk, or the size in words for another budget.
 fn cache_size_label(budget: Option<Int>) -> Text {
-    if let bytes = budget {
-        cache_sizes().find(s -> s != "Automatic" and size_bytes(s) == bytes)
-            ?? std.size(bytes, false)
-    } else { "Automatic" }
-}
-
-/// The bytes a space of the dropdown names: `10 GB` is ten thousand million.
-fn size_bytes(size: Text) -> Int {
-    (size.replace(" GB", "").to_int() ?? 0) * 1000000000
+    if let bytes = budget { std.size(bytes, false) } else { "Automatic" }
 }
 
 /// The disk as one bar: what it holds filled, what is free left open.

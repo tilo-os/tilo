@@ -264,8 +264,10 @@ fn support_progress(support: device.WindowsPrograms) -> Text {
     if let step = support.step {
         if let done = step.megabytes_done {
             if let total = step.megabytes_total {
-                std.say("{step.label}: {done} of {total} MB")
-            } else { std.say("{step.label}: {done} MB") }
+                std.say("{step.label}: {std.size_of(done * 1000000, total * 1000000, false)}")
+            } else {
+                std.say("{step.label}: {std.size(done * 1000000, false)}")
+            }
         } else {
             std.say("{step.label} (step {step.number} of {step.count})")
         }

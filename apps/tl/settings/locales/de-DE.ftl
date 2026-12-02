@@ -1030,8 +1030,8 @@ d-xhj25ovi = Worte des Windows-Zustands
     .w-not-available-for-this-device = Für dieses Gerät nicht verfügbar
 
 d-4znjctbp = Worte des Windows-Schritts
-    .w-of-mb-step-of = { $label } { $done } von { $total } MB (Schritt { $number } von { $count })…
-    .w-step-of = { $label } (Schritt { $number } von { $count })…
+    .w-step-of = { $label } { $size_of } (Schritt { $number } von { $count })…
+    .w-step-of-2 = { $label } (Schritt { $number } von { $count })…
 
 d-flzdipkn = Grenztext
     .w-no-limit = Keine Grenze
@@ -1399,6 +1399,7 @@ d-c4tbp74f = Network pane
     .w-look-again = Erneut suchen
     .w-known-networks = Bekannte Netzwerke
     .w-no-network-is-kept = Kein Netz ist gespeichert
+    .w-s = { $size }/s
     .w-asks-first = Fragt zuerst
     .w-joins-by-itself = Tritt von selbst bei
     .w-stored-on-this-device = Auf diesem Gerät gespeichert
@@ -3000,12 +3001,6 @@ d-ze32dmpz = Kontostatus
     .w-no-device-can-check-it-right = Gerade kann kein Gerät es abrufen
     .w-checking-it-now = Wird gerade abgerufen…
     .w-checked-by = Geprüft von { $label }, { $when }
-
-d-4dz3r5ir = Geschwindigkeitswörter
-    .w-b-s = { $to_int } B/s
-    .w-kb-s = { $tenths_of } kB/s
-    .w-mb-s = { $tenths_of } MB/s
-    .w-gb-s = { $tenths_of } GB/s
 
 d-zsgf3wtd = Personenname
     .w-you = Du
