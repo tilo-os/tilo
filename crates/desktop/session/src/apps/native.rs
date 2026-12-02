@@ -80,6 +80,11 @@ impl Apps {
     fn start_native_part_when_hosted(&self, app: &str, workspace: &str) {
         let key = (workspace.to_owned(), app.to_owned());
         let hands_over = self.runs_in_process(app) && self.device_processes().is_ok();
+        tracing::debug!(
+            app,
+            hands_over,
+            "native part: when its package's window is hosted"
+        );
         let hosted = !hands_over
             || self
                 .native
@@ -90,6 +95,7 @@ impl Apps {
         if hosted {
             self.start_native_part(app, workspace);
         } else {
+            tracing::debug!(app, "native part: waiting for its package's window");
             self.native.waiting.borrow_mut().insert(key);
         }
     }
@@ -97,14 +103,25 @@ impl Apps {
     /// A window of `app` opened in `workspace`: start its native part when it carries one for
     /// this machine and the person allowed it here, or ask them the first time.
     pub(super) fn open_native_part(&self, app: &str, workspace: &Workspace) {
-        if !workspace.is_workspace() || !carries_native_part(app) {
+        tracing::debug!(app, "native part: a window opened");
+        if !workspace.is_workspace() {
+            tracing::debug!(app, "native part: the personal space starts none");
+            return;
+        }
+        if !carries_native_part(app) {
+            tracing::debug!(
+                app,
+                "native part: its package carries none for this machine"
+            );
             return;
         }
         let key = (workspace.id.clone(), app.to_owned());
         if self.native.running.borrow().contains_key(&key) {
+            tracing::debug!(app, "native part: it runs already");
             return;
         }
         if !self.draws_with_vulkan() {
+            tracing::debug!(app, "native part: this device draws nothing with Vulkan");
             if self.native.asked.borrow_mut().insert(key) {
                 self.native.cannot.borrow_mut().push(app.to_owned());
             }
@@ -112,7 +129,9 @@ impl Apps {
         }
         match self.native_answer(app, &workspace.id) {
             Answer::Allow => self.start_native_part_when_hosted(app, &workspace.id),
-            Answer::Deny => {}
+            Answer::Deny => {
+                tracing::debug!(app, "native part: the person answered no");
+            }
             Answer::Ask => {
                 if !self.native.asked.borrow_mut().insert(key.clone()) {
                     return;
@@ -127,6 +146,7 @@ impl Apps {
                     label: crate::app_names::claimant(app),
                     details: serde_json::Value::Null,
                 });
+                tracing::debug!(app, "native part: asking the person");
                 self.native.asking.borrow_mut().push((asked, key));
             }
         }
@@ -175,6 +195,7 @@ impl Apps {
     /// Start `app`'s native part in `workspace`: the package's launch as the daemon decides it,
     /// run as its native part. Made again once the daemon decided, when it is deciding.
     fn start_native_part(&self, app: &str, workspace: &str) {
+        tracing::debug!(app, workspace, "native part: starting it");
         let key = (workspace.to_owned(), app.to_owned());
         if self.native.running.borrow().contains_key(&key)
             || self.native.deciding.borrow().contains(&key)
@@ -219,12 +240,13 @@ impl Apps {
         };
         match self.spawn(&planned, None, workspace, None, None, None) {
             Ok(id) => {
+                tracing::debug!(app, id, "native part: spawned");
                 self.native
                     .running
                     .borrow_mut()
                     .insert((workspace.to_owned(), app.to_owned()), id);
             }
-            Err(error) => tracing::warn!(app, ?error, "the app's native part did not start"),
+            Err(error) => tracing::warn!(app, ?error, "native part: did not start"),
         }
     }
 
