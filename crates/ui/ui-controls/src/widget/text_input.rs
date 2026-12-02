@@ -1587,8 +1587,8 @@ impl TextInput {
         let kept = (self.is_focused && !self.read_only).then(|| {
             let selection = self.core.selection();
             (
-                moved_through(&self.text, s, selection.anchor),
-                moved_through(&self.text, s, selection.cursor),
+                written::through_change(&self.text, s, selection.anchor),
+                written::through_change(&self.text, s, selection.cursor),
             )
         });
         if self.holds_secret() {
@@ -6587,32 +6587,5 @@ impl TextInput {
     #[must_use]
     pub fn test_is_dragging(&self) -> bool {
         self.is_dragging
-    }
-}
-
-/// Where the byte `at` of `was` stands in `now`: before what changed it stays, after it it moves
-/// by what the change added or took away, and inside it it goes to the change's end.
-fn moved_through(was: &str, now: &str, at: usize) -> usize {
-    let prefix = was
-        .char_indices()
-        .zip(now.chars())
-        .find(|((_, a), b)| a != b)
-        .map_or_else(|| was.len().min(now.len()), |((at, _), _)| at);
-    let suffix = was
-        .get(prefix..)
-        .unwrap_or_default()
-        .chars()
-        .rev()
-        .zip(now.get(prefix..).unwrap_or_default().chars().rev())
-        .take_while(|(a, b)| a == b)
-        .map(|(a, _)| a.len_utf8())
-        .sum::<usize>();
-    let changed_end = was.len().saturating_sub(suffix);
-    if at <= prefix {
-        at
-    } else if at >= changed_end {
-        now.len().saturating_sub(was.len().saturating_sub(at))
-    } else {
-        now.len().saturating_sub(suffix)
     }
 }

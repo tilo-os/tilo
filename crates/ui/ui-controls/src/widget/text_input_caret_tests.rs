@@ -466,6 +466,26 @@ tilo_test_env::scenario! {
         assert_eq!(ti.cursor_pos(), "rye".len());
     }
 
+    phase a_focused_empty_field_given_words_puts_the_caret_after_them;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut ti = TextInput::local();
+        ti.set_focus(true);
+        ti.apply_layout_external(Rect::new(0.0, 0.0, 300.0, 40.0));
+        let mut doc = AutoCommit::new();
+        // The person's redo brings back what they had typed into the field they emptied: the
+        // field held no place to keep, so typing goes on after the words.
+        ti.set_text("Groceries");
+        assert_eq!(ti.cursor_pos(), "Groceries".len());
+        assert!(drive(
+            &mut ti,
+            &mut doc,
+            &WindowEvent::Ime(winit::event::Ime::Commit("s".into())),
+            mods(false, false),
+        ));
+        assert_eq!(ti.value(), "Groceriess");
+    }
+
     phase ime_preedit_is_shaped_underlined_and_committed_without_touching_the_document;
     {
         let _settled = tilo_ui_base::motion::testing::settled();

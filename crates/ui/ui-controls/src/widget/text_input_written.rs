@@ -14,10 +14,14 @@ impl TextInput {
 
 /// Where byte `at` of `old` stands in `new`, the one span where the two differ being someone
 /// else's edit: before it, it stays; after it, it moves with the text; inside it, it lands at
-/// the end of what they wrote.
+/// the end of what they wrote. An empty `old` held no place to keep: the caret goes after the
+/// new text, where typing goes on, as in a field handed a value.
 pub fn through_change(old: &str, new: &str, at: usize) -> usize {
     if old == new {
         return at;
+    }
+    if old.is_empty() {
+        return new.len();
     }
     let prefix = old
         .char_indices()
