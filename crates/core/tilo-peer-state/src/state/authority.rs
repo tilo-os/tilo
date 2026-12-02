@@ -106,10 +106,13 @@ fn cleartext_changes_of(envelope: &SignedOp) -> Option<Vec<automerge::Change>> {
 
 /// Whether `member` lets a change's invoker take the action at `node`, the
 /// caller whose own signed call the change carries having its say too: a caller
-/// refused is named in `caller_refused`.
+/// refused is named in `caller_refused`. `owner_of` is the access of the person
+/// who saved the automation an invoker is a run of, where that person may be named
+/// by it ([`StatePeer::automation_owner`]).
 fn allowing<'a>(
     caller: Option<&'a CallerAccess>,
     member: &'a MemberAccess,
+    owner_of: &'a dyn Fn(&tilo_member_types::Acting) -> Option<MemberAccess>,
     cx: &'a tilo_action_policy::Context,
     caller_refused: &'a std::cell::RefCell<Option<(String, String, ActionKind)>>,
 ) -> impl Fn(Option<&tilo_member_types::Acting>, &TreePath, ActionKind) -> bool + 'a {
@@ -142,13 +145,18 @@ fn allowing<'a>(
             return true;
         };
         // Who the change was written for: the member must be the device's
-        // own person or an agent it runs, or the caller whose own signed
-        // call the change carries. No one else's change may name them.
+        // own person or an agent it runs, the caller whose own signed call
+        // the change carries, or the person who saved the automation whose
+        // run it is: that run's trigger is theirs, so a scheduled run needs
+        // no fresh call. No one else's change may name them.
         let by_signer = member.may_write_for(acting);
         let by_caller = caller
             .as_ref()
             .is_some_and(|caller| caller.access.may_write_for(acting));
-        if !by_signer && !by_caller {
+        let owner = (!by_signer && !by_caller)
+            .then(|| owner_of(acting))
+            .flatten();
+        if !by_signer && !by_caller && owner.is_none() {
             return false;
         }
         // A step the called action declares, which the record's host took for the call: the
@@ -168,9 +176,17 @@ fn allowing<'a>(
             }
             return allowed;
         }
-        let mut allowed = !by_signer
-            || collab_types::ChangeAuthor::answer(member, Some(acting), node, kind, cx)
-                == tilo_action_policy::Answer::Allow;
+        let mut allowed = match &owner {
+            Some(owner) => {
+                collab_types::ChangeAuthor::answer(owner, Some(acting), node, kind, cx)
+                    == tilo_action_policy::Answer::Allow
+            }
+            None => {
+                !by_signer
+                    || collab_types::ChangeAuthor::answer(member, Some(acting), node, kind, cx)
+                        == tilo_action_policy::Answer::Allow
+            }
+        };
         // The caller asked for this action, so the member list must let
         // them take it, not only the device that ran it for them.
         if let Some(caller) = caller.as_ref()
@@ -1955,7 +1971,10 @@ impl StatePeer {
         let caller_refused = std::cell::RefCell::new(None);
         // Whether the app itself was refused the right to its own records.
         let own_refused = std::cell::Cell::new(false);
-        let allows = allowing(caller.as_ref(), &member, &cx, &caller_refused);
+        let owner_of = |invoker: &tilo_member_types::Acting| {
+            self.automation_owner(invoker, &member.policy, authorization_time)
+        };
+        let allows = allowing(caller.as_ref(), &member, &owner_of, &cx, &caller_refused);
         let allows = noting_own_refusal(allows, app_id, &own_refused);
         // A write of a history one of the person's devices imported: what it made naming no one
         // is the person's, as the import step said.
@@ -2031,6 +2050,39 @@ impl StatePeer {
                 Err(AuthorizeRefusal::Rules(refusal, said))
             }
         }
+    }
+
+    /// The access of the person who saved the automation `invoker` is a run of, in the
+    /// governance `policy` the write is judged by, when its tree acts for them alone
+    /// ([`MemberAccess::may_write_for`]): the saver the workspace's record of it proves
+    /// ([`crate::workspace::proven`]). `None` for any other invoker, and for an automation the
+    /// workspace holds no proven record of.
+    fn automation_owner(
+        &self,
+        invoker: &tilo_member_types::Acting,
+        policy: &std::sync::Arc<WorkspacePolicy>,
+        now: SystemTime,
+    ) -> Option<MemberAccess> {
+        let tilo_member_types::Actor::Automation(id) = &invoker.by else {
+            return None;
+        };
+        let doc = self.core.workspace_doc.as_deref()?;
+        let record = tilo_desktop_model::projection::workspace_shortcuts_of(doc)
+            .into_iter()
+            .find(|saved| saved.id() == id.as_str())?;
+        let shortcut = tilo_failure::ignored!(
+            "a record that does not decode proves no saver",
+            record.decode().ok()
+        )?;
+        let saver = crate::workspace::proven(
+            &self.core.workspace,
+            &shortcut,
+            &crate::workspace::workspace_revocations(doc),
+            now_ns(now),
+        )?;
+        let owner =
+            MemberAccess::person(policy.clone(), saver.person).granted(self.approved_keys(now));
+        owner.may_write_for(invoker).then_some(owner)
     }
 
     /// The caller a change `envelope` of `record` in `app_id` was made for, if
@@ -2116,7 +2168,11 @@ impl StatePeer {
             // caller elsewhere: a call beside a member this device may write
             // for must still be that member's.
             let Some(call) = claim.call.as_deref() else {
-                if member.may_write_for(invoker) {
+                if member.may_write_for(invoker)
+                    || self
+                        .automation_owner(invoker, &member.policy, authorization_time)
+                        .is_some()
+                {
                     bare = true;
                     continue;
                 }

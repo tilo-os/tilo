@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Answer, Authority, Context, Grant, TreePath, Verdict, WorkspacePolicy};
 use tilo_action_types::ActionKind;
 use tilo_clock::time::SystemTime;
-use tilo_member_types::Acting;
+use tilo_member_types::{Acting, Actor, MemberId};
 
 /// Who made a change and what they may do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,9 +138,12 @@ impl MemberAccess {
     /// it: the member is the device's own person, or an agent it runs. The
     /// device's certificate is what says whose it is ([`Self::acting`] is
     /// built from it); this decides the member against it, once for every
-    /// receiver. A bot, an automation or an app acts for whoever runs it, and
-    /// is bounded by the signer as every member's change is. A device confined
-    /// to another workspace than this access's writes for no one here
+    /// receiver. A bot, an automation, an app or a visitor's page acts for this
+    /// device's own person or for nobody, through agents it runs: a change that
+    /// counts as another person's carries that person's own signed call, which
+    /// their access decides, or is the run of an automation that person saved,
+    /// which the access of the person its signed record names decides. A device
+    /// confined to another workspace than this access's writes for no one here
     /// ([`Self::confined_to`]).
     #[must_use]
     pub fn may_write_for(&self, invoker: &Acting) -> bool {
@@ -152,19 +155,28 @@ impl MemberAccess {
             // its grants decide, as they always did.
             return true;
         };
-        match invoker.by.member_id() {
-            Some(tilo_member_types::MemberId::Person(named)) => {
+        let for_own_person = invoker.people().iter().all(|named| *named == person);
+        match &invoker.by {
+            Actor::Member(MemberId::Person(named)) => {
                 // An agent's own key never stands for the person it works for.
+                !self.acting.is_agent() && named.as_str() == person && for_own_person
+            }
+            Actor::Member(MemberId::Agent { id, person: own }) => {
+                for_own_person && self.runs_agent(id, own.as_str())
+            }
+            Actor::Member(MemberId::Bot(_))
+            | Actor::App(_)
+            | Actor::Automation(_)
+            | Actor::Visitor(_) => {
+                // An agent's own key runs no software for its person: what it runs acts as it.
                 !self.acting.is_agent()
-                    && named.as_str() == person
-                    && invoker.people().iter().all(|named| *named == person)
+                    && for_own_person
+                    && invoker
+                        .nodes()
+                        .into_iter()
+                        .filter_map(|node| node.member_id().and_then(MemberId::as_agent))
+                        .all(|(id, own)| self.runs_agent(id, own.as_str()))
             }
-            Some(tilo_member_types::MemberId::Agent { id, person: own }) => {
-                invoker.people().iter().all(|named| *named == person)
-                    && self.runs_agent(id, own.as_str())
-            }
-            // A bot, an automation or an app: the signer bounds it.
-            _ => true,
         }
     }
 
@@ -371,5 +383,39 @@ mod tests {
         let read: MemberAccess =
             serde_json::from_str(&serde_json::to_string(&other).unwrap()).unwrap();
         assert!(!read.may_write_for(&person));
+    }
+
+    /// Software that is no agent (a bot, an app, an automation) acts for the signing device's
+    /// own person or for nobody: one naming another person counts as theirs only through their
+    /// own access, never the signer's grants. An agent is decided as it always was.
+    #[test]
+    fn software_writes_only_for_the_signers_own_person() {
+        let policy = WorkspacePolicy::new(OWN, "ada");
+        let ada = MemberAccess::person(policy.clone(), "ada");
+        let bo = MemberAccess::person(policy, "bo");
+        // An agent's own key, whose person is ada.
+        let scout = ada
+            .clone()
+            .acting_as(Acting::agent("scout", "ada").by, Vec::new());
+        for software in [
+            Acting::bot("b"),
+            Acting::by_app("so.tilo.notes"),
+            Acting::automation("reminder"),
+        ] {
+            let for_ada = software.clone().acting_for(Acting::person("ada"));
+            assert!(ada.may_write_for(&for_ada), "{for_ada:?}");
+            assert!(!bo.may_write_for(&for_ada), "{for_ada:?}");
+            assert!(bo.invoked_by(&for_ada).is_none(), "{for_ada:?}");
+            assert!(!scout.may_write_for(&for_ada), "{for_ada:?}");
+            // Acting for nobody, it claims no one's person.
+            assert!(bo.may_write_for(&software), "{software:?}");
+            // Through an agent of another person's, it is that agent's to sign.
+            let through = software.clone().acting_for(Acting::agent("scout", "ada"));
+            assert!(ada.may_write_for(&through), "{through:?}");
+            assert!(!bo.may_write_for(&through), "{through:?}");
+        }
+        let agent = Acting::handed_agent("scout", "ada");
+        assert!(ada.may_write_for(&agent));
+        assert!(!bo.may_write_for(&agent));
     }
 }

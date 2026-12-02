@@ -261,6 +261,48 @@ tilo_test_env::scenario! {
         }
     }
 
+    phase a_bot_an_app_or_an_automation_writes_only_for_its_signers_own_person;
+    {
+        // Each holds a grant to change Files, so only whom it names for decides.
+        let mut policy = policy(None);
+        let files = TreePath::workspace(WORKSPACE).app(FILES);
+        for (id, grantee) in [
+            ("bot-changes-files", Grantee::bot("b")),
+            ("app-changes-files", Grantee::app(FILES)),
+        ] {
+            policy.grants.push(Grant::new(
+                id,
+                grantee,
+                files.clone(),
+                KindSet::UNDOABLE,
+                Answer::Allow,
+                Grantee::person("owner"),
+            ));
+        }
+        for software in [
+            Acting::bot("b"),
+            Acting::by_app(FILES),
+            Acting::automation("reminder"),
+        ] {
+            let for_ada = software.clone().acting_for(Acting::person("ada"));
+            let op = write_by(Some(&for_ada));
+            assert_eq!(
+                received(&op, &person(&policy, "ada")),
+                Ok(Receipt::Admit),
+                "{for_ada:?} from Ada's own device"
+            );
+            assert!(
+                received(&op, &person(&policy, "bob")).is_err(),
+                "{for_ada:?} from Bob's device counts as Ada's"
+            );
+            let (sealed, _) = sealed(&op);
+            assert!(
+                received(&sealed, &person(&policy, "bob")).is_err(),
+                "{for_ada:?} sealed, from Bob's device"
+            );
+        }
+    }
+
     phase a_keys_agent_is_written_by_its_persons_device_or_refused;
     {
         let key = tilo_member_types::key_agent_id(&[9; 32]);

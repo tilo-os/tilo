@@ -1914,3 +1914,85 @@ fn a_press_covers_what_its_envelope_dates_within_thirty_minutes() {
         );
     }
 }
+
+/// The history entry a device stamps for `acting` (its own device `cert` and `key`), with no
+/// call anyone signed for it: what a run its device started by itself, or a scheduled one,
+/// writes.
+fn unasked(
+    (cert, key): (&DeviceCert, &SigningKey),
+    acting: &Acting,
+    now: SystemTime,
+) -> ActionContext {
+    let mut context = caller_context(
+        tilo_actions::ActionInvoker::admitted(acting),
+        cert,
+        key,
+        now,
+    );
+    context.signed = None;
+    context
+}
+
+tilo_test_env::scenario! {
+    fn software_names_another_person_only_by_their_call_or_their_saved_automation;
+
+    phase another_members_device_signing_a_bot_for_the_owner_is_refused;
+    {
+        let (mut receiver, a, _ac, _b, bc, now) = seeded_with(RevocationList::new());
+        let (key, cert, _) = add_member_with(&mut receiver, &a, now, 31, 32);
+        let owner = hex::encode(bc.user_public_key);
+        for acting in [
+            Acting::bot("b").acting_for(Acting::person(owner.clone())),
+            Acting::automation("never-saved").acting_for(Acting::person(owner)),
+        ] {
+            let context = unasked((&cert, &key), &acting, now);
+            let message = written(&receiver, &key, &context, "as the owner", now);
+            let taken = take(&mut receiver, message, now);
+            let refused = taken.expect_err(&format!("{acting:?} is refused"));
+            assert!(refused.reason.contains("not granted"), "{acting:?}: {}", refused.reason);
+            assert!(value(&receiver).contains("seed"), "never applied: {}", value(&receiver));
+        }
+    }
+
+    phase an_automation_runs_for_the_person_whose_signed_record_saved_it;
+    {
+        // The owner saved `nightly` from their device; another member's device, which runs
+        // every member's automations, runs it on its schedule, with no call anyone signed.
+        let (mut receiver, a, _ac, b, bc, now) = seeded_with(RevocationList::new());
+        let (key, cert, _) = add_member_with(&mut receiver, &a, now, 31, 32);
+        let owner = hex::encode(bc.user_public_key);
+        let workspace = receiver.workspace_id().to_owned();
+        let mut nightly = crate::owner::testing::shortcut("nightly");
+        crate::workspace::sign_saved_shortcut(&workspace, &mut nightly, &bc, &b).unwrap();
+        assert_eq!(
+            receiver.workspace_mut().apply_shortcut_change(
+                &bc,
+                &tilo_automation::ShortcutChange::Save(Box::new(nightly)),
+                &b,
+                now,
+            ),
+            Ok(true)
+        );
+        let run = Acting::automation("nightly").acting_for(Acting::person(owner));
+        let context = unasked((&cert, &key), &run, now);
+        let message = written(&receiver, &key, &context, "nightly ran", now);
+        take(&mut receiver, message, now).expect("the run is its saver's own");
+        assert!(value(&receiver).contains("nightly ran"), "{}", value(&receiver));
+        // Sealed, the run is decided by its claims alike.
+        let (message, _) = sealed(
+            &receiver,
+            &key,
+            &context.entry_in(&automerge::AutoCommit::new()).unwrap(),
+            "nightly sealed",
+            now,
+        );
+        take(&mut receiver, message, now).expect("the sealed run is its saver's own");
+        // The same run named for a person who did not save it is refused.
+        let (_, _, third) = add_member_with(&mut receiver, &a, now, 33, 34);
+        let other = Acting::automation("nightly").acting_for(Acting::person(hex::encode(third)));
+        let context = unasked((&cert, &key), &other, now);
+        let message = written(&receiver, &key, &context, "for a third", now);
+        let refused = take(&mut receiver, message, now).unwrap_err();
+        assert!(refused.reason.contains("not granted"), "{}", refused.reason);
+    }
+}
