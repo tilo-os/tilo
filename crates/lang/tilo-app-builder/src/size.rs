@@ -6,12 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
-
-/// A byte count in the machine-facing English report this tool prints: binary units, the ones a
-/// budget is written in, formatted predictably whatever the build machine's locale is.
-fn memory(bytes: u64) -> String {
-    tilo_formats::memory(bytes, tilo_formats::RegionFormats::default(), "en")
-}
+use tilo_formats::{Units, sized_source};
 
 /// Size ceilings an app sets for itself in `tilo-app.toml`:
 ///
@@ -229,8 +224,8 @@ impl SizeReport {
         {
             overruns.push(format!(
                 "the package is {} over its budget of {}",
-                memory(self.archive.saturating_sub(budget)),
-                memory(budget)
+                sized_source(self.archive.saturating_sub(budget), Units::Binary),
+                sized_source(budget, Units::Binary)
             ));
         }
         if let Some(budget) = self.budget.binary {
@@ -242,8 +237,8 @@ impl SizeReport {
                 overruns.push(format!(
                     "{} is {} over the binary budget of {}",
                     file.path.display(),
-                    memory(file.bytes.saturating_sub(budget)),
-                    memory(budget)
+                    sized_source(file.bytes.saturating_sub(budget), Units::Binary),
+                    sized_source(budget, Units::Binary)
                 ));
             }
         }
@@ -265,16 +260,16 @@ impl SizeReport {
                 text,
                 "\n  {:<width$}  {:>10}",
                 file.path.display().to_string(),
-                memory(file.bytes)
+                sized_source(file.bytes, Units::Binary)
             );
             if let Some(sections) = file.sections {
                 let _ = write!(
                     text,
                     "  code {} · read-only {} · linking {} · other {}",
-                    memory(sections.code),
-                    memory(sections.read_only),
-                    memory(sections.linking),
-                    memory(sections.other)
+                    sized_source(sections.code, Units::Binary),
+                    sized_source(sections.read_only, Units::Binary),
+                    sized_source(sections.linking, Units::Binary),
+                    sized_source(sections.other, Units::Binary)
                 );
             }
         }
@@ -283,19 +278,19 @@ impl SizeReport {
             shares.push(format!(
                 "{}% of the {} budget",
                 percent(self.archive, budget),
-                memory(budget)
+                sized_source(budget, Units::Binary)
             ));
         }
         shares.push(format!(
             "{}% of the {} limit",
             percent(self.archive, self.limit),
-            memory(self.limit)
+            sized_source(self.limit, Units::Binary)
         ));
         let _ = write!(
             text,
             "\n  {:<width$}  {:>10}  {}",
             "package",
-            memory(self.archive),
+            sized_source(self.archive, Units::Binary),
             shares.join(", ")
         );
         text

@@ -321,7 +321,7 @@ pub trait Platform {
     /// toolkit's one size formatter. The source formats unless the platform knows the person's.
     fn size(&self, bytes: u64, units: tilo_formats::Units) -> String {
         let Some(locale) = self.locale() else {
-            return tilolang_runtime::source_size(bytes, units);
+            return tilo_formats::sized_source(bytes, units);
         };
         tilo_formats::sized(bytes, units, locale.formats(), &locale.language())
     }
@@ -331,7 +331,7 @@ pub trait Platform {
     /// units chosen. The source formats and words unless the platform knows the person's.
     fn size_of(&self, part: u64, whole: u64, units: tilo_formats::Units) -> String {
         let Some(locale) = self.locale() else {
-            return tilolang_runtime::source_size_of(part, whole, units);
+            return tilo_formats::sized_of_source(part, whole, units);
         };
         tilo_formats::sized_of(
             part,

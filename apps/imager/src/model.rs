@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use tilo_resource::{Id, Identified, JsonSchema, Model};
+use tilo_ui_base::format::{Units, sized};
 
 // ---------------------------------------------------------------------------
 // Source — what we are going to write or install.
@@ -851,7 +852,7 @@ pub fn fmt_size(bytes: u64) -> String {
     if bytes == 0 {
         "—".to_string()
     } else {
-        tilo_ui_base::format::size(bytes)
+        sized(bytes, Units::Decimal)
     }
 }
 

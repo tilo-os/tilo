@@ -5,10 +5,11 @@ use ui::widget::ListRow;
 
 use crate::backend::destination::disks::Disk;
 use crate::setup::destination::control::{Bound, Control};
+use tilo_ui_base::format::{Units, sized};
 
 pub fn capacity(disk: &Disk) -> String {
     if disk.size_bytes > 0 {
-        tilo_ui_base::format::memory(disk.size_bytes)
+        sized(disk.size_bytes, Units::Binary)
     } else {
         disk.size.trim().to_string()
     }
@@ -20,8 +21,9 @@ pub fn too_small() -> String {
         "installer-blocked-disk-too-small",
         &[(
             "minimum",
-            tilo_ui_base::i18n::ArgValue::Text(tilo_ui_base::format::memory(
+            tilo_ui_base::i18n::ArgValue::Text(sized(
                 crate::backend::MIN_TARGET_BYTES,
+                Units::Binary,
             )),
         )],
     )

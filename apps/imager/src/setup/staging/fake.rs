@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::backend::platform::{Disk, IoResult, NewPartition, Partition, Platform, SystemVolume};
+use tilo_ui_base::format::{Units, sized};
 
 const BLOCK: u64 = 4096;
 
@@ -841,7 +842,7 @@ mod tests {
         let refusal = helper::development_layers(&heavy).unwrap_err();
         let bound = format!(
             "more than {} of development layers",
-            tilo_ui_base::format::size(helper::MAX_DEVELOPMENT_LAYER_BYTES)
+            sized(helper::MAX_DEVELOPMENT_LAYER_BYTES, Units::Decimal)
         );
         assert!(refusal.contains(&bound), "{refusal}");
     }

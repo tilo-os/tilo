@@ -66,6 +66,7 @@ use super::strings::{t, t_args};
 use crate::layout;
 use crate::resource::Imager;
 use model::{Destination, Journey, Page};
+use tilo_ui_base::format::{Units, sized};
 
 #[derive(Clone, Debug, PartialEq, Eq, Effect)]
 #[effect(operation = "imager.installer-preview")]
@@ -469,18 +470,9 @@ impl InstallerPreview {
                     Text::new(&t_args(
                         "installer-storage-btrfs-resize",
                         &[
-                            (
-                                "before",
-                                tilo_ui_base::format::memory(shrink.from_bytes).into(),
-                            ),
-                            (
-                                "after",
-                                tilo_ui_base::format::memory(shrink.to_bytes).into(),
-                            ),
-                            (
-                                "reserve",
-                                tilo_ui_base::format::memory(volume.reserve_bytes).into(),
-                            ),
+                            ("before", sized(shrink.from_bytes, Units::Binary).into()),
+                            ("after", sized(shrink.to_bytes, Units::Binary).into()),
+                            ("reserve", sized(volume.reserve_bytes, Units::Binary).into()),
                         ],
                     ))
                     .with_id("installer.storage.retained-resize"),
@@ -528,7 +520,7 @@ impl InstallerPreview {
                         "installer-preview-storage-capacity",
                         &[(
                             "capacity",
-                            tilo_ui_base::format::memory(plan.basis.disk.size_bytes).into(),
+                            sized(plan.basis.disk.size_bytes, Units::Binary).into(),
                         )],
                     ))
                     .with_id("installer.storage.capacity"),
@@ -550,7 +542,7 @@ impl InstallerPreview {
                             "installer.storage.existing",
                             t("installer-preview-storage-existing"),
                         )
-                        .secondary(tilo_ui_base::format::memory(existing_bytes))
+                        .secondary(sized(existing_bytes, Units::Binary))
                         .icon(Icon::Monitor),
                     ))
                     .push(Box::new(
@@ -558,7 +550,7 @@ impl InstallerPreview {
                             "installer.storage.tilo",
                             t("installer-preview-storage-tilo"),
                         )
-                        .secondary(tilo_ui_base::format::memory(self.storage.selected() << 30))
+                        .secondary(sized(self.storage.selected() << 30, Units::Binary))
                         .icon(Icon::MonitorSmartphone),
                     ))
                     .push(Box::new(
@@ -566,9 +558,10 @@ impl InstallerPreview {
                             "installer.storage.temporary",
                             t("installer-preview-storage-temporary"),
                         )
-                        .secondary(tilo_ui_base::format::memory(
+                        .secondary(sized(
                             (plan.staging_esp.extent().lbas() + plan.staging_root.extent().lbas())
                                 * plan.basis.disk.sector_bytes,
+                            Units::Binary,
                         ))
                         .icon(Icon::Download),
                     ));
@@ -585,11 +578,8 @@ impl InstallerPreview {
             content = content.push(Box::new(Text::new(&t_args(
                 "installer-preview-storage-shortfall",
                 &[
-                    ("needed", tilo_ui_base::format::memory(*needed_bytes).into()),
-                    (
-                        "available",
-                        tilo_ui_base::format::memory(*available_bytes).into(),
-                    ),
+                    ("needed", sized(*needed_bytes, Units::Binary).into()),
+                    ("available", sized(*available_bytes, Units::Binary).into()),
                 ],
             ))));
         } else {

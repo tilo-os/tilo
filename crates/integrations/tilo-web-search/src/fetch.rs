@@ -139,7 +139,7 @@ impl fmt::Display for FetchError {
                 "the file is larger than {}, the most one fetch keeps",
                 tilo_formats::sized_source(
                     u64::try_from(*limit).unwrap_or(u64::MAX),
-                    tilo_formats::Units::Decimal
+                    tilo_formats::Units::Mebibytes
                 )
             ),
             Self::Redirects => f.write_str("too many redirects, or one to an unusable address"),
@@ -471,6 +471,14 @@ mod tests {
         );
         assert_eq!(pretty_json(br#"{"name":"ti"#, true), r#"{"name":"ti"#);
         assert_eq!(pretty_json(b"not json", false), "not json");
+    }
+
+    #[test]
+    fn a_fetch_limit_reads_in_the_binary_unit_it_is_set_in() {
+        assert_eq!(
+            FetchError::TooLarge(5 * 1024 * 1024).to_string(),
+            "the file is larger than 5 MiB, the most one fetch keeps"
+        );
     }
 
     #[test]

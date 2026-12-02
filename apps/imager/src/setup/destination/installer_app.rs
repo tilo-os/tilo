@@ -48,6 +48,7 @@ use crate::setup::destination::effects::DestinationEffect;
 use crate::setup::destination::keyboard_view::KeyboardView;
 use crate::setup::destination::seg_choice::seg_choice;
 use crate::setup::destination::status_log::status_log;
+use tilo_ui_base::format::{Units, sized};
 
 pub(crate) mod console;
 #[cfg(test)]
@@ -81,8 +82,9 @@ fn storage_text(key: &str) -> String {
         key,
         &[(
             "minimum",
-            tilo_ui_base::i18n::ArgValue::Text(tilo_ui_base::format::memory(
+            tilo_ui_base::i18n::ArgValue::Text(sized(
                 crate::backend::MIN_TARGET_BYTES,
+                Units::Binary,
             )),
         )],
     )
@@ -2322,9 +2324,9 @@ impl InstallerApp {
             &[
                 (
                     "capacity",
-                    tilo_ui_base::format::memory(plan.free_size_bytes).into(),
+                    sized(plan.free_size_bytes, Units::Binary).into(),
                 ),
-                ("remaining", tilo_ui_base::format::memory(remaining).into()),
+                ("remaining", sized(remaining, Units::Binary).into()),
                 ("details", Self::alongside_capacity_summary(plan).into()),
             ],
         )
@@ -2334,14 +2336,8 @@ impl InstallerApp {
         crate::setup::strings::t_args(
             "installer-storage-alongside-capacity",
             &[
-                (
-                    "root",
-                    tilo_ui_base::format::memory(plan.root_size_bytes).into(),
-                ),
-                (
-                    "total",
-                    tilo_ui_base::format::memory(plan.free_size_bytes).into(),
-                ),
+                ("root", sized(plan.root_size_bytes, Units::Binary).into()),
+                ("total", sized(plan.free_size_bytes, Units::Binary).into()),
             ],
         )
     }
@@ -2405,9 +2401,9 @@ impl InstallerApp {
         }
         format!(
             "No safe alongside space was found. Back up your files and use the existing OS's supported partitioning tools to leave at least {} contiguous unallocated, or prepare an empty Linux root and {} boot plus {} EFI partition, then refresh disks. Tilo will not resize existing partitions or switch to Erase automatically.",
-            tilo_ui_base::format::memory(crate::backend::MIN_TARGET_BYTES),
-            tilo_ui_base::format::memory(crate::backend::BOOT_BYTES),
-            tilo_ui_base::format::memory(crate::backend::MIN_ALONGSIDE_ESP_BYTES),
+            sized(crate::backend::MIN_TARGET_BYTES, Units::Binary),
+            sized(crate::backend::BOOT_BYTES, Units::Binary),
+            sized(crate::backend::MIN_ALONGSIDE_ESP_BYTES, Units::Binary),
         )
     }
 
@@ -2422,8 +2418,8 @@ impl InstallerApp {
                 .with_role(TextRole::Body),
         ));
         for (index, plan) in plans.iter().enumerate() {
-            let start = tilo_ui_base::format::memory(plan.free_start_bytes);
-            let size = tilo_ui_base::format::memory(plan.free_size_bytes);
+            let start = sized(plan.free_start_bytes, Units::Binary);
+            let size = sized(plan.free_size_bytes, Units::Binary);
             let key = if self.selected_guided_extent == Some(index) {
                 "installer-region-selected"
             } else {

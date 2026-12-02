@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use media::encode::{AudioCodec, EncodeReport, HwEncPolicy, Selection, VideoCodec};
 
+use tilo_ui_base::format::{Units, sized};
 use video_edit::model::Project;
 
 #[cfg(not(any(feature = "gst", feature = "decode")))]
@@ -183,7 +184,10 @@ impl ExportSettings {
             let megabytes = self.estimated_mb(project.export_duration(), with_audio);
             return format!(
                 "≈ {}",
-                tilo_ui_base::format::size((megabytes.max(0.0) * 1_000_000.0).round() as u64)
+                sized(
+                    (megabytes.max(0.0) * 1_000_000.0).round() as u64,
+                    Units::Decimal,
+                )
             );
         }
         let audio = if with_audio {

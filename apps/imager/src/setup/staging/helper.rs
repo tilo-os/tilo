@@ -17,6 +17,7 @@ use crate::backend::staging::fat::{self, Range};
 use crate::backend::staging::protocol::{Step, StepState};
 use crate::setup::internal_bundle::BundleFacts;
 use staging_handoff_model::efi;
+use tilo_ui_base::format::{Units, sized};
 
 pub use crate::backend::staging::protocol::{REQUEST_SCHEMA, STAGING_HELPER_ARG};
 const MAX_MANIFEST_BYTES: u64 = crate::setup::internal_bundle::MAX_MANIFEST_BYTES as u64;
@@ -132,7 +133,7 @@ pub(crate) fn development_layers(dir: &Path) -> Result<Vec<DevelopmentLayer>, St
             return Err(format!(
                 "{} holds more than {} of development layers",
                 dir.display(),
-                tilo_ui_base::format::size(MAX_DEVELOPMENT_LAYER_BYTES)
+                sized(MAX_DEVELOPMENT_LAYER_BYTES, Units::Decimal)
             ));
         }
     }

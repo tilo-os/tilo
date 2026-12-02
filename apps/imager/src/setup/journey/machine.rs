@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use install_profile_model::plan::{self, DiskRule, Network, Plan};
 use tilo_action_services::machines;
+use tilo_ui_base::format::{Units, sized};
 use ui::InvocationCall;
 use ui::tilo_actions::remote::InvokeArgument;
 
@@ -486,7 +487,7 @@ pub(super) fn questions(plan: &Plan, drives: &[plan::Drive]) -> Vec<Question> {
             "disk" if drives.is_empty() => crate::setup::strings::t("installer-plan-answer-disk"),
             "disk" => match plan::choose(&plan.disk, drives) {
                 plan::Choice::Drive(drive) => {
-                    let size = tilo_ui_base::format::size(drive.bytes);
+                    let size = sized(drive.bytes, Units::Decimal);
                     crate::setup::strings::t_args(
                         "installer-plan-answer-disk-drive",
                         &[
@@ -520,7 +521,7 @@ pub(super) fn disk_answer(plan: &Plan, drives: &[plan::Drive]) -> Option<String>
     }
     Some(match plan::choose(&plan.disk, drives) {
         plan::Choice::Drive(drive) => {
-            let size = tilo_ui_base::format::size(drive.bytes);
+            let size = sized(drive.bytes, Units::Decimal);
             crate::setup::strings::t_args(
                 "installer-plan-answer-disk-drive",
                 &[

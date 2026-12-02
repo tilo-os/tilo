@@ -30,6 +30,7 @@ use tilo_resource_store::Stamp;
 use tilo_session_client::daemon_documents::DaemonShell;
 
 use crate::record_content::RecordContent;
+use ui::format::{Units, sized};
 
 /// How often the records are read again when nothing was written here.
 const LOOK_EVERY: Duration = Duration::from_millis(400);
@@ -338,8 +339,14 @@ impl Worker {
         if copy.bytes.len() > MAX_COPY_BYTES {
             return Err(format!(
                 "A copy of {} is past the {} the clipboard history keeps.",
-                ui::format::size(u64::try_from(copy.bytes.len()).unwrap_or(u64::MAX)),
-                ui::format::size(u64::try_from(MAX_COPY_BYTES).unwrap_or(u64::MAX))
+                sized(
+                    u64::try_from(copy.bytes.len()).unwrap_or(u64::MAX),
+                    Units::Mebibytes,
+                ),
+                sized(
+                    u64::try_from(MAX_COPY_BYTES).unwrap_or(u64::MAX),
+                    Units::Mebibytes,
+                )
             ));
         }
         let content = self

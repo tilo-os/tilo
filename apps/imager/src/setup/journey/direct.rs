@@ -1,6 +1,7 @@
 //! The direct route: Full Tilo installed beside the system the person is using.
 use super::native::NativeSetup;
 use super::{Destination, InstallerPreview, Page};
+use tilo_ui_base::format::{Units, sized};
 
 impl InstallerPreview {
     /// The reviewed, secret-free installation preferences: the person's
@@ -75,11 +76,8 @@ impl InstallerPreview {
                     return Some(crate::setup::strings::t_args(
                         "installer-review-storage-shortfall",
                         &[
-                            ("needed", tilo_ui_base::format::memory(needed_bytes).into()),
-                            (
-                                "available",
-                                tilo_ui_base::format::memory(available_bytes).into(),
-                            ),
+                            ("needed", sized(needed_bytes, Units::Binary).into()),
+                            ("available", sized(available_bytes, Units::Binary).into()),
                         ],
                     ));
                 }
@@ -117,14 +115,8 @@ impl InstallerPreview {
             t_args(
                 "installer-review-resize",
                 &[
-                    (
-                        "before",
-                        tilo_ui_base::format::memory(shrink.from_bytes).into(),
-                    ),
-                    (
-                        "after",
-                        tilo_ui_base::format::memory(shrink.to_bytes).into(),
-                    ),
+                    ("before", sized(shrink.from_bytes, Units::Binary).into()),
+                    ("after", sized(shrink.to_bytes, Units::Binary).into()),
                 ],
             )
         } else {
@@ -222,8 +214,8 @@ mod tests {
             assert!(preview.review_storage_summary().contains(&t_args(
                 "installer-review-resize",
                 &[
-                    ("before", tilo_ui_base::format::memory(shrink.from_bytes).into()),
-                    ("after", tilo_ui_base::format::memory(shrink.to_bytes).into()),
+                    ("before", sized(shrink.from_bytes, Units::Binary).into()),
+                    ("after", sized(shrink.to_bytes, Units::Binary).into()),
                 ]
             )));
             preview

@@ -191,28 +191,15 @@ pub trait ShownHost {
     /// A byte count as the person reads a size, in the `units` the caller chose: `999 B`,
     /// `38.4 MB`, or the IEC `1.2 GiB`. The source formats until the host says.
     fn size(&self, bytes: u64, units: tilo_formats::Units) -> String {
-        source_size(bytes, units)
+        tilo_formats::sized_source(bytes, units)
     }
 
     /// Two byte counts of one thing as the person reads them: what has been done of what is to
     /// do (`2.2 MB of 3.6 MB`, `2,2 MB von 3,6 MB`), joined in the reader's words. The source
     /// words until the host says.
     fn size_of(&self, part: u64, whole: u64, units: tilo_formats::Units) -> String {
-        source_size_of(part, whole, units)
+        tilo_formats::sized_of_source(part, whole, units)
     }
-}
-
-/// A byte count in the source formats (English, a full stop) and the units chosen: what an
-/// import says where the host knows no person's formats.
-pub fn source_size(bytes: u64, units: tilo_formats::Units) -> String {
-    let formats = tilo_formats::RegionFormats::default();
-    tilo_formats::sized(bytes, units, formats, "en")
-}
-
-/// Two byte counts of one thing in the source formats and words: what an import says where the
-/// host knows no person's formats or words (`2.2 MB of 3.6 MB`).
-pub fn source_size_of(part: u64, whole: u64, units: tilo_formats::Units) -> String {
-    tilo_formats::sized_of_source(part, whole, units)
 }
 
 /// The host's answer for the person's zone name, asked each time a rule is read.
@@ -883,10 +870,10 @@ impl Core {
         if let Some(size) = self.size_by.borrow().as_ref() {
             return size(bytes, units);
         }
-        self.shown
-            .borrow()
-            .as_ref()
-            .map_or_else(|| source_size(bytes, units), |host| host.size(bytes, units))
+        self.shown.borrow().as_ref().map_or_else(
+            || tilo_formats::sized_source(bytes, units),
+            |host| host.size(bytes, units),
+        )
     }
 
     /// Two byte counts of one thing as the person reads them: the host's one size formatting and
@@ -897,7 +884,7 @@ impl Core {
             return size_of(part, whole, units);
         }
         self.shown.borrow().as_ref().map_or_else(
-            || source_size_of(part, whole, units),
+            || tilo_formats::sized_of_source(part, whole, units),
             |host| host.size_of(part, whole, units),
         )
     }

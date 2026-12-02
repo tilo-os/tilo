@@ -17,7 +17,7 @@ use settings_store::system_sounds::SystemSoundEvent;
 use tilo_files::native::ChangeWatch;
 use tilo_notifications_service::Notifications;
 use tilo_system_service::update;
-use tilo_ui_base::format::Date;
+use tilo_ui_base::format::{Date, Units, sized};
 
 use crate::drives::Medium;
 use crate::i18n::{t, t_args};
@@ -95,7 +95,7 @@ pub fn storage_notice(
     if after <= before {
         return None;
     }
-    let free = tilo_ui_base::format::size(space.available);
+    let free = sized(space.available, Units::Decimal);
     let volume = match volume {
         Volume::Home => t("storage-volume-home"),
         Volume::System => t("storage-volume-system"),
@@ -149,7 +149,7 @@ pub fn medium_notice(medium: &Medium) -> Notice {
         "drives-medium-title",
         &[
             ("name", name.into()),
-            ("size", tilo_ui_base::format::size(medium.size).into()),
+            ("size", sized(medium.size, Units::Decimal).into()),
         ],
     );
     Notice::new(t("drives-app-name"), 1, title, t("drives-body")).choosing(vec![

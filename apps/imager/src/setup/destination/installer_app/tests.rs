@@ -3,6 +3,7 @@ use crate::backend::destination::disks::{DiskPartition, EFI_SYSTEM_GUID, LINUX_F
 use automerge::AutoCommit;
 use automerge::ReadDoc;
 use serde_json::Value;
+use tilo_ui_base::format::{Units, sized};
 use tilo_ui_base::widget::{find_test_id, find_test_id_mut};
 
 fn perform(
@@ -525,11 +526,11 @@ tilo_test_env::scenario! {
             assert_eq!(plan.free_size_bytes, expected_bytes);
             let capacity = app.alongside_allocation_summary(&plan);
             assert!(
-                capacity.contains(&tilo_ui_base::format::memory(expected_bytes)),
+                capacity.contains(&sized(expected_bytes, Units::Binary)),
                 "missing selected capacity: {capacity}"
             );
             assert!(
-                capacity.contains(&tilo_ui_base::format::memory(full.free_size_bytes - expected_bytes)),
+                capacity.contains(&sized(full.free_size_bytes - expected_bytes, Units::Binary)),
                 "missing unused space: {capacity}"
             );
             assert!(capacity.contains("remains unused"), "{capacity}");

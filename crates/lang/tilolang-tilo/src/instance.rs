@@ -3628,7 +3628,14 @@ impl Instance {
                 return Err(Words::phrase("tilolang-open-failed"));
             }
             let view = place.into_view();
-            let outcome = Self::edit_view(&view.borrow(), key, edited, gesture, typed_at);
+            let outcome = Self::edit_view(
+                &view.borrow(),
+                key,
+                edited,
+                gesture,
+                typed_at,
+                &*self.platform,
+            );
             if let Some(before) = beside
                 && let Err(error) = view.borrow().show(&before)
             {
@@ -3650,7 +3657,14 @@ impl Instance {
             return Ok(());
         }
         let view = place.into_view();
-        Self::edit_view(&view.borrow(), key, edited, gesture, typed_at)?;
+        Self::edit_view(
+            &view.borrow(),
+            key,
+            edited,
+            gesture,
+            typed_at,
+            &*self.platform,
+        )?;
         if shown {
             // The app has taken one more edit of the control. A rich text's value is counted as
             // a splice is, so the window can tell a value sent after it took the person's words
@@ -3677,6 +3691,7 @@ impl Instance {
         edited: &Edited,
         gesture: Option<&str>,
         typed_at: Option<u64>,
+        platform: &dyn Platform,
     ) -> Result<(), Words> {
         let outcome = match edited {
             Edited::Rich(edits) => view.edit_rich_in(key, edits, gesture, typed_at),
@@ -3686,7 +3701,9 @@ impl Instance {
             Ok(EditOutcome::Applied) => Ok(()),
             Ok(EditOutcome::NeedsApproval) => Err(Words::phrase("tilolang-ask-needs-approval")),
             Ok(EditOutcome::Denied) => Err(Words::phrase("tilolang-ask-denied")),
-            Err(error) => Err(Self::refusal(&error)),
+            Err(error) => Err(Self::refusal(&error, &|bytes, units| {
+                platform.size(bytes, units)
+            })),
         }
     }
 
@@ -3715,13 +3732,15 @@ impl Instance {
 
     /// What the window says about an edit that did not apply: the reason in the person's own
     /// words when the app declined for one they can act on, else the fault as it is.
-    fn refusal(error: &tilolang_runtime::RuntimeError) -> Words {
+    fn refusal(
+        error: &tilolang_runtime::RuntimeError,
+        size: &dyn Fn(u64, tilo_formats::Units) -> String,
+    ) -> Words {
         if let tilolang_runtime::RuntimeError::Store(
             tilolang_runtime::store::StoreError::Declined(reason),
         ) = error
         {
-            let (id, args) = reason
-                .words(|bytes| tilo_formats::sized_source(bytes, tilo_formats::Units::Mebibytes));
+            let (id, args) = reason.words(|bytes| size(bytes, tilo_formats::Units::Mebibytes));
             return Words::Phrase { id, args };
         }
         Words::Plain(error.to_string())

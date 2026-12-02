@@ -11,6 +11,7 @@ use std::sync::OnceLock;
 
 use anyhow::{Context as _, Result, anyhow};
 use tilo_font_catalog::prepare::{self, Selection};
+use tilo_ui_base::format::{Units, sized};
 
 /// The catalog the apps this command starts set text in: the one this machine has, or the one
 /// prepared for it.
@@ -32,7 +33,7 @@ pub fn ensure() -> Result<PathBuf> {
         prepare::prepared(cache, Selection::Product, prepare::offline(), |fetching| {
             eprintln!(
                 "Fetching Tilo's fonts ({}) once…",
-                tilo_ui_base::format::size(fetching.bytes)
+                sized(fetching.bytes, Units::Decimal,)
             );
         })
         .map_err(|error| anyhow!("{}: {}", error.path.display(), error.problem))

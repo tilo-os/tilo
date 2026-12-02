@@ -12,6 +12,7 @@ use crate::setup::desktop_flow::{DesktopFailureKind, DesktopFlowState};
 use crate::setup::internal_install_flow::{self as install_flow, HostCommand, RunState};
 use crate::setup::staging::helper::Action as HelperAction;
 use crate::setup::support_report_view::{self, Placement};
+use tilo_ui_base::format::{Units, sized};
 use tilo_ui_base::i18n::ArgValue;
 
 /// A button of a setup page that presses `effect`, as every caller invokes it.
@@ -354,7 +355,7 @@ impl NativeSetup {
     fn internal_plan_card(&self) -> Section {
         let install = &self.internal_install;
         let host = install_flow::host_arg(install.host());
-        let memory = |bytes: u64| ArgValue::from(tilo_ui_base::format::memory(bytes));
+        let bytes_text = |bytes: u64| ArgValue::from(sized(bytes, Units::Binary));
         let pending_plan = install.pending().map(|record| &record.plan);
         let plan = pending_plan.map(Ok).or_else(|| {
             install
@@ -369,8 +370,8 @@ impl NativeSetup {
             })) => t_args(
                 "imager-setup-internal-plan-error-space",
                 &[
-                    ("needed", memory(needed_bytes)),
-                    ("available", memory(available_bytes)),
+                    ("needed", bytes_text(needed_bytes)),
+                    ("available", bytes_text(available_bytes)),
                 ],
             ),
             Some(Err(crate::backend::plan::PlanError::Unsupported(detail))) => t_args(
@@ -387,10 +388,10 @@ impl NativeSetup {
                                 ("host", host.into()),
                                 (
                                     "shrink",
-                                    memory(shrink.from_bytes.saturating_sub(shrink.to_bytes)),
+                                    bytes_text(shrink.from_bytes.saturating_sub(shrink.to_bytes)),
                                 ),
-                                ("from", memory(shrink.from_bytes)),
-                                ("to", memory(shrink.to_bytes)),
+                                ("from", bytes_text(shrink.from_bytes)),
+                                ("to", bytes_text(shrink.to_bytes)),
                             ],
                         )
                     },
@@ -399,11 +400,14 @@ impl NativeSetup {
                     space,
                     t_args(
                         "imager-setup-internal-plan-target",
-                        &[("target", memory(install_flow::target_extent_bytes(plan)))],
+                        &[(
+                            "target",
+                            bytes_text(install_flow::target_extent_bytes(plan)),
+                        )],
                     ),
                     t_args(
                         "imager-setup-internal-plan-staging",
-                        &[("staging", memory(install_flow::staging_bytes(plan)))],
+                        &[("staging", bytes_text(install_flow::staging_bytes(plan)))],
                     ),
                 ]
                 .join("\n")
@@ -573,14 +577,8 @@ impl NativeSetup {
                                 "imager-setup-internal-run-progress",
                                 &[
                                     ("step", step.into()),
-                                    (
-                                        "done",
-                                        tilo_ui_base::format::memory(progress.done_bytes).into(),
-                                    ),
-                                    (
-                                        "total",
-                                        tilo_ui_base::format::memory(progress.total_bytes).into(),
-                                    ),
+                                    ("done", sized(progress.done_bytes, Units::Binary).into()),
+                                    ("total", sized(progress.total_bytes, Units::Binary).into()),
                                 ],
                             )
                         }
