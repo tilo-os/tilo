@@ -100,7 +100,7 @@ fn reader_narrates_focus_and_obeys_its_enablement() {
         app.autofocus_first = true;
         app.init_layout();
         let second = app.focusable_order[1];
-        let ak_id = accesskit::NodeId(u64::from(second) + 1);
+        let ak_id = tilo_ui_base::accesskit_bridge::layout_node_id(second);
         app.dispatch_a11y_action(ak_id, &tilo_ui_base::a11y::Action::Focus);
         let spoken = rec.0.borrow();
         assert_eq!(
@@ -123,7 +123,7 @@ fn reader_narrates_focus_and_obeys_its_enablement() {
         );
         let before = rec.0.borrow().spoken().len();
         let second = app.focusable_order[1];
-        let ak_id = accesskit::NodeId(u64::from(second) + 1);
+        let ak_id = tilo_ui_base::accesskit_bridge::layout_node_id(second);
         app.dispatch_a11y_action(ak_id, &tilo_ui_base::a11y::Action::Focus);
         assert_eq!(
             rec.0.borrow().spoken().len(),

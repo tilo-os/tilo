@@ -3013,7 +3013,7 @@ impl Driver {
         if by_title.is_some() {
             return by_title;
         }
-        let id = accesskit::NodeId(u64::from(node).saturating_add(1));
+        let id = tilo_ui_base::accesskit_bridge::layout_node_id(node);
         self.a11y_nodes()
             .iter()
             .any(|(exported, described)| *exported == id && described.supports_action(wanted))

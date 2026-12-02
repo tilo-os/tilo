@@ -768,7 +768,7 @@ fn bound_components_keep_child_binding() {
         app.set_focused_node(Some(leaf));
         let _ = app.ime_window_state();
         app.dispatch_a11y_action(
-            accesskit::NodeId(u64::from(leaf).saturating_add(1)),
+            tilo_ui_base::accesskit_bridge::layout_node_id(leaf),
             &tilo_ui_base::a11y::Action::Focus,
         );
         let layout_root = app.layout.root_node.unwrap();

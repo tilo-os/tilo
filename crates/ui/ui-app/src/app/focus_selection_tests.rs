@@ -30,13 +30,19 @@ fn native_focus_and_selection_follow_only_the_semantic_target() {
             anchor: 0,
             focus: 0,
         };
-        app.dispatch_a11y_action(accesskit::NodeId(u64::from(title) + 1), &selection);
+        app.dispatch_a11y_action(
+            tilo_ui_base::accesskit_bridge::layout_node_id(title),
+            &selection,
+        );
         assert_eq!(app.focused_node, Some(title));
         assert!(
             app.inspect_node(title, |widget| widget.is_focused())
                 .unwrap()
         );
-        app.dispatch_a11y_action(accesskit::NodeId(u64::from(body) + 1), &selection);
+        app.dispatch_a11y_action(
+            tilo_ui_base::accesskit_bridge::layout_node_id(body),
+            &selection,
+        );
         assert_eq!(app.focused_node, Some(title));
         let root = app.layout.root_node.unwrap();
         run_layout_pass(&mut app, root, 900, 650, 1.0, true, None).unwrap();
@@ -95,4 +101,70 @@ fn native_focus_and_selection_follow_only_the_semantic_target() {
             assert!(app.focused_node.is_none());
         }
     }
+}
+
+/// A view that remounts its children every frame reuses a layout slot until the
+/// slot's generation reaches the range walk ids used to begin at. The control at
+/// that node must still resolve and take an action.
+#[test]
+fn a_control_at_a_reused_layout_slot_takes_an_action() {
+    let root = Box::new(EditableLabel::new("Title").with_id("title"));
+    let mut app = App::new_with_controlled_inputs(State::new(), root);
+    app.init_layout();
+    let old = app.layout.root_node.unwrap();
+    let style = app.layout.taffy.style(old).unwrap().clone();
+    let host = app.layout.host_node;
+    let pointer = app.layout.node_map.remove(&old).unwrap();
+    app.layout.taffy.remove(old).unwrap();
+    // A slot freed and taken again, as a widget remounting its children every
+    // frame does, walks its generation up one at a time.
+    let mut slot = app.layout.taffy.new_leaf(style.clone()).unwrap();
+    for _ in 0..32_768 {
+        app.layout.taffy.remove(slot).unwrap();
+        slot = app.layout.taffy.new_leaf(style.clone()).unwrap();
+    }
+    assert!(
+        u64::from(slot) >= 1u64 << 48,
+        "the slot's generation passed the range walk ids used to begin at"
+    );
+    if let Some(host) = host {
+        let mut children = app.layout.taffy.children(host).unwrap();
+        for child in &mut children {
+            if *child == old {
+                *child = slot;
+            }
+        }
+        app.layout.taffy.set_children(host, &children).unwrap();
+    }
+    app.layout.node_map.insert(slot, pointer);
+    app.layout.root_node = Some(slot);
+    if app.layout.host_child == Some(old) {
+        app.layout.host_child = Some(slot);
+    }
+    app.layout.layout_dirty = true;
+    run_layout_pass(&mut app, slot, 900, 650, 1.0, false, None).unwrap();
+    // SAFETY: the test owns the app's live tree, and the pass above settled it.
+    unsafe {
+        app.bindings.rebuild(
+            app.root_widget.as_ref(),
+            &app.layout.taffy,
+            slot,
+            &app.layout.node_map,
+        );
+    }
+
+    let id = tilo_ui_base::accesskit_bridge::widget_node_id(Some(slot), 0);
+    app.dispatch_a11y_action(
+        id,
+        &tilo_ui_base::a11y::Action::SetSelection {
+            anchor: 0,
+            focus: 0,
+        },
+    );
+    assert_eq!(app.focused_node, Some(slot), "the action reached the node");
+    assert!(
+        app.inspect_node(slot, |widget| widget.is_focused())
+            .unwrap(),
+        "the control took the focus the action gave it"
+    );
 }

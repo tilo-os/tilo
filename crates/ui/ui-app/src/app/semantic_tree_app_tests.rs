@@ -861,7 +861,7 @@ fn action_bound_controls_use_the_fresh_api_and_never_auto_confirm() {
         // Retained widget ids have the same stable AccessKit mapping used by
         // the native provider. This exercises the public AT-SPI action path,
         // rather than manually draining the widget's queued intent.
-        let accesskit_button = accesskit::NodeId(u64::from(button) + 1);
+        let accesskit_button = tilo_ui_base::accesskit_bridge::layout_node_id(button);
 
         assert_eq!(
             app.dispatch_a11y_action(accesskit_button, &tilo_ui_base::a11y::Action::Activate),

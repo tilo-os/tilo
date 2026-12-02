@@ -23,21 +23,53 @@ mod floating_surface;
 pub use floating_surface::surface_tree_update;
 pub use floating_surface::{publish_host_part, surface_action_target};
 
-/// Reserved so no widget can collide with it: widget ids are offset by +1
-/// from their taffy node id, and structural fallback ids are large offsets
-/// — see `widget_node_id`.
+/// Reserved so no other node can collide with it: a layout widget's id always
+/// carries a slotmap generation, whose lowest bit is set, so it is never 0.
 pub const ROOT_ID: AkNodeId = AkNodeId(0);
 
 /// The target a text field's submit action answers at: the field's accessibility default action,
 /// a control drawn nowhere that a press runs, which the on-screen keyboard labels its Return key
 /// by. One string, so the field, the session and the keyboard name the same action.
 pub const SUBMIT_TARGET: &str = "tilo.submit";
-const WALK_ID_BASE: u64 = 1u64 << 48;
+
+/// How an [`accesskit::NodeId`] says what it addresses.
+///
+/// Every kind owns a disjoint part of the 64-bit space, so a layout node's id can
+/// never be read as another kind's. That matters most for walk ids: they used to
+/// begin at `1 << 48`, inside the range a taffy slot's generation walks through as
+/// the slot is freed and reused, so a view rebuilt often enough made
+/// [`resolve_node_id`] take a live layout node for a walk reference and drop it.
+///
+/// - Bit 63 set: a **synthetic** node, whose path hash fills bits 62..=0
+///   ([`synthetic_node_id`]).
+/// - Otherwise bits 62..=61 name the kind:
+///   - `00`: a **layout widget**. Bits 60..=0 are the low 61 bits of the leaf's
+///     taffy key: the slot index in 31..=0 and the low 29 bits of its generation
+///     in 60..=32.
+///   - `01`: a **walk widget** with no layout node. Bits 31..=0 are its index in
+///     this frame's walk; bit 60 marks its text run (which has no layout node to
+///     reach).
+///   - `10`: a **text run** of a layout widget. Bits 60..=0 are that widget's id
+///     payload.
+///   - `11`: the **resource space**. Bit 60 is 0 for a resource node and 1 for one
+///     of its actions; bits 59..=0 are the 60-bit address hash.
+///
+/// The slices within a kind are disjoint too: distinct taffy slots have distinct
+/// indices, one slot has one live generation, and every walk index fits the u32 its
+/// tree can hold. A reference kept past the reuse that changed its slot's
+/// generation matches nothing, rather than another widget.
+const ID_KIND_SHIFT: u32 = 61;
+const ID_KIND_MASK: u64 = 0b111 << ID_KIND_SHIFT;
+/// Bits 60..=0: a layout or walk widget's payload, or a text run's parent payload.
+const WIDGET_PAYLOAD_MASK: u64 = (1u64 << ID_KIND_SHIFT) - 1;
+const LAYOUT_ID_KIND: u64 = 0;
+const WALK_ID_BASE: u64 = 1u64 << 61;
+/// Marks the text run of a walk widget, which stays in the walk space: no layout
+/// node exists to reach, so it resolves to nothing as it always has.
+const WALK_TEXT_RUN_BIT: u64 = 1u64 << 60;
 const TEXT_RUN_ID_BASE: u64 = 1u64 << 62;
-/// Resource and action nodes occupy reserved ranges above synthetic widget nodes and below text-run
-/// nodes.
-pub const RESOURCE_ID_BASE: u64 = 1u64 << 60;
-const ACTION_ID_BASE: u64 = 2u64 << 60;
+pub const RESOURCE_ID_BASE: u64 = 3u64 << 61;
+const ACTION_ID_BASE: u64 = RESOURCE_ID_BASE | (1u64 << 60);
 const ADDRESS_ID_MASK: u64 = (1u64 << 60) - 1;
 
 fn stable_address_hash(parts: &[&str]) -> u64 {
@@ -61,9 +93,8 @@ pub fn resource_action_node_id(resource: &str, action: &str) -> AkNodeId {
     AkNodeId(ACTION_ID_BASE | stable_address_hash(&[resource, action]))
 }
 /// Bit that marks an [`accesskit::NodeId`] as belonging to a **synthetic**
-/// node — one with no backing [`Widget`]. Widget ids are `taffy_id + 1` or
-/// `(1 << 48) + index` and text-run ids sit at bit 62, so nothing else in the
-/// tree can reach bit 63 and the space cannot collide.
+/// node — one with no backing [`Widget`]: its path hash fills the bits below
+/// (see the kind layout above the constants).
 pub const SYNTHETIC_ID_BIT: u64 = 1u64 << 63;
 
 /// E.g.
@@ -189,18 +220,33 @@ pub fn ours_action_to_accesskit(
     (map_action(action), data)
 }
 
-/// Prefers `taffy_id` (offset by 1 so it can never be [`ROOT_ID`], since
-/// taffy ids start at 0); falls back to a high-range walk index for widgets
-/// with no `node_map` entry.
+/// The id of the widget laid out at `taffy_id`, as [`widget_node_id`] builds one.
+#[must_use]
+pub fn layout_node_id(taffy_id: TaffyNodeId) -> AkNodeId {
+    AkNodeId(u64::from(taffy_id) & WIDGET_PAYLOAD_MASK)
+}
+
+/// Prefers the id of the widget laid out at `taffy_id`; falls back to a walk
+/// index for widgets with no `node_map` entry.
 pub fn widget_node_id(taffy_id: Option<TaffyNodeId>, walk_index: u64) -> AkNodeId {
     match taffy_id {
-        Some(id) => AkNodeId(u64::from(id).saturating_add(1)),
-        None => AkNodeId(WALK_ID_BASE.saturating_add(walk_index)),
+        Some(id) => layout_node_id(id),
+        // A tree has at most u32 taffy slots, so the index always fits here and
+        // leaves bit 60 free to mark a walk widget's text run.
+        None => AkNodeId(WALK_ID_BASE | (walk_index & u64::from(u32::MAX))),
     }
 }
 
 fn text_run_node_id(parent: AkNodeId) -> AkNodeId {
-    AkNodeId(TEXT_RUN_ID_BASE | parent.0)
+    if is_synthetic_id(parent) {
+        // A routed widget has no taffy node of its own: its run belongs to the
+        // synthetic path that addresses the widget, as its children's do.
+        synthetic_text_run_node_id(parent)
+    } else if parent.0 & ID_KIND_MASK == WALK_ID_BASE {
+        AkNodeId(parent.0 | WALK_TEXT_RUN_BIT)
+    } else {
+        AkNodeId(TEXT_RUN_ID_BASE | (parent.0 & WIDGET_PAYLOAD_MASK))
+    }
 }
 
 const SYNTHETIC_TEXT_RUN_KEY: u64 = u64::MAX;
@@ -389,14 +435,26 @@ fn resolve_node_id_impl<S: BuildHasher, const BOUND: bool>(
             id,
         );
     }
-    let widget_id = id.0 & !TEXT_RUN_ID_BASE;
-    if widget_id >= WALK_ID_BASE {
-        return None;
+    match id.0 & ID_KIND_MASK {
+        LAYOUT_ID_KIND => layout_target(node_map, id.0),
+        TEXT_RUN_ID_BASE => layout_target(node_map, id.0 & WIDGET_PAYLOAD_MASK),
+        // A walk widget has no taffy node to operate, and resource/action nodes
+        // are answered by the resource catalogue, not by a layout node.
+        _ => None,
     }
-    let taffy_id = TaffyNodeId::from(widget_id.checked_sub(1)?);
+}
+
+/// The widget whose id is `payload`, over the **current** map: a stale id whose
+/// slot was reused with another generation matches no leaf.
+fn layout_target<S: BuildHasher>(
+    node_map: &HashMap<TaffyNodeId, *mut dyn Widget, S>,
+    payload: u64,
+) -> Option<A11yTarget> {
     node_map
-        .contains_key(&taffy_id)
-        .then_some(A11yTarget::Widget(taffy_id))
+        .keys()
+        .copied()
+        .find(|taffy_id| layout_node_id(*taffy_id).0 == payload)
+        .map(A11yTarget::Widget)
 }
 
 fn search_synthetic<const BOUND: bool>(
@@ -734,7 +792,7 @@ fn build_tree_update_with_resources_impl<S: BuildHasher, const BOUND: bool>(
 ) -> (TreeUpdate, Vec<(AkNodeId, String)>) {
     let ptr_to_taffy = reverse_node_map::<S, BOUND>(roots, node_map);
 
-    let focused_ak = focused.map(|t| AkNodeId(u64::from(t).saturating_add(1)));
+    let focused_ak = focused.map(layout_node_id);
 
     let mut tree_walk = TreeWalk::<BOUND> {
         ptr_to_taffy: &ptr_to_taffy,
@@ -1393,5 +1451,108 @@ fn apply_state(ak: &mut AkNode, access: &AccessNode) {
     }
     if s.invalid {
         ak.set_invalid(accesskit::Invalid::True);
+    }
+}
+
+#[cfg(test)]
+mod reuse_tests {
+    //! A layout slot reused as often as a view rebuilt every frame leaves its
+    //! generation in the range walk ids once began at. The node must still be
+    //! found and operable: no id kind may read another's number.
+    use super::*;
+    use crate::a11y::{AccessNode, Role};
+    use crate::theme::Theme;
+    use crate::widget::bound_nodes::{AdmittedNodeNames, ExportedNodes};
+    use taffy::{Style, TaffyTree};
+
+    struct LayoutButton;
+
+    impl Widget for LayoutButton {
+        fn name(&self) -> &str {
+            "LayoutButton"
+        }
+
+        fn build_layout(
+            &mut self,
+            taffy: &mut TaffyTree<()>,
+            _theme: &Theme,
+            node_map: &mut HashMap<TaffyNodeId, *mut dyn Widget>,
+        ) -> TaffyNodeId {
+            let node = taffy.new_leaf(Style::default()).expect("a leaf");
+            node_map.insert(node, self);
+            node
+        }
+
+        fn accessibility(&self) -> Option<AccessNode> {
+            let mut access = AccessNode::new(Role::Button);
+            access.name = Some("Reused slot".to_owned());
+            access.action_target = Some("reused-slot".to_owned());
+            access.state.focusable = true;
+            Some(access)
+        }
+    }
+
+    #[test]
+    fn no_layout_key_reaches_another_kind() {
+        for key in [1u64, 0x7fff_fffe_0000_0001, u64::MAX] {
+            let id = layout_node_id(TaffyNodeId::from(key));
+            assert_eq!(
+                id.0 & ID_KIND_MASK,
+                LAYOUT_ID_KIND,
+                "a layout id keeps the kind bits clear for {key:#x}"
+            );
+            assert_ne!(
+                id.0, ROOT_ID.0,
+                "a layout id is never the root for {key:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reused_slot_past_the_walk_base_still_resolves_and_takes_an_action() {
+        let mut taffy = TaffyTree::new();
+        let style = Style::default();
+        let mut slot = taffy.new_leaf(style.clone()).expect("a leaf");
+        // A slot freed and taken again, as a widget remounting its children
+        // every frame does, walks its generation up one at a time.
+        for _ in 0..32_768 {
+            taffy.remove(slot).expect("the slot is there");
+            slot = taffy.new_leaf(style.clone()).expect("the slot is reused");
+        }
+        assert!(
+            u64::from(slot) >= 1u64 << 48,
+            "the generation reaches the range walk ids used to begin at: {:#x}",
+            u64::from(slot)
+        );
+
+        // The widget stands at the reused slot, as a remount leaves it.
+        let mut button = LayoutButton;
+        let mut node_map: HashMap<TaffyNodeId, *mut dyn Widget> = HashMap::new();
+        let built = button.build_layout(&mut taffy, &Theme::dark(), &mut node_map);
+        let pointer = node_map.remove(&built).expect("the button's node");
+        node_map.insert(slot, pointer);
+
+        let id = widget_node_id(Some(slot), 0);
+        let update = build_tree_update(&button, &node_map, None, 1.0);
+        let node = update
+            .nodes
+            .iter()
+            .find(|(node_id, _)| *node_id == id)
+            .map(|(_, node)| node)
+            .expect("the reused slot is exported");
+        assert!(
+            node.supports_action(AkAction::Focus),
+            "the exported control is operable"
+        );
+
+        let exported = ExportedNodes {
+            nodes: node_map,
+            names: AdmittedNodeNames::default(),
+        };
+        assert_eq!(
+            exported.resolve(&button, id),
+            Some(A11yTarget::Widget(slot)),
+            "an action on the exported id reaches the widget at the reused slot"
+        );
     }
 }

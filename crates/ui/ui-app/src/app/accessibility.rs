@@ -2435,7 +2435,7 @@ impl App {
             let Some(tilo_ui_base::accesskit_bridge::A11yTarget::Widget(taffy_id)) = exported
                 .resolve(
                     self.root_widget.as_ref(),
-                    accesskit::NodeId(taffy_raw.saturating_add(1)),
+                    tilo_ui_base::accesskit_bridge::layout_node_id(NodeId::from(taffy_raw)),
                 )
             else {
                 return Ok(false);
@@ -2483,13 +2483,13 @@ impl App {
             }
             return Ok(false);
         }
-        let ak = accesskit::NodeId(taffy_raw.saturating_add(1));
+        let widget = NodeId::from(taffy_raw);
+        let ak = tilo_ui_base::accesskit_bridge::layout_node_id(widget);
         if let Some((x, y)) = self.dispatch_a11y_action(ak, &verb) {
             return Ok(self.dispatch_semantic_click(x, y));
         }
         // The action may have run without the widget's own verb; the keyboard still goes where
         // the person asked it to.
-        let widget = NodeId::from(taffy_raw);
         if matches!(verb, tilo_ui_base::a11y::Action::Focus)
             && self.takes_keyboard(widget)
             && self.focused_node != Some(widget)
