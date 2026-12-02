@@ -239,7 +239,8 @@ pub fn changes_since(
 /// memory, and is never stored here. A read the workspace refuses (the reader was removed, may no
 /// longer read the record, or the history no longer covers every write) forgets it: what is kept
 /// never answers a reader the workspace would not answer. A write that does not open with the
-/// keys the reader holds now ends what it holds until they do.
+/// keys the reader holds now, or that the reader cannot decide yet, stops the read there: what
+/// opened before it is kept, and the next read goes on from it.
 #[derive(Default)]
 pub struct KeptDocument(Option<Opened>);
 
@@ -994,8 +995,10 @@ fn checkpoint_refused(refusal: super::checkpoints::CheckpointRefusal) -> PeerDoc
 }
 
 /// `document`'s sealed history opened onto its cleartext document, continuing what `kept` opened
-/// of it before. A history that does not open leaves nothing kept; one that waits for the rest
-/// of a write's segments keeps what opened.
+/// of it before. A read that stops at a write it cannot open or decide yet keeps what it opened,
+/// and the next read goes on from that write: opening and merging the history again from its
+/// first write cost a record's whole history for every read that found the same write still
+/// undecidable. A read whose merge itself fails keeps nothing: the record it built is in doubt.
 #[allow(
     clippy::too_many_lines,
     reason = "one pass over the history's segments, each opened, checked and applied in turn"
@@ -1035,6 +1038,17 @@ fn open_history<'a>(
     // write may carry, and the next read goes on from there.
     let in_turns = crate::opening::in_a_turn();
     let mut writes = std::mem::take(&mut opened.waiting);
+    // What a read opened before it stopped is kept with the writes still waiting: the next read
+    // goes on from there. Kept for a write that does not open (its segments or its key are not
+    // here yet) and for one this device cannot decide yet (its surface, the rules it was written
+    // under, or a removal cut it waits for); not for a merge this device itself failed.
+    macro_rules! stop_keeping {
+        ($error:expr) => {{
+            opened.waiting = writes;
+            kept.0 = Some(opened);
+            return Err($error);
+        }};
+    }
     let from = opened.count;
     let mut ops = document
         .sealed
@@ -1074,26 +1088,26 @@ fn open_history<'a>(
             // after it, until the key is here: what opened before it still reads, as the reader
             // read it a moment ago. A record none of whose writes open is still arriving.
             Err(_) if index > 0 && opened.transfers.is_empty() => break,
-            Err(why) => return Err(PeerDocumentReadError::Opening(why)),
+            Err(why) => stop_keeping!(PeerDocumentReadError::Opening(why)),
         };
         // A write of an action whose writes to other records are not all here is read without,
         // with every write after it, until they are: the records change together.
-        if peer
-            .sealed_action_waits((app, record), op, &plaintext)
-            .map_err(PeerDocumentReadError::Opening)?
-            .is_some()
-        {
+        let waits = match peer.sealed_action_waits((app, record), op, &plaintext) {
+            Ok(waits) => waits,
+            Err(why) => stop_keeping!(PeerDocumentReadError::Opening(why)),
+        };
+        if waits.is_some() {
             break;
         }
         opened.size = opened.size.saturating_add(plaintext.len());
         if opened.size > maximum {
             return Err(PeerDocumentReadError::Capacity);
         }
-        if let Some(mutation) = opened
-            .transfers
-            .take(*op.author.as_bytes(), &plaintext)
-            .map_err(PeerDocumentReadError::Opening)?
-        {
+        let transferred = match opened.transfers.take(*op.author.as_bytes(), &plaintext) {
+            Ok(transferred) => transferred,
+            Err(why) => stop_keeping!(PeerDocumentReadError::Opening(why)),
+        };
+        if let Some(mutation) = transferred {
             // A write is decided as admission decides the same write in the
             // clear before any of it is merged into what the reader reads. One
             // the workspace's rules refuse is read without, with every write
@@ -1102,7 +1116,7 @@ fn open_history<'a>(
             // they merge to, without those the rules refuse; one whose writes are not here and
             // that not every device with the record's keys checked waits for them.
             if op.kind == OpKind::Compaction {
-                let read = super::checkpoints::read_checkpoint(
+                let read = match super::checkpoints::read_checkpoint(
                     document,
                     &mutation,
                     &mut *open,
@@ -1110,8 +1124,10 @@ fn open_history<'a>(
                         peer.check_write_in_log((app, record), write, mutation, base)
                     },
                     &|checkpoint| peer.checkpoint_settled((app, record), checkpoint),
-                )
-                .map_err(checkpoint_refused)?;
+                ) {
+                    Ok(read) => read,
+                    Err(refusal) => stop_keeping!(checkpoint_refused(refusal)),
+                };
                 read.refuse_in(&mut opened.refusing);
                 opened.refused.extend(read.named().iter().cloned());
                 opened.take(
@@ -1143,17 +1159,15 @@ fn open_history<'a>(
                         opened.verdicts.push((index, refused));
                     }
                     Err(OpenedRefusal::CannotDecide(reason)) => {
-                        return Err(PeerDocumentReadError::Opening(reason));
+                        stop_keeping!(PeerDocumentReadError::Opening(reason));
                     }
                 }
             }
             opened.count = index.saturating_add(1);
             opened.last = Some(op.signature);
             if in_turns && ops.peek().is_some() && crate::opening::due() {
-                opened.waiting = writes;
-                kept.0 = Some(opened);
                 crate::opening::stopped();
-                return Err(PeerDocumentReadError::Incomplete);
+                stop_keeping!(PeerDocumentReadError::Incomplete);
             }
             continue;
         }

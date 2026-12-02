@@ -969,3 +969,135 @@ fn a_write_too_large_for_one_frame_is_decided_by_its_callers_grants() {
         kept.refused()
     );
 }
+
+/// `key`'s sealed write of `plaintext` to `peer`'s record, naming `surface` as the version it
+/// was written under.
+fn write_naming(
+    peer: &StatePeer,
+    key: &SigningKey,
+    keys: &ContentKeys,
+    plaintext: &[u8],
+    surface: [u8; 32],
+    now: SystemTime,
+) -> (u64, NeighbourMsg) {
+    let (metadata, payload) = keys
+        .seal_content(artifact(), ContentRetention::Delta, plaintext)
+        .unwrap();
+    let mut op = super::signed(
+        key,
+        super::next_seq(peer, key),
+        OpKind::Change,
+        payload,
+        Some(metadata),
+        now,
+    );
+    op.surface = Some(surface);
+    collab_types::sign_op(&mut op, key).unwrap();
+    let seq = op.seq;
+    (seq, super::message(op))
+}
+
+/// The release of [`APP`] `surface` names, as a workspace runs it.
+fn release(surface: [u8; 32]) -> crate::workspace_membership::AppRelease {
+    crate::workspace_membership::AppRelease {
+        app: APP.into(),
+        version: "1.0.0".into(),
+        surface: hex::encode(surface),
+        package: hex::encode([1u8; 32]),
+        publisher: hex::encode([2u8; 32]),
+        file: None,
+        dev: false,
+        pinned: false,
+        payload: crate::workspace_membership::AppPayload::Tapp,
+        pending: None,
+    }
+}
+
+/// Have `peer` run the version of [`APP`] `surface` names, as a member's install does.
+fn run_app(
+    peer: &mut StatePeer,
+    cert: &DeviceCert,
+    key: &SigningKey,
+    surface: [u8; 32],
+    now: SystemTime,
+) {
+    peer.grant_app_records(cert, APP, key, now).unwrap();
+    let installed = crate::state::InstalledApp {
+        release: release(surface),
+        installed_by: hex::encode(cert.user_public_key),
+        installed_at_ns: 1,
+    };
+    let apps = peer.apps().installing(APP, Some(installed));
+    peer.read_apps(apps, now);
+}
+
+/// A read that stops at a write this device cannot decide yet keeps what it opened: the next
+/// read goes on from that write, and merges none of the record's history before it again.
+#[test]
+fn a_read_that_stops_at_a_write_it_cannot_decide_keeps_what_it_opened() {
+    use crate::admission::AdmissionKey;
+    const RUNNING: [u8; 32] = [0x74; 32];
+    const UNKNOWN: [u8; 32] = [0x75; 32];
+    const WRITES: usize = 200;
+    let mut f = fixture();
+    let keys = f.keys();
+    let reader = f.authority.device_public_key;
+    let mut author = Author::by(&f.replica, &f.owner);
+    for at in 0..WRITES {
+        let edit = author.edit(&format!("w{at}"), "written");
+        put(&mut f.replica, &f.owner, &keys, &edit, f.now);
+    }
+    // A write naming a surface the workspace runs no version of, admitted while it runs none.
+    let edit = author.edit("named", "unknown surface");
+    let (seq, message) = write_naming(&f.replica, &f.owner, &keys, &edit, UNKNOWN, f.now);
+    admit(&mut f.replica, &f.owner, message, f.now);
+    // The workspace runs another version, and this copy keeps no admission of the write: it is
+    // set aside under the version the workspace runs, so the record cannot be read whole yet.
+    run_app(&mut f.replica, &f.authority, &f.owner, RUNNING, f.now);
+    f.replica
+        .core
+        .exact_admissions
+        .withdraw(&AdmissionKey {
+            workspace: WORKSPACE.into(),
+            app: APP.into(),
+            record: RECORD.into(),
+            author: f.owner.verifying_key().to_bytes(),
+            sequence: seq,
+        })
+        .unwrap();
+
+    let mut kept = KeptDocument::default();
+    let (first, first_opened) = read_large(&f.replica, reader, &keys, &mut kept);
+    assert!(
+        first.is_err(),
+        "a write set aside leaves the record unread: {:?}",
+        first.err()
+    );
+    assert!(
+        first_opened > 1,
+        "the read opened the writes before it: {first_opened}"
+    );
+    let (second, second_opened) = read_large(&f.replica, reader, &keys, &mut kept);
+    assert!(second.is_err(), "the write is still set aside");
+    assert!(
+        second_opened <= 1,
+        "the next read opens only the write it stopped at, not the history before it: \
+         {second_opened} of {first_opened} opened again"
+    );
+    // The workspace runs the version the write names: the read goes on from where it stopped and
+    // reads the whole record.
+    run_app(&mut f.replica, &f.authority, &f.owner, UNKNOWN, f.now);
+    let (whole, opened) = read_large(&f.replica, reader, &keys, &mut kept);
+    let whole = whole.expect("the record reads once the version it names runs");
+    assert!(
+        opened <= 1,
+        "only the write it stopped at is opened: {opened}"
+    );
+    assert_eq!(
+        whole
+            .get(ROOT, "named")
+            .unwrap()
+            .and_then(|(value, _)| value.as_str().map(str::to_owned)),
+        Some("unknown surface".to_owned())
+    );
+}
