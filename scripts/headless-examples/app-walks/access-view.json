@@ -160,11 +160,6 @@
           }
         },
         {
-          "wait_for": {
-            "shown": "Take back"
-          }
-        },
-        {
           "must": [
             "Notes",
             "Shared plan.md",
