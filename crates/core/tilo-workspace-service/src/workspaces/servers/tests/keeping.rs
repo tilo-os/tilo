@@ -20,6 +20,7 @@ use crate::workspaces::fixtures::{
     test_host, test_host_holding, test_host_holding_as_member,
 };
 use crate::workspaces::{MemberDevice, Workspaces, person_workspace};
+use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::servers::person_workspace_id;
 use tilo_server_protocol::workspaces::IDENTITY_LIST;
 
@@ -346,38 +347,14 @@ async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_
         .workspace;
     let person = hosting_device().1;
     let invited = invitation_by(&them, &theirs, &their_cert, &joined, 72, &person).await;
-    let root = SigningKey::from_bytes(&[1; 32]);
-    let (phone_key, phone_cert) = device_cert(&root, "phone", DeviceCapabilities::member());
-    let (dir, keys) = (
-        tempfile::tempdir().unwrap(),
-        Arc::new(TestGroupKeys::admitted_only()),
-    );
-    let phone_host =
-        test_host_holding_as_member(dir.path(), &phone_key, &phone_cert, keys.clone()).await;
-    let own = person_workspace_id(&person.user_public_key);
-    workspaces
-        .enter(&own, (&phone_cert, &phone_key))
-        .await
-        .unwrap();
-    let at = workspaces.hosts(&own).await.unwrap().remove(0);
-    let own_id = tilo_server_protocol::WorkspaceId::parse(&own).unwrap();
-    phone_host
-        .workspaces()
-        .hold_as_members([(own_id, vec![at])])
-        .await;
-    let sealed = |phone: Workspaces| {
-        let own = own.clone();
-        async move {
-            let list = person_workspace::read_on::<WorkspaceList>(&phone, &own, IDENTITY_LIST);
-            list.await.is_err()
-        }
-    };
-    tilo_test_env::within("the list reaches the phone sealed", async {
-        while !sealed(phone_host.workspaces().clone()).await {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await;
+    let SealedPhone {
+        host: phone_host,
+        keys,
+        own,
+        dir,
+        key: phone_key,
+        cert: phone_cert,
+    } = sealed_phone(&devices).await;
     let phone = phone_host.workspaces();
     phone.join_member(&invited).await.expect("the phone joins");
     assert!(
@@ -388,7 +365,7 @@ async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_
     let phone_host =
         test_host_holding_as_member(dir.path(), &phone_key, &phone_cert, keys.clone()).await;
     let phone = phone_host.workspaces();
-    assert!(sealed(phone.clone()).await, "the list is still arriving");
+    assert!(sealed(phone, &own).await, "the list is still arriving");
     // A workspace kept here that the person did not join here, as one made at a site of theirs
     // is: their list never names it. It is founded without the list, which only the device that
     // founded their own workspace writes, and this is not it.
@@ -405,12 +382,12 @@ async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_
     let site_id = tilo_server_protocol::WorkspaceId::parse(&site).unwrap();
     phone.hold_as_members([(site_id, vec![at])]).await;
     assert!(phone.state(&site).await.is_some(), "it is kept here");
+    let mut writes = phone.document_writes();
     keys.hand_every_member_of(&devices.keys, &own);
-    tilo_test_env::within("the person's list names it", async {
-        while !lists(phone, &joined).await {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
+    soon(
+        "the person's list names it",
+        names_on_write(phone, &mut writes, &own, &joined),
+    )
     .await;
     assert!(
         !lists(phone, &site).await,
@@ -434,6 +411,441 @@ async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_
         .unwrap();
     let refused = phone.join_member(&invited).await.expect_err("taken back");
     assert!(refused.contains("cancelled"), "{refused}");
+}
+
+/// The person's phone, let in by their laptop's ticket a moment ago: it holds a member copy of
+/// their own workspace, whose list arrived sealed under keys the laptop has not handed it yet.
+struct SealedPhone {
+    host: TestHost,
+    keys: Arc<TestGroupKeys>,
+    own: String,
+    dir: tempfile::TempDir,
+    key: SigningKey,
+    cert: tilo_user_identity::DeviceCert,
+}
+
+async fn sealed_phone(devices: &DeskAndLaptop) -> SealedPhone {
+    let phone = phone_holding(devices, Arc::new(TestGroupKeys::admitted_only())).await;
+    let own_id = WorkspaceId::parse(&phone.own).unwrap();
+    let mut caught_up = phone
+        .host
+        .workspaces()
+        .member_caught_up(own_id)
+        .expect("the phone links its copy");
+    soon("the phone's copy catches up", caught_up.wait_for(|up| *up))
+        .await
+        .expect("the copy's link runs");
+    assert!(
+        sealed(phone.host.workspaces(), &phone.own).await,
+        "the list reaches the phone sealed"
+    );
+    phone
+}
+
+/// The person's phone, holding a member copy of their own workspace kept on the laptop, with
+/// `keys` for its groups.
+async fn phone_holding(devices: &DeskAndLaptop, keys: Arc<TestGroupKeys>) -> SealedPhone {
+    let workspaces = devices.laptop.workspaces();
+    let person = workspaces.device_cert().user_public_key;
+    let root = SigningKey::from_bytes(&[1; 32]);
+    let (key, cert) = device_cert(&root, "phone", DeviceCapabilities::member());
+    let dir = tempfile::tempdir().unwrap();
+    let host = test_host_holding_as_member(dir.path(), &key, &cert, keys.clone()).await;
+    let own = person_workspace_id(&person);
+    workspaces.enter(&own, (&cert, &key)).await.unwrap();
+    let at = workspaces.hosts(&own).await.unwrap().remove(0);
+    let own_id = WorkspaceId::parse(&own).unwrap();
+    host.workspaces()
+        .hold_as_members([(own_id, vec![at])])
+        .await;
+    SealedPhone {
+        host,
+        keys,
+        own,
+        dir,
+        key,
+        cert,
+    }
+}
+
+/// Whether `phone`'s copy of the person's own workspace `own` holds their list still sealed.
+async fn sealed(phone: &Workspaces, own: &str) -> bool {
+    person_workspace::read_on::<WorkspaceList>(phone, own, IDENTITY_LIST)
+        .await
+        .is_err()
+}
+
+/// The person's list names a workspace on the laptop, so there is a list to arrive on the phone,
+/// and not the one the phone joins next.
+async fn lists_elsewhere(devices: &DeskAndLaptop) {
+    let workspaces = devices.laptop.workspaces();
+    let own = person_workspace_id(&workspaces.device_cert().user_public_key);
+    let elsewhere = uuid::Uuid::new_v4().to_string();
+    for invoke in crate::workspaces::person_list::listing(&elsewhere, "Elsewhere", None) {
+        person_workspace::apply_on(workspaces, &own, IDENTITY_LIST, invoke)
+            .await
+            .expect("the person's list names it");
+    }
+}
+
+/// A device let in a moment ago, whose list of the person's workspaces has not opened yet, takes
+/// a workspace they joined in at once, as any join on it does: the join answers holding it. The
+/// list names it once it opens, and the device's part stopping before then loses nothing: the
+/// part that starts next lists it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_by_list_while_the_list_is_still_arriving_holds_it_and_lists_it_once_it_opens() {
+    let devices = desk_and_laptop().await;
+    lists_elsewhere(&devices).await;
+    let phone = sealed_phone(&devices).await;
+    let made = WorkspaceId::parse(&devices.made).unwrap();
+    let joined = soon(
+        "the join answers",
+        Box::pin(phone.host.workspaces().take_in_joined(made, &devices.hint)),
+    )
+    .await;
+    assert_eq!(joined, Ok(made), "the join takes the workspace in");
+    assert!(
+        phone.host.workspaces().state(&devices.made).await.is_some(),
+        "the phone holds it at once"
+    );
+    assert!(
+        sealed(phone.host.workspaces(), &phone.own).await,
+        "the list is still arriving"
+    );
+    // The phone's part stops before the list opens; the next one holds the same stores.
+    phone.host.shutdown().await;
+    let host = test_host_holding_as_member(
+        phone.dir.path(),
+        &phone.key,
+        &phone.cert,
+        phone.keys.clone(),
+    )
+    .await;
+    let workspaces = host.workspaces();
+    let mut writes = workspaces.document_writes();
+    phone.keys.hand_every_member_of(&devices.keys, &phone.own);
+    soon(
+        "the person's list names it",
+        names_on_write(workspaces, &mut writes, &phone.own, &devices.made),
+    )
+    .await;
+    assert!(
+        workspaces.state(&devices.made).await.is_some(),
+        "the phone still holds it"
+    );
+}
+
+/// How long a step of these tests waits for what a device here does next: they all run in this
+/// process, so a step that takes longer is one that does not come.
+const SOON: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// `step`, failing in `what`'s words when it does not end within [`SOON`].
+fn soon<'a, F: std::future::Future + Send + 'a>(
+    what: &'a str,
+    step: F,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = F::Output> + Send + 'a>> {
+    within(what, SOON, step)
+}
+
+/// `step`, failing in `what`'s words when it does not end within `bound`: boxed, as the steps
+/// these tests wait on hold whole devices' calls.
+fn within<'a, F: std::future::Future + Send + 'a>(
+    what: &'a str,
+    bound: std::time::Duration,
+    step: F,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = F::Output> + Send + 'a>> {
+    Box::pin(async move {
+        tokio::time::timeout(bound, step)
+            .await
+            .unwrap_or_else(|_| panic!("{what}: not within {} s", bound.as_secs()))
+    })
+}
+
+/// The person's phone, holding a member copy of their own workspace that has caught up once, whose
+/// part starts again while the laptop keeping that workspace is away: its copy has not caught up,
+/// and the list the laptop wrote meanwhile has not reached it, so it reads as none there.
+struct Behind {
+    host: TestHost,
+    own: String,
+    cert: tilo_user_identity::DeviceCert,
+    _dir: tempfile::TempDir,
+}
+
+async fn behind(devices: &DeskAndLaptop) -> Behind {
+    let SealedPhone {
+        host,
+        keys,
+        own,
+        dir,
+        key,
+        cert,
+    } = phone_holding(devices, Arc::clone(&devices.keys)).await;
+    let own_id = WorkspaceId::parse(&own).unwrap();
+    let mut caught_up = host
+        .workspaces()
+        .member_caught_up(own_id)
+        .expect("the phone links its copy");
+    soon("the phone's copy catches up", caught_up.wait_for(|up| *up))
+        .await
+        .expect("the copy's link runs");
+    host.shutdown().await;
+    devices.laptop.away();
+    lists_elsewhere(devices).await;
+    let host = test_host_holding_as_member(dir.path(), &key, &cert, keys).await;
+    let workspaces = host.workspaces();
+    assert!(
+        workspaces.state(&own).await.is_some()
+            && !person_workspace::linked_and_caught_up(workspaces),
+        "the phone holds a copy that has not caught up"
+    );
+    let (app, record) = IDENTITY_LIST;
+    assert!(
+        matches!(
+            workspaces.resource_document(&own, app, record).await,
+            Ok(None)
+        ),
+        "the list reads as none on the phone yet"
+    );
+    Behind {
+        host,
+        own,
+        cert,
+        _dir: dir,
+    }
+}
+
+impl Behind {
+    /// Bring the laptop back, and answer once the phone's copy has caught up with it.
+    async fn catch_up(&self, devices: &DeskAndLaptop) {
+        let own_id = WorkspaceId::parse(&self.own).unwrap();
+        let mut caught_up = self
+            .host
+            .workspaces()
+            .member_caught_up(own_id)
+            .expect("the phone links its copy");
+        devices.laptop.back();
+        soon("the phone's copy catches up", caught_up.wait_for(|up| *up))
+            .await
+            .expect("the copy's link runs");
+    }
+
+    /// Answer once the person's list names `workspace` on the phone and on the laptop: each read
+    /// again on each write to their own workspace, `phone_writes` and `laptop_writes` subscribed
+    /// before what lists it.
+    async fn listed_everywhere(
+        &self,
+        devices: &DeskAndLaptop,
+        (mut phone_writes, mut laptop_writes): (
+            tokio::sync::broadcast::Receiver<crate::workspaces::ResourceWrite>,
+            tokio::sync::broadcast::Receiver<crate::workspaces::ResourceWrite>,
+        ),
+        workspace: &str,
+    ) {
+        soon(
+            "the person's list names it on the phone",
+            names_on_write(
+                self.host.workspaces(),
+                &mut phone_writes,
+                &self.own,
+                workspace,
+            ),
+        )
+        .await;
+        // The phone's write reaches the list the laptop keeps: one founded again from a copy
+        // that had not caught up would be refused there, and named on the phone alone.
+        soon(
+            "the list the laptop keeps names it",
+            names_on_write(
+                devices.laptop.workspaces(),
+                &mut laptop_writes,
+                &self.own,
+                workspace,
+            ),
+        )
+        .await;
+    }
+
+    /// What tells of writes on the phone and the laptop, subscribed now.
+    fn writes(
+        &self,
+        devices: &DeskAndLaptop,
+    ) -> (
+        tokio::sync::broadcast::Receiver<crate::workspaces::ResourceWrite>,
+        tokio::sync::broadcast::Receiver<crate::workspaces::ResourceWrite>,
+    ) {
+        (
+            self.host.workspaces().document_writes(),
+            devices.laptop.workspaces().document_writes(),
+        )
+    }
+
+    /// The join of `workspace` on the phone, at the device `hint` names, under way.
+    fn join(
+        &self,
+        workspace: WorkspaceId,
+        hint: &tilo_workspace_join::TransportHint,
+    ) -> tokio::task::JoinHandle<Result<WorkspaceId, String>> {
+        let (workspaces, hint) = (self.host.workspaces().clone(), hint.clone());
+        tokio::spawn(async move { workspaces.take_in_joined(workspace, &hint).await })
+    }
+}
+
+/// A join by list on a device whose copy of the person's own workspace has not caught up with
+/// the device keeping it, so their list reads as none there yet, takes the workspace in at once
+/// and writes no list of its own from what it has not seen: a list written from that would be
+/// founded a second time, and refused. The list names it once the copy catches up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_by_list_on_a_copy_not_caught_up_lists_it_once_the_copy_catches_up() {
+    let devices = desk_and_laptop().await;
+    let behind = behind(&devices).await;
+    let made = WorkspaceId::parse(&devices.made).unwrap();
+    let joined = soon("the join answers", behind.join(made, &devices.hint))
+        .await
+        .expect("the join runs to its end");
+    assert_eq!(joined, Ok(made), "the join takes the workspace in");
+    assert!(
+        behind
+            .host
+            .workspaces()
+            .state(&devices.made)
+            .await
+            .is_some(),
+        "the phone holds it at once"
+    );
+    let writes = behind.writes(&devices);
+    behind.catch_up(&devices).await;
+    Box::pin(behind.listed_everywhere(&devices, writes, &devices.made)).await;
+}
+
+/// A join on a copy that has not caught up, whose list lands between a write of it being drafted
+/// and kept, is held and listed, never refused as founding the list again: a write of the list on
+/// the phone is held there while the copy catches up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_whose_list_lands_while_a_write_of_it_is_drafted_is_held_and_listed() {
+    let devices = desk_and_laptop().await;
+    let behind = behind(&devices).await;
+    let mut drafted = crate::workspaces::test_holds::hold(crate::workspaces::test_holds::write(
+        &behind.cert.device_public_key,
+        &behind.own,
+        IDENTITY_LIST.1,
+    ));
+    let made = WorkspaceId::parse(&devices.made).unwrap();
+    let joining = behind.join(made, &devices.hint);
+    let writes = behind.writes(&devices);
+    behind.catch_up(&devices).await;
+    // Whichever writes the list on the phone, the join or the follower listing what it holds,
+    // has its write drafted before the copy caught up, and kept after.
+    soon(
+        "a write of the list on the phone is held",
+        drafted.reached(),
+    )
+    .await;
+    drafted.release();
+    let joined = soon("the join answers", joining)
+        .await
+        .expect("the join runs to its end");
+    assert_eq!(joined, Ok(made), "the join takes the workspace in");
+    assert!(
+        behind
+            .host
+            .workspaces()
+            .state(&devices.made)
+            .await
+            .is_some(),
+        "the phone holds it"
+    );
+    Box::pin(behind.listed_everywhere(&devices, writes, &devices.made)).await;
+    assert!(drafted.caught(), "a write of the list was held");
+}
+
+/// A join whose copy is taken in while the person's own workspace catches up, so the follower's
+/// pass for the list arriving finds nothing to list yet, is listed all the same: the copy is held
+/// marked as one to list, in the same step.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_whose_list_arrives_while_it_is_taken_in_is_listed() {
+    let devices = desk_and_laptop().await;
+    let behind = behind(&devices).await;
+    let mut dialing = crate::workspaces::test_holds::hold(crate::workspaces::test_holds::join(
+        &behind.cert.device_public_key,
+        &devices.made,
+    ));
+    let made = WorkspaceId::parse(&devices.made).unwrap();
+    let joining = behind.join(made, &devices.hint);
+    soon("the join takes the workspace in", dialing.reached()).await;
+    let writes = behind.writes(&devices);
+    behind.catch_up(&devices).await;
+    dialing.release();
+    let joined = soon("the join answers", joining)
+        .await
+        .expect("the join runs to its end");
+    assert_eq!(joined, Ok(made), "the join takes the workspace in");
+    Box::pin(behind.listed_everywhere(&devices, writes, &devices.made)).await;
+}
+
+/// A join on a copy that has not caught up, while the device keeping what it joined is away, says
+/// why it is not here; the device goes on taking it in, and once the device keeping it answers it
+/// holds it and the list names it, with nothing asked of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_whose_device_is_away_is_taken_in_and_listed_once_it_answers() {
+    let devices = desk_and_laptop().await;
+    let behind = behind(&devices).await;
+    devices.desk.away();
+    let made = WorkspaceId::parse(&devices.made).unwrap();
+    // A dial the desk does not answer gives up after the hold's own deadline.
+    let joined = within(
+        "the join answers",
+        std::time::Duration::from_secs(45),
+        behind.join(made, &devices.hint),
+    )
+    .await
+    .expect("the join runs to its end");
+    assert!(
+        joined.is_err(),
+        "the join says why it is not here: {joined:?}"
+    );
+    assert!(
+        behind
+            .host
+            .workspaces()
+            .state(&devices.made)
+            .await
+            .is_none(),
+        "the phone does not hold it yet"
+    );
+    let writes = behind.writes(&devices);
+    devices.desk.back();
+    behind.catch_up(&devices).await;
+    Box::pin(behind.listed_everywhere(&devices, writes, &devices.made)).await;
+    assert!(
+        behind
+            .host
+            .workspaces()
+            .state(&devices.made)
+            .await
+            .is_some(),
+        "the phone holds it"
+    );
+}
+
+/// Answer once `reader`'s copy of the person's list, in their own workspace `own`, names
+/// `workspace`: read again on each write to that workspace `writes` tells of.
+async fn names_on_write(
+    reader: &Workspaces,
+    writes: &mut tokio::sync::broadcast::Receiver<crate::workspaces::ResourceWrite>,
+    own: &str,
+    workspace: &str,
+) {
+    use tokio::sync::broadcast::error::RecvError;
+    while !lists(reader, workspace).await {
+        loop {
+            match writes.recv().await {
+                Ok(write) if write.workspace == own => break,
+                Ok(_) => {}
+                Err(RecvError::Lagged(_)) => break,
+                Err(RecvError::Closed) => panic!("the workspaces stopped"),
+            }
+        }
+    }
 }
 
 /// A workspace the list shows on a device while the device keeping it is away is not here yet,

@@ -94,6 +94,8 @@ mod replacing;
 pub mod sync;
 pub mod task_programs;
 #[cfg(test)]
+pub(crate) mod test_holds;
+#[cfg(test)]
 mod work_tests;
 pub use follow::ResourceWrite;
 #[cfg(test)]

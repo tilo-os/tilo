@@ -355,6 +355,11 @@ impl ServedWrites {
 /// device it syncs with ([`member_of`]).
 pub(super) const MEMBER: &str = "member";
 
+/// The extension of the file that keeps a join made on this device while the person's list did
+/// not read yet, before it is held: where it is kept, so this device goes on taking it in, after a
+/// restart too, and lists it once it holds it ([`Workspaces::mark_joining`]).
+const JOINING: &str = "joining";
+
 /// How long one workspace's member copy is waited for as the device takes it in
 /// ([`Workspaces::hold_as_members`]).
 const HOLD_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
@@ -680,11 +685,7 @@ pub(super) fn member_of(path: &Path) -> Result<Option<Member>, String> {
 
 /// Forget that `path`'s copy is a member copy: this device holds it itself now.
 pub(super) fn forget_member(path: &Path) -> Result<(), String> {
-    match std::fs::remove_file(path.with_extension(MEMBER)) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.to_string()),
-    }
+    forget_file(&path.with_extension(MEMBER))
 }
 
 /// Whether `peer`'s governance names `own` among the devices keeping the workspace: a copy it
@@ -697,17 +698,30 @@ fn keeps_itself(peer: &StatePeer, own: &[u8; 32]) -> bool {
 }
 
 /// Keep `hint`, the address of the device `path`'s member copy syncs with,
-/// beside its workspace, with whether it is still to go on the person's list.
+/// beside its workspace, with whether it is still to go on the person's list: so it is when a join
+/// made here waits for it ([`JOINING`]), in this same write, so whoever hears the copy is held reads
+/// that it is to be listed.
 fn keep_member(path: &Path, hint: &TransportHint) -> Result<(), String> {
     let kept = member_file(path)?;
+    let joining = path.with_extension(JOINING);
     write_member(
         path,
         &MemberFile {
             hint: hint.clone(),
-            listing_due: kept.as_ref().is_some_and(|kept| kept.listing_due),
+            listing_due: kept.as_ref().is_some_and(|kept| kept.listing_due) || joining.exists(),
             caught_up: kept.is_some_and(|kept| kept.caught_up),
         },
-    )
+    )?;
+    forget_file(&joining)
+}
+
+/// Remove the file at `path`, which may be gone already.
+fn forget_file(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("{} was not removed: {error}", path.display())),
+    }
 }
 
 /// Keep that `path`'s member copy caught up with the device serving it.
@@ -1332,6 +1346,12 @@ impl Workspaces {
     ) -> Vec<(WorkspaceId, String)> {
         let mut missing = Vec::new();
         'workspaces: for (workspace, keeping) in entering {
+            #[cfg(test)]
+            super::test_holds::passed(&super::test_holds::join(
+                &self.inner.host.cert.device_public_key,
+                &workspace.to_string(),
+            ))
+            .await;
             let mut why = Vec::new();
             for hint in &keeping {
                 match tokio::time::timeout(HOLD_WITHIN, self.enter_as_member(workspace, hint)).await
@@ -2035,6 +2055,68 @@ impl Workspaces {
             }
         }
         Ok(due)
+    }
+
+    /// Keep that the person joined `workspace` on this device, kept at the device `hint` names,
+    /// while their list did not read yet: before it is held, so the follower of their list goes on
+    /// taking it in if this attempt does not, and lists it once it holds it.
+    ///
+    /// # Errors
+    /// The file could not be written.
+    pub(crate) fn mark_joining(
+        &self,
+        workspace: WorkspaceId,
+        hint: &TransportHint,
+    ) -> Result<(), String> {
+        let bytes = postcard::to_stdvec(hint).map_err(|error| error.to_string())?;
+        let file = self.inner.dir.join(format!("{workspace}.{JOINING}"));
+        tilo_files::native::atomic::write(&file, &bytes).map_err(|error| error.to_string())
+    }
+
+    /// The joins made here that are not held yet ([`Self::mark_joining`]), each with where it is
+    /// kept. One whose file does not read names nowhere to take it in from: it goes, said once.
+    ///
+    /// # Errors
+    /// The directory could not be read.
+    pub(crate) fn joining(&self) -> Result<Vec<(WorkspaceId, TransportHint)>, String> {
+        let entries = match std::fs::read_dir(&self.inner.dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.to_string()),
+        };
+        let mut joining = Vec::new();
+        for entry in entries {
+            let path = entry.map_err(|error| error.to_string())?.path();
+            if path.extension().and_then(|extension| extension.to_str()) != Some(JOINING) {
+                continue;
+            }
+            let id = path
+                .file_stem()
+                .and_then(|stem| WorkspaceId::parse(&stem.to_string_lossy()));
+            let hint = std::fs::read(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| {
+                    postcard::from_bytes::<TransportHint>(&bytes).map_err(|error| error.to_string())
+                });
+            match (id, hint) {
+                (Some(id), Ok(hint)) => joining.push((id, hint)),
+                (id, hint) => {
+                    let error = hint.err().unwrap_or_default();
+                    tracing::warn!(file = %path.display(), named = id.is_some(), %error,
+                        "a join kept here does not read, so it names nowhere to take it in from: it goes");
+                    forget_file(&path)?;
+                }
+            }
+        }
+        Ok(joining)
+    }
+
+    /// Forget the join of `workspace` kept here ([`Self::mark_joining`]): it is held, or went.
+    ///
+    /// # Errors
+    /// The file could not be removed.
+    pub(crate) fn forget_joining(&self, workspace: &str) -> Result<(), String> {
+        forget_file(&self.inner.dir.join(format!("{workspace}.{JOINING}")))
     }
 
     /// Say whether the copy of `workspace` kept here is still to go on the person's list.

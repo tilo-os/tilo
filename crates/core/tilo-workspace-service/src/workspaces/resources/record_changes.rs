@@ -1180,6 +1180,22 @@ impl Workspaces {
         if changes.is_empty() {
             return Ok(result);
         }
+        // A test lands another write of the record here, with the workspace let go, as a write
+        // that waits for keys lets it go.
+        #[cfg(test)]
+        let hosted =
+            match crate::workspaces::test_holds::armed(&crate::workspaces::test_holds::write(
+                &device.cert.device_public_key,
+                workspace,
+                record,
+            )) {
+                Some(armed) => {
+                    drop(hosted);
+                    armed.wait().await;
+                    std::sync::Arc::clone(&state).lock_owned().await
+                }
+                None => hosted,
+            };
         self.keep_authored(
             &device,
             state,

@@ -136,7 +136,8 @@ pub async fn keep_listed(workspaces: &Workspaces) -> Result<Kept, String> {
         .iter()
         .filter(|(.., shown)| entry.is_none() && !shown);
     for id in went
-        .into_iter()
+        .iter()
+        .cloned()
         .chain(off_here.map(|(workspace, ..)| workspace.to_string()))
     {
         if let_go(workspaces, &id).await {
@@ -177,6 +178,10 @@ pub async fn keep_listed(workspaces: &Workspaces) -> Result<Kept, String> {
             entering.push((workspace, hints));
         }
     }
+    // A join made here while the list did not read, and not held yet: taken in as one the list
+    // shows here is, and listed once it is held. One held already, or gone, is done with.
+    let joins = joins_to_take_in(workspaces, &went, &entering).await?;
+    entering.extend(joins);
     // A join leaves from this device's relay: wake one and wait for it to be named, where it
     // names none yet. A pass with nothing to join waits for nothing.
     let host = &workspaces.inner.host;
@@ -187,6 +192,19 @@ pub async fn keep_listed(workspaces: &Workspaces) -> Result<Kept, String> {
     {
         named.await;
     }
+    hold_entering(workspaces, entering, names, &mut kept).await;
+    workspaces.say_not_here(kept.missing.clone());
+    Ok(kept)
+}
+
+/// Hold each of `entering`, a workspace and the devices keeping it, here, and say in `kept` which
+/// it entered, and which it did not with why, by the name `names` gives it.
+async fn hold_entering(
+    workspaces: &Workspaces,
+    entering: Vec<(WorkspaceId, Vec<TransportHint>)>,
+    mut names: std::collections::BTreeMap<WorkspaceId, String>,
+    kept: &mut Kept,
+) {
     let failed = workspaces.hold_as_members(entering.iter().cloned()).await;
     for (workspace, _) in entering {
         let id = workspace.to_string();
@@ -207,8 +225,29 @@ pub async fn keep_listed(workspaces: &Workspaces) -> Result<Kept, String> {
             });
         }
     }
-    workspaces.say_not_here(kept.missing.clone());
-    Ok(kept)
+}
+
+/// The joins made here while the list did not read that are still to be taken in
+/// ([`Workspaces::joining`]) and not among `entering` already: one held already, or that the list
+/// says went, is done with.
+///
+/// # Errors
+/// The joins kept here could not be read, or one done with could not be forgotten.
+async fn joins_to_take_in(
+    workspaces: &Workspaces,
+    went: &[String],
+    entering: &[(WorkspaceId, Vec<TransportHint>)],
+) -> Result<Vec<(WorkspaceId, Vec<TransportHint>)>, String> {
+    let mut joins = Vec::new();
+    for (workspace, hint) in workspaces.joining()? {
+        let id = workspace.to_string();
+        if went.contains(&id) || workspaces.state(&id).await.is_some() {
+            workspaces.forget_joining(&id)?;
+        } else if !entering.iter().any(|(entered, _)| *entered == workspace) {
+            joins.push((workspace, vec![hint]));
+        }
+    }
+    Ok(joins)
 }
 
 /// Enter as this device each workspace held here as the device this machine was copied from
@@ -424,10 +463,26 @@ impl Workspaces {
         hint: &TransportHint,
     ) -> Result<WorkspaceId, String> {
         let (id, own) = (workspace.to_string(), self.own_list());
-        // The join is what a person's own list names it from: this device reads the list once
-        // it is here, rather than naming the workspace from a list that is still arriving.
-        let list =
-            person_workspace::read_waiting_on::<WorkspaceList>(self, &own, IDENTITY_LIST).await?;
+        // A device let in a moment ago may hold the person's own workspace before the list in it
+        // has arrived or opened: a member copy that has not caught up with the device serving it
+        // reads a record still on its way as none, and a list written from that would found the
+        // list again. What it joined is taken in here at once then, and goes on the list once the
+        // list reads: the join is kept before it dials, so the follower takes it in if this
+        // attempt does not, and the copy is held marked as to be listed, which the follower
+        // lists, after a restart too.
+        let arrived = !self.is_member(&own).await.unwrap_or(false)
+            || person_workspace::linked_and_caught_up(self);
+        let read = person_workspace::read_on::<WorkspaceList>(self, &own, IDENTITY_LIST).await;
+        let (true, Ok(list)) = (arrived, read) else {
+            self.mark_joining(workspace, hint)?;
+            let held = self
+                .hold_as_members([(workspace, vec![hint.clone()])])
+                .await;
+            if let Some((_, why)) = held.into_iter().next() {
+                return Err(why);
+            }
+            return Ok(workspace);
+        };
         // One listed already keeps its name until the workspace's own is read.
         let name = list.get(workspace).map(|listed| listed.name.clone());
         let kept = KeptAt {
