@@ -162,6 +162,16 @@ struct Readings {
 }
 
 impl Readings {
+    /// No reading yet, telling `wake` once one moves it.
+    fn new(wake: tilo_service::Wake) -> Arc<Self> {
+        Arc::new(Self {
+            latest: Mutex::new(Latest::default()),
+            moved: tokio::sync::watch::Sender::new(0),
+            read: tokio::sync::watch::Sender::new(0),
+            wake,
+        })
+    }
+
     /// Take `readings` in as what the resource says now, telling whoever follows it when it moved.
     fn take(&self, readings: &serde_json::Value) {
         let revision = readings["revision"].as_str().map(str::to_owned);
@@ -276,12 +286,7 @@ impl<P: Resource> FollowedResource<P> {
         person: &str,
         wake: tilo_service::Wake,
     ) -> Self {
-        let readings = Arc::new(Readings {
-            latest: Mutex::new(Latest::default()),
-            moved: tokio::sync::watch::Sender::new(0),
-            read: tokio::sync::watch::Sender::new(0),
-            wake,
-        });
+        let readings = Readings::new(wake);
         let follow = {
             let (daemon, readings) = (daemon.clone(), Arc::clone(&readings));
             let (workspace, id) = (workspace.to_owned(), id.to_owned());
