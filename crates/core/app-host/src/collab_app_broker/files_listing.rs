@@ -298,7 +298,7 @@ impl AppBrokerState {
     /// its resources name answers which those are; nothing reads every content.
     fn reads_content(
         &self,
-        caller: &Caller,
+        (caller, origin): (&Caller, Option<&InvocationCaller>),
         (workspace, actor, now): (&Workspace, &BrokerActor, u64),
         arguments: &Map<String, Value>,
     ) -> bool {
@@ -312,7 +312,7 @@ impl AppBrokerState {
             return false;
         };
         let reader = tilo_workspace_service::workspaces::person_reading(caller);
-        let asked = tilo_workspace_service::workspaces::Asked::by(caller);
+        let asked = self.asked_from(caller, origin);
         let naming = |address: &str, reads: &mut (dyn FnMut(&str, &str, &str) -> bool + Send)| {
             // The index is read on a thread of its own, as the folder's reads are: it waits for
             // the workspace's records, which this device's runtime serves meanwhile.
@@ -327,6 +327,30 @@ impl AppBrokerState {
             let node = tilo_actions::resource_node(&workspace.policy.node(), app, kind, id);
             actor.answer_in(workspace, &node, ActionKind::Read, now) == Answer::Allow
         })
+    }
+
+    /// Where `caller`'s read is asked from: another device when its call came over that device's
+    /// link, or when it is part of an invocation (`origin`) asked from another device (an app's
+    /// action, an agent's run or an automation that a call from there started, reading with its
+    /// own caller here), else this one. A device that does not know its own key counts every
+    /// device an invocation names as another.
+    fn asked_from(
+        &self,
+        caller: &Caller,
+        origin: Option<&InvocationCaller>,
+    ) -> tilo_workspace_service::workspaces::Asked {
+        let here = self
+            .certificate_authority
+            .get()
+            .and_then(|authority| authority.device());
+        let started_elsewhere = origin
+            .and_then(InvocationCaller::certificate)
+            .is_some_and(|certificate| Some(certificate.device_public_key) != here);
+        if started_elsewhere {
+            tilo_workspace_service::workspaces::Asked::FromAnotherDevice
+        } else {
+            tilo_workspace_service::workspaces::Asked::by(caller)
+        }
     }
 
     /// Whether the message `caller`'s turn answers carries the content `arguments` names, as a
@@ -447,7 +471,7 @@ impl AppBrokerState {
         // Content is read by its address by whoever may read a resource of the workspace that
         // names it; a file or folder of the tree by whoever may read what Files keeps in it.
         let allowed = if action == READ_TEXT && arguments.contains_key("content") {
-            self.reads_content(caller, (workspace, policy, now), &arguments)
+            self.reads_content((caller, origin), (workspace, policy, now), &arguments)
                 || self.turn_carries(caller, workspace, &arguments, now)
         } else {
             may_read_tree(workspace, policy, now)

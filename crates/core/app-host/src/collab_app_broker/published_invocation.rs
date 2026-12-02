@@ -47,6 +47,16 @@ pub(super) enum InvocationCaller {
 }
 
 impl InvocationCaller {
+    /// The certificate of the device the invocation was asked from, where it names one.
+    pub(super) fn certificate(&self) -> Option<&tilo_user_identity::DeviceCert> {
+        match self {
+            Self::Certified { caller, .. } => caller.admitted.certificate.as_ref(),
+            Self::Local { admitted, .. } => admitted.certificate.as_ref(),
+            Self::NativePerson { certificate, .. } => Some(&**certificate),
+            Self::Shortcut(approval) => Some(approval.certificate()),
+        }
+    }
+
     /// Whether this invocation was the person's own press in an app's window
     /// ([`AppBrokerState::pressed_app_call`]): what its code asks while it runs
     /// is the person's act, and a request continuing it keeps that standing.
@@ -356,13 +366,10 @@ impl OriginalInvocation {
         &self.data.time
     }
     pub fn certificate(&self) -> Result<&tilo_user_identity::DeviceCert, String> {
-        match &self.data.caller {
-            InvocationCaller::Certified { caller, .. } => caller.admitted.certificate.as_ref(),
-            InvocationCaller::Local { admitted, .. } => admitted.certificate.as_ref(),
-            InvocationCaller::NativePerson { certificate, .. } => Some(&**certificate),
-            InvocationCaller::Shortcut(approval) => Some(approval.certificate()),
-        }
-        .ok_or_else(|| "original invocation certificate unavailable".into())
+        self.data
+            .caller
+            .certificate()
+            .ok_or_else(|| "original invocation certificate unavailable".into())
     }
     pub fn agent_id(&self) -> Option<&str> {
         match &self.data.caller {

@@ -925,4 +925,35 @@ async fn content_kept_on_this_device_alone_is_refused_to_a_call_from_another() {
         "the owner, from another device, of a file kept on this one",
     )
     .await;
+
+    // A read here that is part of what a call from another device started (an app's action, an
+    // agent's run) is asked from that device, though its own caller is one of this device's.
+    let (clock, _) = crate::policy_clock::OwnerPolicyClock::for_test(1);
+    let origin = clock.new_origin();
+    let started_there = InvocationCaller::NativePerson {
+        invocation: tilo_actions::InvocationId::new(),
+        workspace: workspace.clone(),
+        certificate: Box::new(other_device_of_the_owner()),
+        time: origin.capture().unwrap(),
+    };
+    assert_eq!(
+        fixture.state.asked_from(&here, Some(&started_there)),
+        Asked::FromAnotherDevice,
+        "a run another device started reads as that device"
+    );
+    assert_eq!(fixture.state.asked_from(&here, None), Asked::Here);
+}
+
+/// Another device of the workspace's owner, as its certificate names it.
+fn other_device_of_the_owner() -> tilo_user_identity::DeviceCert {
+    tilo_user_identity::DeviceCert {
+        user_public_key: root().verifying_key().to_bytes(),
+        device_public_key: [44; 32],
+        device_label: "Desk".into(),
+        capabilities: tilo_user_identity::DeviceCapabilities::nothing(),
+        issued_at_ns: 0,
+        expires_at_ns: None,
+        signature: [0; 64],
+        issuer: None,
+    }
 }
