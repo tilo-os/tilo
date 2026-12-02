@@ -1139,49 +1139,6 @@ def policy_checks(root: Path, push: Push, named: set[str] | None) -> list[str]:
     return [PAGE_HACK_POLICY] if policy_step_declared(root, PAGE_HACK_POLICY) else []
 
 
-# What a tilolang package's words are written in: `app.tl`, its source, from which the
-# compiler writes the package's source catalogue.
-TILOLANG_PACKAGE_SOURCE = "app.tl"
-# t's whole-tree check of every catalogue, which reads a tilolang package's words with the
-# compiler `app-surfaces-tool` builds. A range's own check cannot see them without building
-# that compiler itself, so the push asks this check for them instead.
-TILOLANG_CATALOGUE_CHECK = "policy/catalogue-coverage"
-
-
-def tilolang_word_change(root: Path, files: set[str]) -> bool:
-    """Whether the push changes a word of a tilolang package.
-
-    The package's source catalogue is not committed: the compiler writes it from the package's
-    sources, so only the compiler can say which keys it holds. The range check judges committed
-    catalogues alone (`check_catalogue_coverage.py --leave-packages`), and a push that can have
-    moved a package's words asks t's whole-tree check for them: that check reads the package
-    with the `app-surfaces-tool` build t keeps, where building one here took a push's first
-    attempt 17 minutes.
-    """
-    for path in files:
-        relative = Path(path)
-        if relative.suffix == ".ftl":
-            if relative.parent.name != "locales":
-                continue
-            unit = relative.parents[1]
-        elif relative.suffix == ".tl":
-            unit = relative.parent
-        else:
-            continue
-        for parent in (unit, *unit.parents):
-            if (root / parent / TILOLANG_PACKAGE_SOURCE).is_file():
-                return True
-    return False
-
-
-def catalogue_word_checks(root: Path, push: Push) -> list[str]:
-    """t's whole-tree catalogue check for the tilolang packages a push changes the words of."""
-    if not tilolang_word_change(root, push.files):
-        return []
-    return ([TILOLANG_CATALOGUE_CHECK] if policy_step_declared(root, TILOLANG_CATALOGUE_CHECK)
-            else [])
-
-
 # What the component catalogue (`crates/ui/ui-graph/components.json`) is
 # generated from: the toolkit's widgets and the window that builds them by name.
 # The catalogue is committed, so a push that changes one of these without
@@ -1337,6 +1294,10 @@ def app_checks(root: Path, push: Push) -> list[str]:
 
 # The check that judges the fluent catalogues a change leaves behind.
 CATALOGUE_COVERAGE = TOOLS / "policy/check_catalogue_coverage.py"
+# t's whole-tree check of every catalogue, which reads a tilolang package's words with the
+# headless compiler `app-surfaces-tool` keeps. Main runs it, so a push leaves those packages to
+# it instead of building a compiler of its own.
+WHOLE_TREE_CATALOGUE_CHECK = "policy/catalogue-coverage"
 
 
 def catalogue_range(root: Path, push: Push) -> int:
@@ -1357,16 +1318,14 @@ def catalogue_range(root: Path, push: Push) -> int:
         # package, which misses the cache after every rebase onto main's newer compiler, minutes
         # in which main moves and the push loses to it again.
         #
-        # Through t, a tilolang package's words are t's `policy/catalogue-coverage` to judge,
-        # which builds no compiler here: the check runs on the tree's files alone, and the
-        # whole-tree check runs among the push's t checks with the compiler t already keeps.
-        # Building the compiler in the hook took the first attempt of a push 17 minutes
-        # (2026-12-02, t's `cargo build -p tilolang-cli --no-default-features` through the
-        # builder's cargo), before any lint had started.
-        # A tree that predates the whole-tree check has none to ask: it is judged here, as
-        # before, rather than passed over.
+        # A tilolang package's source catalogue is the compiler's, and building this tree's
+        # compiler here took the first attempt of a push 17 minutes (2026-12-02, 651 s of a
+        # measured one), before any lint had started. Their words are left to t's whole-tree
+        # `policy/catalogue-coverage`, which main runs and which reads them with the headless
+        # compiler t keeps: it judges the tree, not the range, so a push does not refuse for
+        # drift it did not introduce. A tree that predates that check is judged here, as before.
         leave_packages = (lints_through_t()
-                          and policy_step_declared(root, TILOLANG_CATALOGUE_CHECK))
+                          and policy_step_declared(root, WHOLE_TREE_CATALOGUE_CHECK))
         patch = patch_identity(root, base, head)
         # Whether the packages were left to the whole-tree check is part of what a pass stands
         # for: a patch remembered from a machine that judged them is not one to skip them on.
@@ -2482,7 +2441,7 @@ def surface_only(root: Path, push: Push, options: argparse.Namespace,
     # Which apps `use` a changed package is read from the pushed commit, as the lint builds it.
     work = tree.where() if tree is not None else root
     checks = [*surface_checks(push, scoped_checks(root, push)), *shell_checks(push),
-              *app_checks(work, push), *catalogue_word_checks(work, push)]
+              *app_checks(work, push)]
     if options.plan:
         catalogue_plan(push)
         if checks:
@@ -2612,8 +2571,7 @@ def lint_packages(root: Path, push: Push, files: set[str], options: argparse.Nam
                              set(package_maps(selection.metadata, work)[0]))[0] \
                 if lints_through_t() else []
             extra = [*surface_checks(push, scoped), *shell_checks(push),
-                     *app_checks(tree.where(), push),
-                     *catalogue_word_checks(tree.where(), push)]
+                     *app_checks(tree.where(), push)]
             if lints_through_t():
                 extra += [*catalogue_checks(push), *policy_checks(work, push, scoped)]
             named += [name for name in extra if name not in named]
@@ -2646,8 +2604,7 @@ def lint_packages(root: Path, push: Push, files: set[str], options: argparse.Nam
                 return 0
         scoped = scoped_checks(work, push)
         extras = [*surface_checks(push, scoped), *catalogue_checks(push), *shell_checks(push),
-                  *app_checks(tree.where(), push), *policy_checks(work, push, scoped),
-                  *catalogue_word_checks(work, push)]
+                  *app_checks(tree.where(), push), *policy_checks(work, push, scoped)]
         extras = [name for name in extras if name not in checks]
         if uncovered:
             say(f"pre-push: no clippy family of t's lints {', '.join(uncovered)}, so neither does "
@@ -2660,7 +2617,7 @@ def lint_packages(root: Path, push: Push, files: set[str], options: argparse.Nam
         # run all the same, so an app a package change no longer compiles refuses the push here.
         scoped = scoped_checks(work, push)
         extras = [*surface_checks(push, scoped), *shell_checks(push),
-                  *app_checks(tree.where(), push), *catalogue_word_checks(work, push)]
+                  *app_checks(tree.where(), push)]
     runs = lint_runs(work, selection, formatting, checks, extras)
     # A lint of files that are not the pushed commit's speaks for no change to stand on later.
     key, reused = earlier_pass(work, push, selection, runs, options, "clippy")

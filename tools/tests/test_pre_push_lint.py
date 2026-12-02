@@ -870,10 +870,10 @@ class PrePushLintTests(unittest.TestCase):
         self.assertNotIn("clippy/fixture-native", checks)
         self.assertIn("app-lints/tl/fixture", checks)
 
-    def test_an_app_source_change_asks_for_the_whole_tree_catalogue_check(self):
-        # A package's words are the compiler's: the push asks t's whole-tree check for them
-        # instead of building a compiler here, which took a push's first attempt 17 minutes
-        # before any lint had started.
+    def test_an_app_source_change_builds_no_compiler_of_its_own(self):
+        # A package's words are the compiler's. The push leaves them to t's whole-tree
+        # `policy/catalogue-coverage` on main (which reads them with the compiler t keeps)
+        # instead of building one here: 651 s of a measured push, 17 minutes of one.
         self.with_t()
         self.write("tools/policy/steps.toml",
                    '[[step]]\nname = "catalogue-coverage"\nrun = "true"\n')
@@ -881,7 +881,7 @@ class PrePushLintTests(unittest.TestCase):
         self.commit("feat: an app's source")
         result = self.push(t_scope="app-surfaces sdk-policy", t_scope_status=0)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("policy/catalogue-coverage", self.calls()[0].split())
+        self.assertNotIn("policy/catalogue-coverage", self.calls()[0].split())
         self.assertEqual([call for call in self.calls() if "t cargo" in call], [],
                          "the push must not build a compiler itself")
 
@@ -1900,45 +1900,6 @@ class CatalogueGateTests(unittest.TestCase):
         batches = [run.command for run in runs if run.t]
         self.assertEqual(batches, [
             [module.T_CARGO[0], "test", "clippy/fixture-native", "ui-graph", "--json"]])
-
-
-class WordGateTests(unittest.TestCase):
-    """A push that moves a tilolang package's words names t's whole-tree catalogue check.
-
-    A package commits no source catalogue, so only the compiler can say which keys it holds.
-    The push asks the whole-tree check for them rather than building a compiler itself."""
-
-    def names(self, *files: str, steps: bool = True) -> list[str]:
-        module = pre_push_lint()
-        with tempfile.TemporaryDirectory() as root:
-            package = Path(root) / "apps/tl/calendar"
-            package.mkdir(parents=True)
-            (package / "app.tl").write_text("view {}\n")
-            if steps:
-                declared = Path(root) / "tools/policy/steps.toml"
-                declared.parent.mkdir(parents=True)
-                declared.write_text('[[step]]\nname = "catalogue-coverage"\nrun = "true"\n')
-            return module.catalogue_word_checks(Path(root), module.Push(set(files), [], [], []))
-
-    def test_a_package_source_names_the_whole_tree_check(self):
-        self.assertEqual(self.names("apps/tl/calendar/app.tl"), ["policy/catalogue-coverage"])
-
-    def test_a_package_view_names_it_too(self):
-        self.assertEqual(self.names("apps/tl/calendar/views/week.tl"),
-                         ["policy/catalogue-coverage"])
-
-    def test_a_package_translation_names_it_too(self):
-        self.assertEqual(self.names("apps/tl/calendar/locales/de-DE.ftl"),
-                         ["policy/catalogue-coverage"])
-
-    def test_a_crates_committed_catalogue_needs_no_compiler(self):
-        self.assertEqual(self.names("crates/x/locales/en-US.ftl"), [])
-
-    def test_a_tilolang_source_under_a_crate_is_not_a_package(self):
-        self.assertEqual(self.names("crates/lang/tilolang/std/std.tl"), [])
-
-    def test_a_tree_that_does_not_declare_the_step_is_not_asked(self):
-        self.assertEqual(self.names("apps/tl/calendar/app.tl", steps=False), [])
 
 
 class AppReadGateTests(unittest.TestCase):
