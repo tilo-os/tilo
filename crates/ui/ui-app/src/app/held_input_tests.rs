@@ -531,12 +531,12 @@ fn a_window_that_shows_another_view_keeps_what_waits() {
     assert_eq!(*second.borrow(), ["a", "click", "b"]);
 }
 
-/// What waits on the window's own work waits no longer than an app may leave a press
-/// unanswered: a press whose frame never comes (a call that runs on) keeps a letter typed after
-/// it until then, the window asks to be woken then, and the letter goes on with nothing else
-/// done.
+/// What waits on the window's own work waits for it however long it takes: no clock hands a
+/// letter on into a view the person did not type for. Only once it waited longer than they can be
+/// thought to still mean it is it let go, never handed on, and the window names the app it did not
+/// reach.
 #[test]
-fn what_waits_on_the_windows_own_work_goes_on_when_it_has_waited_long_enough() {
+fn what_waits_on_the_windows_own_work_is_let_go_and_said_only_at_the_ceiling() {
     let mut clock = tilo_process_services::time::testing::MonotonicHold::hold(
         tilo_process_services::time::now(),
     );
@@ -548,31 +548,46 @@ fn what_waits_on_the_windows_own_work_goes_on_when_it_has_waited_long_enough() {
             heard: Rc::clone(&heard),
         }),
     );
+    app.window.title = Some("Notes".to_owned());
     frame(&mut app);
     app.layout.structure_dirty = true;
     letter(&mut app, "a");
-    let bound = started
-        .checked_add(tilo_ui_base::interaction::APP_UNANSWERED)
+    let ceiling = started
+        .checked_add(tilo_ui_base::interaction::HELD_INPUT_CEILING)
         .expect("the clock reaches it");
     assert_eq!(
         app.held_input_deadline(),
-        Some(bound),
-        "the window asks to be woken when the letter has waited long enough"
+        Some(ceiling),
+        "the window asks to be woken only when the letter has waited too long to be meant"
     );
-    // The work never ends: each look before the bound keeps the letter.
+    // A slow app is waited for: long after it would count as not responding, the letter waits.
+    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED * 12);
     assert!(!app.give_held(Some(&Window)));
     assert!(heard.borrow().is_empty());
-    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED);
+    clock.advance(tilo_ui_base::interaction::HELD_INPUT_CEILING);
     assert!(
-        app.give_held(Some(&Window)),
-        "the letter goes on at the bound"
+        !app.give_held(Some(&Window)),
+        "at the ceiling nothing is handed on"
     );
-    assert_eq!(*heard.borrow(), ["a"]);
+    assert!(
+        heard.borrow().is_empty(),
+        "the letter is let go, never typed"
+    );
+    let said = crate::window_toolbar::notice().expect("the window says what it let go");
+    assert!(
+        said.text.contains("Notes") && said.text.contains("didn't reach"),
+        "the notice names the app and says what did not reach it: {}",
+        said.text
+    );
     assert_eq!(
         app.held_input_deadline(),
         None,
         "nothing is left to wake for"
     );
+    // The work ends: what the person does now goes on as they do it.
+    app.layout.structure_dirty = false;
+    letter(&mut app, "b");
+    assert_eq!(*heard.borrow(), ["b"]);
 }
 
 /// A press the shell makes on a control the window has not drawn waits for the frame that draws
@@ -640,7 +655,9 @@ impl Widget for GoesWhenPressed {
     crate::testing::inert_widget_methods!(leaf_layout);
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
         (!self.gone).then(|| {
-            tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Button).with_name("Hold")
+            tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Button)
+                .with_name("Hold")
+                .with_bounds(vello::kurbo::Rect::new(0.0, 0.0, 120.0, 40.0))
         })
     }
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
@@ -666,8 +683,9 @@ impl Widget for GoesWhenPressed {
     }
 }
 
-/// Once a press that waited went on, its release goes on too, though the control it pressed is
-/// gone by then: nothing is left held down.
+/// Once a press that waited went on, its release goes on with it, though the press removed the
+/// control it pressed and asked for an answer: the rest of a press never waits behind what the
+/// press started, so nothing is left held down and no drag starts from it.
 #[test]
 fn a_release_goes_on_after_its_press_removed_what_it_pressed() {
     let heard = Heard::default();
@@ -695,18 +713,16 @@ fn a_release_goes_on_after_its_press_removed_what_it_pressed() {
         app.surface_input(&Window, event, false);
     }
     assert!(heard.borrow().is_empty(), "the click waits for the frame");
-    frames(&mut app);
-    assert_eq!(
-        *heard.borrow(),
-        ["down"],
-        "the press went on, and its release waits for the answer it asked for"
-    );
-    answering.set(false);
-    frames(&mut app);
+    frame(&mut app);
     assert_eq!(
         *heard.borrow(),
         ["down", "up"],
-        "the release goes on, though what was pressed is gone"
+        "the release went on with its press, though the press asked for an answer"
+    );
+    assert!(answering.get(), "the answer is still awaited");
+    assert!(
+        app.input.held.is_empty(),
+        "nothing of the click is left waiting"
     );
 }
 

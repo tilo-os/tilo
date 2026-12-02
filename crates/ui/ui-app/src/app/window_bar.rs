@@ -196,9 +196,14 @@ impl App {
     pub(crate) fn receive_bar_event(&mut self, event: ToolbarEvent, after_input: Option<u32>) {
         // The bar is the window's own chrome: what the person does there waits only for the
         // input the shell sent before it, and for what they did in the bar before, never for
-        // what waits on the app.
+        // what waits on the app. The app's own part of it (its actions, its location field) is
+        // a press on the app: it goes behind what the person typed before it, so Send sends the
+        // words typed before it.
         let after = after_input.filter(|serial| !self.floating.window_bar.handled(*serial));
-        if after.is_some() || self.input.held.holds_bar_event() {
+        if after.is_some()
+            || self.input.held.holds_bar_event()
+            || (super::held_input::for_app(&event) && self.input.held.holds_person_input())
+        {
             self.input
                 .held
                 .hold(super::held_input::Held::Bar(after, event));

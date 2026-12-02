@@ -52,26 +52,20 @@ impl App {
             Told::Was(told) if self.floating.press_names_told == Some(at) => Some(told.clone()),
             _ => None,
         };
-        let targets = shared.unwrap_or_else(|| self.fresh_window_targets());
+        let update = self.build_a11y_tree_update(1.0);
+        self.accessibility.presented_points = Pointable::of(&update);
+        let targets = shared.unwrap_or_else(|| Self::targets_of(seen(update)));
         self.accessibility.presented_targets = targets;
         self.accessibility.presented_at = Some(at);
     }
 
-    /// Keep the controls the frame just drawn shows, for the listings read before the next one:
-    /// called as the frame is completed, before the shell is told what it drew, so the one walk
-    /// serves both. A change the frame left undrawn is the next frame's, never this list's.
+    /// Keep the controls the frame just drawn shows, for the listings read before the next one
+    /// and for the person's presses made before it ([`Self::aim_at`]): called as the frame is
+    /// completed, before the shell is told what it drew, so the one walk serves all three. A
+    /// change the frame left undrawn is the next frame's, never this list's. A frame that changed
+    /// neither the tree nor its layout (a spinner turning) walks nothing.
     #[cfg(feature = "native")]
     pub(super) fn keep_drawn_frame_targets(&mut self) {
-        // A window nothing reads its controls from keeps none: the walks a kept frame costs are
-        // paid for the shell that lists it, a surface app's session, or a caller that asked.
-        if !self.accessibility.targets_asked && self.floating.client.is_none() {
-            #[cfg(all(feature = "model", feature = "local-daemons"))]
-            if !crate::surface_peer::hosted() {
-                return;
-            }
-            #[cfg(not(all(feature = "model", feature = "local-daemons")))]
-            return;
-        }
         // What this frame drew is on the screen, whatever the next frame owes: a change still
         // undrawn belongs to that frame, and is kept when it draws.
         let at = self.drawn_at();
@@ -126,9 +120,22 @@ impl App {
     /// said again.
     #[cfg(feature = "native")]
     fn fresh_window_targets(&mut self) -> Vec<WindowTarget> {
+        Self::targets_of(seen(self.build_a11y_tree_update(1.0)))
+    }
+
+    /// The controls, and then the words, of the nodes a window shows ([`seen`]), as
+    /// [`Self::fresh_window_targets`] lists them.
+    #[cfg(feature = "native")]
+    fn targets_of(
+        shown: Vec<(
+            tilo_ui_base::accesskit::NodeId,
+            tilo_ui_base::accesskit::Node,
+            tilo_ui_base::accesskit::Rect,
+        )>,
+    ) -> Vec<WindowTarget> {
         let mut targets = Vec::new();
         let mut words: Vec<WindowTarget> = Vec::new();
-        for (_, described, bounds) in seen(self.build_a11y_tree_update(1.0)) {
+        for (_, described, bounds) in shown {
             if targets.len() == MAX_TARGETS {
                 break;
             }
@@ -783,6 +790,23 @@ fn seen(
     tilo_ui_base::accesskit::Node,
     tilo_ui_base::accesskit::Rect,
 )> {
+    let shown = seen_at(&update);
+    let mut nodes: Vec<_> = update.nodes.into_iter().map(Some).collect();
+    shown
+        .into_iter()
+        .filter_map(|(at, bounds)| {
+            let (id, node) = nodes[at].take()?;
+            Some((id, node, bounds))
+        })
+        .collect()
+}
+
+/// [`seen`], as where each node stands in `update.nodes`, for a caller that reads the nodes in
+/// place.
+#[cfg(feature = "native")]
+fn seen_at(
+    update: &tilo_ui_base::accesskit::TreeUpdate,
+) -> Vec<(usize, tilo_ui_base::accesskit::Rect)> {
     use tilo_ui_base::accesskit::{NodeId, Rect, Role};
     let index: std::collections::HashMap<NodeId, usize> = update
         .nodes
@@ -833,10 +857,11 @@ fn seen(
     }
     update
         .nodes
-        .into_iter()
+        .iter()
         .zip(clips)
-        .filter_map(|((id, node), clip)| {
-            let bounds = pressable(&node)?;
+        .enumerate()
+        .filter_map(|(at, ((_, node), clip))| {
+            let bounds = pressable(node)?;
             let bounds = match clip.flatten() {
                 Some(clip) => {
                     let inside = bounds.intersect(clip);
@@ -844,7 +869,7 @@ fn seen(
                 }
                 None => bounds,
             };
-            Some((id, node, bounds))
+            Some((at, bounds))
         })
         .collect()
 }
@@ -961,8 +986,9 @@ fn is_container(role: crate::accesskit::Role) -> bool {
     )
 }
 
-/// A control a person can press where the window shows it now, as its tree describes it: what a
-/// click that waited was aimed at, and what it lands on.
+/// What a person sees at one place in the window, as its tree describes it: a control, or words,
+/// a picture, a dialog. A press is taken by what is drawn topmost where it is made: a control, or
+/// the control it stands in, or nothing when what is drawn there takes no press.
 #[cfg(feature = "native")]
 #[derive(Clone, Debug)]
 pub(crate) struct Pointable {
@@ -973,14 +999,113 @@ pub(crate) struct Pointable {
     rect: [f64; 4],
     /// It stands behind an open dialog, which takes every press made over it.
     behind: bool,
+    /// A press on it runs it.
+    pressable: bool,
+    /// It is a control that takes no press now: a press on it reaches nothing, not what it
+    /// stands in.
+    disabled: bool,
+    /// What it stands in, among the list: a press on words in a button is the button's.
+    parent: Option<usize>,
+    /// Where it is drawn among the rest: what is drawn later stands over what is drawn before.
+    order: usize,
 }
 
 #[cfg(feature = "native")]
 impl Pointable {
+    /// What a person sees in the window `update` describes, in reading order: every node drawn
+    /// that is more than a container holding others ([`is_container`]).
+    pub(super) fn of(update: &tilo_ui_base::accesskit::TreeUpdate) -> Vec<Self> {
+        use std::collections::HashMap;
+        let nodes = &update.nodes;
+        let index: HashMap<_, _> = nodes
+            .iter()
+            .enumerate()
+            .map(|(at, (id, _))| (*id, at))
+            .collect();
+        let mut parent: Vec<Option<usize>> = vec![None; nodes.len()];
+        for (at, (_, node)) in nodes.iter().enumerate() {
+            for child in node.children() {
+                if let Some(&child) = index.get(child) {
+                    parent[child] = Some(at);
+                }
+            }
+        }
+        // The order the window paints in: a node, then each of its children in turn.
+        let mut order = vec![usize::MAX; nodes.len()];
+        let mut painted = 0;
+        let mut open: Vec<usize> = (0..nodes.len())
+            .rev()
+            .filter(|&at| parent[at].is_none())
+            .collect();
+        while let Some(at) = open.pop() {
+            if order[at] != usize::MAX {
+                continue;
+            }
+            order[at] = painted;
+            painted += 1;
+            open.extend(
+                nodes[at]
+                    .1
+                    .children()
+                    .iter()
+                    .rev()
+                    .filter_map(|child| index.get(child).copied()),
+            );
+        }
+        let inside = under_open_dialogs(nodes);
+        let modal = !inside.is_empty();
+        let mut listed: Vec<Option<usize>> = vec![None; nodes.len()];
+        let mut points = Vec::new();
+        for (at, bounds) in seen_at(update) {
+            let (id, described) = &nodes[at];
+            let acts = [TargetAction::Activate, TargetAction::ShowContextMenu]
+                .into_iter()
+                .any(|action| described.supports_action(action.accesskit()));
+            if is_container(described.role()) && !acts {
+                continue;
+            }
+            listed[at] = Some(points.len());
+            points.push(Self {
+                identity: described
+                    .author_id()
+                    .map(str::trim)
+                    .filter(|identity| !identity.is_empty())
+                    .map(str::to_owned),
+                name: described
+                    .label()
+                    .map(str::trim)
+                    .unwrap_or_default()
+                    .to_owned(),
+                role: format!("{:?}", described.role()),
+                rect: [bounds.x0, bounds.y0, bounds.x1, bounds.y1],
+                behind: modal && !inside.contains(id),
+                pressable: acts && !described.is_disabled(),
+                disabled: described.is_disabled(),
+                parent: None,
+                order: order[at],
+            });
+        }
+        for (at, point) in listed.iter().enumerate() {
+            let Some(point) = *point else {
+                continue;
+            };
+            let mut up = parent[at];
+            while let Some(node) = up {
+                if let Some(holder) = listed[node] {
+                    points[point].parent = Some(holder);
+                    break;
+                }
+                up = parent[node];
+            }
+        }
+        points
+    }
+
     /// Whether it is the control `aim` names: what it does and what it says, or for a control that
     /// does nothing the app publishes, what it is and what it says.
     fn is(&self, aim: &held_input::Aim) -> bool {
-        self.identity == aim.identity
+        self.pressable
+            && self.identity == aim.identity
             && self.name == aim.name
             && (aim.identity.is_some() || self.role == aim.role)
     }
@@ -989,61 +1114,46 @@ impl Pointable {
         let [x0, y0, x1, y1] = self.rect;
         x1 > x0 && y1 > y0 && (x0..x1).contains(&x) && (y0..y1).contains(&y)
     }
-
-    fn area(&self) -> f64 {
-        let [x0, y0, x1, y1] = self.rect;
-        (x1 - x0) * (y1 - y0)
-    }
 }
 
-/// The control a press at `at` reaches among `controls`: the innermost one there that no open
-/// dialog covers, the one drawn last where two are the same size.
+/// The control a press at `at` reaches among `points`: what is drawn topmost there, where no open
+/// dialog covers it, or the control it stands in. None when that takes no press: words or a
+/// picture outside any control, a control that takes no press now, or nothing drawn there.
 #[cfg(feature = "native")]
-fn reached(controls: &[Pointable], at: (f64, f64)) -> Option<usize> {
-    controls
+fn reached(points: &[Pointable], at: (f64, f64)) -> Option<usize> {
+    let mut point = points
         .iter()
         .enumerate()
-        .rev()
-        .filter(|(_, control)| !control.behind && control.contains(at))
-        .min_by(|(_, one), (_, other)| one.area().total_cmp(&other.area()))
-        .map(|(index, _)| index)
+        .filter(|(_, point)| !point.behind && point.contains(at))
+        .max_by_key(|(_, point)| point.order)
+        .map(|(index, _)| index);
+    while let Some(index) = point {
+        let here = &points[index];
+        if here.disabled {
+            return None;
+        }
+        if here.pressable {
+            return Some(index);
+        }
+        point = here.parent;
+    }
+    None
 }
 
 #[cfg(feature = "native")]
 impl App {
-    /// Every control the window shows that a person can press, in reading order, however many
-    /// there are: a list of ten thousand rows is pressed anywhere in it.
-    pub(super) fn pointables(&mut self) -> Vec<Pointable> {
-        let update = self.build_a11y_tree_update(1.0);
-        let inside = under_open_dialogs(&update.nodes);
-        let modal = !inside.is_empty();
-        seen(update)
-            .into_iter()
-            .filter_map(|(id, described, bounds)| {
-                [TargetAction::Activate, TargetAction::ShowContextMenu]
-                    .into_iter()
-                    .any(|action| described.supports_action(action.accesskit()))
-                    .then(|| Pointable {
-                        identity: described
-                            .author_id()
-                            .map(str::trim)
-                            .filter(|identity| !identity.is_empty())
-                            .map(str::to_owned),
-                        name: described
-                            .label()
-                            .map(str::trim)
-                            .unwrap_or_default()
-                            .to_owned(),
-                        role: format!("{:?}", described.role()),
-                        rect: [bounds.x0, bounds.y0, bounds.x1, bounds.y1],
-                        behind: modal && !inside.contains(&id),
-                    })
-            })
-            .collect()
+    /// What the frame on the screen shows: what a press the person makes now was aimed at,
+    /// though the tree has changed since and no frame has laid it out. Before any frame, the
+    /// window as it stands.
+    fn shown_points(&mut self) -> &[Pointable] {
+        if self.accessibility.presented_at.is_none() {
+            self.keep_now();
+        }
+        &self.accessibility.presented_points
     }
 
     /// The control a press at `at`, in the window's pixels at `scale`, reaches in the frame the
-    /// person saw: what they aimed at.
+    /// person sees: what they aimed at. None when it reaches no control.
     pub(super) fn aim_at(
         &mut self,
         at: winit::dpi::PhysicalPosition<f64>,
@@ -1051,14 +1161,9 @@ impl App {
     ) -> Option<held_input::Aim> {
         let scale = scale.max(f64::EPSILON);
         let at = (at.x / scale, at.y / scale);
-        // What the person saw: the frame on the screen, where the tree has changed since and no
-        // frame has laid it out.
-        let controls = match self.input.held.drawn(self.layout.layouts) {
-            Some(drawn) => drawn.to_vec(),
-            None => self.pointables(),
-        };
-        let index = reached(&controls, at)?;
-        let control = &controls[index];
+        let points = self.shown_points();
+        let index = reached(points, at)?;
+        let control = &points[index];
         let [x0, y0, x1, y1] = control.rect;
         let mut aim = held_input::Aim {
             role: control.role.clone(),
@@ -1069,26 +1174,37 @@ impl App {
             rect: control.rect,
             within: ((at.0 - x0) / (x1 - x0), (at.1 - y0) / (y1 - y0)),
         };
-        aim.nth = controls[..index]
+        aim.nth = points[..index]
             .iter()
             .filter(|other| other.is(&aim))
             .count();
-        aim.namesakes = controls.iter().filter(|other| other.is(&aim)).count();
+        aim.namesakes = points.iter().filter(|other| other.is(&aim)).count();
         Some(aim)
+    }
+
+    /// What the window shows now that a frame stands for what waited: the kept frame when it is
+    /// the window as it stands, else the window read afresh (kept for no listing).
+    fn standing_points(&mut self) -> std::borrow::Cow<'_, [Pointable]> {
+        let at = self.drawn_at();
+        if self.accessibility.presented_at == Some(at) {
+            std::borrow::Cow::Borrowed(&self.accessibility.presented_points)
+        } else {
+            std::borrow::Cow::Owned(Pointable::of(&self.build_a11y_tree_update(1.0)))
+        }
     }
 
     /// Where the control `aim` names stands now, in the window's pixels at `scale`, at the same
     /// place in it the press was made. None when the press would not reach it for sure: the
     /// window shows it no more, it is one of several the press cannot tell apart once one of them
-    /// moved, or something else stands over it there now (a dialog that opened over it).
+    /// moved, or something else is drawn over it there now (a dialog, a menu, a sheet).
     pub(super) fn aimed_at(
         &mut self,
         aim: &held_input::Aim,
         scale: f64,
     ) -> Option<winit::dpi::PhysicalPosition<f64>> {
-        let controls = self.pointables();
-        let named: Vec<usize> = (0..controls.len())
-            .filter(|&index| controls[index].is(aim))
+        let points = self.standing_points();
+        let named: Vec<usize> = (0..points.len())
+            .filter(|&index| points[index].is(aim))
             .collect();
         let index = if aim.namesakes == 1 {
             // The one control known so: wherever it went.
@@ -1100,17 +1216,28 @@ impl App {
             (named.len() == aim.namesakes)
                 .then(|| named[aim.nth])
                 .filter(|&index| {
-                    controls[index]
+                    points[index]
                         .rect
                         .iter()
                         .zip(aim.rect)
                         .all(|(now, then)| (now - then).abs() < 0.5)
                 })?
         };
-        let [x0, y0, x1, y1] = controls[index].rect;
+        let [x0, y0, x1, y1] = points[index].rect;
         let (across, down) = aim.within;
         let at = (x0 + across * (x1 - x0), y0 + down * (y1 - y0));
-        (reached(&controls, at) == Some(index))
+        (reached(&points, at) == Some(index))
             .then(|| winit::dpi::PhysicalPosition::new(at.0 * scale, at.1 * scale))
+    }
+
+    /// Whether a press at `at`, in the window's pixels at `scale`, reaches no control now: a press
+    /// the person made where none stood goes on only where none stands.
+    pub(super) fn reaches_none(
+        &mut self,
+        at: winit::dpi::PhysicalPosition<f64>,
+        scale: f64,
+    ) -> bool {
+        let scale = scale.max(f64::EPSILON);
+        reached(&self.standing_points(), (at.x / scale, at.y / scale)).is_none()
     }
 }

@@ -7697,11 +7697,12 @@ fn letters_and_keys_typed_after_a_press_reach_what_it_opened_in_their_order() {
     );
 }
 
-/// An app that never answers a press does not keep what the person typed after it: once it has
-/// left the press unanswered as long as an app may before it counts as not responding, the keys
-/// go on, in the order they were typed, to wherever the keyboard is.
+/// An app that answers a press slowly is waited for: what the person typed after the press waits
+/// for its answer long after the app would count as not responding, and reaches the title, in the
+/// order it was typed, once the answer comes. No clock hands it on into a view they did not type
+/// for.
 #[test]
-fn keys_typed_after_a_press_an_app_never_answers_go_on_once_it_counts_as_not_responding() {
+fn keys_typed_after_a_press_a_slow_app_answers_wait_for_its_answer() {
     let mut clock = tilo_process_services::time::testing::MonotonicHold::hold(
         tilo_process_services::time::now(),
     );
@@ -7717,30 +7718,65 @@ fn keys_typed_after_a_press_an_app_never_answers_go_on_once_it_counts_as_not_res
     harness.type_text("a");
     harness.key("Home");
     harness.type_text("b");
-    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED / 2);
+    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED * 12);
+    for _ in 0..4 {
+        let _ = harness.serve_due_deadlines();
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        typed_words(&sent(&mut app)),
+        [],
+        "an app that has not answered yet is still waited for, however long it takes"
+    );
+    answer_presses(&mut app, &mut harness);
+    for _ in 0..3 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        drawn_window(&mut harness).bound_value("title"),
+        Some(Value::text("ba")),
+        "the keys reach the title once the answer came, in the order they were typed"
+    );
+}
+
+/// What the person typed for what a press the app never answers opens, with no field to take it,
+/// is let go once it waited longer than they can be thought to still mean it: never typed into the
+/// page, and the window says it did not reach the app. (Letters typed into a field the person sees
+/// stand in it, and go to the app with its answer.)
+#[test]
+fn keys_typed_after_a_press_an_app_never_answers_are_let_go_and_said_at_the_ceiling() {
+    let mut clock = tilo_process_services::time::testing::MonotonicHold::hold(
+        tilo_process_services::time::now(),
+    );
+    let (mut app, mut harness) = drawn(&a_note_and_add());
+    harness.click_named("add").expect("Add stands");
+    drawn_window(&mut harness).flush();
+    assert_eq!(fired(&mut app).len(), 1, "the press goes to the app");
+    harness.type_text("ab");
+    let _ = harness.poll_frame();
+    clock.advance(tilo_ui_base::interaction::HELD_INPUT_CEILING);
+    let _ = harness.serve_due_deadlines();
+    for _ in 0..3 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    assert_eq!(typed_words(&sent(&mut app)), [], "nothing is typed");
+    let said = ui::window_toolbar::notice().expect("the window says what it let go");
+    assert!(
+        said.text.contains("didn't reach"),
+        "the notice says what the person typed did not reach the app: {}",
+        said.text
+    );
+    // The app answers at last: nothing it let go reaches the page.
+    answer_presses(&mut app, &mut harness);
     let _ = harness.poll_frame();
     drawn_window(&mut harness).flush();
     assert_eq!(
         typed_words(&sent(&mut app)),
         [],
-        "an app that has not answered yet is still waited for"
-    );
-    // The app says nothing for as long as an app may.
-    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED);
-    for _ in 0..4 {
-        let _ = harness.poll_frame();
-    }
-    drawn_window(&mut harness).flush();
-    let heard = sent(&mut app);
-    assert_eq!(
-        typed_words(&heard).last(),
-        Some(&("title".to_owned(), "b".to_owned())),
-        "the keys typed after the press reach the title: {heard:?}"
-    );
-    assert_eq!(
-        drawn_window(&mut harness).bound_value("title"),
-        Some(Value::text("ba")),
-        "in the order they were typed: Home went before the second letter"
+        "what was let go stays gone"
     );
 }
 
@@ -8000,10 +8036,10 @@ fn a_search_chord_typed_after_a_press_opens_search_with_the_letters_after_it() {
     );
 }
 
-/// An app that never answers keeps the window's search behind its press no longer than an app may
-/// leave a press unanswered: then the chord opens search, and the letters after it are its query.
+/// A slow app keeps the window's search behind its press until it answers: the chord opens search
+/// then, and the letters after it are its query, however long the answer took.
 #[test]
-fn a_search_chord_behind_a_press_an_app_never_answers_opens_once_it_counts_as_not_responding() {
+fn a_search_chord_behind_a_press_a_slow_app_answers_opens_after_its_answer() {
     let mut clock = tilo_process_services::time::testing::MonotonicHold::hold(
         tilo_process_services::time::now(),
     );
@@ -8013,77 +8049,22 @@ fn a_search_chord_behind_a_press_an_app_never_answers_opens_once_it_counts_as_no
     assert_eq!(fired(&mut app).len(), 1, "the press goes to the app");
     press(&mut harness, &["command"], "k");
     harness.type_text("ab");
-    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED / 2);
-    let _ = harness.poll_frame();
+    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED * 12);
+    for _ in 0..4 {
+        let _ = harness.serve_due_deadlines();
+        let _ = harness.poll_frame();
+    }
     assert!(
         !harness.palette_shown(),
         "an app that has not answered yet is still waited for"
     );
-    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED);
+    answer_presses(&mut app, &mut harness);
     for _ in 0..4 {
         let _ = harness.poll_frame();
     }
     assert!(
         searching_for(&harness, "ab"),
-        "the search opened once the app counted as not responding, with the letters after it"
-    );
-}
-
-/// A window whose app never answers a press, with nobody touching it again, hands on what the
-/// person typed after the press once the app counts as not responding. The window asks the host's
-/// clock to wake it then, and the wake a native window's loop serves, with no input and nothing
-/// else due, stops the wait and owes the frame that hands the keys on.
-#[test]
-fn keys_held_for_an_app_that_never_answers_go_on_at_the_wake_the_window_asks_for() {
-    use ui::widget::Widget as _;
-    let mut clock = tilo_process_services::time::testing::MonotonicHold::hold(
-        tilo_process_services::time::now(),
-    );
-    let (mut app, mut harness) = drawn(&a_note_and_add());
-    harness.click_named("title").expect("the title stands");
-    drawn_window(&mut harness).flush();
-    let _ = sent(&mut app);
-    let pressed = tilo_process_services::time::now();
-    drawn_window(&mut harness).act(UiEvent::Press("add".to_owned()));
-    drawn_window(&mut harness).flush();
-    assert_eq!(fired(&mut app).len(), 1, "the press goes to the app");
-    harness.type_text("a");
-    harness.key("Home");
-    harness.type_text("b");
-    let _ = harness.poll_frame();
-    drawn_window(&mut harness).flush();
-    assert_eq!(
-        typed_words(&sent(&mut app)),
-        [],
-        "the keys wait for the answer"
-    );
-    let due = pressed
-        .checked_add(tilo_ui_base::interaction::APP_UNANSWERED)
-        .expect("the clock reaches it");
-    assert!(
-        drawn_window(&mut harness)
-            .next_wake_deadline()
-            .is_some_and(|at| at <= due),
-        "the window asks to be woken by the time the app counts as not responding"
-    );
-    // Wakes before then (the caret's, the typing's) keep the keys.
-    let moment = tilo_process_services::time::Duration::from_millis(1);
-    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED.saturating_sub(moment));
-    let _ = harness.serve_due_deadlines();
-    let _ = harness.poll_frame();
-    drawn_window(&mut harness).flush();
-    assert_eq!(typed_words(&sent(&mut app)), [], "the app may still answer");
-    clock.advance(moment);
-    assert!(
-        harness.serve_due_deadlines(),
-        "the wake stops the wait, and owes a frame"
-    );
-    let _ = harness.poll_frame();
-    drawn_window(&mut harness).flush();
-    assert_eq!(
-        drawn_window(&mut harness).bound_value("title"),
-        Some(Value::text("ba")),
-        "the frame after the wake hands the keys on, in the order they were typed"
+        "the search opened once the app answered, with the letters after it"
     );
 }
 

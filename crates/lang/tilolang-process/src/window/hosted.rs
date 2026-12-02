@@ -2002,6 +2002,7 @@ mod frame_tests {
 
 #[cfg(all(test, unix))]
 mod move_tests {
+    #![allow(clippy::expect_used, reason = "a test's expect is its assertion")]
 
     use tilo_render_protocol::patch::{
         self, Binding, Event, Level, Node, ResourceRef, ToApp, ToUi, Transport, Value,

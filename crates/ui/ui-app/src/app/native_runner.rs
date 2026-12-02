@@ -839,8 +839,8 @@ thread_local! {
     static HANDED_RENDERER: std::cell::RefCell<Option<PreparedRenderer>> =
         const { std::cell::RefCell::new(None) };
     /// What was done in a window that gave its place, until the app drawn in its place takes it.
-    static HANDED_INPUT: std::cell::RefCell<std::collections::VecDeque<super::held_input::Held>> =
-        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    static HANDED_INPUT: std::cell::RefCell<Option<super::held_input::Handed>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 fn take_early_event_loop() -> Option<EventLoop<UserEvent>> {
@@ -5669,7 +5669,9 @@ impl App {
         tilo_startup_metrics::mark("run-host-appearance-started");
         // What was typed in the window that held this app's place waits for this app's content.
         self.take_over_held_input(
-            HANDED_INPUT.with(|slot| std::mem::take(&mut *slot.borrow_mut())),
+            HANDED_INPUT
+                .with(|slot| slot.borrow_mut().take())
+                .unwrap_or_default(),
         );
 
         AppHandler {
@@ -5773,7 +5775,7 @@ fn hand_over(handler: &mut AppHandler, event_loop: EventLoop<UserEvent>) {
         HANDED_RENDERER.with(|slot| *slot.borrow_mut() = Some(renderer));
     }
     let typed = handler.app.hand_on_held_input();
-    HANDED_INPUT.with(|slot| *slot.borrow_mut() = typed);
+    HANDED_INPUT.with(|slot| *slot.borrow_mut() = Some(typed));
     EARLY_EVENT_LOOP.with(|slot| *slot.borrow_mut() = Some(event_loop));
 }
 

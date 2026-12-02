@@ -1328,3 +1328,5 @@ secret-hidden = Verborgen
 
 webview-failed-title = Diese Seite konnte nicht angezeigt werden
 webview-unavailable = Webseiten lassen sich hier nicht anzeigen: Dieser Computer lässt die Anzeige von Webseiten nicht sicher starten.
+held-input-not-delivered = Was du in { $app } getippt oder gedrückt hast, ist nicht angekommen. Die App hat zu lange nicht geantwortet.
+held-input-not-delivered-unnamed = Was du getippt oder gedrückt hast, ist nicht bei dieser App angekommen. Sie hat zu lange nicht geantwortet.

@@ -6,8 +6,14 @@ use vello::kurbo::Rect;
 /// How long an app may leave what it was given unanswered before it counts as not responding:
 /// long enough for a busy app to finish a heavy step (opening a large file, a garbage collection),
 /// short enough that a person who clicked learns why nothing happens. The compositor judges a
-/// client by its ping against it, and a window judges the app behind it by its answer to a press.
+/// client by its ping against it.
 pub const APP_UNANSWERED: crate::time::Duration = crate::time::Duration::from_secs(5);
+
+/// How long what a person did in a window may wait for it (for an app's answer to their press,
+/// for the view it opens) before it is let go rather than handed on: after this long they have
+/// moved on, and what they typed would land in a view they no longer expect. Nothing hands input
+/// on early: a slow app is waited for.
+pub const HELD_INPUT_CEILING: crate::time::Duration = crate::time::Duration::from_secs(5 * 60);
 
 /// The kind of interaction most recently used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

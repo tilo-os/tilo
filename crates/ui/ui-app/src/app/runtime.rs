@@ -854,6 +854,10 @@ pub(super) struct AccessibilityRuntime {
     pub(super) targets_asked: bool,
     /// The semantic revision and layout count the kept controls were drawn at.
     pub(super) presented_at: Option<(u64, u64)>,
+    /// What the last frame drawn shows at each place, for a press the person made before the
+    /// next one ([`crate::App::aim_at`]).
+    #[cfg(feature = "native")]
+    pub(super) presented_points: Vec<super::Pointable>,
 }
 
 impl AccessibilityRuntime {
@@ -891,6 +895,8 @@ impl AccessibilityRuntime {
             presented_targets: Vec::new(),
             targets_asked: false,
             presented_at: None,
+            #[cfg(feature = "native")]
+            presented_points: Vec::new(),
         }
     }
 }

@@ -734,12 +734,17 @@ fn three_tasks_typed_one_after_another_are_all_made() {
                 session.settle();
             }
         }
+        let typed = ["Buy milk", "Call the landlord", "Ship the release"];
         let titles = task_titles(&mut session);
-        for title in ["Buy milk", "Call the landlord", "Ship the release"] {
-            assert!(
-                titles.iter().any(|made| made == title),
-                "{title:?} was made (settled between: {settle_between}): {titles:?}"
-            );
-        }
+        let made: Vec<&str> = titles
+            .iter()
+            .map(String::as_str)
+            .filter(|title| typed.contains(title))
+            .collect();
+        assert_eq!(
+            made, typed,
+            "each task was made once, in the order it was typed (settled between: \
+             {settle_between}): {titles:?}"
+        );
     }
 }

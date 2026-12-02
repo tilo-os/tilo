@@ -1895,6 +1895,22 @@ fn click_while_waiting(driver: &mut crate::headless::Driver, at: vello::kurbo::P
     driver.send(&tilo_ui_base::synthetic_input::mouse_release());
 }
 
+/// A click at `at` made after the window took `root`, a tree no frame has laid out yet: as
+/// production meets it, the tree has already changed when the click comes, and the person
+/// clicked what the frame on the screen shows.
+fn click_before_the_frame_that_shows(
+    driver: &mut crate::headless::Driver,
+    at: vello::kurbo::Point,
+    root: Box<dyn tilo_ui_base::widget::Widget>,
+) {
+    driver.send(&tilo_ui_base::synthetic_input::cursor_moved(at.x, at.y));
+    driver.app_mut().root_widget = root;
+    driver.app_mut().layout.structure_dirty = true;
+    driver.send(&tilo_ui_base::synthetic_input::mouse_press());
+    driver.send(&tilo_ui_base::synthetic_input::mouse_release());
+    driver.poll_frame().expect("the frame lays out");
+}
+
 /// The frame that goes on shows `root`.
 fn goes_on_showing(
     driver: &mut crate::headless::Driver,
@@ -1945,6 +1961,74 @@ fn a_click_that_waits_lands_on_the_control_it_was_aimed_at() {
     assert!(
         pressed.borrow().is_empty(),
         "a click aimed at a control that is gone reaches nothing: {:?}",
+        pressed.borrow()
+    );
+
+    // The tree changed before the click came: the click is still Go's, as the screen showed it.
+    let mut driver = shown(buttons(&pressed, &[("go", "Go")]));
+    let at = middle(&driver, "go");
+    click_before_the_frame_that_shows(
+        &mut driver,
+        at,
+        buttons(&pressed, &[("ahead", "Ahead"), ("go", "Go")]),
+    );
+    assert_eq!(
+        *pressed.borrow(),
+        ["go"],
+        "a click made after the tree changed presses what the person saw"
+    );
+}
+
+/// A click that reached no control (a gap beside the controls) goes on where it was made only
+/// while no control stands there: a control the window put there since is not what the person
+/// pressed, whatever the tree was when the click came.
+#[test]
+fn a_click_on_no_control_presses_none_put_there_since() {
+    let pressed = Pressed::default();
+    // Where the window draws Next once it shows three controls: below Go while it shows one.
+    let gap = middle(
+        &shown(buttons(
+            &pressed,
+            &[("ahead", "Ahead"), ("next", "Next"), ("go", "Go")],
+        )),
+        "next",
+    );
+    let mut driver = shown(buttons(&pressed, &[("go", "Go")]));
+    assert!(
+        !drawn_rect(driver.app().root_widget.as_ref(), "go")
+            .expect("the window draws Go")
+            .contains(gap),
+        "the click is made where no control stands"
+    );
+    click_while_waiting(&mut driver, gap);
+    goes_on_showing(
+        &mut driver,
+        buttons(
+            &pressed,
+            &[("ahead", "Ahead"), ("next", "Next"), ("go", "Go")],
+        ),
+    );
+    let _ = driver.render_rgba();
+    assert!(
+        pressed.borrow().is_empty(),
+        "a click on a gap presses nothing put there since: {:?}",
+        pressed.borrow()
+    );
+
+    // The same, with the tree changed before the click came.
+    let mut driver = shown(buttons(&pressed, &[("go", "Go")]));
+    click_before_the_frame_that_shows(
+        &mut driver,
+        gap,
+        buttons(
+            &pressed,
+            &[("ahead", "Ahead"), ("next", "Next"), ("go", "Go")],
+        ),
+    );
+    let _ = driver.render_rgba();
+    assert!(
+        pressed.borrow().is_empty(),
+        "nor when the tree changed before the click: {:?}",
         pressed.borrow()
     );
 }
@@ -2007,6 +2091,38 @@ fn every_rect(
     for child in root.children() {
         every_rect(child, test_id, rects);
     }
+}
+
+/// Something drawn over the control a click that waits was aimed at (a sheet, a popover) takes
+/// the click from it, and is not pressed either: the person pressed neither.
+#[test]
+fn a_click_that_waits_reaches_nothing_under_what_was_drawn_over_it() {
+    let pressed = Pressed::default();
+    let mut driver = shown(buttons(&pressed, &[("remove", "Remove")]));
+    let at = middle(&driver, "remove");
+    click_while_waiting(&mut driver, at);
+    // Another control, drawn over Remove where it stands: what a click made where Remove was
+    // would reach now.
+    goes_on_showing(
+        &mut driver,
+        Box::new(
+            crate::widget::Stack::new()
+                .push(buttons(&pressed, &[("remove", "Remove")]))
+                .push(buttons(&pressed, &[("over", "Remove")])),
+        ),
+    );
+    let _ = driver.render_rgba();
+    assert!(
+        drawn_rect(driver.app().root_widget.as_ref(), "over")
+            .expect("the window draws what covers Remove")
+            .contains(at),
+        "the cover stands where Remove was clicked"
+    );
+    assert!(
+        pressed.borrow().is_empty(),
+        "neither Remove nor what covers it is pressed: {:?}",
+        pressed.borrow()
+    );
 }
 
 /// A dialog that opens over the control a click that waits was aimed at takes the click from it,

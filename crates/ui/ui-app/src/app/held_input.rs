@@ -15,13 +15,21 @@
 //! made and the control the person aimed at there; a press the shell made in the window, an action
 //! an assistive technology asked of it, and what the person did in its bar, each also after the
 //! input the shell had sent before it. Once nothing is awaited, the frame hands it on as if just
-//! done, one at a time, and stops again where one of them makes the window wait once more. An app
-//! that never answers is waited for no longer than one may leave a press unanswered
-//! ([`tilo_ui_base::interaction::APP_UNANSWERED`]).
+//! done, one at a time, and stops again where one of them makes the window wait once more. No
+//! clock hands it on: what waits for an answer waits until the answer comes, or the call fails,
+//! or the app is gone, since a slow app's next view is still the one the person typed for. What
+//! waits longer than the person can be thought to still mean it
+//! ([`tilo_ui_base::interaction::HELD_INPUT_CEILING`]) is let go, never handed on, and the window
+//! says so.
 //!
 //! A click is the person's press of what they saw under the pointer: when it goes on, it lands on
 //! that control wherever the frame drawn since has moved it, and on nothing once that control is
-//! gone. Only a click that no control stood under goes where it was made.
+//! gone, cannot be told from its namesakes, or has something drawn over it. A click that reached
+//! no control (a gap, words, a control that took no press then) goes where it was made, and only
+//! while no control stands there. Once a press went on, the rest of it (its drag, its release)
+//! goes on with it, so nothing is left held down.
+//!
+//! Each window keeps its own queue: what the person does in one window never waits on another.
 //!
 //! What the window's own chrome takes (its search, History, the dialog that closes it) is not
 //! held: the person reaches it whatever the app is doing. What the shell's bar and an assistive
@@ -77,7 +85,7 @@ struct Stroke {
     /// Which stroke it is: a button pressed twice before either went on makes two.
     id: u64,
     pointer: Pointer,
-    /// The control the press was aimed at.
+    /// The control the press was aimed at: none when it reached no control.
     aim: Option<Aim>,
     press: Option<u32>,
     /// Its release, or the finger's lift, came.
@@ -134,24 +142,52 @@ pub(crate) struct HeldInput {
     giving: bool,
     /// The presses of a button or a finger that waited, until what follows them has gone too.
     strokes: Vec<Stroke>,
-    /// The id the next stroke takes.
-    next_stroke: u64,
-    /// Where the person's pointer is, as the last move they made put it.
+    /// Where the person's pointer is, as the last move they made put it: none once it left the
+    /// window.
     pointer_at: Option<PhysicalPosition<f64>>,
+    /// The pointer left the window, and has not come back.
+    left: bool,
     /// The keys whose press waits, each with its serial: its release is that press too.
     keys: Vec<(KeyId, Option<u32>)>,
-    /// The controls the frame on the screen shows, with the layout it was drawn at, kept while
-    /// what the person does may wait: a press is aimed at what they saw, though the tree has
-    /// changed since and no frame has laid it out.
-    #[cfg(feature = "native")]
-    drawn: Option<(u64, Vec<super::Pointable>)>,
-    /// When the queue began to hold, or last handed something on: what waits on the window's own
-    /// work (a call still running, a frame not drawn yet) waits no longer than an app may leave a
-    /// press unanswered from then.
+    /// How many of what waits the shell sent (a press, an assistive technology's action, what was
+    /// done in the bar): while none waits, input takes its place at the end of the queue.
+    shells: usize,
+    /// When the queue began to hold, or last handed something on: what still waits
+    /// [`tilo_ui_base::interaction::HELD_INPUT_CEILING`] from then is let go.
     since: Option<tilo_process_services::time::Instant>,
     /// When the window last looked at what waits: a deadline that came due before then was
     /// served, and wakes the window no more.
     looked: Option<tilo_process_services::time::Instant>,
+}
+
+/// The id the next stroke takes: one per process, so a press handed on from the window that stood
+/// in for an app is never taken for one made since.
+static NEXT_STROKE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// What a window that stood in for an app held, for the app that takes its place: what waits,
+/// and the presses and keys what waits belongs to.
+#[derive(Debug, Default)]
+pub(crate) struct Handed {
+    queue: VecDeque<Held>,
+    strokes: Vec<Stroke>,
+    keys: Vec<(KeyId, Option<u32>)>,
+}
+
+/// Whether what the person did in the window's bar is a part of the app's own (its action, its
+/// location field): it goes to the app behind what the person did before it, as a press in the
+/// window does. The bar's search, History and the rest are the window's chrome, reached whatever
+/// the app is doing.
+pub(super) fn for_app(event: &crate::window_toolbar::ToolbarEvent) -> bool {
+    use crate::window_toolbar::ToolbarEvent;
+    matches!(
+        event,
+        ToolbarEvent::Action { .. } | ToolbarEvent::Commit { .. } | ToolbarEvent::Edit { .. }
+    )
+}
+
+/// Whether `held` is what the shell sent: it waits only for the input it came after.
+fn from_shell(held: &Held) -> bool {
+    !matches!(held, Held::Input(..) | Held::Gesture(_))
 }
 
 /// A key as its press and its release both name it: where it is on the keyboard, or what it
@@ -255,25 +291,65 @@ impl HeldInput {
             .rposition(|stroke| matches!(stroke.pointer, Pointer::Button(_)) && !stroke.released)
     }
 
-    /// Whether the pointer's moves wait: a button's press waits, not let go of yet, so they are the
-    /// drag it makes.
+    /// Whether the pointer's moves wait: a button's press waits, or its release does, so they are
+    /// the drag it makes or come after it.
     fn drags(&self) -> bool {
-        self.open_button()
-            .is_some_and(|stroke| self.strokes[stroke].went == Went::Waiting)
+        self.strokes.iter().any(|stroke| {
+            matches!(stroke.pointer, Pointer::Button(_)) && stroke.went == Went::Waiting
+        })
     }
 
-    /// The serial of the press the key `event` makes or lets go of: its own as it is pressed,
-    /// kept for its release.
-    fn key_press(&mut self, event: &WindowEvent) -> Option<u32> {
+    /// The pointer left the window, or the window lost the keyboard: a button's press that went
+    /// on and whose release never came is over, so the moves after it are the person's own.
+    fn lost_pointer(&mut self) {
+        self.strokes.retain(|stroke| {
+            !matches!(stroke.pointer, Pointer::Button(_)) || stroke.went == Went::Waiting
+        });
+    }
+
+    /// The key `event` names, when it is a key.
+    fn key_of(event: &WindowEvent) -> Option<KeyId> {
         let WindowEvent::KeyboardInput { event: key, .. } = event else {
-            return press_of(event);
+            return None;
         };
-        let id = match key.physical_key {
+        Some(match key.physical_key {
             winit::keyboard::PhysicalKey::Unidentified(_) => {
                 KeyId::Logical(key.logical_key.clone())
             }
             physical @ winit::keyboard::PhysicalKey::Code(_) => KeyId::Physical(physical),
+        })
+    }
+
+    /// Whether `event` repeats a key held down whose press, or an earlier repeat, still waits: a
+    /// key held while the window waits repeats once when it goes on, not in a burst.
+    fn repeats_waiting(&self, event: &WindowEvent) -> bool {
+        let WindowEvent::KeyboardInput { event: key, .. } = event else {
+            return false;
         };
+        if !key.repeat {
+            return false;
+        }
+        let id = Self::key_of(event);
+        self.queue.iter().any(|held| {
+            matches!(held, Held::Input(waiting @ WindowEvent::KeyboardInput { event: down, .. }, ..)
+                if down.state == ElementState::Pressed && Self::key_of(waiting) == id)
+        })
+    }
+
+    /// The serial of the press the key `event` makes or lets go of: its own as it is pressed,
+    /// kept for its release. A key held down that repeats is still the press it began as.
+    fn key_press(&mut self, event: &WindowEvent) -> Option<u32> {
+        let Some(id) = Self::key_of(event) else {
+            return press_of(event);
+        };
+        let WindowEvent::KeyboardInput { event: key, .. } = event else {
+            return press_of(event);
+        };
+        if key.repeat
+            && let Some((_, press)) = self.keys.iter().find(|(held, _)| *held == id)
+        {
+            return *press;
+        }
         if key.state == ElementState::Pressed {
             let press = press_of(event);
             self.keys.retain(|(held, _)| *held != id);
@@ -282,16 +358,6 @@ impl HeldInput {
         }
         let held = self.keys.iter().position(|(held, _)| *held == id)?;
         self.keys.remove(held).1
-    }
-
-    /// The controls the frame on the screen shows, when it was drawn at the layout `layouts`
-    /// ([`Self::drawn`]).
-    #[cfg(feature = "native")]
-    pub(super) fn drawn(&self, layouts: u64) -> Option<&[super::Pointable]> {
-        self.drawn
-            .as_ref()
-            .filter(|(drawn, _)| *drawn == layouts)
-            .map(|(_, controls)| controls.as_slice())
     }
 
     /// Whether something done in the window's bar waits, so the next one waits behind it.
@@ -309,16 +375,30 @@ impl HeldInput {
         self.queue.is_empty()
     }
 
+    /// Whether the person's own input waits: what they do in the app's part of the bar goes
+    /// behind it.
+    pub(crate) fn holds_person_input(&self) -> bool {
+        self.queue.len() > self.shells
+    }
+
     /// Hold `held` behind what waits already.
     pub(crate) fn hold(&mut self, held: Held) {
-        self.began();
-        self.queue.push_back(held);
+        let place = self.queue.len();
+        self.hold_at(place, held);
     }
 
     /// Hold `held`, input the window reads now, at `place` ([`super::App::input_place`]).
     fn hold_at(&mut self, place: usize, held: Held) {
         self.began();
+        self.shells += usize::from(from_shell(&held));
         self.queue.insert(place, held);
+    }
+
+    /// Take what waits first.
+    fn pop_front(&mut self) -> Option<Held> {
+        let held = self.queue.pop_front()?;
+        self.shells -= usize::from(from_shell(&held));
+        Some(held)
     }
 
     /// Note when the queue begins to hold, if it held nothing.
@@ -337,6 +417,7 @@ impl HeldInput {
 
     /// Put `held` back first, where it was taken from.
     pub(crate) fn push_front(&mut self, held: Held) {
+        self.shells += usize::from(from_shell(&held));
         self.queue.push_front(held);
     }
 
@@ -364,19 +445,50 @@ impl HeldInput {
 
     #[cfg(feature = "native")]
     /// What the window that stood in held, for the app that takes its place.
-    pub(crate) fn hand_on(&mut self) -> VecDeque<Held> {
+    pub(crate) fn hand_on(&mut self) -> Handed {
         self.since = None;
-        std::mem::take(&mut self.queue)
+        self.shells = 0;
+        Handed {
+            queue: std::mem::take(&mut self.queue),
+            strokes: std::mem::take(&mut self.strokes),
+            keys: std::mem::take(&mut self.keys),
+        }
     }
 
     #[cfg(feature = "native")]
     /// Take what the window that stood in for this app held, ahead of anything done since.
-    pub(crate) fn take_over(&mut self, mut held: VecDeque<Held>) {
-        if !held.is_empty() {
+    pub(crate) fn take_over(&mut self, handed: Handed) {
+        let Handed {
+            mut queue,
+            mut strokes,
+            mut keys,
+        } = handed;
+        if !queue.is_empty() {
             self.began();
         }
-        held.append(&mut self.queue);
-        self.queue = held;
+        self.shells += queue.iter().filter(|held| from_shell(held)).count();
+        queue.append(&mut self.queue);
+        self.queue = queue;
+        strokes.append(&mut self.strokes);
+        self.strokes = strokes;
+        keys.append(&mut self.keys);
+        self.keys = keys;
+    }
+
+    /// Let go of the person's input that still waits, and of what they did in the app's part of
+    /// the bar behind it: it waited longer than they can be thought to still mean it. Whether
+    /// anything was let go.
+    fn let_go(&mut self) -> bool {
+        let before = self.queue.len();
+        self.queue.retain(|held| match held {
+            Held::Input(..) | Held::Gesture(_) => false,
+            Held::Bar(_, event) => !for_app(event),
+            _ => true,
+        });
+        self.shells = self.queue.iter().filter(|held| from_shell(held)).count();
+        // A press let go never went on: nothing of it is held down.
+        self.strokes.retain(|stroke| stroke.went != Went::Waiting);
+        self.queue.len() != before
     }
 }
 
@@ -438,10 +550,21 @@ impl super::App {
             self.note_pointer(&event);
             return Some(event);
         }
-        if let WindowEvent::CursorMoved { position, .. } = &event {
-            self.input.held.pointer_at = Some(*position);
+        match &event {
+            WindowEvent::CursorMoved { position, .. } => {
+                self.input.held.pointer_at = Some(*position);
+                self.input.held.left = false;
+            }
+            WindowEvent::CursorEntered { .. } => self.input.held.left = false,
+            WindowEvent::CursorLeft { .. } => {
+                self.input.held.pointer_at = None;
+                self.input.held.left = true;
+                self.input.held.lost_pointer();
+            }
+            WindowEvent::Focused(false) => self.input.held.lost_pointer(),
+            _ => {}
         }
-        if self.input.held.misses(&event) {
+        if self.input.held.misses(&event) || self.input.held.repeats_waiting(&event) {
             return None;
         }
         let place = self.input_place();
@@ -458,6 +581,15 @@ impl super::App {
         } else if matches!(event, WindowEvent::MouseWheel { .. }) {
             // The wheel turns what the frame after a waiting click shows.
             place > 0 && !self.chrome_takes_input()
+        } else if matches!(
+            event,
+            WindowEvent::Focused(_)
+                | WindowEvent::CursorLeft { .. }
+                | WindowEvent::Ime(Ime::Enabled | Ime::Disabled)
+        ) {
+            // The window gaining or losing the keyboard, the pointer leaving it and an input
+            // method starting or ending come after what the person did before them.
+            place > 0
         } else {
             false
         };
@@ -511,8 +643,7 @@ impl super::App {
             let aim = at.and_then(|at| self.aim_at(at, scale));
             let press = press_of(&event);
             let held = &mut self.input.held;
-            let id = held.next_stroke;
-            held.next_stroke += 1;
+            let id = NEXT_STROKE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             held.strokes.push(Stroke {
                 id,
                 pointer,
@@ -591,26 +722,23 @@ impl super::App {
         None
     }
 
-    /// Keep the controls the frame just drawn shows while what the person does next may wait (something
-    /// waits already, or the window awaits what a press made): a press made then is aimed at what
-    /// they see, wherever the tree has moved it by then. A window that waits for nothing keeps
-    /// none, and pays for no walk of its tree.
-    #[cfg(feature = "native")]
-    pub(super) fn keep_drawn_pointables(&mut self) {
-        let waits = !self.input.held.is_empty()
-            || self.press_awaits_answer()
-            || awaits(self.root_widget.as_ref(), |widget| widget.awaits_answer());
-        self.input.held.drawn = if waits {
-            Some((self.layout.layouts, self.pointables()))
-        } else {
-            None
-        };
+    /// Whether a press at a place reaches no control now.
+    #[cfg(not(feature = "native"))]
+    #[expect(
+        clippy::unused_self,
+        reason = "a window without controls to list reaches none"
+    )]
+    fn reaches_none(&mut self, _: winit::dpi::PhysicalPosition<f64>, _: f64) -> bool {
+        true
     }
 
     /// Where input the window reads now takes its place in what waits: before what the shell
     /// sent after input the window had not read yet (a press, an assistive technology's action,
     /// what was done in the bar), since this is that input or input made before it.
     fn input_place(&self) -> usize {
+        if self.input.held.shells == 0 {
+            return self.input.held.queue.len();
+        }
         self.input
             .held
             .queue
@@ -639,7 +767,7 @@ impl super::App {
         if self.chrome_takes_input() {
             return false;
         }
-        if place > 0 || self.window_work_awaited() {
+        if place > 0 || self.press_awaits_answer() {
             return true;
         }
         awaits(self.root_widget.as_ref(), |widget| widget.awaits_answer())
@@ -715,7 +843,7 @@ impl super::App {
     /// made now is held by, as the window answers it now ([`Widget::keeps_input`]); anything else
     /// while the window awaits anything.
     fn still_waits(&mut self, input: Option<&(WindowEvent, Modifiers)>) -> bool {
-        if self.input.held.awaits_content(self.root_widget.as_ref()) || self.window_work_awaited() {
+        if self.input.held.awaits_content(self.root_widget.as_ref()) || self.press_awaits_answer() {
             return true;
         }
         if !awaits(self.root_widget.as_ref(), |widget| widget.awaits_answer()) {
@@ -729,29 +857,16 @@ impl super::App {
         }
     }
 
-    /// Whether a press the window took still asks for a frame ([`Self::press_awaits_answer`]),
-    /// and what waits for it has waited less than an app may leave a press unanswered: a call
-    /// that runs on, or a frame that never comes, keeps nobody's typing or clicks.
-    fn window_work_awaited(&self) -> bool {
-        self.press_awaits_answer()
-            && self.input.held.since.is_none_or(|since| {
-                tilo_process_services::time::now()
-                    < since
-                        .checked_add(tilo_ui_base::interaction::APP_UNANSWERED)
-                        .unwrap_or(since)
-            })
-    }
-
-    /// When the window must look at what waits again with nothing else to wake it: the bound on
-    /// waiting for its own work ([`Self::window_work_awaited`]), and the patience of a press of
-    /// the shell's whose control is not drawn yet.
+    /// When the window must look at what waits again with nothing else to wake it: when what
+    /// the person did has waited too long to still be meant ([`Self::let_go_of_stale_input`]),
+    /// and the patience of a press of the shell's whose control is not drawn yet.
     pub(crate) fn held_input_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         let work = self
             .input
             .held
             .since
-            .filter(|_| self.press_awaits_answer())
-            .and_then(|since| since.checked_add(tilo_ui_base::interaction::APP_UNANSWERED));
+            .filter(|_| self.input.held.holds_person_input())
+            .and_then(|since| since.checked_add(tilo_ui_base::interaction::HELD_INPUT_CEILING));
         #[cfg(feature = "native")]
         let press = match self.input.held.queue.front() {
             Some(Held::Press(press)) => press.since.checked_add(super::HeldPress::PATIENCE),
@@ -785,17 +900,51 @@ impl super::App {
             return false;
         }
         let place = self.input_place();
-        let press = press_of(&event);
+        let press = self.input.held.key_press(&event);
         self.input
             .held
             .hold_at(place, Held::Input(event, self.input.modifiers, press));
         true
     }
 
+    /// Let go of what the person did that has waited [`tilo_ui_base::interaction::HELD_INPUT_CEILING`]
+    /// for the window: never handed on into a view they stopped expecting, and said in the
+    /// window, so they know to do it again.
+    fn let_go_of_stale_input(&mut self) {
+        let Some(since) = self.input.held.since else {
+            return;
+        };
+        let due = since
+            .checked_add(tilo_ui_base::interaction::HELD_INPUT_CEILING)
+            .unwrap_or(since);
+        if tilo_process_services::time::now() < due || !self.input.held.let_go() {
+            return;
+        }
+        self.input.held.since = Some(tilo_process_services::time::now());
+        self.input.held.settle();
+        #[cfg(feature = "native")]
+        let name = self
+            .window
+            .shown_title
+            .clone()
+            .or_else(|| self.window.title.clone());
+        #[cfg(not(feature = "native"))]
+        let name = self.window.title.clone();
+        let said = match name.filter(|name| !name.trim().is_empty()) {
+            Some(app) => tilo_ui_base::i18n::widget_format(
+                "held-input-not-delivered",
+                &[("app", app.into())],
+            ),
+            None => tilo_ui_base::i18n::widget_format("held-input-not-delivered-unnamed", &[]),
+        };
+        crate::control_notice::say_in_window(&said);
+    }
+
     /// Hand on what waits, in order, while nothing is awaited, each input with the modifiers held
     /// as it was made; stop where one of them makes the window wait again. Input goes only to a
     /// `surface`: without one, the queue stops at the first input. Whether anything went.
     pub(crate) fn give_held(&mut self, surface: Option<&dyn super::AppSurface>) -> bool {
+        self.let_go_of_stale_input();
         let mut gave = false;
         // Where the pointer is now: a click that waited goes where it was made, and the pointer is
         // back here once it has, so what it rests over learns it.
@@ -811,7 +960,7 @@ impl super::App {
                 Held::Press(press) => (press.after, true),
                 #[cfg(feature = "native")]
                 Held::Action(action) => (action.after, false),
-                Held::Bar(after, _) => (*after, false),
+                Held::Bar(after, event) => (*after, for_app(event)),
             };
             let input = match next {
                 Held::Input(event, modifiers, _)
@@ -826,8 +975,7 @@ impl super::App {
             {
                 break;
             }
-            let working = self.press_awaits_answer();
-            match self.input.held.queue.pop_front() {
+            match self.input.held.pop_front() {
                 // Input waits above for a surface to go to.
                 Some(Held::Input(event, modifiers, press)) => {
                     if let Some(surface) = surface {
@@ -837,7 +985,14 @@ impl super::App {
                 Some(Held::Gesture(gesture)) => {
                     if let Some(surface) = surface {
                         clicked |= matches!(gesture.event, WindowEvent::MouseInput { .. });
+                        let pressed = HeldInput::points(&gesture.event)
+                            .is_some_and(|(_, pressed)| pressed)
+                            .then_some(gesture.stroke)
+                            .flatten();
                         self.give_gesture(surface, gesture);
+                        if let Some(stroke) = pressed {
+                            self.give_rest_of_stroke(surface, stroke);
+                        }
                     }
                 }
                 #[cfg(feature = "native")]
@@ -852,17 +1007,19 @@ impl super::App {
                 None => break,
             }
             gave = true;
-            // What waits behind it on work this one started waits from now on.
-            if !working && self.press_awaits_answer() {
-                self.input.held.since = Some(tilo_process_services::time::now());
-            }
+            // What waits behind it waits from now on.
+            self.input.held.since = Some(tilo_process_services::time::now());
         }
         self.input.held.settle();
         self.input.held.looked = Some(tilo_process_services::time::now());
         // Once a click has gone, and no press it made is still held down, the pointer is back where
         // the person has it, so what it rests over learns it.
-        if let (Some(surface), true, Some(position)) =
-            (surface, clicked, self.input.held.pointer_at.or(pointer_now))
+        let pointer = self
+            .input
+            .held
+            .pointer_at
+            .or(pointer_now.filter(|_| !self.input.held.left));
+        if let (Some(surface), true, Some(position)) = (surface, clicked, pointer)
             && self.input.held.open_button().is_none()
         {
             let modifiers = self.input.modifiers;
@@ -878,6 +1035,19 @@ impl super::App {
             );
         }
         gave
+    }
+
+    /// Give the window the rest of the press `stroke`, which went on (its drag, its release), now:
+    /// what the press started is never left held down behind what waits for the window.
+    fn give_rest_of_stroke(&mut self, surface: &dyn super::AppSurface, stroke: u64) {
+        while let Some(at) = self.input.held.queue.iter().position(
+            |held| matches!(held, Held::Gesture(gesture) if gesture.stroke == Some(stroke)),
+        ) {
+            let Some(Held::Gesture(gesture)) = self.input.held.queue.remove(at) else {
+                break;
+            };
+            self.give_gesture(surface, gesture);
+        }
     }
 
     /// Give the window `gesture`, which waited: a press where the control it was aimed at stands
@@ -933,19 +1103,26 @@ impl super::App {
     }
 
     /// Where the press of `stroke`, made `at`, goes on: as far as the control it was aimed at has
-    /// moved, or where it was made when it was aimed at none; nowhere when that control is gone,
-    /// cannot be told from its namesakes, or is covered.
+    /// moved; nowhere when that control is gone, cannot be told from its namesakes, or has
+    /// something drawn over it. A press that reached no control goes where it was made while no
+    /// control stands there, else nowhere: a gap, or a control that took no press, is never
+    /// another control's press once the window changed under it.
     fn press_lands(
         &mut self,
         stroke: usize,
         at: Option<PhysicalPosition<f64>>,
         scale: f64,
     ) -> Went {
-        let (Some(aim), Some(at)) = (self.input.held.strokes[stroke].aim.clone(), at) else {
-            return Went::By(0.0, 0.0);
+        let Some(at) = at else {
+            // Made where the window never learnt: it cannot be put anywhere.
+            return Went::Nowhere;
         };
-        match self.aimed_at(&aim, scale) {
-            Some(landing) => Went::By(landing.x - at.x, landing.y - at.y),
+        match self.input.held.strokes[stroke].aim.clone() {
+            Some(aim) => match self.aimed_at(&aim, scale) {
+                Some(landing) => Went::By(landing.x - at.x, landing.y - at.y),
+                None => Went::Nowhere,
+            },
+            None if self.reaches_none(at, scale) => Went::By(0.0, 0.0),
             None => Went::Nowhere,
         }
     }
@@ -1009,13 +1186,13 @@ impl super::App {
 
     /// What this window held while it stood in for the app that takes its place.
     #[cfg(feature = "native")]
-    pub(crate) fn hand_on_held_input(&mut self) -> VecDeque<Held> {
+    pub(crate) fn hand_on_held_input(&mut self) -> Handed {
         self.input.held.hand_on()
     }
 
     /// Take what the window that stood in for this app held.
     #[cfg(feature = "native")]
-    pub(crate) fn take_over_held_input(&mut self, held: VecDeque<Held>) {
+    pub(crate) fn take_over_held_input(&mut self, held: Handed) {
         self.input.held.take_over(held);
     }
 }
