@@ -653,6 +653,7 @@ decorator_trait! {
         fn take_structure_dirty() -> bool;
         fn layout_failed(why: &str) -> bool;
         fn dismiss_presented_modal() -> bool;
+        fn dismiss_by_press_off() -> bool;
         fn remount_children(remount: &mut ::tilo_ui_base::widget::Remount<'_>) -> bool;
         fn mark_drawn();
         fn layout_measured();

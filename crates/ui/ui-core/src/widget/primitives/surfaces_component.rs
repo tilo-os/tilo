@@ -305,6 +305,12 @@ impl Widget for DeclaredModal {
         Widget::dismiss_presented_modal(&mut self.dialog)
     }
 
+    /// The sheet's dialog says when a press off it goes and tells the view, through the dismissal
+    /// the view declared.
+    fn dismiss_by_press_off(&mut self) -> bool {
+        Widget::dismiss_by_press_off(&mut self.dialog)
+    }
+
     fn name(&self) -> &'static str {
         "ModalDialog"
     }
@@ -678,6 +684,15 @@ impl Widget for DeclaredPanel {
             return true;
         }
         self.panel.dismiss_presented_modal()
+    }
+
+    /// A press off the panel's card that nothing took is its dismissal, which the view hears.
+    fn dismiss_by_press_off(&mut self) -> bool {
+        if !self.panel.is_shown() || self.dismiss.is_none() {
+            return false;
+        }
+        self.dismiss.fire(None);
+        true
     }
 
     fn handle_event(

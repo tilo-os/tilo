@@ -1439,6 +1439,15 @@ pub trait Widget {
         defaults::dismiss_presented_modal(self.children_mut())
     }
 
+    /// The modal this widget holds the pointer for, with a card of its own, was pressed off that
+    /// card, and nothing there took the press: put it away as a press on its backdrop does, by its
+    /// own rule, telling whoever opened it. A dialog that keeps its backdrop presses stays up.
+    /// Whether it went. A modal that closes on a press outside it by itself (a menu, a popover)
+    /// has nothing to do here: the press that reaches it closes it.
+    fn dismiss_by_press_off(&mut self) -> bool {
+        false
+    }
+
     /// Whether this subtree presents a modal still drawn (arriving, open or leaving): the counterpart
     /// of [`Widget::dismiss_presented_modal`].
     fn presents_modal(&self) -> bool {

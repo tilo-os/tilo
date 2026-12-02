@@ -1637,12 +1637,16 @@ impl ModalDialog<dyn Widget> {
         )
     }
 
-    fn dismiss(&mut self) {
+    /// Whether the dialog had a way out to take.
+    fn dismiss(&mut self) -> bool {
         if let Some(dismiss) = self.dismiss.as_mut() {
             dismiss.emit();
         } else if let Some(cancel) = self.secondary_action.as_mut() {
             cancel.run();
+        } else {
+            return false;
         }
+        true
     }
 
     fn activate(&mut self, slot: Slot) {
@@ -2225,8 +2229,12 @@ impl Widget for ModalDialog<dyn Widget> {
                     })
                     .flatten();
                 match hit {
-                    Some(ModalHit::Close) => self.dismiss(),
-                    Some(ModalHit::Scrim) if self.dismiss_on_scrim => self.dismiss(),
+                    Some(ModalHit::Close) => {
+                        self.dismiss();
+                    }
+                    Some(ModalHit::Scrim) if self.dismiss_on_scrim => {
+                        self.dismiss();
+                    }
                     Some(ModalHit::Action(i)) => {
                         if let Some(slot) = self.slots.get(i).copied() {
                             self.activate(slot);
@@ -2271,6 +2279,12 @@ impl Widget for ModalDialog<dyn Widget> {
 
     fn dismiss_presented_modal(&mut self) -> bool {
         self.shut(tilo_ui_base::tokens::MotionSource::Pointer)
+    }
+
+    /// A press off the card goes as one on the scrim: only when the dialog dismisses there, and
+    /// through its own dismissal, which the view that opened it hears.
+    fn dismiss_by_press_off(&mut self) -> bool {
+        self.up() && self.dismiss_on_scrim && self.dismiss()
     }
 
     fn presents_modal(&self) -> bool {
@@ -2706,6 +2720,10 @@ impl<C: Widget + 'static> Widget for ModalDialog<C> {
 
     fn dismiss_presented_modal(&mut self) -> bool {
         self.as_dyn_mut().dismiss_presented_modal()
+    }
+
+    fn dismiss_by_press_off(&mut self) -> bool {
+        self.as_dyn_mut().dismiss_by_press_off()
     }
 
     fn presents_modal(&self) -> bool {

@@ -1784,3 +1784,40 @@ fn a_closed_sheet_names_no_target_and_an_open_one_is_where_it_shows() {
         "an open sheet is where it shows"
     );
 }
+
+/// A dialog takes every left press that reaches it, wherever it lands: on its card, on its scrim,
+/// beside the window, whether its scrim dismisses or not. The window's own way of putting a modal
+/// away on a press off its card that nothing took
+/// (`dismiss_capturing_modal` in `app/surface.rs`) never reaches a dialog because of this, and
+/// so never decides for it; a dialog that leaves a press untaken would be put away there by its
+/// own rule.
+#[test]
+fn every_left_press_a_dialog_gets_is_its_own() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    for dismisses in [false, true] {
+        let mut d = ModalDialog::new("Title", tilo_ui_app::testing::TestLeaf::auto())
+            .open(true)
+            .dismiss_on_scrim(dismisses)
+            .on_dismiss(|| {});
+        lay_out(&mut d, WINDOW, &Theme::dark());
+        let card = d
+            .test_layout()
+            .map(|layout| layout.card)
+            .expect("an open dialog is laid out");
+        for at in [
+            card.center(),
+            Point::new(card.x0 + 2.0, card.y1 - 2.0),
+            Point::new(10.0, 10.0),
+            Point::new(-20.0, -20.0),
+        ] {
+            dispatch(&mut d, &cursor_at(at));
+            assert!(
+                dispatch(&mut d, &mouse_press()),
+                "a press at {at:?} is the dialog's (scrim dismisses: {dismisses})"
+            );
+            dispatch(&mut d, &mouse_release());
+            d.set_open(true);
+            lay_out(&mut d, WINDOW, &Theme::dark());
+        }
+    }
+}

@@ -916,7 +916,11 @@ impl App {
             }
             // A press the modal didn't consume (the dimmed backdrop)
             // is still marked handled so it can't reach widgets
-            // behind the scrim.
+            // behind the scrim. A panel leaves a press outside the room it
+            // covers to the chrome standing there; one off the panel's card
+            // that nothing there took either landed on bare wall and puts the
+            // panel away, as a press on its backdrop does. A press on the
+            // card itself, on none of its controls, is still the card's.
             if modal_rect.is_some()
                 && matches!(
                     event,
@@ -929,6 +933,22 @@ impl App {
                     }
                 )
             {
+                if !handled
+                    && matches!(
+                        event,
+                        WindowEvent::MouseInput {
+                            state: winit::event::ElementState::Pressed,
+                            button: winit::event::MouseButton::Left,
+                            ..
+                        }
+                    )
+                    && let Some(at) = app.input.pointer.pressed_at
+                    && dismiss_capturing_modal(app.root_widget.as_mut(), at)
+                {
+                    // What the dismissal changed (a closed picker, a panel's own state) is synced
+                    // and drawn now, as any other way a modal goes is.
+                    app.needs_sync = true;
+                }
                 handled = true;
             }
         }
@@ -3330,5 +3350,252 @@ mod tests {
             Some(contacts),
             "after a key, the window pressed in no longer decides"
         );
+    }
+}
+
+/// Put away the modal in front, the one the press that nothing took came to, when `at` is off its
+/// card: that press is its dismissal, as a press on its backdrop is. A modal beneath it, which never
+/// saw the press, stays up, and so does one with a modal up inside it (a question in a panel, a
+/// menu it opened): the inner one is what the person deals with first, and it decides by its own
+/// rule. Whether one was put away.
+fn dismiss_capturing_modal(
+    widget: &mut dyn tilo_ui_base::widget::Widget,
+    at: vello::kurbo::Point,
+) -> bool {
+    // The modal in front is the last child that holds one, as the press goes to the topmost part
+    // first, however deep; a widget none of whose children holds one is the modal itself.
+    let front = {
+        let children = widget.children_mut();
+        children
+            .iter()
+            .rposition(|child| child.modal_capture().is_some())
+    };
+    match front {
+        Some(child) => dismiss_capturing_modal(&mut *widget.children_mut().swap_remove(child), at),
+        None => {
+            widget
+                .modal_capture()
+                .is_some_and(|card| !card.contains(at))
+                && widget.dismiss_by_press_off()
+        }
+    }
+}
+
+#[cfg(test)]
+mod dismiss_tests {
+    use super::dismiss_capturing_modal;
+    use crate::headless::{Driver, harness};
+    use crate::widget::arrange::Stack;
+    use crate::widget::{
+        DeclaredModal, DeclaredPanel, FloatingPanelProps, ModalDialog, ModalProps,
+    };
+    use tilo_ui_base::component::{Described as _, Event, Fired, Intent};
+    use tilo_ui_base::widget::{Element, Widget};
+
+    fn panel(queue: &tilo_ui_base::Intents<Fired>, id: &str, body: Vec<Element>) -> DeclaredPanel {
+        wide_panel(queue, id, 200.0, body)
+    }
+
+    fn wide_panel(
+        queue: &tilo_ui_base::Intents<Fired>,
+        id: &str,
+        width: f64,
+        body: Vec<Element>,
+    ) -> DeclaredPanel {
+        DeclaredPanel::from_props(
+            id,
+            FloatingPanelProps {
+                width: Some(width),
+                body,
+                dismiss: Event::View(Intent::new(queue, id, "dismiss")),
+                ..FloatingPanelProps::default()
+            },
+        )
+    }
+
+    /// Lay `window` out, then press off the card of the modal that holds the pointer: what the
+    /// views heard go, by key.
+    fn press_off(mut window: Driver, queue: &tilo_ui_base::Intents<Fired>) -> Vec<String> {
+        press_off_kept(&mut window, queue)
+    }
+
+    /// A press that nothing took off the panel in front puts that panel away, as the press goes to
+    /// the topmost part first, never the one beneath it that the press never reached.
+    #[test]
+    fn a_press_off_a_modal_puts_away_only_the_one_in_front() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let queue = tilo_ui_base::Intents::default();
+        let window = Stack::stack()
+            .push(Box::new(wide_panel(&queue, "people", 320.0, Vec::new())))
+            .push(Box::new(panel(&queue, "launcher", Vec::new())));
+        assert_eq!(press_off(harness(window), &queue), ["launcher"]);
+    }
+
+    /// A panel standing in a band of the window, as the launcher stands under the shell's bar:
+    /// the band is the room it covers, and what stands outside it is pressed as itself.
+    struct Band {
+        room: vello::kurbo::Rect,
+        panel: DeclaredPanel,
+    }
+
+    impl tilo_ui_base::widget::Decorator for Band {
+        type Inner = DeclaredPanel;
+        fn inner(&self) -> &DeclaredPanel {
+            &self.panel
+        }
+        fn inner_mut(&mut self) -> &mut DeclaredPanel {
+            &mut self.panel
+        }
+        fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+            let (scene, transform, text, theme, mut env) = ctx.parts();
+            env.viewport = Some(self.room);
+            tilo_ui_base::widget::draw_child(&mut self.panel, scene, transform, text, theme, &env);
+        }
+    }
+
+    /// A left press on the window outside the band a panel covers, which nothing there takes, puts
+    /// the panel away, as a press on its backdrop does; a right press there, and a press on its
+    /// card, leave it up.
+    #[test]
+    fn a_press_outside_the_band_a_panel_covers_puts_it_away() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let queue = tilo_ui_base::Intents::default();
+        let band = Band {
+            room: vello::kurbo::Rect::new(0.0, 100.0, 900.0, 600.0),
+            panel: panel(&queue, "launcher", Vec::new()),
+        };
+        let mut window = harness(Stack::stack().push(Box::new(band)));
+        window.relayout();
+        let _ = window.poll_frame();
+        let card = window
+            .root_widget_mut()
+            .modal_capture()
+            .expect("the panel holds the pointer");
+        let above = vello::kurbo::Point::new(450.0, 40.0);
+        assert!(!card.contains(above), "the bar's room is off the card");
+        let fired = |queue: &tilo_ui_base::Intents<Fired>| {
+            queue
+                .take()
+                .into_iter()
+                .map(|fired| fired.key)
+                .collect::<Vec<_>>()
+        };
+        window.right_click_at(above.x, above.y);
+        let on = card.center();
+        window.click_at(on.x, on.y);
+        assert_eq!(
+            fired(&queue),
+            Vec::<String>::new(),
+            "a right press outside the band and a press on the card leave the panel up"
+        );
+        window.click_at(above.x, above.y);
+        assert_eq!(
+            fired(&queue),
+            ["launcher"],
+            "a left press outside the band puts it away"
+        );
+    }
+
+    /// A point in the window off the card of every modal standing in it.
+    fn off_every_card(window: &mut Driver) -> vello::kurbo::Point {
+        fn cards(widget: &dyn Widget, out: &mut Vec<vello::kurbo::Rect>) {
+            out.extend(widget.modal_capture());
+            for child in widget.children() {
+                cards(child, out);
+            }
+        }
+        let mut found = Vec::new();
+        cards(&*window.root_widget_mut(), &mut found);
+        [(898.0, 598.0), (2.0, 598.0), (898.0, 2.0), (2.0, 2.0)]
+            .into_iter()
+            .map(|(x, y)| vello::kurbo::Point::new(x, y))
+            .find(|at| found.iter().all(|card| !card.contains(*at)))
+            .expect("a corner of the window is off every card")
+    }
+
+    /// A sheet a view declared goes as a press on its backdrop takes it: the view hears it go. A
+    /// dialog takes every left press itself today (`every_left_press_a_dialog_gets_is_its_own`), so
+    /// a window reaches this only once that changes; it must still go by its own rule then.
+    #[test]
+    fn a_press_off_a_declared_sheet_tells_its_view() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let queue = tilo_ui_base::Intents::default();
+        let light = DeclaredModal::from_props(
+            "share",
+            ModalProps {
+                title: "Share".to_owned(),
+                open: true,
+                dismiss: Event::View(Intent::new(&queue, "share", "dismiss")),
+                ..ModalProps::default()
+            },
+        );
+        assert_eq!(
+            press_off(harness(Stack::stack().push(Box::new(light))), &queue),
+            ["share"],
+            "the view hears its sheet go"
+        );
+    }
+
+    /// A question that must be answered: a press on its backdrop leaves it up.
+    fn question() -> ModalDialog<crate::widget::Text> {
+        ModalDialog::new("Keep this change?", crate::widget::Text::new("Keep it?"))
+            .dismiss_on_scrim(false)
+            .open(true)
+    }
+
+    /// A question standing in a panel holds the pointer: a press off it leaves it to be answered,
+    /// and the panel it stands in stays with it.
+    #[test]
+    fn a_press_off_a_question_in_a_panel_puts_neither_away() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let queue = tilo_ui_base::Intents::default();
+        let ask = Box::new(question());
+        let window = Stack::stack().push(Box::new(panel(&queue, "launcher", vec![ask])));
+        let mut window = harness(window);
+        assert_eq!(press_off_kept(&mut window, &queue), Vec::<String>::new());
+    }
+
+    /// [`press_off`], keeping the window to look at after.
+    fn press_off_kept(window: &mut Driver, queue: &tilo_ui_base::Intents<Fired>) -> Vec<String> {
+        window.relayout();
+        assert!(
+            window.root_widget_mut().modal_capture().is_some(),
+            "a modal holds the pointer"
+        );
+        let off = off_every_card(window);
+        dismiss_capturing_modal(window.root_widget_mut(), off);
+        queue.take().into_iter().map(|fired| fired.key).collect()
+    }
+
+    /// A dialog built in Rust goes the same way: through its own dismissal, only when its backdrop
+    /// dismisses it. As with a declared sheet, a window reaches this only once a dialog stops taking
+    /// every left press itself.
+    #[test]
+    fn a_press_off_a_dialog_puts_it_away_by_its_own_rule() {
+        use std::{cell::Cell, rc::Rc};
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let dialog = |dismisses: bool, heard: &Rc<Cell<u32>>| {
+            let heard = Rc::clone(heard);
+            ModalDialog::new("Keep this change?", crate::widget::Text::new("Keep it?"))
+                .dismiss_on_scrim(dismisses)
+                .on_dismiss(move || heard.set(heard.get() + 1))
+                .open(true)
+        };
+        let queue = tilo_ui_base::Intents::default();
+        let heard = Rc::new(Cell::new(0));
+        let mut answered = harness(Stack::stack().push(Box::new(dialog(false, &heard))));
+        press_off_kept(&mut answered, &queue);
+        assert_eq!(
+            heard.get(),
+            0,
+            "a dialog that must be answered says nothing of going"
+        );
+        assert!(
+            answered.root_widget_mut().modal_capture().is_some(),
+            "and stays up"
+        );
+        let mut light = harness(Stack::stack().push(Box::new(dialog(true, &heard))));
+        press_off_kept(&mut light, &queue);
+        assert_eq!(heard.get(), 1, "the view that opened it hears it go");
     }
 }

@@ -238,6 +238,11 @@ impl Widget for EmojiPane {
         true
     }
 
+    /// A press outside the picker closes it, and the view hears it closed without a pick.
+    fn dismiss_by_press_off(&mut self) -> bool {
+        self.dismiss_presented_modal()
+    }
+
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
         if self.is_open() {
             self.picker.accessibility()
